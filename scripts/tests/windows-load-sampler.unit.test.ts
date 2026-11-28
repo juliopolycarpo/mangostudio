@@ -135,6 +135,22 @@ describe('the sampler script and its launcher', () => {
     expect(script).not.toContain('Get-Counter');
   });
 
+  test('names the busiest service host by its services, without assigning the automatic $host', () => {
+    const script = samplerScript('D:\\samples.log', ['C:']);
+    expect(script).toContain(
+      'Get-CimInstance Win32_Service -Filter "ProcessId = $($busiestHost.id)"'
+    );
+    expect(script).toContain("'svchost(' + $servicesOf[$busiestHost.id] + ')'");
+    // PowerShell refuses an assignment to $host: the loop would stop on its first busy sample.
+    expect(script).not.toMatch(/\$host\s*=/);
+  });
+
+  test('a line whose top process carries service names still parses', () => {
+    const line =
+      '2026-11-28T18:54:50.952Z cpu=22.0 availMB=12528 disk[C:]=547.0%,queue=4 top=svchost(wuauserv+UsoSvc):20.6;bun:1.9';
+    expect(parseSampleLine(line)).toMatchObject({ cpu: 22, diskBusy: 547, line });
+  });
+
   test('the launcher passes the script encoded and prints the pid and start ticks', () => {
     const command = startCommand('Write-Output 1');
     const encoded = /'-EncodedCommand','([^']+)'/.exec(command)?.[1] ?? '';
