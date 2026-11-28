@@ -1002,14 +1002,19 @@ describe('the key covers every file the scans read in this repository', () => {
       missing,
       `(source scan stamp): expected every file the cycle scans read in the key | received: ${missing[0]}`
     ).toEqual([]);
-  }, 30_000);
+    // Parses about 4,200 files: 6 s here, 18 s on a macOS runner beside the API lane, where it
+    // once took 31.5 s. The other repository-scale cases of this file allow 60 s too.
+  }, 60_000);
 
   test('the cycle scans reach other workspaces through node_modules links', () => {
     // The reason one wide key serves all scans: apps/api imports apps/shared by package name.
-    const read = new Set(listImportGraphFiles(['apps/api'], ROOT_DIR));
+    // One such file is enough to show it. The whole of apps/api proved the same thing by
+    // parsing 1,900 files, 13.6 s of a 15 s limit on a macOS runner.
+    const apiFile = 'apps/api/src/lib/api-error-status.ts';
+    const read = listImportGraphFiles([apiFile], ROOT_DIR);
     expect(
-      [...read].some((file) => file.startsWith('apps/shared/')),
-      '(cycle scan apps/api): expected files in apps/shared | received: none'
+      read.some((file) => file.startsWith('apps/shared/')),
+      `(cycle scan ${apiFile}): expected files in apps/shared | received: ${read.join(', ')}`
     ).toBe(true);
   });
 
