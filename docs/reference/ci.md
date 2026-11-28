@@ -633,6 +633,19 @@ layout tests spawn twice, reads the trees they load from, and prints the Defende
 after it took under 2 s (#2661). A `COLD` start line or a multi-second `read` line names the cold
 component; the first cases of those two files should then match their second cases.
 
+Three of the 18 timed-out jobs were slow across many tests at once, minutes into the run, which a
+probe at minute 0 cannot see. A sampler (`scripts/ci/windows-load-sampler.ts`, logic in
+`scripts/lib/windows-load-sampler.ts`) therefore starts after the probe, before the API lane, as a
+detached PowerShell that appends one line to `samples.log` every 5 s: total CPU, available memory,
+`% Disk Time` and the instantaneous `Current Disk Queue Length` for the system and workspace drives,
+and the three images with the largest CPU share. The step after the root scripts lane runs under
+`always()`, ends the sampler (only if the pid still belongs to the PowerShell `start` launched) and prints only the stretches
+that matter, as `[windows-load]` lines: CPU or a disk at 90% or more for 10 s or longer, and any gap
+over 10 s between samples, which is what a paused VM leaves. The whole log is uploaded as the
+`windows-load-samples` artifact for 3 days. Every sampler step is `continue-on-error`, so it can add a
+log but never fail the job. A `[windows-load]` window that coincides with the slow tests names the
+cause (a process, a disk, memory); a stall with quiet counters on either side points at the host.
+
 ## Workflow hygiene
 
 `scripts/tests/workflow-hygiene.unit.test.ts` enforces repository-wide workflow

@@ -89,6 +89,18 @@ jobs:
         timeout-minutes: 5
         run: bun scripts/ci/windows-cold-start.ts
 
+      # 3 of the 18 jobs that timed out (#2661) were slow across many tests at once,
+      # minutes into the run, with both lane workers 5 to 10 times slower in the same
+      # window. A probe at minute 0 cannot see that. This records CPU, free memory, disk
+      # busy time and the three busiest processes every 5 s in the background until the
+      # stop step below. It starts after the probe above so its own PowerShell neither
+      # warms the tools the probe times nor competes with that probe for the CPU.
+      # Advisory: it can only add a log, never fail the job.
+      - name: Start the host load sampler
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bun scripts/ci/windows-load-sampler.ts start
+
       - name: API unit lane
         run: bun run --filter @mangostudio/api test:unit
 
@@ -96,3 +108,23 @@ jobs:
       - name: Root scripts lane
         if: ${{ !cancelled() && steps.mango.outcome == 'success' }}
         run: bun run test:scripts:workers
+
+      # Prints only the stretches worth reading: CPU or a disk above 90% for 10 s or
+      # more, and any gap in the samples (a paused host leaves one). Runs after a failed
+      # or cancelled lane too, because that is when the numbers are wanted.
+      - name: Print the host load around slow stretches
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: bun scripts/ci/windows-load-sampler.ts stop
+
+      - name: Upload the host load samples
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-load-samples
+          path: ${{ runner.temp }}/windows-load-sampler/samples.log
+          retention-days: 3
+          if-no-files-found: ignore
