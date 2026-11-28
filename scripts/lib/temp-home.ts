@@ -14,9 +14,11 @@
  * The OS temp directory may itself be inside the real home, as it is on Windows.
  */
 
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+import { removeTreeWithRetry } from './remove-tree';
 
 /** Names one kind of temporary home: how it is spelled on disk and in errors. */
 export interface TemporaryHomeKind {
@@ -144,7 +146,7 @@ export function removeTemporaryHome(
 ): void {
   assertTemporaryHome(root, kind, host);
   // Delete the path that was checked, not the spelling it was given in.
-  rmSync(canonical(root), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeTreeWithRetry(canonical(root));
 }
 
 /**

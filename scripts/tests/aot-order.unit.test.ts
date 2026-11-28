@@ -35,6 +35,7 @@ import {
   runtimeChildPids,
   systemProcessLister,
 } from '../lib/aot-order';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 
 const FAKE_HUB = join(import.meta.dir, 'support', 'fake-recording-hub.ts');
 const FAKE_RUNTIME_SOURCE = '#!/usr/bin/env bun\nsetInterval(() => undefined, 1000);\n';
@@ -1009,7 +1010,8 @@ describe.skipIf(process.platform !== 'linux')('the installed Bun', () => {
       const output = await compile(aotOrderFlag(order), join(work, 'shipped'));
       expect(output).not.toContain('is not an order file');
     } finally {
-      rmSync(work, { recursive: true, force: true });
+      // Holds a binary the compiler just wrote; Windows can keep it locked for a moment.
+      removeTreeWithRetry(work);
     }
   });
 });

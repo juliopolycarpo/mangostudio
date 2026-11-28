@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { binaryCompileFlags } from '../lib/build';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 
 const PROBE_VARIABLE = 'COMPILED_AUTOLOAD_PROBE';
 const DOTENV_VALUE = 'read-from-working-directory-dotenv';
@@ -53,7 +54,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  rmSync(scratch, { recursive: true, force: true });
+  // The directory holds executables that just ran; Windows keeps them locked for a moment.
+  removeTreeWithRetry(scratch);
 });
 
 // The compiled hub's configuration has one parser, apps/api/src/lib/config.ts.

@@ -2,6 +2,8 @@ import { copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
+import { type RemoveTreeOptions, removeTreeWithRetry } from '../../lib/remove-tree';
+
 let compiledLauncher: string | undefined;
 const executableSuffix = process.platform === 'win32' ? '.exe' : '';
 
@@ -55,33 +57,12 @@ export function fakeCliEnvironment(
 /**
  * Remove a directory a fake CLI ran from. On Windows the fixture is a compiled
  * executable, and the system can keep it locked for a moment after the child
- * exits, so a single `rm` fails with EBUSY; the removal retries for up to `deadlineMs`. Bun's
- * `rmSync` does not honour `maxRetries`, so the loop is here.
+ * exits, so a single `rm` fails with EBUSY; the removal retries for up to `deadlineMs`. The
+ * loop is `removeTreeWithRetry`, which every other cleanup under scripts/ shares.
  * @example try { run(directory); } finally { removeFakeCliDirectory(directory); }
  */
-export function removeFakeCliDirectory(
-  directory: string,
-  options: {
-    remove?: (directory: string) => void;
-    deadlineMs?: number;
-    retryDelayMs?: number;
-  } = {}
-): void {
-  const remove =
-    options.remove ?? ((target: string) => rmSync(target, { recursive: true, force: true }));
-  const deadline = Date.now() + (options.deadlineMs ?? 10_000);
-  const retryDelayMs = options.retryDelayMs ?? 100;
-  for (;;) {
-    try {
-      remove(directory);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const transient = code === 'EBUSY' || code === 'EPERM' || code === 'ENOTEMPTY';
-      if (!transient || Date.now() >= deadline) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retryDelayMs);
-    }
-  }
+export function removeFakeCliDirectory(directory: string, options: RemoveTreeOptions = {}): void {
+  removeTreeWithRetry(directory, options);
 }
 
 /**

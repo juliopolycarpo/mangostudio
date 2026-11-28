@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { renderFrontendManifestModule } from '../lib/embed-frontend';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 
 test('native compilation embeds HTML and CSS file-loader values as paths', () => {
   const directory = mkdtempSync(join(tmpdir(), 'native-frontend-manifest-'));
@@ -41,6 +42,7 @@ console.log(await Bun.file(embeddedFrontend['/styles.css'] as string).text());
       'body { color: red; }',
     ]);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    // The directory holds an executable that just ran; Windows keeps it locked for a moment.
+    removeTreeWithRetry(directory);
   }
 });

@@ -28,7 +28,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, stat } from 'node:fs/promises';
 import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -50,6 +50,7 @@ import {
   type ProcessResourceObservation,
   startProcessResourceMonitor,
 } from '../lib/process-resource-monitor';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { sha256OfFile } from '../lib/script-guards';
 import { homeEnv } from '../lib/temp-home';
 import {
@@ -432,7 +433,7 @@ async function main(): Promise<void> {
     cancellation.dispose();
     if (scratchSafe) {
       try {
-        await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+        removeTreeWithRetry(scratch);
       } catch (error) {
         cleanupError = String(error);
       }

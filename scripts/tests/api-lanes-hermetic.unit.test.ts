@@ -363,12 +363,13 @@ describe('Turbo task definitions of the API lanes', () => {
     }
   }
 
-  test('the test:unit closure is the fourteen files the cache key names', () => {
+  test('the test:unit closure is the fifteen files the cache key names', () => {
     expect(launcherFiles().sort()).toEqual([
       'scripts/lib/config.ts',
       'scripts/lib/junit-report.ts',
       'scripts/lib/log.ts',
       'scripts/lib/newline-splitter.ts',
+      'scripts/lib/remove-tree.ts',
       'scripts/lib/runner-guardian.ts',
       'scripts/lib/temp-home.ts',
       'scripts/lib/test-home.ts',
