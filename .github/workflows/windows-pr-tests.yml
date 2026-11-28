@@ -1,33 +1,12 @@
 name: Windows PR Tests
 
-# Pull requests run the TypeScript test lanes on Linux only, so a Windows
-# defect (a path compared with `/`, a database handle the OS will not release,
-# an escaped path literal) reached main twice before anyone saw it. This runs
-# the API unit lane and the root scripts lane on Windows for the paths where
-# those defects lived.
-#
-# Advisory by design: it is not a required context in the main ruleset
-# (docs/reference/ci.md, "Branch protection / required checks") and no gate
-# lists it in `needs`, so a slow or starved Windows runner can delay the
-# signal but never a merge. There is no macOS pull-request job for the same
-# reason: macOS runners queued for 24 minutes on a trivial job here. The daily
-# run of native-bun-qualification.yml covers macOS and the full Windows suites.
+# EXPERIMENT (#2661), not for merge. One fresh VM per cell, so the tools the first
+# install.sh layout case loads from C: are cold: does a saturated C: turn that cold first
+# case into a 13 s one?
 on:
   pull_request:
     branches: [main]
     paths:
-      - apps/api/**
-      - apps/shared/**
-      - scripts/**
-      - packages/**
-      # Inputs that change what runs on Windows without touching the four trees above.
-      - bun.lock
-      - package.json
-      - .bun-version
-      - crates/**
-      - .github/actions/setup-mango/**
-      - .github/actions/local-runtime/**
-      - .github/actions/rust-cache/**
       - .github/workflows/windows-pr-tests.yml
 
 permissions:
@@ -39,18 +18,18 @@ concurrency:
 
 jobs:
   windows-tests:
-    name: Windows API and scripts tests
+    name: Cold first case, ${{ matrix.condition }} ${{ matrix.round }}
     runs-on: windows-latest
-    # Bun setup can wait four minutes for a republished canary asset. Around
-    # it: a cold Windows cargo build of the runtime, then two lanes that
-    # measured about 3 and 8 minutes.
-    timeout-minutes: 50
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        condition: [quiet, saturated]
+        round: [1, 2, 3]
     defaults:
       run:
         shell: bash
     steps:
-      # Tests compare tracked bytes; a CRLF checkout would be a defect of the
-      # runner, not of the change.
       - name: Preserve tracked source bytes
         run: git config --global core.autocrlf false
 
@@ -61,106 +40,59 @@ jobs:
       - id: mango
         uses: $/.github/actions/setup-mango
 
-      # API unit tests that reach Local spawn the cargo-built runtime; without
-      # it they fail on "no mangostudio-runtime binary" rather than on the
-      # change. Built here because no job of this workflow produces a Windows one.
-      - uses: $/.github/actions/local-runtime
-
-      # 18 of about 500 runs of this job lost a spawn-bound test to the 15 s default
-      # timeout (#2661). The first case of install-ps1-layout and of install-sh-layout
-      # took 13 to 17 s while the cases after it took 0.15 to 2 s: a first start that
-      # decays over three cases is something cold, and Defender real-time protection is
-      # off on this image. This step starts the same tools twice and reads the trees
-      # they load from, before any test runs, and prints `[windows-cold-start]` lines.
-      # It tests the cold-start hypothesis only: 3 of the 18 jobs were slow across many
-      # tests at once, minutes in, and a probe at minute 0 cannot see that.
-      #
-      # What to compare across runs, green ones included (14 of 93 jobs showed a slow
-      # first case before the install.ps1 warm-up, so the signal is in passing runs). A
-      # `start ... COLD` line, or a `read ...` line of several seconds, names the cold
-      # component and its cost on that VM; the first install-ps1-layout and
-      # install-sh-layout cases in the lanes below should then take about as long as
-      # their second cases (under 3 s), because this step has paid for the start. If
-      # every line here is fast and the first cases still take 13 s or more, the cost is
-      # not the tools or their files: look at the symlink and archive work those cases
-      # do first. Advisory, so it never fails the job.
-      - name: Time first starts of the layout test tools
+      - name: Quiet the host
+        if: matrix.condition == 'quiet'
         continue-on-error: true
-        timeout-minutes: 5
-        run: bun scripts/ci/windows-cold-start.ts
-
-      # The first two sampled jobs (#2661) showed the same thing five to six minutes in:
-      # Defender's engine at up to 16% of the four cores, then the Storage Service
-      # (StorSvc) at up to 28%, with C: at 100% busy or more for one to two minutes. Git
-      # Bash, PowerShell and gh all start from C:, so that queue delays every spawn the
-      # lanes make. Neither service does anything the lanes need on a VM that is thrown
-      # away. After the probe, so its first-start timings stay comparable across runs.
-      # Advisory: each command tolerates a failure, and the last lines print the result.
-      - name: Stop Windows background work that competes with the lanes
-        continue-on-error: true
-        timeout-minutes: 2
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
-          Stop-Service -Name StorSvc -Force
-          Set-Service -Name StorSvc -StartupType Disabled
-          Set-MpPreference -DisableRealtimeMonitoring $true -ScanScheduleDay 8 -DisableCatchupQuickScan $true -DisableCatchupFullScan $true
-          $defenderTasks = '\Microsoft\Windows\Windows Defender\'
-          Get-ScheduledTask -TaskPath $defenderTasks | Disable-ScheduledTask | Out-Null
-          # The engine still ran for about 20 s in every sampled job, 470 to 570 s after the
-          # job started and next to the Windows Update service: a definition update, which
-          # path and process exclusions did not change (tried). Updates are pointless on a
-          # VM that lives for one job, so the update services stop too.
-          Set-MpPreference -SignatureScheduleDay 8 -SignatureUpdateInterval 0 -SignatureDisableUpdateOnStartupWithoutEngine $true
-          foreach ($service in 'wuauserv', 'UsoSvc') {
+          foreach ($service in 'StorSvc', 'wuauserv', 'UsoSvc') {
             Stop-Service -Name $service -Force
             Set-Service -Name $service -StartupType Disabled
           }
-          '[windows-quiet] StorSvc ' + (Get-Service StorSvc).Status + ', start type ' + (Get-Service StorSvc).StartType
-          '[windows-quiet] update services: ' + ((Get-Service wuauserv, UsoSvc | ForEach-Object { $_.Name + '=' + $_.Status + '/' + $_.StartType }) -join ', ')
-          '[windows-quiet] Defender tasks: ' + ((Get-ScheduledTask -TaskPath $defenderTasks | ForEach-Object { $_.TaskName + '=' + $_.State }) -join ', ')
-          $status = Get-MpComputerStatus
-          $preference = Get-MpPreference
-          '[windows-quiet] Defender status: mode=' + $status.AMRunningMode + ' realtime=' + $status.RealTimeProtectionEnabled + ' onaccess=' + $status.OnAccessProtectionEnabled + ' behavior=' + $status.BehaviorMonitorEnabled + ' ioav=' + $status.IoavProtectionEnabled + ' tamper=' + $status.IsTamperProtected
-          '[windows-quiet] Defender signatures: version=' + $status.AntivirusSignatureVersion + ' updated=' + $status.AntivirusSignatureLastUpdated + ' scheduleDay=' + $preference.SignatureScheduleDay + ' interval=' + $preference.SignatureUpdateInterval
           exit 0
 
-      # 3 of the 18 jobs that timed out (#2661) were slow across many tests at once,
-      # minutes into the run, with both lane workers 5 to 10 times slower in the same
-      # window. A probe at minute 0 cannot see that. This records CPU, free memory, disk
-      # busy time and the three busiest processes every 5 s in the background until the
-      # stop step below. It starts after the probe above so its own PowerShell neither
-      # warms the tools the probe times nor competes with that probe for the CPU.
-      # Advisory: it can only add a log, never fail the job.
+      # Readers of everything on C: except Git for Windows, which has to stay cold: it is
+      # what the first case loads.
+      - name: Saturate C with cold reads
+        if: matrix.condition == 'saturated'
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $roots = @('C:\Windows\System32', 'C:\Windows\SysWOW64', 'C:\Windows\WinSxS', 'C:\ProgramData', 'C:\Program Files (x86)', 'C:\hostedtoolcache')
+          $roots += @(Get-ChildItem 'C:\Program Files' -Directory | Where-Object { $_.Name -ne 'Git' } | ForEach-Object { $_.FullName })
+          $groups = 0..7 | ForEach-Object { $index = $_; ,@($roots | Where-Object { [array]::IndexOf($roots, $_) % 8 -eq $index }) }
+          foreach ($group in $groups) {
+            if ($group.Count -eq 0) { continue }
+            $list = ($group | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ','
+            $script = "foreach (`$root in @($list)) { Get-ChildItem -LiteralPath `$root -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes(`$_.FullName) } catch { } } }"
+            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', $script
+          }
+          Start-Sleep -Seconds 8
+          '[experiment] readers started: ' + @(Get-Process powershell).Count + ' powershell processes'
+          exit 0
+
       - name: Start the host load sampler
         continue-on-error: true
         timeout-minutes: 2
         run: bun scripts/ci/windows-load-sampler.ts start
 
-      - name: API unit lane
-        run: bun run --filter @mangostudio/api test:unit
+      - name: Cold run, then two warm runs
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          CELL: ${{ matrix.condition }} ${{ matrix.round }}
+        run: |
+          for run in cold warm1 warm2; do
+            start=$(date +%s)
+            bun test scripts/tests/install-sh-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
+            first=$(grep -E '\((pass|fail)\) install\.sh layout' "$RUNNER_TEMP/exp.log" | head -3 | grep -oE '\((pass|fail)\)|\[[0-9.]+ms\]' | tr '\n' ' ')
+            echo "[experiment] $CELL $run: $(( $(date +%s) - start )) s, $(grep -cE '^\(fail\)' "$RUNNER_TEMP/exp.log" || true) failed, first three cases: $first| slowest ms: $(grep -oE '\[[0-9]+\.[0-9]+ms\]' "$RUNNER_TEMP/exp.log" | tr -d '[]ms' | sort -n | tail -3 | tr '\n' ' ')"
+          done
 
-      # Runs even when the API lane failed, so one push shows both failures.
-      - name: Root scripts lane
-        if: ${{ !cancelled() && steps.mango.outcome == 'success' }}
-        run: bun run test:scripts:workers
-
-      # Prints only the stretches worth reading: CPU or a disk above 90% for 10 s or
-      # more, and any gap in the samples (a paused host leaves one). Runs after a failed
-      # or cancelled lane too, because that is when the numbers are wanted.
       - name: Print the host load around slow stretches
         if: ${{ always() }}
         continue-on-error: true
         timeout-minutes: 2
         run: bun scripts/ci/windows-load-sampler.ts stop
-
-      - name: Upload the host load samples
-        if: ${{ always() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-load-samples
-          path: ${{ runner.temp }}/windows-load-sampler/samples.log
-          retention-days: 3
-          if-no-files-found: ignore
