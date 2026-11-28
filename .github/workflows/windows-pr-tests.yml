@@ -89,6 +89,28 @@ jobs:
         timeout-minutes: 5
         run: bun scripts/ci/windows-cold-start.ts
 
+      # The first two sampled jobs (#2661) showed the same thing five to six minutes in:
+      # Defender's engine at up to 16% of the four cores, then the Storage Service
+      # (StorSvc) at up to 28%, with C: at 100% busy or more for one to two minutes. Git
+      # Bash, PowerShell and gh all start from C:, so that queue delays every spawn the
+      # lanes make. Neither service does anything the lanes need on a VM that is thrown
+      # away. After the probe, so its first-start timings stay comparable across runs.
+      # Advisory: each command tolerates a failure, and the last lines print the result.
+      - name: Stop Windows background work that competes with the lanes
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Stop-Service -Name StorSvc -Force
+          Set-Service -Name StorSvc -StartupType Disabled
+          Set-MpPreference -DisableRealtimeMonitoring $true -ScanScheduleDay 8 -DisableCatchupQuickScan $true -DisableCatchupFullScan $true
+          $defenderTasks = '\Microsoft\Windows\Windows Defender\'
+          Get-ScheduledTask -TaskPath $defenderTasks | Disable-ScheduledTask | Out-Null
+          '[windows-quiet] StorSvc ' + (Get-Service StorSvc).Status + ', start type ' + (Get-Service StorSvc).StartType
+          '[windows-quiet] Defender tasks: ' + ((Get-ScheduledTask -TaskPath $defenderTasks | ForEach-Object { $_.TaskName + '=' + $_.State }) -join ', ')
+          exit 0
+
       # 3 of the 18 jobs that timed out (#2661) were slow across many tests at once,
       # minutes into the run, with both lane workers 5 to 10 times slower in the same
       # window. A probe at minute 0 cannot see that. This records CPU, free memory, disk
