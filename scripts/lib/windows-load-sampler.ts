@@ -10,6 +10,8 @@ const BUSY_PERCENT = 90;
 const MIN_SPAN_MS = 10_000;
 /** Samples further apart than this mean the sampler did not run: a paused host. */
 const STALL_GAP_MS = 2 * INTERVAL_MS;
+/** Percent of all cores above which the busiest `svchost` is worth one service lookup. */
+const SERVICE_HOST_MIN_CPU = 2;
 /** One cap on what the stop step prints; the whole log is in the artifact. */
 const MAX_REPORT_LINES = 60;
 
@@ -134,7 +136,7 @@ export function samplerScript(logPath: string, drives: readonly string[]): strin
     "$ErrorActionPreference = 'Stop'; [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::InvariantCulture",
     `$log = ${quote(logPath)}; $cores = [Environment]::ProcessorCount`,
     'function Read-Cpu { $m = @{}; foreach ($p in [Diagnostics.Process]::GetProcesses()) { try { $m[$p.Id] = @($p.ProcessName, $p.TotalProcessorTime.TotalSeconds) } catch { } finally { $p.Dispose() } }; $m }',
-    '$previous = Read-Cpu; $clock = [Diagnostics.Stopwatch]::StartNew(); $last = 0; $count = 0',
+    '$previous = Read-Cpu; $clock = [Diagnostics.Stopwatch]::StartNew(); $last = 0; $count = 0; $servicesOf = @{}',
     'try { while ($true) {',
     // Next multiple of the interval, so a slow read does not push later samples back.
     `  $count++; $wait = ($count * ${INTERVAL_MS}) - $clock.ElapsedMilliseconds; if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }`,
@@ -143,8 +145,16 @@ export function samplerScript(logPath: string, drives: readonly string[]): strin
     '  $memory = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes',
     `  $disks = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_LogicalDisk -Filter "${filter}" | ForEach-Object { 'disk[{0}]={1:0.0}%,queue={2}' -f $_.Name, $_.PercentDiskTime, $_.CurrentDiskQueueLength })`,
     '  $now = Read-Cpu; $rows = @()',
-    '  foreach ($id in $now.Keys) { if ($previous.ContainsKey($id) -and ($previous[$id][0] -eq $now[$id][0])) { $rows += [pscustomobject]@{ name = $now[$id][0]; cpu = 100 * ($now[$id][1] - $previous[$id][1]) / ($seconds * $cores) } } }',
+    '  foreach ($id in $now.Keys) { if ($previous.ContainsKey($id) -and ($previous[$id][0] -eq $now[$id][0])) { $rows += [pscustomobject]@{ id = $id; name = $now[$id][0]; cpu = 100 * ($now[$id][1] - $previous[$id][1]) / ($seconds * $cores) } } }',
     '  $previous = $now',
+    // Every Windows service host is "svchost", so the busiest one is named by the services it
+    // hosts (Windows Update, Search, ...). Looked up once per pid, and only when it is busy.
+    // (`$host` is a PowerShell automatic variable, hence the longer name.)
+    `  $busiestHost = $rows | Where-Object { $_.name -eq 'svchost' } | Sort-Object cpu -Descending | Select-Object -First 1`,
+    `  if ($busiestHost -and ($busiestHost.cpu -ge ${SERVICE_HOST_MIN_CPU})) {`,
+    `    if (-not $servicesOf.ContainsKey($busiestHost.id)) { $servicesOf[$busiestHost.id] = @(Get-CimInstance Win32_Service -Filter "ProcessId = $($busiestHost.id)" | ForEach-Object { $_.Name }) -join '+' }`,
+    `    if ($servicesOf[$busiestHost.id]) { $busiestHost.name = 'svchost(' + $servicesOf[$busiestHost.id] + ')' }`,
+    '  }',
     "  $top = @($rows | Group-Object name | ForEach-Object { [pscustomobject]@{ name = $_.Name -replace '[\\s;=]+', '_'; cpu = ($_.Group | Measure-Object cpu -Sum).Sum } } | Sort-Object cpu -Descending | Select-Object -First 3 | ForEach-Object { '{0}:{1:0.0}' -f $_.name, $_.cpu }) -join ';'",
     "  $line = '{0} cpu={1:0.0} availMB={2} {3} top={4}' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ'), $cpu, $memory, ($disks -join ' '), $(if ($top) { $top } else { '-' })",
     '  [IO.File]::AppendAllText($log, $line + "`n")',
