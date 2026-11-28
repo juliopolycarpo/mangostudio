@@ -1008,8 +1008,10 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
   }
 
   // A lock freed mid-wait must be taken within a poll interval, not up to a second later.
-  // Released right after the wait notice, the old one-second poll returns ~1000 ms later; the
-  // bound is loose enough for a slow Windows shell and far below that.
+  // The poll interval the script settled on is asserted directly. Released right after the
+  // wait notice, the old one-second poll returns ~1000 ms later, so off Windows a 700 ms bound
+  // shows it too. On Windows each pass starts two MSYS processes, which alone took 1003 ms and
+  // 1403 ms on loaded runners: no bound there separates the two polls, so it only catches a hang.
   test('acquire_version_lock takes a lock freed mid-wait within a fraction of a second', async () => {
     const root = tempDir('mango-lock-poll-');
     const lock = await holdLauncherLock(root, '0.1.0');
@@ -1017,7 +1019,7 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
       cmd: [
         BASH,
         '-c',
-        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; acquire_version_lock "$2" 0.1.0 && echo acquired`,
+        `${IS_WINDOWS ? FIXTURE_LINUX_UNAME : ''}\nsource "$1"; acquire_version_lock "$2" 0.1.0 && echo "acquired poll=$INSTALL_LOCK_POLL_MS" >&2`,
         'lock-poll-fixture',
         shellPath(INSTALL_SH),
         shellPath(root),
@@ -1033,11 +1035,18 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
       const exitCode = await waiter.exited;
       const elapsed = performance.now() - releasedAt;
 
-      expect(exitCode, await new Response(waiter.stderr).text()).toBe(0);
+      // stdout already has a reader (the wait notice), so the fixture reports on stderr.
+      const stderr = await new Response(waiter.stderr).text();
+      expect(exitCode, stderr).toBe(0);
+      expect(
+        stderr,
+        `(acquire_version_lock): expected a 200 ms poll, "acquired poll=200" | received: ${JSON.stringify(stderr)}`
+      ).toContain('acquired poll=200');
+      const boundMs = IS_WINDOWS ? 5000 : 700;
       expect(
         elapsed,
-        `expected acquire_version_lock to return within 700 ms of the lock being released | received: ${Math.round(elapsed)} ms`
-      ).toBeLessThan(700);
+        `expected acquire_version_lock to return within ${boundMs} ms of the lock being released | received: ${Math.round(elapsed)} ms`
+      ).toBeLessThan(boundMs);
     } finally {
       waiter.kill('SIGKILL');
     }
