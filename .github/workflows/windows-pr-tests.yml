@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        condition: [quiet, saturated]
+        condition: [saturated, warmed-saturated]
         round: [1, 2, 3]
     defaults:
       run:
@@ -52,10 +52,17 @@ jobs:
           }
           exit 0
 
+      # The probe that main runs before the lanes: starts the tools and reads their trees.
+      - name: Warm the tools first
+        if: matrix.condition == 'warmed-saturated'
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bun scripts/ci/windows-cold-start.ts
+
       # Readers of everything on C: except Git for Windows, which has to stay cold: it is
       # what the first case loads.
       - name: Saturate C with cold reads
-        if: matrix.condition == 'saturated'
+        if: contains(matrix.condition, 'saturated')
         continue-on-error: true
         shell: powershell
         run: |
@@ -86,7 +93,7 @@ jobs:
         run: |
           for run in cold warm1 warm2; do
             start=$(date +%s)
-            bun test scripts/tests/install-sh-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
+            bun test --timeout 120000 scripts/tests/install-sh-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
             first=$(grep -E '\((pass|fail)\) install\.sh layout' "$RUNNER_TEMP/exp.log" | head -3 | grep -oE '\((pass|fail)\)|\[[0-9.]+ms\]' | tr '\n' ' ')
             echo "[experiment] $CELL $run: $(( $(date +%s) - start )) s, $(grep -cE '^\(fail\)' "$RUNNER_TEMP/exp.log" || true) failed, first three cases: $first| slowest ms: $(grep -oE '\[[0-9]+\.[0-9]+ms\]' "$RUNNER_TEMP/exp.log" | tr -d '[]ms' | sort -n | tail -3 | tr '\n' ' ')"
           done
