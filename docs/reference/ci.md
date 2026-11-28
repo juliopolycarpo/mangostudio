@@ -646,6 +646,15 @@ over 10 s between samples, which is what a paused VM leaves. The whole log is up
 log but never fail the job. A `[windows-load]` window that coincides with the slow tests names the
 cause (a process, a disk, memory); a stall with quiet counters on either side points at the host.
 
+The first two sampled jobs showed the same window five to six minutes in: Defender's engine
+(`MsMpEng`) at up to 16% of the four cores, then the Storage Service (`svchost(StorSvc)`) at up to
+28%, with `C:` at 100% busy or more for one to two minutes while `D:`, the workspace, stayed idle.
+Git Bash, PowerShell and `gh` start from `C:`. A step between the probe and the sampler therefore
+stops and disables `StorSvc`, turns off Defender's real-time and scheduled scans and disables its
+scheduled tasks, and prints the result as `[windows-quiet]` lines. It is advisory. If a
+`[windows-load]` window still names one of those processes, the step did not take effect on that
+image.
+
 ## Workflow hygiene
 
 `scripts/tests/workflow-hygiene.unit.test.ts` enforces repository-wide workflow

@@ -224,6 +224,17 @@ describe('Windows PR test workflow', () => {
     expect(jobs.match(/^ {2}[\w-]+:\s*$/gm), 'job keys').toEqual(['  windows-tests:']);
   });
 
+  test('background services are stopped after the probe and before the sampler, as an advisory step', () => {
+    const quiet = stepWith('Stop-Service -Name StorSvc');
+    expect(quiet).toContain('continue-on-error: true');
+    expect(quiet).toContain('Set-MpPreference');
+    const at = workflow.indexOf('Stop-Service -Name StorSvc');
+    // After the probe, whose first-start timings must not depend on it; before the sampler, so
+    // the samples show the lanes without the services.
+    expect(at).toBeGreaterThan(workflow.indexOf('windows-cold-start.ts'));
+    expect(at).toBeLessThan(workflow.indexOf('windows-load-sampler.ts start'));
+  });
+
   test('every sampler step is advisory, and the stop and upload steps run after a failure', () => {
     const start = stepWith('windows-load-sampler.ts start');
     const stop = stepWith('windows-load-sampler.ts stop');
