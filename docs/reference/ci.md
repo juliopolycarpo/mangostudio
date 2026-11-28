@@ -651,9 +651,15 @@ The first two sampled jobs showed the same window five to six minutes in: Defend
 28%, with `C:` at 100% busy or more for one to two minutes while `D:`, the workspace, stayed idle.
 Git Bash, PowerShell and `gh` start from `C:`. A step between the probe and the sampler therefore
 stops and disables `StorSvc`, turns off Defender's real-time and scheduled scans and disables its
-scheduled tasks, and prints the result as `[windows-quiet]` lines. It is advisory. If a
-`[windows-load]` window still names one of those processes, the step did not take effect on that
-image.
+scheduled tasks, stops and disables the Windows Update services (`wuauserv`, `UsoSvc`), and prints
+the result as `[windows-quiet]` lines, including Defender's protection state and signature version.
+It is advisory. If a `[windows-load]` window still names `StorSvc` or `wuauserv`, the step did not
+take effect on that image.
+
+One burst is expected to remain: about 450 s after the job starts, `MsMpEng` runs for some 20 s on
+a VM whose signatures are days old (the `[windows-quiet] Defender signatures` line shows their
+date). It is a definition update that Defender fetches itself, so stopping Windows Update does not
+prevent it, and path or process exclusions do not change it (measured in #2784).
 
 ## Workflow hygiene
 
