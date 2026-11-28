@@ -23,8 +23,13 @@ import {
   runParallel,
   type RunResult,
   runSequential,
+  warn,
 } from './lib/runner';
-import { RUNTIME_BINARY_DIGEST_ENV, runtimeBinaryDigestEnv } from './lib/runtime-binary-digest';
+import {
+  missingRuntimeBinaryNotice,
+  RUNTIME_BINARY_DIGEST_ENV,
+  runtimeBinaryDigestEnv,
+} from './lib/runtime-binary-digest';
 import {
   missingRustTools,
   planRustLane,
@@ -287,7 +292,8 @@ const protocolTask = runProtocol
  * `test:unit` and hashes only the binary's path, so without the digest a
  * replaced or rebuilt binary replays the pass recorded against the old one.
  * Taken once, before Turbo starts, however many commands the phase runs. With
- * no binary the env is unchanged and the tests report that themselves.
+ * no binary the env is unchanged and the tests report that themselves, about 300
+ * times over, so one warning here names the missing build first.
  */
 let unitPhaseEnv: Promise<Record<string, string>> | undefined;
 
@@ -299,6 +305,14 @@ function unitLaneEnv(): Promise<Record<string, string>> {
       const sha256 = digest[RUNTIME_BINARY_DIGEST_ENV];
       if (sha256)
         info(`  runtime binary sha256 ${sha256.slice(0, 12)}… keys the cached API unit tests`);
+      const notice = missingRuntimeBinaryNotice();
+      if (notice) {
+        warn(`  ${notice}`);
+        // The lane prints thousands of lines after this; a failed run ends on it again.
+        process.on('exit', (code) => {
+          if (code !== 0) warn(`\n${notice}`);
+        });
+      }
       return { ...laneEnv, ...digest };
     } catch (caught) {
       return fatal(caught instanceof Error ? caught.message : String(caught));

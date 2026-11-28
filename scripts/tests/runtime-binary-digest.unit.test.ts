@@ -22,6 +22,8 @@ import {
 } from '../../apps/api/src/lib/runtime-paths';
 import { ROOT_DIR } from '../lib/config';
 import {
+  laneRuntimeBinaryCandidates,
+  missingRuntimeBinaryNotice,
   resolveLaneRuntimeBinary,
   RUNTIME_BINARY_DIGEST_ENV,
   runtimeBinaryDigestEnv,
@@ -262,6 +264,57 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
     expect(tie, `expected debug to win a tie, as the hub's resolver does | received: ${tie}`).toBe(
       debugDigest
     );
+  });
+});
+
+describe('missingRuntimeBinaryNotice', () => {
+  test('says nothing when a build resolves', async () => {
+    const root = await scratchRoot();
+    await mkdir(join(root, 'target', 'debug'), { recursive: true });
+    await writeFile(join(root, 'target', 'debug', 'mangostudio-runtime'), 'built');
+
+    const notice = missingRuntimeBinaryNotice({}, root, 'linux');
+
+    expect(notice, `expected no notice beside a debug build | received: ${notice}`).toBeNull();
+  });
+
+  test('names both profile paths and the build command when nothing is built', async () => {
+    const root = await scratchRoot();
+
+    const notice = missingRuntimeBinaryNotice({}, root, 'linux');
+
+    expect(notice).toBe(
+      `No mangostudio-runtime binary at ${join(root, 'target', 'debug', 'mangostudio-runtime')} or ${join(root, 'target', 'release', 'mangostudio-runtime')}: ` +
+        'the API unit cases that reach Local will fail. To run them, build it with ' +
+        '"cargo build -p mangostudio-runtime --locked" or name one with MANGOSTUDIO_RUNTIME_BINARY.'
+    );
+  });
+
+  test('names only the override when the variable points at a missing file', async () => {
+    const root = await scratchRoot();
+    const missing = join(root, 'never-built');
+
+    const notice = missingRuntimeBinaryNotice(
+      { MANGOSTUDIO_RUNTIME_BINARY: missing },
+      root,
+      'linux'
+    );
+
+    expect(notice).toBe(
+      `No mangostudio-runtime binary at ${missing}: the API unit cases that reach Local will fail. ` +
+        'To run them, MANGOSTUDIO_RUNTIME_BINARY names it; build that file or unset the variable.'
+    );
+  });
+
+  test('looks for the .exe name on Windows', async () => {
+    const root = await scratchRoot();
+
+    const candidates = laneRuntimeBinaryCandidates({}, root, 'win32');
+
+    expect(candidates).toEqual([
+      join(root, 'target', 'debug', 'mangostudio-runtime.exe'),
+      join(root, 'target', 'release', 'mangostudio-runtime.exe'),
+    ]);
   });
 });
 
