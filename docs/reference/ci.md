@@ -633,6 +633,20 @@ layout tests spawn twice, reads the trees they load from, and prints the Defende
 after it took under 2 s (#2661). A `COLD` start line or a multi-second `read` line names the cold
 component; the first cases of those two files should then match their second cases.
 
+The step is also the mitigation. An experiment on fresh VMs, one per measurement, timed the first
+`install-sh-layout` case with `C:` quiet or saturated by reads:
+
+| Tools                  | `C:`      | First case                      |
+| ---------------------- | --------- | ------------------------------- |
+| Cold                   | Quiet     | 1.1 to 1.5 s                    |
+| Cold                   | Saturated | 5.4 to 6.9 s, on six of six VMs |
+| Warmed by this step    | Saturated | 1.7 to 2.4 s                    |
+| Second run of the file | Either    | 0.6 to 1.3 s                    |
+
+A cold start costs four to six times more on a saturated system drive, and neither condition alone
+is slow. The lanes had both: tools nothing had started yet, and the background work described
+below holding `C:` at 100% busy. Keep the step before the lanes.
+
 Three of the 18 timed-out jobs were slow across many tests at once, minutes into the run, which a
 probe at minute 0 cannot see. A sampler (`scripts/ci/windows-load-sampler.ts`, logic in
 `scripts/lib/windows-load-sampler.ts`) therefore starts after the probe, before the API lane, as a
