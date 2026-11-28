@@ -107,19 +107,22 @@ jobs:
           Set-MpPreference -DisableRealtimeMonitoring $true -ScanScheduleDay 8 -DisableCatchupQuickScan $true -DisableCatchupFullScan $true
           $defenderTasks = '\Microsoft\Windows\Windows Defender\'
           Get-ScheduledTask -TaskPath $defenderTasks | Disable-ScheduledTask | Out-Null
-          # The engine still ran for 15 to 20 s in every sampled job, each time while the
-          # installer layout tests were creating and starting new executables and scripts.
-          # Those files live under the temp and workspace directories and are started by
-          # these processes, so neither is scanned, and nothing is held for a cloud verdict.
-          Add-MpPreference -ExclusionPath $env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE
-          Add-MpPreference -ExclusionProcess 'bun.exe', 'powershell.exe', 'pwsh.exe', 'bash.exe', 'sh.exe', 'git.exe', 'tar.exe'
-          Set-MpPreference -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -DisableScriptScanning $true -DisableBlockAtFirstSeen $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend
+          # The engine still ran for about 20 s in every sampled job, 470 to 570 s after the
+          # job started and next to the Windows Update service: a definition update, which
+          # path and process exclusions did not change (tried). Updates are pointless on a
+          # VM that lives for one job, so the update services stop too.
+          Set-MpPreference -SignatureScheduleDay 8 -SignatureUpdateInterval 0 -SignatureDisableUpdateOnStartupWithoutEngine $true
+          foreach ($service in 'wuauserv', 'UsoSvc') {
+            Stop-Service -Name $service -Force
+            Set-Service -Name $service -StartupType Disabled
+          }
           '[windows-quiet] StorSvc ' + (Get-Service StorSvc).Status + ', start type ' + (Get-Service StorSvc).StartType
+          '[windows-quiet] update services: ' + ((Get-Service wuauserv, UsoSvc | ForEach-Object { $_.Name + '=' + $_.Status + '/' + $_.StartType }) -join ', ')
           '[windows-quiet] Defender tasks: ' + ((Get-ScheduledTask -TaskPath $defenderTasks | ForEach-Object { $_.TaskName + '=' + $_.State }) -join ', ')
           $status = Get-MpComputerStatus
           $preference = Get-MpPreference
           '[windows-quiet] Defender status: mode=' + $status.AMRunningMode + ' realtime=' + $status.RealTimeProtectionEnabled + ' onaccess=' + $status.OnAccessProtectionEnabled + ' behavior=' + $status.BehaviorMonitorEnabled + ' ioav=' + $status.IoavProtectionEnabled + ' tamper=' + $status.IsTamperProtected
-          '[windows-quiet] Defender settings: maps=' + $preference.MAPSReporting + ' blockAtFirstSeenOff=' + $preference.DisableBlockAtFirstSeen + ' scriptScanningOff=' + $preference.DisableScriptScanning + ' pathExclusions=' + @($preference.ExclusionPath).Count + ' processExclusions=' + @($preference.ExclusionProcess).Count
+          '[windows-quiet] Defender signatures: version=' + $status.AntivirusSignatureVersion + ' updated=' + $status.AntivirusSignatureLastUpdated + ' scheduleDay=' + $preference.SignatureScheduleDay + ' interval=' + $preference.SignatureUpdateInterval
           exit 0
 
       # 3 of the 18 jobs that timed out (#2661) were slow across many tests at once,
