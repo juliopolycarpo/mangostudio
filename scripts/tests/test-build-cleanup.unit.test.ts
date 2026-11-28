@@ -50,6 +50,11 @@ function readSmokeEvents(eventsPath: string): SmokeEvent[] {
     .map((line) => JSON.parse(line) as SmokeEvent);
 }
 
+/** The event names the fake hub logged, in order. */
+function eventNames(eventsPath: string): string[] {
+  return readSmokeEvents(eventsPath).map(({ event }) => event);
+}
+
 describe('readSmokeEvents', () => {
   test('a missing events file reads as no events', () => {
     expect(readSmokeEvents(join(tmpdir(), 'mango-build-smoke-absent', 'events.jsonl'))).toEqual([]);
@@ -139,38 +144,62 @@ async function stageBuildSmoke(executable = true): Promise<{
   return { script, eventsPath: join(root, 'events.jsonl'), tempDir };
 }
 
+/** How often a lost port race is retried before the test reports the failure. */
+const PORT_RACE_ATTEMPTS = 3;
+
+/** Runs the staged smoke script against a just-released loopback port, until it exits or times out. */
+async function spawnSmokeOnFreshPort(script: string, eventsPath: string, tempDir: string) {
+  const reservation = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() });
+  const port = reservation.port as number;
+  await reservation.stop(true);
+  const spawnedAt = performance.now();
+  const smoke = Bun.spawn([process.execPath, script], {
+    env: {
+      ...process.env,
+      API_PORT: String(port),
+      FAKE_BUILD_SMOKE_EVENTS: eventsPath,
+      PLATFORM: 'linux-x64',
+      VERSION: '1.2.3',
+      TMPDIR: tempDir,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+    timeout: 10_000,
+  });
+  const [out, err, code] = await Promise.all([
+    readTimedText(smoke.stdout, spawnedAt),
+    readTimedText(smoke.stderr, spawnedAt),
+    smoke.exited,
+  ]);
+  return {
+    port,
+    out,
+    err,
+    code,
+    signalCode: smoke.signalCode,
+    elapsedMs: performance.now() - spawnedAt,
+  };
+}
+
 describe('test-build foreground server cleanup', () => {
   test.skipIf(process.platform === 'win32')(
     'a failed first HTTP assertion exits nonzero only after its server stops and releases the port',
     async () => {
       const { script, eventsPath, tempDir } = await stageBuildSmoke();
-      const reservation = Bun.serve({
-        port: 0,
-        hostname: '127.0.0.1',
-        fetch: () => new Response(),
-      });
-      const port = reservation.port as number;
-      await reservation.stop(true);
-      const spawnedAt = performance.now();
-      const smoke = Bun.spawn([process.execPath, script], {
-        env: {
-          ...process.env,
-          API_PORT: String(port),
-          FAKE_BUILD_SMOKE_EVENTS: eventsPath,
-          PLATFORM: 'linux-x64',
-          VERSION: '1.2.3',
-          TMPDIR: tempDir,
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-        timeout: 10_000,
-      });
-      const [out, err, code] = await Promise.all([
-        readTimedText(smoke.stdout, spawnedAt),
-        readTimedText(smoke.stderr, spawnedAt),
-        smoke.exited,
-      ]);
-      const elapsedMs = performance.now() - spawnedAt;
+      // The port is reserved by binding and releasing it, so a neighbouring process can take
+      // the number before the hub binds it. That is the harness losing a race, not the smoke
+      // failing: the hub logs `bind-failed` and the smoke now fails at once, so take a fresh port.
+      let attempt = 0;
+      let run: Awaited<ReturnType<typeof spawnSmokeOnFreshPort>>;
+      do {
+        attempt += 1;
+        rmSync(eventsPath, { force: true });
+        run = await spawnSmokeOnFreshPort(script, eventsPath, tempDir);
+      } while (
+        attempt < PORT_RACE_ATTEMPTS &&
+        readSmokeEvents(eventsPath).some(({ event }) => event === 'bind-failed')
+      );
+      const { port, out, err, code, elapsedMs, signalCode } = run;
       const stdout = out.text;
       const stderr = err.text;
       const events = readSmokeEvents(eventsPath);
@@ -184,7 +213,7 @@ describe('test-build foreground server cleanup', () => {
         throw new Error(
           describeSmokeStall({
             code,
-            signal: smoke.signalCode,
+            signal: signalCode,
             elapsedMs,
             firstOutputMs: firstChunks.length > 0 ? Math.min(...firstChunks) : null,
             stdout,
@@ -209,6 +238,58 @@ describe('test-build foreground server cleanup', () => {
 
       const nextServer = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response() });
       await nextServer.stop(true);
+    },
+    15_000
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    'a hub that exits before listening fails the smoke at once instead of waiting out the health budget',
+    async () => {
+      const { script, eventsPath, tempDir } = await stageBuildSmoke();
+      // The port a neighbouring process took between the reservation and the hub's bind (#2762).
+      // It answers 404, so the health probe neither succeeds nor is refused: only the hub's exit
+      // can end the wait early.
+      const thief = Bun.serve({
+        port: 0,
+        hostname: '127.0.0.1',
+        fetch: () => new Response('not the hub', { status: 404 }),
+      });
+      try {
+        const spawnedAt = performance.now();
+        const smoke = Bun.spawn([process.execPath, script], {
+          env: {
+            ...process.env,
+            API_PORT: String(thief.port),
+            FAKE_BUILD_SMOKE_EVENTS: eventsPath,
+            PLATFORM: 'linux-x64',
+            VERSION: '1.2.3',
+            TMPDIR: tempDir,
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+          // Well under the 30 s health budget and over a loaded runner's normal start.
+          timeout: 8_000,
+        });
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(smoke.stdout).text(),
+          new Response(smoke.stderr).text(),
+          smoke.exited,
+        ]);
+        const elapsedMs = Math.round(performance.now() - spawnedAt);
+        const received = `exit ${code} (${smoke.signalCode}) after ${elapsedMs}ms. Output:\n${stdout}${stderr}`;
+        expect(
+          eventNames(eventsPath),
+          `expected the fake hub to boot and fail its bind on port ${thief.port}`
+        ).toEqual(['boot', 'bind-failed']);
+        expect(
+          stderr,
+          `expected the smoke to name the hub's exit before readiness | received: ${received}`
+        ).toContain('hub exited with code 4 before /api/health answered');
+        expect(code, `expected exit 1 | received: ${received}`).toBe(1);
+        expect(readdirSync(tempDir)).toEqual([]);
+      } finally {
+        await thief.stop(true);
+      }
     },
     15_000
   );
