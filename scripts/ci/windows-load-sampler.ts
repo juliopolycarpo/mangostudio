@@ -3,8 +3,7 @@
 // one (#2661). `start` launches a detached PowerShell that appends a line to samples.log every
 // 5 s; `stop` ends it and prints CPU or disk at 90% or more for 10 s, and gaps between samples.
 // Advisory: always exits 0. Reasoning and formats: scripts/lib/windows-load-sampler.ts.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -17,8 +16,16 @@ import {
   stopSampler,
 } from '../lib/windows-load-sampler';
 
-const directory =
-  process.argv[3] ?? join(process.env.RUNNER_TEMP ?? tmpdir(), 'windows-load-sampler');
+// The runner's own temp directory or one the caller names: never the shared OS temp directory,
+// where another user could pre-create the files this writes.
+const parent = process.argv[3] ?? process.env.RUNNER_TEMP;
+if (!parent) {
+  console.log(
+    '[windows-load] expected a directory argument or RUNNER_TEMP | received: neither, nothing sampled'
+  );
+  process.exit(0);
+}
+const directory = process.argv[3] ?? join(parent, 'windows-load-sampler');
 const logPath = join(directory, 'samples.log');
 const recordPath = join(directory, 'sampler.json');
 const powershell = join(
@@ -65,9 +72,19 @@ function start(): void {
   console.log(`[windows-load] sampling every 5 s into ${logPath} (pid ${pid})`);
 }
 
+/** The file's text, or nothing when it is absent: one read, no existence check to race. */
+function readIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
 function stop(): void {
-  if (existsSync(recordPath)) {
-    const record = JSON.parse(readFileSync(recordPath, 'utf8'));
+  const recorded = readIfPresent(recordPath);
+  if (recorded !== undefined) {
+    const record = JSON.parse(recorded);
     console.log(
       stopSampler(record, lookupProcess, (pid) => {
         Bun.spawnSync(['taskkill', '/PID', String(pid), '/F'], {
@@ -79,7 +96,7 @@ function stop(): void {
   } else {
     console.log(`[windows-load] no sampler record at ${recordPath}: the start step did not run`);
   }
-  const text = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '';
+  const text = readIfPresent(logPath) ?? '';
   const samples = text
     .split('\n')
     .map(parseSampleLine)
