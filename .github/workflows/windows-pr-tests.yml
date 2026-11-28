@@ -123,13 +123,65 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/ci/windows-load-sampler.ts start
 
-      - name: API unit lane
-        run: bun run --filter @mangostudio/api test:unit
+      # EXPERIMENT (#2661), not for merge: the two spawn-bound layout files three times each
+      # with the host quiet, with Defender scanning and the Storage Service running, and with
+      # C: saturated by cold reads. Prints the slowest cases of every run.
+      - name: Experiment, quiet host
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          for run in 1 2 3; do
+            start=$(date +%s)
+            bun test scripts/tests/install-sh-layout.unit.test.ts scripts/tests/install-ps1-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
+            echo "[experiment] quiet run $run: $(( $(date +%s) - start )) s, $(grep -cE '^\(fail\)' "$RUNNER_TEMP/exp.log" || true) failed, slowest ms: $(grep -oE '\[[0-9]+\.[0-9]+ms\]' "$RUNNER_TEMP/exp.log" | tr -d '[]ms' | sort -n | tail -4 | tr '\n' ' ')"
+          done
 
-      # Runs even when the API lane failed, so one push shows both failures.
-      - name: Root scripts lane
-        if: ${{ !cancelled() && steps.mango.outcome == 'success' }}
-        run: bun run test:scripts:workers
+      - name: Experiment, start Defender scan and Storage Service
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Set-Service -Name StorSvc -StartupType Manual
+          Start-Service -Name StorSvc
+          Set-MpPreference -DisableRealtimeMonitoring $false
+          Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Start-MpScan -ScanType QuickScan'
+          '[experiment] StorSvc ' + (Get-Service StorSvc).Status + ', realtime disabled: ' + (Get-MpPreference).DisableRealtimeMonitoring
+          exit 0
+
+      - name: Experiment, Defender and Storage Service busy
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          for run in 1 2 3; do
+            start=$(date +%s)
+            bun test scripts/tests/install-sh-layout.unit.test.ts scripts/tests/install-ps1-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
+            echo "[experiment] defender run $run: $(( $(date +%s) - start )) s, $(grep -cE '^\(fail\)' "$RUNNER_TEMP/exp.log" || true) failed, slowest ms: $(grep -oE '\[[0-9]+\.[0-9]+ms\]' "$RUNNER_TEMP/exp.log" | tr -d '[]ms' | sort -n | tail -4 | tr '\n' ' ')"
+          done
+
+      - name: Experiment, start cold reads of C
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          foreach ($root in 'C:\Windows\System32', 'C:\Windows\SysWOW64', 'C:\Program Files', 'C:\Program Files (x86)', 'C:\ProgramData', 'C:\Windows\WinSxS') {
+            $script = "Get-ChildItem -LiteralPath '$root' -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { try { [void][IO.File]::ReadAllBytes(`$_.FullName) } catch { } }"
+            Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',$script
+          }
+          '[experiment] started 6 readers'
+          exit 0
+
+      - name: Experiment, C saturated by reads
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          for run in 1 2 3; do
+            start=$(date +%s)
+            bun test scripts/tests/install-sh-layout.unit.test.ts scripts/tests/install-ps1-layout.unit.test.ts > "$RUNNER_TEMP/exp.log" 2>&1 || true
+            echo "[experiment] disk run $run: $(( $(date +%s) - start )) s, $(grep -cE '^\(fail\)' "$RUNNER_TEMP/exp.log" || true) failed, slowest ms: $(grep -oE '\[[0-9]+\.[0-9]+ms\]' "$RUNNER_TEMP/exp.log" | tr -d '[]ms' | sort -n | tail -4 | tr '\n' ' ')"
+          done
 
       # Prints only the stretches worth reading: CPU or a disk above 90% for 10 s or
       # more, and any gap in the samples (a paused host leaves one). Runs after a failed
