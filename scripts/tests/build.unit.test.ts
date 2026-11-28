@@ -60,7 +60,128 @@ describe('discardStandaloneReadme', () => {
   });
 });
 
+// A preload written to a temp directory has no node_modules above it. A bare package name in
+// it sends Bun's auto-install to the npm registry, so the cases below waited on the network and
+// timed out when it stalled. The preloads name the module by the file it resolves to here.
+const FRONTEND_BUILD_HOST = pathToFileURL(
+  Bun.resolveSync('@mangostudio/shared/frontend-build/host', ROOT_DIR)
+).href;
+
+/** Preload that reports uncacheable frontend inputs, so the script skips its planning step. */
+function uncacheableInputsPreload(): string {
+  return `
+        import { mock } from 'bun:test';
+        function fakeUncacheableFrontendInputs() { return ['--cache=local:,remote:']; }
+        function fakeFrontendBuildHost() { return { frontendBuildCacheArguments: fakeUncacheableFrontendInputs }; }
+        mock.module(${JSON.stringify(FRONTEND_BUILD_HOST)}, fakeFrontendBuildHost);
+      `;
+}
+
+/** Preload that moves the checkout to `root` and answers Turbo commands for one scenario. */
+function fakeTurboPreload(root: string, scenario: string): string {
+  const dist = join(root, 'apps/frontend/dist');
+  const metafile = join(root, 'apps/frontend/dist-metafile.json');
+  const config = pathToFileURL(join(ROOT_DIR, 'scripts/lib/config.ts')).href;
+  return `
+        import { mock } from 'bun:test';
+        import { writeFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        const config = ${JSON.stringify(config)};
+        const originalConfig = await import(config);
+        const root = ${JSON.stringify(root)};
+        const dist = ${JSON.stringify(dist)};
+        const metafile = ${JSON.stringify(metafile)};
+        const scenario = ${JSON.stringify(scenario)};
+        function fakeCheckoutConfig() { return { ...originalConfig, ROOT_DIR: root }; }
+        function fakeFrontendCachePolicy() {
+          return { frontendBuildCacheArguments: () => scenario === 'uncacheable' ? ['--cache=local:,remote:'] : [] };
+        }
+        function runFakeTurbo(input) {
+          const command = Array.isArray(input) ? input : input.cmd;
+          if (command[0] !== 'turbo') throw new Error('expected a Turbo command');
+          const plan = !Array.isArray(input) && input.stdout === 'pipe';
+          if (plan) {
+            writeFileSync(join(root, 'planned'), JSON.stringify(command));
+            if (scenario === 'plan-error') {
+              const diagnostic = 'expected a workspace | received missing directory';
+              return { stdout: new Response('').body, stderr: new Response(diagnostic).body, exited: Promise.resolve(17) };
+            }
+            const packageName = scenario === 'api' ? 'api' : 'frontend';
+            const summary = JSON.stringify({ tasks: [{ taskId: '@mangostudio/' + packageName + '#build', directory: 'apps/' + packageName }] });
+            return { stdout: new Response(summary).body, stderr: new Response('').body, exited: Promise.resolve(0) };
+          }
+          writeFileSync(join(root, 'executed'), JSON.stringify(command));
+          if (scenario === 'frontend') {
+            writeFileSync(join(dist, 'index.html'), 'cached bundle');
+            writeFileSync(metafile, 'cached metadata');
+          }
+          return { pid: 100, exited: Promise.resolve(0), kill() {} };
+        }
+        mock.module(config, fakeCheckoutConfig);
+        mock.module(${JSON.stringify(FRONTEND_BUILD_HOST)}, fakeFrontendCachePolicy);
+        const nativeSpawn = Bun.spawn;
+        Bun.spawn = (input, options) => {
+          const command = Array.isArray(input) ? input : input.cmd;
+          return command[0] === 'turbo' ? runFakeTurbo(input) : nativeSpawn(input, options);
+        };
+      `;
+}
+
+/** Stands in for the npm registry: answers 404 and keeps what it was asked. */
+class FakeRegistry {
+  readonly requests: string[] = [];
+  private readonly server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch: (request) => {
+      this.requests.push(`${request.method} ${new URL(request.url).pathname}`);
+      return new Response('{"error":"Not found"}', { status: 404 });
+    },
+  });
+
+  get url(): string {
+    return `http://127.0.0.1:${this.server.port}/`;
+  }
+
+  stop(): Promise<void> {
+    return this.server.stop(true);
+  }
+}
+
 describe('build script', () => {
+  test.each([
+    ['uncacheable inputs', () => uncacheableInputsPreload()],
+    ['fake Turbo', (directory: string) => fakeTurboPreload(directory, 'frontend')],
+  ] as const)('the %s preload asks the package registry for nothing', async (_, source) => {
+    const registry = new FakeRegistry();
+    const directory = mkdtempSync(join(tmpdir(), 'mango-preload-registry-'));
+    try {
+      const preload = join(directory, 'preload.ts');
+      const entry = join(directory, 'entry.ts');
+      writeFileSync(preload, source(directory));
+      writeFileSync(entry, '');
+      // Not spawnSync: that would block the loop the fake registry answers on.
+      const child = Bun.spawn([process.execPath, '--preload', preload, entry], {
+        cwd: directory,
+        env: { ...process.env, BUN_CONFIG_REGISTRY: registry.url },
+        stdout: 'ignore',
+        stderr: 'pipe',
+      });
+      const [exitCode, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stderr).text(),
+      ]);
+      expect(exitCode, `(build script preload): expected exit 0 | received: ${stderr}`).toBe(0);
+      expect(
+        registry.requests,
+        `(build script preload): expected no registry request | received: ${registry.requests[0]}`
+      ).toEqual([]);
+    } finally {
+      await registry.stop();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('keeps only build-capable workspaces', () => {
     expect(selectBuildWorkspaces(['frontend', 'shared', 'api'])).toEqual({
       runnableWorkspaces: ['frontend', 'api'],
@@ -104,15 +225,7 @@ describe('build script', () => {
     const directory = mkdtempSync(join(tmpdir(), 'turbo-cache-arguments-'));
     try {
       const preload = join(directory, 'force-uncacheable.ts');
-      writeFileSync(
-        preload,
-        `
-        import { mock } from 'bun:test';
-        function fakeUncacheableFrontendInputs() { return ['--cache=local:,remote:']; }
-        function fakeFrontendBuildHost() { return { frontendBuildCacheArguments: fakeUncacheableFrontendInputs }; }
-        mock.module('@mangostudio/shared/frontend-build/host', fakeFrontendBuildHost);
-      `
-      );
+      writeFileSync(preload, uncacheableInputsPreload());
       const child = Bun.spawnSync(
         [
           process.execPath,
@@ -167,54 +280,8 @@ describe('build script', () => {
         mkdirSync(dist, { recursive: true });
         writeFileSync(join(dist, 'stale.js'), 'old');
         writeFileSync(metafile, 'old');
-        const config = pathToFileURL(join(ROOT_DIR, 'scripts/lib/config.ts')).href;
         const probe = join(root, 'fake-turbo.ts');
-        writeFileSync(
-          probe,
-          `
-        import { mock } from 'bun:test';
-        import { writeFileSync } from 'node:fs';
-        import { join } from 'node:path';
-        const config = ${JSON.stringify(config)};
-        const originalConfig = await import(config);
-        const root = ${JSON.stringify(root)};
-        const dist = ${JSON.stringify(dist)};
-        const metafile = ${JSON.stringify(metafile)};
-        const scenario = ${JSON.stringify(scenario)};
-        function fakeCheckoutConfig() { return { ...originalConfig, ROOT_DIR: root }; }
-        function fakeFrontendCachePolicy() {
-          return { frontendBuildCacheArguments: () => scenario === 'uncacheable' ? ['--cache=local:,remote:'] : [] };
-        }
-        function runFakeTurbo(input) {
-          const command = Array.isArray(input) ? input : input.cmd;
-          if (command[0] !== 'turbo') throw new Error('expected a Turbo command');
-          const plan = !Array.isArray(input) && input.stdout === 'pipe';
-          if (plan) {
-            writeFileSync(join(root, 'planned'), JSON.stringify(command));
-            if (scenario === 'plan-error') {
-              const diagnostic = 'expected a workspace | received missing directory';
-              return { stdout: new Response('').body, stderr: new Response(diagnostic).body, exited: Promise.resolve(17) };
-            }
-            const packageName = scenario === 'api' ? 'api' : 'frontend';
-            const summary = JSON.stringify({ tasks: [{ taskId: '@mangostudio/' + packageName + '#build', directory: 'apps/' + packageName }] });
-            return { stdout: new Response(summary).body, stderr: new Response('').body, exited: Promise.resolve(0) };
-          }
-          writeFileSync(join(root, 'executed'), JSON.stringify(command));
-          if (scenario === 'frontend') {
-            writeFileSync(join(dist, 'index.html'), 'cached bundle');
-            writeFileSync(metafile, 'cached metadata');
-          }
-          return { pid: 100, exited: Promise.resolve(0), kill() {} };
-        }
-        mock.module(config, fakeCheckoutConfig);
-        mock.module('@mangostudio/shared/frontend-build/host', fakeFrontendCachePolicy);
-        const nativeSpawn = Bun.spawn;
-        Bun.spawn = (input, options) => {
-          const command = Array.isArray(input) ? input : input.cmd;
-          return command[0] === 'turbo' ? runFakeTurbo(input) : nativeSpawn(input, options);
-        };
-      `
-        );
+        writeFileSync(probe, fakeTurboPreload(root, scenario));
         const result = Bun.spawnSync(
           [process.execPath, '--preload', probe, join(ROOT_DIR, 'scripts/build-turbo.ts'), ...args],
           { cwd: root, stdout: 'pipe', stderr: 'pipe' }
