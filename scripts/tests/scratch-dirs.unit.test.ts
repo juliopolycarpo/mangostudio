@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { testTempEnv } from '../lib/test-home';
 import { createScratchDirs, useScratchDirs } from './support/scratch-dirs';
 
@@ -112,7 +113,7 @@ describe('a scope whose tests are all filtered out', () => {
       });
       return readdirSync(scoped);
     } finally {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeTreeWithRetry(root);
     }
   }
 

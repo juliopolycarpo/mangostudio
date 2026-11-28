@@ -1,4 +1,3 @@
-import { rmSync } from 'node:fs';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +8,7 @@ import {
   runNativeCommand,
   snapshotNativeProcesses,
 } from '../lib/native-bun-qualification-process';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { homeEnv } from '../lib/temp-home';
 import { assertBenchmarkPlatform } from './benchmark-platform';
 
@@ -199,7 +199,7 @@ export async function runtimeVersion(
       throw new Error('version output: expected settled read | received: cleanup deadline');
     const version = output.trim();
     if (!version) throw new Error('expected nonempty version output');
-    rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    removeTreeWithRetry(home);
     return version;
   } catch (cause) {
     throw new RuntimeVersionError(

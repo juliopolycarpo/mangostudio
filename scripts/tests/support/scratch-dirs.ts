@@ -13,9 +13,11 @@
  */
 
 import { afterAll, afterEach } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { removeTreeWithRetry } from '../../lib/remove-tree';
 
 /** Creates directories under the temp directory and removes every one on request. */
 export interface ScratchDirs {
@@ -48,7 +50,8 @@ export function createScratchDirs(tmpRoot: () => string = tmpdir): ScratchDirs {
     },
     removeAll() {
       for (const dir of made.splice(0)) {
-        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        // Not `rmSync` with `maxRetries`: Bun ignores the option.
+        removeTreeWithRetry(dir);
       }
     },
   };

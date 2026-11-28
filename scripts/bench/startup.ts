@@ -5,7 +5,7 @@
  * fresh database; it does not empty the OS page cache.
  * Example: bun scripts/bench/startup.ts <binary> --runs 20 --warmups 2 --resources --json
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -21,6 +21,7 @@ import {
   type ProcessResourceObservation,
   startProcessResourceMonitor,
 } from '../lib/process-resource-monitor';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { sha256OfFile } from '../lib/script-guards';
 import {
   BenchmarkChildScope,
@@ -334,7 +335,7 @@ async function main(): Promise<void> {
         cleanupError = `Startup cleanup unconfirmed; retained home ${home}`;
       } else if (!sharedHome) {
         try {
-          await rm(home, { recursive: true, force: true, maxRetries: 5 });
+          removeTreeWithRetry(home);
         } catch (error) {
           cleanupError = String(error);
         }
@@ -370,7 +371,7 @@ async function main(): Promise<void> {
     cancellation.dispose();
     if (sharedHome && sharedHomeSafe) {
       try {
-        await rm(sharedHome, { recursive: true, force: true, maxRetries: 5 });
+        removeTreeWithRetry(sharedHome);
       } catch (error) {
         cleanupError = String(error);
       }
