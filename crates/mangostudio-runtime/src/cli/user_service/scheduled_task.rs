@@ -81,50 +81,114 @@ pub(super) fn capture_slot_orphans(slot: &SlotProcesses<'_>) -> String {
         .replace("SHIM_PATH", &ps_quote(slot.shim))
 }
 
+/// How long a kill gets to show in a fresh snapshot before the process it
+/// targeted is reported as a survivor, whatever `$deadline` says.
+///
+/// `Stop-Process` only requests the termination, and the stop wait, the
+/// snapshot and the survivor wait share one `$deadline`, so the first kill can
+/// land with that budget spent. Measured on a Windows x64 host, a kill showed
+/// in a fresh query within 85 to 315 ms; 2 s is six times that.
+pub(super) const KILL_GRACE: Duration = Duration::from_secs(2);
+
+/// What the script can spend past `$deadline` besides [`KILL_GRACE`]: the slot
+/// orphan capture and the first pass before the first kill, and the last pass,
+/// which may start just before the loop's end. A snapshot took 109 to 198 ms
+/// on a host with about 210 processes, so each of the three gets 0.5 s.
+pub(super) const TREE_PASS_ALLOWANCE: Duration = Duration::from_millis(1_500);
+
+/// The least time one pass of [`terminate_runner_tree`]'s loop takes, in
+/// milliseconds: a pass that already spent this long does not sleep again.
+const TREE_PASS_FLOOR_MS: u64 = 250;
+
 /// Terminates every process `$runners` or `$orphans` started, directly or
 /// not, and the orphans themselves, and fails unless all of them, and any
-/// runner that survived the stop, have exited by `$deadline`.
+/// runner that survived the stop, have exited by `$deadline` (or
+/// [`KILL_GRACE`] after the first kill, whichever is later).
 ///
 /// A child keeps its parent's id after the parent exits, so the tree is
 /// walked from the recorded runners even once `Stop-ScheduledTask` has ended
-/// them. Windows reuses process ids, so identity is the id plus its creation
+/// them. A tree member can start a child after any snapshot, so one snapshot
+/// is not enough: each pass takes a fresh one, walks it from the roots and
+/// from every member recorded so far, dead ones included, adds the new
+/// descendants, and kills every live member. The loop ends on the first pass
+/// that finds nothing left to kill, or when `$stopBy` has passed, the later of
+/// `$deadline` and [`KILL_GRACE`] after the first kill: no pass starts after
+/// it, but at least one completes after the first kill, and whatever that
+/// last pass saw listed is named, a late descendant included. `$stopBy` is
+/// fixed at the first kill, so a tree that keeps producing children cannot
+/// hold the verb past it. A kill is always requested, even when `$deadline`
+/// is spent on entry.
+///
+/// Windows reuses process ids, so identity is the id plus its creation
 /// time: a child created before its supposed parent, or after another
 /// process took the parent's id, is not in the tree, and an id is terminated
-/// only while the process holding it is still the one recorded. This
+/// only while the process holding it is still the one recorded. Each
+/// recorded member also keeps an upper bound on its children's creation
+/// times across passes: the earliest creation time seen on another process
+/// holding its id, or else the moment a pass first saw it gone. A dead
+/// process starts no child, and a child created before its parent died keeps
+/// the parent's id, so such a child is below the bound; a child above it
+/// belongs to whoever reused the id, even when that process has exited by the
+/// next pass. Both times come from the system clock, like `CreationDate`. This
 /// command's own ancestors are never terminated: a `service stop` issued from
 /// inside the runtime it would stop reports that runtime as still running
-/// instead of ending itself.
+/// instead of ending itself, and a pass whose only live members are those
+/// ancestors ends at once rather than waiting out the deadline.
 ///
 /// Usage: `format!("$deadline = ...\n{}\n{}", capture_runners(name), terminate_runner_tree())`.
-pub(super) fn terminate_runner_tree() -> &'static str {
-    "$processes = @(Get-CimInstance Win32_Process)\n\
-     $byId = @{}\n\
-     foreach ($process in $processes) { $byId[[uint32]$process.ProcessId] = $process }\n\
-     $ancestors = @{}\n\
-     $cursor = $byId[[uint32]$PID]\n\
-     while (($null -ne $cursor) -and -not $ancestors.ContainsKey([uint32]$cursor.ProcessId)) { $ancestors[[uint32]$cursor.ProcessId] = $true; $cursor = $byId[[uint32]$cursor.ParentProcessId] }\n\
+pub(super) fn terminate_runner_tree() -> String {
+    "$killGraceMs = KILL_GRACE_MS\n\
+     function Get-RunnerTreeKey($member) { [string]$member.ProcessId + '@' + $member.CreationDate.Ticks }\n\
      $roots = @(@($runners) + @($orphans) | Where-Object { $null -ne $_ })\n\
      $tree = @{}\n\
-     $frontier = $roots\n\
-     while ($frontier.Count -gt 0) {\n\
-       $next = @()\n\
-       foreach ($parent in $frontier) {\n\
-         $holder = $byId[[uint32]$parent.ProcessId]\n\
-         $reusedAt = if (($null -ne $holder) -and ($holder.CreationDate -ne $parent.CreationDate)) { $holder.CreationDate } else { $null }\n\
-         foreach ($child in $processes) {\n\
-           if (($child.ParentProcessId -eq $parent.ProcessId) -and ($child.CreationDate -ge $parent.CreationDate) -and (($null -eq $reusedAt) -or ($child.CreationDate -lt $reusedAt)) -and -not $tree.ContainsKey([uint32]$child.ProcessId)) { $tree[[uint32]$child.ProcessId] = $child; $next += $child }\n\
-         }\n\
+     foreach ($root in $roots) { $tree[(Get-RunnerTreeKey $root)] = $root }\n\
+     $reusedAtOf = @{}\n\
+     $stopBy = $null\n\
+     $checkedAfterKill = $false\n\
+     while ($true) {\n\
+       if (($null -ne $stopBy) -and $checkedAfterKill -and ((Get-Date) -ge $stopBy)) { break }\n\
+       $passStarted = Get-Date\n\
+       $processes = @(Get-CimInstance Win32_Process)\n\
+       $observedAt = Get-Date\n\
+       if ($null -ne $stopBy) { $checkedAfterKill = $true }\n\
+       $byId = @{}\n\
+       $childrenOf = @{}\n\
+       foreach ($process in $processes) {\n\
+         $byId[[uint32]$process.ProcessId] = $process\n\
+         if (-not $childrenOf.ContainsKey([uint32]$process.ParentProcessId)) { $childrenOf[[uint32]$process.ParentProcessId] = [System.Collections.Generic.List[object]]::new() }\n\
+         $childrenOf[[uint32]$process.ParentProcessId].Add($process)\n\
        }\n\
-       $frontier = $next\n\
+       $ancestors = @{}\n\
+       $cursor = $byId[[uint32]$PID]\n\
+       while (($null -ne $cursor) -and -not $ancestors.ContainsKey([uint32]$cursor.ProcessId)) { $ancestors[[uint32]$cursor.ProcessId] = $true; $cursor = $byId[[uint32]$cursor.ParentProcessId] }\n\
+       $frontier = @($tree.Values)\n\
+       while ($frontier.Count -gt 0) {\n\
+         $next = @()\n\
+         foreach ($parent in $frontier) {\n\
+           $parentKey = Get-RunnerTreeKey $parent\n\
+           $holder = $byId[[uint32]$parent.ProcessId]\n\
+           if (($null -eq $holder) -or ($holder.CreationDate -ne $parent.CreationDate)) {\n\
+             $goneAt = if ($null -ne $holder) { $holder.CreationDate } else { $observedAt }\n\
+             if ((-not $reusedAtOf.ContainsKey($parentKey)) -or ($goneAt -lt $reusedAtOf[$parentKey])) { $reusedAtOf[$parentKey] = $goneAt }\n\
+           }\n\
+           $reusedAt = $reusedAtOf[$parentKey]\n\
+           foreach ($child in @($childrenOf[[uint32]$parent.ProcessId])) {\n\
+             if (($null -ne $child) -and ($child.CreationDate -ge $parent.CreationDate) -and (($null -eq $reusedAt) -or ($child.CreationDate -lt $reusedAt)) -and -not $tree.ContainsKey((Get-RunnerTreeKey $child))) { $tree[(Get-RunnerTreeKey $child)] = $child; $next += $child }\n\
+           }\n\
+         }\n\
+         $frontier = $next\n\
+       }\n\
+       $alive = @($tree.Values | Where-Object { $live = $byId[[uint32]$_.ProcessId]; ($null -ne $live) -and ($live.CreationDate -eq $_.CreationDate) })\n\
+       $killable = @($alive | Where-Object { -not $ancestors.ContainsKey([uint32]$_.ProcessId) })\n\
+       if ($killable.Count -eq 0) { break }\n\
+       if ($null -eq $stopBy) { $graceEnd = (Get-Date).AddMilliseconds($killGraceMs); $stopBy = if ($graceEnd -gt $deadline) { $graceEnd } else { $deadline } }\n\
+       foreach ($member in $killable) { Stop-Process -Id $member.ProcessId -Force -ErrorAction SilentlyContinue }\n\
+       $spentMs = ((Get-Date) - $passStarted).TotalMilliseconds\n\
+       if ($spentMs -lt PASS_FLOOR_MS) { Start-Sleep -Milliseconds ([int](PASS_FLOOR_MS - $spentMs)) }\n\
      }\n\
-     foreach ($root in $roots) { $tree[[uint32]$root.ProcessId] = $root }\n\
-     foreach ($id in @($tree.Keys)) { $live = $byId[$id]; if (($null -ne $live) -and ($live.CreationDate -eq $tree[$id].CreationDate) -and -not $ancestors.ContainsKey($id)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } }\n\
-     do {\n\
-       $alive = @($tree.Values | Where-Object { $live = Get-CimInstance Win32_Process -Filter \"ProcessId = $($_.ProcessId)\"; ($null -ne $live) -and ($live.CreationDate -eq $_.CreationDate) })\n\
-       if (($alive.Count -eq 0) -or ((Get-Date) -ge $deadline)) { break }\n\
-       Start-Sleep -Milliseconds 100\n\
-     } while ($true)\n\
      if ($alive.Count -gt 0) { throw ('Scheduled Task runtime process(es) ' + (($alive | ForEach-Object { [string]$_.ProcessId + ' ' + $_.Name }) -join ', ') + ' still running after the task stopped') }"
+        .replace("KILL_GRACE_MS", &KILL_GRACE.as_millis().to_string())
+        .replace("PASS_FLOOR_MS", &TREE_PASS_FLOOR_MS.to_string())
 }
 
 /// Builds one Scheduled Task verb; every stop, its wait, and the runner tree's
@@ -256,7 +320,7 @@ mod tests {
                 &script,
                 "while (((Get-ScheduledTask -TaskPath '\\' -TaskName 'MangoStudio Runtime').State",
             );
-            let kill = position(&script, "Stop-Process -Id $id -Force");
+            let kill = position(&script, "Stop-Process -Id $member.ProcessId -Force");
             let survivors = position(&script, "still running after the task stopped");
             assert!(
                 deadline < capture
@@ -337,16 +401,77 @@ mod tests {
     fn the_tree_walk_spares_this_commands_ancestors_and_reused_ids() {
         let terminate = super::terminate_runner_tree();
         for guard in [
-            "-not $ancestors.ContainsKey($id)",
+            "-not $ancestors.ContainsKey([uint32]$_.ProcessId)",
             "$child.CreationDate -ge $parent.CreationDate",
             "$child.CreationDate -lt $reusedAt",
-            "$live.CreationDate -eq $tree[$id].CreationDate",
             "$live.CreationDate -eq $_.CreationDate",
+            // A recorded dead member and a new child can share an id once Windows
+            // reuses it, so the tree is keyed by id and creation time together.
+            "$member.CreationDate.Ticks",
         ] {
             assert!(
                 terminate.contains(guard),
                 "expected the tree walk to guard with {guard:?} | received:\n{terminate}"
             );
         }
+        // The kill acts on the live, non-ancestor members only.
+        assert!(
+            position(
+                &terminate,
+                "$killable = @($alive | Where-Object { -not $ancestors"
+            ) < position(&terminate, "Stop-Process -Id $member.ProcessId"),
+            "expected the kill list to exclude ancestors before any Stop-Process | received:\n{terminate}"
+        );
+    }
+
+    /// The regression (#2776): one snapshot was walked and killed, so a child
+    /// started after it survived. Each pass checks the stop bound, then
+    /// snapshots again, walks from every recorded member, and only then kills;
+    /// the reuse bounds outlive the passes, and there is no second query of the
+    /// recorded set.
+    #[test]
+    fn every_pass_takes_a_fresh_snapshot_and_walks_from_every_recorded_member() {
+        let terminate = super::terminate_runner_tree();
+        let bounds = position(&terminate, "$reusedAtOf = @{}");
+        let loop_start = position(&terminate, "while ($true) {");
+        let stop = position(&terminate, "-ge $stopBy)) { break }");
+        let snapshot = position(&terminate, "$processes = @(Get-CimInstance Win32_Process)");
+        let walk = position(&terminate, "$frontier = @($tree.Values)");
+        let set_stop = position(&terminate, "$stopBy = if (");
+        let kill = position(&terminate, "Stop-Process -Id $member.ProcessId");
+        assert!(
+            bounds < loop_start
+                && loop_start < stop
+                && stop < snapshot
+                && snapshot < walk
+                && walk < set_stop
+                && set_stop < kill,
+            "expected bounds < loop < stop check < snapshot < walk < stop bound set < kill | \
+             received positions {bounds}, {loop_start}, {stop}, {snapshot}, {walk}, {set_stop}, \
+             {kill}"
+        );
+        assert_eq!(
+            terminate.matches("Get-CimInstance").count(),
+            1,
+            "expected the one snapshot query inside the loop and no per-process re-query | \
+             received:\n{terminate}"
+        );
+        let grace = format!("$killGraceMs = {}", super::KILL_GRACE.as_millis());
+        assert!(
+            terminate.contains(&grace),
+            "expected {grace:?} in the termination | received:\n{terminate}"
+        );
+    }
+
+    /// A pass whose snapshot already took the floor must not sleep on top.
+    #[test]
+    fn a_pass_sleeps_only_for_the_part_of_its_floor_the_snapshot_left() {
+        let terminate = super::terminate_runner_tree();
+        let spent = format!("$spentMs -lt {}", super::TREE_PASS_FLOOR_MS);
+        assert!(
+            terminate.contains(&spent) && !terminate.contains("Start-Sleep -Milliseconds 100"),
+            "expected a sleep only while the pass is under {spent:?} and no fixed sleep | \
+             received:\n{terminate}"
+        );
     }
 }

@@ -24,6 +24,12 @@ package(mangostudio-runtime) & (
   | test(=cli::native_operation::user_service::windows_tests::a_failing_script_reports_its_message_as_plain_text_not_clixml)
   | test(=cli::native_operation::user_service::windows_tests::the_runner_tree_is_terminated_after_the_runner_itself_is_gone)
   | test(=cli::native_operation::user_service::windows_tests::the_slot_fallback_ends_a_shim_run_that_no_task_started)
+  | test(=cli::native_operation::user_service::windows_tests::a_child_started_after_the_first_snapshot_is_terminated_too)
+  | test(=cli::native_operation::user_service::windows_tests::a_tree_is_terminated_when_the_deadline_is_spent_before_the_kill_lands)
+  | test(=cli::native_operation::user_service::windows_tests::a_survivor_of_a_kill_that_never_lands_is_named_after_the_grace)
+  | test(=cli::native_operation::user_service::windows_tests::a_tree_holding_only_this_commands_ancestors_fails_at_once_without_killing_them)
+  | test(=cli::native_operation::user_service::windows_tests::a_tree_that_keeps_producing_children_still_ends_at_the_fixed_stop)
+  | test(=cli::native_operation::user_service::windows_tests::a_reused_id_is_remembered_across_passes_and_a_real_orphan_is_still_killed)
 )
 '''
 test-group = 'windows-powershell-fixture'
