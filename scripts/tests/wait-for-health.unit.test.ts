@@ -115,6 +115,42 @@ describe('scripts/lib/wait-for-health', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
 
+    test('an aborted caller signal ends the wait with its reason, long before the budget', async () => {
+      const health = new FakeHealthSequence(Array.from({ length: 50 }, () => new Error('refused')));
+      const caller = new AbortController();
+      const startedAt = performance.now();
+      setTimeout(() => caller.abort(new Error('hub exited with code 4')), 30);
+
+      await expect(
+        waitForServerReady('http://localhost:1/api/health', {
+          budgetMs: 30_000,
+          intervalMs: 10,
+          fetch: health.fetch,
+          signal: caller.signal,
+        })
+      ).rejects.toThrow('hub exited with code 4');
+
+      const elapsedMs = performance.now() - startedAt;
+      expect(
+        elapsedMs,
+        `expected the wait to end within 2000ms of the abort | received: ${Math.round(elapsedMs)}ms`
+      ).toBeLessThan(2_000);
+    });
+
+    test('a signal already aborted rejects before any request', async () => {
+      const health = new FakeHealthSequence([new Response('ok')]);
+
+      await expect(
+        waitForServerReady('http://localhost:1/api/health', {
+          budgetMs: 1_000,
+          fetch: health.fetch,
+          signal: AbortSignal.abort(new Error('already gone')),
+        })
+      ).rejects.toThrow('already gone');
+
+      expect(health.calls).toBe(0);
+    });
+
     test('accepts 2xx headers when the response body has already errored', async () => {
       const response = erroredHealthResponse(200);
       await expect(response.body?.cancel()).rejects.toThrow('health body failed after headers');

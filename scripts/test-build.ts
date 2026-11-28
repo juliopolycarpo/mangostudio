@@ -709,11 +709,13 @@ async function smokeTest(): Promise<void> {
       // random value satisfies the runtime check without exposing a real key.
       BETTER_AUTH_SECRET: 'smoke-test-secret-at-least-32-characters-long',
     };
+    let hubExited: Promise<number> = Promise.resolve(-1);
+    let hubSignal: () => string | number | null = () => null;
     hub = new SmokeHub({
       spawn: () => {
         // The binary is a CLI; bare invocation prints help, so start the server
         // explicitly in the foreground (API_PORT is honored by `serve`).
-        return Bun.spawn({
+        const child = Bun.spawn({
           cmd: [binaryPath, 'serve'],
           cwd: tmpHome,
           detached: process.platform !== 'win32',
@@ -721,13 +723,38 @@ async function smokeTest(): Promise<void> {
           stdout: 'ignore',
           stderr: 'pipe',
         });
+        hubExited = child.exited;
+        hubSignal = () => child.signalCode;
+        return child;
       },
       ready: async () => {
         console.log('   Waiting for server to be ready...');
+        // A hub that exits before it answers (the port was taken, a bad config) will never
+        // answer, and the probe cannot tell it from a slow start: it would poll out its whole
+        // budget, longer than the caller's own deadline. The exit ends the wait at once.
+        const exitedFirst = new AbortController();
+        // The abort reason is the exit itself, so the catch below reports an exit only when
+        // the exit ended the wait: a hub that dies just after the budget ran out is still a
+        // readiness timeout.
+        const hubExit = new Error('hub exited before /api/health answered');
+        let exitCode: number | undefined;
+        void hubExited.then((code) => {
+          exitCode = code;
+          exitedFirst.abort(hubExit);
+        });
         try {
-          await waitForServerReady(`http://127.0.0.1:${PORT}/api/health`);
+          await waitForServerReady(`http://127.0.0.1:${PORT}/api/health`, {
+            signal: exitedFirst.signal,
+          });
         } catch (caught) {
-          fail(caught instanceof Error ? caught.message : String(caught));
+          if (caught !== hubExit) fail(caught instanceof Error ? caught.message : String(caught));
+          const stderr = hub?.errorText().trim();
+          const how = hubSignal() ? `was killed by ${hubSignal()}` : `exited with code ${exitCode}`;
+          fail(
+            `hub ${how} before /api/health answered on port ${PORT}${
+              stderr ? `\n     hub stderr: ${stderr.slice(-500)}` : ''
+            }`
+          );
         }
       },
     });

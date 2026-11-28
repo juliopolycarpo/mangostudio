@@ -34,6 +34,11 @@ export interface WaitForServerReadyOptions {
   intervalMs?: number;
   /** The request function. Defaults to the global `fetch`, read on every probe. */
   fetch?: HealthRequest;
+  /**
+   * Ends the wait early, rejecting with the signal's reason (or an abort error). For a caller that
+   * knows something the poll cannot, such as the server process having already exited.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -64,15 +69,21 @@ export async function waitForServerReady(
   const deadline = performance.now() + budgetMs;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), budgetMs);
+  const cancelled = options.signal;
+  const forwardCancel = () => controller.abort();
+  cancelled?.addEventListener('abort', forwardCancel, { once: true });
 
   try {
     while (performance.now() < deadline) {
+      cancelled?.throwIfAborted();
       if (await probeServerReady(url, controller.signal, options.fetch ?? fetch)) return;
+      cancelled?.throwIfAborted();
       const remainingMs = Math.max(0, deadline - performance.now());
       await Bun.sleep(Math.min(intervalMs, remainingMs));
     }
   } finally {
     clearTimeout(timeout);
+    cancelled?.removeEventListener('abort', forwardCancel);
     controller.abort();
   }
 
