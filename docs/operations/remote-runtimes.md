@@ -272,7 +272,10 @@ each verb then ends the `cmd.exe` shim and the runtime the runner started. It
 also ends any runtime left over from this home's slot, such as one started by
 hand through the shim or orphaned by an earlier stop, even when the task is not
 running. It fails rather than reporting success when any of them is still
-running. The complete operation has a 30-second cap; `service stop --force`
+running. The termination repeats on a fresh process snapshot until a pass finds
+nothing left to end, so a child a tree member starts mid-stop is ended too, and
+it gives every kill two seconds to show before it names a survivor, even when
+the stop wait has used up the budget. The complete operation has a 30-second cap; `service stop --force`
 skips the installer wait.
 
 Unlike systemd and launchd, which send `SIGTERM` and let a running installer

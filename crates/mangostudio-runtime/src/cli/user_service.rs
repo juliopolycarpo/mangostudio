@@ -578,7 +578,9 @@ pub(super) fn run(
 
 #[cfg(windows)]
 mod windows {
-    use super::scheduled_task::{SlotProcesses, TASK, ps_quote, verb_script};
+    use super::scheduled_task::{
+        KILL_GRACE, SlotProcesses, TASK, TREE_PASS_ALLOWANCE, ps_quote, verb_script,
+    };
     use super::*;
     use crate::runtime_home::lock::is_windows_access_denied;
     use crate::runtime_home::slot_dir;
@@ -587,8 +589,24 @@ mod windows {
 
     const MANAGER_TIMEOUT: Duration = Duration::from_secs(30);
     const UPDATE_SETTLE: Duration = Duration::from_secs(25);
-    /// PowerShell startup plus the verbs around the wait, reserved from the budget.
-    const VERB_MARGIN: Duration = Duration::from_secs(3);
+    /// PowerShell startup (about 1 s) and the verb run after the termination
+    /// (`Start-` or `Unregister-ScheduledTask`, under 1 s): what the script costs
+    /// outside its `$deadline`.
+    const SCRIPT_OVERHEAD: Duration = Duration::from_secs(3);
+    /// What the process timeout reserves after the script's wait. The script is
+    /// started `remaining` before the timeout and sets `$deadline = start + wait`,
+    /// where `wait = remaining - VERB_MARGIN`. Past `$deadline` it can still spend
+    /// `KILL_GRACE` (the loop's end is the first kill plus the grace, and no pass
+    /// starts after it) plus `TREE_PASS_ALLOWANCE` (orphan capture, first pass, last
+    /// pass), so it throws its survivor list at most `KILL_GRACE +
+    /// TREE_PASS_ALLOWANCE` = 3.5 s after `$deadline`, then runs the verb above.
+    /// That, with startup, must be strictly below the margin: 1 s startup + 3.5 s +
+    /// 1 s verb = 5.5 s < 6.5 s. Otherwise the process timeout fires first and the
+    /// operator gets a bare `TimedOut` instead of the survivors, with the task still
+    /// registered on `uninstall`.
+    const VERB_MARGIN: Duration = SCRIPT_OVERHEAD
+        .saturating_add(KILL_GRACE)
+        .saturating_add(TREE_PASS_ALLOWANCE);
 
     /// Executes a PowerShell script without interpolating it into a shell command line.
     /// Usage: `ProcessExec.run("Write-Output 'ready'")`.
@@ -959,17 +977,24 @@ mod windows_tests {
     // argv limit, and adding these to it failed with os error 206.
     const STALL_REPORT_HELPERS: &str =
         include_str!("../../tests/fixtures/windows-service-stall-report.ps1");
+    // Seams that shape what the tree termination sees: a stale first snapshot with a late
+    // child, and a kill that lands late or never (#2776). Dot-sourced for the same reason.
+    const TREE_SEAM_HELPERS: &str =
+        include_str!("../../tests/fixtures/windows-service-tree-seams.ps1");
 
-    /// Writes the lifetime helpers and the stall reports to a scratch directory and
-    /// returns the script lines that load them, after the progress preamble. The scratch
-    /// directory is returned too: it is removed when the caller drops it.
+    /// Writes the lifetime helpers, the stall reports and the tree seams to a scratch
+    /// directory and returns the script lines that load them, after the progress
+    /// preamble. The scratch directory is returned too: it is removed when the caller
+    /// drops it.
     fn dot_sourced_report_fixtures(label: &str) -> (crate::test_support::ScratchDir, Vec<String>) {
         let fixture = scratch_dir(label);
         let helpers = fixture.join("lifetimes.ps1");
         let reports = fixture.join("stall-report.ps1");
+        let seams = fixture.join("tree-seams.ps1");
         std::fs::write(&helpers, PROCESS_LIFETIME_HELPERS)
             .expect("write the lifetime helper fixture");
         std::fs::write(&reports, STALL_REPORT_HELPERS).expect("write the stall report fixture");
+        std::fs::write(&seams, TREE_SEAM_HELPERS).expect("write the tree seam fixture");
         let lines = vec![
             FIXTURE_SCRIPT_PREAMBLE.to_owned(),
             format!(
@@ -979,6 +1004,10 @@ mod windows_tests {
             format!(
                 ". {}",
                 super::scheduled_task::ps_quote(&reports.to_string_lossy())
+            ),
+            format!(
+                ". {}",
+                super::scheduled_task::ps_quote(&seams.to_string_lossy())
             ),
         ];
         (fixture, lines)
@@ -1188,9 +1217,17 @@ mod windows_tests {
         let wait = wait_in("AddMilliseconds", 1)
             .or_else(|| wait_in("AddSeconds", 1000))
             .unwrap_or_else(|| panic!("expected a stop wait in the verb | received: {}", calls[1]));
+        // The script can run past its `$deadline` by the kill grace plus the passes'
+        // allowance, then startup (about 1 s) and the verb after it (under 1 s) still
+        // have to fit: the margin must be strictly larger, or the process timeout fires
+        // before the script throws its survivor list.
+        let needed = Duration::from_secs(2)
+            + super::scheduled_task::KILL_GRACE
+            + super::scheduled_task::TREE_PASS_ALLOWANCE;
+        let margin = timeout.saturating_sub(wait);
         assert!(
-            timeout.saturating_sub(wait) >= Duration::from_secs(2),
-            "expected the stop wait to end at least 2s before the kill timeout {timeout:?} | received wait: {wait:?}"
+            margin > needed,
+            "expected the kill timeout {timeout:?} to outlast the stop wait {wait:?} by more than {needed:?} (startup, verb, kill grace, pass allowance) | received margin: {margin:?}"
         );
     }
 
@@ -1403,7 +1440,7 @@ mod windows_tests {
             // phase times plus each survivor's state with a retried kill's error kept.
             "$deadline = (Get-Date).AddSeconds(20)".to_owned(),
             "try {".to_owned(),
-            super::scheduled_task::terminate_runner_tree().to_owned(),
+            super::scheduled_task::terminate_runner_tree(),
             "} catch { throw ($_.Exception.Message + ' | discovery took ' + $discoveryMs + ' ms, cleanup ' + ($clock.ElapsedMilliseconds - $discoveryMs) + ' ms; survivors: ' + (Get-ServiceTestSurvivorReport @($alive))) }".to_owned(),
             "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5".to_owned(),
         ]);
@@ -1421,6 +1458,390 @@ mod windows_tests {
         .unwrap_or_else(|error| {
             panic!("expected runner {pid} and all captured descendants stopped | received: {error}")
         });
+    }
+
+    /// The runner the late-kill fixtures share with the tree test above: a `powershell.exe`
+    /// whose `cmd.exe` child runs a long-lived `ping`.
+    fn ping_runner_request() -> ProcessRequest {
+        ProcessRequest::new(
+            "powershell.exe",
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "& cmd.exe /d /c 'ping -n 120 127.0.0.1 >nul'",
+            ],
+        )
+    }
+
+    /// The script lines that record the stand-in runner's tree before the termination
+    /// runs: `$runners`, `$orphans`, the `$standIn` shell and leaf, and
+    /// `$serviceTestCaptured` for the receipt. One literal per line.
+    fn record_runner_tree_lines(pid: u32) -> Vec<String> {
+        vec![
+            format!("$runners = @(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\" -ErrorAction Stop)"),
+            format!("if ($runners.Count -ne 1) {{ throw ('expected one owned runner CIM row for PID {pid} | received: ' + $runners.Count) }}"),
+            "$orphans = @()".to_owned(),
+            "$standIn = Wait-ServiceTestRunnerTree $runners[0]".to_owned(),
+            "$serviceTestCaptured = @(Capture-ServiceTestIdentities (@($runners) + @($standIn.Shell) + @($standIn.Leaf)))".to_owned(),
+        ]
+    }
+
+    /// The regression for #2776's first gap: a tree member started a child after the
+    /// snapshot the walk used, so that child was neither killed nor reported and the
+    /// verb passed. The shell here waits for a gate file and starts its `ping` only
+    /// then; the seam creates the gate after the first snapshot is taken, waits for the
+    /// child to exist, and hands the script that stale snapshot. A second snapshot has
+    /// to find the child under its dead parent.
+    #[test]
+    fn a_child_started_after_the_first_snapshot_is_terminated_too() {
+        use super::windows::ProcessExec;
+
+        let (fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-late-child");
+        let gate = fixture.join("late-child.gate");
+        let shell_script = fixture.join("late-child.cmd");
+        std::fs::write(
+            &shell_script,
+            format!(
+                "@echo off\r\n:wait\r\nif exist \"{}\" goto late\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:late\r\nping -n 59 127.0.0.1 >nul\r\n",
+                gate.display()
+            ),
+        )
+        .expect("write the gated shell script");
+        // `call` keeps the separately quoted script path intact.
+        let request = ProcessRequest::new(
+            "cmd.exe",
+            [
+                std::ffi::OsString::from("/d"),
+                "/c".into(),
+                "call".into(),
+                shell_script.as_os_str().into(),
+            ],
+        );
+        let mut shell = WindowsFixture::spawn(&request).expect("the gated shell starts");
+        let pid = shell.id();
+        script_lines.extend([
+            format!("$runners = @(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\" -ErrorAction Stop)"),
+            format!("if ($runners.Count -ne 1) {{ throw ('expected one owned shell CIM row for PID {pid} | received: ' + $runners.Count) }}"),
+            "$orphans = @()".to_owned(),
+            "$serviceTestCaptured = @(Capture-ServiceTestIdentities @($runners))".to_owned(),
+            "$deadline = (Get-Date).AddSeconds(20)".to_owned(),
+            format!(
+                "Use-ServiceTestLateChild {pid} {} '-n 59'",
+                super::scheduled_task::ps_quote(&gate.to_string_lossy())
+            ),
+            super::scheduled_task::terminate_runner_tree(),
+            // The late child was never in the snapshot the first pass walked: it joins the
+            // receipt here, so a child the termination missed shows up as a survivor.
+            "$late = $global:ServiceTestLate.child".to_owned(),
+            "$serviceTestCaptured = @($serviceTestCaptured) + @(Capture-ServiceTestIdentities @($late))".to_owned(),
+            "$receipt = Get-ServiceTestReceipt $serviceTestCaptured".to_owned(),
+            // Leave nothing behind when the termination missed it.
+            "Complete-ServiceTestKills @($late.ProcessId)".to_owned(),
+            "$receipt | ConvertTo-Json -Compress -Depth 5".to_owned(),
+        ]);
+        let script = script_lines.join("\n");
+        inspect_then_cleanup(&mut shell, |shell| {
+            shell.start()?;
+            let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+            if !ok {
+                return Err(io::Error::other(format!(
+                    "expected the termination to end the shell {pid} and its late child | received: {output}"
+                )));
+            }
+            ensure_stopped(&output).map_err(io::Error::other)
+        })
+        .unwrap_or_else(|error| {
+            panic!(
+                "expected shell {pid} and the child it started after the snapshot stopped | received: {error}"
+            )
+        });
+    }
+
+    /// The regression for #2776's second gap: with the shared `$deadline` already spent,
+    /// the survivor check ran once right after an asynchronous `Stop-Process`. The seam
+    /// makes each kill land `KILL_GRACE / 2` after its request, so only a check that
+    /// waits out the grace sees the tree gone and the verb does not throw.
+    #[test]
+    fn a_tree_is_terminated_when_the_deadline_is_spent_before_the_kill_lands() {
+        use super::scheduled_task::{KILL_GRACE, terminate_runner_tree};
+        use super::windows::ProcessExec;
+
+        let mut runner = WindowsFixture::spawn(&ping_runner_request())
+            .expect("the owned stand-in runner starts");
+        let pid = runner.id();
+        let (_fixture, mut script_lines) =
+            dot_sourced_report_fixtures("win-service-expired-deadline");
+        script_lines.extend(record_runner_tree_lines(pid));
+        script_lines.extend([
+            format!("Use-ServiceTestDelayedKill {}", KILL_GRACE.as_millis() / 2),
+            // The stop wait and the snapshot have used the whole budget by now.
+            "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
+            terminate_runner_tree(),
+            "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5"
+                .to_owned(),
+        ]);
+        let script = script_lines.join("\n");
+        inspect_then_cleanup(&mut runner, |runner| {
+            runner.start()?;
+            let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+            if !ok {
+                return Err(io::Error::other(format!(
+                    "expected a kill that lands within the grace to leave no survivor with the deadline spent | received: {output}"
+                )));
+            }
+            ensure_stopped(&output).map_err(io::Error::other)
+        })
+        .unwrap_or_else(|error| {
+            panic!("expected runner {pid} and its tree stopped after a late kill | received: {error}")
+        });
+    }
+
+    /// A process whose kill never lands is still reported, named by id and image, but only
+    /// after the kill had its grace: the failure means "survived a kill", not "checked
+    /// too early".
+    #[test]
+    fn a_survivor_of_a_kill_that_never_lands_is_named_after_the_grace() {
+        use super::scheduled_task::{KILL_GRACE, terminate_runner_tree};
+        use super::windows::ProcessExec;
+
+        let mut runner = WindowsFixture::spawn(&ping_runner_request())
+            .expect("the owned stand-in runner starts");
+        let pid = runner.id();
+        let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-late-survivor");
+        script_lines.extend(record_runner_tree_lines(pid));
+        script_lines.extend([
+            "Use-ServiceTestDelayedKill -1".to_owned(),
+            "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
+            "$failure = $null; $clock = [Diagnostics.Stopwatch]::StartNew()".to_owned(),
+            "try {".to_owned(),
+            terminate_runner_tree(),
+            "} catch { $failure = $_.Exception.Message }".to_owned(),
+            "$elapsedMs = $clock.ElapsedMilliseconds".to_owned(),
+            "Complete-ServiceTestKills @($serviceTestCaptured | ForEach-Object { $_.processId })".to_owned(),
+            "[pscustomobject]@{ failure = $failure; elapsedMs = $elapsedMs; shellId = @($standIn.Shell | Where-Object { $_.Name -eq 'cmd.exe' })[0].ProcessId; leafId = @($standIn.Leaf | Where-Object { $_.Name -eq 'PING.EXE' })[0].ProcessId } | ConvertTo-Json -Compress".to_owned(),
+        ]);
+        let script = script_lines.join("\n");
+        let output = inspect_then_cleanup(&mut runner, |runner| {
+            runner.start()?;
+            let (ok, output) = ProcessExec.run(&script, FIXTURE_SCRIPT_TIMEOUT)?;
+            if !ok {
+                return Err(io::Error::other(format!(
+                    "expected the fixture to report the failure, not fail | received: {output}"
+                )));
+            }
+            Ok(output)
+        })
+        .unwrap_or_else(|error| {
+            panic!("expected the stand-in runner {pid} cleaned up | received: {error}")
+        });
+        let report: Value = serde_json::from_str(&output).unwrap_or_else(|error| {
+            panic!("expected a survivor JSON report | received: {output:?}: {error}")
+        });
+        let failure = report["failure"].as_str().unwrap_or_default();
+        let shell = report["shellId"]
+            .as_u64()
+            .expect("the fixture reports the shell id");
+        let leaf = report["leafId"]
+            .as_u64()
+            .expect("the fixture reports the leaf id");
+        for survivor in [format!("{shell} cmd.exe"), format!("{leaf} PING.EXE")] {
+            assert!(
+                failure.contains(&survivor),
+                "expected the failure to name survivor '{survivor}' | received: {failure:?}"
+            );
+        }
+        assert!(
+            failure.contains("still running after the task stopped"),
+            "expected the survivor failure text | received: {failure:?}"
+        );
+        let elapsed = report["elapsedMs"]
+            .as_u64()
+            .expect("the fixture reports its elapsed time");
+        let grace = u64::try_from(KILL_GRACE.as_millis()).expect("a grace in milliseconds");
+        assert!(
+            elapsed >= grace,
+            "expected the survivors reported at least {grace} ms after the first kill, even with the deadline spent | received: {elapsed} ms ({report})"
+        );
+    }
+
+    /// A tree that keeps producing a new child every pass must not hold the verb past the
+    /// fixed end (`$deadline` or the grace after the first kill): without it the loop would
+    /// run until the process timeout, which reports a bare `TimedOut` and no survivor.
+    #[test]
+    fn a_tree_that_keeps_producing_children_still_ends_at_the_fixed_stop() {
+        use super::scheduled_task::{KILL_GRACE, terminate_runner_tree};
+        use super::windows::ProcessExec;
+
+        let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-endless-tree");
+        script_lines.extend([
+            "$sleeper = Start-Process -FilePath ping.exe -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden".to_owned(),
+            "$runners = @(Get-CimInstance Win32_Process -Filter \"ProcessId = $($sleeper.Id)\" -ErrorAction Stop)".to_owned(),
+            "$orphans = @()".to_owned(),
+            "Use-ServiceTestEndlessChildren $sleeper.Id".to_owned(),
+            "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
+            "$failure = $null; $clock = [Diagnostics.Stopwatch]::StartNew()".to_owned(),
+            "try {".to_owned(),
+            terminate_runner_tree(),
+            "} catch { $failure = $_.Exception.Message }".to_owned(),
+            "$elapsedMs = $clock.ElapsedMilliseconds".to_owned(),
+            "Complete-ServiceTestKills @($sleeper.Id)".to_owned(),
+            "[pscustomobject]@{ failure = $failure; elapsedMs = $elapsedMs; sleeperId = $sleeper.Id } | ConvertTo-Json -Compress".to_owned(),
+        ]);
+        let script = script_lines.join("\n");
+        let (ok, output) = ProcessExec
+            .run(&script, FIXTURE_SCRIPT_TIMEOUT)
+            .expect("PowerShell runs the endless tree fixture");
+        assert!(
+            ok,
+            "expected the fixture to report, not fail | received: {output}"
+        );
+        let report: Value = serde_json::from_str(&output).unwrap_or_else(|error| {
+            panic!("expected an endless tree JSON report | received: {output:?}: {error}")
+        });
+        let failure = report["failure"].as_str().unwrap_or_default();
+        let sleeper = report["sleeperId"]
+            .as_u64()
+            .expect("the fixture reports its sleeper");
+        for survivor in [format!("{sleeper} PING.EXE"), "endless.exe".to_owned()] {
+            assert!(
+                failure.contains(&survivor),
+                "expected the failure to name '{survivor}', the late descendant included | received: {failure:?}"
+            );
+        }
+        let grace = u64::try_from(KILL_GRACE.as_millis()).expect("a grace in milliseconds");
+        let elapsed = report["elapsedMs"]
+            .as_u64()
+            .expect("the fixture reports its elapsed time");
+        assert!(
+            (grace..grace + 8_000).contains(&elapsed),
+            "expected the verb to end between the grace {grace} ms and {} ms after its first kill, however many children appear | received: {elapsed} ms ({report})",
+            grace + 8_000
+        );
+    }
+
+    /// Process-id reuse is remembered across passes. A recorded member (id 1001) is seen
+    /// gone, then a child of that id appears that was created after it died: it belongs to
+    /// whoever reused the id, even if that owner has exited by the next pass, so the
+    /// termination must not adopt and kill it. A child created before the member died
+    /// still keeps its id and must be killed. The process table is scripted, so the order
+    /// of the passes is exact; nothing real is killed.
+    #[test]
+    fn a_reused_id_is_remembered_across_passes_and_a_real_orphan_is_still_killed() {
+        use super::scheduled_task::terminate_runner_tree;
+        use super::windows::ProcessExec;
+
+        const CHILD: u64 = 1003;
+        // (case, first pass's table, second pass's table, whether the child is killed)
+        let cases = [
+            (
+                "the id's new owner seen in the first pass, gone in the second",
+                "@((New-ServiceTestProcess 1002 1 'sibling.exe' $base), (New-ServiceTestProcess 1001 1 'new-owner.exe' $base.AddMinutes(1)))",
+                "@((New-ServiceTestProcess 1003 1001 'child.exe' $base.AddMinutes(2)))",
+                false,
+            ),
+            (
+                "the member seen gone, its id reused and its owner exited before the second pass",
+                "@((New-ServiceTestProcess 1002 1 'sibling.exe' $base))",
+                "@((New-ServiceTestProcess 1003 1001 'child.exe' (Get-Date)))",
+                false,
+            ),
+            (
+                "a child created before its parent died",
+                "@((New-ServiceTestProcess 1001 1 'runner.exe' $base), (New-ServiceTestProcess 1002 1 'sibling.exe' $base))",
+                "@((New-ServiceTestProcess 1003 1001 'child.exe' $base.AddMinutes(1)))",
+                true,
+            ),
+        ];
+        for (case, first, second, child_is_killed) in cases {
+            let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-reused-id");
+            script_lines.extend([
+                "$base = (Get-Date).AddMinutes(-10)".to_owned(),
+                "$runners = @((New-ServiceTestProcess 1001 1 'runner.exe' $base), (New-ServiceTestProcess 1002 1 'sibling.exe' $base))".to_owned(),
+                "$orphans = @()".to_owned(),
+                "$deadline = (Get-Date).AddSeconds(20)".to_owned(),
+                format!("Use-ServiceTestScriptedSnapshots @({{ {first} }}, {{ {second} }})"),
+                "$failure = $null".to_owned(),
+                "try {".to_owned(),
+                terminate_runner_tree(),
+                "} catch { $failure = $_.Exception.Message }".to_owned(),
+                "[pscustomobject]@{ failure = $failure; requested = @($global:ServiceTestScript.requested.Keys) } | ConvertTo-Json -Compress".to_owned(),
+            ]);
+            let script = script_lines.join("\n");
+            let (ok, output) = ProcessExec
+                .run(&script, FIXTURE_SCRIPT_TIMEOUT)
+                .expect("PowerShell runs the scripted process table");
+            assert!(
+                ok,
+                "expected the fixture to report for {case} | received: {output}"
+            );
+            let report: Value = serde_json::from_str(&output).unwrap_or_else(|error| {
+                panic!("expected a scripted-table JSON report for {case} | received: {output:?}: {error}")
+            });
+            assert!(
+                report["failure"].is_null(),
+                "expected no survivor for {case} | received: {report}"
+            );
+            let requested = report["requested"].as_array().cloned().unwrap_or_default();
+            let killed = requested.iter().any(|id| id.as_u64() == Some(CHILD));
+            assert_eq!(
+                killed, child_is_killed,
+                "expected child {CHILD} killed: {child_is_killed} for {case} | received requests: {requested:?}"
+            );
+        }
+    }
+
+    /// This command's ancestors are never killed, and a tree whose only live members are
+    /// such ancestors fails at once, naming them, instead of polling until the deadline.
+    #[test]
+    fn a_tree_holding_only_this_commands_ancestors_fails_at_once_without_killing_them() {
+        use super::scheduled_task::terminate_runner_tree;
+        use super::windows::ProcessExec;
+
+        let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-ancestor-only");
+        script_lines.extend([
+            // This script's own PowerShell is the recorded root, so it is its own ancestor.
+            "$runners = @(Get-CimInstance Win32_Process -Filter \"ProcessId = $PID\" -ErrorAction Stop)".to_owned(),
+            "$orphans = @()".to_owned(),
+            // Kills are simulated: nothing real is terminated, and this process's own
+            // console host, a child of it, "dies" without ending the fixture.
+            "Use-ServiceTestSimulatedKill".to_owned(),
+            "$deadline = (Get-Date).AddSeconds(20)".to_owned(),
+            "$failure = $null; $clock = [Diagnostics.Stopwatch]::StartNew()".to_owned(),
+            "try {".to_owned(),
+            terminate_runner_tree(),
+            "} catch { $failure = $_.Exception.Message }".to_owned(),
+            "[pscustomobject]@{ pid = $PID; failure = $failure; elapsedMs = $clock.ElapsedMilliseconds; requested = @($global:ServiceTestKill.requested.Keys) } | ConvertTo-Json -Compress".to_owned(),
+        ]);
+        let script = script_lines.join("\n");
+        let (ok, output) = ProcessExec
+            .run(&script, FIXTURE_SCRIPT_TIMEOUT)
+            .expect("PowerShell runs the ancestor fixture");
+        assert!(
+            ok,
+            "expected the fixture to report, not fail | received: {output}"
+        );
+        let report: Value = serde_json::from_str(&output).unwrap_or_else(|error| {
+            panic!("expected an ancestor JSON report | received: {output:?}: {error}")
+        });
+        let pid = report["pid"].as_u64().expect("the fixture reports its pid");
+        let failure = report["failure"].as_str().unwrap_or_default();
+        assert!(
+            failure.contains(&format!("{pid} powershell.exe")),
+            "expected the failure to name the spared ancestor '{pid} powershell.exe' | received: {failure:?}"
+        );
+        let requested = report["requested"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !requested.iter().any(|id| id.as_u64() == Some(pid)),
+            "expected no kill request for this command's own process {pid} | received: {requested:?}"
+        );
+        let elapsed = report["elapsedMs"]
+            .as_u64()
+            .expect("the fixture reports its elapsed time");
+        assert!(
+            elapsed < 10_000,
+            "expected a tree of only ancestors to fail well before the 20000 ms deadline | received: {elapsed} ms ({report})"
+        );
     }
 
     /// The sample a stalled poll attaches to its failure (#2737) must see the
@@ -1558,7 +1979,7 @@ mod windows_tests {
             capture_slot_orphans(&slot),
             format!("if (@($orphans | Where-Object {{ $_.ProcessId -eq {pid} }}).Count -ne 1) {{ throw ('expected the shim cmd.exe {pid} among the orphans | received: ' + (($orphans | ForEach-Object {{ $_.ProcessId }}) -join ',')) }}"),
             "$serviceTestCaptured = @(Capture-ServiceTestIdentities (@($orphans) + @($leaf)))".to_owned(),
-            terminate_runner_tree().to_owned(),
+            terminate_runner_tree(),
             "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5".to_owned(),
         ]
         .join("\n");
