@@ -643,9 +643,24 @@ The step is also the mitigation. An experiment on fresh VMs, one per measurement
 | Warmed by this step    | Saturated | 1.7 to 2.4 s                    |
 | Second run of the file | Either    | 0.6 to 1.3 s                    |
 
-A cold start costs four to six times more on a saturated system drive, and neither condition alone
-is slow. The lanes had both: tools nothing had started yet, and the background work described
-below holding `C:` at 100% busy. Keep the step before the lanes.
+Run alone, a cold start costs four to six times more on a saturated system drive, and neither
+condition alone is slow. The lanes had both: tools nothing had started yet, and the background
+work described below holding `C:` at 100% busy. Keep the step before the lanes.
+
+The same was measured with the whole root scripts lane, three fresh VMs per row, under a heavier
+saturation that never stops (the lane took 585 to 693 s, about twice its usual time):
+
+| Tools               | First `install-sh-layout` case                                   |
+| ------------------- | ---------------------------------------------------------------- |
+| Cold                | under 8 s, 9.9 s, and 15.0 s: the timeout from #2661, reproduced |
+| Warmed by this step | under 8 s twice, 10.2 s once                                     |
+
+At that load the saturation is the larger half. The warm-up took the first case out of the
+timeouts in these six jobs, but one warmed job still reached 10.2 s, and other cases that start
+processes (`startup child identity`, `downloadRunArtifact`) timed out in five or six of the six
+jobs, warmed or not. None of those ever timed out in a real job, so the real saturation was
+milder than this one. Stopping the background work is what removes the cause; the warm-up covers
+the first start if some of it comes back.
 
 Three of the 18 timed-out jobs were slow across many tests at once, minutes into the run, which a
 probe at minute 0 cannot see. A sampler (`scripts/ci/windows-load-sampler.ts`, logic in
