@@ -173,13 +173,16 @@ describe('formatTreeRead', () => {
 describe('the Windows pull-request workflow runs the cold-start probe', () => {
   const workflow = readText('.github/workflows/windows-pr-tests.yml');
 
-  test('before the API lane, and never as a verdict', () => {
+  test('before the lanes, and never as a verdict', () => {
     const probe = workflow.indexOf('bun scripts/ci/windows-cold-start.ts');
-    const apiLane = workflow.indexOf('bun run --filter @mangostudio/api test:unit');
+    const lanes = workflow.indexOf('run: bun scripts/ci/windows-pr-lanes.ts');
     expect(probe, 'expected the workflow to run scripts/ci/windows-cold-start.ts').toBeGreaterThan(
       -1
     );
-    expect(probe, 'expected the probe before the API unit lane').toBeLessThan(apiLane);
+    expect(lanes, 'expected the workflow to run scripts/ci/windows-pr-lanes.ts').toBeGreaterThan(
+      -1
+    );
+    expect(probe, 'expected the probe before the lanes').toBeLessThan(lanes);
     const step = workflow.slice(workflow.lastIndexOf('- name:', probe), probe);
     expect(step, 'expected the probe step to be advisory (continue-on-error: true)').toContain(
       'continue-on-error: true'
