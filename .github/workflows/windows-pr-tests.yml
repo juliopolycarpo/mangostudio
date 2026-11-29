@@ -79,8 +79,8 @@ jobs:
           CELL: ${{ matrix.condition }} ${{ matrix.round }}
         run: |
           start=$(date +%s)
-          bun run test:scripts:workers > "$RUNNER_TEMP/lane.log" 2>&1
-          code=$?
+          code=0
+          bun run test:scripts:workers > "$RUNNER_TEMP/lane.log" 2>&1 || code=$?
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/lane.log" > "$RUNNER_TEMP/lane.txt"
           echo "[experiment] $CELL: exit $code in $(( $(date +%s) - start )) s; $(grep -E 'root: [0-9]+ workers, [0-9]+ files' "$RUNNER_TEMP/lane.txt" | tail -1 | sed 's/.*root: //')"
           echo "[experiment] $CELL timed out: $(grep -cE 'timed out after 15000ms' "$RUNNER_TEMP/lane.txt" || true)"
