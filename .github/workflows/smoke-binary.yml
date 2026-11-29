@@ -17,7 +17,7 @@ on:
         type: string
         required: true
       rebuild:
-        description: Transitional manual fallback that rebuilds targets in each matrix job.
+        description: Rebuild each matrix target instead of consuming the caller's artifacts. No caller sets it; a manual dispatch does.
         type: boolean
         default: false
   workflow_dispatch:

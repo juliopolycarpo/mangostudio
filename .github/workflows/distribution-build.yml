@@ -64,9 +64,6 @@ on:
       source_sha:
         description: Source commit embedded into the distribution.
         value: ${{ inputs.source_sha }}
-      packaged_artifact:
-        description: Transitional alias of assets_artifact; remove after one transition cycle.
-        value: ${{ jobs.build.outputs.packaged_artifact }}
       checksums_artifact:
         description: Content-addressed checksums-only distribution artifact.
         value: ${{ jobs.build.outputs.checksums_artifact }}
@@ -431,7 +428,6 @@ jobs:
       id-token: write # mint provenance for immutable distribution bundles
       attestations: write # attach provenance to the bundle digests
     outputs:
-      packaged_artifact: ${{ inputs.publication_bundles && steps.bundle.outputs.packaged_artifact || '' }}
       checksums_artifact: ${{ inputs.publication_bundles && steps.bundle.outputs.checksums_artifact || '' }}
       assets_artifact: ${{ inputs.publication_bundles && steps.bundle.outputs.assets_artifact || '' }}
       npm_artifact: ${{ inputs.publication_bundles && steps.bundle.outputs.npm_artifact || '' }}
