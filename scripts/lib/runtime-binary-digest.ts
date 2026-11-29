@@ -34,6 +34,46 @@ function builtAtMs(path: string): number | null {
 }
 
 /**
+ * Every path the lane would take a runtime binary from, in tie-break order: the
+ * one `MANGOSTUDIO_RUNTIME_BINARY` names and nothing else, or one per cargo profile.
+ *
+ * @example
+ * laneRuntimeBinaryCandidates({}, '/repo', 'linux'); // ['/repo/target/debug/mangostudio-runtime', '/repo/target/release/mangostudio-runtime']
+ */
+export function laneRuntimeBinaryCandidates(
+  env: Env = process.env,
+  rootDir: string = ROOT_DIR,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const override = env.MANGOSTUDIO_RUNTIME_BINARY?.trim();
+  if (override) return [resolve(rootDir, 'apps', 'api', override)];
+  const binaryName = platform === 'win32' ? 'mangostudio-runtime.exe' : 'mangostudio-runtime';
+  const targetDir = cargoTargetDir(rootDir, env);
+  return BUILD_PROFILES.map((profile) => join(targetDir, profile, binaryName));
+}
+
+/**
+ * One warning for a lane that is about to run without a runtime binary, or null
+ * when one resolves. The API unit lane then fails every case that reaches Local,
+ * about 300 of them, each with its own stack; this says so once, up front.
+ *
+ * @example
+ * missingRuntimeBinaryNotice({}, '/repo'); // 'No mangostudio-runtime binary at /repo/target/debug/…' or null
+ */
+export function missingRuntimeBinaryNotice(
+  env: Env = process.env,
+  rootDir: string = ROOT_DIR,
+  platform: NodeJS.Platform = process.platform
+): string | null {
+  if (resolveLaneRuntimeBinary(env, rootDir, platform) !== null) return null;
+  const searched = laneRuntimeBinaryCandidates(env, rootDir, platform).join(' or ');
+  const remedy = env.MANGOSTUDIO_RUNTIME_BINARY?.trim()
+    ? 'MANGOSTUDIO_RUNTIME_BINARY names it; build that file or unset the variable'
+    : 'build it with "cargo build -p mangostudio-runtime --locked" or name one with MANGOSTUDIO_RUNTIME_BINARY';
+  return `No mangostudio-runtime binary at ${searched}: the API unit cases that reach Local will fail. To run them, ${remedy}.`;
+}
+
+/**
  * The runtime binary the API tests spawn, or null when there is none to digest.
  *
  * It follows the resolution the tests and the hub share
@@ -54,17 +94,8 @@ export function resolveLaneRuntimeBinary(
   rootDir: string = ROOT_DIR,
   platform: NodeJS.Platform = process.platform
 ): string | null {
-  const override = env.MANGOSTUDIO_RUNTIME_BINARY?.trim();
-  if (override) {
-    const named = resolve(rootDir, 'apps', 'api', override);
-    return builtAtMs(named) === null ? null : named;
-  }
-
-  const binaryName = platform === 'win32' ? 'mangostudio-runtime.exe' : 'mangostudio-runtime';
-  const targetDir = cargoTargetDir(rootDir, env);
   let newest: { readonly path: string; readonly mtimeMs: number } | null = null;
-  for (const profile of BUILD_PROFILES) {
-    const path = join(targetDir, profile, binaryName);
+  for (const path of laneRuntimeBinaryCandidates(env, rootDir, platform)) {
     const mtimeMs = builtAtMs(path);
     if (mtimeMs === null) continue;
     if (newest === null || mtimeMs > newest.mtimeMs) newest = { path, mtimeMs };
