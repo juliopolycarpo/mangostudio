@@ -236,7 +236,11 @@ describe('the quiet-windows action', () => {
   // Each of these jobs has a recorded Windows timeout the saturation explains; the step is
   // bounded at the call site because a composite step cannot carry its own timeout.
   test.each([
-    ['.github/workflows/windows-pr-tests.yml', 'windows-tests', 'test:unit'],
+    [
+      '.github/workflows/windows-pr-tests.yml',
+      'windows-tests',
+      'run: bun scripts/ci/windows-pr-lanes.ts',
+    ],
     ['.github/workflows/cargo-shim.yml', 'real-binary-qualification', 'rust-lanes.ts qualify'],
     ['.github/workflows/native-bun-qualification.yml', 'qualify', 'native-bun-qualification.ts'],
   ])('%s job %s calls it, bounded, before its tests', (file, jobName, testsNeedle) => {
@@ -260,10 +264,10 @@ describe('Windows PR test workflow', () => {
   test('starts the sampler after the cold-start probe and before the lanes, stops it after, in one job', () => {
     const start = workflow.indexOf('windows-load-sampler.ts start');
     expect(start).toBeGreaterThan(workflow.indexOf('windows-cold-start.ts'));
-    expect(start).toBeLessThan(workflow.indexOf('test:unit'));
-    expect(workflow.indexOf('windows-load-sampler.ts stop')).toBeGreaterThan(
-      workflow.indexOf('test:scripts:workers')
-    );
+    const lanes = workflow.indexOf('run: bun scripts/ci/windows-pr-lanes.ts');
+    expect(lanes, 'expected a step running scripts/ci/windows-pr-lanes.ts').toBeGreaterThan(-1);
+    expect(start).toBeLessThan(lanes);
+    expect(workflow.indexOf('windows-load-sampler.ts stop')).toBeGreaterThan(lanes);
     const jobs = workflow.split('\njobs:\n')[1] ?? '';
     expect(jobs.match(/^ {2}[\w-]+:\s*$/gm), 'job keys').toEqual(['  windows-tests:']);
   });

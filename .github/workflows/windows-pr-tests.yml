@@ -43,8 +43,8 @@ jobs:
     name: Windows API and scripts tests
     runs-on: windows-latest
     # Bun setup can wait four minutes for a republished canary asset. Around
-    # it: a cold Windows cargo build of the runtime, then two lanes that
-    # measured about 3 and 8 minutes.
+    # it: a cold Windows cargo build of the runtime, then the two lanes, which
+    # run together in 5 to 7 minutes.
     timeout-minutes: 50
     defaults:
       run:
@@ -118,13 +118,12 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/ci/windows-load-sampler.ts start
 
-      - name: API unit lane
-        run: bun run --filter @mangostudio/api test:unit
-
-      # Runs even when the API lane failed, so one push shows both failures.
-      - name: Root scripts lane
-        if: ${{ !cancelled() && steps.mango.outcome == 'success' }}
-        run: bun run test:scripts:workers
+      # The API unit lane and the root scripts lane at the same time, as `bun run test`
+      # runs them: 292 to 412 s together against 411 to 576 s one after the other, with
+      # no failed case in six jobs of either mode (docs/reference/ci.md). Both always
+      # finish, so one push shows both failures.
+      - name: API unit and root scripts lanes
+        run: bun scripts/ci/windows-pr-lanes.ts
 
       # Prints only the stretches worth reading: CPU or a disk above 90% for 10 s or
       # more, and any gap in the samples (a paused host leaves one). Runs after a failed

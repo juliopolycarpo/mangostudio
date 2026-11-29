@@ -617,7 +617,8 @@ local hardware and live vendors require their own evidence.
 ## Windows pull-request tests
 
 `windows-pr-tests.yml` runs the API unit lane (`bun run --filter @mangostudio/api test:unit`)
-and the root scripts lane (`bun run test:scripts:workers`) on `windows-latest` after the
+and the root scripts lane (`bun run test:scripts:workers`) on `windows-latest`, both at once
+through `scripts/ci/windows-pr-lanes.ts`, after the
 frozen install of `setup-mango`, for pull requests touching `apps/api/**`, `apps/shared/**`,
 `scripts/**` or `packages/**`, and the inputs that change what runs on Windows: `bun.lock`,
 `package.json`, `.bun-version`, `crates/**`, the `setup-mango` and `local-runtime` actions
@@ -626,7 +627,21 @@ and the workflow file. It is advisory: it is not in the
 `needs`, so a starved runner delays the signal but never a merge. A superseded push cancels the
 earlier run. There is no macOS pull-request job; the scheduled native run covers macOS.
 
-Before the API lane, an advisory step (`scripts/ci/windows-cold-start.ts`) starts the tools the
+The two lanes run at the same time, as `bun run test` runs them on every platform. Measured on
+six fresh VMs per row, with the background work stopped as described below:
+
+| Lanes               | Both lanes, wall time       | Failed cases | Cases of 8 s or more |
+| ------------------- | --------------------------- | ------------ | -------------------- |
+| One after the other | 411 to 576 s (median 496 s) | 0            | 22, longest 12.6 s   |
+| Together            | 292 to 412 s (median 349 s) | 0            | 23, longest 15.6 s   |
+
+Together they free the runner about two and a half minutes sooner. The cases of 10 s or more
+are the same two groups in both rows (`controlled process fixtures under a root worker` and
+`lint cache and required cycle scans`), and both carry budgets well above the 15 s default. If
+Windows timeouts return, compare a run of `bun run --filter @mangostudio/api test:unit`
+followed by `bun run test:scripts:workers` before suspecting the tests.
+
+Before the lanes, an advisory step (`scripts/ci/windows-cold-start.ts`) starts the tools the
 layout tests spawn twice, reads the trees they load from, and prints the Defender state, all as
 `[windows-cold-start]` lines. It exists because the first case of `install-ps1-layout` and
 `install-sh-layout` sometimes took 13 to 17 s and lost the 15 s default timeout while the cases
