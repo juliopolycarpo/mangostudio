@@ -1,0 +1,44 @@
+name: Quiet Windows
+description: >
+  Stop the Windows background work that saturates C: a few minutes into a job on a hosted
+  runner: the Storage Service, Defender's real-time and scheduled scans and its definition
+  updates, and the Windows Update services. None of it does anything a test job needs on a VM
+  that lives for one job. Does nothing on another OS, and never fails the job: each command
+  tolerates a failure and the `[windows-quiet]` lines print what the VM ended up with.
+  docs/reference/ci.md has the measurements. Needs no checkout.
+
+runs:
+  using: composite
+  steps:
+    # Sampled jobs (#2661) showed the same thing five to six minutes in: Defender's engine at
+    # up to 16% of the four cores, then the Storage Service (StorSvc) at up to 28%, with C: at
+    # 100% busy or more for one to two minutes. Git Bash, PowerShell and gh all start from C:,
+    # so that queue delays every process a test starts.
+    - name: Stop Windows background work that competes with the tests
+      if: ${{ runner.os == 'Windows' }}
+      continue-on-error: true
+      shell: powershell
+      run: |
+        $ErrorActionPreference = 'Continue'
+        Stop-Service -Name StorSvc -Force
+        Set-Service -Name StorSvc -StartupType Disabled
+        Set-MpPreference -DisableRealtimeMonitoring $true -ScanScheduleDay 8 -DisableCatchupQuickScan $true -DisableCatchupFullScan $true
+        $defenderTasks = '\Microsoft\Windows\Windows Defender\'
+        Get-ScheduledTask -TaskPath $defenderTasks | Disable-ScheduledTask | Out-Null
+        # The engine still ran for about 20 s in every sampled job, 470 to 570 s after the
+        # job started and next to the Windows Update service: a definition update, which
+        # path and process exclusions did not change (tried). Updates are pointless on a
+        # VM that lives for one job, so the update services stop too.
+        Set-MpPreference -SignatureScheduleDay 8 -SignatureUpdateInterval 0 -SignatureDisableUpdateOnStartupWithoutEngine $true
+        foreach ($service in 'wuauserv', 'UsoSvc') {
+          Stop-Service -Name $service -Force
+          Set-Service -Name $service -StartupType Disabled
+        }
+        '[windows-quiet] StorSvc ' + (Get-Service StorSvc).Status + ', start type ' + (Get-Service StorSvc).StartType
+        '[windows-quiet] update services: ' + ((Get-Service wuauserv, UsoSvc | ForEach-Object { $_.Name + '=' + $_.Status + '/' + $_.StartType }) -join ', ')
+        '[windows-quiet] Defender tasks: ' + ((Get-ScheduledTask -TaskPath $defenderTasks | ForEach-Object { $_.TaskName + '=' + $_.State }) -join ', ')
+        $status = Get-MpComputerStatus
+        $preference = Get-MpPreference
+        '[windows-quiet] Defender status: mode=' + $status.AMRunningMode + ' realtime=' + $status.RealTimeProtectionEnabled + ' onaccess=' + $status.OnAccessProtectionEnabled + ' behavior=' + $status.BehaviorMonitorEnabled + ' ioav=' + $status.IoavProtectionEnabled + ' tamper=' + $status.IsTamperProtected
+        '[windows-quiet] Defender signatures: version=' + $status.AntivirusSignatureVersion + ' updated=' + $status.AntivirusSignatureLastUpdated + ' scheduleDay=' + $preference.SignatureScheduleDay + ' interval=' + $preference.SignatureUpdateInterval
+        exit 0

@@ -12,6 +12,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/native-bun-qualification.yml
+      # The Windows job calls it before the workload.
+      - .github/actions/quiet-windows/**
       - scripts/ci/native-bun-qualification.ts
       - scripts/lib/native-bun-qualification*.ts
       # Modules the qualification entry imports outside its own family. The
@@ -120,7 +122,7 @@ jobs:
       matrix: ${{ fromJSON(needs.sources.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     # The producer bounds itself at 55 minutes. Around it sit the Windows probe (10 at most),
-    # two checkouts and the evidence upload: a job that ends first cancels
+    # the quieting step (2), two checkouts and the evidence upload: a job that ends first cancels
     # the producer before its final seals and census, leaving a receipt that still says running.
     timeout-minutes: 80
     # A failing untouched baseline is retained as evidence. Candidate failures
@@ -163,6 +165,13 @@ jobs:
           $out = Join-Path $env:GITHUB_WORKSPACE 'job-proof'
           & $probe -OutDirectory $out -BunPath (Get-Command bun.exe).Source
           if ($LASTEXITCODE -ne 0) { throw "Native Windows Job probes failed with exit $LASTEXITCODE" }
+
+      # The Windows workload has missed its deadline and timed out single cases that do no
+      # I/O of their own (#1762, #1703, #1701, #1636). From the tooling checkout, like
+      # setup-bun above. Does nothing on another OS.
+      - name: Stop Windows background work that competes with the workload
+        timeout-minutes: 2
+        uses: ./tooling/.github/actions/quiet-windows # zizmor: ignore[self-repository] load the action from the tooling checkout
 
       # Run the producer without package auto-install. It still performs a
       # frozen install and builds two fresh Cargo targets in the source checkout.

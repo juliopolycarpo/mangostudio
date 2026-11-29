@@ -571,7 +571,10 @@ describe('qualification workflow', () => {
     const required =
       NATIVE_QUALIFICATION_TIMEOUT_SECONDS / 60 + boundedStepMinutes + UNBOUNDED_STEP_MINUTES;
 
-    expect(boundedStepMinutes, 'expected the Windows probe step to declare its own bound').toBe(10);
+    expect(
+      boundedStepMinutes,
+      'expected the Windows probe (10) and the quieting step (2) to declare their own bounds'
+    ).toBe(12);
     expect(
       jobMinutes >= required,
       `expected qualify timeout-minutes: at least ${required} (producer ${NATIVE_QUALIFICATION_TIMEOUT_SECONDS / 60} + bounded steps ${boundedStepMinutes} + other steps ${UNBOUNDED_STEP_MINUTES}) | received: ${jobMinutes}`

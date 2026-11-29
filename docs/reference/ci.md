@@ -685,6 +685,13 @@ the result as `[windows-quiet]` lines, including Defender's protection state and
 It is advisory. If a `[windows-load]` window still names `StorSvc` or `wuauserv`, the step did not
 take effect on that image.
 
+The step is the `quiet-windows` composite action, which does nothing on another OS. Two more jobs
+call it before their tests, because their recorded Windows timeouts have the same shape (a case
+that waits for a process, or does no I/O at all, taking many seconds): Cargo Shim's
+`Real-binary qualification` (#1311) and the native Bun qualification (#1762, #1703, #1701, #1636).
+Neither has a sampler, so read the effect there from the durations of the cases those issues name.
+A new Windows test job should call it before its first test.
+
 One burst is expected to remain: about 450 s after the job starts, `MsMpEng` runs for some 20 s on
 a VM whose signatures are days old (the `[windows-quiet] Defender signatures` line shows their
 date). It is a definition update that Defender fetches itself, so stopping Windows Update does not
