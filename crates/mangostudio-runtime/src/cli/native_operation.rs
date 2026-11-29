@@ -426,17 +426,29 @@ fn parse_since(raw: &str, now: SystemTime) -> Result<SystemTime, String> {
             })
             .ok_or_else(out_of_range)?;
         // The earliest instant an RFC 3339 year can name bounds the range, so `--since` never
-        // lands somewhere the audit log's own timestamps cannot.
-        let earliest =
-            SystemTime::UNIX_EPOCH - Duration::from_secs(EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH);
-        return now
-            .checked_sub(Duration::from_secs(seconds.unsigned_abs()))
-            .filter(|since| *since >= earliest)
+        // lands somewhere the audit log's own timestamps cannot. `checked_sub`, never `-`: a
+        // Windows `SystemTime` starts at 1601 and cannot hold year 0000, and the operator
+        // panics there.
+        let earliest = SystemTime::UNIX_EPOCH
+            .checked_sub(Duration::from_secs(EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH));
+        return instant_before(now, Duration::from_secs(seconds.unsigned_abs()), earliest)
             .ok_or_else(out_of_range);
     }
     parse_rfc3339_instant(raw).ok_or_else(|| {
         format!("--since {raw:?} is not an ISO-8601 instant or relative duration like 24h")
     })
+}
+
+/// `now` moved back by `back`, or `None` when that is before `earliest` or before the first
+/// instant this platform's clock can hold. `earliest` is `None` on a platform whose clock
+/// starts later than the bound itself (Windows: 1601), where the clock's own start is the floor.
+fn instant_before(
+    now: SystemTime,
+    back: Duration,
+    earliest: Option<SystemTime>,
+) -> Option<SystemTime> {
+    now.checked_sub(back)
+        .filter(|since| earliest.is_none_or(|earliest| *since >= earliest))
 }
 
 fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Result<Vec<Value>> {
@@ -685,18 +697,45 @@ mod tests {
     fn since_durations_stop_at_year_zero() {
         // Exactly year zero is the last representable instant; one second more is refused.
         let year_zero_seconds = 1_700_000_000 + 62_167_219_200_i64;
+        let out_of_range =
+            |seconds: i64| format!("--since \"{seconds}s\" is outside the supported date range");
+        // `checked_sub`, as the code under test: a Windows clock starts at 1601, so there
+        // year zero itself is out of range and the `-` operator would panic in this test.
+        let year_zero = SystemTime::UNIX_EPOCH.checked_sub(Duration::from_secs(62_167_219_200));
         assert_eq!(
             parse_since(&format!("{year_zero_seconds}s"), pinned_now()),
-            Ok(SystemTime::UNIX_EPOCH - Duration::from_secs(62_167_219_200)),
+            year_zero.ok_or_else(|| out_of_range(year_zero_seconds)),
+            "(parse_since): expected year zero where the platform clock holds it, else the range error"
         );
-        let error = parse_since(&format!("{}s", year_zero_seconds + 1), pinned_now())
-            .expect_err("one second before year zero is out of range");
         assert_eq!(
-            error,
-            format!(
-                "--since \"{}s\" is outside the supported date range",
-                year_zero_seconds + 1
-            )
+            parse_since(&format!("{}s", year_zero_seconds + 1), pinned_now()),
+            Err(out_of_range(year_zero_seconds + 1)),
+            "(parse_since): expected one second before year zero to be out of range"
+        );
+    }
+
+    #[test]
+    fn instant_before_uses_the_bound_when_there_is_one_and_the_clock_start_when_not() {
+        let now = pinned_now();
+        let day = Duration::from_secs(86_400);
+        let bound = now.checked_sub(day).expect("a day before 2023 exists");
+
+        assert_eq!(instant_before(now, day, Some(bound)), Some(bound));
+        assert_eq!(
+            instant_before(now, day + Duration::from_secs(1), Some(bound)),
+            None,
+            "(instant_before): expected an instant one second before the bound to be refused"
+        );
+        // No bound, as on Windows, where the bound itself is before the clock's start: the
+        // subtraction decides alone, and it must refuse instead of panicking.
+        assert_eq!(
+            instant_before(now, day + Duration::from_secs(1), None),
+            Some(bound - Duration::from_secs(1))
+        );
+        assert_eq!(
+            instant_before(now, Duration::MAX, None),
+            None,
+            "(instant_before): expected a duration no clock can hold to be refused"
         );
     }
 

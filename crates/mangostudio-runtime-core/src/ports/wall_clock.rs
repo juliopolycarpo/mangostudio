@@ -411,12 +411,19 @@ mod tests {
 
     #[test]
     fn the_earliest_rfc3339_instant_is_year_zero() {
-        let earliest = parse_rfc3339_instant("0000-01-01T00:00:00Z").unwrap();
+        // `checked_sub`, not `-`: a Windows `SystemTime` starts at 1601, cannot hold year 0000
+        // and panics on the operator. There the parser answers `None`, as this does.
         assert_eq!(
-            earliest,
-            UNIX_EPOCH - Duration::from_secs(EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH),
+            parse_rfc3339_instant("0000-01-01T00:00:00Z"),
+            UNIX_EPOCH.checked_sub(Duration::from_secs(EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH)),
+            "(parse_rfc3339_instant): expected year 0000 where the platform clock holds it, else None"
         );
         assert_eq!(days_from_civil(0, 1, 1) * 86_400, -62_167_219_200);
+        // 1601-01-01 is the first instant every supported platform's clock holds.
+        assert_eq!(
+            parse_rfc3339_instant("1601-01-01T00:00:00Z"),
+            Some(UNIX_EPOCH - Duration::from_secs(11_644_473_600)),
+        );
     }
 
     #[test]
