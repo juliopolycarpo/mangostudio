@@ -86,6 +86,8 @@ export const QUALIFICATION_PATHS = [
   // The hub's runtime client speaks the TypeScript protocol package, so a
   // protocol-only change still has to meet the real binary.
   'packages/protocol/**',
+  // The lane's Windows job calls it before the suites.
+  '.github/actions/quiet-windows/**',
 ] as const;
 
 /** The api workspace, relative to the repository root. */

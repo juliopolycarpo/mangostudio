@@ -61,6 +61,7 @@ on:
       - ".bun-version"
       - "patches/**"
       - "packages/protocol/**"
+      - ".github/actions/quiet-windows/**"
   workflow_dispatch:
 
 permissions:
@@ -417,6 +418,12 @@ jobs:
           persist-credentials: false
 
       - run: rustup show active-toolchain
+
+      # The relay and PTY cases here time out now and then on Windows (#1311) while they
+      # wait for a process to start. Does nothing on macOS.
+      - name: Stop Windows background work that competes with the suites
+        timeout-minutes: 2
+        uses: $/.github/actions/quiet-windows
 
       # The same two builds as the local-runtime action CI runs, so both jobs
       # share one entry per OS instead of storing the same build twice.

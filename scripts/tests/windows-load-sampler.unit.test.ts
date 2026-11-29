@@ -11,6 +11,7 @@ import {
   stopSampler,
 } from '../lib/windows-load-sampler';
 import { readText } from './support/read-text';
+import { extractJobBlock } from './support/workflow-blocks';
 
 const T0 = Date.parse('2026-11-28T12:00:00.000Z');
 
@@ -204,6 +205,49 @@ describe('stopSampler', () => {
   });
 });
 
+const QUIET_WINDOWS_USES = '.github/actions/quiet-windows';
+
+describe('the quiet-windows action', () => {
+  const action = readText('.github/actions/quiet-windows/action.yml');
+  const steps = action.split(/^ {4}- /m).slice(1);
+
+  test('has one step, which runs on Windows only and can never fail the job', () => {
+    expect(steps, 'steps of the action').toHaveLength(1);
+    const [step] = steps;
+    expect(step).toMatch(/^ {6}if: \$\{\{ runner\.os == 'Windows' \}\}$/m);
+    expect(step).toContain('continue-on-error: true');
+    // Windows PowerShell, which every hosted image has before any setup step runs.
+    expect(step).toContain('shell: powershell');
+    expect(step).toMatch(/^ {8}exit 0$/m);
+  });
+
+  test('stops the storage service, the Defender scans and updates, and Windows Update', () => {
+    for (const command of [
+      'Stop-Service -Name StorSvc -Force',
+      'Set-MpPreference -DisableRealtimeMonitoring $true',
+      'Disable-ScheduledTask',
+      'Set-MpPreference -SignatureScheduleDay 8',
+      "foreach ($service in 'wuauserv', 'UsoSvc')",
+    ]) {
+      expect(action, `expected the action to run ${command}`).toContain(command);
+    }
+  });
+
+  // Each of these jobs has a recorded Windows timeout the saturation explains; the step is
+  // bounded at the call site because a composite step cannot carry its own timeout.
+  test.each([
+    ['.github/workflows/windows-pr-tests.yml', 'windows-tests', 'test:unit'],
+    ['.github/workflows/cargo-shim.yml', 'real-binary-qualification', 'rust-lanes.ts qualify'],
+    ['.github/workflows/native-bun-qualification.yml', 'qualify', 'native-bun-qualification.ts'],
+  ])('%s job %s calls it, bounded, before its tests', (file, jobName, testsNeedle) => {
+    const job = extractJobBlock(readText(file), jobName);
+    const calls = job.split(/^ {6}- /m).filter((step) => step.includes(QUIET_WINDOWS_USES));
+    expect(calls, `steps of ${jobName} using ${QUIET_WINDOWS_USES}`).toHaveLength(1);
+    expect(calls[0]).toMatch(/^ {8}timeout-minutes: 2$/m);
+    expect(job.indexOf(QUIET_WINDOWS_USES)).toBeLessThan(job.indexOf(testsNeedle));
+  });
+});
+
 describe('Windows PR test workflow', () => {
   const workflow = readText('.github/workflows/windows-pr-tests.yml');
   const steps = workflow.split(/^ {6}- /m);
@@ -224,11 +268,10 @@ describe('Windows PR test workflow', () => {
     expect(jobs.match(/^ {2}[\w-]+:\s*$/gm), 'job keys').toEqual(['  windows-tests:']);
   });
 
-  test('background services are stopped after the probe and before the sampler, as an advisory step', () => {
-    const quiet = stepWith('Stop-Service -Name StorSvc');
-    expect(quiet).toContain('continue-on-error: true');
-    expect(quiet).toContain('Set-MpPreference');
-    const at = workflow.indexOf('Stop-Service -Name StorSvc');
+  test('background services are stopped after the probe and before the sampler', () => {
+    // The `uses:` line: the path filter at the top of the workflow names the action too.
+    const at = workflow.indexOf(`uses: $/${QUIET_WINDOWS_USES}`);
+    expect(at, `expected a step using ${QUIET_WINDOWS_USES} | received none`).toBeGreaterThan(-1);
     // After the probe, whose first-start timings must not depend on it; before the sampler, so
     // the samples show the lanes without the services.
     expect(at).toBeGreaterThan(workflow.indexOf('windows-cold-start.ts'));
