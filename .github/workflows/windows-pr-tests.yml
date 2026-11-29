@@ -76,7 +76,9 @@ jobs:
       # It is the mitigation as well as the measurement. On fresh VMs the first
       # install-sh-layout case took 1.1 to 1.5 s cold on a quiet C:, 5.4 to 6.9 s cold on a
       # saturated C: (six of six VMs), and 1.7 to 2.4 s on a saturated C: after this step.
-      # Do not remove it or move it after the lanes; the step below removes the saturation.
+      # Do not remove it or move it after the lanes. The step below removes the saturation,
+      # which is the larger half: with the whole lane on a drive that stays saturated, a
+      # warmed first case still reached 10.2 s (docs/reference/ci.md has both tables).
       #
       # What to compare across runs, green ones included (14 of 93 jobs showed a slow
       # first case before the install.ps1 warm-up, so the signal is in passing runs). A
