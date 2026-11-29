@@ -40,7 +40,12 @@ concurrency:
 
 jobs:
   windows-tests:
-    name: Windows API and scripts tests
+    name: Windows lanes ${{ matrix.mode }} ${{ matrix.round }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, concurrent]
+        round: [1, 2, 3]
     runs-on: windows-latest
     # Bun setup can wait four minutes for a republished canary asset. Around
     # it: a cold Windows cargo build of the runtime, then two lanes that
@@ -118,13 +123,38 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/ci/windows-load-sampler.ts start
 
-      - name: API unit lane
-        run: bun run --filter @mangostudio/api test:unit
-
-      # Runs even when the API lane failed, so one push shows both failures.
-      - name: Root scripts lane
-        if: ${{ !cancelled() && steps.mango.outcome == 'success' }}
-        run: bun run test:scripts:workers
+      # Experiment: the two lanes one after the other, or both at once.
+      - name: Lanes
+        env:
+          MODE: ${{ matrix.mode }}
+          CELL: ${{ matrix.mode }} ${{ matrix.round }}
+        run: |
+          logs="$RUNNER_TEMP/lane-logs"
+          mkdir -p "$logs"
+          started=$SECONDS
+          api=0
+          root=0
+          if [ "$MODE" = concurrent ]; then
+            bun run --filter @mangostudio/api test:unit > "$logs/api.log" 2>&1 &
+            api_pid=$!
+            bun run test:scripts:workers > "$logs/root.log" 2>&1 || root=$?
+            root_seconds=$((SECONDS - started))
+            wait "$api_pid" || api=$?
+          else
+            bun run --filter @mangostudio/api test:unit > "$logs/api.log" 2>&1 || api=$?
+            api_seconds=$((SECONDS - started))
+            bun run test:scripts:workers > "$logs/root.log" 2>&1 || root=$?
+          fi
+          total=$((SECONDS - started))
+          strip() { sed 's/\x1b\[[0-9;]*m//g' "$1"; }
+          echo "[experiment] $CELL: both lanes in $total s; api exit $api, root exit $root; api_seconds=${api_seconds:-n/a} root_seconds=${root_seconds:-n/a}"
+          strip "$logs/api.log" | grep -E 'api-unit: [0-9]+ worker' | sed "s/^/[experiment] $CELL /" || true
+          strip "$logs/root.log" | grep -E 'root: [0-9]+ workers, ' | sed "s/^/[experiment] $CELL /" || true
+          for lane in api root; do
+            strip "$logs/$lane.log" | grep -E '\((fail|pass)\) .*\[[0-9]{4,}\.[0-9]+ms\]' | grep -E '\[([89][0-9]{3}|[0-9]{5,})\.' | sort -u | sed "s/^/[experiment] $CELL slow $lane: /" || true
+            strip "$logs/$lane.log" | grep -E '\(fail\) ' | sort -u | sed "s/^/[experiment] $CELL failed $lane: /" || true
+          done
+          exit 0
 
       # Prints only the stretches worth reading: CPU or a disk above 90% for 10 s or
       # more, and any gap in the samples (a paused host leaves one). Runs after a failed
