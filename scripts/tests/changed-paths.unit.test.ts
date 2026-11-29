@@ -382,6 +382,9 @@ describe('relevance policy parity', () => {
       // Added after the baseline was captured: the rust-cache composite is a lane input of
       // every Rust lane, like setup-zigbuild, so an edit to it must select each of them.
       const rustCacheAction = path.startsWith('.github/actions/rust-cache/');
+      // Also after the baseline: the Windows job of the real-binary qualification calls the
+      // quiet-windows composite, and no other Rust lane does.
+      const quietWindowsAction = path.startsWith('.github/actions/quiet-windows/');
       const sharedDetectorInputs = [
         'scripts/lib/changed-paths.ts',
         'scripts/lib/ci-lanes.ts',
@@ -421,7 +424,8 @@ describe('relevance policy parity', () => {
         qualification:
           matches(baseline.rustPaths.qualification) ||
           rustDetectorInputs.includes(path) ||
-          rustCacheAction,
+          rustCacheAction ||
+          quietWindowsAction,
       });
     }
   });
