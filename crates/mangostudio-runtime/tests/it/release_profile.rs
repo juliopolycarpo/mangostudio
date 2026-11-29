@@ -18,7 +18,6 @@ const SIZE_OPTIMISED: &[&str] = &[
     "aho-corasick",
     "cap-primitives",
     "cap-std",
-    "chrono",
     "fancy-regex",
     "globset",
     "hyper",

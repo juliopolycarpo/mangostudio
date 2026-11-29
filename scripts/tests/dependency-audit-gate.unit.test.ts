@@ -75,13 +75,8 @@ describe('mandatory dependency audit', () => {
     ).advisories;
     expect(
       advisories.ignore,
-      'deny.toml [advisories] ignore: expected only the chrono unmaintained notice'
-    ).toEqual([
-      {
-        id: 'RUSTSEC-2026-0543',
-        reason: 'unmaintained, no vulnerability; required by rmcp 3.10.0 (#2346)',
-      },
-    ]);
+      `deny.toml [advisories] ignore: expected an empty list, received ${JSON.stringify(advisories.ignore)}`
+    ).toEqual([]);
     expect(extractJobBlock(readText('.github/workflows/protocol-ci.yml'), 'deny')).toContain(
       'run: cargo deny check bans licenses sources'
     );

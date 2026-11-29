@@ -156,8 +156,6 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.icu_normalizer]
 opt-level = "s"
-[profile.release.package.chrono]
-opt-level = "s"
 [profile.release.package.globset]
 opt-level = "s"
 [profile.release.package.aho-corasick]
