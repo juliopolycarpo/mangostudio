@@ -347,8 +347,8 @@ jobs:
 
   smoke:
     # Boots the exact target artifacts produced once by distribution, then
-    # stages those same Linux bytes into both Docker variants. The reusable
-    # smoke workflow retains a manual rebuild fallback for one transition cycle.
+    # stages those same Linux bytes into both Docker variants. Rebuilding the
+    # targets is the reusable workflow's manual dispatch mode; CI never asks for it.
     name: Smoke — Binary
     needs: [distribution, changes]
     if: ${{ needs.changes.outputs.distribution == 'true' }}

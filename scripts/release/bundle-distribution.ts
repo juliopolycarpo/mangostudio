@@ -157,8 +157,6 @@ async function main(): Promise<void> {
     appendFileSync(process.env.GITHUB_OUTPUT, `checksums_artifact=${scopedArtifacts.checksums}\n`);
     appendFileSync(process.env.GITHUB_OUTPUT, `assets_artifact=${scopedArtifacts.assets}\n`);
     appendFileSync(process.env.GITHUB_OUTPUT, `npm_artifact=${scopedArtifacts.npm}\n`);
-    // Transitional alias of assets_artifact; remove after one transition cycle.
-    appendFileSync(process.env.GITHUB_OUTPUT, `packaged_artifact=${scopedArtifacts.assets}\n`);
     appendFileSync(
       process.env.GITHUB_OUTPUT,
       `target_artifacts=${JSON.stringify(targetArtifacts)}\n`
