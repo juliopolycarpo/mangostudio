@@ -35,11 +35,11 @@
     "@mangostudio/protocol": "workspace:*",
     "@mangostudio/shared": "workspace:*",
     "better-auth": "catalog:",
-    "elysia": "2.0.0-rc.5",
+    "elysia": "2.0.0-rc.6",
     "exact-mirror": "1.2.8",
     "file-type": "^22.3.0",
     "kysely": "^0.29.9",
-    "openai": "^7.64.0",
+    "openai": "^7.65.0",
     "typebox": "catalog:"
   },
   "devDependencies": {
