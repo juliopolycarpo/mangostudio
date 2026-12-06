@@ -170,6 +170,17 @@ describe('discovery uncertainty outside the runner selector', () => {
     expect(second?.textContent).toContain('1.2.3 (beta)');
   });
 
+  it('does not claim nothing is installed when it has no environment to ask', () => {
+    render(<AgentsCard environmentId={null} />);
+    const claimedEmpty = screen.queryByText('No agent CLI detected in this environment.');
+    // The query is disabled for a null environment, so an empty list here is
+    // "never asked", not "asked and found nothing".
+    expect({ environmentId: null, claimsNoneDetected: claimedEmpty !== null }).toEqual({
+      environmentId: null,
+      claimsNoneDetected: false,
+    });
+  });
+
   it('explains a cut-off discovery in Settings and retains its probe diagnostics', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
       body: { environmentId: 'local', agents: [UNDETERMINED] },

@@ -8,6 +8,7 @@
  * can mount the same widgets against a cross-workspace scope.
  */
 
+import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { ExternalAgentTargetId } from '@mangostudio/shared/external-agents';
 import * as motion from 'motion/react-m';
 
@@ -26,6 +27,7 @@ export interface WorkspaceHubProps {
   chatId: string | null;
   userName: string;
   workdir: string | null;
+  /** The chat's machine; `null` with no chat, which reads as Local (see the hub body). */
   environmentId: string | null;
   /** Set when this chat's runner is a vendor CLI, so its quota can be shown. */
   activeTargetId?: ExternalAgentTargetId;
@@ -50,6 +52,12 @@ export function WorkspaceHub({
   onUsePrompt,
 }: WorkspaceHubProps) {
   const cardGrid = useCardGrid();
+  // With no chat open `environmentId` is null, but the hub is not
+  // environment-less: a new chat is always created on Local (the create body
+  // has no machine field), so Local is the machine these cards describe. A null
+  // here used to disable the agents query and leave its card claiming that no
+  // CLI is installed.
+  const hubEnvironmentId = environmentId ?? LOCAL_ENVIRONMENT_ID;
   return (
     // The hairline under the region is the scroll cue: the hub is taller than the
     // space above the composer, so its last row is cut mid-glyph, and without an
@@ -75,16 +83,16 @@ export function WorkspaceHub({
             <WorkspaceCard chatId={chatId} workdir={workdir} onChooseWorkdir={onChooseWorkdir} />
           ) : null}
           <AgentsCard
-            environmentId={environmentId}
+            environmentId={hubEnvironmentId}
             activeTargetId={activeTargetId}
             // With no chat there is no workspace card beside it, and a
             // half-width card against dead space is the first thing a new
             // account sees.
             className={chatId ? undefined : 'sm:col-span-2'}
           />
-          <EnvironmentHealthCard activeEnvironmentId={environmentId} />
+          <EnvironmentHealthCard activeEnvironmentId={hubEnvironmentId} />
           <LibraryDivergenceCard
-            environmentId={environmentId}
+            environmentId={hubEnvironmentId}
             kind="skill"
             className="sm:col-span-2"
           />

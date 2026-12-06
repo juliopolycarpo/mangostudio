@@ -54,6 +54,12 @@ export function AgentsCard({
   const external = useExternalAgents(environmentId);
   const activeDescriptor = activeTargetId ? external.find(activeTargetId) : undefined;
 
+  // No environment means discovery never ran, and an empty list from a query
+  // that never ran is not an answer: "none detected" would be a claim about a
+  // machine nobody asked. Callers resolve a default (Local) before getting here;
+  // this keeps a future one that forgets from reporting a false negative.
+  if (environmentId === null) return null;
+
   return (
     <SectionCard
       label={labels.label}
