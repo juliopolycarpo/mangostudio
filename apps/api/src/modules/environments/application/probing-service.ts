@@ -181,7 +181,24 @@ function agentTargetIdsFor(manifest: RuntimeCapabilityManifest): readonly Librar
       (manifest.externalAgents ?? []).some((hosted) => hosted === id)
   );
 }
-const LIBRARY_LOCATION_IDS = LIBRARY_LOCATION_DEFINITIONS.map((definition) => definition.id);
+
+/**
+ * Which library locations to expect from this peer. A runtime reports only the
+ * locations it was built with, and the probe cache reads back as fresh only when
+ * *every* expected id is present, so expecting an adapter-gated target's rows
+ * from a peer that predates it would turn every list into a cache miss (and keep
+ * agent scans from ever seeding the location cache). A location counts when any
+ * target that reads it is askable on this peer.
+ * // Usage: libraryLocationIdsFor(client.manifest)
+ */
+function libraryLocationIdsFor(manifest: RuntimeCapabilityManifest): readonly string[] {
+  const askableTargets = new Set<LibraryTargetId>(agentTargetIdsFor(manifest));
+  return LIBRARY_LOCATION_DEFINITIONS.filter((definition) =>
+    definition.readBy.some(
+      (targetId) => !ADAPTER_GATED_AGENT_TARGET_IDS.has(targetId) || askableTargets.has(targetId)
+    )
+  ).map((definition) => definition.id);
+}
 
 export interface ProbeScope {
   readonly userId: string;
@@ -416,7 +433,8 @@ export function createEnvironmentProbingService(
    * reuse it so `listLocationStatuses` does not walk the filesystem again.
    */
   const completeLocationsFrom = (
-    statuses: readonly AnyStatus[]
+    statuses: readonly AnyStatus[],
+    locationIds: readonly string[]
   ): LibraryLocationStatus[] | null => {
     const byId = new Map<string, LibraryLocationStatus>();
     for (const status of statuses) {
@@ -426,7 +444,7 @@ export function createEnvironmentProbingService(
       }
     }
     const locations: LibraryLocationStatus[] = [];
-    for (const id of LIBRARY_LOCATION_IDS) {
+    for (const id of locationIds) {
       const location = byId.get(id);
       if (!location) return null;
       locations.push(location);
@@ -434,8 +452,9 @@ export function createEnvironmentProbingService(
     return locations;
   };
 
-  const locationProbeKey = (scope: ProbeScope) =>
-    `${scopeKey(scope)}${SCOPE_SEP}location${SCOPE_SEP}${[...LIBRARY_LOCATION_IDS].sort().join(',')}`;
+  /** Must equal the key `probe` builds for the same ids, or the seed claims nothing. */
+  const locationProbeKey = (scope: ProbeScope, locationIds: readonly string[]) =>
+    `${scopeKey(scope)}${SCOPE_SEP}location${SCOPE_SEP}${[...locationIds].sort().join(',')}`;
 
   /**
    * Only a scan covering every agent target can union the whole registry, so
@@ -455,7 +474,8 @@ export function createEnvironmentProbingService(
     statuses: readonly AnyStatus[],
     force: boolean
   ): void => {
-    const locations = completeLocationsFrom(statuses);
+    const locationIds = libraryLocationIdsFor(client.manifest);
+    const locations = completeLocationsFrom(statuses, locationIds);
     if (!locations) return;
     writeStatuses(
       scope,
@@ -464,7 +484,7 @@ export function createEnvironmentProbingService(
       locations,
       (status) => (status as LibraryLocationStatus).id
     );
-    if (force) recordForcedCompletion(locationProbeKey(scope), locations, client);
+    if (force) recordForcedCompletion(locationProbeKey(scope, locationIds), locations, client);
   };
 
   const probe = async <T extends AnyStatus>(
@@ -527,7 +547,9 @@ export function createEnvironmentProbingService(
     // answer, so it reserves the location key's generation here for exactly
     // the same reason: a slow agent probe must not overwrite the locations a
     // scan that started later already wrote.
-    const locationKey = seedsLocations(kind, ids, client.manifest) ? locationProbeKey(scope) : null;
+    const locationKey = seedsLocations(kind, ids, client.manifest)
+      ? locationProbeKey(scope, libraryLocationIdsFor(client.manifest))
+      : null;
     const locationGeneration = locationKey ? (generations.get(locationKey) ?? 0) + 1 : 0;
     if (locationKey) generations.set(locationKey, locationGeneration);
     const epochAtStart = {
@@ -673,11 +695,15 @@ export function createEnvironmentProbingService(
       }
     );
 
-  const probeLocations = (scope: ProbeScope, force: boolean): Promise<LibraryLocationStatus[]> =>
+  const probeLocations = (
+    scope: ProbeScope,
+    locationIds: readonly string[],
+    force: boolean
+  ): Promise<LibraryLocationStatus[]> =>
     probe<LibraryLocationStatus>(
       scope,
       'location',
-      LIBRARY_LOCATION_IDS,
+      locationIds,
       (status) => (status as LibraryLocationStatus).id,
       force,
       async (client) => {
@@ -785,8 +811,16 @@ export function createEnvironmentProbingService(
       return status ?? null;
     },
 
-    listLocationStatuses: (scope, probeOptions) =>
-      probeLocations(scope, probeOptions?.force === true),
+    async listLocationStatuses(scope, probeOptions) {
+      // The expected ids depend on what this peer's runtime was built with, so
+      // the client is resolved here, as for the runtime and agent lists.
+      const client = await resolveClient(scope);
+      return probeLocations(
+        scope,
+        libraryLocationIdsFor(client.manifest),
+        probeOptions?.force === true
+      );
+    },
 
     resetCache(environmentId) {
       if (!environmentId) {

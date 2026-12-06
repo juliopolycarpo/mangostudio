@@ -45,6 +45,55 @@ describe('settings inspection', () => {
     ]);
   });
 
+  it('reads Antigravity settings and hooks as two separate JSON files', () => {
+    const settings = '{"altScreenMode":"never"}';
+    const hooks = '{';
+    const snapshot = inspectSettingsTarget(
+      'antigravity',
+      payload(
+        {
+          locationId: 'antigravity-settings',
+          present: true,
+          content: settings,
+          sizeBytes: Buffer.byteLength(settings),
+        },
+        {
+          locationId: 'antigravity-hooks',
+          present: true,
+          content: hooks,
+          sizeBytes: Buffer.byteLength(hooks),
+        }
+      )
+    );
+
+    expect(
+      snapshot.sources.map(({ locationId, kind, present, parsed, failureReason }) => ({
+        locationId,
+        kind,
+        present,
+        parsed,
+        failureReason,
+      })),
+      '(antigravity): expected settings parsed and the malformed hooks file reported invalid-json'
+    ).toEqual([
+      {
+        locationId: 'antigravity-settings',
+        kind: 'setting',
+        present: true,
+        parsed: true,
+        failureReason: undefined,
+      },
+      {
+        locationId: 'antigravity-hooks',
+        kind: 'hook',
+        present: true,
+        parsed: false,
+        failureReason: 'invalid-json',
+      },
+    ]);
+    expect(snapshot.sources[0]?.fields.map((field) => field.path)).toEqual(['altScreenMode']);
+  });
+
   it('reports malformed shared Claude settings under both locations', () => {
     const content = '{"hooks":';
     const sizeBytes = Buffer.byteLength(content);

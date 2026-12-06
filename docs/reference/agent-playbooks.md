@@ -285,6 +285,25 @@ row of that table, and is in no target's `reads`, so `getLibraryLocation('custom
 preview or apply that names it is refused as an unknown location. It is hub-local and absent from the matrix: the
 scan runs on each machine's runtime from the closed table, and a hub path means nothing on a remote one.
 
+The Antigravity CLI target reads nine `read-only` locations under `~/.gemini`, each taken from Google's docs at
+`https://antigravity.google/docs/` and cited beside its row in `registry.ts` (mirrored in `probing/locations.rs`):
+
+| Kind        | Location id                                                                 | Path under `~/.gemini`                              | Docs page    |
+| ----------- | --------------------------------------------------------------------------- | --------------------------------------------------- | ------------ |
+| skill       | `antigravity-skills`, `antigravity-cli-skills`, `antigravity-gemini-skills` | `config/skills`, `antigravity-cli/skills`, `skills` | `/skills`    |
+| subagent    | `antigravity-agents`                                                        | `config/agents`                                     | `/subagents` |
+| instruction | `antigravity-instructions`, `antigravity-agents-md`, `antigravity-rules`    | `GEMINI.md`, `AGENTS.md`, `config/rules`            | `/rules`     |
+| hook        | `antigravity-hooks`                                                         | `config/hooks.json`                                 | `/hooks`     |
+| setting     | `antigravity-settings`                                                      | `antigravity-cli/settings.json`                     | `/settings`  |
+
+It has no `command` location: the CLI turns skills into slash commands and documents no separate directory. Legacy
+workflows are left out, and so are `config/GEMINI.md` and `config/AGENTS.md` (documented, not yet read). A subagent
+nested as `agents/<name>/agent.md` is not listed, since `directory-of-files` scans top-level files only. Its agent
+files get their own dialect in `adapters/subagent-dialect.ts`: `tools` and `model` there are Antigravity's own
+vocabulary, so they are reported as dropped instead of copied into another vendor's agent file, and the `trigger`
+frontmatter of a rule has no counterpart in other instruction formats, so the adapter registry marks those pairs
+unsupported.
+
 There is no canonical copy of a resource: every location on every environment is
 a peer. When versions diverge, only a human picks the winner. The API refuses an
 apply that does not name one, and the UI is built so a user cannot reach that

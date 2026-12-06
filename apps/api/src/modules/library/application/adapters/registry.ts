@@ -123,6 +123,13 @@ export function createDefaultAdapterRegistry(): FormatAdapterRegistry {
   registry
     .register(createAgentStrategyAdapter('instruction', 'markdown-plain', 'rules-dsl'))
     .register(createAgentStrategyAdapter('instruction', 'rules-dsl', 'markdown-plain'))
+    // Antigravity rules carry `trigger`/`globs` frontmatter
+    // (https://antigravity.google/docs/rules) that no other instruction format
+    // has an equivalent for, so neither direction is a faithful conversion.
+    .markUnsupported('instruction', 'markdown-frontmatter', 'markdown-plain')
+    .markUnsupported('instruction', 'markdown-frontmatter', 'mdc')
+    .markUnsupported('instruction', 'markdown-plain', 'markdown-frontmatter')
+    .markUnsupported('instruction', 'mdc', 'markdown-frontmatter')
     .markUnsupported('setting', 'json-settings', 'toml-settings')
     .markUnsupported('setting', 'toml-settings', 'json-settings')
     .markUnsupported('hook', 'json-settings', 'rules-dsl')

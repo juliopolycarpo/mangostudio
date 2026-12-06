@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { dirname, isAbsolute, relative, win32 } from 'node:path';
+import { dirname, isAbsolute, posix, relative, win32 } from 'node:path';
 
 import type { ResourceKind } from '@mangostudio/shared/library';
 import {
@@ -194,6 +194,66 @@ describe('library target registry', () => {
         access: 'read-write',
       });
     }
+  });
+
+  describe('Antigravity locations', () => {
+    /** Every row below is documented under https://antigravity.google/docs/. */
+    const DOCUMENTED_ROWS = [
+      ['antigravity-skills', 'skill', ['config', 'skills']],
+      ['antigravity-cli-skills', 'skill', ['antigravity-cli', 'skills']],
+      ['antigravity-gemini-skills', 'skill', ['skills']],
+      ['antigravity-agents', 'subagent', ['config', 'agents']],
+      ['antigravity-instructions', 'instruction', ['GEMINI.md']],
+      ['antigravity-agents-md', 'instruction', ['AGENTS.md']],
+      ['antigravity-rules', 'instruction', ['config', 'rules']],
+      ['antigravity-settings', 'setting', ['antigravity-cli', 'settings.json']],
+      ['antigravity-hooks', 'hook', ['config', 'hooks.json']],
+    ] as const;
+
+    it('reads exactly the documented locations, in docs order within each kind', () => {
+      expect(getLibraryTarget('antigravity')?.reads).toEqual({
+        skill: ['antigravity-skills', 'antigravity-cli-skills', 'antigravity-gemini-skills'],
+        subagent: ['antigravity-agents'],
+        command: [],
+        instruction: ['antigravity-instructions', 'antigravity-agents-md', 'antigravity-rules'],
+        setting: ['antigravity-settings'],
+        hook: ['antigravity-hooks'],
+      });
+    });
+
+    it('resolves every row under ~/.gemini on each platform', () => {
+      const environments: ReadonlyArray<[PathEnv, typeof posix.join]> = [
+        [LINUX_ENV, posix.join],
+        [{ platform: 'darwin', homeDir: '/Users/ada', env: {} }, posix.join],
+        [{ platform: 'win32', homeDir: String.raw`C:\Users\Ada`, env: {} }, win32.join],
+      ];
+      for (const [env, join] of environments) {
+        for (const [id, kind, parts] of DOCUMENTED_ROWS) {
+          const location = getLibraryLocation(id);
+          expect(location?.kind, `(${id}): expected kind ${kind}`).toBe(kind);
+          expect(location?.resolvePath(env), `(${id}) on ${env.platform}`).toBe(
+            join(env.homeDir, '.gemini', ...parts)
+          );
+        }
+      }
+    });
+
+    it('keeps every row read-only and read by Antigravity alone', () => {
+      for (const [id] of DOCUMENTED_ROWS) {
+        const location = getLibraryLocation(id);
+        expect(
+          [location?.access, location?.readBy],
+          `(${id}): expected read-only | antigravity only`
+        ).toEqual(['read-only', ['antigravity']]);
+      }
+    });
+
+    it('names its single files after the resource they hold, not the vendor filename', () => {
+      expect(getLibraryLocation('antigravity-instructions')?.resourceSlug).toBe('global');
+      expect(getLibraryLocation('antigravity-agents-md')?.resourceSlug).toBe('global');
+      expect(getLibraryLocation('antigravity-settings')?.resourceSlug).toBe('settings');
+      expect(getLibraryLocation('antigravity-hooks')?.resourceSlug).toBe('hooks');
+    });
   });
 
   it('exposes schema-valid target descriptors with i18n keys', () => {

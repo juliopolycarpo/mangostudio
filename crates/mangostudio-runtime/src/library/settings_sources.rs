@@ -424,6 +424,38 @@ mod tests {
         );
     }
 
+    /// Antigravity keeps settings and hooks in two files, so each is its own
+    /// source (https://antigravity.google/docs/hooks: `settings.json` hooks are
+    /// never loaded).
+    #[test]
+    fn antigravity_settings_and_hooks_are_read_from_their_own_files() {
+        let home = crate::test_support::scratch_dir("library-antigravity-sources");
+        std::fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+        std::fs::create_dir_all(home.join(".gemini/config")).unwrap();
+        std::fs::write(
+            home.join(".gemini/antigravity-cli/settings.json"),
+            "{\"altScreenMode\": \"never\"}",
+        )
+        .unwrap();
+        std::fs::write(home.join(".gemini/config/hooks.json"), "{}").unwrap();
+        let sources = read_settings_sources(&env_at(&home));
+        let received: Vec<_> = ["antigravity-settings", "antigravity-hooks"]
+            .iter()
+            .map(|id| {
+                let found = source(&sources, id);
+                (found.present, found.content.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            received,
+            [
+                (true, Some("{\"altScreenMode\": \"never\"}")),
+                (true, Some("{}"))
+            ],
+            "expected each Antigravity file read as its own source | received {received:?}"
+        );
+    }
+
     /// The leaf policy must not turn away an ordinary file on any platform.
     #[test]
     fn a_regular_settings_file_is_read_with_its_size() {
@@ -552,6 +584,8 @@ mod tests {
                 "codex-hooks",
                 "codex-permission-rules",
                 "cursor-settings",
+                "antigravity-settings",
+                "antigravity-hooks",
             ]
         );
     }

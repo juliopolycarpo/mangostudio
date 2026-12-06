@@ -8,10 +8,13 @@ import { type MarkdownFrontmatter, parseMarkdownFrontmatter } from '@mangostudio
 
 import { parseTomlDocument } from '../../../../lib/toml';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
-import { dialectForMarkdownSubagentLocation } from './subagent-dialect';
+import {
+  dialectForMarkdownSubagentLocation,
+  type MarkdownSubagentDialect,
+} from './subagent-dialect';
 import type { AdaptInput, AdaptResult, FormatAdapter } from './types';
 
-type SubagentDialect = 'claude' | 'codex' | 'cursor' | 'mangostudio';
+type SubagentDialect = MarkdownSubagentDialect | 'codex';
 
 interface ParsedSubagent {
   readonly descriptor: SubagentDescriptor;
@@ -26,6 +29,11 @@ interface ParsedSubagent {
  * make the adapter claim a fidelity it does not have.
  */
 const RENDERED_FIELDS: Readonly<Record<SubagentDialect, ReadonlySet<string>>> = {
+  // https://antigravity.google/docs/subagents ("Frontmatter configuration"):
+  // `model` there is a tier (`inherit`, `flash`, `pro`) and `tools` names its own
+  // tools (`read_file`, `run_command`), so neither is a value another vendor
+  // understands and neither is written.
+  antigravity: new Set(['name', 'description']),
   claude: new Set(['name', 'description', 'model', 'tools']),
   codex: new Set(['name', 'description', 'model', 'developer_instructions']),
   cursor: new Set(['name', 'description', 'model']),
@@ -47,8 +55,9 @@ export function createSubagentAdapter(from: ResourceFormat, to: ResourceFormat):
 function adaptSubagent(input: AdaptInput): AdaptResult {
   try {
     const targetDialect = dialectFor(input.to, input.targetLocationId);
-    const parsed = parseDescriptor(input.content, input.from);
-    const notes = adaptationNotes(parsed, targetDialect);
+    const sourceDialect = dialectForMarkdownSubagentLocation(input.sourceLocationId);
+    const parsed = parseDescriptor(input.content, input.from, sourceDialect);
+    const notes = adaptationNotes(parsed, targetDialect, sourceDialect);
     return {
       ok: true,
       content: renderDescriptor(parsed.descriptor, targetDialect),
@@ -69,7 +78,18 @@ function adaptSubagent(input: AdaptInput): AdaptResult {
   }
 }
 
-function parseDescriptor(content: string, format: ResourceFormat): ParsedSubagent {
+/**
+ * Fields an Antigravity agent file holds that mean nothing to another vendor:
+ * its tool names and its model tiers are Antigravity's own vocabulary, so
+ * copying them would write `model: "pro"` into a Claude agent.
+ */
+const ANTIGRAVITY_LOCAL_FIELDS: ReadonlySet<string> = new Set(['tools', 'model']);
+
+function parseDescriptor(
+  content: string,
+  format: ResourceFormat,
+  sourceDialect?: MarkdownSubagentDialect
+): ParsedSubagent {
   if (format === 'toml-agent') {
     const value = parseTomlDocument(content);
     const name = requiredString(value.name, 'name');
@@ -89,8 +109,9 @@ function parseDescriptor(content: string, format: ResourceFormat): ParsedSubagen
   }
   const name = requiredString(parsed.frontmatter.name, 'name');
   const description = requiredString(parsed.frontmatter.description, 'description');
-  const tools = stringList(parsed.frontmatter.tools);
-  const model = optionalString(parsed.frontmatter.model);
+  const antigravitySource = sourceDialect === 'antigravity';
+  const tools = antigravitySource ? [] : stringList(parsed.frontmatter.tools);
+  const model = antigravitySource ? undefined : optionalString(parsed.frontmatter.model);
   return {
     descriptor: {
       name,
@@ -122,7 +143,9 @@ function renderDescriptor(descriptor: SubagentDescriptor, dialect: SubagentDiale
   // MangoStudio reads its own agent markdown with `role` defaulting to
   // `primary`, so a subagent written without it would load as a primary agent.
   if (dialect === 'mangostudio') lines.push('role: subagent');
-  if (descriptor.model) lines.push(`model: ${JSON.stringify(descriptor.model)}`);
+  if (descriptor.model && dialect !== 'antigravity') {
+    lines.push(`model: ${JSON.stringify(descriptor.model)}`);
+  }
   if ((dialect === 'claude' || dialect === 'mangostudio') && descriptor.tools?.length) {
     lines.push('tools:', ...descriptor.tools.map((tool) => `  - ${JSON.stringify(tool)}`));
   }
@@ -130,11 +153,19 @@ function renderDescriptor(descriptor: SubagentDescriptor, dialect: SubagentDiale
   return lines.join('\n');
 }
 
-function adaptationNotes(parsed: ParsedSubagent, targetDialect: SubagentDialect): AdaptNote[] {
+function adaptationNotes(
+  parsed: ParsedSubagent,
+  targetDialect: SubagentDialect,
+  sourceDialect?: MarkdownSubagentDialect
+): AdaptNote[] {
   const renderedFields = RENDERED_FIELDS[targetDialect];
   const dropped = new Set(
     [...parsed.sourceFields].filter(
-      (field) => field !== 'developer_instructions' && !renderedFields.has(field)
+      (field) =>
+        field !== 'developer_instructions' &&
+        // Written only if the destination renders it *and* the parse kept it.
+        (!renderedFields.has(field) ||
+          (sourceDialect === 'antigravity' && ANTIGRAVITY_LOCAL_FIELDS.has(field)))
     )
   );
   if (parsed.descriptor.tools?.length && !renderedFields.has('tools')) dropped.add('tools');
@@ -165,6 +196,8 @@ function dialectFor(format: ResourceFormat, locationId?: LibraryLocationId): Sub
 
 function displayDialect(dialect: SubagentDialect): string {
   switch (dialect) {
+    case 'antigravity':
+      return 'Antigravity';
     case 'claude':
       return 'Claude';
     case 'codex':

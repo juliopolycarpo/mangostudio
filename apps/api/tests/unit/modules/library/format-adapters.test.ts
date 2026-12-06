@@ -75,6 +75,53 @@ describe('default format adapter registry', () => {
     ).toEqual(['mechanical']);
   });
 
+  it('never offers a verbatim copy of an Antigravity agent file to another vendor', () => {
+    const registry = createDefaultAdapterRegistry();
+    const query = {
+      kind: 'subagent' as const,
+      from: 'markdown-frontmatter' as const,
+      to: 'markdown-frontmatter' as const,
+      sourceLocationId: 'antigravity-agents',
+    };
+
+    for (const targetLocationId of ['claude-agents', 'cursor-agents', 'mango-agents']) {
+      expect(
+        registry.strategiesFor({ ...query, targetLocationId }),
+        `(${targetLocationId}): expected only mechanical for an Antigravity source`
+      ).toEqual(['mechanical']);
+    }
+  });
+
+  it('refuses to convert Antigravity rule frontmatter into another instruction format', () => {
+    const registry = createDefaultAdapterRegistry();
+
+    for (const other of ['markdown-plain', 'mdc'] as const) {
+      for (const [from, to] of [
+        ['markdown-frontmatter', other],
+        [other, 'markdown-frontmatter'],
+      ] as const) {
+        expect(
+          [
+            registry.coverageFor('instruction', from, to),
+            registry.strategiesFor({
+              kind: 'instruction',
+              from,
+              to,
+            }),
+          ],
+          `(instruction ${from} -> ${to}): expected unsupported with no strategy`
+        ).toEqual(['unsupported', []]);
+      }
+    }
+    expect(
+      registry.strategiesFor({
+        kind: 'instruction',
+        from: 'markdown-frontmatter',
+        to: 'markdown-frontmatter',
+      })
+    ).toEqual(['verbatim']);
+  });
+
   it('hides an agent alternative when a deterministic adapter exists unless requested', () => {
     const registry = new FormatAdapterRegistry()
       .register(testAdapter('mechanical'))

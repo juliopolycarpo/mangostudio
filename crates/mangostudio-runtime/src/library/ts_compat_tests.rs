@@ -29,7 +29,18 @@ use crate::test_support::scratch_dir;
 
 /// Registry rows added after the corpus was recorded. Listed by id so a new
 /// row that is *not* here still fails the replay instead of being skipped.
-const LOCATIONS_ADDED_AFTER_CORPUS_FREEZE: [&str; 1] = ["mango-commands"];
+const LOCATIONS_ADDED_AFTER_CORPUS_FREEZE: [&str; 10] = [
+    "mango-commands",
+    "antigravity-skills",
+    "antigravity-cli-skills",
+    "antigravity-gemini-skills",
+    "antigravity-agents",
+    "antigravity-instructions",
+    "antigravity-agents-md",
+    "antigravity-rules",
+    "antigravity-hooks",
+    "antigravity-settings",
+];
 
 fn corpus() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ts-library/corpus.json");
@@ -343,10 +354,23 @@ fn settings_sources_match_read_settings_sources() {
         home_dir: root.to_string_lossy().into_owned(),
         env: Default::default(),
     };
-    let received = relativize(
+    let mut received = relativize(
         serde_json::to_value(read_settings_sources(&env)).unwrap(),
         &root,
     );
+    // The frozen corpus predates the rows listed in
+    // `LOCATIONS_ADDED_AFTER_CORPUS_FREEZE` and has no answer for them; the
+    // settings and hook rows among them are pinned in `settings_sources` tests.
+    received["sources"]
+        .as_array_mut()
+        .expect("the result carries a sources array")
+        .retain(|source| {
+            !LOCATIONS_ADDED_AFTER_CORPUS_FREEZE.contains(
+                &source["locationId"]
+                    .as_str()
+                    .expect("every source names its location"),
+            )
+        });
     assert_eq!(
         received, corpus["settingsSources"]["expected"],
         "expected {:#} | received {received:#}",

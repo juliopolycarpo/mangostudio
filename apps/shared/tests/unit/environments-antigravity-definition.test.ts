@@ -78,10 +78,21 @@ describe('ANTIGRAVITY_AGENT_CLI_DEFINITION', () => {
 });
 
 describe('the Antigravity library target', () => {
-  it('is registered with no locations until its documented paths land', () => {
+  it('is registered with its documented locations and no command directory', () => {
     const target = getLibraryTarget('antigravity');
     expect(target?.displayNameKey).toBe('library.targets.antigravity');
-    expect(listLibraryTargetLocationIds('antigravity')).toEqual([]);
+    expect(listLibraryTargetLocationIds('antigravity')).toEqual([
+      'antigravity-skills',
+      'antigravity-cli-skills',
+      'antigravity-gemini-skills',
+      'antigravity-agents',
+      'antigravity-instructions',
+      'antigravity-agents-md',
+      'antigravity-rules',
+      'antigravity-settings',
+      'antigravity-hooks',
+    ]);
+    expect(target?.reads.command).toEqual([]);
   });
 
   it('keeps the registry consistent with the new target', () => {
