@@ -113,6 +113,12 @@ const waitForHangReadyLine = (child: ChildProcess): Promise<void> =>
     });
   });
 
+// How long a fixture waits for the watchdog's asynchronously opened log file,
+// and the exit code it reports when the wait runs out. 97 is not a code any
+// asserted outcome here uses (0, 1, 3, 124, 134), so a timeout reads as a setup failure.
+const LOG_FILE_WAIT_MS = 5000;
+const LOG_FILE_NEVER_APPEARED_EXIT_CODE = 97;
+
 const HUNG_ATTEMPT_TIMING = {
   timeoutSeconds: 0.2,
   timeoutStartsWhen: waitForHangReadyLine,
@@ -430,11 +436,25 @@ describe('runTestsWithWatchdog', () => {
     const marker = join(dir, 'first-attempt-ran');
     const sink = new CaptureSink();
     // Unlinks its own log file before hanging, so the retry's rename() has
-    // nothing to find — the same shape a failed createWriteStream leaves.
+    // nothing to find — the same shape a failed createWriteStream leaves. The
+    // watchdog opens that log with an asynchronous createWriteStream, so under
+    // load the child can start first: it waits (bounded) for the file to exist,
+    // or `unlinkSync` throws ENOENT, the child exits 1 at once, and the test
+    // sees a plain failure with no retry instead of the rename failure it
+    // names. A wait that times out exits with its own code, so a setup problem
+    // cannot pass for the asserted failure.
     const script = `
       const fs = require("node:fs");
       if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
       fs.writeFileSync(${JSON.stringify(marker)}, "");
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      for (let waited = 0; !fs.existsSync(${JSON.stringify(logFile)}); waited += 10) {
+        if (waited >= ${LOG_FILE_WAIT_MS}) {
+          console.error("fixture setup failed: " + ${JSON.stringify(logFile)} + " never appeared");
+          process.exit(${LOG_FILE_NEVER_APPEARED_EXIT_CODE});
+        }
+        Atomics.wait(pause, 0, 0, 10);
+      }
       fs.unlinkSync(${JSON.stringify(logFile)});
       ${HANG_UNTIL_KILLED}
     `;
