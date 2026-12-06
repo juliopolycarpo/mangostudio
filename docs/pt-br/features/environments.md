@@ -97,10 +97,19 @@ A tabela de receitas está descrita em
   que precisa de um hook de shell que um runtime iniciado como serviço não veria. Toda outra
   instalação de Node (nvm-windows, Volta, MSI do nodejs.org, Scoop, mise) é detectada, nunca
   gerenciada: o card a lista com sua origem e a ação de atualizar é copiar-apenas.
-- **Atualizar e desinstalar** existem para Bun, Claude Code, Codex e Cursor. Uma receita que o
-  MangoStudio executa precisa ter um formato documentado pelo fornecedor; Codex e Cursor não
-  documentam desinstalação, então essas duas aparecem como comandos copiar-apenas com o motivo
-  ao lado.
+- **CLIs de agentes** (Claude Code, Codex, Cursor e Antigravity) são instaladas com o script do
+  próprio fornecedor, baixado e executado a partir de um arquivo preparado. O do Antigravity é
+  `https://antigravity.google/cli/install.sh` com bash no Linux e no macOS e
+  `https://antigravity.google/cli/install.ps1` no Windows, exatamente como a
+  [página de primeiros passos](https://antigravity.google/docs/getting-started) documenta; nenhuma
+  flag é acrescentada. O binário é `agy`, e a atualização executa `agy update`. A etapa
+  `agy install` do instalador acrescenta o `PATH` aos perfis do shell (`~/.bashrc` e `~/.profile`
+  no bash) e edita o `PATH` do usuário no Windows; a receita os lista entre o que escreve.
+- **Atualizar e desinstalar** existem para Bun, Claude Code, Codex, Cursor e Antigravity. Uma
+  receita que o MangoStudio executa precisa ter um formato documentado pelo fornecedor; Codex,
+  Cursor e Antigravity não documentam desinstalação, então essas três aparecem como comandos
+  copiar-apenas com o motivo ao lado. O do Antigravity remove apenas o binário `agy` e deixa
+  `~/.gemini`, que o Gemini CLI compartilha.
 - **Primeira instalação**: "Instalar Node" no POSIX sem nvm executa `nvm.install`, depois
   `nvm.node.install`; com nvm presente, executa apenas o passo de Node. A primeira instalação
   não acrescenta `set-default`. No Windows o padrão winget tem um passo; a alternativa fnm

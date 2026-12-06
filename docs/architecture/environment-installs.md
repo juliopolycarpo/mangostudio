@@ -116,13 +116,13 @@ and digest together: fetch the script at the new tag and run `sha256sum` on it.
 ### Copy-only recipes
 
 A recipe MangoStudio runs must have a vendor-documented shape; the audit row is the promise. A
-recipe whose vendor documents no such shape (`codex.uninstall`, `cursor.uninstall`) has no argv
+recipe whose vendor documents no such shape (`codex.uninstall`, `cursor.uninstall`, `antigravity.uninstall`) has no argv
 and is previewed with `runnable: false` and `unrunnableReason: 'vendor-undocumented'`: the
 copyable command is the whole offer, and `start` refuses it.
 
 ### Windows
 
-The same table serves win32. Script installers (Bun, Claude Code, Codex, Cursor) declare a
+The same table serves win32. Script installers (Bun, Claude Code, Codex, Cursor, Antigravity) declare a
 per-platform download, `.ps1` on Windows, and run as
 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <file>`. Node comes from
 winget's `OpenJS.NodeJS.LTS` (`winget.node.install`, `winget.node.update`) with
@@ -216,6 +216,11 @@ sets `PROFILE=/dev/null` to suppress that mutation, and the fnm recipe passes `-
 their canonical profile lines, whether the complete block is already present, and the profile
 paths where it was detected. This lets the UI offer an inspectable copy action without returning
 unrelated profile contents or modifying a file.
+
+The Antigravity scripts end by running the installed binary's `agy install` step. It appends a
+`PATH` block to `~/.bashrc` and `~/.profile` (observed with `SHELL=/bin/bash`; the zsh file is not
+verified) and edits the Windows user `PATH`. The recipe keeps it, without the documented
+`--skip-path`, so `agy` is on the user's terminal `PATH`, and declares those files in `writes`.
 
 Third-party installers are not transactional. Cancellation, timeout, or failure can leave a
 partial tool installation, and MangoStudio does not claim to roll it back. The audit record and

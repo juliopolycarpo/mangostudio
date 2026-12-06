@@ -451,11 +451,126 @@ describe('install recipes', () => {
   });
 
   it('offers uninstall and update recipes as copy-only when no vendor shape exists', () => {
-    for (const id of ['codex.uninstall', 'cursor.uninstall'] as const) {
+    for (const id of ['codex.uninstall', 'cursor.uninstall', 'antigravity.uninstall'] as const) {
       const recipe = getInstallRecipe(id);
       expect(recipe.argv).toBeUndefined();
       expect(recipe.unrunnableReason).toBe('vendor-undocumented');
       expect(recipe.copyCommand({ kind: 'none' }, 'linux').length).toBeGreaterThan(0);
     }
+  });
+
+  describe('antigravity recipes', () => {
+    const NONE = { kind: 'none' } as const;
+
+    it('downloads the documented install scripts: bash on POSIX, PowerShell on win32', () => {
+      const recipe = getInstallRecipe('antigravity.install');
+      expect(recipe.platforms).toEqual(['darwin', 'linux', 'win32']);
+      for (const platform of ['darwin', 'linux'] as const) {
+        expect(recipe.download?.[platform], `${platform} download`).toMatchObject({
+          url: 'https://antigravity.google/cli/install.sh',
+          interpreter: 'bash',
+        });
+      }
+      expect(recipe.download?.win32).toMatchObject({
+        url: 'https://antigravity.google/cli/install.ps1',
+        interpreter: 'powershell',
+      });
+    });
+
+    it('runs the prepared installer with no flag the vendor docs do not show for it', () => {
+      const recipe = getInstallRecipe('antigravity.install');
+      expect(
+        recipe.argv?.(NONE, {
+          platform: 'linux',
+          binaryPaths: {},
+          installerPath: '/tmp/agy-install.sh',
+        })
+      ).toEqual(['bash', '/tmp/agy-install.sh']);
+      expect(
+        recipe.argv?.(NONE, {
+          platform: 'win32',
+          binaryPaths: {},
+          installerPath: 'C:\\temp\\agy-install.ps1',
+        })
+      ).toEqual([
+        'powershell',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        'C:\\temp\\agy-install.ps1',
+      ]);
+      expect(() => recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toThrow(
+        'Downloaded installer path is required.'
+      );
+    });
+
+    it('copies the documented one-liner for each platform', () => {
+      const recipe = getInstallRecipe('antigravity.install');
+      expect(recipe.copyCommand(NONE, 'linux')).toBe(
+        'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+      );
+      expect(recipe.copyCommand(NONE, 'darwin')).toBe(
+        'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+      );
+      expect(recipe.copyCommand(NONE, 'win32')).toBe(
+        'irm https://antigravity.google/cli/install.ps1 | iex'
+      );
+    });
+
+    it('updates through `agy update` by the probed path, copied as the bare `agy`', () => {
+      const recipe = getInstallRecipe('antigravity.update');
+      expect(recipe.requires).toEqual(['antigravity']);
+      expect(
+        recipe.argv?.(NONE, {
+          platform: 'linux',
+          binaryPaths: { antigravity: '/home/me/.local/bin/agy' },
+        })
+      ).toEqual(['/home/me/.local/bin/agy', 'update']);
+      expect(recipe.copyCommand(NONE, 'linux')).toBe('agy update');
+      expect(() => recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toThrow(
+        'Absolute path for "antigravity" is required to run this recipe.'
+      );
+    });
+
+    it('offers the uninstall as a copy-only removal of the binary, never ~/.gemini', () => {
+      const recipe = getInstallRecipe('antigravity.uninstall');
+      expect(recipe.argv).toBeUndefined();
+      expect(recipe.unrunnableReason).toBe('vendor-undocumented');
+      expect(recipe.copyCommand(NONE, 'linux')).toBe('rm -f ~/.local/bin/agy');
+      expect(recipe.copyCommand(NONE, 'win32')).toBe(
+        'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force'
+      );
+      expect(recipe.writes.join(' ')).not.toContain('.gemini');
+    });
+
+    it('re-probes the antigravity agent target and counts as installable on every platform', () => {
+      for (const id of [
+        'antigravity.install',
+        'antigravity.update',
+        'antigravity.uninstall',
+      ] as const) {
+        expect(getInstallRecipe(id).probe, id).toEqual([
+          { kind: 'agent', targetId: 'antigravity' },
+        ]);
+      }
+      for (const platform of ['darwin', 'linux', 'win32']) {
+        expect(hasInstallRecipeForRuntime('antigravity', platform), platform).toBe(true);
+      }
+    });
+
+    it('discloses the PATH edits the installer makes, narrowed per platform', () => {
+      const { writes } = getInstallRecipe('antigravity.install');
+      expect(writesForPlatform(writes, 'linux')).toEqual([
+        '$HOME/.local/bin/agy',
+        '$HOME/.bashrc',
+        '$HOME/.profile',
+      ]);
+      expect(writesForPlatform(writes, 'win32')).toEqual([
+        '%LOCALAPPDATA%\\agy\\bin',
+        'HKCU\\Environment (user PATH)',
+      ]);
+    });
   });
 });

@@ -510,10 +510,14 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         : undefined;
     // Display-only fallback: a requirement this preview could not resolve
     // still gets its own bare binary name so the argv never throws mid-list —
-    // `missingRequirements` is what tells the caller it will not run.
+    // `missingRequirements` is what tells the caller it will not run. The
+    // recipe's own runtime is named by what a user types (`agy`), which is not
+    // always the runtime id.
     const displayBinaryPaths: Partial<Record<RuntimeId, string>> = { ...requirements.binaryPaths };
     for (const requirement of recipe.requires) {
-      if (!displayBinaryPaths[requirement]) displayBinaryPaths[requirement] = requirement;
+      if (displayBinaryPaths[requirement]) continue;
+      displayBinaryPaths[requirement] =
+        requirement === recipe.runtimeId ? (recipe.binaryName ?? requirement) : requirement;
     }
     const context: InstallRecipeBuildContext = {
       ...(recipe.download && {

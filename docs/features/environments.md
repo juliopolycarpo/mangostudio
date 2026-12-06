@@ -125,9 +125,18 @@ What matters for this page:
   needs a shell hook a service-launched runtime would not see. Every other Node installation
   (nvm-windows, Volta, a nodejs.org MSI, Scoop, mise) is detected, never managed: the card lists
   it with its source and its update action is copy-only.
-- **Update and uninstall** exist for Bun, Claude Code, Codex and Cursor. A recipe MangoStudio runs
-  must have a vendor-documented shape; Codex and Cursor do not document an uninstall, so those two
-  are listed as copy-only commands with the reason beside them. A runnable uninstall is offered
+- **Agent CLIs** (Claude Code, Codex, Cursor and Antigravity) install with the vendor's own script,
+  fetched and run from a prepared file. Antigravity's is `https://antigravity.google/cli/install.sh`
+  with bash on Linux and macOS and `https://antigravity.google/cli/install.ps1` on Windows, exactly
+  as its [getting-started page](https://antigravity.google/docs/getting-started) documents; no flag
+  is added. Its binary is `agy`, and its update runs `agy update`. The installer's `agy install`
+  step appends `PATH` to the shell profiles (`~/.bashrc` and `~/.profile` on bash) and edits the
+  Windows user `PATH`; the recipe lists those among what it writes.
+- **Update and uninstall** exist for Bun, Claude Code, Codex, Cursor and Antigravity. A recipe
+  MangoStudio runs must have a vendor-documented shape; Codex, Cursor and Antigravity do not
+  document an uninstall, so those three are listed as copy-only commands with the reason beside
+  them. Antigravity's removes only the `agy` binary and leaves `~/.gemini`, which the Gemini CLI
+  shares. A runnable uninstall is offered
   only when the binary that actually runs is one the recipe's own `writes` cover — the file it
   deletes, or a file inside a directory it deletes. A Homebrew Bun or a package-managed `claude` is
   detected and updated, never uninstalled from here, because that step would remove a different
