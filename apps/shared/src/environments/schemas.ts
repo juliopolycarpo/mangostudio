@@ -839,6 +839,9 @@ export const InstallRecipeIdSchema = Type.Union([
   Type.Literal('cursor.install'),
   Type.Literal('cursor.update'),
   Type.Literal('cursor.uninstall'),
+  Type.Literal('antigravity.install'),
+  Type.Literal('antigravity.update'),
+  Type.Literal('antigravity.uninstall'),
 ]);
 
 export const InstallActionSchema = Type.Union([

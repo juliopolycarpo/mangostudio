@@ -722,6 +722,32 @@ describe('install service', () => {
     expect(preview?.copyCommand).toBe('rm -rf ~/.local/bin/agent ~/.cursor');
   });
 
+  it.each([
+    ['antigravity.update', 'antigravity', ['agy', 'update'], 'agy update'],
+    // A recipe whose binary is its runtime id keeps the bare id it always had.
+    ['claude.update', 'claude', ['claude', 'update'], 'claude update'],
+  ] as const)(
+    'previews %s with the typed command name while its binary is unresolved',
+    async (recipeId, runtimeId, expectedArgv, expectedCopy) => {
+      // The fake detection finds no agent CLI, so the requirement is unresolved.
+      const detection = createDetectionServices();
+      const memory = createMemoryRepository();
+      const service = createInstallService({
+        recipes: [getInstallRecipe(recipeId)],
+        ...detection,
+        repository: memory.repository,
+        resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
+        platform: 'linux',
+      });
+
+      const [preview] = await service.listRecipes(REQUEST_CONTEXT);
+
+      expect(preview?.missingRequirements, `${recipeId} missing requirements`).toEqual([runtimeId]);
+      expect(preview?.argv, `${recipeId} unresolved preview argv`).toEqual([...expectedArgv]);
+      expect(preview?.copyCommand).toBe(expectedCopy);
+    }
+  );
+
   it('binds downloaded artifacts to one preparation and cleans replaced artifacts', async () => {
     const detection = createDetectionServices();
     const memory = createMemoryRepository();

@@ -129,6 +129,13 @@ export interface InstallRecipe {
   readonly argv?: (input: RecipeInput, context: InstallRecipeBuildContext) => readonly string[];
   readonly copyCommand: (input: RecipeInput, platform: InstallPlatform) => string;
   /**
+   * The bare name a user types for this recipe's own runtime, when it differs
+   * from the runtime id (`agy` for `antigravity`). The preview shows it in
+   * place of the absolute path while that path is unresolved, so the display
+   * argv never names a command that does not exist.
+   */
+  readonly binaryName?: string;
+  /**
    * What an uninstall deletes on this machine, when that depends on the
    * detected installation. The preview carries it to the confirmation dialog,
    * and the argv builder reads the same resolution, so the dialog never names
@@ -308,19 +315,25 @@ function wingetRecipe(descriptor: {
 /**
  * A vendor CLI that updates itself in place: run by the absolute path the
  * probe resolved, but copied as a bare name, since that is what a user would
- * type.
+ * type. `commandName` is that typed name when it differs from the runtime id
+ * (the Antigravity runtime's binary is `agy`).
  * // Usage: { id: 'bun.update', ...selfUpdateCommand('bun', 'upgrade') }
+ * // Usage: { id: 'antigravity.update', ...selfUpdateCommand('antigravity', 'update', 'agy') }
  */
 function selfUpdateCommand(
   id: RuntimeId,
-  verb: string
-): Pick<InstallRecipe, 'argv' | 'copyCommand'> {
+  verb: string,
+  commandName: string = id
+): Pick<InstallRecipe, 'argv' | 'copyCommand' | 'binaryName'> {
   return {
     argv: (input, context) => {
       assertRecipeInput(input, 'none');
       return [requireBinaryPath(context, id), verb];
     },
-    copyCommand: () => literalCommand([id, verb]),
+    copyCommand: () => literalCommand([commandName, verb]),
+    // Left off when it is the id itself, which is what the preview falls back
+    // to anyway: an existing recipe's preview stays exactly as it was.
+    ...(commandName !== id && { binaryName: commandName }),
   };
 }
 
@@ -458,6 +471,16 @@ const CURSOR_DOWNLOADS = vendorDownloads({
   posix: 'https://cursor.com/install',
   interpreter: 'bash',
   win32: 'https://cursor.com/install?win32=true',
+});
+
+// Both URLs are the ones antigravity.google/docs/getting-started documents
+// (CLI tab); the CMD installer there (`install.cmd`) is not used.
+const ANTIGRAVITY_INSTALL_SH_URL = 'https://antigravity.google/cli/install.sh';
+const ANTIGRAVITY_INSTALL_PS1_URL = 'https://antigravity.google/cli/install.ps1';
+const ANTIGRAVITY_DOWNLOADS = vendorDownloads({
+  posix: ANTIGRAVITY_INSTALL_SH_URL,
+  interpreter: 'bash',
+  win32: ANTIGRAVITY_INSTALL_PS1_URL,
 });
 
 /**
@@ -965,6 +988,73 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
       assertRecipeInput(input, 'none');
       if (platform === 'win32') return 'Remove-Item "$env:USERPROFILE\\.cursor" -Recurse -Force';
       return 'rm -rf ~/.local/bin/agent ~/.cursor';
+    },
+  },
+  {
+    id: 'antigravity.install',
+    runtimeId: 'antigravity',
+    action: 'install',
+    inputKind: 'none',
+    platforms: ALL_PLATFORMS,
+    requires: [],
+    // The scripts end by running `agy install`, which appends the PATH block
+    // to `.bashrc` and `.profile` (observed with SHELL=/bin/bash; the zsh file
+    // is unverified, so none is declared) and edits the Windows user PATH. The
+    // recipe keeps that step, without `--skip-path`, so `agy` reaches the
+    // user's terminal PATH as the vendor intends.
+    writes: [
+      '$HOME/.local/bin/agy',
+      '$HOME/.bashrc',
+      '$HOME/.profile',
+      '%LOCALAPPDATA%\\agy\\bin',
+      'HKCU\\Environment (user PATH)',
+    ],
+    networkAccess: true,
+    timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
+    probe: [{ kind: 'agent', targetId: 'antigravity' }],
+    download: ANTIGRAVITY_DOWNLOADS,
+    argv: downloadedScriptArgv(ANTIGRAVITY_DOWNLOADS),
+    copyCommand: (input, platform) => {
+      assertRecipeInput(input, 'none');
+      if (platform === 'win32') return `irm ${ANTIGRAVITY_INSTALL_PS1_URL} | iex`;
+      return `curl -fsSL ${ANTIGRAVITY_INSTALL_SH_URL} | bash`;
+    },
+  },
+  {
+    id: 'antigravity.update',
+    runtimeId: 'antigravity',
+    action: 'update',
+    inputKind: 'none',
+    platforms: ALL_PLATFORMS,
+    requires: ['antigravity'],
+    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy\\bin'],
+    networkAccess: true,
+    timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
+    probe: [{ kind: 'agent', targetId: 'antigravity' }],
+    // `agy update` is in the CLI reference's subcommand table ("Update
+    // Antigravity CLI to the latest version"). It runs by the probed absolute
+    // path and is copied as the bare `agy` a user would type.
+    ...selfUpdateCommand('antigravity', 'update', 'agy'),
+  },
+  {
+    id: 'antigravity.uninstall',
+    runtimeId: 'antigravity',
+    action: 'uninstall',
+    inputKind: 'none',
+    platforms: ALL_PLATFORMS,
+    requires: [],
+    // The binary only. `~/.gemini` (settings, credentials) is shared with the
+    // Gemini CLI and stays untouched.
+    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy'],
+    networkAccess: false,
+    timeoutMs: 30_000,
+    probe: [{ kind: 'agent', targetId: 'antigravity' }],
+    // No vendor-documented uninstall exists — offered as a copyable command only.
+    unrunnableReason: 'vendor-undocumented',
+    copyCommand: (input, platform) => {
+      assertRecipeInput(input, 'none');
+      if (platform === 'win32') return 'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force';
+      return 'rm -f ~/.local/bin/agy';
     },
   },
 ];
