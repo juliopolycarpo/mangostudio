@@ -15,7 +15,10 @@
 //   format` where GNU tar would have auto-detected them. Callers that ingest
 //   third-party assets have to pin gzipped or uncompressed tarballs.
 // - **zip is not readable at all**, so the zip halves of the release lane keep
-//   their `unzip`/PowerShell subprocesses.
+//   their `unzip`/PowerShell subprocesses. Canary `1.4.6-canary.1+c275db7d8`
+//   started reading zip while stable `1.4.5` still refuses it, so this module
+//   rejects zip bytes itself: a tar reader that opens zip on one Bun and not on
+//   another would let a caller depend on behavior the pinned Bun lacks.
 //
 // The constructor takes bytes, not a `BunFile`: a lazy `Bun.file()` handle is
 // accepted by the `Blob` overload and then fails with `Unrecognized archive
@@ -42,7 +45,7 @@ export async function openTarArchive(archivePath: string): Promise<ArchiveReader
   let entries: string[];
   let archive: Bun.Archive;
   try {
-    archive = new Bun.Archive(await Bun.file(archivePath).bytes());
+    archive = new Bun.Archive(tarBytesOrThrow(await Bun.file(archivePath).bytes()));
     entries = [...(await archive.files()).keys()];
   } catch (caught) {
     throw new Error(`Failed to read archive ${archivePath}: ${describe(caught)}`);
@@ -65,7 +68,7 @@ export async function openTarArchive(archivePath: string): Promise<ArchiveReader
 export async function extractTarArchive(archivePath: string, destination: string): Promise<void> {
   let archive: Bun.Archive;
   try {
-    archive = new Bun.Archive(await Bun.file(archivePath).bytes());
+    archive = new Bun.Archive(tarBytesOrThrow(await Bun.file(archivePath).bytes()));
   } catch (caught) {
     throw new Error(`Failed to read archive ${archivePath}: ${describe(caught)}`);
   }
@@ -82,6 +85,22 @@ async function extractOrThrow(
   } catch (caught) {
     throw new Error(`Failed to extract archive ${archivePath}: ${describe(caught)}`);
   }
+}
+
+/**
+ * Return `bytes` unless they open with a zip signature (`PK` followed by a local
+ * file header, an empty-archive end record, or a spanning marker). Throws the
+ * same `Unrecognized archive format` message older Bun releases raise for zip.
+ * // Usage: new Bun.Archive(tarBytesOrThrow(bytes))
+ */
+export function tarBytesOrThrow(bytes: Uint8Array): Uint8Array {
+  const isZip =
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07) &&
+    bytes[3] === bytes[2] + 1;
+  if (isZip) throw new Error('Unrecognized archive format: zip is not a tar archive');
+  return bytes;
 }
 
 function describe(caught: unknown): string {
