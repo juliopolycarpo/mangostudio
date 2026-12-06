@@ -50,7 +50,7 @@ mod hub_sign_in_tests;
 /// Each harness crate computes its own figure from the same `Limits` the harness runs with
 /// (`Deadlines::from_limits(limits).close_worst_case()`), so a change to what a close waits on
 /// moves this bound with the SDK instead of leaving a hand-copied formula behind. At the default
-/// limits that is 29 s for Cursor (ACP), 36 s for Codex and 24 s for Claude.
+/// limits that is 29 s for an ACP target (Cursor, Antigravity), 36 s for Codex and 24 s for Claude.
 ///
 /// It is the right number for the supervisor's timer because that timer starts at the call:
 /// `finish_close` (a requested or revoked close, and a registration refused after the open
@@ -71,7 +71,9 @@ mod hub_sign_in_tests;
 /// ```
 pub(super) fn close_budget(limits: &Limits, target: TargetId) -> Duration {
     match target {
-        TargetId::Cursor => AcpDeadlines::from_limits(limits).close_worst_case(),
+        TargetId::Cursor | TargetId::Antigravity => {
+            AcpDeadlines::from_limits(limits).close_worst_case()
+        }
         TargetId::Codex => CodexDeadlines::from_limits(limits).close_worst_case(),
         TargetId::Claude => ClaudeDeadlines::from_limits(limits).close_worst_case(),
     }

@@ -63,6 +63,8 @@ pub enum ExternalAgentTarget {
     Cursor,
     /// Anthropic's Claude Code CLI.
     Claude,
+    /// Google's Antigravity CLI.
+    Antigravity,
 }
 
 /// How a hub isolates one MangoStudio user's vendor credentials from another

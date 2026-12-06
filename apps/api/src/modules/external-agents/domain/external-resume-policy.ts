@@ -16,8 +16,8 @@
  * mid-turn carries on that turn. The Claude CLI documents it: "When you resume the session,
  * Claude Code continues the turn that SIGTERM left unfinished" (`docs/harness-claude.md`, "The
  * vendor's own turn is left unfinished"). The SDK refuses further turns on a session it had to
- * kill, but only in memory; the hub must remember it durably. Codex and Cursor stop a turn with a
- * protocol request (`turn/interrupt`, `session/cancel`), not a process signal, so the stored
+ * kill, but only in memory; the hub must remember it durably. Codex, Cursor and Antigravity stop a
+ * turn with a protocol request (`turn/interrupt`, `session/cancel`), not a process signal, so the stored
  * conversation does not hold a half-run turn.
  *
  * The runtime's tests `the_claude_harness_refuses_fallback_resume_and_opens_a_strict_one`,
@@ -25,8 +25,9 @@
  * `the_acp_harness_falls_back_in_fallback_mode_and_refuses_in_strict_mode` pin the resume-mode
  * facts, so an SDK change fails there instead of in a user's reopen. `continuesKilledTurn` is
  * pinned by `a_forced_claude_stop_leaves_the_session_refusing_turns_so_its_row_continues_a_killed_turn`,
- * `a_codex_cancel_leaves_the_session_running_turns_so_its_row_does_not` and
- * `a_cursor_cancel_leaves_the_session_running_turns_so_its_row_does_not`.
+ * `a_codex_cancel_leaves_the_session_running_turns_so_its_row_does_not`,
+ * `a_cursor_cancel_leaves_the_session_running_turns_so_its_row_does_not` and
+ * `an_antigravity_cancel_leaves_the_session_running_turns_so_its_row_does_not`.
  */
 
 import type {
@@ -47,6 +48,7 @@ export const EXTERNAL_RESUME_POLICIES = {
   claude: { resumeMode: 'strict', continuesKilledTurn: true },
   codex: { resumeMode: 'fallback', continuesKilledTurn: false },
   cursor: { resumeMode: 'fallback', continuesKilledTurn: false },
+  antigravity: { resumeMode: 'fallback', continuesKilledTurn: false },
 } as const satisfies Record<ExternalAgentTargetId, ExternalResumePolicy>;
 
 /**

@@ -661,6 +661,7 @@ fn resolve_config_home(target_id: AgentTargetId, env: &PathEnv) -> String {
         AgentTargetId::Claude => locations::claude_config_home(env),
         AgentTargetId::Codex => locations::codex_config_home(env),
         AgentTargetId::Cursor => locations::cursor_config_home(env),
+        AgentTargetId::Antigravity => locations::antigravity_config_home(env),
     }
 }
 
@@ -686,6 +687,12 @@ fn probe_agent_auth(
             key,
             &host::RealAuthSignalFs,
         ),
+        // The keyring is never read; `Unknown` keeps the row from claiming a
+        // sign-in verdict this host has no right to form.
+        AgentAuthDefinition::NotProbed => AuthSignalResult {
+            authenticated: false,
+            auth_signal: AgentAuthSignal::Unknown,
+        },
     }
 }
 
@@ -1284,6 +1291,77 @@ mod tests {
             reported.as_deref().and_then(Path::file_name),
             launched.as_deref().and_then(Path::file_name),
             "expected the reported effective binary to be the launched one | reported: {reported:?}, launched: {launched:?}"
+        );
+    }
+
+    /// The credential a signed-in `agy` leaves in its config home on some installs. The probe
+    /// must neither read it nor treat its presence as a verdict: the product learns the sign-in
+    /// state only from the vendor's own answer to `session/new`.
+    #[test]
+    fn a_not_probed_definition_ignores_a_token_file_in_the_config_home() {
+        let home = scratch_dir("antigravity-config-home");
+        let token_dir = home.join("antigravity-cli");
+        std::fs::create_dir_all(&token_dir).unwrap();
+        std::fs::write(
+            token_dir.join("antigravity-oauth-token"),
+            "synthetic-never-read",
+        )
+        .unwrap();
+
+        let result = probe_agent_auth(
+            AgentAuthDefinition::NotProbed,
+            &home.to_string_lossy(),
+            "linux",
+        );
+
+        assert_eq!(
+            (result.authenticated, result.auth_signal),
+            (false, AgentAuthSignal::Unknown),
+            "expected an unauthenticated, unknown verdict whatever the config home holds"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_agent_clis_reports_agy_with_its_bare_version_and_no_sign_in_verdict() {
+        let dir = scratch_dir("agent-clis-agy");
+        fake_binary_on_path(&dir, "agy", "1.5.25");
+        let params = ProbeAgentClisParams {
+            budget: None,
+            path_env: Some(PathEnvOverride {
+                env: Some(params_with_path(&dir)),
+            }),
+            target_ids: Some(vec![AgentTargetId::Antigravity]),
+            installable: None,
+            self_: self_params("9.9.9"),
+        };
+
+        let result = handle_probe_agent_clis(params, CancellationToken::new())
+            .await
+            .unwrap();
+
+        let status = &result["statuses"][0];
+        assert_eq!(
+            (
+                status["targetId"].as_str(),
+                status["effective"]["version"].as_str(),
+                status["authenticated"].as_bool(),
+                status["authSignal"].as_str(),
+            ),
+            (
+                Some("antigravity"),
+                Some("1.5.25"),
+                Some(false),
+                Some("unknown")
+            ),
+            "expected (targetId, version, authenticated, authSignal) of an installed, unprobed agy | received {status}"
+        );
+        assert!(
+            status["configHome"]
+                .as_str()
+                .is_some_and(|home| home.ends_with(".gemini")),
+            "expected the config home to be ~/.gemini | received {}",
+            status["configHome"]
         );
     }
 

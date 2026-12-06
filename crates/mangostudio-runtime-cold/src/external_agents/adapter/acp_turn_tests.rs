@@ -277,6 +277,157 @@ async fn a_cursor_agent_that_wants_a_sign_in_at_open_is_refused_with_the_signed_
     );
 }
 
+/// What the Antigravity profile tells a person to run when the agent wants a sign-in. Its sign-in
+/// lives in the OS keyring, so this command is the only remedy the product can name.
+const ANTIGRAVITY_SIGN_IN_HINT: &str = "agy acp --login";
+
+#[tokio::test]
+async fn an_antigravity_open_the_agent_answers_with_authentication_required_is_signed_out() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.push(
+        FakeAcpAgent::new()
+            .refusing_new_session(-32_000, "Authentication required")
+            .process(),
+    );
+    let backend = Backend::new(
+        launcher.clone(),
+        Arc::new(ProductHarnesses),
+        fixtures::limits(),
+        Duration::from_secs(2),
+    );
+    let workspace = ScratchDir::created("acp-antigravity-signed-out-workspace");
+    let params = wire::OpenParams {
+        session_id: "antigravity-signed-out".into(),
+        target_id: wire::TargetId::Antigravity,
+        workspace_path: workspace.path().to_string_lossy().into_owned(),
+        configuration: fixtures::configuration(),
+        resume_ref: None,
+        resume_mode: wire::ResumeMode::Fallback,
+        timeout_ms: 5_000,
+        toolchain: None,
+    };
+    let Err(failure) = backend
+        .open(
+            wire::TargetId::Antigravity,
+            "/synthetic/agy".into(),
+            fixtures::host(workspace.path().to_path_buf()),
+            &params,
+        )
+        .await
+    else {
+        panic!("expected an open the agent answers with -32000 to be refused");
+    };
+
+    let received = (
+        failure.remote.code.clone(),
+        failure
+            .remote
+            .details
+            .as_ref()
+            .and_then(|details| details.get("kind").cloned()),
+    );
+    assert_eq!(
+        received,
+        (
+            "UNAVAILABLE".to_owned(),
+            Some(json!("external_agent_signed_out"))
+        ),
+        "expected (code, kind) of a signed-out Antigravity open | received {received:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_antigravity_prompt_refused_for_authentication_names_agy_acp_login() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.push(
+        FakeAcpAgent::new()
+            .refusing_prompt(-32_000, format!("token expired: {AGENT_SECRET}"))
+            .process(),
+    );
+    let mut rig = Rig::new(
+        launcher.clone(),
+        wire::TargetId::Antigravity,
+        fixtures::limits(),
+    )
+    .await;
+    rig.open().await;
+
+    rig.turn("signed-out").await.expect("the turn starts");
+    let events = rig.through("error").await;
+    let error = &events
+        .iter()
+        .find(|event| event["event"]["type"] == "error")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected an error event from the authentication refusal | received {:?}",
+                fixtures::shape(&events)
+            )
+        })["event"]["error"];
+    let expected_message =
+        format!("authentication required; to sign in: {ANTIGRAVITY_SIGN_IN_HINT}");
+    let received = (error["code"].as_str(), error["message"].as_str());
+    assert_eq!(
+        received,
+        (Some("acp-auth-required"), Some(expected_message.as_str())),
+        "expected (code, message) of an Antigravity authentication refusal, with none of the agent's own text | received {error}"
+    );
+    rig.close().await;
+    fixtures::reaped(&launcher).await;
+}
+
+/// A turn shaped like the live `pong` capture: a command catalog that lists a user skill, usage,
+/// a title, the text and usage again. Names the update kinds `agy` emits that Cursor's turns do not.
+#[tokio::test]
+async fn an_antigravity_turn_launches_agy_acp_and_streams_the_captured_update_order() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.push(
+        FakeAcpAgent::new()
+            .with_updates(vec![
+                json!({"sessionUpdate":"available_commands_update","availableCommands":[
+                    {"name":"synthetic-skill","description":"A user skill"}
+                ]}),
+                json!({"sessionUpdate":"usage_update","used":0,"size":1_000_000}),
+                json!({"sessionUpdate":"session_info_update","title":"Synthetic ping"}),
+                json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pong"}}),
+                json!({"sessionUpdate":"usage_update","used":1200,"size":1_000_000}),
+            ])
+            .closing_sessions()
+            .process(),
+    );
+    let mut rig = Rig::new(
+        launcher.clone(),
+        wire::TargetId::Antigravity,
+        fixtures::limits(),
+    )
+    .await;
+    rig.open().await;
+    rig.turn("pong").await.expect("the turn starts");
+    let events = rig.through("completed").await;
+    let text: String = events
+        .iter()
+        .filter(|event| event["event"]["type"] == "text_delta")
+        .filter_map(|event| event["event"]["text"].as_str())
+        .collect();
+    assert_eq!(
+        text,
+        "pong",
+        "expected the captured text and no other | received {:?}",
+        fixtures::shape(&events)
+    );
+    let launches = launcher.launches();
+    let argv: Vec<&[String]> = launches
+        .iter()
+        .map(|launch| launch.argv.get(1..).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        argv,
+        [["acp".to_owned()].as_slice()],
+        "expected one launch whose only argument is `acp` | received {launches:?}"
+    );
+    rig.close().await;
+    fixtures::reaped(&launcher).await;
+}
+
 #[tokio::test]
 async fn a_turn_on_a_closed_session_was_not_submitted_and_the_hub_may_resend_it() {
     let launcher = Arc::new(FakeLauncher::new());

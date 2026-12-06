@@ -26,7 +26,12 @@ use mangostudio_runtime_core::subprocess::AlwaysAllow;
 
 /// Every target the runtime discovers: each launches its bare program name when the host resolved
 /// no executable path.
-const TARGETS: [TargetId; 3] = [TargetId::Claude, TargetId::Codex, TargetId::Cursor];
+const TARGETS: [TargetId; 4] = [
+    TargetId::Claude,
+    TargetId::Codex,
+    TargetId::Cursor,
+    TargetId::Antigravity,
+];
 
 /// A backend over the production launcher and harnesses: only the filesystem is fixture.
 fn production_backend(diagnostics: &Arc<RecordingDiagnostics>) -> Arc<Backend> {
@@ -123,6 +128,7 @@ fn program_of(target: TargetId) -> &'static str {
         TargetId::Claude => "claude",
         TargetId::Codex => "codex",
         TargetId::Cursor => "cursor-agent",
+        TargetId::Antigravity => "agy",
     }
 }
 
@@ -175,6 +181,11 @@ async fn a_non_executable_codex_on_path_is_a_refused_launch_not_not_installed() 
 #[tokio::test]
 async fn a_non_executable_cursor_agent_on_path_is_a_refused_launch_not_not_installed() {
     assert_non_executable_is_a_refused_launch(TargetId::Cursor).await;
+}
+
+#[tokio::test]
+async fn a_non_executable_agy_on_path_is_a_refused_launch_not_not_installed() {
+    assert_non_executable_is_a_refused_launch(TargetId::Antigravity).await;
 }
 
 #[tokio::test]

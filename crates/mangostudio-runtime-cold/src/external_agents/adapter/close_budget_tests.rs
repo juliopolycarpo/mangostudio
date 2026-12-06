@@ -19,7 +19,9 @@ use mangostudio_runtime_core::subprocess::AlwaysAllow;
 /// to one target, not a change in what the SDK computes (the default-seconds test pins that).
 fn sdk_close_worst_case(target: TargetId, limits: &Limits) -> Duration {
     match target {
-        TargetId::Cursor => AcpDeadlines::from_limits(limits).close_worst_case(),
+        TargetId::Cursor | TargetId::Antigravity => {
+            AcpDeadlines::from_limits(limits).close_worst_case()
+        }
         TargetId::Codex => CodexDeadlines::from_limits(limits).close_worst_case(),
         TargetId::Claude => ClaudeDeadlines::from_limits(limits).close_worst_case(),
     }
@@ -41,6 +43,7 @@ fn default_limits_give_each_target_the_sdks_worst_case_close() {
         ("codex", Duration::from_secs(36)),
         ("cursor", Duration::from_secs(29)),
         ("claude", Duration::from_secs(24)),
+        ("antigravity", Duration::from_secs(29)),
     ];
     assert_eq!(
         received, expected,

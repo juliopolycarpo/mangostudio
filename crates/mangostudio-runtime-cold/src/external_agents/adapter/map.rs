@@ -8,10 +8,11 @@
 //! Two rules the SDK does not apply for us, and which this module owns:
 //!
 //! - **Product policy is narrower than the SDK.** The ACP harness offers
-//!   auto-review routing for Cursor, because to ACP who answers an approval is
-//!   the host's arrangement. The product never answers a vendor's approval on
-//!   its own authority, so those cells are refused here, with the key the
-//!   TypeScript adapter used. The supervisor must refuse the same pairs at
+//!   auto-review routing for every ACP target (Cursor, Antigravity), because
+//!   to ACP who answers an approval is the host's arrangement. The product
+//!   never answers a vendor's approval on its own authority, so those cells
+//!   are refused here, with the key the TypeScript adapter used for Cursor and
+//!   a per-target key otherwise. The supervisor must refuse the same pairs at
 //!   open time: the SDK itself would accept them.
 //! - **Reason keys are the product's copy.** The SDK reports a closed
 //!   [`UnsupportedReason`](sdk::UnsupportedReason) per cell and deliberately no
@@ -34,8 +35,23 @@ use mangostudio_runtime_contract::errors::EXTERNAL_AGENT_DISCOVERY_LAUNCH_REFUSE
 use super::super::wire::{self, TargetId};
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
-/// The only ACP profile the product drives.
-const CURSOR_PROFILE: &str = "cursor";
+/// The ACP harness profile that drives `target`, or `None` for the targets with
+/// their own harness crate. These are the only ACP profiles the product drives:
+/// every other profile in `mango-agent-acp` stays unreachable from here.
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(acp_profile(TargetId::Antigravity), Some("antigravity"));
+/// assert_eq!(acp_profile(TargetId::Codex), None);
+/// ```
+pub(crate) fn acp_profile(target: TargetId) -> Option<&'static str> {
+    match target {
+        TargetId::Cursor => Some("cursor"),
+        TargetId::Antigravity => Some("antigravity"),
+        TargetId::Claude | TargetId::Codex => None,
+    }
+}
 
 /// `EXTERNAL_NATIVE_SESSION_PAGE_LIMIT` in `apps/shared/src/external-agents/schemas.ts`.
 const NATIVE_SESSION_PAGE_LIMIT: usize = 50;
@@ -63,6 +79,14 @@ mod keys {
     pub(super) const CURSOR_NO_FULL_ACCESS: &str = "externalAgents.unsupported.cursorNoFullAccess";
     pub(super) const CURSOR_VERSION_TOO_OLD: &str =
         "externalAgents.unsupported.cursorVersionTooOld";
+    pub(super) const ANTIGRAVITY_ACP_UNAVAILABLE: &str =
+        "externalAgents.unsupported.antigravityAcpUnavailable";
+    pub(super) const ANTIGRAVITY_NO_AUTO_REVIEW: &str =
+        "externalAgents.unsupported.antigravityNoAutoReview";
+    pub(super) const ANTIGRAVITY_NO_FULL_ACCESS: &str =
+        "externalAgents.unsupported.antigravityNoFullAccess";
+    pub(super) const ANTIGRAVITY_VERSION_TOO_OLD: &str =
+        "externalAgents.unsupported.antigravityVersionTooOld";
 }
 
 // ---------------------------------------------------------------------------
@@ -72,14 +96,16 @@ mod keys {
 /// The SDK harness that drives `target`, using `executable` when the host
 /// resolved one and the harness's own program name otherwise.
 ///
-/// Cursor is the ACP harness's built-in `cursor` profile, which launches
-/// `cursor-agent acp` (never the `agent` alias Grok also installs). No other
-/// ACP profile is reachable from here.
+/// Cursor and Antigravity are the ACP harness's built-in profiles
+/// ([`acp_profile`]). Cursor launches `cursor-agent acp` (never the `agent`
+/// alias Grok also installs); Antigravity launches `agy acp`. No other ACP
+/// profile is reachable from here.
 ///
 /// # Panics
 ///
-/// Never in practice: the `cursor` profile ships with the pinned
-/// `mango-agent-acp`, and `tests::cursor_launches_cursor_agent` pins it.
+/// Never in practice: both profiles ship with the pinned `mango-agent-acp`, and
+/// `tests::cursor_launches_cursor_agent` and
+/// `tests::antigravity_launches_agy_acp` pin them.
 ///
 /// # Example
 ///
@@ -97,9 +123,10 @@ pub(crate) fn harness_for(target: TargetId, executable: Option<PathBuf>) -> Arc<
             })
         }
         TargetId::Codex => Arc::new(codex_harness(executable)),
-        TargetId::Cursor => {
-            let harness = AcpHarness::builtin(CURSOR_PROFILE)
-                .expect("mango-agent-acp ships the cursor profile");
+        TargetId::Cursor | TargetId::Antigravity => {
+            let profile = acp_profile(target).expect("an ACP target names its profile");
+            let harness = AcpHarness::builtin(profile)
+                .unwrap_or_else(|| panic!("mango-agent-acp ships the {profile} profile"));
             Arc::new(match executable {
                 Some(path) => harness.with_executable(sdk::ExecutablePath::resolved(path)),
                 None => harness,
@@ -158,7 +185,7 @@ pub(crate) fn plan_only(mut account: CodexAccount) -> CodexAccount {
     account
 }
 
-/// The registry of exactly the three product targets, each with its default
+/// The registry of exactly the four product targets, each with its default
 /// executable. Grok and every other ACP profile are absent, so a lookup by
 /// any other id fails.
 ///
@@ -183,7 +210,7 @@ pub(crate) fn product_harnesses() -> Result<sdk::HarnessRegistry, RemoteError> {
 }
 
 /// The SDK harness id a product target registers under: `claude`, `codex`,
-/// `acp:cursor`.
+/// `acp:cursor`, `acp:antigravity`.
 ///
 /// # Example
 ///
@@ -195,7 +222,10 @@ pub(crate) fn harness_id(target: TargetId) -> sdk::HarnessId {
     match target {
         TargetId::Claude => sdk::HarnessId::claude(),
         TargetId::Codex => sdk::HarnessId::codex(),
-        TargetId::Cursor => harness_for(target, None).descriptor().id().clone(),
+        // The ACP profile ([`acp_profile`]) names the id, so ask the harness it builds.
+        TargetId::Cursor | TargetId::Antigravity => {
+            harness_for(target, None).descriptor().id().clone()
+        }
     }
 }
 
@@ -208,9 +238,9 @@ pub(crate) fn harness_id(target: TargetId) -> sdk::HarnessId {
 enum GateRefusal {
     /// Older than the floor, or missing a surface every turn needs.
     VersionUnsupported,
-    /// Cursor's handshake surface is missing on a build the version does not
-    /// explain: an upgrade is not the fix, so the row must not claim it is.
-    CursorAcpUnavailable,
+    /// An ACP target's handshake surface is missing on a build the version does
+    /// not explain: an upgrade is not the fix, so the row must not claim it is.
+    AcpUnavailable,
 }
 
 /// The descriptor for one target from one SDK probe, reproducing what the
@@ -324,7 +354,7 @@ fn refused(
     // Claude and Codex never reached an auth surface on a refused build, and
     // said so; Cursor read its status before the handshake, and kept it.
     let (auth_state, login, account) = match target {
-        TargetId::Cursor => auth_facts(target, &discovery.auth),
+        TargetId::Cursor | TargetId::Antigravity => auth_facts(target, &discovery.auth),
         TargetId::Claude | TargetId::Codex => (wire::AuthState::Unknown, None, None),
     };
     wire::Descriptor {
@@ -401,9 +431,10 @@ fn usable(
 /// Which refusal a non-usable gate means for this target.
 fn gate_refusal(target: TargetId, gate: &sdk::GateVerdict) -> GateRefusal {
     match (target, gate) {
-        (TargetId::Cursor, sdk::GateVerdict::MissingRequiredSurface { .. }) => {
-            GateRefusal::CursorAcpUnavailable
-        }
+        (
+            TargetId::Cursor | TargetId::Antigravity,
+            sdk::GateVerdict::MissingRequiredSurface { .. },
+        ) => GateRefusal::AcpUnavailable,
         _ => GateRefusal::VersionUnsupported,
     }
 }
@@ -413,7 +444,7 @@ fn surface_floor(target: TargetId) -> Option<String> {
     match target {
         TargetId::Claude => Some(mango_agent_claude::pinned::MINIMUM_VERSION.to_owned()),
         TargetId::Codex => Some(mango_agent_codex::MINIMUM_CODEX_VERSION.to_owned()),
-        TargetId::Cursor => None,
+        TargetId::Cursor | TargetId::Antigravity => None,
     }
 }
 
@@ -423,7 +454,11 @@ fn gate_refusal_key(target: TargetId, refusal: GateRefusal) -> &'static str {
         (TargetId::Claude, _) => keys::CLAUDE_VERSION_TOO_OLD,
         (TargetId::Codex, _) => keys::CODEX_VERSION_TOO_OLD,
         (TargetId::Cursor, GateRefusal::VersionUnsupported) => keys::CURSOR_VERSION_TOO_OLD,
-        (TargetId::Cursor, GateRefusal::CursorAcpUnavailable) => keys::CURSOR_ACP_UNAVAILABLE,
+        (TargetId::Cursor, GateRefusal::AcpUnavailable) => keys::CURSOR_ACP_UNAVAILABLE,
+        (TargetId::Antigravity, GateRefusal::VersionUnsupported) => {
+            keys::ANTIGRAVITY_VERSION_TOO_OLD
+        }
+        (TargetId::Antigravity, GateRefusal::AcpUnavailable) => keys::ANTIGRAVITY_ACP_UNAVAILABLE,
     }
 }
 
@@ -445,7 +480,9 @@ fn refused_cells(
             unsupported_reason_key: Some(key.to_owned()),
             vendor_id: match target {
                 TargetId::Claude => None,
-                TargetId::Codex | TargetId::Cursor => cell.vendor_id.clone(),
+                TargetId::Codex | TargetId::Cursor | TargetId::Antigravity => {
+                    cell.vendor_id.clone()
+                }
             },
             unattended: cell.unattended,
         })
@@ -454,19 +491,18 @@ fn refused_cells(
 
 /// One SDK cell as the product offers it.
 ///
-/// Cursor's auto-review cells are refused whatever the SDK says: ACP would
-/// let the host answer the agent's approvals, which is the product granting a
-/// permission on a vendor's behalf.
+/// An ACP target's auto-review cells are refused whatever the SDK says: ACP
+/// would let the host answer the agent's approvals, which is the product
+/// granting a permission on a vendor's behalf.
 fn supported_configuration(
     target: TargetId,
     cell: &sdk::SupportedConfiguration,
 ) -> wire::SupportedConfiguration {
-    let product_refusal = target == TargetId::Cursor
-        && cell.routing == sdk::ApprovalRouting::AutoReview
-        && cell.supported;
-    let supported = cell.supported && !product_refusal;
-    let key = if product_refusal {
-        Some(keys::CURSOR_NO_AUTO_REVIEW)
+    let product_refusal = cell.supported && cell.routing == sdk::ApprovalRouting::AutoReview;
+    let product_key = acp_no_auto_review_key(target).filter(|_| product_refusal);
+    let supported = cell.supported && product_key.is_none();
+    let key = if product_key.is_some() {
+        product_key
     } else {
         cell.unsupported_reason
             .as_ref()
@@ -480,6 +516,16 @@ fn supported_configuration(
         unsupported_reason_key: key.map(str::to_owned),
         vendor_id: cell.vendor_id.clone(),
         unattended: cell.unattended,
+    }
+}
+
+/// The key an ACP target's refused auto-review cell carries, or `None` for a
+/// target whose own harness decides what its reviewer does.
+fn acp_no_auto_review_key(target: TargetId) -> Option<&'static str> {
+    match target {
+        TargetId::Cursor => Some(keys::CURSOR_NO_AUTO_REVIEW),
+        TargetId::Antigravity => Some(keys::ANTIGRAVITY_NO_AUTO_REVIEW),
+        TargetId::Claude | TargetId::Codex => None,
     }
 }
 
@@ -531,6 +577,10 @@ pub(crate) fn unsupported_reason_key(
         (TargetId::Cursor, _, AutoReview, _) => Some(keys::CURSOR_NO_AUTO_REVIEW),
         (TargetId::Cursor, FullAccess, User, Reason::NotOfferedByVendor) => {
             Some(keys::CURSOR_NO_FULL_ACCESS)
+        }
+        (TargetId::Antigravity, _, AutoReview, _) => Some(keys::ANTIGRAVITY_NO_AUTO_REVIEW),
+        (TargetId::Antigravity, FullAccess, User, Reason::NotOfferedByVendor) => {
+            Some(keys::ANTIGRAVITY_NO_FULL_ACCESS)
         }
         _ => None,
     }
@@ -593,6 +643,7 @@ fn account_label(target: TargetId, mode: &sdk::AuthMode) -> &'static str {
         // and no label for the provider is shown yet.
         (TargetId::Codex, _) => "Signed in",
         (TargetId::Cursor, _) => "Cursor",
+        (TargetId::Antigravity, _) => "Google",
     }
 }
 
@@ -605,7 +656,7 @@ fn remedy(kind: wire::RemedyKind, command: Option<String>) -> wire::Remedy {
     wire::Remedy { kind, command }
 }
 
-/// One SDK model. Codex reported `isDefault` on every row; Claude and Cursor
+/// One SDK model. Codex reported `isDefault` on every row; the other targets
 /// only on the default one.
 fn wire_model(target: TargetId, model: &sdk::Model) -> wire::Model {
     let efforts: Vec<wire::ReasoningEffort> = model
@@ -623,7 +674,9 @@ fn wire_model(target: TargetId, model: &sdk::Model) -> wire::Model {
         description: model.description.clone(),
         is_default: match target {
             TargetId::Codex => Some(model.is_default),
-            TargetId::Claude | TargetId::Cursor => model.is_default.then_some(true),
+            TargetId::Claude | TargetId::Cursor | TargetId::Antigravity => {
+                model.is_default.then_some(true)
+            }
         },
         hidden: None,
         input_modalities: None,

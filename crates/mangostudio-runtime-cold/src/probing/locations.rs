@@ -1,4 +1,4 @@
-//! The `locations` array `probing.agent-clis` reports for each of the four
+//! The `locations` array `probing.agent-clis` reports for each of the five
 //! agent-CLI targets, ported deliberately narrowly from
 //! `apps/shared/src/library/` — not a port of the library method group.
 //!
@@ -12,21 +12,21 @@
 //!   [`nearest_existing_writable`].
 //! - The 24 [`LocationDefinition`] rows from
 //!   `apps/shared/src/library/registry.ts`'s `LIBRARY_LOCATION_DEFINITIONS`
-//!   that the four agent-CLI targets (`mangostudio`, `claude`, `codex`,
-//!   `cursor`) actually read — which turns out to be all of them, since
-//!   every location in that table is read by at least one of exactly these
-//!   four targets (there is no fifth target in this repository yet whose
-//!   locations this crate would have reason to skip).
+//!   that the agent-CLI targets (`mangostudio`, `claude`, `codex`, `cursor`;
+//!   `antigravity` reads none yet) actually read — which turns out to be all
+//!   of them, since every location in that table is read by at least one of
+//!   exactly these targets.
 //! - The per-target ordered, deduplicated location-id lists
 //!   `listLibraryTargetLocationIds` computes from `TargetDefinition.reads` —
 //!   hardcoded here as [`location_ids_for_target`] rather than re-deriving
-//!   them from a ported `reads` map, since the four lists are themselves
+//!   them from a ported `reads` map, since the five lists are themselves
 //!   the whole fact this crate needs and never change independently of the
 //!   table above.
-//! - `claudeConfigHome`/`codexConfigHome`/`cursorConfigHome` (plus
-//!   `mangoConfigHome`, which `TargetDefinition.resolveConfigHome` returns
-//!   for `mangostudio`), as [`claude_config_home`]/[`codex_config_home`]/
-//!   [`cursor_config_home`]/[`mango_config_home`].
+//! - `claudeConfigHome`/`codexConfigHome`/`cursorConfigHome`/
+//!   `antigravityConfigHome` (plus `mangoConfigHome`, which
+//!   `TargetDefinition.resolveConfigHome` returns for `mangostudio`), as
+//!   [`claude_config_home`]/[`codex_config_home`]/[`cursor_config_home`]/
+//!   [`antigravity_config_home`]/[`mango_config_home`].
 //!
 //! - Each row's `format` and `resourceSlug`, which this table carries for
 //!   `crate::library`'s reads (`library.scan` matches entries by format and
@@ -34,7 +34,7 @@
 //!   method groups, never a second copy that could drift from this one.
 //!
 //! Deliberately **not** ported here: `TargetDefinition.reads` as a general
-//! data structure (collapsed into the four fixed lists above),
+//! data structure (collapsed into the five fixed lists above),
 //! `resourceEntryName`, and everything in
 //! `apps/shared/src/library/machine/` — scanning, reading and writing are
 //! `crate::library`'s concern; this module only describes locations.
@@ -349,6 +349,8 @@ pub fn location_ids_for_target(target: AgentTargetId) -> &'static [&'static str]
             "cursor-rules",
             "cursor-settings",
         ],
+        // Registered without locations; the documented ones land separately.
+        AgentTargetId::Antigravity => &[],
     }
 }
 
@@ -578,6 +580,13 @@ pub fn cursor_config_home(env: &PathEnv) -> String {
         return join_path("linux", &[&resolved, "cursor"]);
     }
     join_path(&env.platform, &[&env.home_dir, ".cursor"])
+}
+
+/// Antigravity's config home: `~/.gemini`. Mirrors `registry.ts`'s
+/// `antigravityConfigHome`: no variable relocates it, so there is no override.
+#[must_use]
+pub fn antigravity_config_home(env: &PathEnv) -> String {
+    join_path(&env.platform, &[&env.home_dir, ".gemini"])
 }
 
 fn cursor_settings_path(env: &PathEnv) -> Option<String> {
@@ -951,6 +960,7 @@ mod tests {
             AgentTargetId::Claude,
             AgentTargetId::Codex,
             AgentTargetId::Cursor,
+            AgentTargetId::Antigravity,
         ] {
             for id in location_ids_for_target(target) {
                 assert!(
@@ -1112,6 +1122,31 @@ mod tests {
             &[("XDG_CONFIG_HOME", "/xdg/config")],
         );
         assert_eq!(cursor_config_home(&mac_env), "/Users/tester/.cursor");
+    }
+
+    #[test]
+    fn antigravity_config_home_is_dot_gemini_under_home_on_every_platform() {
+        for (platform, home, expected) in [
+            ("linux", "/home/tester", "/home/tester/.gemini"),
+            ("darwin", "/Users/tester", "/Users/tester/.gemini"),
+            ("win32", "C:\\Users\\tester", "C:\\Users\\tester\\.gemini"),
+        ] {
+            // An unrelated override must not move it: no variable relocates this home.
+            let e = env(platform, home, &[("XDG_CONFIG_HOME", "/xdg/config")]);
+            assert_eq!(
+                antigravity_config_home(&e),
+                expected,
+                "expected ~/.gemini on {platform} | received a different home"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_is_registered_with_no_locations_yet() {
+        assert!(
+            location_ids_for_target(AgentTargetId::Antigravity).is_empty(),
+            "expected no Antigravity locations before the documented-path change"
+        );
     }
 
     #[test]

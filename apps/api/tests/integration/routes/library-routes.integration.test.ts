@@ -499,6 +499,7 @@ describe('library routes', () => {
       'claude',
       'codex',
       'cursor',
+      'antigravity',
     ]);
     // A skill in `agents-skills` covers MangoStudio and Codex from one write,
     // and that fact is only derivable from the per-kind read precedence.
@@ -693,6 +694,7 @@ describe('library routes over real command locations', () => {
       },
       { targetId: 'codex', state: 'absent', shadowedLocationIds: [] },
       { targetId: 'cursor', state: 'absent', shadowedLocationIds: [] },
+      { targetId: 'antigravity', state: 'absent', shadowedLocationIds: [] },
     ]);
   });
 

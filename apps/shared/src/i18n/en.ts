@@ -384,7 +384,7 @@ export const messages: CoreMessages = {
       cursorInternalToolCall: 'Cursor used {tool}',
       // The marker an adopted chat opens with. It names the vendor because the
       // history above this line is theirs and is not shown here.
-      externalSessionAdopted: 'Continuing a {vendor} session started outside MangoStudio',
+      externalSessionAdopted: 'Continuing a session started in {vendor} outside MangoStudio',
     },
   },
 
@@ -672,6 +672,7 @@ export const messages: CoreMessages = {
       codex: 'codex',
       claude: 'claude',
       cursor: 'cursor',
+      antigravity: 'antigravity',
     },
     git: {
       dirtyOne: '{count} uncommitted change',
@@ -875,6 +876,7 @@ export const messages: CoreMessages = {
       claude: 'Claude Code',
       codex: 'Codex',
       cursor: 'Cursor',
+      antigravity: 'Antigravity CLI',
     },
     kinds: {
       skill: 'Skill',
@@ -1173,6 +1175,7 @@ export const messages: CoreMessages = {
       claude: 'Claude Code',
       codex: 'Codex',
       cursor: 'Cursor',
+      antigravity: 'Antigravity CLI',
     },
     status: {
       ok: 'Available',
@@ -1330,6 +1333,7 @@ export const messages: CoreMessages = {
     target: {
       codex: 'Codex CLI',
       cursor: 'Cursor CLI',
+      antigravity: 'Antigravity CLI',
       claude: 'Claude Code',
     },
     selector: {
@@ -1464,7 +1468,7 @@ export const messages: CoreMessages = {
         'A third-party agent CLI shows a notice before it first receives a conversation. The ones you accepted are listed here.',
       manageEmpty: 'No external agents acknowledged yet',
       manageEmptyHint:
-        'A notice is recorded the first time you run Claude Code, Codex or Cursor from MangoStudio.',
+        'A notice is recorded the first time you run Claude Code, Codex, Cursor or the Antigravity CLI from MangoStudio.',
       acknowledgedAt: 'Acknowledged {date}',
       revoke: 'Withdraw',
       revoking: 'Withdrawing…',
@@ -1563,16 +1567,20 @@ export const messages: CoreMessages = {
           claude: 'Claude enters plan mode and refuses changes.',
           codex: 'Codex runs in a read-only sandbox.',
           cursor: 'Cursor stays in plan mode.',
+          antigravity: 'MangoStudio refuses every permission request the Antigravity CLI makes.',
         },
         balanced: {
           claude: 'Claude asks permission for every change outside what was agreed.',
           codex: 'Codex writes in the workspace and asks permission for the rest.',
           cursor: 'Cursor writes in the workspace and asks before the rest.',
+          antigravity: 'The Antigravity CLI asks before acting and you answer each request here.',
         },
         autonomous: {
           claude: 'Claude acts without asking, including outside the workspace.',
           codex: 'Codex acts without asking, including outside the sandbox.',
           cursor: 'Cursor acts without asking, including outside the workspace.',
+          antigravity:
+            'The Antigravity CLI acts without asking only when its own configuration allows it.',
         },
       },
     },
@@ -1581,6 +1589,9 @@ export const messages: CoreMessages = {
       rules:
         'It loads the rules and project configuration committed in this folder, and follows them.',
       mcp: 'It starts the MCP servers this folder defines, with the access those servers have.',
+      // The Antigravity CLI only: besides the `.agents/` rules and `mcp_config.json`, it runs what `hooks.json` declares and loads plugins.
+      hooksAndPlugins:
+        'It also runs the hook commands in this folder\u2019s `hooks.json` and loads its plugins, with your access.',
       // Names the real breadth of the grant: the key is the user, the machine
       // and the folder, which means every chat pointed at this folder, not just
       // this one. Settings > External agents lists it and can withdraw it.
@@ -1615,6 +1626,14 @@ export const messages: CoreMessages = {
       cursorNoFullAccess:
         'Cursor does not expose this over its protocol — set it in the Cursor CLI itself',
       cursorNoAutoReview: 'Cursor answers approvals itself only when its own configuration says so',
+      antigravityVersionTooOld:
+        'The Antigravity CLI on this machine is too old — upgrade it to use it here',
+      antigravityAcpUnavailable:
+        "This machine's Antigravity CLI did not answer the protocol MangoStudio speaks",
+      antigravityNoFullAccess:
+        'The Antigravity CLI does not expose this over its protocol — set it in the Antigravity CLI itself',
+      antigravityNoAutoReview:
+        'The Antigravity CLI answers approvals itself only when its own configuration says so',
       claudeVersionTooOld:
         'The Claude Code CLI on this machine is too old — upgrade it to use it here',
       claudeModeMissing: "This machine's Claude Code does not offer the mode this level needs",

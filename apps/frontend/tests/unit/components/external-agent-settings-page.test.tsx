@@ -123,7 +123,9 @@ describe('ExternalAgentSettingsPage', () => {
     render(<ExternalAgentSettingsPage />);
 
     expect(
-      await screen.findByText(/first time you run Claude Code, Codex or Cursor/i)
+      await screen.findByText(
+        /first time you run Claude Code, Codex, Cursor or the Antigravity CLI/i
+      )
     ).toBeInTheDocument();
     expect(screen.queryByText(/stops any turn running now/i)).toBeNull();
   });

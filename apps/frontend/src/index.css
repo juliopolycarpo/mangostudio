@@ -103,6 +103,7 @@
   --color-agent-claude: #e0836a;
   --color-agent-codex: #5cc8e8;
   --color-agent-cursor: #a78bfa;
+  --color-agent-antigravity: #5fcf8a;
   --color-agent-generic: #9a958a;
 
   /* One interface family and one mono. The stacks fall through to what the
@@ -280,6 +281,7 @@
   --color-agent-claude: #a64c34;
   --color-agent-codex: #1c6f8b;
   --color-agent-cursor: #6b4dd8;
+  --color-agent-antigravity: #1d7a46;
   --color-agent-generic: #6b665d;
 
   --elevation-popover: 0 4px 16px rgba(30, 20, 5, 0.1);

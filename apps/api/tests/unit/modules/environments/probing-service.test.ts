@@ -36,6 +36,9 @@ interface FakeClient {
   /** The `ids` the last `probing.runtimes` call was asked for. */
   lastRuntimeIds: readonly string[];
   lastVersionManagerIds: readonly string[];
+  /** The `targetIds` and `installable` keys the last `probing.agentClis` call carried. */
+  lastAgentTargetIds: readonly string[];
+  lastAgentInstallableKeys: readonly string[];
   /** Leaves `probing.runtimes` pending so a second caller can race it. */
   holdRuntime: boolean;
   settleRuntime: () => void;
@@ -59,7 +62,8 @@ interface FakeClient {
 function fakeClient(
   version = 'v1',
   platform = MANIFEST.platform,
-  features = MANIFEST.features
+  features = MANIFEST.features,
+  externalAgents: RuntimeCapabilityManifest['externalAgents'] = undefined
 ): FakeClient {
   const state: FakeClient = {
     client: null as unknown as RuntimeClient,
@@ -71,6 +75,8 @@ function fakeClient(
     pathEnvParams: null,
     lastRuntimeIds: [],
     lastVersionManagerIds: [],
+    lastAgentTargetIds: [],
+    lastAgentInstallableKeys: [],
     holdRuntime: false,
     settleRuntime: () => undefined,
     holdAgent: false,
@@ -81,7 +87,7 @@ function fakeClient(
   const pendingAgent: Array<(value: unknown) => void> = [];
 
   const client = {
-    manifest: { ...MANIFEST, platform, features },
+    manifest: { ...MANIFEST, platform, features, externalAgents },
     runtimeVersion: '2.0.0-remote',
     probing: {
       runtimes: (params: { ids?: readonly string[]; pathEnv?: unknown }) => {
@@ -113,8 +119,15 @@ function fakeClient(
           statuses: wanted.map((id) => known[id]).filter((status) => status !== undefined),
         });
       },
-      agentClis: (params: { self?: unknown; pathEnv?: unknown }) => {
+      agentClis: (params: {
+        self?: unknown;
+        pathEnv?: unknown;
+        targetIds?: readonly string[];
+        installable?: Record<string, boolean>;
+      }) => {
         state.agentCalls += 1;
+        state.lastAgentTargetIds = params.targetIds ?? [];
+        state.lastAgentInstallableKeys = Object.keys(params.installable ?? {});
         state.selfParams = params.self ?? null;
         state.pathEnvParams = params.pathEnv ?? null;
         // Snapshotted now, not at settle time: a held scan answers with what
@@ -379,6 +392,71 @@ describe('what the hub sends down with a probe', () => {
     // not the hub release that would be wrong on every peer.
     expect(remote.selfParams).toEqual({ version: '2.0.0-remote' });
     expect(remote.pathEnvParams).toBeNull();
+  });
+});
+
+describe('agent targets a peer can parse', () => {
+  // Regression: every target in the shared definitions went to every peer. A
+  // runtime built before `antigravity` deserializes a closed target enum and
+  // refuses the whole request, which marked Claude, Codex and Cursor
+  // unreachable on an older SSH or HTTP runtime.
+  it('asks a peer that does not host the Antigravity adapter for the older targets only', async () => {
+    const older = fakeClient('v1', 'linux', MANIFEST.features, ['claude', 'codex', 'cursor']);
+    const service = serviceFor(() => older);
+
+    await service.listAgentCliStatuses(LOCAL);
+
+    expect(
+      older.lastAgentTargetIds,
+      '(probing.agentClis targetIds): expected no antigravity for an older peer'
+    ).toEqual(['mangostudio', 'claude', 'codex', 'cursor']);
+    expect(older.lastAgentInstallableKeys).toEqual(['mangostudio', 'claude', 'codex', 'cursor']);
+    await expect(service.getAgentCliStatus(LOCAL, 'antigravity')).resolves.toBeNull();
+  });
+
+  it('asks a peer with no external-agents list, which predates every adapter, the same way', async () => {
+    const ancient = fakeClient();
+    const service = serviceFor(() => ancient);
+
+    await service.listAgentCliStatuses(LOCAL);
+
+    expect(ancient.lastAgentTargetIds).toEqual(['mangostudio', 'claude', 'codex', 'cursor']);
+  });
+
+  it('asks a peer that hosts the Antigravity adapter for it too, and for an installable entry', async () => {
+    const current = fakeClient('v1', 'linux', MANIFEST.features, [
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+    ]);
+    const service = serviceFor(() => current);
+
+    await service.listAgentCliStatuses(LOCAL);
+
+    expect(
+      current.lastAgentTargetIds,
+      '(probing.agentClis targetIds): expected antigravity for a current peer'
+    ).toEqual(['mangostudio', 'claude', 'codex', 'cursor', 'antigravity']);
+    expect(current.lastAgentInstallableKeys).toEqual([
+      'mangostudio',
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+    ]);
+    await service.getAgentCliStatus(LOCAL, 'antigravity', { force: true });
+    expect(current.lastAgentTargetIds).toEqual(['antigravity']);
+  });
+
+  it('still reuses the agent scan for the location cache on an older peer', async () => {
+    const older = fakeClient('v1', 'linux', MANIFEST.features, ['claude', 'codex', 'cursor']);
+    const service = serviceFor(() => older);
+
+    await service.listAgentCliStatuses(LOCAL);
+    await service.listLocationStatuses(LOCAL);
+
+    expect(older.locationCalls, 'expected the agent scan to seed the location cache').toBe(0);
   });
 });
 

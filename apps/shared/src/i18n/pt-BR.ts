@@ -1572,6 +1572,7 @@ export const messages = {
       codex: 'codex',
       claude: 'claude',
       cursor: 'cursor',
+      antigravity: 'antigravity',
     },
     git: {
       dirtyOne: '{count} alteração não commitada',
@@ -2182,6 +2183,7 @@ export const messages = {
       claude: 'Claude Code',
       codex: 'Codex',
       cursor: 'Cursor',
+      antigravity: 'Antigravity CLI',
     },
     title: 'Biblioteca',
     subtitle: 'O que cada agente enxerga, onde está e onde as cópias discordam.',
@@ -3166,6 +3168,7 @@ export const messages = {
       claude: 'Claude Code',
       codex: 'Codex',
       cursor: 'Cursor',
+      antigravity: 'Antigravity CLI',
     },
     /** Qual máquina uma aba de diagnóstico está descrevendo. */
     /** Permissão por ambiente para rodar receitas de instalação naquela máquina. */
@@ -3995,6 +3998,7 @@ export const messages = {
       codex: 'Codex CLI',
       cursor: 'Cursor CLI',
       claude: 'Claude Code',
+      antigravity: 'Antigravity CLI',
     },
     selector: {
       label: 'Quem executa este chat',
@@ -4113,7 +4117,7 @@ export const messages = {
         'A CLI de um agente de terceiros mostra um aviso antes de receber uma conversa pela primeira vez. Os avisos que você aceitou aparecem aqui.',
       manageEmpty: 'Nenhum agente externo aceito ainda',
       manageEmptyHint:
-        'Um aviso é registrado na primeira vez que você usa o Claude Code, o Codex ou o Cursor no MangoStudio.',
+        'Um aviso é registrado na primeira vez que você usa o Claude Code, o Codex, o Cursor ou o Antigravity CLI no MangoStudio.',
       acknowledgedAt: 'Aceito em {date}',
       revoke: 'Retirar',
       revoking: 'Retirando…',
@@ -4214,16 +4218,19 @@ export const messages = {
           claude: 'O Claude entra em modo de planejamento e recusa alterações.',
           codex: 'O Codex roda numa sandbox somente leitura.',
           cursor: 'O Cursor fica no modo de planejamento.',
+          antigravity: 'O MangoStudio recusa todo pedido de permissão do Antigravity CLI.',
         },
         balanced: {
           claude: 'O Claude pede permissão para cada alteração fora do combinado.',
           codex: 'O Codex escreve no workspace e pede permissão para o resto.',
           cursor: 'O Cursor escreve no workspace e pergunta antes do resto.',
+          antigravity: 'O Antigravity CLI pergunta antes de agir e você responde cada pedido aqui.',
         },
         autonomous: {
           claude: 'O Claude age sem perguntar, inclusive fora do workspace.',
           codex: 'O Codex age sem perguntar, inclusive fora da sandbox.',
           cursor: 'O Cursor age sem perguntar, inclusive fora do workspace.',
+          antigravity: 'O Antigravity CLI só age sem perguntar quando a configuração dele permite.',
         },
       },
     },
@@ -4232,6 +4239,9 @@ export const messages = {
       rules:
         'Ele carrega as regras e a configura\u00e7\u00e3o de projeto versionadas nesta pasta e as segue.',
       mcp: 'Ele inicia os servidores MCP definidos nesta pasta, com o acesso que esses servidores t\u00eam.',
+      // Só o Antigravity CLI: além das regras de `.agents/` e do `mcp_config.json`, ele executa o que o `hooks.json` declara e carrega plugins.
+      hooksAndPlugins:
+        'Ele tamb\u00e9m executa os comandos de hook do `hooks.json` desta pasta e carrega os plugins dela, com o seu acesso.',
       scope:
         'Vale para esta pasta nesta máquina, em todos os chats que a utilizam, até você retirar em Configurações > Agentes externos.',
       warning:
@@ -4264,6 +4274,14 @@ export const messages = {
         'O Cursor não expõe isso pelo protocolo — configure no próprio Cursor CLI',
       cursorNoAutoReview:
         'O Cursor só responde às aprovações sozinho quando a configuração dele permite',
+      antigravityVersionTooOld:
+        'O Antigravity CLI desta máquina é antigo demais — atualize para usá-lo aqui',
+      antigravityAcpUnavailable:
+        'O Antigravity CLI desta máquina não respondeu ao protocolo que o MangoStudio fala',
+      antigravityNoFullAccess:
+        'O Antigravity CLI não expõe isso pelo protocolo — configure no próprio Antigravity CLI',
+      antigravityNoAutoReview:
+        'O Antigravity CLI só responde às aprovações sozinho quando a configuração dele permite',
       claudeVersionTooOld:
         'O Claude Code CLI desta máquina é antigo demais — atualize para usá-lo aqui',
       claudeModeMissing: 'O Claude Code desta máquina não oferece o modo que este nível precisa',

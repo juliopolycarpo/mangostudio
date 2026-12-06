@@ -68,9 +68,11 @@ export const EXTERNAL_WORKSPACE_TRUST_VERSION = 1;
 /**
  * Which vendors need a workspace trusted before they may run in it.
  *
- * Cursor only, for now, and the narrowness is the point. Opening an ACP session
- * against a directory makes `cursor-agent` load that directory's Cursor rules,
- * project configuration and MCP server definitions — a decision about
+ * Cursor and the Antigravity CLI only, for now, and the narrowness is the point.
+ * Opening an ACP session against a directory makes `cursor-agent` load that
+ * directory's Cursor rules, project configuration and MCP server definitions,
+ * and makes `agy` load its `.agents/` rules, its `hooks.json` commands, its
+ * `mcp_config.json` and its plugins — a decision about
  * **executing third-party configuration**, which is not the same decision as
  * choosing where files live. The previous revision of this plan called `--trust`
  * "effectively path selection"; it is not.
@@ -80,7 +82,10 @@ export const EXTERNAL_WORKSPACE_TRUST_VERSION = 1;
  * each of them loads, and a disclosure that cannot name what it covers is a
  * dialog people learn to dismiss.
  */
-export const EXTERNAL_WORKSPACE_TRUST_TARGETS: readonly ExternalAgentTargetId[] = ['cursor'];
+export const EXTERNAL_WORKSPACE_TRUST_TARGETS: readonly ExternalAgentTargetId[] = [
+  'cursor',
+  'antigravity',
+];
 
 /**
  * How many trusted workspaces one user keeps.

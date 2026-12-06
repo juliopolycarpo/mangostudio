@@ -72,6 +72,22 @@ fn the_hubs_cursor_sign_in_command_is_the_one_the_sdk_profile_tells_a_person_to_
 }
 
 #[test]
+fn the_hubs_antigravity_sign_in_command_is_the_one_the_sdk_profile_tells_a_person_to_run() {
+    let profile = mango_agent_acp::builtin_profile("antigravity")
+        .expect("the SDK ships the antigravity profile");
+    let received = crate::login::command("antigravity");
+    assert_eq!(
+        received,
+        profile.login_text(),
+        "expected the hub's antigravity loginCommand to equal the SDK profile's login text | received {received:?}"
+    );
+    assert_eq!(
+        received, "agy acp --login",
+        "expected the documented sign-in command"
+    );
+}
+
+#[test]
 fn descriptor_matches_the_adopted_vendor_login_metadata() {
     assert_eq!(
         crate::login::command("codex"),

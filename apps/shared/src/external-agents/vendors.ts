@@ -51,7 +51,9 @@ export interface ExternalAgentVendor {
    *
    * Probed live against each CLI, not inferred from docs (see the
    * `vendor-slash-command-behaviour` note this fact was pulled from): Claude
-   * Code and Cursor both list every skill under `/` in their own catalog, so
+   * Code, Cursor and the Antigravity CLI (probed on `agy` 1.5.25, 2026-12-06:
+   * its `available_commands_update` listed the user's skills) all list every
+   * skill under `/` in their own catalog, so
    * a chat with no announced catalog yet can still offer them from the
    * library's scan of the same directories. Codex reads skills into a prompt
    * section instead — nothing there is ever typed as `/name`, and offering
@@ -79,6 +81,12 @@ export const EXTERNAL_AGENT_VENDORS: Readonly<Record<ExternalAgentTargetId, Exte
       company: 'Anthropic',
       termsUrl: 'https://www.anthropic.com/legal/consumer-terms',
       privacyUrl: 'https://www.anthropic.com/legal/privacy',
+      skillsAreSlashCommands: true,
+    },
+    antigravity: {
+      company: 'Google',
+      termsUrl: 'https://antigravity.google/terms',
+      privacyUrl: 'https://policies.google.com/privacy',
       skillsAreSlashCommands: true,
     },
   };

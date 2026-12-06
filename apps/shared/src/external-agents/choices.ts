@@ -32,6 +32,7 @@ export const ExternalAgentTargetIdSchema = Type.Union([
   Type.Literal('codex'),
   Type.Literal('cursor'),
   Type.Literal('claude'),
+  Type.Literal('antigravity'),
 ]);
 
 export type ExternalAgentTargetId = Static<typeof ExternalAgentTargetIdSchema>;

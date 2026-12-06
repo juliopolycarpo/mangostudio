@@ -26,7 +26,7 @@ import type {
 
 export interface ExternalAgentProductDescriptor {
   readonly targetId: ExternalAgentTargetId;
-  /** Position in the runner selector: Codex, then Cursor, then Claude Code. */
+  /** Position in the runner selector: Codex, Cursor, Claude Code, then the Antigravity CLI. */
   readonly order: number;
   /** Reuses the library's target labels; a second name for the same tool would drift. */
   readonly displayNameKey: `library.targets.${ExternalAgentTargetId}`;
@@ -35,7 +35,8 @@ export interface ExternalAgentProductDescriptor {
    *
    * Verified against the installed CLIs on 2026-08-08: `codex --help` lists
    * `login`, `cursor-agent --help` lists `login`, and `claude auth --help`
-   * lists `login`.
+   * lists `login`. Antigravity's is `agy acp --login`, from its documented ACP
+   * page and confirmed on `agy` 1.5.25 on 2026-12-06.
    */
   readonly loginCommand: string;
 }
@@ -74,6 +75,12 @@ const DESCRIPTORS: readonly ExternalAgentProductDescriptor[] = [
     order: 2,
     displayNameKey: 'library.targets.claude',
     loginCommand: externalAgentLoginCommand('claude'),
+  },
+  {
+    targetId: 'antigravity',
+    order: 3,
+    displayNameKey: 'library.targets.antigravity',
+    loginCommand: externalAgentLoginCommand('antigravity'),
   },
 ];
 

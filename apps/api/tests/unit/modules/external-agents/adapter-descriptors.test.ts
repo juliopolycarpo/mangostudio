@@ -27,6 +27,7 @@ describe('external agent product descriptors', () => {
       'codex',
       'cursor',
       'claude',
+      'antigravity',
     ]);
   });
 
@@ -34,6 +35,7 @@ describe('external agent product descriptors', () => {
     expect(productDescriptorFor('codex')?.loginCommand).toBe('codex login');
     expect(productDescriptorFor('cursor')?.loginCommand).toBe('cursor-agent login');
     expect(productDescriptorFor('claude')?.loginCommand).toBe('claude auth login');
+    expect(productDescriptorFor('antigravity')?.loginCommand).toBe('agy acp --login');
   });
 
   it('names the label each target already has rather than inventing a second one', () => {

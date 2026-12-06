@@ -271,9 +271,20 @@ async fn a_codex_cancel_leaves_the_session_running_turns_so_its_row_does_not() {
 
 #[tokio::test]
 async fn a_cursor_cancel_leaves_the_session_running_turns_so_its_row_does_not() {
+    an_acp_cancel_leaves_the_session_running_turns(wire::TargetId::Cursor).await;
+}
+
+#[tokio::test]
+async fn an_antigravity_cancel_leaves_the_session_running_turns_so_its_row_does_not() {
+    an_acp_cancel_leaves_the_session_running_turns(wire::TargetId::Antigravity).await;
+}
+
+/// `session/cancel` is a protocol request, not a process signal, so the conversation holds no
+/// half-run turn and the hub's `continuesKilledTurn: false` is right for every ACP target.
+async fn an_acp_cancel_leaves_the_session_running_turns(target: wire::TargetId) {
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(agent_that_ends_a_prompt_on_cancel());
-    let rig = Rig::new(launcher.clone(), wire::TargetId::Cursor, fixtures::limits()).await;
+    let rig = Rig::new(launcher.clone(), target, fixtures::limits()).await;
     rig.open().await;
     rig.turn("running").await.expect("the first turn starts");
     // The cancel must follow the prompt on the wire, or there is nothing for the agent to end.
@@ -300,7 +311,7 @@ async fn a_cursor_cancel_leaves_the_session_running_turns_so_its_row_does_not() 
 
     assert!(
         next.is_ok(),
-        "expected a Cursor turn to start after a cancel | received: {next:?}"
+        "expected a {target:?} turn to start after a cancel | received: {next:?}"
     );
 }
 

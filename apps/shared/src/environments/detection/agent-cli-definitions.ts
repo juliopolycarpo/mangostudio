@@ -1,4 +1,7 @@
+import { win32 } from 'node:path';
+
 import type { LibraryTargetId } from '../../library';
+import type { PathEnv } from '../../runtime-env';
 import type { RuntimeDefinition, SemVer } from './binary-scan';
 
 type ExternalAgentTargetId = Exclude<LibraryTargetId, 'mangostudio'>;
@@ -16,11 +19,21 @@ interface ConfigKeyAuthDefinition {
   readonly key: string;
 }
 
+/**
+ * Sign-in state is never read: the CLI keeps its credentials in the OS keyring
+ * (Antigravity), and reading them, or a token file some installs fall back to,
+ * would use the vendor's OAuth material outside its runtime. The probe reports
+ * `unknown`; the host learns the real state when the vendor answers `session/new`.
+ */
+interface NotProbedAuthDefinition {
+  readonly kind: 'not-probed';
+}
+
 export interface ExternalAgentCliDefinition {
   readonly kind: 'cli';
   readonly targetId: ExternalAgentTargetId;
   readonly runtime: RuntimeDefinition;
-  readonly auth: FileAuthDefinition | ConfigKeyAuthDefinition;
+  readonly auth: FileAuthDefinition | ConfigKeyAuthDefinition | NotProbedAuthDefinition;
 }
 
 export interface SelfAgentCliDefinition {
@@ -52,7 +65,23 @@ export function parseCursorAgentVersion(raw: string): SemVer | null {
   return parseVersionMatch(raw, /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/);
 }
 
+/** `agy --version` prints the bare `1.5.25` (verified on `agy` 1.5.25, 2026-12-06). */
+export function parseAntigravityVersion(raw: string): SemVer | null {
+  return parseVersionMatch(raw, /^(\d+)\.(\d+)\.(\d+)$/);
+}
+
 const noWellKnownDirectories = () => [];
+
+/**
+ * Where Antigravity's Windows installer puts its CLI: `%LOCALAPPDATA%\agy\bin`
+ * (confirmed on a Windows host, 2026-12-06). Nothing elsewhere: the Linux and
+ * macOS installer uses `~/.local/bin`, which the scan already covers.
+ */
+export function antigravityWellKnownDirectories(env: Pick<PathEnv, 'platform' | 'env'>): string[] {
+  if (env.platform !== 'win32') return [];
+  const localAppData = env.env.LOCALAPPDATA?.trim();
+  return localAppData ? [win32.join(localAppData, 'agy', 'bin')] : [];
+}
 
 // Verified on Linux 2026-07-26: `claude --version` printed
 // `2.1.220 (Claude Code)`.
@@ -115,6 +144,24 @@ export const CURSOR_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = {
   },
 };
 
+// Verified on Linux 2026-12-06 with `agy` 1.5.25: the binary is `agy`. The
+// release archives name the executable `antigravity`, but every install puts
+// `agy` on PATH, so only `agy` is searched. Auth is not probed: see
+// `NotProbedAuthDefinition`.
+export const ANTIGRAVITY_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = {
+  kind: 'cli',
+  targetId: 'antigravity',
+  runtime: {
+    id: 'antigravity',
+    binaryNames: ['agy'],
+    versionArgs: ['--version'],
+    parseVersion: parseAntigravityVersion,
+    keepUnparsedVersion: true,
+    wellKnownDirs: antigravityWellKnownDirectories,
+  },
+  auth: { kind: 'not-probed' },
+};
+
 export const MANGOSTUDIO_AGENT_CLI_DEFINITION: SelfAgentCliDefinition = {
   kind: 'self',
   targetId: 'mangostudio',
@@ -125,4 +172,5 @@ export const AGENT_CLI_DEFINITIONS: readonly AgentCliDefinition[] = [
   CLAUDE_AGENT_CLI_DEFINITION,
   CODEX_AGENT_CLI_DEFINITION,
   CURSOR_AGENT_CLI_DEFINITION,
+  ANTIGRAVITY_AGENT_CLI_DEFINITION,
 ];

@@ -14,6 +14,7 @@ export const RuntimeIdSchema = Type.Union([
   Type.Literal('claude'),
   Type.Literal('codex'),
   Type.Literal('cursor'),
+  Type.Literal('antigravity'),
 ]);
 
 export const VersionManagerIdSchema = Type.Union([
