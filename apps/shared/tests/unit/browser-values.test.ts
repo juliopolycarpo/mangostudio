@@ -67,7 +67,12 @@ describe('lightweight browser values', () => {
     expect(ExternalValues.ExternalAgentUnavailableReasonSchema).toBe(
       External.ExternalAgentUnavailableReasonSchema
     );
-    expect(ExternalValues.EXTERNAL_AGENT_TARGET_IDS).toEqual(['codex', 'cursor', 'claude']);
+    expect(ExternalValues.EXTERNAL_AGENT_TARGET_IDS).toEqual([
+      'codex',
+      'cursor',
+      'claude',
+      'antigravity',
+    ]);
     expect(ExternalValues.EXTERNAL_PERMISSION_LEVELS).toEqual([
       'read-only',
       'default',

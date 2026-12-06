@@ -187,7 +187,7 @@ describe('Real Rust runtime external-agent admission', () => {
 
       const health = await first.health();
       expect(health.externalAgents).toMatchObject({
-        targets: ['codex', 'cursor', 'claude'],
+        targets: ['codex', 'cursor', 'claude', 'antigravity'],
         liveSessionCount: 0,
         liveSessions: [],
         identityIsolation: firstAttestation,
@@ -229,7 +229,7 @@ describe('Real Rust runtime external-agent admission', () => {
       expect(rust.manifest.identityIsolation).toBeUndefined();
       const health = await rust.health();
       expect(health.externalAgents?.identityIsolation).toBeUndefined();
-      expect(health.externalAgents?.targets).toEqual(['codex', 'cursor', 'claude']);
+      expect(health.externalAgents?.targets).toEqual(['codex', 'cursor', 'claude', 'antigravity']);
     },
     30_000
   );

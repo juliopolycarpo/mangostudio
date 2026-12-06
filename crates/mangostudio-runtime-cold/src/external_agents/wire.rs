@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::toolchain::Selection as ToolchainSelection;
 
-/// A product target. The wire has exactly these three; other SDK profiles are
+/// A product target. The wire has exactly these four; other SDK profiles are
 /// inert until the product adds vendor metadata for them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,11 +28,13 @@ pub(crate) enum TargetId {
     Cursor,
     /// Claude Code, over its stream-json dialect.
     Claude,
+    /// The Antigravity CLI, over the ACP harness's `antigravity` profile.
+    Antigravity,
 }
 
 impl TargetId {
     /// Every target, in the wire's declaration order.
-    pub(crate) const ALL: [Self; 3] = [Self::Codex, Self::Cursor, Self::Claude];
+    pub(crate) const ALL: [Self; 4] = [Self::Codex, Self::Cursor, Self::Claude, Self::Antigravity];
 
     /// The wire spelling.
     pub(crate) fn as_str(self) -> &'static str {
@@ -40,6 +42,7 @@ impl TargetId {
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Claude => "claude",
+            Self::Antigravity => "antigravity",
         }
     }
 }

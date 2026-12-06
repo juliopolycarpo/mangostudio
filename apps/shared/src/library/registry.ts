@@ -161,6 +161,15 @@ function cursorConfigHome(env: PathEnv): string {
   return pathApi(env).join(env.homeDir, '.cursor');
 }
 
+/**
+ * Antigravity's config home: `~/.gemini`, the directory the CLI shares with the
+ * Gemini tooling. No variable relocates it (the documented `--gemini-dir` flag is
+ * not one this product passes), so there is no override to honour.
+ */
+function antigravityConfigHome(env: PathEnv): string {
+  return pathApi(env).join(env.homeDir, '.gemini');
+}
+
 function cursorSettingsPath(env: PathEnv): string | null {
   if (!supportsHomeLocations(env)) return null;
   return pathApi(env).join(cursorConfigHome(env), 'cli-config.json');
@@ -550,6 +559,21 @@ export const LIBRARY_TARGET_DEFINITIONS: readonly TargetDefinition[] = [
       command: ['cursor-commands'],
       instruction: ['cursor-rules'],
       setting: ['cursor-settings'],
+      hook: [],
+    },
+  },
+  {
+    // Registered without locations: they land with the documented-path audit, so
+    // the target is hosted and detected before the Library reads anything of it.
+    id: 'antigravity',
+    displayNameKey: 'library.targets.antigravity',
+    resolveConfigHome: antigravityConfigHome,
+    reads: {
+      skill: [],
+      subagent: [],
+      command: [],
+      instruction: [],
+      setting: [],
       hook: [],
     },
   },

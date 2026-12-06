@@ -199,7 +199,7 @@ describe('library target registry', () => {
   it('exposes schema-valid target descriptors with i18n keys', () => {
     const descriptors = listLibraryTargetDescriptors();
 
-    expect(descriptors).toHaveLength(4);
+    expect(descriptors).toHaveLength(5);
     for (const descriptor of descriptors) {
       expect(Value.Check(LibraryTargetDescriptorSchema, descriptor)).toBe(true);
       expect(descriptor.displayNameKey).toBe(`library.targets.${descriptor.id}`);

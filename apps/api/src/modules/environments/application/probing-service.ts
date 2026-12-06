@@ -157,6 +157,30 @@ function versionManagerIdsFor(manifest: RuntimeCapabilityManifest): readonly Ver
 const AGENT_TARGET_IDS: readonly LibraryTargetId[] = AGENT_CLI_DEFINITIONS.map(
   (definition) => definition.targetId
 );
+
+/**
+ * Agent targets a peer can only parse once it ships their adapter.
+ *
+ * `ProbeAgentClisParams` deserializes a closed target enum, so a runtime built
+ * before one of these ids existed refuses the whole request, and every other
+ * target's scan with it. Claude, Codex and Cursor are older than the manifest's
+ * `externalAgents` list and stay unconditional; a later target is asked for only
+ * when that list names it, which a runtime lists exactly when it carries the
+ * adapter (and so the detection definition) for it.
+ */
+const ADAPTER_GATED_AGENT_TARGET_IDS: ReadonlySet<LibraryTargetId> = new Set(['antigravity']);
+
+/**
+ * Which agent targets to ask this peer about.
+ * // Usage: agentTargetIdsFor(client.manifest)
+ */
+function agentTargetIdsFor(manifest: RuntimeCapabilityManifest): readonly LibraryTargetId[] {
+  return AGENT_TARGET_IDS.filter(
+    (id) =>
+      !ADAPTER_GATED_AGENT_TARGET_IDS.has(id) ||
+      (manifest.externalAgents ?? []).some((hosted) => hosted === id)
+  );
+}
 const LIBRARY_LOCATION_IDS = LIBRARY_LOCATION_DEFINITIONS.map((definition) => definition.id);
 
 export interface ProbeScope {
@@ -418,8 +442,12 @@ export function createEnvironmentProbingService(
    * only that scan claims the location key. A single-target re-check reserves
    * nothing, and so cannot cancel a location scan it could never have seeded.
    */
-  const seedsLocations = (kind: ProbeKind, ids: readonly string[]): boolean =>
-    kind === 'agent' && AGENT_TARGET_IDS.every((targetId) => ids.includes(targetId));
+  const seedsLocations = (
+    kind: ProbeKind,
+    ids: readonly string[],
+    manifest: RuntimeCapabilityManifest
+  ): boolean =>
+    kind === 'agent' && agentTargetIdsFor(manifest).every((targetId) => ids.includes(targetId));
 
   const seedLocationCache = (
     scope: ProbeScope,
@@ -499,7 +527,7 @@ export function createEnvironmentProbingService(
     // answer, so it reserves the location key's generation here for exactly
     // the same reason: a slow agent probe must not overwrite the locations a
     // scan that started later already wrote.
-    const locationKey = seedsLocations(kind, ids) ? locationProbeKey(scope) : null;
+    const locationKey = seedsLocations(kind, ids, client.manifest) ? locationProbeKey(scope) : null;
     const locationGeneration = locationKey ? (generations.get(locationKey) ?? 0) + 1 : 0;
     if (locationKey) generations.set(locationKey, locationGeneration);
     const epochAtStart = {
@@ -741,11 +769,18 @@ export function createEnvironmentProbingService(
       return status ?? null;
     },
 
-    listAgentCliStatuses: (scope, probeOptions) =>
-      probeAgentClis(scope, AGENT_TARGET_IDS, probeOptions?.force === true),
+    async listAgentCliStatuses(scope, probeOptions) {
+      const client = await resolveClient(scope);
+      return probeAgentClis(
+        scope,
+        agentTargetIdsFor(client.manifest),
+        probeOptions?.force === true
+      );
+    },
 
     async getAgentCliStatus(scope, targetId, probeOptions) {
-      if (!AGENT_TARGET_IDS.includes(targetId)) return null;
+      const client = await resolveClient(scope);
+      if (!agentTargetIdsFor(client.manifest).includes(targetId)) return null;
       const [status] = await probeAgentClis(scope, [targetId], probeOptions?.force === true);
       return status ?? null;
     },

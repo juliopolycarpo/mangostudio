@@ -137,6 +137,7 @@ impl ExecutableResolver for ProbedExecutables {
             TargetId::Claude => AgentTargetId::Claude,
             TargetId::Codex => AgentTargetId::Codex,
             TargetId::Cursor => AgentTargetId::Cursor,
+            TargetId::Antigravity => AgentTargetId::Antigravity,
         };
         Box::pin(crate::probing::methods::resolve_agent_executable(
             target, cancel,
@@ -144,7 +145,7 @@ impl ExecutableResolver for ProbedExecutables {
     }
 }
 
-/// The supervisor a production host serves: the three product harnesses, the
+/// The supervisor a production host serves: the four product harnesses, the
 /// guarded launcher re-reading `externalAgents` consent before every exec,
 /// the hub-asking, fail-closed workspace authority, and a private directory in the slot.
 ///

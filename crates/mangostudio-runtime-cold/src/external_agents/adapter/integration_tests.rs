@@ -2212,7 +2212,10 @@ async fn health_reports_live_sessions_and_withholds_a_withdrawn_attestation() {
     rig.open("one").await.unwrap();
 
     let reported = rig.supervisor.health(false).await;
-    assert_eq!(reported["targets"], json!(["codex", "cursor", "claude"]));
+    assert_eq!(
+        reported["targets"],
+        json!(["codex", "cursor", "claude", "antigravity"])
+    );
     assert_eq!(reported["liveSessionCount"], json!(1));
     assert_eq!(reported["liveSessions"][0]["sessionId"], json!("one"));
     assert_eq!(reported["liveSessions"][0]["targetId"], json!("claude"));

@@ -1,6 +1,6 @@
 # External Agents
 
-An **external agent** is a vendor CLI — Codex, Cursor, Claude Code — that MangoStudio hosts
+An **external agent** is a vendor CLI — Codex, Cursor, Claude Code, the Antigravity CLI — that MangoStudio hosts
 rather than reimplements. When one runs a turn, the vendor owns everything that matters:
 authentication, model choice, context, tools, permissions, sandboxing, approvals and its own
 session state. MangoStudio discovers the CLI in the user's selected environment, spawns it
@@ -13,6 +13,10 @@ permissions. Those are opposite ownership models, and one vendor answering to bo
 is how a tool ends up executed by whichever side assumed the other owned it. The provider is
 deprecated and refuses every turn; [`../providers/cursor.md`](../providers/cursor.md) records why
 and what a chat still carrying a `cursor/*` model does.
+
+**The Antigravity CLI is a runner, never a provider.** It is hosted as `agy acp`, the ACP surface
+Google documents for third-party clients. No `AIProvider` serves it and no code path reads its
+credentials or calls Google's model APIs on its behalf.
 
 ## The invariant
 
@@ -109,6 +113,13 @@ separate context is what makes that unrepresentable.
 The distinction is not about the vendor: serving ChatGPT models through MangoStudio's own loop
 and hosting the Codex CLI are different products that happen to share a company.
 
+The same holds for Google. The **Gemini provider** serves Gemini models through MangoStudio's own
+loop, with an API key the user configured in MangoStudio. The **Antigravity CLI** is a separate
+Google product that runs its own tools and signs in through its own account. Hosting `agy acp`
+neither reuses the Gemini provider's key nor routes Gemini models through the CLI, and the CLI's
+sign-in is never read: the OS keyring stays unread, so the only signed-out signal is the vendor
+answering `session/new` with ACP's authentication-required error.
+
 ## One runner kind per chat
 
 A chat's transcript has one owner for life. Switching between MangoStudio and an external agent
@@ -142,6 +153,14 @@ support. An installed target with an inconclusive probe or absent version is `un
 remains tryable when its other checks allow it. Home, the selector and Settings show this uncertainty.
 The field is optional for older runtimes; explicit refusals still make the affected target or
 permission combination unavailable.
+
+Sign-in has a third answer besides "read a file" and "ask the status command": **not probed**. The
+Antigravity CLI keeps its credentials in the OS keyring, which MangoStudio never reads, and its
+config home (`~/.gemini`) says nothing about whether anyone is signed in. Its detection definition
+carries `AgentAuthDefinition::NotProbed` (`auth.kind: 'not-probed'` in the TypeScript mirror), the
+cheap pass always reports `unknown` for it, and the hub's status mapping treats a missing config
+home as `unknown` rather than `signed-out`. A signed-out account is learned only from the vendor's
+answer to `session/new` (see "A turn that ends signed out").
 
 Only a missing executable reads as `not-installed`. The SDK's launcher port has two errors for a
 child that never started, and its version probes treat them differently: `Error::ProgramNotFound`
@@ -177,11 +196,12 @@ be running: the adapter kills and waits it, then the failure surfaces as before.
 That reading is sound because each harness's version probe is the only launch whose failure
 reaches `discover` as an error (SDK 0.9.0):
 
-| Harness | Version probe                                                   | Later probes                                                                            |
-| ------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Claude  | `ProgramNotFound` is not installed; any other error is returned | `--help` and `auth status` read any launch failure as "did not start" and degrade       |
-| Codex   | `ProgramNotFound` is not installed; any other error is returned | the app-server handshake degrades to unknown auth on any error but a cleanup obligation |
-| Cursor  | `ProgramNotFound` is not installed; any other error is returned | none; the floor check before an open skips on either launch error                       |
+| Harness     | Version probe                                                   | Later probes                                                                            |
+| ----------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Claude      | `ProgramNotFound` is not installed; any other error is returned | `--help` and `auth status` read any launch failure as "did not start" and degrade       |
+| Codex       | `ProgramNotFound` is not installed; any other error is returned | the app-server handshake degrades to unknown auth on any error but a cleanup obligation |
+| Cursor      | `ProgramNotFound` is not installed; any other error is returned | none; the floor check before an open skips on either launch error                       |
+| Antigravity | `ProgramNotFound` is not installed; any other error is returned | none; the same ACP floor check as Cursor                                                |
 
 Open and turn launches keep failing with `external_agent_launch_failed` for a `Launch`. A
 `ProgramNotFound` on open or turn (an executable that vanished between the resolve and the spawn)
@@ -271,14 +291,15 @@ uses — verified against live binaries, not inferred from the fact that a termi
 in the prompt path escapes, wraps or rewrites a leading slash, and nothing needs to: the text
 arrives as the user typed it and the CLI resolves the name against directories it read itself.
 
-Two of them also _announce_ what they will expand, and the adapter forwards that as
+Three of them also _announce_ what they will expand, and the adapter forwards that as
 `commands_available`:
 
-| Target | Where the catalog comes from                        | When                         | Descriptions |
-| ------ | --------------------------------------------------- | ---------------------------- | ------------ |
-| Cursor | ACP `available_commands_update`                     | Once, when the session opens | Yes          |
-| Claude | `system/init`'s `slash_commands`                    | At the head of every run     | No           |
-| Codex  | Nothing on the wire; custom prompts are client-side | —                            | —            |
+| Target      | Where the catalog comes from                          | When                         | Descriptions |
+| ----------- | ----------------------------------------------------- | ---------------------------- | ------------ |
+| Cursor      | ACP `available_commands_update`                       | Once, when the session opens | Yes          |
+| Antigravity | ACP `available_commands_update`, user skills included | Once, when the session opens | Yes          |
+| Claude      | `system/init`'s `slash_commands`                      | At the head of every run     | No           |
+| Codex       | Nothing on the wire; custom prompts are client-side   | —                            | —            |
 
 The catalog is **a hint, not an allowlist**. A command file written after a Cursor session opened
 still expands when typed and never appears in that session's list, so nothing refuses a name it has
@@ -363,18 +384,18 @@ What the flag buys is that the property survives another default change: a futur
 Roughly, per vendor:
 
 ```text
-LEVEL         codex                          cursor (ACP)        claude
-read-only     sandbox read-only              plan mode           plan
-default       workspace-write + on-request   agent mode          the account's own default
-full-access   full access + never ask        unsupported         bypass permissions
+LEVEL         codex                          cursor (ACP)        antigravity (ACP)      claude
+read-only     sandbox read-only              plan mode           no mode mapped         plan
+default       workspace-write + on-request   agent mode          no mode mapped         the account's own default
+full-access   full access + never ask        unsupported         unsupported            bypass permissions
 
-ROUTING       codex                          cursor (ACP)        claude
-user          reviewer = user                permission request  default / manual
-auto-review   reviewer = auto review         unsupported         auto, where the account allows it
+ROUTING       codex                          cursor (ACP)        antigravity (ACP)   claude
+user          reviewer = user                permission request  permission request  default / manual
+auto-review   reviewer = auto review         unsupported         unsupported         auto, where the account allows it
 ```
 
-But the axes are **not freely composable everywhere**: Cursor exposes a fixed set of session
-modes, and Claude collapses both axes onto one flag whose values depend on plan tier, model and
+But the axes are **not freely composable everywhere**: Cursor and the Antigravity CLI expose a
+fixed set of session modes, and Claude collapses both axes onto one flag whose values depend on plan tier, model and
 organization policy. So the axes stay as the product vocabulary, and **each adapter returns the
 combinations it actually supports**, each marked `supported`, `unattended`, and — where refused —
 with a reason. The UI renders that list and nothing else; it never composes two independent
@@ -389,6 +410,14 @@ auto-answer every permission request, which would make MangoStudio the thing gra
 permission. So both come back `supported: false` with a reason that says where the setting actually
 lives, and **no code path answers a permission request on the user's behalf**.
 
+The Antigravity CLI is held to the same rule and maps less. Its `session/new` lists mode ids
+(`default`, `accept-edits`, `auto`, `plan`), but Google's ACP guide documents none of them and none
+means "acts without asking", so the adapter maps no mode and sets none. Read-only and default come
+back supported with the user answering every request; full access and every auto-review cell come
+back `supported: false` with a reason key naming where the setting lives. The runtime never adds
+`--dangerously-skip-permissions` or any other flag: the argv is `agy acp`, the one launch Google's
+terms name as a permitted interface.
+
 Because the API union is closed while the columns that persist a choice are `TEXT`, the read path
 normalizes an unrecognized stored value to the **restrictive** end — `read-only` and `user` — and
 records that it did. A downgrade must never widen privilege.
@@ -398,7 +427,10 @@ records that it did. A downgrade must never widen privilege.
 Choosing a folder for a chat says where files live. For some vendors it also decides something
 else: opening a Cursor ACP session against a directory makes the CLI load that directory's rules,
 project configuration and MCP server definitions — instructions written by whoever wrote the
-repository — and follow them. ACP offers no flag to decline it.
+repository — and follow them. ACP offers no flag to decline it. The Antigravity CLI is gated the
+same way for its own reasons: the session runs the folder's hooks and loads its plugins. Both
+vendors are listed in `EXTERNAL_WORKSPACE_TRUST_TARGETS`, and a grant for one never covers the
+other.
 
 That is a decision about **executing third-party configuration**, so it is asked separately from
 the vendor disclosure and recorded per `(user, environment, canonical workspace)`. The first turn
@@ -464,7 +496,12 @@ parse, one boolean out. The parsed value is never retained and no part of it rea
 log or a diagnostic. Credential _files_, by contrast, are stat-only: `probe_auth_file` never opens
 one.
 
-This is a fallback. All three vendors now answer authoritatively through their own status command,
+The Antigravity CLI gets neither: its sign-in sits in the OS keyring, so no file is read or
+statted for it (`AgentAuthDefinition::NotProbed`), and the SDK profile forwards no environment
+variable, so `GEMINI_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `AGY_ADC_AUTH`
+never reach the process. `adapter/environment_tests.rs` pins that.
+
+The config read is a fallback. Claude, Codex and Cursor answer authoritatively through their own status command,
 and that path reads nothing.
 
 Where a status call returns account identity, it is treated as personal data: only a minimal
@@ -497,7 +534,7 @@ The **runtime** attests what it can establish about itself, in
 `container` is a _check_, not a label. Containerization alone proves nothing: a
 `-v ~/.claude:/root/.claude` bind mount puts the host's vendor logins inside a container whose uid
 namespace and filesystem both still say "isolated". So the mount table is read and any mount at the
-credential home — or at `~/.claude`, `~/.codex`, `~/.cursor` and their XDG equivalents — withdraws
+credential home — or at `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the XDG equivalents — withdraws
 the attestation. A container whose mount table cannot be read attests nothing.
 
 A runtime newer than the hub may attest a method this table does not list. `runtime.health` reads
@@ -612,11 +649,12 @@ account. The disclosure that says so is a **precondition the hub enforces**, not
 browser decides to show: a gate only one client honors is a courtesy, and the external API sends
 the same conversation to the same company.
 
-| Target   | Company   | Owns auth | Owns billing | Owns tools & permissions |
-| -------- | --------- | --------- | ------------ | ------------------------ |
-| `codex`  | OpenAI    | Yes       | Yes          | Yes                      |
-| `cursor` | Anysphere | Yes       | Yes          | Yes                      |
-| `claude` | Anthropic | Yes       | Yes          | Yes                      |
+| Target        | Company   | Owns auth | Owns billing | Owns tools & permissions |
+| ------------- | --------- | --------- | ------------ | ------------------------ |
+| `codex`       | OpenAI    | Yes       | Yes          | Yes                      |
+| `cursor`      | Anysphere | Yes       | Yes          | Yes                      |
+| `claude`      | Anthropic | Yes       | Yes          | Yes                      |
+| `antigravity` | Google    | Yes       | Yes          | Yes                      |
 
 Vendor names, terms URLs and privacy-policy URLs are **data**, in
 `apps/shared/src/external-agents/vendors.ts` — not translated strings, because a localized URL is a
@@ -735,7 +773,7 @@ envelopes it can read, with the quiet window as its only ending signal.
 
 Codex only. `turn/steer` is a first-class client operation in Codex's own protocol — the user
 sends more input into a turn that is still running, and the vendor redirects rather than queuing
-it behind the current work. Cursor and Claude have no equivalent: a second message to either is a
+it behind the current work. Cursor, the Antigravity CLI and Claude have no equivalent: a second message to any of them is a
 new turn, or dies with no owner to answer it. Composing "steering" on top of that would give the
 same button two different meanings depending on which vendor happened to be selected, so the
 capability flag comes from whether the adapter implements the optional `steer` member, and the
@@ -806,7 +844,7 @@ request's own timeout.
 
 ## Adopting a session started outside MangoStudio
 
-Both Codex and Cursor keep their own conversation history, and the people who use this feature are
+Codex, Cursor and the Antigravity CLI keep their own conversation history, and the people who use this feature are
 by definition already terminal users. The common shape is: start something in a terminal, get deep
 into it, then want the transcript, the approval UI and the persistence MangoStudio provides.
 Adoption is what makes that possible without re-explaining everything.
@@ -817,8 +855,11 @@ turns from that point stream and persist normally. Two reasons: the vendor owns 
 duplicating it creates two divergent copies of one conversation; and the vendor's transcript is not
 in MangoStudio's part format, so importing means a lossy translation nobody asked for.
 
-**Codex and Cursor only.** Codex has structured, paginated `thread/list`; Cursor advertises
-`sessionCapabilities.list` and answers `session/list` with cwd filtering. Claude Code has no
+**Codex, Cursor and the Antigravity CLI only.** Codex has structured, paginated `thread/list`;
+Cursor advertises `sessionCapabilities.list` and answers `session/list` with cwd filtering, and the
+Antigravity CLI's `initialize` advertises the same capability, so it takes the same path through
+the SDK's ACP harness. The picker offers whatever the adapter's capabilities say it can list; no
+target name is checked. Claude Code has no
 usable listing — its history is internal JSONL under an encoded `~/.claude/projects/<cwd>/` path
 that the vendor's own documentation calls internal and subject to change — so its picker entry says
 that, rather than implying something is missing. "Continue the most recent session" is not offered
@@ -838,6 +879,8 @@ live:
   ten kinds are Codex's own subagent, review and compaction threads.
 - Cursor's rows are `sessionId`, `cwd` and an **ISO-8601** `updatedAt`, with no title of any kind.
   Its rows render as workspace plus age, and nothing synthesizes a title to fill the gap.
+- The Antigravity CLI's `session/list` rows were not read from a live session. Whatever title the
+  vendor sends passes through the bounded-text rules above.
 
 `updatedAtMs` is normalized once, at the runtime boundary, so no consumer sees a vendor's native
 time format.
@@ -990,8 +1033,9 @@ new reason silently becomes a dead end.
 
 #### A turn that ends signed out
 
-A turn can also learn the account is signed out after it was sent: an ACP agent (Cursor) answers
-the prompt with ACP's authentication-required error, and the SDK ends the turn with the code
+A turn can also learn the account is signed out after it was sent: an ACP agent (Cursor, the
+Antigravity CLI) answers the prompt with ACP's authentication-required error (for the Antigravity
+CLI, from `session/new`, which is the only place its signed-out state is ever learned), and the SDK ends the turn with the code
 `acp-auth-required`. The hub treats that exactly like the pre-send `signed-out` reason:
 
 - **Mapping.** `externalRemedyForError` (shared) returns the `sign-in` remedy for that code and
@@ -1015,7 +1059,7 @@ the prompt with ACP's authentication-required error, and the SDK ends the turn w
 - **Cached state.** The hub drops its cached discovery answer for that environment and tells the
   owner's clients to refetch it (`createDiscoveryInvalidation`), once per such turn. It keeps no
   signed-out flag of its own: the next probe's verdict is what the app shows, and Cursor's
-  probe often answers `unknown` rather than `signed-out`.
+  probe often answers `unknown` rather than `signed-out`; the Antigravity CLI's always does.
 - **Drift.** Runtime tests compare the hub's code literal with the SDK's `AUTH_REQUIRED_CODE` and
   the hub's Cursor command with the SDK profile's login text, so a change on either side fails CI.
 
@@ -1033,7 +1077,7 @@ presentation onto an unavailable reason and its remedy, from the same tables as 
 
 | Open failure                                                                                                                                                                                                              | Reason                | Remedy                                   |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ---------------------------------------- |
-| `external_agent_signed_out` (the SDK's Claude and Codex harnesses return `Error::AuthRequired` at open, Cursor's from `session/new`)                                                                                      | `signed-out`          | `sign-in`, with the target's own command |
+| `external_agent_signed_out` (the SDK's Claude and Codex harnesses return `Error::AuthRequired` at open, Cursor's and the Antigravity CLI's from `session/new`)                                                            | `signed-out`          | `sign-in`, with the target's own command |
 | `external_agent_not_installed` (the runtime resolves the executable at every open, so this also covers an agent removed since discovery, and the launcher's own `ProgramNotFound` for one that vanished before the spawn) | `not-installed`       | `install`                                |
 | `external_agent_version_unsupported` (the SDK's version gate, with the SDK's minimum as the structured `requiredVersion` detail)                                                                                          | `version-unsupported` | `update`                                 |
 | `RuntimeConsentDeniedError` (the machine owner withdrew consent)                                                                                                                                                          | `runtime-denied`      | `contact-admin`                          |
@@ -1132,11 +1176,12 @@ CI catches drift on a maintainer's machine; users run whatever they have. Each a
 verifies its own assumptions at **discovery time**, and the answer is cached with the discovery
 cache rather than paid per selector render.
 
-| Vendor | Probe                                                                           | On mismatch                                                                                |
-| ------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| codex  | `codex --version` against the pin                                               | `version-unsupported`, with the required version                                           |
-| cursor | `cursor-agent acp` answers `protocolVersion: 1` with the keys the reducer reads | unavailable; **never a silent fall back to print mode**                                    |
-| claude | `claude --help` declares every flag the turn's argv names                       | `version-unsupported`; a missing _mode_ makes only the combinations needing it unsupported |
+| Vendor      | Probe                                                                                         | On mismatch                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| codex       | `codex --version` against the pin                                                             | `version-unsupported`, with the required version                                                      |
+| cursor      | `cursor-agent acp` answers `protocolVersion: 1` with the keys the reducer reads               | unavailable; **never a silent fall back to print mode**                                               |
+| antigravity | `agy acp` answers `initialize` with the keys the reducer reads (the same ACP check as Cursor) | unavailable with the `antigravityAcpUnavailable` reason; a handshake failure never blames the version |
+| claude      | `claude --help` declares every flag the turn's argv names                                     | `version-unsupported`; a missing _mode_ makes only the combinations needing it unsupported            |
 
 A version number alone never makes a target unavailable where a probe can answer instead. The pin
 records what was verified, and a build older than it whose surface is intact keeps working —
@@ -1237,7 +1282,8 @@ stream owners, conversions and `GuardedProcessLauncher`. The custom launcher's f
 check, Unix guardian and Windows Job containment remain in force. The architecture test
 `tests/external_agent_sdk_boundary.rs` rejects SDK references in product source and tests, including
 re-exports, aliases and qualified types. Its only executable fixture exception is
-`examples/fake_cursor_agent.rs`; SDK-specific fixtures otherwise live under `adapter/`.
+`examples/fake_cursor_agent.rs` and `examples/fake_antigravity_agent.rs`; SDK-specific fixtures
+otherwise live under `adapter/`.
 
 The supervisor owns session admission, authorization, consent, scratch and durable submission
 receipts. It owns each `TurnStream` until draining finishes, including after a hub stops listening.
@@ -1368,7 +1414,7 @@ These product facts come from SDK operations inside the adapter:
   session on a turn error, so the next turn runs on the same child. The one exception is ACP's
   authentication-required code (`-32000`): since SDK 0.6.1 it ends the turn with
   `acp-auth-required`, the message `authentication required; to sign in:` followed by the
-  profile's login command (`cursor-agent login` for Cursor) and none of the agent's own text,
+  profile's login command (`cursor-agent login` for Cursor, `agy acp --login` for the Antigravity CLI) and none of the agent's own text,
   and `vendorCode` `-32000`; the session still stays usable. The hub presents that ending as a
   signed-out agent (see "A turn that ends signed out" above) instead of a raw code and message.
   An ACP tool call is named by
@@ -1431,6 +1477,14 @@ authorizes, launches and drives it exactly as it would the real CLI.
 ordinary CI shards against the debug runtime and `fake_cursor_agent` built by
 `local-runtime.yml`. Both lanes build the stand-in in a separate `cargo build --example`
 invocation, so the SDK's `testing` feature never reaches the binary under qualification.
+
+`examples/fake_antigravity_agent.rs` is the same kind of stand-in for `agy`, dressed as the CLI
+1.5.25 as captured live on 2026-12-06: the committed `initialize` capabilities (snake_case
+duplicates included), the mode and select options of `session/new`, the update order of a real
+turn and one permission question per turn. It prints the bare `1.5.25` for `--version`. The
+qualification lanes do not drive it yet; its own unit tests pin the shapes it replays, and
+`adapter/acp_turn_tests.rs` covers the signed-out open (`-32000` from `session/new`) through the
+real harness.
 
 `rust-runtime-external-agents-live-smoke.integration.test.ts` is the separate, authenticated
 evidence: opt-in through `MANGOSTUDIO_LIVE_AGENT_SMOKE=claude,codex,cursor`, it runs a one-word
@@ -1527,8 +1581,8 @@ turn being submitted), reopens through `reacquire`, and submits the same `client
 new session. The reopen asks for the resume mode of the target, from one table
 (`external-resume-policy.ts`, typed over every target so a new one does not compile until its row
 is chosen): Claude resumes **strictly**, because its harness refuses a fallback resume outright
-(the External Agents SDK's `docs/harness-claude.md`, "Fallback is explicitly unsupported"); Codex
-and Cursor resume with `fallback`, and an adopted session stays strict. Runtime tests pin each row
+(the External Agents SDK's `docs/harness-claude.md`, "Fallback is explicitly unsupported"); Codex,
+Cursor and the Antigravity CLI resume with `fallback`, and an adopted session stays strict. Runtime tests pin each row
 against the real harness. What the two states do:
 
 - `closed`: the continuation row is kept and the reopen resumes the stored conversation.

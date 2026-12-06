@@ -159,6 +159,8 @@ pub enum RuntimeId {
     Codex,
     /// Cursor's `agent` CLI.
     Cursor,
+    /// The Antigravity CLI, `agy`.
+    Antigravity,
 }
 
 /// Who put an installation where it is, as far as the scanner can tell.

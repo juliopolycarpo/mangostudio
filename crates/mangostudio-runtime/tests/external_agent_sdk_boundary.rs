@@ -29,7 +29,10 @@ fn host_crates() -> [(&'static str, PathBuf); 3] {
 }
 /// Paths are relative to `crates/`, so they name the crate that owns the file.
 const ADAPTER_DIR: &str = "mangostudio-runtime-cold/src/external_agents/adapter/";
-const FIXTURES: &[&str] = &["mangostudio-runtime/examples/fake_cursor_agent.rs"];
+const FIXTURES: &[&str] = &[
+    "mangostudio-runtime/examples/fake_antigravity_agent.rs",
+    "mangostudio-runtime/examples/fake_cursor_agent.rs",
+];
 
 fn allowed(path: &str) -> bool {
     path.starts_with(ADAPTER_DIR) || FIXTURES.contains(&path)

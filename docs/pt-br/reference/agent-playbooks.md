@@ -20,7 +20,7 @@ atuais do [mapa em inglês](../../reference/agent-playbooks.md). A
 
 - [Ambientes e toolchains](../../reference/agent-playbooks.md#environments-toolchains-version-managers-agent-clis-library) (inglês) e [guia de ambientes](../features/environments.md).
 - [Ambientes fora do processo](../../reference/agent-playbooks.md#out-of-process-environments-stdio-wsl-paired-websocket-direct-url) (inglês).
-- [Agentes externos](../../reference/agent-playbooks.md#external-agents-codex-cursor-claude-code) e sua [arquitetura](../../architecture/external-agents.md) (inglês).
+- [Agentes externos](../../reference/agent-playbooks.md#external-agents-codex-cursor-claude-code-antigravity-cli) e sua [arquitetura](../../architecture/external-agents.md) (inglês).
 - [Servidores MCP](../../reference/agent-playbooks.md#mcp-servers) e [referência MCP](../../reference/mcp.md) (inglês).
 
 ### Terminal, frontend, protocolo e segurança

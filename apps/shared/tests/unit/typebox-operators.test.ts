@@ -60,6 +60,18 @@ describe('unions emit anyOf with const members', () => {
     expect([...constants]).toEqual(members.map((member) => member.const as string));
   });
 
+  it('keeps the Antigravity CLI among the derived target ids', () => {
+    expect(EXTERNAL_AGENT_TARGET_IDS).toContain('antigravity');
+    // The discover request bounds `targetIds` by the union size, so naming every target
+    // must still validate once a fourth target exists.
+    expect(
+      Value.Check(ExternalAgentDiscoverParamsSchema, {
+        targetIds: [...EXTERNAL_AGENT_TARGET_IDS],
+        timeoutMs: 5_000,
+      })
+    ).toBe(true);
+  });
+
   it('keeps the realtime scope lists non-empty and validating', () => {
     expect(SETTINGS_SCOPES.length).toBeGreaterThan(0);
     expect(GIT_SCOPES.length).toBeGreaterThan(0);

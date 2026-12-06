@@ -66,15 +66,22 @@ async fn cursor_launch_failures(
     forwarded: &[(&str, &str)],
     withheld: &[(&str, &str)],
 ) -> Vec<String> {
+    launch_failures(wire::TargetId::Cursor, environment, forwarded, withheld).await
+}
+
+/// The same judgement for any ACP `target`: opens, closes, then reports each forwarded key that
+/// is missing and each withheld key that arrived.
+async fn launch_failures(
+    target: wire::TargetId,
+    environment: PathEnv,
+    forwarded: &[(&str, &str)],
+    withheld: &[(&str, &str)],
+) -> Vec<String> {
+    let name = target.as_str();
     let launcher = Arc::new(FakeLauncher::new());
     launcher.push(FakeAcpAgent::new().process());
-    let rig = Rig::with_environment(
-        launcher.clone(),
-        wire::TargetId::Cursor,
-        fixtures::limits(),
-        environment,
-    )
-    .await;
+    let rig =
+        Rig::with_environment(launcher.clone(), target, fixtures::limits(), environment).await;
     rig.open().await;
     let launches = launcher.launches();
     rig.close().await;
@@ -82,7 +89,7 @@ async fn cursor_launch_failures(
 
     let [launch] = launches.as_slice() else {
         return vec![format!(
-            "expected one Cursor launch | received {} launches",
+            "expected one {name} launch | received {} launches",
             launches.len()
         )];
     };
@@ -91,18 +98,50 @@ async fn cursor_launch_failures(
         let received = launch.env.get(*key).map(String::as_str);
         if received != Some(*value) {
             failures.push(format!(
-                "expected {key} forwarded to the Cursor child as {value:?} | received {received:?}"
+                "expected {key} forwarded to the {name} child as {value:?} | received {received:?}"
             ));
         }
     }
     for (key, _) in withheld {
         if launch.env.contains_key(*key) {
             failures.push(format!(
-                "expected {key} withheld from the Cursor child | received it in the launch environment"
+                "expected {key} withheld from the {name} child | received it in the launch environment"
             ));
         }
     }
     failures
+}
+
+/// Antigravity documents no relocation variable and keeps its sign-in in the OS keyring, so the
+/// only credentials a user could have in the environment are the API-key and ADC ones. They must
+/// never reach `agy`: the product hosts the CLI with its own sign-in or not at all.
+const ANTIGRAVITY_WITHHELD: [(&str, &str); 6] = [
+    ("GEMINI_API_KEY", "gemini-synthetic-never-forwarded"),
+    ("GOOGLE_API_KEY", "google-synthetic-never-forwarded"),
+    ("GOOGLE_CLOUD_PROJECT", "synthetic-project-never-forwarded"),
+    (
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "/synthetic/never-forwarded-adc.json",
+    ),
+    ("AGY_ADC_AUTH", "1"),
+    ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus"),
+];
+
+#[tokio::test]
+async fn an_antigravity_child_never_receives_an_api_key_or_adc_variable() {
+    let environment = machine_environment(
+        "linux",
+        &[PORTABLE.as_slice(), &WITHHELD, &ANTIGRAVITY_WITHHELD].concat(),
+    );
+    let withheld = [WITHHELD.as_slice(), &ANTIGRAVITY_WITHHELD].concat();
+    let failures = launch_failures(
+        wire::TargetId::Antigravity,
+        environment,
+        &[("PATH", "/usr/bin")],
+        &withheld,
+    )
+    .await;
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[tokio::test]

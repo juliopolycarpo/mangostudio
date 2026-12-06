@@ -10171,6 +10171,26 @@
               "accountUsage": false
             },
             "supportedConfigurations": []
+          },
+          {
+            "targetId": "codex",
+            "installed": false,
+            "authState": "signed-in",
+            "capabilities": {
+              "structuredStreaming": false,
+              "reasoningStream": false,
+              "interactiveApprovals": false,
+              "resume": false,
+              "modelCatalog": false,
+              "images": false,
+              "usageReporting": false,
+              "cancellation": false,
+              "steering": false,
+              "sessionListing": false,
+              "nativeReview": false,
+              "accountUsage": false
+            },
+            "supportedConfigurations": []
           }
         ]
       },

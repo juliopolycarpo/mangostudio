@@ -174,10 +174,14 @@
           {
             "type": "string",
             "const": "claude"
+          },
+          {
+            "type": "string",
+            "const": "antigravity"
           }
         ]
       },
-      "maxItems": 3,
+      "maxItems": 4,
       "uniqueItems": true
     },
     "identityIsolation": {

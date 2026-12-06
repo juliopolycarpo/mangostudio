@@ -3,7 +3,7 @@
  *
  * Three surfaces draw the same identity — the sidebar's session dot, the
  * composer's frame and the hub's agent pill — and each had grown its own copy
- * of the target-to-token table. A fourth vendor meant editing three files, and
+ * of the target-to-token table. A new vendor meant editing three files, and
  * until all three landed the surfaces disagreed about who was who.
  *
  * Both forms are written out per entry rather than built from a stem: Tailwind
@@ -41,6 +41,10 @@ const AGENT_IDENTITY: Readonly<Record<string, AgentIdentityTokens>> = {
   codex: { dotClass: 'bg-agent-codex', colorVar: 'var(--color-agent-codex)' },
   claude: { dotClass: 'bg-agent-claude', colorVar: 'var(--color-agent-claude)' },
   cursor: { dotClass: 'bg-agent-cursor', colorVar: 'var(--color-agent-cursor)' },
+  antigravity: {
+    dotClass: 'bg-agent-antigravity',
+    colorVar: 'var(--color-agent-antigravity)',
+  },
 };
 
 /**

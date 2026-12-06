@@ -76,6 +76,12 @@ describe('settings concepts', () => {
           state: 'not-applicable',
           fields: [],
         },
+        // No setting maps to the Antigravity CLI: its own config is not read, so it is never applicable.
+        {
+          targetId: 'antigravity',
+          state: 'not-applicable',
+          fields: [],
+        },
       ],
     });
   });
@@ -240,26 +246,31 @@ describe('settings concepts', () => {
         claude: { state: 'detected', paths: ['permissions.defaultMode'] },
         codex: { state: 'detected', paths: ['default_permissions'] },
         cursor: { state: 'detected', paths: ['sandbox.mode', 'approvalMode'] },
+        antigravity: { state: 'not-applicable', paths: [] },
       },
       'allow-list': {
         claude: { state: 'detected', paths: ['permissions.allow[0]'] },
         codex: { state: 'detected', paths: ['default.rules[1].pattern'] },
         cursor: { state: 'detected', paths: ['permissions.allow[0]'] },
+        antigravity: { state: 'not-applicable', paths: [] },
       },
       'deny-list': {
         claude: { state: 'detected', paths: ['permissions.deny[0]'] },
         codex: { state: 'detected', paths: ['default.rules[2].pattern'] },
         cursor: { state: 'detected', paths: ['permissions.deny[0]'] },
+        antigravity: { state: 'not-applicable', paths: [] },
       },
       'selected-model': {
         claude: { state: 'detected', paths: ['model'] },
         codex: { state: 'detected', paths: ['model'] },
         cursor: { state: 'detected', paths: ['selectedModel.modelId'] },
+        antigravity: { state: 'not-applicable', paths: [] },
       },
       'reasoning-effort': {
         claude: { state: 'detected', paths: ['effortLevel'] },
         codex: { state: 'detected', paths: ['model_reasoning_effort'] },
         cursor: { state: 'not-applicable', paths: [] },
+        antigravity: { state: 'not-applicable', paths: [] },
       },
     });
   });

@@ -175,6 +175,35 @@ fn cursor_missing_surface() -> sdk::Discovery {
     }
 }
 
+/// `antigravity` on `agy` 1.5.25: a current build. ACP discovery reads no auth surface and the
+/// profile reads no keyring, so auth is unknown.
+fn antigravity_current() -> sdk::Discovery {
+    let harness = AcpHarness::builtin("antigravity").expect("the antigravity profile");
+    sdk::Discovery {
+        executable: Some(PathBuf::from("/home/synthetic/.local/bin/agy")),
+        version: Some(String::from("1.5.25")),
+        gate: sdk::GateVerdict::Usable,
+        auth: sdk::AuthState::Unknown,
+        capabilities: sdk::DiscoveredCapabilities::new(
+            *harness.descriptor().capabilities.capabilities(),
+        ),
+        permission_matrix: mango_agent_acp::profile::matrix(&harness.profile().modes),
+        models: Vec::new(),
+        configuration_catalog: sdk::ConfigurationCatalog::empty(),
+    }
+}
+
+/// A current Antigravity build that fails its handshake: not a version problem, so no floor.
+fn antigravity_missing_surface() -> sdk::Discovery {
+    sdk::Discovery {
+        gate: sdk::GateVerdict::MissingRequiredSurface {
+            expected: "an ACP handshake",
+            received: "none",
+        },
+        ..antigravity_current()
+    }
+}
+
 fn describe(target: TargetId, discovery: &sdk::Discovery) -> Value {
     serde_json::to_value(descriptor(target, discovery, None, PROBED_AT_MS)).expect("serializable")
 }
@@ -209,6 +238,11 @@ fn each_target_gets_its_own_harness_id_and_profile() {
         (TargetId::Claude, "claude", None),
         (TargetId::Codex, "codex", None),
         (TargetId::Cursor, "acp:cursor", Some("cursor")),
+        (
+            TargetId::Antigravity,
+            "acp:antigravity",
+            Some("antigravity"),
+        ),
     ];
     for (target, id, profile) in pinned {
         let harness = harness_for(target, None);
@@ -235,8 +269,8 @@ fn each_target_gets_its_own_harness_id_and_profile() {
 }
 
 #[test]
-fn the_registry_exposes_exactly_the_three_product_targets() {
-    let registry = product_harnesses().expect("three distinct ids");
+fn the_registry_exposes_exactly_the_four_product_targets() {
+    let registry = product_harnesses().expect("four distinct ids");
     let ids: Vec<String> = registry
         .ids()
         .into_iter()
@@ -244,7 +278,7 @@ fn the_registry_exposes_exactly_the_three_product_targets() {
         .collect();
     assert_eq!(
         ids,
-        ["acp:cursor", "claude", "codex"],
+        ["acp:antigravity", "acp:cursor", "claude", "codex"],
         "expected only product targets"
     );
     for unreachable in ["acp:grok", "acp:opencode", "acp:gemini", "acp:codex", "acp"] {
@@ -272,6 +306,61 @@ fn cursor_launches_cursor_agent_not_the_shared_agent_alias() {
         harness.profile().login_hint.as_deref(),
         Some(login_command(TargetId::Cursor)),
         "expected the product's login constant to be the profile's own hint"
+    );
+}
+
+#[test]
+fn antigravity_launches_agy_acp_and_nothing_wider() {
+    let harness = AcpHarness::builtin("antigravity").expect("the antigravity profile");
+    let default = sdk::ExecutablePath::default();
+    let argv = harness.profile().resolved_argv(&default);
+    let version = harness.profile().resolved_version_argv(&default);
+    // Terms clause 6 permits the unmodified CLI over its documented ACP launch only: no flag may
+    // ride along, least of all one that skips permission prompts.
+    assert_eq!(
+        argv,
+        ["agy", "acp"],
+        "expected exactly `agy acp` | received {argv:?}"
+    );
+    assert_eq!(
+        version,
+        ["agy", "--version"],
+        "expected the bare version probe | received {version:?}"
+    );
+    assert_eq!(
+        harness.profile().login_hint.as_deref(),
+        Some(login_command(TargetId::Antigravity)),
+        "expected the product's login constant to be the profile's own hint"
+    );
+    assert_eq!(
+        login_command(TargetId::Antigravity),
+        "agy acp --login",
+        "expected the documented sign-in command"
+    );
+}
+
+#[test]
+fn antigravity_forwards_no_credential_or_relocation_environment() {
+    let harness = AcpHarness::builtin("antigravity").expect("the antigravity profile");
+    let forwarded = harness.profile().vendor_environment_keys;
+    assert!(
+        forwarded.is_empty(),
+        "expected no environment key forwarded to agy (no API key, ADC or home relocation) | received {forwarded:?}"
+    );
+}
+
+#[test]
+fn acp_profile_names_one_profile_per_acp_target_and_none_for_the_others() {
+    let received = TargetId::ALL.map(|target| (target.as_str(), acp_profile(target)));
+    assert_eq!(
+        received,
+        [
+            ("codex", None),
+            ("cursor", Some("cursor")),
+            ("claude", None),
+            ("antigravity", Some("antigravity")),
+        ],
+        "expected the ACP profile per target | received {received:?}"
     );
 }
 
@@ -306,6 +395,7 @@ fn a_refused_launch_is_installed_undetermined_and_names_itself_in_the_discovery_
         (TargetId::Claude, "claude auth login"),
         (TargetId::Codex, "codex login"),
         (TargetId::Cursor, "cursor-agent login"),
+        (TargetId::Antigravity, "agy acp --login"),
     ] {
         let received = serde_json::to_value(launch_refused(target, PROBED_AT_MS))
             .expect("the descriptor serializes");
@@ -345,6 +435,7 @@ fn only_a_refused_launch_carries_a_discovery_failure_code() {
         (TargetId::Claude, claude_signed_in_subscription()),
         (TargetId::Codex, codex_too_old()),
         (TargetId::Cursor, cursor_current()),
+        (TargetId::Antigravity, antigravity_current()),
     ] {
         let received = describe(target, &discovery);
         assert!(
@@ -773,6 +864,7 @@ fn not_installed_matches_each_typescript_adapter() {
         (TargetId::Claude, "claude auth login"),
         (TargetId::Codex, "codex login"),
         (TargetId::Cursor, "cursor-agent login"),
+        (TargetId::Antigravity, "agy acp --login"),
     ] {
         let received = describe(target, &sdk::Discovery::not_installed());
         let expected = json!({
@@ -870,6 +962,82 @@ fn cursor_missing_surface_does_not_blame_the_version() {
             "expected every cell refused for the handshake | received {entry}"
         );
     }
+}
+
+#[test]
+fn antigravity_current_descriptor_refuses_auto_review_and_full_access() {
+    let received = describe(TargetId::Antigravity, &antigravity_current());
+    let no_auto =
+        json!({ "unsupportedReasonKey": "externalAgents.unsupported.antigravityNoAutoReview" });
+    let expected = json!({
+        "targetId": "antigravity",
+        "installed": true,
+        "discoveryState": "determined",
+        "version": "1.5.25",
+        "authState": "unknown",
+        "loginCommand": "agy acp --login",
+        "capabilities": received["capabilities"],
+        "supportedConfigurations": [
+            cell("read-only", "user", true, false),
+            with(cell("read-only", "auto-review", false, true), no_auto.clone()),
+            cell("default", "user", true, false),
+            with(cell("default", "auto-review", false, true), no_auto.clone()),
+            with(cell("full-access", "user", false, true), json!({
+                "unsupportedReasonKey": "externalAgents.unsupported.antigravityNoFullAccess"
+            })),
+            with(cell("full-access", "auto-review", false, true), no_auto),
+        ],
+        "discovery": live(),
+    });
+    assert_eq!(received, expected, "antigravity current descriptor drifted");
+    // A signed-out verdict is the vendor's to give at `session/new`, never this probe's.
+    assert!(
+        received.get("unavailableReason").is_none() && received.get("remedy").is_none(),
+        "expected no sign-in verdict from discovery | received {received}"
+    );
+}
+
+#[test]
+fn antigravity_missing_surface_does_not_blame_the_version() {
+    let received = describe(TargetId::Antigravity, &antigravity_missing_surface());
+    for absent in ["unavailableReason", "requiredVersion", "remedy"] {
+        assert!(
+            received.get(absent).is_none(),
+            "expected no {absent} on an Antigravity handshake failure | received {received}"
+        );
+    }
+    for entry in received["supportedConfigurations"]
+        .as_array()
+        .expect("cells")
+    {
+        assert_eq!(
+            (
+                entry["supported"].as_bool(),
+                entry["unsupportedReasonKey"].as_str()
+            ),
+            (
+                Some(false),
+                Some("externalAgents.unsupported.antigravityAcpUnavailable")
+            ),
+            "expected every cell refused for the handshake | received {entry}"
+        );
+    }
+}
+
+#[test]
+fn antigravity_signed_in_account_is_labelled_google() {
+    let discovery = sdk::Discovery {
+        auth: sdk::AuthState::LoggedIn {
+            mode: sdk::AuthMode::Subscription,
+        },
+        ..antigravity_current()
+    };
+    let received = describe(TargetId::Antigravity, &discovery);
+    assert_eq!(
+        received["account"]["label"], "Google",
+        "expected the vendor label and no identity | received {}",
+        received["account"]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1094,6 +1262,118 @@ const KEY_TABLE: &[(&str, &str, &str, &str, &str)] = &[
         "other",
         "cursorNoAutoReview",
     ),
+    (
+        "antigravity",
+        "read-only",
+        "auto-review",
+        "not-offered",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "read-only",
+        "auto-review",
+        "account-upgrade",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "read-only",
+        "auto-review",
+        "newer-version",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "read-only",
+        "auto-review",
+        "unattended",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "read-only",
+        "auto-review",
+        "other",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "default",
+        "auto-review",
+        "not-offered",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "default",
+        "auto-review",
+        "account-upgrade",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "default",
+        "auto-review",
+        "newer-version",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "default",
+        "auto-review",
+        "unattended",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "default",
+        "auto-review",
+        "other",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "user",
+        "not-offered",
+        "antigravityNoFullAccess",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "auto-review",
+        "not-offered",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "auto-review",
+        "account-upgrade",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "auto-review",
+        "newer-version",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "auto-review",
+        "unattended",
+        "antigravityNoAutoReview",
+    ),
+    (
+        "antigravity",
+        "full-access",
+        "auto-review",
+        "other",
+        "antigravityNoAutoReview",
+    ),
 ];
 
 fn wire_level(level: sdk::PermissionLevel) -> &'static str {
@@ -1160,6 +1440,8 @@ fn every_key_in_the_table_is_one_the_frontend_ships() {
         keys::CODEX_VERSION_TOO_OLD,
         keys::CURSOR_VERSION_TOO_OLD,
         keys::CURSOR_ACP_UNAVAILABLE,
+        keys::ANTIGRAVITY_VERSION_TOO_OLD,
+        keys::ANTIGRAVITY_ACP_UNAVAILABLE,
     ];
     let leaves = KEY_TABLE.iter().map(|row| row.4).chain(
         gate_keys
@@ -2057,6 +2339,8 @@ fn every_mapped_result_validates_against_the_catalog() {
         (TargetId::Cursor, cursor_current()),
         (TargetId::Cursor, cursor_too_old()),
         (TargetId::Cursor, cursor_missing_surface()),
+        (TargetId::Antigravity, antigravity_current()),
+        (TargetId::Antigravity, antigravity_missing_surface()),
     ];
     for (target, discovery) in &fixtures {
         let result = wire::DiscoverResult {
@@ -2067,7 +2351,7 @@ fn every_mapped_result_validates_against_the_catalog() {
             &serde_json::to_value(result).expect("serializable"),
         );
     }
-    for target in [TargetId::Claude, TargetId::Codex, TargetId::Cursor] {
+    for target in TargetId::ALL {
         let result = wire::DiscoverResult {
             descriptors: vec![launch_refused(target, PROBED_AT_MS)],
         };

@@ -100,6 +100,7 @@ pub(crate) fn settings_source_location_ids() -> Vec<&'static str> {
         AgentTargetId::Claude,
         AgentTargetId::Codex,
         AgentTargetId::Cursor,
+        AgentTargetId::Antigravity,
     ] {
         for id in location_ids_for_target(target) {
             let kind = location_by_id(id).map(|location| location.kind);

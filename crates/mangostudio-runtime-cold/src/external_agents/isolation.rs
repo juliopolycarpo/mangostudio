@@ -37,11 +37,14 @@ use super::port::AccountKey;
 use mangostudio_runtime_contract::manifest::{ExternalIdentityIsolation, IdentityIsolationMethod};
 
 /// Vendor credential locations relative to the credential home.
-const VENDOR_CREDENTIAL_PATHS: [&str; 7] = [
+const VENDOR_CREDENTIAL_PATHS: [&str; 8] = [
     ".claude",
     ".claude.json",
     ".codex",
     ".cursor",
+    // Antigravity CLI keeps its sign-in in the OS keyring, or under
+    // `.gemini/antigravity-cli/` where no keyring is available (a container).
+    ".gemini",
     ".config/claude",
     ".config/codex",
     ".config/cursor",
@@ -735,7 +738,7 @@ mod tests {
     #[test]
     fn container_refuses_a_bind_mounted_vendor_directory() {
         let (_dir, home) = temp_home("mangostudio-container-home-");
-        for vendor in [".claude", ".codex", ".cursor", ".config/cursor"] {
+        for vendor in [".claude", ".codex", ".cursor", ".gemini", ".config/cursor"] {
             let isolation = container_isolation(
                 Path::new(&home),
                 &host_secret(),

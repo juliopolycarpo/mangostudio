@@ -41,6 +41,7 @@ describe('settings inspection', () => {
       'claude',
       'codex',
       'cursor',
+      'antigravity',
     ]);
   });
 

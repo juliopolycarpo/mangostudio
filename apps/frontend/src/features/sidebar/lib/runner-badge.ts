@@ -13,6 +13,7 @@ export interface RunnerBadgeLabels {
   codex: string;
   claude: string;
   cursor: string;
+  antigravity: string;
 }
 
 export interface RunnerBadge {

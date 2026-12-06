@@ -241,7 +241,12 @@ describe('external agent discovery — the cheap pass', () => {
 
     const agents = await service.listExternalAgents(SCOPE);
 
-    expect(agents.map((agent) => agent.targetId)).toEqual(['codex', 'cursor', 'claude']);
+    expect(agents.map((agent) => agent.targetId)).toEqual([
+      'codex',
+      'cursor',
+      'claude',
+      'antigravity',
+    ]);
     for (const agent of agents) {
       expect(agent.installed).toBe(false);
       expect(agent.authState).toBe('unknown');

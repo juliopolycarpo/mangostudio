@@ -1,7 +1,7 @@
-//! The four agent-CLI definitions, mirroring
+//! The five agent-CLI definitions, mirroring
 //! `apps/shared/src/environments/detection/agent-cli-definitions.ts`:
 //! MangoStudio itself (`kind: 'self'`, no runtime scan of its own — it is
-//! the process running this code) and Claude, Codex and Cursor
+//! the process running this code) and Claude, Codex, Cursor and Antigravity
 //! (`kind: 'cli'`, each with its own version-parse regex and an auth
 //! probe definition).
 
@@ -15,7 +15,7 @@ use super::path_env::{PathEnv, join_path};
 use super::types::{RuntimeId, SemVer};
 
 /// Which agent-CLI target a definition is about — this crate's mirror of
-/// the four-variant `LibraryTargetId`, collapsed into one enum rather than
+/// the five-variant `LibraryTargetId`, collapsed into one enum rather than
 /// TypeScript's `LibraryTargetId`/`ExternalAgentTargetId` pair: Rust has
 /// no structural "all of these except one" type the way `Exclude<>` gives
 /// TypeScript, so [`AgentCliDefinition`]'s own `Cli`/`SelfTarget` split is
@@ -32,6 +32,8 @@ pub enum AgentTargetId {
     Codex,
     /// Cursor's `agent` CLI.
     Cursor,
+    /// The Antigravity CLI, `agy`.
+    Antigravity,
 }
 
 /// How an external agent CLI's sign-in state is probed.
@@ -55,6 +57,13 @@ pub enum AgentAuthDefinition {
         /// The key whose presence signals sign-in.
         key: &'static str,
     },
+    /// Sign-in state is never read: the CLI keeps its credentials in the OS
+    /// keyring (Antigravity), and reading them, or the token file some
+    /// installs fall back to, would use the vendor's OAuth material outside
+    /// its runtime. The verdict is always
+    /// [`super::types::AgentAuthSignal::Unknown`]; the host learns the real
+    /// state when the vendor answers `session/new`.
+    NotProbed,
 }
 
 /// One externally-hosted agent CLI: a target id, its runtime scan
@@ -137,6 +146,16 @@ pub(crate) fn parse_cursor_shared_agent_version(raw: &str) -> Option<SemVer> {
     .then_some(version)
 }
 
+static ANTIGRAVITY_VERSION_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+)\.(\d+)\.(\d+)$").expect("a fixed, hand-checked pattern"));
+
+/// Parses `agy --version` output: the bare `1.5.25` (verified on `agy` 1.5.25,
+/// 2026-12-06).
+#[must_use]
+pub fn parse_antigravity_version(raw: &str) -> Option<SemVer> {
+    SemVer::parse_trimmed(raw, &ANTIGRAVITY_VERSION_PATTERN)
+}
+
 fn no_well_known_directories(_env: &PathEnv) -> Vec<String> {
     Vec::new()
 }
@@ -158,6 +177,27 @@ fn cursor_well_known_directories(env: &PathEnv) -> Vec<String> {
     env.env_var("LOCALAPPDATA")
         .filter(|value| !value.trim().is_empty())
         .map(|localappdata| vec![join_path("win32", &[localappdata, "cursor-agent"])])
+        .unwrap_or_default()
+}
+
+/// Where Antigravity's Windows installer puts its CLI: `%LOCALAPPDATA%\agy\bin`, holding
+/// `agy.exe` (confirmed on a Windows host, 2026-12-06). Searched after `PATH`, so a CLI the
+/// installer did not put on `PATH` is still found and reported as installed but not on `PATH`.
+/// Nothing on other platforms: the Linux and macOS installer uses `~/.local/bin`, which the
+/// scan already covers.
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(antigravity_well_known_directories(&windows_env), [r"C:\Users\me\AppData\Local\agy\bin"]);
+/// ```
+fn antigravity_well_known_directories(env: &PathEnv) -> Vec<String> {
+    if env.platform != "win32" {
+        return Vec::new();
+    }
+    env.env_var("LOCALAPPDATA")
+        .filter(|value| !value.trim().is_empty())
+        .map(|localappdata| vec![join_path("win32", &[localappdata, "agy", "bin"])])
         .unwrap_or_default()
 }
 
@@ -239,6 +279,31 @@ pub const CURSOR_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgen
     },
 };
 
+/// The Antigravity CLI. Verified on Linux 2026-12-06 with `agy` 1.5.25: the
+/// binary is `agy` and `agy --version` prints the bare `1.5.25`. The release
+/// archives name the executable `antigravity`, but every install puts `agy` on
+/// `PATH`, so only `agy` is searched.
+///
+/// Auth is [`AgentAuthDefinition::NotProbed`]: the sign-in lives in the OS
+/// keyring, which MangoStudio never reads.
+pub const ANTIGRAVITY_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition =
+    ExternalAgentCliDefinition {
+        target_id: AgentTargetId::Antigravity,
+        runtime: RuntimeDefinition {
+            id: RuntimeId::Antigravity,
+            binary_names: &["agy"],
+            version_args: &["--version"],
+            parse_version: parse_antigravity_version,
+            keep_unparsed_version: true,
+            well_known_dirs: antigravity_well_known_directories,
+            include_bare_binary_names: false,
+            shared_binary_names: &[],
+            parse_shared_version: None,
+            windows_powershell_script_names: &[],
+        },
+        auth: AgentAuthDefinition::NotProbed,
+    };
+
 /// MangoStudio itself, as an agent-CLI target.
 pub const MANGOSTUDIO_AGENT_CLI_DEFINITION: AgentCliDefinition = AgentCliDefinition::SelfTarget;
 
@@ -248,6 +313,7 @@ pub const AGENT_CLI_DEFINITIONS: &[AgentCliDefinition] = &[
     AgentCliDefinition::Cli(CLAUDE_AGENT_CLI_DEFINITION),
     AgentCliDefinition::Cli(CODEX_AGENT_CLI_DEFINITION),
     AgentCliDefinition::Cli(CURSOR_AGENT_CLI_DEFINITION),
+    AgentCliDefinition::Cli(ANTIGRAVITY_AGENT_CLI_DEFINITION),
 ];
 
 #[cfg(test)]
@@ -338,14 +404,107 @@ mod tests {
     }
 
     #[test]
-    fn agent_cli_definitions_lists_mangostudio_first_then_the_three_external_clis() {
-        assert_eq!(AGENT_CLI_DEFINITIONS.len(), 4);
+    fn agent_cli_definitions_lists_mangostudio_first_then_the_four_external_clis() {
+        assert_eq!(AGENT_CLI_DEFINITIONS.len(), 5);
+        assert!(
+            matches!(AGENT_CLI_DEFINITIONS[4], AgentCliDefinition::Cli(definition) if definition.target_id == AgentTargetId::Antigravity),
+            "expected Antigravity to publish last"
+        );
         assert!(matches!(
             AGENT_CLI_DEFINITIONS[0],
             AgentCliDefinition::SelfTarget
         ));
         assert!(
             matches!(AGENT_CLI_DEFINITIONS[1], AgentCliDefinition::Cli(definition) if definition.target_id == AgentTargetId::Claude)
+        );
+    }
+
+    #[test]
+    fn parses_the_bare_version_agy_prints() {
+        assert_eq!(
+            parse_antigravity_version("1.5.25"),
+            Some(SemVer {
+                major: 1,
+                minor: 5,
+                patch: 25
+            })
+        );
+        assert_eq!(
+            parse_antigravity_version("1.5.25\n"),
+            Some(SemVer {
+                major: 1,
+                minor: 5,
+                patch: 25
+            })
+        );
+    }
+
+    #[test]
+    fn refuses_agy_output_that_is_not_a_bare_version() {
+        for raw in [
+            "agy 1.5.25",
+            "v1.5.25",
+            "1.5",
+            "1.5.25-beta",
+            "",
+            "not a version",
+        ] {
+            assert_eq!(
+                parse_antigravity_version(raw),
+                None,
+                "expected no version for {raw:?}"
+            );
+        }
+    }
+
+    fn path_env(platform: &str, vars: &[(&str, &str)]) -> PathEnv {
+        PathEnv {
+            platform: platform.into(),
+            home_dir: "/home/tester".into(),
+            env: vars
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn antigravity_searches_agy_only_and_names_the_windows_install_directory() {
+        let definition = ANTIGRAVITY_AGENT_CLI_DEFINITION;
+        assert_eq!(definition.runtime.binary_names, &["agy"]);
+        assert_eq!(definition.runtime.version_args, &["--version"]);
+        assert!(definition.runtime.shared_binary_names.is_empty());
+        let windows = path_env(
+            "win32",
+            &[("LOCALAPPDATA", r"C:\Users\tester\AppData\Local")],
+        );
+        assert_eq!(
+            (definition.runtime.well_known_dirs)(&windows),
+            [r"C:\Users\tester\AppData\Local\agy\bin"]
+        );
+    }
+
+    #[test]
+    fn antigravity_has_no_well_known_directory_off_windows_or_without_localappdata() {
+        let linux = path_env("linux", &[("LOCALAPPDATA", "/ignored")]);
+        let bare_windows = path_env("win32", &[]);
+        let blank_windows = path_env("win32", &[("LOCALAPPDATA", "  ")]);
+        for env in [&linux, &bare_windows, &blank_windows] {
+            assert!(
+                antigravity_well_known_directories(env).is_empty(),
+                "expected no directory for {env:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_never_probes_sign_in() {
+        assert!(
+            matches!(
+                ANTIGRAVITY_AGENT_CLI_DEFINITION.auth,
+                AgentAuthDefinition::NotProbed
+            ),
+            "expected NotProbed: the credentials live in the OS keyring"
         );
     }
 

@@ -7,6 +7,7 @@ import {
   boundVendorText,
   EXTERNAL_AGENT_TARGET_IDS,
   EXTERNAL_AGENT_UNAVAILABLE_REASONS,
+  EXTERNAL_AGENT_VENDORS,
   EXTERNAL_STEER_REJECTION_REASONS,
   EXTERNAL_TEXT_LIMITS,
   EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
@@ -25,6 +26,7 @@ import {
   ExternalAgentEventEnvelopeFrameSchema,
   ExternalAgentEventEnvelopeSchema,
   ExternalAgentEventSchema,
+  externalAgentLoginCommand,
   ExternalAgentOpenParamsSchema,
   ExternalAgentOpenResultSchema,
   ExternalAgentRespondParamsSchema,
@@ -97,6 +99,24 @@ describe('external agent target identity', () => {
     expect(
       Value.Check(ChatRunnerConfigurationSchema, { kind: 'external', targetId: 'mangostudio' })
     ).toBe(false);
+  });
+});
+
+describe('external agent vendors', () => {
+  it('names Google and the vendor-owned documents for the Antigravity CLI, and nothing to imitate', () => {
+    expect(EXTERNAL_AGENT_VENDORS.antigravity).toEqual({
+      company: 'Google',
+      termsUrl: 'https://antigravity.google/terms',
+      privacyUrl: 'https://policies.google.com/privacy',
+      skillsAreSlashCommands: true,
+    });
+  });
+
+  it('has one vendor row per target and a login command for each', () => {
+    for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
+      expect(EXTERNAL_AGENT_VENDORS[targetId].company.length).toBeGreaterThan(0);
+      expect(externalAgentLoginCommand(targetId).length).toBeGreaterThan(0);
+    }
   });
 });
 

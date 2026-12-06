@@ -1279,20 +1279,21 @@ pub(super) fn session_refusal(state: &'static str, message: impl Into<String>) -
 /// Refuses a configuration the product never offers for `target`, even where
 /// the SDK harness would accept it.
 ///
-/// Cursor's ACP profile reports auto-review routing as supported, but the
-/// product has no Cursor reviewer: the descriptor refuses those cells with
-/// `cursorNoAutoReview`, and a hub that sends one anyway must not reach the
-/// vendor with it.
+/// An ACP profile reports auto-review routing as supported, but the product
+/// has no reviewer for Cursor or Antigravity: the descriptor refuses those cells
+/// with `cursorNoAutoReview` / `antigravityNoAutoReview`, and a hub that sends
+/// one anyway must not reach the vendor with it.
 pub(super) fn refuse_unoffered_configuration(
     target: TargetId,
     configuration: &super::wire::Configuration,
 ) -> Result<(), RemoteError> {
-    if target == TargetId::Cursor
+    if matches!(target, TargetId::Cursor | TargetId::Antigravity)
         && configuration.routing == super::wire::ApprovalRouting::AutoReview
     {
-        return Err(tool_argument(
-            "External-agent target \"cursor\" does not offer auto-review routing; expected routing \"user\".",
-        ));
+        return Err(tool_argument(format!(
+            "External-agent target \"{}\" does not offer auto-review routing; expected routing \"user\".",
+            target.as_str()
+        )));
     }
     Ok(())
 }

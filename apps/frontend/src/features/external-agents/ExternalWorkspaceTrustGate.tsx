@@ -28,6 +28,14 @@ import {
   settleExternalWorkspaceTrust,
 } from './workspace-trust-prompt';
 
+/**
+ * Vendors whose session also runs what the folder's `hooks.json` declares and
+ * loads its plugins, on top of the rules and MCP servers every gated vendor
+ * reads. The dialog names that breadth only where it applies: a line about hooks
+ * under Cursor would claim a behavior nobody verified for it.
+ */
+const TARGETS_RUNNING_FOLDER_HOOKS: ReadonlySet<string> = new Set(['antigravity']);
+
 export function ExternalWorkspaceTrustGate() {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -64,6 +72,7 @@ export function ExternalWorkspaceTrustGate() {
   return (
     <TrustDialog
       workspacePath={request.workspacePath}
+      runsFolderHooks={TARGETS_RUNNING_FOLDER_HOOKS.has(request.targetId)}
       busy={isSaving}
       onAccept={accept}
       onCancel={decline}
@@ -73,12 +82,20 @@ export function ExternalWorkspaceTrustGate() {
 
 interface TrustDialogProps {
   readonly workspacePath: string;
+  /** Whether to add the line saying the vendor also runs the folder's hooks and loads its plugins. */
+  readonly runsFolderHooks: boolean;
   readonly busy: boolean;
   onAccept: () => void;
   onCancel: () => void;
 }
 
-function TrustDialog({ workspacePath, busy, onAccept, onCancel }: TrustDialogProps) {
+function TrustDialog({
+  workspacePath,
+  runsFolderHooks,
+  busy,
+  onAccept,
+  onCancel,
+}: TrustDialogProps) {
   const { t } = useI18n();
   const labels = t.externalAgents.workspaceTrust;
 
@@ -105,6 +122,7 @@ function TrustDialog({ workspacePath, busy, onAccept, onCancel }: TrustDialogPro
       <ul className="space-y-2 text-sm text-fg-muted">
         <li>{labels.rules}</li>
         <li>{labels.mcp}</li>
+        {runsFolderHooks ? <li>{labels.hooksAndPlugins}</li> : null}
         <li>{labels.scope}</li>
       </ul>
 

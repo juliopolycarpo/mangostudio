@@ -24,14 +24,15 @@ import type { ExternalAgentAuthState } from '@mangostudio/shared/external-agents
  * Read off the CLI definitions rather than listed here, so a target that gains
  * or loses a keychain store changes this in one place. `unknownWhenMissing` is
  * exactly the definition's way of saying "an absent credential file proves
- * nothing about this target".
+ * nothing about this target", and `not-probed` says the same for a target whose
+ * credentials are never read at all (Antigravity keeps them in the OS keyring).
  */
 const KEYCHAIN_BACKED_TARGET_IDS: ReadonlySet<string> = new Set(
   AGENT_CLI_DEFINITIONS.filter(
     (definition) =>
       definition.kind === 'cli' &&
-      definition.auth.kind === 'file' &&
-      definition.auth.unknownWhenMissing
+      (definition.auth.kind === 'not-probed' ||
+        (definition.auth.kind === 'file' && definition.auth.unknownWhenMissing))
   ).map((definition) => definition.targetId)
 );
 

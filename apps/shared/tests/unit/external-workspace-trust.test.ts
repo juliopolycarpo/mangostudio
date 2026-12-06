@@ -28,8 +28,16 @@ const KEY = {
 } as const;
 
 describe('which targets need a workspace trusted', () => {
-  it('covers the vendor whose session loads workspace configuration', () => {
-    expect(EXTERNAL_WORKSPACE_TRUST_TARGETS).toEqual(['cursor']);
+  it('covers the vendors whose session loads workspace configuration', () => {
+    expect(EXTERNAL_WORKSPACE_TRUST_TARGETS).toEqual(['cursor', 'antigravity']);
+  });
+
+  it('asks for the Antigravity CLI, whose session runs the folder hooks and loads its plugins', () => {
+    expect(needsWorkspaceTrust([], { ...KEY, targetId: 'antigravity' })).toBe(true);
+    const entries = withWorkspaceTrust([], { ...KEY, targetId: 'antigravity' }, 1_000);
+    expect(needsWorkspaceTrust(entries, { ...KEY, targetId: 'antigravity' })).toBe(false);
+    // A grant for one vendor never covers the other: they load different things.
+    expect(needsWorkspaceTrust(entries, KEY)).toBe(true);
   });
 
   it('never asks for a target that has not declared what it loads', () => {

@@ -25,6 +25,7 @@ describe('the resume policy table', () => {
     ['claude', 'strict'],
     ['codex', 'fallback'],
     ['cursor', 'fallback'],
+    ['antigravity', 'fallback'],
   ] as const)('asks %s for a %s resume', (targetId, expected) => {
     expect(
       resumeModeFor(targetId, false),

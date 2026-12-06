@@ -3483,11 +3483,15 @@
                 {
                   "type": "string",
                   "const": "claude"
+                },
+                {
+                  "type": "string",
+                  "const": "antigravity"
                 }
               ]
             },
             "minItems": 1,
-            "maxItems": 3,
+            "maxItems": 4,
             "uniqueItems": true
           },
           "timeoutMs": {
@@ -3529,6 +3533,10 @@
                     {
                       "type": "string",
                       "const": "claude"
+                    },
+                    {
+                      "type": "string",
+                      "const": "antigravity"
                     }
                   ]
                 },
@@ -3928,7 +3936,7 @@
                 }
               }
             },
-            "maxItems": 3
+            "maxItems": 4
           }
         },
         "additionalProperties": false
@@ -3968,6 +3976,10 @@
               {
                 "type": "string",
                 "const": "claude"
+              },
+              {
+                "type": "string",
+                "const": "antigravity"
               }
             ]
           },
@@ -4253,6 +4265,10 @@
                   {
                     "type": "string",
                     "const": "claude"
+                  },
+                  {
+                    "type": "string",
+                    "const": "antigravity"
                   }
                 ]
               },
@@ -5025,6 +5041,10 @@
               {
                 "type": "string",
                 "const": "claude"
+              },
+              {
+                "type": "string",
+                "const": "antigravity"
               }
             ]
           },
@@ -5065,6 +5085,10 @@
                   {
                     "type": "string",
                     "const": "claude"
+                  },
+                  {
+                    "type": "string",
+                    "const": "antigravity"
                   }
                 ]
               },
@@ -5385,6 +5409,10 @@
               {
                 "type": "string",
                 "const": "claude"
+              },
+              {
+                "type": "string",
+                "const": "antigravity"
               }
             ]
           },
@@ -5444,6 +5472,10 @@
                     {
                       "type": "string",
                       "const": "claude"
+                    },
+                    {
+                      "type": "string",
+                      "const": "antigravity"
                     }
                   ]
                 },
@@ -5563,6 +5595,10 @@
                 {
                   "type": "string",
                   "const": "cursor"
+                },
+                {
+                  "type": "string",
+                  "const": "antigravity"
                 }
               ]
             }
@@ -5598,6 +5634,9 @@
                 "type": "boolean"
               },
               "cursor": {
+                "type": "boolean"
+              },
+              "antigravity": {
                 "type": "boolean"
               }
             }
@@ -5768,6 +5807,24 @@
                 }
               },
               "cursor": {
+                "type": "object",
+                "required": [
+                  "major",
+                  "minor"
+                ],
+                "properties": {
+                  "major": {
+                    "type": "number"
+                  },
+                  "minor": {
+                    "type": "number"
+                  },
+                  "patch": {
+                    "type": "number"
+                  }
+                }
+              },
+              "antigravity": {
                 "type": "object",
                 "required": [
                   "major",
@@ -6079,6 +6136,35 @@
                     }
                   }
                 }
+              },
+              "antigravity": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "major",
+                    "minor",
+                    "consumer",
+                    "enabled"
+                  ],
+                  "properties": {
+                    "major": {
+                      "type": "number"
+                    },
+                    "minor": {
+                      "type": "number"
+                    },
+                    "patch": {
+                      "type": "number"
+                    },
+                    "consumer": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
               }
             }
           }
@@ -6144,6 +6230,10 @@
                     {
                       "type": "string",
                       "const": "cursor"
+                    },
+                    {
+                      "type": "string",
+                      "const": "antigravity"
                     }
                   ]
                 },
@@ -6893,6 +6983,10 @@
                 {
                   "type": "string",
                   "const": "cursor"
+                },
+                {
+                  "type": "string",
+                  "const": "antigravity"
                 }
               ]
             }
@@ -6910,6 +7004,9 @@
                 "type": "boolean"
               },
               "cursor": {
+                "type": "boolean"
+              },
+              "antigravity": {
                 "type": "boolean"
               }
             }
@@ -6996,6 +7093,10 @@
                     {
                       "type": "string",
                       "const": "cursor"
+                    },
+                    {
+                      "type": "string",
+                      "const": "antigravity"
                     }
                   ]
                 },
@@ -7413,6 +7514,10 @@
                     {
                       "type": "string",
                       "const": "cursor"
+                    },
+                    {
+                      "type": "string",
+                      "const": "antigravity"
                     }
                   ]
                 },
@@ -7566,6 +7671,10 @@
                             {
                               "type": "string",
                               "const": "cursor"
+                            },
+                            {
+                              "type": "string",
+                              "const": "antigravity"
                             }
                           ]
                         }
@@ -7781,6 +7890,10 @@
               {
                 "type": "string",
                 "const": "claude"
+              },
+              {
+                "type": "string",
+                "const": "antigravity"
               }
             ]
           },
@@ -8973,6 +9086,10 @@
                       {
                         "type": "string",
                         "const": "cursor"
+                      },
+                      {
+                        "type": "string",
+                        "const": "antigravity"
                       }
                     ]
                   }
@@ -11544,6 +11661,10 @@
                           {
                             "type": "string",
                             "const": "claude"
+                          },
+                          {
+                            "type": "string",
+                            "const": "antigravity"
                           }
                         ]
                       },
@@ -12415,10 +12536,14 @@
             {
               "type": "string",
               "const": "claude"
+            },
+            {
+              "type": "string",
+              "const": "antigravity"
             }
           ]
         },
-        "maxItems": 3,
+        "maxItems": 4,
         "uniqueItems": true
       },
       "identityIsolation": {

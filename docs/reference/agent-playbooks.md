@@ -490,7 +490,7 @@ There is no CSP on the app today, so a hotlinked `https:` image loads without
 one. If a policy is ever added, `img-src` has to permit `https:` or every
 uncached avatar silently becomes a monogram.
 
-## External Agents (Codex, Cursor, Claude Code)
+## External Agents (Codex, Cursor, Claude Code, Antigravity CLI)
 
 Open these first:
 
@@ -537,6 +537,25 @@ Open these first:
   catalog the stream files; live-only, with no route behind the key)
 - `apps/shared/src/environments/detection/agent-cli-definitions.ts` (what the scanner looks for)
 - `apps/api/tests/unit/modules/external-agents/`, `apps/shared/tests/unit/external-agents.test.ts`
+
+Adding another ACP target (the Antigravity CLI is the worked example) touches one row in each of
+these, and a missing row fails a typecheck or a parity test rather than a user's turn:
+
+- Runtime: `TargetId` in `external_agents/wire.rs`, `acp_profile` and `harness_for` in
+  `adapter/map.rs` (the SDK profile id, and the per-target refusal keys), `ExternalAgentTarget` in
+  `crates/mangostudio-runtime-contract/src/manifest.rs`, then `bun run contracts:emit`.
+- Detection, twice: `probing/detection/agent_cli_definitions.rs` and
+  `apps/shared/src/environments/detection/agent-cli-definitions.ts`. A CLI whose sign-in cannot be
+  read declares `NotProbed` / `auth.kind: 'not-probed'`. The config home lives in
+  `probing/locations.rs` and `apps/shared/src/library/registry.ts`.
+- Shared: `external-agents/{choices,vendors,disclosure,login}`, `library/choices.ts`, the i18n
+  pair (`pt-BR.ts` first, then `en.ts`; `i18n-rust-keys.test.ts` ties the Rust keys to them).
+- API: `adapter-descriptors.ts` (selector order), `external-resume-policy.ts`.
+- Frontend: `lib/agent-identity.ts` with its `--color-agent-*` token in `index.css`,
+  `tool-avatar-palette.ts`, `runner-badge.ts`, and `ExternalWorkspaceTrustGate.tsx` when the
+  vendor loads workspace configuration.
+- Fixtures: a named fake under `crates/mangostudio-runtime/examples/`, listed in
+  `tests/external_agent_sdk_boundary.rs`.
 
 The rule that decides most questions here: **external agents never own MangoStudio tools**. Tool
 activity is observational — it is rendered and persisted, and it never reaches the tool registry,

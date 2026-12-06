@@ -26,6 +26,7 @@ export const LibraryTargetIdSchema = Type.Union([
   Type.Literal('claude'),
   Type.Literal('codex'),
   Type.Literal('cursor'),
+  Type.Literal('antigravity'),
 ]);
 
 /** Stable id of one library location: a code-defined registry id, or the custom-instruction id. */
