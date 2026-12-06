@@ -1153,7 +1153,7 @@ target unavailable.
 
 `crates/mangostudio-runtime-cold/src/external_agents/` hosts the same ten methods over the published
 External Agents SDK (`mango-external-agents`, `mango-agent-claude`, `mango-agent-codex` and
-`mango-agent-acp`, pinned exactly at 0.11.0). The SDK owns vendor protocols, harness lifecycle and
+`mango-agent-acp`, pinned exactly at 0.12.0). The SDK owns vendor protocols, harness lifecycle and
 the idle-turn bound; the runtime owns authorized launch, scratch, consent, the session cap, the
 per-turn payload budget and hard deadline, and the one mapper from SDK types to this wire.
 
@@ -1215,6 +1215,13 @@ does not use that launcher: its guarded launcher already answers a failed OS wai
 an empty status. The SDK's own RFC 3339 reader for ACP session listing now refuses a Unicode-minus
 offset and text over 128 bytes, so such a session is listed without a timestamp; the mapper already
 treats `updated_at` as optional.
+
+SDK 0.12.0 adds the `antigravity` ACP profile (Antigravity CLI, launched as `agy acp`), which this
+runtime does not offer yet, and `websocket::dial_bounded`, which it does not call: it links only
+the stdio transport. The Codex thread config now serialises every object sorted by member name in
+every build, and ACP permission answers go through `Responder::answer_with`. The runtime sets no MCP
+server or `native` configuration, Codex reads the config as keyed objects, and nothing here reads a
+frame's member order, so the wire meaning is unchanged.
 
 `EventKind::StructuredOutput`, which the SDK emits only when a host passes a JSON schema to a
 Claude turn, has no wire event; the runtime passes none and the mapper drops it explicitly.
