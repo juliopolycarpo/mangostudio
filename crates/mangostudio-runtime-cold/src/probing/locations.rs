@@ -10,10 +10,10 @@
 //!   [`describe_target_locations`].
 //! - `apps/shared/src/library/fs-probe.ts`'s `nearestExistingWritable`, as
 //!   [`nearest_existing_writable`].
-//! - The 24 [`LocationDefinition`] rows from
+//! - The [`LocationDefinition`] rows from
 //!   `apps/shared/src/library/registry.ts`'s `LIBRARY_LOCATION_DEFINITIONS`
-//!   that the agent-CLI targets (`mangostudio`, `claude`, `codex`, `cursor`;
-//!   `antigravity` reads none yet) actually read — which turns out to be all
+//!   that the agent-CLI targets (`mangostudio`, `claude`, `codex`, `cursor`,
+//!   `antigravity`) actually read — which turns out to be all
 //!   of them, since every location in that table is read by at least one of
 //!   exactly these targets.
 //! - The per-target ordered, deduplicated location-id lists
@@ -349,8 +349,17 @@ pub fn location_ids_for_target(target: AgentTargetId) -> &'static [&'static str]
             "cursor-rules",
             "cursor-settings",
         ],
-        // Registered without locations; the documented ones land separately.
-        AgentTargetId::Antigravity => &[],
+        AgentTargetId::Antigravity => &[
+            "antigravity-skills",
+            "antigravity-cli-skills",
+            "antigravity-gemini-skills",
+            "antigravity-agents",
+            "antigravity-instructions",
+            "antigravity-agents-md",
+            "antigravity-rules",
+            "antigravity-settings",
+            "antigravity-hooks",
+        ],
     }
 }
 
@@ -589,6 +598,54 @@ pub fn antigravity_config_home(env: &PathEnv) -> String {
     join_path(&env.platform, &[&env.home_dir, ".gemini"])
 }
 
+/// `<antigravity config home>/parts`, or `None` on a platform with no
+/// home-scoped locations. Mirrors `registry.ts`'s `antigravityPath`.
+fn antigravity_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
+    if !supports_home_locations(env) {
+        return None;
+    }
+    let home = antigravity_config_home(env);
+    let mut all = vec![home.as_str()];
+    all.extend_from_slice(parts);
+    Some(join_path(&env.platform, &all))
+}
+
+fn antigravity_skills_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["config", "skills"])
+}
+
+fn antigravity_cli_skills_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["antigravity-cli", "skills"])
+}
+
+fn antigravity_gemini_skills_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["skills"])
+}
+
+fn antigravity_agents_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["config", "agents"])
+}
+
+fn antigravity_instructions_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["GEMINI.md"])
+}
+
+fn antigravity_agents_md_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["AGENTS.md"])
+}
+
+fn antigravity_rules_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["config", "rules"])
+}
+
+fn antigravity_hooks_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["config", "hooks.json"])
+}
+
+fn antigravity_settings_path(env: &PathEnv) -> Option<String> {
+    antigravity_path(env, &["antigravity-cli", "settings.json"])
+}
+
 fn cursor_settings_path(env: &PathEnv) -> Option<String> {
     if !supports_home_locations(env) {
         return None;
@@ -632,7 +689,7 @@ fn cursor_rules_path(env: &PathEnv) -> Option<String> {
     cursor_linux_only_path(env, &["rules"])
 }
 
-/// Every location the four agent-CLI targets read, mirroring
+/// Every location the five agent-CLI targets read, mirroring
 /// `LIBRARY_LOCATION_DEFINITIONS` — see this module's own docs for exactly
 /// which fields of that table survive the port.
 pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
@@ -911,6 +968,108 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         resource_slug: None,
         read_by: &[AgentTargetId::Codex],
     },
+    // Antigravity rows, mirroring `registry.ts`: every path is documented under
+    // https://antigravity.google/docs/ (skills, subagents, rules, hooks and
+    // settings pages) and every row is read-only.
+    LocationDefinition {
+        id: "antigravity-skills",
+        kind: "skill",
+        scope: "home",
+        resolve_path: antigravity_skills_path,
+        access: "read-only",
+        layout: LocationLayout::DirectoryOfDirs,
+        format: ResourceFormat::MarkdownFrontmatter,
+        resource_slug: None,
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-cli-skills",
+        kind: "skill",
+        scope: "home",
+        resolve_path: antigravity_cli_skills_path,
+        access: "read-only",
+        layout: LocationLayout::DirectoryOfDirs,
+        format: ResourceFormat::MarkdownFrontmatter,
+        resource_slug: None,
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-gemini-skills",
+        kind: "skill",
+        scope: "home",
+        resolve_path: antigravity_gemini_skills_path,
+        access: "read-only",
+        layout: LocationLayout::DirectoryOfDirs,
+        format: ResourceFormat::MarkdownFrontmatter,
+        resource_slug: None,
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-agents",
+        kind: "subagent",
+        scope: "home",
+        resolve_path: antigravity_agents_path,
+        access: "read-only",
+        layout: LocationLayout::DirectoryOfFiles,
+        format: ResourceFormat::MarkdownFrontmatter,
+        resource_slug: None,
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-instructions",
+        kind: "instruction",
+        scope: "home",
+        resolve_path: antigravity_instructions_path,
+        access: "read-only",
+        layout: LocationLayout::SingleFile,
+        format: ResourceFormat::MarkdownPlain,
+        resource_slug: Some("global"),
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-agents-md",
+        kind: "instruction",
+        scope: "home",
+        resolve_path: antigravity_agents_md_path,
+        access: "read-only",
+        layout: LocationLayout::SingleFile,
+        format: ResourceFormat::MarkdownPlain,
+        resource_slug: Some("global"),
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-rules",
+        kind: "instruction",
+        scope: "home",
+        resolve_path: antigravity_rules_path,
+        access: "read-only",
+        layout: LocationLayout::DirectoryOfFiles,
+        format: ResourceFormat::MarkdownFrontmatter,
+        resource_slug: None,
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-hooks",
+        kind: "hook",
+        scope: "home",
+        resolve_path: antigravity_hooks_path,
+        access: "read-only",
+        layout: LocationLayout::SingleFile,
+        format: ResourceFormat::JsonSettings,
+        resource_slug: Some("hooks"),
+        read_by: &[AgentTargetId::Antigravity],
+    },
+    LocationDefinition {
+        id: "antigravity-settings",
+        kind: "setting",
+        scope: "home",
+        resolve_path: antigravity_settings_path,
+        access: "read-only",
+        layout: LocationLayout::SingleFile,
+        format: ResourceFormat::JsonSettings,
+        resource_slug: Some("settings"),
+        read_by: &[AgentTargetId::Antigravity],
+    },
 ];
 
 #[cfg(test)]
@@ -1141,12 +1300,77 @@ mod tests {
         }
     }
 
+    /// The list mirrors `registry.ts`'s Antigravity `reads`, flattened in
+    /// `skill`, `subagent`, `command`, `instruction`, `setting`, `hook` order.
     #[test]
-    fn antigravity_is_registered_with_no_locations_yet() {
-        assert!(
-            location_ids_for_target(AgentTargetId::Antigravity).is_empty(),
-            "expected no Antigravity locations before the documented-path change"
+    fn antigravity_reads_exactly_the_documented_locations_in_registry_order() {
+        assert_eq!(
+            location_ids_for_target(AgentTargetId::Antigravity),
+            [
+                "antigravity-skills",
+                "antigravity-cli-skills",
+                "antigravity-gemini-skills",
+                "antigravity-agents",
+                "antigravity-instructions",
+                "antigravity-agents-md",
+                "antigravity-rules",
+                "antigravity-settings",
+                "antigravity-hooks",
+            ]
         );
+    }
+
+    #[test]
+    fn antigravity_locations_resolve_under_dot_gemini_on_every_platform() {
+        let expected = [
+            ("antigravity-skills", ["config", "skills"].as_slice()),
+            (
+                "antigravity-cli-skills",
+                ["antigravity-cli", "skills"].as_slice(),
+            ),
+            ("antigravity-gemini-skills", ["skills"].as_slice()),
+            ("antigravity-agents", ["config", "agents"].as_slice()),
+            ("antigravity-instructions", ["GEMINI.md"].as_slice()),
+            ("antigravity-agents-md", ["AGENTS.md"].as_slice()),
+            ("antigravity-rules", ["config", "rules"].as_slice()),
+            (
+                "antigravity-settings",
+                ["antigravity-cli", "settings.json"].as_slice(),
+            ),
+            ("antigravity-hooks", ["config", "hooks.json"].as_slice()),
+        ];
+        for (platform, home) in [
+            ("linux", "/home/tester"),
+            ("darwin", "/Users/tester"),
+            ("win32", "C:\\Users\\tester"),
+        ] {
+            // An unrelated override must not move the home these rows hang off.
+            let e = env(platform, home, &[("CLAUDE_CONFIG_DIR", "/elsewhere")]);
+            for (id, parts) in expected {
+                let mut all = vec![home, ".gemini"];
+                all.extend_from_slice(parts);
+                let definition = location_by_id(id).unwrap_or_else(|| {
+                    panic!("expected a registered location | received none for {id}")
+                });
+                assert_eq!(
+                    (definition.resolve_path)(&e),
+                    Some(join_path(platform, &all)),
+                    "{id} on {platform}: expected a path under ~/.gemini"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn antigravity_locations_are_read_only_and_read_only_by_antigravity() {
+        for id in location_ids_for_target(AgentTargetId::Antigravity) {
+            let definition = location_by_id(id).unwrap();
+            assert_eq!(
+                (definition.access, definition.read_by),
+                ("read-only", [AgentTargetId::Antigravity].as_slice()),
+                "{id}: expected read-only, read by antigravity alone | received a different shape"
+            );
+        }
     }
 
     #[test]

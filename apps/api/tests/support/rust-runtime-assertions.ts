@@ -503,6 +503,8 @@ export async function assertRustRuntimeLibraryMethods(
     'codex-hooks',
     'codex-permission-rules',
     'cursor-settings',
+    'antigravity-settings',
+    'antigravity-hooks',
   ]);
   expect(typeof sources.homeDir).toBe('string');
 

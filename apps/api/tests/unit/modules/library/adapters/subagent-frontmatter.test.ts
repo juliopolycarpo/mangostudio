@@ -127,6 +127,94 @@ Review the diff.
     ]);
   });
 
+  // Source shape from https://antigravity.google/docs/subagents: `tools` names
+  // Antigravity's own tools and `model` is one of `inherit`, `flash` or `pro`.
+  const ANTIGRAVITY_AGENT = `---
+name: code-auditor
+description: Reviews code for security issues.
+tools:
+  - read_file
+  - run_command
+subagent: true
+mainAgent: false
+model: pro
+commandExecutionPolicy: sandbox
+skills:
+  - skills/security-checklist
+---
+
+# System Prompt
+Audit the code.
+`;
+
+  it('keeps Antigravity tool names and model tiers out of a Claude agent and reports them', async () => {
+    const adapter = createSubagentAdapter('markdown-frontmatter', 'markdown-frontmatter');
+    const result = await adapter.adapt({
+      content: ANTIGRAVITY_AGENT,
+      kind: 'subagent',
+      from: 'markdown-frontmatter',
+      to: 'markdown-frontmatter',
+      resourceKey: 'subagent:code-auditor',
+      sourceLocationId: 'antigravity-agents',
+      targetLocationId: 'claude-agents',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.content).toContain('name: "code-auditor"');
+    expect(result.content).toContain('description: "Reviews code for security issues."');
+    expect(result.content).not.toContain('read_file');
+    expect(result.content).not.toContain('model:');
+    expect(result.content).toEndWith('# System Prompt\nAudit the code.\n');
+    expect(result.notes.map((note) => note.field)).toEqual([
+      'commandExecutionPolicy',
+      'mainAgent',
+      'model',
+      'skills',
+      'subagent',
+      'tools',
+    ]);
+    expect(result.lossy).toBe(true);
+  });
+
+  it('still carries a Claude model and tools when the source is not Antigravity', async () => {
+    const adapter = createSubagentAdapter('markdown-frontmatter', 'markdown-frontmatter');
+    const result = await adapter.adapt({
+      content:
+        '---\nname: "reviewer"\ndescription: "Reviews"\nmodel: "sonnet"\ntools: "Read, Grep"\n---\n\nReview.\n',
+      kind: 'subagent',
+      from: 'markdown-frontmatter',
+      to: 'markdown-frontmatter',
+      resourceKey: 'subagent:reviewer',
+      sourceLocationId: 'claude-agents',
+      targetLocationId: 'mango-agents',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.content).toContain('model: "sonnet"');
+    expect(result.content).toContain('"Read"');
+  });
+
+  it('renders an Antigravity destination with identity fields only', async () => {
+    const adapter = createSubagentAdapter('markdown-frontmatter', 'markdown-frontmatter');
+    const result = await adapter.adapt({
+      content:
+        '---\nname: "reviewer"\ndescription: "Reviews"\nmodel: "sonnet"\ntools: "Read, Grep"\n---\n\nReview.\n',
+      kind: 'subagent',
+      from: 'markdown-frontmatter',
+      to: 'markdown-frontmatter',
+      resourceKey: 'subagent:reviewer',
+      sourceLocationId: 'claude-agents',
+      targetLocationId: 'antigravity-agents',
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.content).toBe('---\nname: "reviewer"\ndescription: "Reviews"\n---\n\nReview.\n');
+    expect(result.notes.map((note) => note.field)).toEqual(['model', 'tools']);
+  });
+
   it('accepts a BOM-prefixed source that discovery already reads as valid', async () => {
     const adapter = createSubagentAdapter('markdown-frontmatter', 'toml-agent');
     const result = await adapter.adapt({

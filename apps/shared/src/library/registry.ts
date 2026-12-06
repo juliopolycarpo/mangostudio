@@ -170,6 +170,13 @@ function antigravityConfigHome(env: PathEnv): string {
   return pathApi(env).join(env.homeDir, '.gemini');
 }
 
+function antigravityPath(...parts: string[]): (env: PathEnv) => string | null {
+  return (env) => {
+    if (!supportsHomeLocations(env)) return null;
+    return pathApi(env).join(antigravityConfigHome(env), ...parts);
+  };
+}
+
 function cursorSettingsPath(env: PathEnv): string | null {
   if (!supportsHomeLocations(env)) return null;
   return pathApi(env).join(cursorConfigHome(env), 'cli-config.json');
@@ -464,6 +471,130 @@ export const LIBRARY_LOCATION_DEFINITIONS: readonly LocationDefinition[] = [
     format: 'rules-dsl',
     readBy: ['codex'],
   },
+  // Antigravity rows. Every path comes from Google's own pages under
+  // https://antigravity.google/docs/ and hangs off `~/.gemini` (the docs spell
+  // it `~` on every platform, so there is no per-platform gate). All are
+  // read-only: nothing here writes into a directory the CLI shares with the
+  // Gemini tooling. Legacy workflows are left out (deprecated, and no page says
+  // the CLI loads them).
+  {
+    // https://antigravity.google/docs/skills ("CLI skill locations"). The skill
+    // folder holds `SKILL.md`; the page also names `.agents/skills` per
+    // workspace and `config/plugins/<plugin>/skills/`, neither of which is home
+    // scoped.
+    id: 'antigravity-skills',
+    kind: 'skill',
+    scope: 'home',
+    resolvePath: antigravityPath('config', 'skills'),
+    access: 'read-only',
+    layout: 'directory-of-dirs',
+    format: 'markdown-frontmatter',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/skills: the CLI alone also loads this one
+    // (the Antigravity App does not read it).
+    id: 'antigravity-cli-skills',
+    kind: 'skill',
+    scope: 'home',
+    resolvePath: antigravityPath('antigravity-cli', 'skills'),
+    access: 'read-only',
+    layout: 'directory-of-dirs',
+    format: 'markdown-frontmatter',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/skills: the CLI alone also loads this one
+    // (the Antigravity App does not read it).
+    id: 'antigravity-gemini-skills',
+    kind: 'skill',
+    scope: 'home',
+    resolvePath: antigravityPath('skills'),
+    access: 'read-only',
+    layout: 'directory-of-dirs',
+    format: 'markdown-frontmatter',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/subagents ("Agent location and discovery").
+    // The page also accepts `<name>/agent.md`; `directory-of-files` scans only
+    // top-level `.md` files, so that nested form is not listed.
+    id: 'antigravity-agents',
+    kind: 'subagent',
+    scope: 'home',
+    resolvePath: antigravityPath('config', 'agents'),
+    access: 'read-only',
+    layout: 'directory-of-files',
+    format: 'markdown-frontmatter',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/rules ("Global rules"). No frontmatter.
+    // The page also lists `~/.gemini/config/GEMINI.md` and
+    // `~/.gemini/config/AGENTS.md`; those are not read here. The page says the
+    // CLI combines every rule file it finds instead of letting one replace the
+    // other, so the order below is not a precedence the vendor documents.
+    id: 'antigravity-instructions',
+    kind: 'instruction',
+    scope: 'home',
+    resolvePath: antigravityPath('GEMINI.md'),
+    access: 'read-only',
+    layout: 'single-file',
+    resourceSlug: 'global',
+    format: 'markdown-plain',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/rules ("Global rules"), same page as above.
+    id: 'antigravity-agents-md',
+    kind: 'instruction',
+    scope: 'home',
+    resolvePath: antigravityPath('AGENTS.md'),
+    access: 'read-only',
+    layout: 'single-file',
+    resourceSlug: 'global',
+    format: 'markdown-plain',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/rules ("Global rules"): modular rules, each
+    // `.md` file starting with YAML frontmatter that declares a `trigger`. Only
+    // immediate children are scanned, which is what `directory-of-files` reads.
+    id: 'antigravity-rules',
+    kind: 'instruction',
+    scope: 'home',
+    resolvePath: antigravityPath('config', 'rules'),
+    access: 'read-only',
+    layout: 'directory-of-files',
+    format: 'markdown-frontmatter',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/hooks ("Managing hooks in Antigravity CLI").
+    // Hooks in `settings.json` are not loaded, so unlike Claude this file is the
+    // whole hook source.
+    id: 'antigravity-hooks',
+    kind: 'hook',
+    scope: 'home',
+    resolvePath: antigravityPath('config', 'hooks.json'),
+    access: 'read-only',
+    layout: 'single-file',
+    resourceSlug: 'hooks',
+    format: 'json-settings',
+    readBy: ['antigravity'],
+  },
+  {
+    // https://antigravity.google/docs/settings ("Configuration file location").
+    id: 'antigravity-settings',
+    kind: 'setting',
+    scope: 'home',
+    resolvePath: antigravityPath('antigravity-cli', 'settings.json'),
+    access: 'read-only',
+    layout: 'single-file',
+    resourceSlug: 'settings',
+    format: 'json-settings',
+    readBy: ['antigravity'],
+  },
 ];
 
 /**
@@ -563,18 +694,19 @@ export const LIBRARY_TARGET_DEFINITIONS: readonly TargetDefinition[] = [
     },
   },
   {
-    // Registered without locations: they land with the documented-path audit, so
-    // the target is hosted and detected before the Library reads anything of it.
+    // Only what Google documents (see each row). The CLI turns every skill into
+    // a slash command (https://antigravity.google/docs/skills) and documents no
+    // separate command directory, so `command` stays empty.
     id: 'antigravity',
     displayNameKey: 'library.targets.antigravity',
     resolveConfigHome: antigravityConfigHome,
     reads: {
-      skill: [],
-      subagent: [],
+      skill: ['antigravity-skills', 'antigravity-cli-skills', 'antigravity-gemini-skills'],
+      subagent: ['antigravity-agents'],
       command: [],
-      instruction: [],
-      setting: [],
-      hook: [],
+      instruction: ['antigravity-instructions', 'antigravity-agents-md', 'antigravity-rules'],
+      setting: ['antigravity-settings'],
+      hook: ['antigravity-hooks'],
     },
   },
 ];

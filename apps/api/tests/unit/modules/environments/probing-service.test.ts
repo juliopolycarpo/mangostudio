@@ -50,6 +50,8 @@ interface FakeClient {
    * a held answer stays distinguishable from one taken after it.
    */
   locationEntryCount: number;
+  /** Whether this runtime carries the Antigravity adapter, and so its location rows. */
+  hostsAntigravity: boolean;
 }
 
 /**
@@ -82,6 +84,7 @@ function fakeClient(
     holdAgent: false,
     settleAgent: () => undefined,
     locationEntryCount: 0,
+    hostsAntigravity: (externalAgents ?? []).some((hosted) => hosted === 'antigravity'),
   };
   const pendingRuntime: Array<(value: unknown) => void> = [];
   const pendingAgent: Array<(value: unknown) => void> = [];
@@ -211,8 +214,16 @@ function fakeClient(
   return state;
 }
 
-function locationStatuses(state: Pick<FakeClient, 'locationEntryCount'>) {
-  return LIBRARY_LOCATION_DEFINITIONS.map((definition) => ({
+/**
+ * What a runtime reports: only the locations it was built with. A peer whose
+ * manifest does not list `antigravity` predates the adapter and so the nine
+ * `antigravity-*` rows, exactly as a real older runtime omits them.
+ */
+function locationStatuses(state: Pick<FakeClient, 'locationEntryCount' | 'hostsAntigravity'>) {
+  return LIBRARY_LOCATION_DEFINITIONS.filter(
+    (definition) =>
+      state.hostsAntigravity || !definition.readBy.every((targetId) => targetId === 'antigravity')
+  ).map((definition) => ({
     id: definition.id,
     kind: definition.kind,
     scope: definition.scope,
@@ -457,6 +468,85 @@ describe('agent targets a peer can parse', () => {
     await service.listLocationStatuses(LOCAL);
 
     expect(older.locationCalls, 'expected the agent scan to seed the location cache').toBe(0);
+  });
+
+  // Regression: the hub expected the nine `antigravity-*` location rows from
+  // every peer, but a runtime built before them never reports them, so the
+  // cache never read back as fresh and every list re-walked the remote disk.
+  describe('antigravity location rows', () => {
+    const OLDER_AGENTS: RuntimeCapabilityManifest['externalAgents'] = ['claude', 'codex', 'cursor'];
+    const CURRENT_AGENTS: RuntimeCapabilityManifest['externalAgents'] = [
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+    ];
+    const antigravityOnlyIds = LIBRARY_LOCATION_DEFINITIONS.filter((definition) =>
+      definition.readBy.every((targetId) => targetId === 'antigravity')
+    ).map((definition) => definition.id);
+
+    it('serves the second location list from cache on an older peer', async () => {
+      const older = fakeClient('v1', 'linux', MANIFEST.features, OLDER_AGENTS);
+      const service = serviceFor(() => older);
+
+      const first = await service.listLocationStatuses(LOCAL);
+      const second = await service.listLocationStatuses(LOCAL);
+
+      expect(
+        older.locationCalls,
+        '(library.locations calls): expected 1 for two lists on an older peer'
+      ).toBe(1);
+      expect(second).toEqual(first);
+      expect(first.map((location) => location.id)).not.toContain('antigravity-skills');
+    });
+
+    it('seeds the location cache from an agent scan of an older peer', async () => {
+      const older = fakeClient('v1', 'linux', MANIFEST.features, OLDER_AGENTS);
+      const service = serviceFor(() => older);
+
+      await service.listAgentCliStatuses(LOCAL);
+      const locations = await service.listLocationStatuses(LOCAL);
+
+      expect(
+        older.locationCalls,
+        '(library.locations calls): expected 0, the agent scan should have seeded the cache'
+      ).toBe(0);
+      expect(locations.map((location) => location.id)).toEqual(
+        LIBRARY_LOCATION_DEFINITIONS.filter(
+          (definition) => !antigravityOnlyIds.includes(definition.id)
+        ).map((definition) => definition.id)
+      );
+    });
+
+    it('still lists the antigravity rows, cached, for a peer that hosts the adapter', async () => {
+      const current = fakeClient('v1', 'linux', MANIFEST.features, CURRENT_AGENTS);
+      const service = serviceFor(() => current);
+
+      const first = await service.listLocationStatuses(LOCAL);
+      await service.listLocationStatuses(LOCAL);
+
+      expect(current.locationCalls, '(library.locations calls): expected 1 for two lists').toBe(1);
+      expect(first.map((location) => location.id)).toEqual(
+        LIBRARY_LOCATION_DEFINITIONS.map((definition) => definition.id)
+      );
+      expect(antigravityOnlyIds).toHaveLength(9);
+    });
+
+    it('seeds the antigravity rows from an agent scan of a current peer', async () => {
+      const current = fakeClient('v1', 'linux', MANIFEST.features, CURRENT_AGENTS);
+      const service = serviceFor(() => current);
+
+      await service.listAgentCliStatuses(LOCAL);
+      const locations = await service.listLocationStatuses(LOCAL);
+
+      expect(
+        current.locationCalls,
+        '(library.locations calls): expected 0, the agent scan should have seeded the cache'
+      ).toBe(0);
+      expect(locations.map((location) => location.id)).toEqual(
+        expect.arrayContaining(antigravityOnlyIds)
+      );
+    });
   });
 });
 
@@ -823,7 +913,13 @@ describe('the shared location cache', () => {
   });
 
   it('reuses agent location results instead of walking the filesystem again', async () => {
-    const local = fakeClient();
+    // A current peer, so the registry's full row set is what it reports.
+    const local = fakeClient('v1', 'linux', MANIFEST.features, [
+      'claude',
+      'codex',
+      'cursor',
+      'antigravity',
+    ]);
     const service = serviceFor(() => local);
 
     await service.listAgentCliStatuses(LOCAL);
