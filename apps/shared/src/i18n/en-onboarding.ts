@@ -75,6 +75,7 @@ export const messages: Pick<Messages, 'onboarding'> = {
         'No model provider is configured yet, so MangoStudio cannot answer on its own. Add a key under Settings \u2192 Providers once setup is done, or pick an agent CLI below.',
       signedIn: 'Signed in',
       signedOut: 'Not signed in',
+      signInUnknown: 'Sign-in state unknown',
       // The command beneath it belongs to one agent; the line says which.
       signInHint: 'Sign in from a terminal on this machine, then come back.',
       isolated:

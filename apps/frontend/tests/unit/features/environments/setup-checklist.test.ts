@@ -210,17 +210,19 @@ describe('buildSetupRows — bun', () => {
 });
 
 describe('buildSetupRows — agent', () => {
-  it('is done only when an agent is both effective and authenticated', () => {
+  it('is done when an agent is effective and authenticated, and todo when it is seen to be signed out', () => {
     const signedIn = [
       agentCliStatus({
         effective: installation({ path: '/usr/local/bin/claude', version: '2.1.220' }),
         authenticated: true,
+        authSignal: 'file-present',
       }),
     ];
     const installedNotSignedIn = [
       agentCliStatus({
         effective: installation({ path: '/usr/local/bin/claude', version: '2.1.220' }),
         authenticated: false,
+        authSignal: 'file-absent',
       }),
     ];
 
@@ -233,6 +235,36 @@ describe('buildSetupRows — agent', () => {
       to: '/environments/agents',
       label: expect.any(String),
     });
+  });
+
+  it('counts an installed agent whose sign-in is unknown as ready, and keeps signed-out as todo', () => {
+    const effective = installation({ path: '/usr/local/bin/claude', version: '2.1.220' });
+    const unknownSignIn = [
+      agentCliStatus({ effective, authenticated: false, authSignal: 'unknown' }),
+    ];
+    const signedOut = [
+      agentCliStatus({ effective, authenticated: false, authSignal: 'file-absent' }),
+    ];
+    const notInstalled = [agentCliStatus({ authenticated: false, authSignal: 'unknown' })];
+
+    const unknownRow = rowFor('agent', [], unknownSignIn);
+    expect(
+      unknownRow.status,
+      `(setup checklist agent row, authSignal unknown): expected status: done | received: ${unknownRow.status}`
+    ).toBe('done');
+    expect(unknownRow.remedy).toEqual({ kind: 'none' });
+
+    const signedOutRow = rowFor('agent', [], signedOut);
+    expect(
+      signedOutRow.status,
+      `(setup checklist agent row, authSignal file-absent): expected status: todo | received: ${signedOutRow.status}`
+    ).toBe('todo');
+
+    const missingRow = rowFor('agent', [], notInstalled);
+    expect(
+      missingRow.status,
+      `(setup checklist agent row, no effective install): expected status: todo | received: ${missingRow.status}`
+    ).toBe('todo');
   });
 });
 
