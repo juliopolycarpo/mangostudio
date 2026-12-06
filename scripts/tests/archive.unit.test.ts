@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { extractTarArchive, openTarArchive } from '../lib/archive';
+import { extractTarArchive, openTarArchive, tarBytesOrThrow } from '../lib/archive';
 import { tarCreationCommand, zipCreationCommand } from '../lib/archive-creation';
 import { captureCommand } from '../lib/exec';
 import { zipCreationUnavailable } from './support/host-tools';
@@ -139,5 +139,33 @@ describe('native archive reading', () => {
     const zipped = await captureCommand([...zip.command], { cwd: zip.cwd });
     if (zipped.exitCode !== 0) throw new Error(zipped.stderr || zipped.stdout);
     await expect(openTarArchive(zipPath)).rejects.toThrow(/Unrecognized archive format/);
+    await expect(extractTarArchive(zipPath, join(rootDir, 'out'))).rejects.toThrow(
+      /Failed to read archive .*bundle\.zip.*Unrecognized archive format/
+    );
+  });
+});
+
+describe('tarBytesOrThrow', () => {
+  test.each([
+    ['local file header', [0x50, 0x4b, 0x03, 0x04]],
+    ['empty-archive end record', [0x50, 0x4b, 0x05, 0x06]],
+    ['spanning marker', [0x50, 0x4b, 0x07, 0x08]],
+  ])('rejects a zip that opens with a %s', (_signature, prefix) => {
+    const bytes = new Uint8Array([...prefix, 0, 0, 0, 0]);
+    expect(() => tarBytesOrThrow(bytes)).toThrow(
+      'Unrecognized archive format: zip is not a tar archive'
+    );
+  });
+
+  test('passes gzip, stored-tar, and near-miss bytes through unchanged', () => {
+    for (const prefix of [
+      [0x1f, 0x8b, 0x08, 0x00],
+      [0x6d, 0x61, 0x6e, 0x67],
+      [0x50, 0x4b, 0x03, 0x05],
+      [],
+    ]) {
+      const bytes = new Uint8Array(prefix);
+      expect(tarBytesOrThrow(bytes)).toBe(bytes);
+    }
   });
 });
