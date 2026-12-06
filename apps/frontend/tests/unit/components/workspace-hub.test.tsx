@@ -11,8 +11,12 @@ import { describe, expect, it, jest } from 'bun:test';
 
 import type { Chat } from '@mangostudio/shared/chat';
 import type { Environment } from '@mangostudio/shared/environments';
+import {
+  type ExternalAgentDescriptor,
+  NO_EXTERNAL_AGENT_CAPABILITIES,
+} from '@mangostudio/shared/external-agents';
 import { createMockChat } from '@mangostudio/shared/test-utils';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { WorkspaceHub, type WorkspaceHubProps } from '../../../src/features/home/WorkspaceHub';
@@ -100,6 +104,17 @@ const DIVERGENT_SKILL = {
     { contentHash: 'aaa', locationIds: ['claude-home', 'codex-home'], instanceCount: 2 },
     { contentHash: 'bbb', locationIds: ['cursor-home'], instanceCount: 1 },
   ],
+};
+
+const INSTALLED_CLAUDE: ExternalAgentDescriptor = {
+  targetId: 'claude',
+  environmentId: 'local',
+  installed: true,
+  discoveryState: 'determined',
+  authState: 'signed-in',
+  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
+  supportedConfigurations: [],
+  discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
 };
 
 interface ScenarioOverrides {
@@ -238,6 +253,35 @@ describe('WorkspaceHub', () => {
       expect(
         await screen.findByText('No agent CLI detected in this environment.')
       ).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('lists the agents Local would run when no chat is open', async () => {
+    const { scenario } = await renderHub(
+      { chatId: null, environmentId: null },
+      { agents: [INSTALLED_CLAUDE] }
+    );
+    try {
+      await screen.findByTestId('workspace-hub');
+      // Settled first: either the rows arrive or the empty claim does, and a
+      // snapshot taken before that would pass for the wrong reason.
+      await waitFor(() => {
+        const settled =
+          screen.queryAllByTestId('hub-agent-pill').length > 0 ||
+          screen.queryByText('No agent CLI detected in this environment.') !== null;
+        expect(settled).toBe(true);
+      });
+      const listedTargets = screen
+        .queryAllByTestId('hub-agent-pill')
+        .map((pill) => pill.getAttribute('data-target'));
+      const emptyClaim = screen.queryByText('No agent CLI detected in this environment.');
+      // Named by hand: a bare `toEqual` failure would not say which card or why.
+      expect({ listedTargets, claimsNoneDetected: emptyClaim !== null }).toEqual({
+        listedTargets: ['claude'],
+        claimsNoneDetected: false,
+      });
     } finally {
       scenario.restore();
     }
