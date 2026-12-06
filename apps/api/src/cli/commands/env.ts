@@ -501,13 +501,22 @@ function printRuntimeDetail(status: RuntimeStatus, log: (line: string) => void):
   }
 }
 
+/**
+ * `authSignal: 'unknown'` means the probe cannot see where this CLI keeps its
+ * sign-in (a system keychain), so `authenticated: false` there is no answer.
+ */
+function describeAuth(status: AgentCliStatus): string {
+  if (status.authSignal === 'unknown') return 'sign-in state unknown';
+  return status.authenticated ? 'signed in' : 'not signed in';
+}
+
 function printAgentDetail(status: AgentCliStatus, log: (line: string) => void): void {
   log(`\n${displayName(status.targetId)} (${status.health})`);
   if (status.effective) {
     log(`  version  ${status.effective.version}  ${status.effective.path}`);
   }
   log(`  config     ${status.configHome}${status.configHomeExists ? '' : ' (missing)'}`);
-  log(`  auth       ${status.authenticated ? 'signed in' : 'not signed in'}`);
+  log(`  auth       ${describeAuth(status)}`);
   for (const finding of status.findings) {
     log(`  ! ${renderFinding(finding)}`);
   }

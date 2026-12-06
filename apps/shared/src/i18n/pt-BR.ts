@@ -4656,6 +4656,7 @@ export const messages = {
         'Nenhum provider de modelo está configurado, então o MangoStudio não consegue responder sozinho. Adicione uma chave em Configura\u00e7\u00f5es \u2192 Providers depois da configura\u00e7\u00e3o, ou escolha uma CLI de agente abaixo.',
       signedIn: 'Conectado',
       signedOut: 'Não conectado',
+      signInUnknown: 'Estado de login desconhecido',
       // O comando abaixo é de um agente só; a linha diz qual.
       signInHint: 'Entre pelo terminal desta máquina e volte aqui.',
       isolated:

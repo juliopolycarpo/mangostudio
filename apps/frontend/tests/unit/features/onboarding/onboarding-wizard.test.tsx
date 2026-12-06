@@ -332,6 +332,43 @@ describe('OnboardingWizard', () => {
     expect(within(row).getByText(en.onboarding.agents.signedOut)).toHaveClass('text-warning');
   });
 
+  it('badges an agent whose sign-in is unknown as unknown, not as signed in', async () => {
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      body: {
+        environmentId: 'local',
+        agents: [
+          {
+            targetId: 'claude',
+            environmentId: 'local',
+            installed: true,
+            discoveryState: 'determined',
+            authState: 'unknown',
+            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
+            supportedConfigurations: [],
+            discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
+          },
+        ],
+      },
+    });
+
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await waitFor(() => expect(screen.getByTestId('onboarding-step-agents')).toBeInTheDocument());
+    await userEvent.click(screen.getByTestId('onboarding-step-agents'));
+
+    const radio = await screen.findByTestId('onboarding-runner-claude');
+    const row = radio.closest('label') as HTMLElement;
+    expect(
+      within(row).queryByText(en.onboarding.agents.signedIn),
+      `(onboarding agent row, authState unknown): expected badge: "${en.onboarding.agents.signInUnknown}" | received row text: ${JSON.stringify(row.textContent)}`
+    ).toBeNull();
+    // Nothing for the person to fix, so it is neutral rather than `warning`.
+    const badge = within(row).getByText(en.onboarding.agents.signInUnknown);
+    expect(badge).toHaveClass('text-fg-muted');
+    expect(badge).not.toHaveClass('text-warning');
+    // A CLI we cannot see the sign-in of is still selectable.
+    expect(radio).toBeEnabled();
+  });
+
   it('offers the runners as one radio group and names the agent a sign-in command is for', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
       body: {

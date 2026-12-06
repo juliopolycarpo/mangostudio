@@ -317,6 +317,28 @@ describe('runEnv', () => {
     expect(lines.join('\n')).toContain('Agent CLIs');
     expect(lines.join('\n')).toContain('not signed in');
   });
+
+  it('prints an unprobed agent sign-in as unknown, not as signed out', async () => {
+    const lines: string[] = [];
+    await runEnv(
+      { subcommand: 'agents', json: false },
+      {
+        // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
+        listRuntimes: async () => [],
+        // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
+        listVersionManagers: async () => [],
+        // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
+        listAgents: async () => [{ ...agentStatus, authenticated: false, authSignal: 'unknown' }],
+        log: (line) => lines.push(line),
+      }
+    );
+
+    const authLine = lines.find((line) => line.trimStart().startsWith('auth'));
+    expect(
+      authLine,
+      `(env agents): expected auth line: "sign-in state unknown" | received: ${JSON.stringify(authLine)}`
+    ).toMatch(/sign-in state unknown$/);
+  });
 });
 
 function recipePreview(overrides: Partial<InstallRecipePreview> = {}): InstallRecipePreview {

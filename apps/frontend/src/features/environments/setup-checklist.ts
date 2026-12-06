@@ -189,7 +189,12 @@ function bunRow(t: LoadedMessages<'environments'>, runtimes: readonly RuntimeSta
 }
 
 function agentRow(t: LoadedMessages<'environments'>, agents: readonly AgentCliStatus[]): SetupRow {
-  const ready = agents.some((agent) => agent.effective && agent.authenticated);
+  // An installed CLI whose sign-in the probe cannot see (`unknown`, e.g. a
+  // keychain) counts as ready: the user cannot be told to sign in to a state
+  // we cannot read. Only a CLI seen to be signed out stays a todo.
+  const ready = agents.some(
+    (agent) => agent.effective && (agent.authenticated || agent.authSignal === 'unknown')
+  );
   return {
     id: 'agent',
     status: ready ? 'done' : 'todo',

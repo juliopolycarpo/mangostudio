@@ -9,6 +9,7 @@
 
 import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
+import type { LoadedMessages } from '@mangostudio/shared/i18n';
 import type { OnboardingState } from '@mangostudio/shared/onboarding';
 import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
@@ -165,10 +166,30 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
 }
 
 /**
+ * `unknown` is a probe that cannot see where the CLI keeps its sign-in (a
+ * system keychain), so it is neither "Signed in" nor "Not signed in". It stays
+ * `neutral`, like `AgentAuthState`, because there is nothing for the person to fix.
+ */
+function authBadge(
+  agent: ExternalAgentDescriptor,
+  s: LoadedMessages<'onboarding'>['onboarding']['agents']
+): { readonly variant: 'success' | 'warning' | 'neutral'; readonly label: string } {
+  switch (agent.authState) {
+    case 'signed-out':
+      return { variant: 'warning', label: s.signedOut };
+    case 'unknown':
+      return { variant: 'neutral', label: s.signInUnknown };
+    default:
+      return { variant: 'success', label: s.signedIn };
+  }
+}
+
+/**
  * One agent CLI on offer: its identity dot, its name, and a badge for whether
  * it is signed in. Signed out is `warning`, the state the person can fix
  * (patterns.md, Status), and the row it disables keeps its dot and its name
- * readable (decision 17) because it is the one they have to act on.
+ * readable (decision 17) because it is the one they have to act on. Unknown is
+ * `neutral`.
  */
 function AgentOption({
   agent,
@@ -184,7 +205,7 @@ function AgentOption({
   const { t } = useI18n('onboarding');
   const s = t.onboarding.agents;
   const selectable = externalAgentSelectable(agent);
-  const signedOut = agent.authState === 'signed-out';
+  const badge = authBadge(agent, s);
 
   return (
     <li>
@@ -197,9 +218,7 @@ function AgentOption({
         title={
           <span className="flex items-center gap-1.5">
             <span className="truncate">{t.library.targets[agent.targetId]}</span>
-            <Badge variant={signedOut ? 'warning' : 'success'}>
-              {signedOut ? s.signedOut : s.signedIn}
-            </Badge>
+            <Badge variant={badge.variant}>{badge.label}</Badge>
           </span>
         }
         testId={`onboarding-runner-${agent.targetId}`}
