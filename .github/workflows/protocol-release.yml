@@ -167,7 +167,7 @@ jobs:
       # pull request that produced it. The version is protocol-ci.yml's, so both
       # run the same powerset; scripts/tests/protocol-package.unit.test.ts holds
       # the two pins together.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-hack@0.6.46
       - run: bun install --frozen-lockfile
@@ -204,7 +204,7 @@ jobs:
       - run: bun ./scripts/protocol/pack.ts --out .mango/out/protocol
       # npm trusted publishing needs the npm CLI (>= 11.5.1 on Node >= 22.14);
       # this is the one place the repository runs npm instead of bun.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
