@@ -118,9 +118,9 @@ async function checkout(
     shared: { 'test:unit': 'bun test --timeout 15000 tests/unit' },
     frontend: {
       'test:unit':
-        'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate --timeout 15000 tests/unit',
+        'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate=modules --timeout 15000 tests/unit',
       'test:integration':
-        'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate --timeout 15000 tests/integration',
+        'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate=modules --timeout 15000 tests/integration',
     },
   };
   for (const workspace of ['api', 'shared', 'frontend'] as const) {
@@ -479,6 +479,22 @@ describe('qualification inputs and seals', () => {
         seal.files.map((entry) => entry.path)
       )
     ).rejects.toThrow('Unknown default test producer');
+  });
+
+  test('accepts a baseline frontend script that still isolates a global per file', async () => {
+    const source = await checkout();
+    const tracked = (await sealNativeSource(source.root)).files.map((entry) => entry.path);
+    const manifestPath = join(source.root, 'apps/frontend/package.json');
+    const manifest = await Bun.file(manifestPath).text();
+
+    await file(manifestPath, manifest.replaceAll('--isolate=modules', '--isolate'));
+    const lanes = await nativeTestInventory(source.root, tracked);
+    expect(lanes.find((lane) => lane.id === 'frontend-unit')?.script).toContain(' --isolate ');
+
+    await file(manifestPath, manifest.replaceAll('--isolate=modules', '--no-isolate'));
+    await expect(nativeTestInventory(source.root, tracked)).rejects.toThrow(
+      /Invalid apps\/frontend\/package\.json test:unit: .*--no-isolate.*expected accepted direct producer/
+    );
   });
 
   test('reads the protocol lane from the source and refuses a changed launcher or suite', async () => {

@@ -448,8 +448,8 @@ any other lane would run a fraction of the files and exit 0.
 slices (see [Merging is not concatenation](#merging-is-not-concatenation)), so
 its coverage has to come from one invocation. CI runs it whole in its own job
 via `bun run test --coverage --only=frontend`, parallelised in-process instead:
-`--parallel=4 --isolate`, adopted after a 12-run soak of the full 167-file
-suite pinned to four cores came back 12/12 clean — 1397 pass / 0 fail every
+`--parallel=4`, adopted (with a global per file) after a 12-run soak of the full
+167-file suite pinned to four cores came back 12/12 clean — 1397 pass / 0 fail every
 run, zero `epoll_ctl`, zero hangs, ~34s per run against a ~102s serial
 baseline. The lane registry (`scripts/lib/test-lanes.ts`) carries the
 `sharded` flag, and `test-lanes.unit.test.ts` pins that the frontend's script
@@ -462,6 +462,28 @@ cannot even receive `$MANGOSTUDIO_BUN_TEST_ARGS`.
 > `--parallel=2` first — parallelism _divides_ the stale-registration
 > accumulation across workers, so serial `--isolate` concentrates rather than
 > avoids it.
+
+All three frontend scripts pass `--isolate=modules`: each file still gets its own
+module graph, preload and happy-dom window, but the global object is shared, so
+compiled code carries from one file to the next. Measured 2026-12-22 on Bun
+1.5.0, 441 files and 4732 tests with `--coverage`, pinned to four CPUs of a
+shared 18-CPU machine (load 8 to 36), six alternated runs each:
+
+| Median                | `--isolate` | `--isolate=modules` |
+| --------------------- | ----------: | ------------------: |
+| wall                  |        92 s |                76 s |
+| CPU (user + sys)      |       336 s |               226 s |
+| peak PSS, all workers |      2.4 GB |              3.4 GB |
+
+Unpinned, wall time does not change (about 59 s) and CPU drops by a fifth.
+Coverage totals match, and ten consecutive `test:coverage` runs passed.
+Built-in modules (`node:fs`) are shared between files in this mode and Bun does
+not undo a write to their exports, so substitute them with `mock.module`, or with
+`spyOn` and a restore, never by assignment.
+
+Bun's own `environment = "happy-dom"` is not used in place of the registering
+preload yet. With it the suite is much cheaper again, but tests that settle async
+work with one `flushAsyncRender()` became flaky.
 
 CI runs two numbered shards, the separate frontend job, and one merge job
 (`.github/workflows/test.yml`). Where the sharded run's time went when the

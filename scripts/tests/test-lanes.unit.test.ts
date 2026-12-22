@@ -298,12 +298,15 @@ describe('frontend lane', () => {
   // 1.4.2), so
   // the flag is load-bearing, and `--no-isolate` would quietly re-share the
   // module graph even under `--parallel`.
-  it('runs isolated, never --no-isolate', async () => {
+  it('isolates modules per file, never --no-isolate', async () => {
     const scripts = await readScripts(frontend.manifest);
     for (const key of ['test', 'test:unit', 'test:integration', 'test:coverage']) {
       expect(scripts[key]).not.toContain('--no-isolate');
     }
-    expect(scripts['test:coverage']).toContain('--isolate');
+    // `--parallel` alone implies a global per file, which costs a third more CPU.
+    for (const key of ['test:unit', 'test:integration', 'test:coverage']) {
+      expect(scripts[key]).toContain('--isolate=modules');
+    }
     expect(scripts['test:coverage']).toContain('--parallel=4');
   });
 
