@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { binaryCompileFlags } from '../lib/build';
+import { type BinaryCompilerMode, hubBuildConfig } from '../lib/build';
+import { hostReleasePlatform } from '../lib/host-release-platform';
+import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 import { removeTreeWithRetry } from '../lib/remove-tree';
 
 const PROBE_VARIABLE = 'COMPILED_AUTOLOAD_PROBE';
@@ -14,17 +16,48 @@ let scratch: string;
 let startDirectory: string;
 let entry: string;
 
-function compile(name: string, flags: readonly string[]): string {
-  const binary = join(scratch, process.platform === 'win32' ? `${name}.exe` : name);
-  const result = Bun.spawnSync(
-    [process.execPath, 'build', entry, '--compile', ...flags, '--outfile', binary],
-    { stdout: 'pipe', stderr: 'pipe' }
-  );
+function binaryPath(name: string): string {
+  return join(scratch, process.platform === 'win32' ? `${name}.exe` : name);
+}
+
+/** Compiles the probe with the hub's own config, changed only in what it compiles and where to. */
+async function compileLikeHub(compiler: BinaryCompilerMode): Promise<string> {
+  const host = ALL_BINARY_TARGETS.find(({ arch }) => arch === hostReleasePlatform());
+  if (!host) throw new Error('expected a release platform host | received: unsupported host');
+  const outfile = binaryPath(`hub-${compiler}`);
+  const config = hubBuildConfig({
+    entry,
+    outfile,
+    compiler,
+    target: host.target,
+    buildTime: '2026-01-01T00:00:00.000Z',
+    buildInfo: { builtAt: '2026-01-01T00:00:00.000Z', gitSha: 'abc123def456', gitDirty: false },
+    buildType: 'production',
+    version: '0.1.0',
+    platformId: host.arch,
+  });
+  const result = await Bun.build({ ...config, root: scratch, tsconfig: undefined, throw: false });
   expect(
-    result.exitCode,
-    `expected ${name} compilation to succeed; received ${result.stderr.toString()}`
-  ).toBe(0);
-  return binary;
+    result.success,
+    `expected the ${compiler} compilation to succeed | received: ${result.logs.map(String).join('\n')}`
+  ).toBe(true);
+  return outfile;
+}
+
+/** Compiles the probe with both autoloads on. */
+async function compileControl(): Promise<string> {
+  const outfile = binaryPath('autoload-control');
+  const result = await Bun.build({
+    entrypoints: [entry],
+    target: 'bun',
+    compile: { outfile, trim: true, autoloadDotenv: true, autoloadBunfig: true },
+    throw: false,
+  });
+  expect(
+    result.success,
+    `expected the control compilation to succeed | received: ${result.logs.map(String).join('\n')}`
+  ).toBe(true);
+  return outfile;
 }
 
 /** Runs `binary` in a directory holding a `.env` and a `bunfig.toml`, with a clean environment. */
@@ -63,12 +96,9 @@ afterAll(() => {
 // not reach it.
 describe('compiled binary configuration autoload', () => {
   // Without this the assertions below could pass because the fixture stopped
-  // working, not because the flags did. `--trim` leaves `bunfig.toml` off unless
-  // asked, so the control asks for it; `.env` is on by default.
-  test('control: a binary compiled without the opt-outs reads both files', () => {
-    const output = runInConfiguredDirectory(
-      compile('autoload-control', ['--trim', '--compile-autoload-bunfig'])
-    );
+  // working, not because the switches did.
+  test('control: a binary compiled without the opt-outs reads both files', async () => {
+    const output = runInConfiguredDirectory(await compileControl());
 
     expect(
       output.stdout,
@@ -81,10 +111,9 @@ describe('compiled binary configuration autoload', () => {
   });
 
   test.each(['native', 'bytecode'] as const)(
-    'the %s hub compile flags ignore the working directory .env and bunfig.toml',
-    (mode) => {
-      const flags = binaryCompileFlags('production', mode);
-      const output = runInConfiguredDirectory(compile(`hub-${mode}`, flags));
+    'the %s hub compile options ignore the working directory .env and bunfig.toml',
+    async (mode) => {
+      const output = runInConfiguredDirectory(await compileLikeHub(mode));
 
       expect(
         output.stdout,

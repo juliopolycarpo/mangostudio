@@ -8,25 +8,47 @@ import ts from '@typescript/typescript6';
 
 import {
   binaryBuildTargets,
-  binaryCompileDefines,
-  binaryCompileFlags,
   binaryCompileTsconfig,
   createTurboBuildCommand,
   discardStandaloneReadme,
   frontendDistAsidePath,
+  hubBuildConfig,
+  type HubBuildContext,
+  hubCompileRoot,
   parseBinaryCompilerMode,
   selectBuildWorkspaces,
 } from '../lib/build';
 import { ROOT_DIR, WORKSPACES } from '../lib/config';
+import { trimmedHubFeatures } from '../lib/hub-trim';
 import { readText } from './support/read-text';
 
-/** Spelled out here, not imported, so a rename or a dropped flag in the script fails the test. */
-const AUTOLOAD_DISABLED_FLAGS = [
-  '--no-compile-autoload-dotenv',
-  '--no-compile-autoload-bunfig',
-  '--no-compile-autoload-tsconfig',
-  '--no-compile-autoload-package-json',
-];
+/** Spelled out here, not imported, so a rename or a dropped switch in the script fails the test. */
+const AUTOLOAD_SWITCHES = [
+  'autoloadDotenv',
+  'autoloadBunfig',
+  'autoloadTsconfig',
+  'autoloadPackageJson',
+] as const;
+
+const HUB_BUILD: HubBuildContext = {
+  entry: '/src/entry.ts',
+  outfile: '/out/mangostudio',
+  compiler: 'native',
+  target: 'bun-linux-x64-musl',
+  buildTime: '2026-01-01T00:00:00.000Z',
+  buildInfo: { builtAt: '2026-01-01T00:00:00.000Z', gitSha: 'abc123def456', gitDirty: false },
+  buildType: 'production',
+  version: '0.1.0',
+  platformId: 'linux-x64-musl',
+};
+
+/** The `compile` options of a hub build, which `hubBuildConfig` always gives as an object. */
+function compileOptions(config: Bun.BuildConfig): Bun.CompileBuildOptions {
+  if (typeof config.compile !== 'object') {
+    throw new Error(`expected compile options: object | received: ${String(config.compile)}`);
+  }
+  return config.compile;
+}
 
 describe('discardStandaloneReadme', () => {
   test('removes a stale README and keeps the staged binaries', () => {
@@ -363,34 +385,63 @@ describe('build script', () => {
     expect(rootConfig).not.toContain('apps/runtime/');
   });
 
-  test('bakes the release platform id into every standalone binary compile', () => {
-    const defines = binaryCompileDefines({
-      buildTime: '2026-01-01T00:00:00.000Z',
-      buildInfo: { builtAt: '2026-01-01T00:00:00.000Z', gitSha: 'abc123def456', gitDirty: false },
-      buildType: 'production',
-      version: '0.1.0',
-      platformId: 'linux-x64-musl',
+  test('stamps the build identity and the target platform into every standalone hub', () => {
+    expect(hubBuildConfig(HUB_BUILD).define).toEqual({
+      'process.env.BUILD_TIME': '"2026-01-01T00:00:00.000Z"',
+      'process.env.BUILD_BUILT_AT': '"2026-01-01T00:00:00.000Z"',
+      'process.env.BUILD_GIT_SHA': '"abc123def456"',
+      'process.env.BUILD_GIT_DIRTY': '"false"',
+      'process.env.BUILD_TYPE': '"production"',
+      'process.env.VERSION': '"0.1.0"',
+      'process.env.BUILD_PLATFORM_ID': '"linux-x64-musl"',
+      'process.env.NODE_ENV': '"production"',
+      'process.platform': '"linux"',
     });
+  });
 
-    expect(defines).toContain('process.env.BUILD_PLATFORM_ID="linux-x64-musl"');
+  test.each([
+    ['windows-arm64', '"win32"'],
+    ['darwin-x64', '"darwin"'],
+    ['linux-arm64', '"linux"'],
+  ] as const)('compiles the %s hub with process.platform as %s', (platformId, platform) => {
+    expect(hubBuildConfig({ ...HUB_BUILD, platformId }).define?.['process.platform']).toBe(
+      platform
+    );
   });
 
   test('defaults to native AOT with trim, ESM and external sourcemaps', () => {
-    expect(binaryCompileFlags('production')).toEqual([
-      '--aot',
-      '--trim',
-      '--format=esm',
-      '--sourcemap=external',
-      ...AUTOLOAD_DISABLED_FLAGS,
-      '--minify',
-    ]);
-    expect(binaryCompileFlags('development')).toEqual([
-      '--aot',
-      '--trim',
-      '--format=esm',
-      '--sourcemap=external',
-      ...AUTOLOAD_DISABLED_FLAGS,
-    ]);
+    const production = hubBuildConfig(HUB_BUILD);
+
+    expect(production).toMatchObject({
+      entrypoints: ['/src/entry.ts'],
+      root: join(ROOT_DIR, 'apps/api'),
+      tsconfig: binaryCompileTsconfig('native'),
+      target: 'bun',
+      format: 'esm',
+      sourcemap: 'external',
+      minify: true,
+      bytecode: false,
+      compile: { aot: true, target: 'bun-linux-x64-musl', outfile: '/out/mangostudio' },
+    });
+    expect(compileOptions(production).trim).toEqual({
+      remove: trimmedHubFeatures('linux-x64-musl'),
+    });
+    expect(hubBuildConfig({ ...HUB_BUILD, buildType: 'development' }).minify).toBe(false);
+  });
+
+  test('adds the AOT order options to the compile', () => {
+    expect(compileOptions(hubBuildConfig(HUB_BUILD, { aotOrder: '/tmp/hub.order' }))).toMatchObject(
+      { aot: true, aotOrder: '/tmp/hub.order' }
+    );
+    expect(compileOptions(hubBuildConfig(HUB_BUILD, { aotRecordOrder: true })).aotRecordOrder).toBe(
+      true
+    );
+  });
+
+  // `scripts/build.ts` hands the config to `scripts/compile-hub.ts` as JSON.
+  test.each(['native', 'bytecode'] as const)('the %s config survives JSON', (compiler) => {
+    const config = hubBuildConfig({ ...HUB_BUILD, compiler });
+    expect(JSON.parse(JSON.stringify(config))).toEqual(config);
   });
 
   // The hub's configuration has one parser (apps/api/src/lib/config.ts). A
@@ -401,14 +452,13 @@ describe('build script', () => {
     ['development', 'native'],
     ['production', 'bytecode'],
     ['development', 'bytecode'],
-  ] as const)('%s %s compile never autoloads config from the working directory', (type, mode) => {
-    const flags = binaryCompileFlags(type, mode);
+  ] as const)('the %s %s hub reads no configuration on its own', (buildType, compiler) => {
+    const compile = compileOptions(hubBuildConfig({ ...HUB_BUILD, buildType, compiler }));
 
     expect(
-      AUTOLOAD_DISABLED_FLAGS.filter((flag) => !flags.includes(flag)),
-      `expected every autoload opt-out in the ${type} ${mode} compile flags: ${AUTOLOAD_DISABLED_FLAGS.join(' ')} | received: ${flags.join(' ')}`
+      AUTOLOAD_SWITCHES.filter((name) => compile[name] !== false),
+      `expected every autoload switch off in the ${buildType} ${compiler} hub | received: ${JSON.stringify(compile)}`
     ).toEqual([]);
-    expect(flags.filter((flag) => /^--compile-autoload/.test(flag))).toEqual([]);
   });
 
   test('native compilation discovers hub sources without ambient root tests', () => {
@@ -432,15 +482,17 @@ describe('build script', () => {
   });
 
   test('keeps broad trimmed ESM bytecode as an explicit fallback', () => {
-    expect(binaryCompileFlags('production', 'bytecode')).toEqual([
-      '--bytecode',
-      '--trim',
-      '--format=esm',
-      '--sourcemap=external',
-      ...AUTOLOAD_DISABLED_FLAGS,
-      '--minify',
-    ]);
-    expect(binaryCompileFlags('development', 'bytecode')).not.toContain('--minify');
+    const config = hubBuildConfig({ ...HUB_BUILD, compiler: 'bytecode' });
+
+    expect(config).toMatchObject({
+      root: hubCompileRoot('bytecode'),
+      format: 'esm',
+      sourcemap: 'external',
+      minify: true,
+      bytecode: true,
+      compile: { aot: false, trim: true },
+    });
+    expect(hubCompileRoot('bytecode')).toBe(ROOT_DIR);
   });
 
   test('uses the binary alias for standalone smoke builds', () => {

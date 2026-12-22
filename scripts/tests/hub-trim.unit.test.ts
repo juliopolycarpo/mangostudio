@@ -1,0 +1,156 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  assertTrimmedFeaturesUnused,
+  findTrimmedFeatureUses,
+  trimmedHubFeatures,
+} from '../lib/hub-trim';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+
+describe('trimmedHubFeatures', () => {
+  test('keeps native calls on Windows only, where the hub reads process times through kernel32', () => {
+    const linux = trimmedHubFeatures('linux-x64');
+    const windows = trimmedHubFeatures('windows-arm64');
+
+    expect(linux).toContain('ffi');
+    expect(windows).not.toContain('ffi');
+    expect(linux.filter((feature) => !windows.includes(feature))).toEqual(['ffi', 'native-addons']);
+  });
+
+  test.each(['sqlite', 'archive', 'secrets', 'temporal'] as const)(
+    'never removes %s, which the hub uses',
+    (feature) => {
+      expect(trimmedHubFeatures('linux-x64')).not.toContain(feature);
+    }
+  );
+});
+
+describe('findTrimmedFeatureUses', () => {
+  test.each([
+    ['sql', 'Bun.sql`select 1`;'],
+    ['sql', 'const db = new Bun["SQL"](url);'],
+    ['sql', 'var { file, SQL } = globalThis.Bun;'],
+    ['sql', "import { sql } from 'bun';"],
+    ['shell', 'await Bun.$`ls`;'],
+    ['shell', 'var { $ } = globalThis.Bun;'],
+    ['shell', 'var { $: shell, file } = globalThis.Bun;'],
+    ['redis', 'Bun?.redis.get("k");'],
+    ['redis', 'new RedisClient(url);'],
+    ['bundler', 'await Bun.build(config);'],
+    ['ffi', 'const { dlopen } = await import("bun:ffi");'],
+    ['ffi', 'import { dlopen } from "bun:ffi";'],
+    ['ffi', 'process.getBuiltinModule("bun:ffi");'],
+    ['inspector', 'var inspector = __require("node:inspector");'],
+    ['profiler', 'import v8 from "v8";'],
+    ['native-addons', 'process.dlopen(module, path);'],
+    ['native-addons', 'module.exports = require("./binding.node");'],
+    ['webassembly', 'await WebAssembly.instantiate(bytes);'],
+    ['intl-segmenter', 'new Intl.Segmenter("en");'],
+    ['s3', 'fetch("s3://bucket/key");'],
+    ['html-rewriter', 'new HTMLRewriter().transform(page);'],
+  ] as const)('reports %s for: %s', (feature, line) => {
+    expect(findTrimmedFeatureUses(`// src/used.ts\n${line}`, [feature])).toEqual([
+      { feature, module: 'src/used.ts', line },
+    ]);
+  });
+
+  test.each([
+    ['shell', 'const pattern = new RegExp(`^x$`);'],
+    ['shell', 'Bun.$weird();'],
+    ['sql', 'db.sql(query); const { sql } = kysely;'],
+    ['sql', 'Bun.sqlite;'],
+    ['bundler', 'Bun.buildInfo; builder.build();'],
+    ['image', 'const { Image } = window;'],
+    ['ffi', 'console.log("bun:ffi is not loaded");'],
+    ['profiler', 'import x from "v8-tools";'],
+  ] as const)('does not report %s for: %s', (feature, line) => {
+    expect(findTrimmedFeatureUses(line, [feature])).toEqual([]);
+  });
+
+  test('reads a destructuring the bundler prints over several lines', () => {
+    const bundle = '// src/a.ts\nvar {\n  file,\n  SQL,\n  write\n} = globalThis.Bun;';
+
+    expect(findTrimmedFeatureUses(bundle, ['sql'])).toEqual([
+      { feature: 'sql', module: 'src/a.ts', line: 'var {' },
+    ]);
+  });
+
+  test('names the module each use came from', () => {
+    const bundle = [
+      '// ../../node_modules/.bun/a@1.0.0/node_modules/a/index.js',
+      'Bun.sql`x`;',
+      '',
+      '// src/b.ts',
+      '// a plain comment',
+      'Bun.sql`y`;',
+    ].join('\n');
+
+    expect(findTrimmedFeatureUses(bundle, ['sql']).map(({ module }) => module)).toEqual([
+      '../../node_modules/.bun/a@1.0.0/node_modules/a/index.js',
+      'src/b.ts',
+    ]);
+  });
+
+  test('refuses a feature it has no names for', () => {
+    expect(() => findTrimmedFeatureUses('', ['sqlite'])).toThrow(
+      'hub trim: expected features listed in TRIMMED_HUB_FEATURES | received: sqlite'
+    );
+  });
+});
+
+describe('assertTrimmedFeaturesUnused', () => {
+  let work: string;
+  let entry: string;
+
+  beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), 'hub-trim-'));
+    entry = join(work, 'entry.ts');
+    writeFileSync(
+      entry,
+      [
+        "import { SQL } from 'bun';",
+        "export const load = async () => { if (process.platform === 'win32') return import('bun:ffi'); };",
+        'console.log(typeof SQL, load);',
+        '',
+      ].join('\n')
+    );
+  });
+
+  afterAll(() => removeTreeWithRetry(work));
+
+  const config = (
+    remove: Bun.Build.TrimFeature[],
+    platform = 'linux',
+    minify = true
+  ): Bun.BuildConfig => ({
+    entrypoints: [entry],
+    target: 'bun',
+    minify,
+    define: { 'process.platform': JSON.stringify(platform) },
+    compile: { aot: true, outfile: join(work, 'never-written'), trim: { remove } },
+  });
+
+  test('fails with the feature, the module and the line, even when the hub is minified', async () => {
+    await expect(assertTrimmedFeaturesUnused(config(['sql', 'redis']))).rejects.toThrow(
+      /received:\n {2}sql: \S*entry\.ts: .*SQL/
+    );
+  });
+
+  test('accepts a branch only another platform runs', async () => {
+    await assertTrimmedFeaturesUnused(config(['ffi']));
+    await expect(assertTrimmedFeaturesUnused(config(['ffi'], 'win32'))).rejects.toThrow('ffi: ');
+  });
+
+  test('has nothing to check when the compile removes nothing', async () => {
+    await assertTrimmedFeaturesUnused({ ...config([]), entrypoints: [join(work, 'missing.ts')] });
+  });
+
+  test('reports a program that does not bundle', async () => {
+    await expect(
+      assertTrimmedFeaturesUnused({ ...config(['sql']), entrypoints: [join(work, 'missing.ts')] })
+    ).rejects.toThrow('hub trim: expected the hub to bundle | received: ');
+  });
+});

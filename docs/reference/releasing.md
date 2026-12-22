@@ -271,16 +271,17 @@ bun run build:binary --hub-only --platform <matching-host> --reuse-frontend
 
 Six producers run directly on matching Linux glibc, macOS and Windows x64/arm64
 runners. Two more run in Alpine on matching Linux x64/arm64 runners for musl.
-Bun uses `--aot --trim --format=esm --sourcemap=external` and production
-`--minify`; Elysia AOT is not enabled. A foreign native target fails before
+`scripts/compile-hub.ts` compiles the hub with `Bun.build`: AOT, trim with the
+features of `scripts/lib/hub-trim.ts` removed, ESM, external source maps, and
+minification in production; Elysia AOT is not enabled. A foreign native target fails before
 frontend or runtime work. Shipping builds require native compiler records.
 Bytecode remains an explicit fallback for standalone builds.
 
 A Linux producer (glibc and musl) given `--require-aot-order` compiles the hub twice; `--production`
-given explicitly does the same, and a plain local, smoke or test build does not. The first pass adds
-`--aot-record-order`; the build starts that binary in a throwaway home with an allowlisted
+given explicitly does the same, and a plain local, smoke or test build does not. The first pass sets
+`aotRecordOrder`; the build starts that binary in a throwaway home with an allowlisted
 environment, drives the same request workload the footprint benchmark uses, stops it, and passes the
-recorded file to the shipping compile as `--aot-order`. The order file numbers functions by
+recorded file to the shipping compile as `aotOrder`. The order file numbers functions by
 position, and Bun does not check that it belongs to the program (it warns only for a file that is
 not an order file), so the build records from the binary about to ship and empties the order
 directory first. If the recording hub does not start, does not write a file, writes one that is not

@@ -170,17 +170,18 @@ bun run build:binary --platform <host-correspondente> --runtime-dir .mango/runti
 
 Seis produtores executam diretamente em runners Linux glibc, macOS e Windows
 x64/arm64 correspondentes. Outros dois executam em Alpine nos runners Linux
-x64/arm64 para musl. O Bun usa `--aot --trim --format=esm --sourcemap=external`
-e `--minify` em produção; o AOT do Elysia não é habilitado. Um alvo nativo
+x64/arm64 para musl. O `scripts/compile-hub.ts` compila o hub com
+`Bun.build`: AOT, trim com os recursos de `scripts/lib/hub-trim.ts` removidos,
+ESM, source maps externos e minificação em produção; o AOT do Elysia não é habilitado. Um alvo nativo
 diferente do host falha antes do trabalho de frontend ou runtime. Builds de
 distribuição exigem registros de produtores nativos; bytecode é um fallback
 explícito e nunca os substitui silenciosamente.
 
 Um produtor Linux (glibc e musl) com `--require-aot-order` compila o hub duas vezes; `--production`
 passado explicitamente faz o mesmo, e um build local simples, de smoke ou de teste não. A primeira
-passada adiciona `--aot-record-order`; o build inicia esse binário num home descartável com
+passada define `aotRecordOrder`; o build inicia esse binário num home descartável com
 ambiente em lista de permissão, executa a mesma carga de requisições do benchmark de footprint, o
-encerra e passa o arquivo gravado à compilação final como `--aot-order`. O arquivo numera as
+encerra e passa o arquivo gravado à compilação final como `aotOrder`. O arquivo numera as
 funções por posição, e o Bun não confere se ele pertence ao programa (só avisa quando o arquivo não é
 um arquivo de ordem), então o build grava a partir do binário que vai distribuir e esvazia antes o
 diretório da ordem. Se o hub de gravação não inicia, não escreve o arquivo, escreve algo que não é um

@@ -15,8 +15,6 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 
 import {
-  AOT_RECORD_ORDER_FLAG,
-  aotOrderFlag,
   type AotOrderPlan,
   aotOrderSkipReason,
   type AotOrderSteps,
@@ -35,6 +33,9 @@ import {
   runtimeChildPids,
   systemProcessLister,
 } from '../lib/aot-order';
+import type { AotOrderCompileOptions } from '../lib/build';
+import { ROOT_DIR } from '../lib/config';
+import { captureCommand } from '../lib/exec';
 import { removeTreeWithRetry } from '../lib/remove-tree';
 
 const FAKE_HUB = join(import.meta.dir, 'support', 'fake-recording-hub.ts');
@@ -271,11 +272,6 @@ describe('aotOrderWarning', () => {
     expect(aotOrderWarning('warn: TS100058: not constant\n')).toBeNull();
     expect(aotOrderWarning('')).toBeNull();
   });
-});
-
-test('compiler flags spell what bun build reads', () => {
-  expect(AOT_RECORD_ORDER_FLAG).toBe('--aot-record-order');
-  expect(aotOrderFlag('/tmp/hub.order')).toBe('--aot-order=/tmp/hub.order');
 });
 
 function isAlive(pid: number): boolean {
@@ -711,10 +707,10 @@ class FakeAotOrderSteps implements AotOrderSteps {
 
   constructor(private readonly orderDir: string) {}
 
-  compile(extraFlags: readonly string[], outfile: string): Promise<CompileOutcome> {
+  compile(order: AotOrderCompileOptions, outfile: string): Promise<CompileOutcome> {
     const index = this.compiles;
     this.compiles += 1;
-    this.calls.push(`compile ${extraFlags.join(' ') || '(no extra flags)'} -> ${outfile}`);
+    this.calls.push(`compile ${JSON.stringify(order)} -> ${outfile}`);
     // The recording binary is a large file in `record/`; the plan must not leave it behind.
     if (outfile.startsWith(join(this.orderDir, 'record'))) {
       mkdirSync(join(this.orderDir, 'record'), { recursive: true });
@@ -723,7 +719,7 @@ class FakeAotOrderSteps implements AotOrderSteps {
     return Promise.resolve({
       ok: !this.failingCompiles.has(index),
       stdout: `compile ${index}`,
-      stderr: extraFlags.some((flag) => flag.startsWith('--aot-order=')) ? this.shippingStderr : '',
+      stderr: order.aotOrder ? this.shippingStderr : '',
     });
   }
 
@@ -795,9 +791,9 @@ describe('compileWithAotOrder', () => {
       orderSha256: createHash('sha256').update('recorded').digest('hex'),
     });
     expect(steps.calls).toEqual([
-      `compile --aot-record-order -> ${join(orderDir, 'record', 'mangostudio')}`,
+      `compile {"aotRecordOrder":true} -> ${join(orderDir, 'record', 'mangostudio')}`,
       `record ${join(orderDir, 'record', 'mangostudio')} -> ${join(orderDir, 'hub.order')}`,
-      `compile --aot-order=${join(orderDir, 'hub.order')} -> /out/mangostudio`,
+      `compile ${JSON.stringify({ aotOrder: join(orderDir, 'hub.order') })} -> /out/mangostudio`,
     ]);
     expect(steps.logs.join('\n')).toContain('12 functions recorded in 2.5 s');
     expect(steps.warnings).toEqual([]);
@@ -910,7 +906,7 @@ describe('compileWithAotOrder', () => {
     const result = await compileWithAotOrder(plan(), steps, '/out/mangostudio');
 
     expect(result.ok).toBe(true);
-    expect(steps.calls.at(-1)).toBe('compile (no extra flags) -> /out/mangostudio');
+    expect(steps.calls.at(-1)).toBe('compile {} -> /out/mangostudio');
     expect(steps.warnings).toHaveLength(1);
     expect(steps.warnings[0]).toContain(
       'could not record the AOT function order for linux-x64: aot order: expected the recording run to finish within 120000 ms'
@@ -925,9 +921,7 @@ describe('compileWithAotOrder', () => {
 
     expect(result.ok).toBe(true);
     expect(steps.calls.some((call) => call.startsWith('record '))).toBe(false);
-    expect(steps.warnings[0]).toContain(
-      'the recording binary did not compile (--aot-record-order)'
-    );
+    expect(steps.warnings[0]).toContain('the recording binary did not compile');
   });
 
   test('fails the build, naming the reason, when recording fails and an order is required', async () => {
@@ -966,7 +960,7 @@ describe('compileWithAotOrder', () => {
       );
 
       expect(result.ok).toBe(true);
-      expect(steps.calls).toEqual(['compile (no extra flags) -> /out/mangostudio']);
+      expect(steps.calls).toEqual(['compile {} -> /out/mangostudio']);
       expect(steps.logs).toEqual([
         '   AOT function order skipped for linux-x64: Bun records AOT function order on Linux only (host: darwin)',
       ]);
@@ -974,32 +968,33 @@ describe('compileWithAotOrder', () => {
   );
 });
 
-// The installed Bun must still accept the two flags and the file it writes. This compiles a
+// The installed Bun must still accept the two options and the file it writes. This compiles a
 // one-function program, so it costs well under a second.
 describe.skipIf(process.platform !== 'linux')('the installed Bun', () => {
-  test('records an order file that --aot-order accepts without a warning', async () => {
+  test('records an order file that aotOrder accepts without a warning', async () => {
     const work = mkdtempSync(join(tmpdir(), 'aot-order-bun-'));
     try {
       writeFileSync(
         join(work, 'entry.ts'),
         'function hot(n: number) { return n * 2; }\nconsole.log(hot(21));\n'
       );
-      const compile = async (flag: string, outfile: string): Promise<string> => {
-        const child = Bun.spawn(
-          [process.execPath, 'build', 'entry.ts', '--compile', '--aot', flag, '--outfile', outfile],
-          { cwd: work, stdout: 'pipe', stderr: 'pipe' }
+      // Through the real child script: Bun prints an unusable order file on stderr only.
+      const compile = async (order: AotOrderCompileOptions, outfile: string): Promise<string> => {
+        const config: Bun.BuildConfig = {
+          entrypoints: [join(work, 'entry.ts')],
+          target: 'bun',
+          compile: { aot: true, outfile, ...order },
+        };
+        const built = await captureCommand(
+          [process.execPath, join(ROOT_DIR, 'scripts/compile-hub.ts'), JSON.stringify(config)],
+          { cwd: work }
         );
-        const [out, err, code] = await Promise.all([
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-          child.exited,
-        ]);
-        expect(`bun build ${flag} exit ${code}: ${err}`).toBe(`bun build ${flag} exit 0: ${err}`);
-        return out + err;
+        expect(`exit ${built.exitCode}: ${built.stderr}`).toStartWith('exit 0: ');
+        return built.stderr;
       };
       const recordingBinary = join(work, 'record');
       const order = join(work, 'hub.order');
-      await compile(AOT_RECORD_ORDER_FLAG, recordingBinary);
+      await compile({ aotRecordOrder: true }, recordingBinary);
       const run = Bun.spawn([recordingBinary], {
         env: { ...process.env, BUN_AOT_ORDER_OUT: order },
         stdout: 'ignore',
@@ -1007,8 +1002,12 @@ describe.skipIf(process.platform !== 'linux')('the installed Bun', () => {
       await run.exited;
 
       expect(parseAotOrder(readFileSync(order, 'utf8')).functionCount).toBeGreaterThan(0);
-      const output = await compile(aotOrderFlag(order), join(work, 'shipped'));
-      expect(output).not.toContain('is not an order file');
+      expect(aotOrderWarning(await compile({ aotOrder: order }, join(work, 'shipped')))).toBeNull();
+
+      writeFileSync(order, 'not an order file\n');
+      expect(
+        aotOrderWarning(await compile({ aotOrder: order }, join(work, 'unordered')))
+      ).toContain('is not an order file');
     } finally {
       // Holds a binary the compiler just wrote; Windows can keep it locked for a moment.
       removeTreeWithRetry(work);

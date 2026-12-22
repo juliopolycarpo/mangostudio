@@ -1,9 +1,9 @@
 /**
  * AOT function order for the compiled hub.
  *
- * `bun build --compile --aot --aot-record-order` writes a binary that, when run with
+ * An AOT compile with `aotRecordOrder` writes a binary that, when run with
  * `BUN_AOT_ORDER_OUT=<file>`, records the order its functions first ran in. Compiling again with
- * `--aot-order=<file>` lays machine code out in that order, so the pages a hub touches while it
+ * `aotOrder: <file>` lays machine code out in that order, so the pages a hub touches while it
  * starts and serves its first requests sit next to each other and the rest stay unread. On
  * linux-x64 that took the hub's idle RSS from 69.2 to 59.6 MB with the same file size.
  *
@@ -28,6 +28,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
+import type { AotOrderCompileOptions } from './build';
 import {
   createIsolatedHubHome,
   guardIsolatedHub,
@@ -45,14 +46,6 @@ const ORDER_FILE_HEADER = 'aot-order v1';
 /** Ceiling for the whole recording run: start, workload, exit and file write. */
 const RECORDING_DEADLINE_MS = 120_000;
 const EXIT_DEADLINE_MS = 30_000;
-
-/** Compiler flag that makes a binary write its order file when run. */
-export const AOT_RECORD_ORDER_FLAG = '--aot-record-order';
-
-/** Compiler flag that lays a binary out by an order file. Example: aotOrderFlag('/tmp/hub.order') */
-export function aotOrderFlag(orderFile: string): string {
-  return `--aot-order=${orderFile}`;
-}
 
 /**
  * Why a build does not record an order, or `null` when it does. Recording costs a second compile
@@ -466,8 +459,8 @@ export interface CompileOutcome {
 
 /** What `compileWithAotOrder` does around the compiler; each part is replaceable in tests. */
 export interface AotOrderSteps {
-  /** One compile of the hub with `extraFlags` appended, into `outfile`. */
-  compile(extraFlags: readonly string[], outfile: string): Promise<CompileOutcome>;
+  /** One compile of the hub with `order` added to its options, into `outfile`. */
+  compile(order: AotOrderCompileOptions, outfile: string): Promise<CompileOutcome>;
   /** Runs the recording hub; `runtimeBinary` is the runtime to place beside it, when there is one. */
   record(
     recordingBinary: string,
@@ -519,8 +512,8 @@ export function aotOrderWarning(compilerStderr: string): string | null {
  * Compiles the hub with a function order recorded from that same program.
  *
  * 1. Empty `orderDir`, so no file from an earlier build can be picked up.
- * 2. Compile the hub with `--aot-record-order`, run it through the workload, take its order file.
- * 3. Compile the shipping binary with `--aot-order=<that file>` and check Bun applied it.
+ * 2. Compile the hub with `aotRecordOrder`, run it through the workload, take its order file.
+ * 3. Compile the shipping binary with that file as `aotOrder` and check Bun applied it.
  * 4. Delete the recording binary and its source map (about 120 MB); the order file stays, so the
  *    build can record its hash and a release can upload it.
  *
@@ -537,7 +530,7 @@ export async function compileWithAotOrder(
 ): Promise<AotOrderCompileResult> {
   if (plan.skipReason) {
     steps.log(`   AOT function order skipped for ${plan.target}: ${plan.skipReason}`);
-    return { ...(await steps.compile([], outfile)), orderSha256: null };
+    return { ...(await steps.compile({}, outfile)), orderSha256: null };
   }
 
   rmSync(plan.orderDir, { recursive: true, force: true });
@@ -549,9 +542,9 @@ export async function compileWithAotOrder(
 
   try {
     let failure: string | undefined;
-    const recordingBuild = await steps.compile([AOT_RECORD_ORDER_FLAG], recordingBinary);
+    const recordingBuild = await steps.compile({ aotRecordOrder: true }, recordingBinary);
     if (!recordingBuild.ok) {
-      failure = `the recording binary did not compile (${AOT_RECORD_ORDER_FLAG})`;
+      failure = 'the recording binary did not compile';
     } else {
       try {
         const summary = await steps.record(recordingBinary, orderFile, plan.runtimeBinary);
@@ -573,10 +566,10 @@ export async function compileWithAotOrder(
       if (plan.required)
         return { ok: false, stdout: '', stderr: '', failure: message, orderSha256: null };
       steps.warn(`⚠️  ${message}. Building without it: this hub uses about 10 MB more memory.`);
-      return { ...(await steps.compile([], outfile)), orderSha256: null };
+      return { ...(await steps.compile({}, outfile)), orderSha256: null };
     }
 
-    const shipped = await steps.compile([aotOrderFlag(orderFile)], outfile);
+    const shipped = await steps.compile({ aotOrder: orderFile }, outfile);
     const warning = shipped.ok ? aotOrderWarning(shipped.stderr) : null;
     if (warning === null) {
       return {

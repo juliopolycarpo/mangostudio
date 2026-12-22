@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR, type WorkspaceName, WORKSPACES } from './config';
+import { trimmedHubFeatures } from './hub-trim';
 import { type BinaryTarget, filterBinaryTargets, type ReleasePlatformId } from './release-targets';
 
 const BUILDABLE_WORKSPACES: WorkspaceName[] = ['frontend', 'api'];
@@ -51,7 +52,15 @@ export function binaryBuildTargets(
   return targets;
 }
 
-export interface BinaryCompileDefines {
+/** Which compile of the hub this is: a plain one, the one that records, or the one laid out by a record. */
+export type AotOrderCompileOptions = Pick<Bun.CompileBuildOptions, 'aotOrder' | 'aotRecordOrder'>;
+
+export interface HubBuildContext {
+  /** The generated entry that embeds the frontend. */
+  readonly entry: string;
+  readonly outfile: string;
+  readonly compiler: BinaryCompilerMode;
+  readonly target: Bun.Build.CompileTarget;
   readonly buildTime: string;
   readonly buildInfo: {
     readonly builtAt: string;
@@ -61,74 +70,88 @@ export interface BinaryCompileDefines {
   readonly buildType: string;
   readonly version: string;
   /** The release platform id (`linux-x64`, `windows-arm64`, ...) this target compiles for. */
-  readonly platformId: string;
+  readonly platformId: ReleasePlatformId;
+}
+
+/** The `process.platform` a release platform's hub runs with. */
+function processPlatform(platformId: ReleasePlatformId): NodeJS.Platform {
+  if (platformId.startsWith('windows')) return 'win32';
+  return platformId.startsWith('darwin') ? 'darwin' : 'linux';
 }
 
 /**
- * `--define` flags stamped into every standalone binary compile: the build
- * provenance the hub and runtime report at runtime, plus the release platform
- * id (`BUILD_PLATFORM_ID`) a release binary reads back through
- * `resolveBuildPlatformId` to know which release asset it is, without having
- * to guess from `process.platform`/`process.arch` the way a source checkout
- * must.
- * // Usage: binaryCompileDefines({ buildTime, buildInfo, buildType: 'production', version: '0.1.0', platformId: 'linux-x64' })
+ * Constants stamped into every standalone hub: the build provenance the hub reports at runtime,
+ * plus the release platform id (`BUILD_PLATFORM_ID`) a release binary reads back through
+ * `resolveBuildPlatformId` to know which release asset it is, without having to guess from
+ * `process.platform`/`process.arch` the way a source checkout must. `process.platform` is a
+ * constant too, so a hub does not carry the branches of the other platforms.
  */
-export function binaryCompileDefines(context: BinaryCompileDefines): string[] {
-  return [
-    '--define',
-    `process.env.BUILD_TIME=${JSON.stringify(context.buildTime)}`,
-    '--define',
-    `process.env.BUILD_BUILT_AT=${JSON.stringify(context.buildInfo.builtAt)}`,
-    '--define',
-    `process.env.BUILD_GIT_SHA=${JSON.stringify(context.buildInfo.gitSha)}`,
-    '--define',
-    `process.env.BUILD_GIT_DIRTY=${JSON.stringify(String(context.buildInfo.gitDirty))}`,
-    '--define',
-    `process.env.BUILD_TYPE=${JSON.stringify(context.buildType)}`,
-    '--define',
-    `process.env.VERSION=${JSON.stringify(context.version)}`,
-    '--define',
-    `process.env.BUILD_PLATFORM_ID=${JSON.stringify(context.platformId)}`,
-    '--define',
-    'process.env.NODE_ENV="production"',
-  ];
+function hubBuildDefines(context: HubBuildContext): Record<string, string> {
+  const constants: Record<string, string> = {
+    'process.env.BUILD_TIME': context.buildTime,
+    'process.env.BUILD_BUILT_AT': context.buildInfo.builtAt,
+    'process.env.BUILD_GIT_SHA': context.buildInfo.gitSha,
+    'process.env.BUILD_GIT_DIRTY': String(context.buildInfo.gitDirty),
+    'process.env.BUILD_TYPE': context.buildType,
+    'process.env.VERSION': context.version,
+    'process.env.BUILD_PLATFORM_ID': context.platformId,
+    'process.env.NODE_ENV': 'production',
+    'process.platform': processPlatform(context.platformId),
+  };
+  return Object.fromEntries(
+    Object.entries(constants).map(([name, value]) => [name, JSON.stringify(value)])
+  );
 }
 
 /**
- * Keeps the compiled hub from reading configuration out of whatever directory
- * it is started in. Hub configuration has one parser, `apps/api/src/lib/config.ts`,
- * which reads `config.toml` and the `.env` beside it. A `.env` in the working
- * directory is a second reader that lands in the process environment, so it
- * outranks both of those. Of the four, `.env` is the one Bun reads by default under
- * `--trim` (`bunfig.toml`, `tsconfig.json` and `package.json` are off), but
- * all four are spelled out so a changed Bun default or a dropped `--trim`
- * cannot turn one on silently.
+ * The `Bun.build` config of a standalone hub, as plain JSON values: `scripts/compile-hub.ts` reads
+ * it from its command line.
+ *
+ * `native` compiles to machine code and removes the Bun features the hub never uses
+ * (`hub-trim.ts`). `bytecode` is an explicit fallback that can cross-compile, where trimming only
+ * drops Bun's command-line tools.
+ *
+ * The four `autoload` switches keep the compiled hub from reading configuration out of whatever
+ * directory it is started in. Hub configuration has one parser, `apps/api/src/lib/config.ts`, which
+ * reads `config.toml` and the `.env` beside it. A `.env` in the working directory is a second reader
+ * that lands in the process environment, so it outranks both of those. They are spelled out so a
+ * changed Bun default cannot turn one on silently.
+ * @example hubBuildConfig({ ...context, compiler: 'native' }, { aotRecordOrder: true })
  */
-const COMPILE_AUTOLOAD_DISABLED_FLAGS = [
-  '--no-compile-autoload-dotenv',
-  '--no-compile-autoload-bunfig',
-  '--no-compile-autoload-tsconfig',
-  '--no-compile-autoload-package-json',
-] as const;
+export function hubBuildConfig(
+  context: HubBuildContext,
+  order: AotOrderCompileOptions = {}
+): Bun.BuildConfig {
+  const native = context.compiler === 'native';
+  return {
+    entrypoints: [context.entry],
+    root: hubCompileRoot(context.compiler),
+    // Native AOT needs a project for the generated entry outside the API
+    // tree. That project excludes ambient root tests. Bytecode uses the root project.
+    tsconfig: binaryCompileTsconfig(context.compiler),
+    target: 'bun',
+    format: 'esm',
+    sourcemap: 'external',
+    minify: context.buildType === 'production',
+    bytecode: !native,
+    define: hubBuildDefines(context),
+    compile: {
+      target: context.target,
+      outfile: context.outfile,
+      aot: native,
+      trim: native ? { remove: trimmedHubFeatures(context.platformId) } : true,
+      autoloadDotenv: false,
+      autoloadBunfig: false,
+      autoloadTsconfig: false,
+      autoloadPackageJson: false,
+      ...order,
+    },
+  };
+}
 
-/**
- * Compile native machine code with unused runtime features trimmed. Bytecode is
- * an explicit fallback that can cross-compile and retains ESM for top-level await.
- * @example binaryCompileFlags('production', 'native')
- */
-export function binaryCompileFlags(
-  buildType: string,
-  compiler: BinaryCompilerMode = 'native'
-): string[] {
-  const flags = [
-    compiler === 'native' ? '--aot' : '--bytecode',
-    '--trim',
-    '--format=esm',
-    '--sourcemap=external',
-    ...COMPILE_AUTOLOAD_DISABLED_FLAGS,
-  ];
-  if (buildType === 'production') flags.push('--minify');
-  return flags;
+/** The directory the hub compile runs in, which is also its bundle root. */
+export function hubCompileRoot(compiler: BinaryCompilerMode): string {
+  return compiler === 'native' ? join(ROOT_DIR, 'apps/api') : ROOT_DIR;
 }
 
 export interface BuildSelection {
