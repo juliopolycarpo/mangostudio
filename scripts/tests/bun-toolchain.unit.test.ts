@@ -45,16 +45,19 @@ describe('Bun toolchain pins', () => {
     };
 
     expect(packageManager).toBeDefined();
-    // `bun@canary` matches neither branch, which is why a channel can only ever
-    // live in `.bun-version`. Keep this field version-shaped.
     expect(packageManager).toMatch(TURBO_PACKAGE_MANAGER);
   });
 
-  test('.bun-version names exactly one thing, on one line', () => {
-    const raw = readText('.bun-version');
+  test('.bun-version and packageManager name the same released Bun', () => {
+    const { packageManager } = JSON.parse(readText('package.json')) as {
+      packageManager?: string;
+    };
+    const pinned = readText('.bun-version').trim();
 
-    expect(raw.trim()).not.toBe('');
-    expect(raw.trim().split(/\s+/)).toHaveLength(1);
+    expect(pinned, '.bun-version: expected one released version').toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packageManager, `packageManager: expected bun@${pinned} (.bun-version)`).toBe(
+      `bun@${pinned}`
+    );
   });
 
   test('only the composite and the release trust bootstraps reference oven-sh/setup-bun', () => {
@@ -172,8 +175,8 @@ describe('Bun cross-compile runtime', () => {
     expect(await withVersionFile(null, bunCrossCompileChannel)).toBeNull();
   });
 
-  test('the repository uses the canary cross-compile channel', async () => {
-    expect(await bunCrossCompileChannel()).toBe('canary');
+  test('the repository pins a release, so `--compile` resolves its own downloads', async () => {
+    expect(await bunCrossCompileChannel()).toBeNull();
   });
 
   test('every release target has a Bun asset to download', () => {

@@ -23,7 +23,7 @@ function writeFixture(path: string, source: string): void {
   writeFileSync(destination, source);
 }
 
-function lint(path: string): { exitCode: number; rules: string[]; stderr: string } {
+function lint(path: string): { exitCode: number | null; rules: string[]; stderr: string } {
   const result = Bun.spawnSync(
     [process.execPath, 'lint', '--no-script', '--format', 'json', path],
     {

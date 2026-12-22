@@ -216,7 +216,7 @@ o mesmo modo de build. Ele preserva o horário original e regenera os caminhos
 absolutos de embed em cada host nativo. Cada produtor instala as dependências
 com lockfile congelado da mesma fonte. A compilação nativa usa o Bun em execução
 e seu runtime; não baixa runtime Bun para outro alvo, e `--refresh-runtimes`
-não tem efeito. `.bun-version` mantém o canal flutuante `canary`.
+não tem efeito. `.bun-version` fixa a versão estável do Bun.
 
 O job de agregação verifica o conjunto completo de alvos, SHA da fonte, estado
 limpo, versão da release, modo de build, horário comum, identidade do compilador

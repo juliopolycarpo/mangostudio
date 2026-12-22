@@ -47,6 +47,9 @@ function recordedShell(
 /** What `binary args` prints when run directly: the recorded shape of a gh or git pass-through. */
 function directRun(binaryName: string, args: readonly string[], cwd: string) {
   const proc = Bun.spawnSync([binaryName, ...args], { cwd, stdout: 'pipe', stderr: 'pipe' });
+  if (proc.exitCode === null) {
+    throw new Error(`${binaryName}: expected an exit code | received: signal ${proc.signalCode}`);
+  }
   return {
     stdout: proc.stdout.toString(),
     stderr: proc.stderr.toString(),

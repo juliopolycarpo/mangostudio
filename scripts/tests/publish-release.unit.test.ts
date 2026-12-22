@@ -69,7 +69,7 @@ printf 'sleep %s\\n' "$*" >> "$SLEEP_LOG"
 `;
 
 interface RunResult {
-  exitCode: number;
+  exitCode: number | null;
   log: string[];
   /** Same invocations as `log`, `|`-separated so argument boundaries show. */
   argvLog: string[];

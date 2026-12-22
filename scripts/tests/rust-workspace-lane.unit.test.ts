@@ -32,7 +32,7 @@ function fakePathWith(...installed: string[]): (tool: string) => string | null {
   return (tool) => (installed.includes(tool) ? `/fake/bin/${tool}` : null);
 }
 
-function runScript(script: string, ...args: string[]): { exitCode: number; output: string } {
+function runScript(script: string, ...args: string[]): { exitCode: number | null; output: string } {
   const run = Bun.spawnSync([process.execPath, script, ...args], {
     cwd: ROOT_DIR,
     stdout: 'pipe',

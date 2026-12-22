@@ -50,7 +50,7 @@ interface CycleCase {
 }
 
 interface CheckRun {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly output: string;
 }
 

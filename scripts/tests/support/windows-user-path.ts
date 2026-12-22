@@ -28,7 +28,7 @@ const REAL_USER_PATH: UserPathAccess = {
 
 /** What a finished PowerShell child reported. `signalCode` is absent when the runtime reports none. */
 export interface PowerShellOutcome {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly signalCode?: string | number | null;
   readonly stdout: string;
   readonly stderr: string;

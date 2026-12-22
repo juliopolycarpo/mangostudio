@@ -29,7 +29,7 @@ const describePosix = process.platform === 'win32' ? describe.skip : describe;
 const makeHome = useScratchDirs();
 
 interface ShellRun {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }

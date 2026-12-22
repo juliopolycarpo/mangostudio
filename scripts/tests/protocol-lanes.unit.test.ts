@@ -666,7 +666,7 @@ describe('the release workflow binds a run to its tag', () => {
     INPUT_VERSION?: string;
     REF_NAME: string;
     REF_TYPE: string;
-  }): { exitCode: number; version: string | null; stderr: string } => {
+  }): { exitCode: number | null; version: string | null; stderr: string } => {
     const outputFile = join(makeDir('protocol-resolve-'), 'GITHUB_OUTPUT');
     writeFileSync(outputFile, '');
     const proc = Bun.spawnSync({
@@ -808,7 +808,7 @@ describe('the release workflow refuses a tag that is not on main', () => {
     return { repo, first, head, side };
   };
 
-  const runAt = (repo: string, sha: string): { exitCode: number; output: string } => {
+  const runAt = (repo: string, sha: string): { exitCode: number | null; output: string } => {
     git(repo, 'checkout', '--quiet', '--detach', sha);
     const proc = Bun.spawnSync({
       cmd: ['bash', '-c', ancestryScript()],
@@ -938,7 +938,7 @@ exit 0
   const run = (
     state: ReleaseState,
     prerelease: string
-  ): { exitCode: number; stdout: string; ghCalls: string; ghViewCalls: string } => {
+  ): { exitCode: number | null; stdout: string; ghCalls: string; ghViewCalls: string } => {
     const { dir, log, viewLog } = workspace(state);
     const proc = Bun.spawnSync({
       cmd: ['bash', '-c', releaseScript()],

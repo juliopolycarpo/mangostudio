@@ -2,31 +2,28 @@
 
 ## Bun
 
-The repo tracks the floating Bun `canary` channel in [`.bun-version`](../../.bun-version).
-Install it with `bun upgrade --canary`; it can advance without a repository change.
-CI installs the same channel through the local composite
-[`setup-bun`](../../.github/actions/setup-bun/action.yml). Bun replaces canary assets in place, so a
-download can fail while an upload lands. The composite tries once, waits 60 s, tries again, waits 180 s and
-tries once more; a third failure fails the job with `setup-bun`'s own error.
-The `release.yml` and `protocol-release.yml`
+[`.bun-version`](../../.bun-version) pins one released Bun, and the root
+`packageManager` field and the `@types/bun` catalog range name the same version;
+`bun-toolchain.unit.test.ts` fails when they differ. Install it with `bun upgrade`
+or from the matching [official release](https://github.com/oven-sh/bun/releases).
+To move to a new release, change the three together and rebuild `bun.lock` with that Bun.
+
+CI installs the pin through the local composite
+[`setup-bun`](../../.github/actions/setup-bun/action.yml). It tries once, waits 60 s, tries
+again, waits 180 s and tries once more; a third failure fails the job with `setup-bun`'s own
+error. The `release.yml` and `protocol-release.yml`
 trust bootstraps keep a direct call with one inline retry after 45 s, because the tag
 they authenticate has not been verified yet and none of its actions may run first.
 The composite and the two bootstraps share one `oven-sh/setup-bun` pin, which
 `bun-toolchain.unit.test.ts` enforces; Dependabot's `setup-bun` group updates
 all of them in one pull request.
 
-The `packageManager` field stays at `bun@1.4.5`: Turborepo requires a
-version-shaped value and cannot parse `bun@canary`. The `@types/bun` ranges
-follow this stable floor; canary runtime APIs may be newer than those types.
+The repository tracked the `canary` channel from October 26, 2026 (#1712) until Bun
+1.5.0, the first stable release with both `bun lint` and `bun build --compile --aot`.
 
 Turbo cache keys use `bun --revision`, and distribution manifests record
-`bunRevision`, so different canary builds are distinguishable. Cross-platform
-compilation fetches channel assets through `scripts/lib/bun-cross-runtime.ts`.
-CI and the nightly workflow verify cold downloads with a five-minute limit.
-If Bun's checksum listing is stale, the resolver checks the downloaded asset
-against its GitHub release metadata digest and fails closed on disagreement.
-The channel can advance during a build; the distribution manifest records
-per-target provenance and flags detected drift.
+`bunRevision`. `bun build --compile` resolves the runtime of a released Bun for a
+foreign target by itself.
 
 ### Dependency catalog
 

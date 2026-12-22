@@ -5,7 +5,7 @@
  */
 export function canaryApprovalChildFailure(
   phase: 'acquisition' | 'qualification',
-  exitCode: number,
+  exitCode: number | null,
   stdout: Uint8Array,
   stderr: Uint8Array
 ): string {

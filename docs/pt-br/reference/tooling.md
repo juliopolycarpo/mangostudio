@@ -4,15 +4,14 @@
 
 ## Bun
 
-A versão instalada vem do canal `canary` em [`.bun-version`](../../../.bun-version).
-Instale com `bun upgrade --canary`. O campo `packageManager` registra uma versão
-estável para o Turborepo, que não aceita `bun@canary`. As chaves de cache do Turbo usam
-`bun --revision` e o manifesto de distribuição registra a revisão e a origem dos
-runtimes por plataforma. O CI instala o Bun pela ação composta local
+[`.bun-version`](../../../.bun-version) fixa uma versão estável do Bun. O campo
+`packageManager` da raiz e o intervalo de `@types/bun` no catálogo usam a mesma versão, e
+`bun-toolchain.unit.test.ts` falha quando divergem. Instale com `bun upgrade`. As chaves de
+cache do Turbo usam `bun --revision` e o manifesto de distribuição registra a revisão e a
+origem dos runtimes por plataforma. O CI instala o Bun pela ação composta local
 [`setup-bun`](../../../.github/actions/setup-bun/action.yml), que tenta uma vez,
-espera 60 s, tenta de novo, espera 180 s e tenta de novo, porque o canal `canary` troca os arquivos no lugar.
-A seção [Bun em inglês](../../reference/tooling.md#bun) explica a verificação de
-downloads no CI e as duas exceções de `release.yml` e `protocol-release.yml`.
+espera 60 s, tenta de novo, espera 180 s e tenta de novo.
+A seção [Bun em inglês](../../reference/tooling.md#bun) explica as duas exceções de `release.yml` e `protocol-release.yml`.
 
 ### Catálogo de dependências
 

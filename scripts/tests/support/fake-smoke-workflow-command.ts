@@ -137,12 +137,14 @@ function runBunContainer(
   const invocation = runArgs.slice(image + 1);
   if (invocation[0] === 'bun') invocation[0] = join(dirname(process.argv[1] ?? ''), 'bun');
   try {
-    return Bun.spawnSync(invocation, {
+    const { exitCode } = Bun.spawnSync(invocation, {
       cwd: volume.slice(0, mount),
       env,
       stdout: 'inherit',
       stderr: 'inherit',
-    }).exitCode;
+    });
+    // A signal leaves no exit code, and `process.exit(null)` would report success.
+    return exitCode ?? 1;
   } finally {
     if (runArgs.includes('--rm')) rmSync(join(containerStateDir, name), { force: true });
   }
