@@ -166,6 +166,9 @@ describe('api lanes', () => {
     const scripts = await readScripts(laneById('api-unit').manifest);
     const script = scripts[laneById('api-unit').coverageScript];
     expect(script).toContain('--parallel=4');
+    // `--parallel` alone implies a global per file, which costs almost twice the CPU.
+    expect(script).toContain('--isolate=modules');
+    expect(scripts['test:unit']).toContain('--isolate=modules');
     expect(script).not.toContain('--no-isolate');
     expect(script).toContain('tests/unit');
     expect(script).not.toContain('tests/integration');

@@ -169,9 +169,9 @@ export const TEST_LANES: readonly TestLane[] = [
     coverageScript: 'test:scripts',
   },
   // The api workspace is two lanes, not one, because its two suites need
-  // opposite isolation settings. Unit stays isolated (`--parallel=N` implies
-  // `--isolate`): dropping isolation there costs 172 failures (measured; see
-  // docs/reference/testing.md). Its plain `test:unit` run goes wide as several
+  // opposite isolation settings. Unit stays isolated (`--isolate=modules`: a
+  // module graph per file, one global per worker): dropping isolation there
+  // costs 172 failures (measured; see docs/reference/testing.md). Its plain `test:unit` run goes wide as several
   // processes that each keep `--parallel=1` (`workers` below);
   // `test:coverage:unit` goes wide inside one invocation, as `--parallel=4`
   // in-process workers, which Bun 1.4.3 made safe (oven-sh/bun#44581). It stays

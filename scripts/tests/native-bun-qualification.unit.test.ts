@@ -39,6 +39,7 @@ import {
   sealNativeArtifact,
   sealNativeSource,
 } from '../lib/native-bun-qualification-source';
+import { laneById } from '../lib/test-lanes';
 import { readText } from './support/read-text';
 import { walkRuntimeImports } from './support/runtime-imports';
 import { extractJobBlock } from './support/workflow-blocks';
@@ -495,6 +496,36 @@ describe('qualification inputs and seals', () => {
     await expect(nativeTestInventory(source.root, tracked)).rejects.toThrow(
       /Invalid apps\/frontend\/package\.json test:unit: .*--no-isolate.*expected accepted direct producer/
     );
+  });
+
+  test('accepts the API unit worker script with modules or a global per file isolated', async () => {
+    const source = await checkout();
+    const manifestPath = join(source.root, 'package.json');
+    const manifest = await Bun.file(manifestPath).json();
+    manifest.scripts['test:scripts:workers'] =
+      'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts';
+    await file(manifestPath, JSON.stringify(manifest));
+    for (const path of ['scripts/test.ts', 'scripts/lib/test.ts', 'scripts/lib/test-lanes.ts']) {
+      await file(join(source.root, path), readText(path));
+    }
+    const { scripts } = JSON.parse(readText('apps/api/package.json'));
+    const apiManifest = join(source.root, 'apps/api/package.json');
+    const apiUnitScript = async (unit: string): Promise<string | undefined> => {
+      await file(apiManifest, JSON.stringify({ scripts: { ...scripts, 'test:unit': unit } }));
+      const tracked = (await sealNativeSource(source.root)).files.map((entry) => entry.path);
+      const alsoRuns = laneById('root').workers?.alsoRuns ?? [];
+      const lanes = await nativeTestInventory(source.root, [...tracked, ...alsoRuns]);
+      return lanes.find((lane) => lane.id === 'api-unit')?.script;
+    };
+
+    const current: string = scripts['test:unit'];
+    expect(current).toContain(' --isolate=modules ');
+    expect(await apiUnitScript(current)).toBe(current);
+    const previous = current.replace(' --isolate=modules', '');
+    expect(await apiUnitScript(previous)).toBe(previous);
+    await expect(
+      apiUnitScript(current.replace('--isolate=modules', '--no-isolate'))
+    ).rejects.toThrow(/Invalid apps\/api\/package\.json test:unit: .*--no-isolate/);
   });
 
   test('reads the protocol lane from the source and refuses a changed launcher or suite', async () => {

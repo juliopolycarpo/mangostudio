@@ -17,7 +17,9 @@ name: Randomized Order Nightly
 #
 #   - `--parallel=1` means "one worker, *isolated*" (Bun implies `--isolate`),
 #     so each file gets a fresh global. Shuffling file order under it can only
-#     surface order dependence *inside* a file.
+#     surface order dependence *inside* a file. The `api` lane adds
+#     `--isolate=modules`, as its unit scripts do: modules are fresh per file
+#     but the global is shared, so it also sees an unrestored `globalThis` patch.
 #   - The `api-integration` lane is the one the merge gate runs with no
 #     `--parallel` at all (scripts/lib/test-lanes.ts), sharing one module graph
 #     across all 101 files. Cross-file leakage is only reachable in that mode,
@@ -91,11 +93,11 @@ jobs:
         include:
           - lane: api
             workspace: api
-            isolation: "--parallel=1"
+            isolation: "--parallel=1 --isolate=modules"
             path: ""
           # The same files the `api` entry above already runs, deliberately
           # run a second time without isolation. That is the entire point: at
-          # `--parallel=1` a fresh global per file hides exactly the leakage
+          # `--parallel=1` a fresh module graph per file hides exactly the leakage
           # the merge gate's unisolated lane is exposed to.
           - lane: api-integration
             workspace: api

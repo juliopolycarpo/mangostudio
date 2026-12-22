@@ -3,7 +3,7 @@
 // one lane. The API workspace's `test:unit` script and the root
 // `test:scripts:workers` script are the callers:
 //
-//   bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 tests/unit
+//   bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 --isolate=modules tests/unit
 //   bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts
 //
 // The lane (scripts/lib/test-lanes.ts) says which directory it owns; the
