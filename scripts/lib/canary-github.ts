@@ -12,7 +12,8 @@ import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
 
 /** Captured gh result; credentials stay in gh's normal environment and keychain. */
 export interface GhCommandResult {
-  readonly exitCode: number;
+  /** `null` when a signal ended gh, which includes the timeout. */
+  readonly exitCode: number | null;
   readonly stdout: Uint8Array;
   readonly stderr: string;
 }

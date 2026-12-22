@@ -371,7 +371,11 @@ it('ignores only Bun compiler scratch basenames in the root and nested workspace
     cwd: ROOT_DIR,
     stdin: Buffer.from([...compilerScratch, ...userFiles, ''].join('\n')),
   });
-  expect([0, 1], result.stderr.toString()).toContain(result.exitCode);
+  const { exitCode } = result;
+  expect(
+    exitCode === 0 || exitCode === 1,
+    `git exit ${exitCode}: ${result.stderr.toString()}`
+  ).toBe(true);
   expect(result.stdout.toString().trim().split(/\r?\n/u).filter(Boolean)).toEqual(compilerScratch);
 });
 

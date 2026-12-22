@@ -314,7 +314,7 @@ build mode. It retains the original build time and regenerates absolute embed
 paths on each native host. Each producer uses a frozen dependency install from
 the same source and lockfile. Native compilation uses the running Bun and its
 runtime; it downloads no cross-target Bun runtime, and `--refresh-runtimes` has
-no effect. `.bun-version` stays on the floating `canary` channel.
+no effect. `.bun-version` pins the released Bun every host installs.
 
 Each Rust producer records the source SHA, version, Cargo profile, and
 executable digest. When a producer cross-links a runtime, a separate job on
@@ -987,9 +987,7 @@ record `light` and release bundles record `shipping`.
 Manifest schema version 5 records per-target `compiler` provenance (`mode`,
 `version`, `revision`, executable `sha256`) alongside `bunRuntime` provenance.
 The global `bunVersion` and `bunRevision` describe the packaging host; each
-target's compiler record identifies the Bun that compiled that hub. Source,
-lockfile and platform checks still apply when the floating canary resolves to
-different compiler revisions on different hosts. Bundles from an older schema
+target's compiler record identifies the Bun that compiled that hub. Bundles from an older schema
 are rejected, because manifests never outlive the run that wrote them.
 
 The public assets carry provenance too: `github-release` (stable) and

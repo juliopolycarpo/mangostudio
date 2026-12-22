@@ -36,7 +36,8 @@ function standIn(source: string): readonly string[] {
   return [process.execPath, '-e', source];
 }
 
-const NEVER_RESOLVES = 'await new Promise(() => {});';
+// The timer keeps the child running: Bun exits 13 when a top-level await has nothing left to settle it.
+const NEVER_RESOLVES = 'setInterval(() => {}, 60_000); await new Promise(() => {});';
 
 /** Controlled stream/exit ordering, including outcomes native Windows Bun cannot emulate. */
 class FakeHandshakeProcess implements RuntimeHandshakeChild {

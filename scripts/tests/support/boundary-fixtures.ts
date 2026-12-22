@@ -56,7 +56,10 @@ export function removeSourceTrees(): void {
  * @example
  * expect(lintSource('apps/frontend/src/a.ts', "import '@mangostudio/shared';").exitCode).toBe(1);
  */
-export function lintSource(path: string, source: string): { exitCode: number; output: string } {
+export function lintSource(
+  path: string,
+  source: string
+): { exitCode: number | null; output: string } {
   const root = createSourceTree(path, source);
   const config = Bun.TOML.parse(readFileSync(join(ROOT_DIR, 'bunfig.toml'), 'utf8')) as {
     lint: {
@@ -93,7 +96,7 @@ export function lintSource(path: string, source: string): { exitCode: number; ou
 export function lintConfiguredSource(
   path: string,
   source: string
-): { exitCode: number; output: string } {
+): { exitCode: number | null; output: string } {
   const root = createSourceTree(path, source);
   writeFileSync(join(root, 'bunfig.toml'), readFileSync(join(ROOT_DIR, 'bunfig.toml')));
   const result = Bun.spawnSync([process.execPath, 'lint', '--no-script', path], {

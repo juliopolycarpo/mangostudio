@@ -787,7 +787,7 @@ echo "$1" >> "$SLEEP_LOG"
 `;
 
   interface CloseRun {
-    readonly exitCode: number;
+    readonly exitCode: number | null;
     readonly output: string;
     readonly argv: string[];
     readonly sleeps: string[];

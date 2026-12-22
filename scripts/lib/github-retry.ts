@@ -319,7 +319,7 @@ export class GitHubRetry {
    * own error message.
    * @example const result = await retry.ghCommand(() => runner.run(args));
    */
-  ghCommand<R extends { readonly exitCode: number; readonly stderr: string }>(
+  ghCommand<R extends { readonly exitCode: number | null; readonly stderr: string }>(
     run: () => R | Promise<R>,
     options: { readonly idempotent?: boolean } = {}
   ): Promise<R> {
@@ -336,7 +336,7 @@ export class GitHubRetry {
    * caller keeps its own error message. Needs an environment with `sleepSync`.
    * @example const result = retry.ghCommandSync(() => runner.run(['api', path]));
    */
-  ghCommandSync<R extends { readonly exitCode: number; readonly stderr: string }>(
+  ghCommandSync<R extends { readonly exitCode: number | null; readonly stderr: string }>(
     run: () => R,
     options: { readonly idempotent?: boolean } = {}
   ): R {

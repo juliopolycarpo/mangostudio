@@ -13,7 +13,7 @@ Obrigado pelo seu interesse em contribuir com o MangoStudio!
   `rust-toolchain.toml` fixa a versão
 - Git com assinatura de commits configurada (veja [Diretrizes de Commit](#diretrizes-de-commit))
 
-O repositório acompanha o canal `canary` do Bun; `packageManager` registra uma versão estável para o Turborepo. Veja [`docs/reference/tooling.md`](../reference/tooling.md#bun).
+`.bun-version`, `packageManager` e `@types/bun` usam a mesma versão do Bun. Veja [`docs/reference/tooling.md`](../reference/tooling.md#bun).
 
 ## Configuração do Ambiente
 

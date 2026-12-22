@@ -62,7 +62,7 @@ exit 0
 }
 
 interface StepRun {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly output: string;
   /** One line per fake-binary invocation, arguments separated by \`|\`. */
   readonly argv: string[];
@@ -122,7 +122,7 @@ function runStepScript(
 describe('the resolve step classifies the version it is releasing', () => {
   const runResolveStep = (
     env: Record<string, string>
-  ): { exitCode: number; stderr: string; outputLines: string[] } => {
+  ): { exitCode: number | null; stderr: string; outputLines: string[] } => {
     const dir = mkdtempSync(join(tmpdir(), 'release-resolve-'));
     const output = join(dir, 'github-output');
     writeFileSync(output, '');

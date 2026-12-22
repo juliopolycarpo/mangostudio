@@ -224,7 +224,7 @@ the compile receipt's `aotOrderSha256`.
 
 Native builds use the running compiler and its runtime, without downloading a
 cross-target Bun runtime; `--refresh-runtimes` has no effect on native builds.
-`.bun-version` remains the floating `canary` channel. Per-target compiler receipts
+`.bun-version` pins a released Bun. Per-target compiler receipts
 record the executable version, revision and SHA-256 used by each producer.
 
 `--reuse-frontend` accepts a prepared `apps/frontend/dist/build-info.json` only

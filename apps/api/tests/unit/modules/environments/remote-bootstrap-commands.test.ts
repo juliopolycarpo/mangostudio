@@ -33,7 +33,7 @@ const HUB_ENDPOINT = 'wss://hub.example.com/api/runtime';
 const TOKEN = 'mrt_selector.secret-value';
 
 interface ShellRun {
-  readonly exitCode: number;
+  readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
 }

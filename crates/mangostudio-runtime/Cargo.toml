@@ -104,7 +104,7 @@ memchr = { version = "2.8.3", default-features = false, features = ["std"] }
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-perl"] }
 # `fs.grep` needs ECMAScript's non-Unicode RegExp semantics, including UTF-16
 # code units, named captures, and an engine interrupt hook for its hard deadline.
-rquickjs = { version = "0.14", default-features = false, features = ["std"] }
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

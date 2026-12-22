@@ -16,7 +16,7 @@ import { readText } from './support/read-text';
 
 const SCAN_NAMES = Object.keys(SOURCE_SCANS) as SourceScanName[];
 
-function runScanScript(...args: string[]): { exitCode: number; stderr: string } {
+function runScanScript(...args: string[]): { exitCode: number | null; stderr: string } {
   const [, script] = createSourceScanCommand('node-env-branches');
   const run = Bun.spawnSync([process.execPath, script, ...args], {
     cwd: ROOT_DIR,
