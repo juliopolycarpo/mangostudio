@@ -120,7 +120,7 @@ packages/protocol/LICENSE
 
 # ─── Build and lint caches (generated, never committed) ─── #
 **/.eslintcache
-**/.tsbuildinfo
+**/*.tsbuildinfo
 **/node_modules/.cache/
 .turbo/
 

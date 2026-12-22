@@ -70,6 +70,14 @@ Run `git grep -n -F '@typescript/typescript6'` to find current imports and
 dependency declarations. Remove the compatibility dependency after all
 consumers have migrated.
 
+TypeScript 7.1 ships a stable API (`typescript/sync`, `typescript/async`,
+`typescript/ast`), but the consumers stay on 6.0.2 for now. The API runs the
+native compiler in a child process, and on Bun 1.5.0 `typescript/sync` throws
+while opening its pipes (`stdout._handle.fd` is undefined). `typescript/async`
+works on Bun but was 2.3 to 3.5 times slower than 6.0.2 at parsing and walking
+the 4,203 TypeScript files under `apps/`, `packages/` and `scripts/`
+(TypeScript 7.1.2, 2026-12-22). Measure again when `typescript/sync` loads on Bun.
+
 ## Turborepo
 
 This monorepo uses stable [Turborepo](https://turborepo.dev) **2.x**, pinned exactly
@@ -165,11 +173,19 @@ entries; `main` never restores a pull request's cache.
 `v1` fallback. The key policy, restore order, retention and invalidators are
 specified in [CI Cache Policy](./testing.md#ci-cache-policy).
 
-The check lane has no separate TypeScript build-info cache. `bun check` writes
-no build info; `incremental` remains off in every tsconfig because TypeScript
-7.0.2 reported `TS2589` when it read one produced from different sources
-(`scripts/tests/typescript-incremental.unit.test.ts`). The Turbo cache is the
-only typecheck cache.
+The check lane has no separate TypeScript build-info cache: the `typecheck`
+scripts write none, and the Turbo cache is the only typecheck cache.
+
+`bun check --no-script -i -p <project>` works for a repeated check by hand. It
+writes a gitignored `tsconfig.bun-check.tsbuildinfo` beside the tsconfig, or
+under `outDir` when the project sets one. The `typecheck` scripts do not pass
+`-i`: after an edit in `apps/shared` it took forced-miss `turbo run typecheck`
+from about 2.5 s to 0.4 s, but the difference for `bun run check` as a whole
+stayed within run-to-run noise (2026-12-22, 18 CPUs, loaded machine).
+
+TypeScript 7.0.2 reported a false `TS2589` when it read build info produced from
+different sources, which is why `incremental` was turned off. TypeScript 7.1.2
+and `bun check -i` on Bun 1.5.0 pass the same reproduction.
 
 ### Future Work
 

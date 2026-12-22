@@ -426,15 +426,9 @@ describe('CI cache policy', () => {
     // longer reads.
     expect(byFamily('vite')).toHaveLength(0);
 
-    // No `tsbuildinfo` family, deliberately. TypeScript 7.0.2 reports
-    // `TS2589: Type instantiation is excessively deep` when a project is
-    // checked against a build info file produced from different sources, while
-    // a cold check of the very same tree passes. Restoring one across commits
-    // therefore made the typecheck disagree with itself: green locally, red on
-    // CI, with no file or line to chase. `incremental` is off for the same
-    // reason, so there is no build info to cache in the first place — and turbo
-    // already skips unchanged workspaces on a content hash, which is the
-    // trustworthy half of what this cache was doing.
+    // No `tsbuildinfo` family, deliberately. The typecheck scripts write no
+    // build info, and turbo already skips unchanged workspaces on a content
+    // hash.
     expect(byFamily('tsbuildinfo')).toHaveLength(0);
     expect(readText('.github/workflows/lint.yml')).not.toContain('tsc --version');
 
