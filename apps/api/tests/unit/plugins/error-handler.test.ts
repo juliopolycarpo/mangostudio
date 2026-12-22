@@ -130,6 +130,28 @@ describe('errorHandler status and body mapping', () => {
     });
   });
 
+  it('answers a body that is not JSON with 400, and does not log the body', async () => {
+    capture = captureConsole();
+    const app = new Elysia()
+      .use(errorHandler)
+      .post('/rename', { body: t.Object({ name: t.String() }) }, () => ({ ok: true }));
+
+    const response = await app.handle(
+      new Request('http://localhost/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"apiKey":"sk-not-for-the-log"',
+      })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await errorBody(response)).toEqual({
+      error: 'Malformed request body',
+      code: ERROR_CODES.VALIDATION,
+    });
+    expect(capture.lines).toEqual([]);
+  });
+
   it('answers a response that fails our own schema with 500', async () => {
     const app = new Elysia().use(errorHandler).get(
       '/count',

@@ -11,7 +11,7 @@
  */
 
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
-import { Elysia, type ElysiaStatus, NotFound, status, ValidationError } from 'elysia';
+import { Elysia, type ElysiaStatus, NotFound, ParseError, status, ValidationError } from 'elysia';
 
 import { environmentUnavailableResponse } from '../lib/environment-unavailable';
 import { generationDeadlineResponse } from '../lib/generation-deadline-response';
@@ -69,6 +69,11 @@ export const errorHandler = new Elysia({ name: 'error-handler' })
       }
       return status(422, { error: 'Invalid request body', code: ERROR_CODES.VALIDATION });
     }
+  )
+  // A body the parser cannot read is the caller's mistake. Not logged: the parser's message can
+  // quote the body.
+  .onError('global', ParseError, (): ElysiaStatus<400, ApiErrorResponse> =>
+    status(400, { error: 'Malformed request body', code: ERROR_CODES.VALIDATION })
   )
   .onError('global', NotFound, (): ElysiaStatus<404, ApiErrorResponse> =>
     status(404, { error: 'Not found', code: ERROR_CODES.NOT_FOUND })
