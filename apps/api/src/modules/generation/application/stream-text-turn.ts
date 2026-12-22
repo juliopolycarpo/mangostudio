@@ -50,7 +50,7 @@ export async function* streamTextTurn(
     } else {
       yield* finalizeSuccessfulTurn(session);
     }
-  } catch (error: unknown) {
+  } catch (error) {
     yield* finalizeTurnError(session, error);
   } finally {
     publishGitTurnCompletionInvalidation({

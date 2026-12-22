@@ -83,7 +83,7 @@ export async function* streamAnthropicAgentTurn(
       type: 'turn_completed',
       providerState: serializeAnthropicTurnState(req, newLoopMessages, providerReportedInputTokens),
     };
-  } catch (err: unknown) {
+  } catch (err) {
     // A rejected key is the connector's problem, not a turn failure to narrate:
     // raise the shared error so the caller can name what to fix.
     const rejection = asCredentialRejection('anthropic', err);
