@@ -11,9 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { openZipArchive } from './archive';
 import { distributionBundleMember } from './distribution-artifact';
 import { ARTIFACT_DOWNLOAD_RETRY_POLICY, GitHubRetry, malformedResponse } from './github-retry';
-import { openZipArchive, type ZipArchiveDependencies } from './zip-archive';
 
 // actions/download-artifact has stayed alive for its whole step deadline after
 // logging success (#1735). Fetching through the GitHub CLI puts every network
@@ -277,7 +277,6 @@ export interface DownloadRunArtifactOptions {
   readonly retry?: GitHubRetry;
   readonly run?: BoundedRunner;
   readonly digestOf?: (path: string) => Promise<string>;
-  readonly zip?: ZipArchiveDependencies;
   readonly log?: (message: string) => void;
 }
 
@@ -307,7 +306,7 @@ export async function downloadRunArtifact(options: DownloadRunArtifactOptions): 
       },
       options.log
     );
-    const reader = await openZipArchive(archive, options.zip);
+    const reader = await openZipArchive(archive);
     assertSafeZipEntries(reader.entries);
     // Bundle mode names its single member before extracting anything.
     const member =
@@ -318,8 +317,8 @@ export async function downloadRunArtifact(options: DownloadRunArtifactOptions): 
     // Bun on Windows throws EEXIST for a recursive mkdir of an existing directory
     // such as `.`, so create the destination only when it is missing.
     if (!existsSync(options.destination)) mkdirSync(options.destination, { recursive: true });
-    // Copy over the destination instead of extracting into it: unzip skips files
-    // that already exist when it cannot prompt, which would leave stale bytes.
+    // Extracted aside and copied over the destination, so a damaged archive
+    // leaves the destination untouched.
     if (member) copyFileSync(join(staging, member), join(options.destination, member));
     else cpSync(staging, options.destination, { recursive: true, force: true });
   } finally {

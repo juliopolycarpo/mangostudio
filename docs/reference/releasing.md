@@ -953,10 +953,11 @@ Two consequences worth keeping straight:
   top costs a full single-threaded pass, and on a stored target bundle it would
   simply relocate the gzip that storing it removed.
 
-Bundle creation stays on `tar` rather than `Bun.Archive` because bundles carry
-raw executables — see [`tooling.md`](./tooling.md) for that rejection. Extraction
-is native either way, and preserves the executable bit through both bundle
-shapes; `scripts/tests/archive.unit.test.ts` pins that for a stored tar.
+Bundles are written and extracted by `Bun.Archive` (see
+[`tooling.md`](./tooling.md)), which keeps the executable bit through both bundle
+shapes; `scripts/tests/distribution-extraction.unit.test.ts` pins that. The
+timings above were taken with GNU tar and `gzip`; `Bun.Archive` creates the same
+levels faster.
 
 ### Distribution artifact trust
 

@@ -12,13 +12,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { extractTarArchive, openTarArchive, tarBytesOrThrow } from '../lib/archive';
-import { tarCreationCommand, zipCreationCommand } from '../lib/archive-creation';
-import { captureCommand } from '../lib/exec';
-import { zipCreationUnavailable } from './support/host-tools';
-
-// Skipped on a developer machine without `zip`; CI throws instead (see host-tools.ts).
-const ZIP_UNAVAILABLE = zipCreationUnavailable();
+import {
+  extractTarArchive,
+  extractZipArchive,
+  openTarArchive,
+  openZipArchive,
+} from '../lib/archive';
+import { archiveMembers, writeArchive } from '../lib/archive-creation';
+import { handBuiltZip } from './support/hand-built-zip';
 
 let tempDirs: string[] = [];
 
@@ -33,139 +34,106 @@ function makeTempDir(): string {
   return dir;
 }
 
-async function stageTarball(rootDir: string): Promise<string> {
+async function stageArchive(rootDir: string, format: 'tar' | 'tar.gz' | 'zip'): Promise<string> {
   const sourceDir = join(rootDir, 'source');
   mkdirSync(join(sourceDir, 'nested'), { recursive: true });
   writeFileSync(join(sourceDir, 'mangostudio'), 'binary', { mode: 0o755 });
   writeFileSync(join(sourceDir, 'nested', 'README.md'), 'readme');
 
-  const archivePath = join(rootDir, 'bundle.tar.gz');
-  const { command, cwd } = tarCreationCommand(archivePath, [
-    { directory: sourceDir, members: ['.'] },
-  ]);
-  const result = await captureCommand([...command], { cwd });
-  if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout);
+  const archivePath = join(rootDir, `bundle.${format}`);
+  await writeArchive(archivePath, archiveMembers(sourceDir, ''), { format });
   return archivePath;
 }
 
 describe('native archive reading', () => {
-  test('lists file entries and extracts the same instance', async () => {
-    const rootDir = makeTempDir();
-    const archivePath = await stageTarball(rootDir);
+  test.each(['tar', 'tar.gz', 'zip'] as const)(
+    'lists and extracts a %s, keeping contents and the POSIX executable mode',
+    async (format) => {
+      const rootDir = makeTempDir();
+      const archivePath = await stageArchive(rootDir, format);
 
-    const archive = await openTarArchive(archivePath);
-    expect([...archive.entries].sort()).toEqual(['./mangostudio', './nested/README.md']);
+      const open = format === 'zip' ? openZipArchive : openTarArchive;
+      const archive = await open(archivePath);
+      expect([...archive.entries].sort()).toEqual(['mangostudio', 'nested/README.md']);
 
-    const destination = join(rootDir, 'out');
-    await archive.extract(destination);
-    expect(readdirSync(destination).sort()).toEqual(['mangostudio', 'nested']);
-  });
+      const destination = join(rootDir, 'out');
+      await archive.extract(destination);
+      expect(readdirSync(destination).sort()).toEqual(['mangostudio', 'nested']);
+      expect(readFileSync(join(destination, 'mangostudio'), 'utf8')).toBe('binary');
+      if (process.platform !== 'win32') {
+        expect(statSync(join(destination, 'mangostudio')).mode & 0o111).toBeGreaterThan(0);
+      }
+    }
+  );
 
   test('extracts without a listing pass', async () => {
     const rootDir = makeTempDir();
-    const archivePath = await stageTarball(rootDir);
 
-    const destination = join(rootDir, 'out');
-    await extractTarArchive(archivePath, destination);
-    expect(existsSync(join(destination, 'nested', 'README.md'))).toBe(true);
+    const tar = await stageArchive(rootDir, 'tar.gz');
+    await extractTarArchive(tar, join(rootDir, 'from-tar'));
+    const zip = await stageArchive(rootDir, 'zip');
+    await extractZipArchive(zip, join(rootDir, 'from-zip'));
+
+    expect(existsSync(join(rootDir, 'from-tar', 'nested', 'README.md'))).toBe(true);
+    expect(existsSync(join(rootDir, 'from-zip', 'nested', 'README.md'))).toBe(true);
   });
 
-  // The shape target distribution bundles ship in: stored, not gzipped, because
-  // their one large member is an already-compressed platform archive.
-  test('reads a stored tar and preserves contents and POSIX executable mode', async () => {
+  // The path guards judge these names, so a listing that sanitized them would
+  // make every guard pass.
+  test('lists ZIP entry names as stored, unsanitized', async () => {
     const rootDir = makeTempDir();
-    const sourceDir = join(rootDir, 'source');
-    mkdirSync(sourceDir, { recursive: true });
-    writeFileSync(join(sourceDir, 'mangostudio'), 'binary', { mode: 0o755 });
-
-    // Named `.tar`, and detected from the bytes rather than from that name.
-    const archivePath = join(rootDir, 'bundle.tar');
-    const { command, cwd } = tarCreationCommand(
+    const archivePath = join(rootDir, 'unsafe.zip');
+    const names = ['../up', '/absolute', 'back\\slash', 'C:/drive'];
+    writeFileSync(
       archivePath,
-      [{ directory: sourceDir, members: ['.'] }],
-      { format: 'tar' }
+      handBuiltZip(names.map((name) => ({ name, content: 'x', method: 0 })))
     );
-    const result = await captureCommand([...command], { cwd });
-    if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout);
 
-    const archive = await openTarArchive(archivePath);
-    expect(archive.entries).toEqual(['./mangostudio']);
-
-    const destination = join(rootDir, 'out');
-    await archive.extract(destination);
-    expect(readFileSync(join(destination, 'mangostudio'), 'utf8')).toBe('binary');
-    if (process.platform !== 'win32') {
-      expect(statSync(join(destination, 'mangostudio')).mode & 0o111).toBeGreaterThan(0);
-    }
+    expect((await openZipArchive(archivePath)).entries).toEqual(names);
   });
 
   test('names the archive in read and extract failures', async () => {
     const rootDir = makeTempDir();
     const missing = join(rootDir, 'missing.tar.gz');
     await expect(openTarArchive(missing)).rejects.toThrow(/Failed to read archive .*missing/);
+    await expect(openZipArchive(missing)).rejects.toThrow(/Failed to read archive .*missing/);
 
     const corrupt = join(rootDir, 'corrupt.tar.gz');
     writeFileSync(corrupt, 'not an archive');
     await expect(extractTarArchive(corrupt, join(rootDir, 'out'))).rejects.toThrow(
       /Failed to extract archive .*corrupt/
     );
+    await expect(extractZipArchive(corrupt, join(rootDir, 'out'))).rejects.toThrow(
+      /Failed to extract archive .*corrupt/
+    );
+  });
+
+  test('each reader refuses the other format', async () => {
+    const rootDir = makeTempDir();
+    const tar = await stageArchive(rootDir, 'tar.gz');
+    const zip = await stageArchive(rootDir, 'zip');
+
+    await expect(openTarArchive(zip)).rejects.toThrow(/Failed to read archive .*bundle\.zip/);
+    await expect(openZipArchive(tar)).rejects.toThrow(/Failed to read archive .*bundle\.tar\.gz/);
+    await expect(extractZipArchive(tar, join(rootDir, 'out'))).rejects.toThrow(
+      /Failed to extract archive .*bundle\.tar\.gz/
+    );
   });
 
   // Documented so the constraint is discovered by a failing test rather than by
   // a release job: GNU tar auto-detects these, Bun.Archive does not read them.
-  test.skipIf(ZIP_UNAVAILABLE)('reads gzip only, and never zip', async () => {
+  test.skipIf(process.platform === 'win32')('does not read xz or bzip2 tars', async () => {
     const rootDir = makeTempDir();
-    const sourceDir = join(rootDir, 'source');
-    mkdirSync(sourceDir, { recursive: true });
-    writeFileSync(join(sourceDir, 'mangostudio'), 'binary');
+    writeFileSync(join(rootDir, 'mangostudio'), 'binary');
 
-    for (const [format, name] of [
-      ['tar.xz', 'bundle.tar.xz'],
-      ['tar.bz2', 'bundle.tar.bz2'],
+    for (const [flag, name] of [
+      ['-cJf', 'bundle.tar.xz'],
+      ['-cjf', 'bundle.tar.bz2'],
     ] as const) {
       const archivePath = join(rootDir, name);
-      const { command, cwd } = tarCreationCommand(
-        archivePath,
-        [{ directory: sourceDir, members: ['.'] }],
-        { format }
-      );
-      const result = await captureCommand([...command], { cwd });
-      if (result.exitCode !== 0) throw new Error(result.stderr || result.stdout);
+      const result = Bun.spawnSync(['tar', flag, archivePath, '-C', rootDir, 'mangostudio']);
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
       await expect(openTarArchive(archivePath)).rejects.toThrow(/Unrecognized archive format/);
-    }
-
-    const zipPath = join(rootDir, 'bundle.zip');
-    const zip = zipCreationCommand(zipPath, sourceDir);
-    const zipped = await captureCommand([...zip.command], { cwd: zip.cwd });
-    if (zipped.exitCode !== 0) throw new Error(zipped.stderr || zipped.stdout);
-    await expect(openTarArchive(zipPath)).rejects.toThrow(/Unrecognized archive format/);
-    await expect(extractTarArchive(zipPath, join(rootDir, 'out'))).rejects.toThrow(
-      /Failed to read archive .*bundle\.zip.*Unrecognized archive format/
-    );
-  });
-});
-
-describe('tarBytesOrThrow', () => {
-  test.each([
-    ['local file header', [0x50, 0x4b, 0x03, 0x04]],
-    ['empty-archive end record', [0x50, 0x4b, 0x05, 0x06]],
-    ['spanning marker', [0x50, 0x4b, 0x07, 0x08]],
-  ])('rejects a zip that opens with a %s', (_signature, prefix) => {
-    const bytes = new Uint8Array([...prefix, 0, 0, 0, 0]);
-    expect(() => tarBytesOrThrow(bytes)).toThrow(
-      'Unrecognized archive format: zip is not a tar archive'
-    );
-  });
-
-  test('passes gzip, stored-tar, and near-miss bytes through unchanged', () => {
-    for (const prefix of [
-      [0x1f, 0x8b, 0x08, 0x00],
-      [0x6d, 0x61, 0x6e, 0x67],
-      [0x50, 0x4b, 0x03, 0x05],
-      [],
-    ]) {
-      const bytes = new Uint8Array(prefix);
-      expect(tarBytesOrThrow(bytes)).toBe(bytes);
     }
   });
 });

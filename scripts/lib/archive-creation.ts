@@ -1,105 +1,75 @@
-import { posix, win32 } from 'node:path';
+// Native archive writing with `Bun.Archive`. Every member is a lazy `Bun.file()`
+// entry, so Bun streams it from disk and records the file's modification time:
+// identical inputs produce identical bytes (the gzip header carries no
+// timestamp), and no `tar`, `zip` or PowerShell has to exist on the host.
 
-export interface ArchiveCreationCommand {
-  readonly command: readonly [string, ...string[]];
-  readonly cwd: string;
-}
+import { lstatSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
-export interface TarSource {
-  readonly directory: string;
-  readonly members: readonly string[];
-}
-
-interface CreationHost {
-  readonly platform?: NodeJS.Platform;
-  readonly windowsDirectory?: string;
-}
-
-interface TarCreationOptions extends CreationHost {
-  readonly format?: 'tar' | 'tar.gz' | 'tar.xz' | 'tar.bz2';
-  readonly exclude?: readonly string[];
-}
-
-const TAR_FLAGS = { tar: '-cf', 'tar.gz': '-czf', 'tar.xz': '-cJf', 'tar.bz2': '-cjf' } as const;
-
-/**
- * Create a tar command that keeps the output filename local and preserves file
- * modes. Windows uses its native bsdtar instead of MSYS argument parsing.
- * @example
- * const { command, cwd } = tarCreationCommand(out, [{ directory: source, members: ['.'] }]);
- * const child = Bun.spawn({ cmd: [...command], cwd });
- */
-export function tarCreationCommand(
-  archivePath: string,
-  sources: readonly TarSource[],
-  options: TarCreationOptions = {}
-): ArchiveCreationCommand {
-  const platform = options.platform ?? process.platform;
-  const paths = platform === 'win32' ? win32 : posix;
-  const archive = paths.resolve(archivePath);
-  let tar = 'tar';
-  if (platform === 'darwin') tar = '/usr/bin/tar';
-  if (platform === 'win32') {
-    tar = win32.join(
-      options.windowsDirectory ?? process.env.SystemRoot ?? 'C:\\Windows',
-      'System32',
-      'tar.exe'
-    );
-  }
-  const format = options.format ?? 'tar.gz';
-  const command: [string, ...string[]] = [tar, TAR_FLAGS[format], paths.basename(archive)];
-  if (format === 'tar.gz' && (platform === 'win32' || platform === 'darwin')) {
-    // libarchive otherwise records creation time in the gzip header, changing
-    // checksums of identical inputs across seconds. File mtimes stay intact.
-    // https://github.com/libarchive/libarchive/blob/v3.8.8/libarchive/archive_write_set_options.3
-    command.push('--options', 'gzip:!timestamp');
-  }
-  command.push(...(options.exclude ?? []).map((pattern) => `--exclude=${pattern}`));
-  for (const source of sources) {
-    const directory = paths.resolve(source.directory);
-    command.push(
-      '-C',
-      platform === 'win32' ? directory.replaceAll('\\', '/') : directory,
-      ...source.members
-    );
-  }
-  return { command, cwd: paths.dirname(archive) };
+/** One file to store: where it is on disk and what it is called in the archive. */
+export interface ArchiveMember {
+  /** Relative, `/`-separated name inside the archive. */
+  readonly name: string;
+  readonly path: string;
+  /** Unix permissions to record. Absent keeps the permissions on disk. */
+  readonly mode?: number;
 }
 
 /**
- * Archive the contents of a staged directory without wrapping them in another
- * directory. Windows needs no external zip utility.
- * @example
- * const { command, cwd } = zipCreationCommand(out, staging);
- * const child = Bun.spawn({ cmd: [...command], cwd });
+ * `tar` is stored, `tar.gz` is gzipped, `zip` is deflated. `level` is the
+ * compression level (Bun's default is 6).
  */
-export function zipCreationCommand(
-  archivePath: string,
-  sourceDirectory: string,
-  host: CreationHost = {}
-): ArchiveCreationCommand {
-  const platform = host.platform ?? process.platform;
-  const paths = platform === 'win32' ? win32 : posix;
-  const archive = paths.resolve(archivePath);
-  const source = paths.resolve(sourceDirectory);
-  if (platform !== 'win32') return { command: ['zip', '-qr', archive, '.'], cwd: source };
-
-  return {
-    command: [
-      'powershell',
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      [
-        "$ErrorActionPreference = 'Stop'",
-        'Add-Type -AssemblyName System.IO.Compression.FileSystem',
-        `[IO.Compression.ZipFile]::CreateFromDirectory('${powerShellLiteral(source)}', '${powerShellLiteral(archive)}', [IO.Compression.CompressionLevel]::Optimal, $false)`,
-      ].join('; '),
-    ],
-    cwd: source,
-  };
+export interface ArchiveWriteOptions {
+  readonly format: 'tar' | 'tar.gz' | 'zip';
+  readonly level?: number;
 }
 
-function powerShellLiteral(value: string): string {
-  return value.replaceAll("'", "''");
+/**
+ * Collect the regular files at `path`, named under `name`: the file itself, or
+ * every file below a directory in sorted order. An empty `name` puts a
+ * directory's contents at the archive root. Symlinks and special files throw,
+ * because `Bun.file()` would silently store what a link points at.
+ * // Usage: archiveMembers(join(root, 'dist-npm'), 'dist-npm')
+ */
+export function archiveMembers(path: string, name: string): ArchiveMember[] {
+  const stats = lstatSync(path);
+  if (stats.isFile()) return [{ name: name || basename(path), path }];
+  if (!stats.isDirectory()) {
+    throw new Error(
+      `Cannot archive ${path}: expected a regular file or a directory | received ${
+        stats.isSymbolicLink() ? 'a symlink' : 'a special file'
+      }`
+    );
+  }
+  return readdirSync(path)
+    .sort()
+    .flatMap((child) => archiveMembers(join(path, child), name ? `${name}/${child}` : child));
+}
+
+/**
+ * Write `members` to `archivePath`, in the order given. A repeated name throws
+ * rather than letting the last member win.
+ * // Usage: await writeArchive('out.zip', [{ name: 'tool', path, mode: 0o755 }], { format: 'zip' })
+ */
+export async function writeArchive(
+  archivePath: string,
+  members: readonly ArchiveMember[],
+  options: ArchiveWriteOptions
+): Promise<void> {
+  const entries = new Map<string, { data: Blob; mode?: number }>();
+  for (const { name, path, mode } of members) {
+    if (entries.has(name)) {
+      throw new Error(
+        `Cannot write ${archivePath}: expected unique names | received ${name} twice`
+      );
+    }
+    const data = Bun.file(path);
+    entries.set(name, mode === undefined ? { data } : { data, mode });
+  }
+
+  const { format, level } = options;
+  let settings: Bun.ArchiveOptions | Bun.ZipArchiveOptions | undefined;
+  if (format === 'zip') settings = { format, level };
+  if (format === 'tar.gz') settings = { compress: 'gzip', level };
+  await Bun.Archive.write(archivePath, Object.fromEntries(entries), settings);
 }

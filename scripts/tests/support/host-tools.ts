@@ -7,14 +7,12 @@
 export interface HostToolProbe {
   readonly which: (tool: string) => string | null;
   readonly ci: boolean;
-  readonly platform: NodeJS.Platform;
   readonly warn: (message: string) => void;
 }
 
 const HOST: HostToolProbe = {
   which: (tool) => Bun.which(tool),
   ci: Boolean(process.env.CI),
-  platform: process.platform,
   warn: (message) => process.stderr.write(`${message}\n`),
 };
 
@@ -23,7 +21,7 @@ const HOST: HostToolProbe = {
  * Throws in CI, where every lane installs it.
  *
  * @example
- * test.skipIf(hostToolMissing('zip', 'archive tests'))('creates a ZIP', () => {});
+ * test.skipIf(hostToolMissing('mkfifo', 'pipe tests'))('refuses a FIFO', () => {});
  */
 export function hostToolMissing(
   tool: string,
@@ -35,15 +33,4 @@ export function hostToolMissing(
   if (probe.ci) throw new Error(`${message}; CI must install it`);
   probe.warn(`${message}; skipping the tests that need it (install \`${tool}\` to run them)`);
   return true;
-}
-
-/**
- * True when this host cannot create a ZIP the way `zipCreationCommand` does:
- * the `zip` binary everywhere but Windows, which uses PowerShell instead.
- *
- * @example
- * test.skipIf(zipCreationUnavailable())('writes a flat Windows ZIP', () => {});
- */
-export function zipCreationUnavailable(probe: HostToolProbe = HOST): boolean {
-  return probe.platform !== 'win32' && hostToolMissing('zip', 'ZIP archive tests', probe);
 }

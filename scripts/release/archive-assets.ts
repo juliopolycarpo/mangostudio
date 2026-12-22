@@ -7,9 +7,9 @@ import { basename, dirname, join } from 'node:path';
 
 import { BUILD_STATE_FILE } from '@mangostudio/shared/utils/dist-files';
 
-import { tarCreationCommand, zipCreationCommand } from '../lib/archive-creation';
+import { archiveMembers, writeArchive } from '../lib/archive-creation';
 import { ROOT_DIR } from '../lib/config';
-import { archiveConcurrency, captureCommand, mapWithConcurrency } from '../lib/exec';
+import { archiveConcurrency, mapWithConcurrency } from '../lib/exec';
 import { assertDirectory, assertFile, assertSafeToDelete } from '../lib/fs-assert';
 import {
   createReleaseAssetPlan,
@@ -19,7 +19,6 @@ import {
   type PlatformArchivePlan,
   type ReleaseAssetPlan,
 } from '../lib/release-assets';
-import { runtimeBinaryName } from '../lib/release-targets';
 import { resolveReleaseVersion } from '../lib/release-version';
 import { assertNoUnexpectedArguments, error, header, parseArgs, success } from '../lib/runner';
 import { sha256OfFile } from '../lib/script-guards';
@@ -42,7 +41,7 @@ export async function archiveReleaseAssets(plan: ReleaseAssetPlan): Promise<void
 
   const concurrency = archiveConcurrency();
   await mapWithConcurrency(plan.platformArchives, concurrency, (archive) =>
-    archivePlatform(archive, plan.assetsDir)
+    archivePlatform(archive)
   );
   copyRawAssets(plan);
   copyInstallerScripts(plan);
@@ -86,44 +85,23 @@ function prepareAssetsDir(assetsDir: string): void {
 }
 
 /**
- * Both branches shell out, for the same reason: `Bun.Archive` writes every entry
- * `0644` and exposes no mode option, so a natively created archive would ship
- * non-executable binaries. `test-build.ts` asserts the executable bit, the
- * Homebrew formula installs the archive contents without a chmod, and anyone
- * who untars a release by hand expects to run what falls out. It writes tar
- * only in any case, so the zip half could never convert.
- * Windows creation uses native bsdtar and PowerShell; POSIX uses tar and zip.
- * Reading is native — see `scripts/lib/archive.ts` and `docs/reference/tooling.md`.
+ * The executable bit is set here rather than copied from disk: `test-build.ts`
+ * asserts it, the Homebrew formula installs the archive contents without a
+ * chmod, and a release built on Windows has no such bit on disk to copy.
  */
-async function archivePlatform(plan: PlatformArchivePlan, assetsDir: string): Promise<void> {
+async function archivePlatform(plan: PlatformArchivePlan): Promise<void> {
   assertPlatformInputs(plan);
 
-  if (plan.platform.archiveFormat === 'zip') {
-    await archivePlatformZip(plan, assetsDir);
-    return;
-  }
-
-  const members = platformArchiveMembers(plan);
-
-  const { command, cwd } = tarCreationCommand(plan.archivePath, [
-    { directory: plan.sourceDir, members },
-    { directory: dirname(plan.readmePath), members: ['README.md'] },
-  ]);
-  await runCommand([...command], cwd);
-}
-
-async function archivePlatformZip(plan: PlatformArchivePlan, assetsDir: string): Promise<void> {
-  const stagingDir = join(assetsDir, '.staging', plan.platform.arch);
-  rmSync(stagingDir, { force: true, recursive: true });
-  mkdirSync(stagingDir, { recursive: true });
-
-  cpSync(plan.binaryPath, join(stagingDir, plan.platform.name));
-  cpSync(plan.runtimeBinaryPath, join(stagingDir, runtimeBinaryName(plan.platform.name)));
-  cpSync(plan.readmePath, join(stagingDir, 'README.md'));
-
-  const { command, cwd } = zipCreationCommand(plan.archivePath, stagingDir);
-  await runCommand([...command], cwd);
-  rmSync(stagingDir, { force: true, recursive: true });
+  const binaries = platformArchiveMembers(plan).map((name) => ({
+    name,
+    path: join(plan.sourceDir, name),
+    mode: 0o755,
+  }));
+  await writeArchive(
+    plan.archivePath,
+    [...binaries, { name: 'README.md', path: plan.readmePath, mode: 0o644 }],
+    { format: plan.platform.archiveFormat }
+  );
 }
 
 /**
@@ -133,21 +111,14 @@ async function archivePlatformZip(plan: PlatformArchivePlan, assetsDir: string):
  * leaves there — and `build.ts` leaves `BUILD_STATE_FILE`, which exists to tell
  * the *dev server* whether its own bundle is stale. It means nothing to whoever
  * untars a release, and the API serves the directory it is unpacked into.
- * `--exclude` goes ahead of `-C` because bsdtar applies it only to the operands
- * that follow, and the pattern is unanchored — no `./` prefix — so it matches
- * the same member under both tars. The release pipeline runs on ubuntu, so GNU
- * tar is what CI exercises; the portable spelling is for anyone who runs this
- * script on a mac.
  */
 async function archiveFrontend(plan: FrontendArchivePlan): Promise<void> {
   assertDirectory(join(plan.sourceDir, 'assets'), 'frontend assets directory');
   assertFile(join(plan.sourceDir, 'index.html'), 'frontend index.html');
-  const { command, cwd } = tarCreationCommand(
-    plan.archivePath,
-    [{ directory: plan.sourceDir, members: ['.'] }],
-    { exclude: [BUILD_STATE_FILE] }
+  const members = archiveMembers(plan.sourceDir, '').filter(
+    (member) => basename(member.path) !== BUILD_STATE_FILE
   );
-  await runCommand([...command], cwd);
+  await writeArchive(plan.archivePath, members, { format: 'tar.gz' });
 }
 
 /**
@@ -185,13 +156,6 @@ function writeChecksumManifest(plan: ReleaseAssetPlan): void {
     return `${sha256OfFile(assetPath)}  ${basename(assetPath)}`;
   });
   writeFileSync(plan.checksumPath, `${lines.join('\n')}\n`);
-}
-
-async function runCommand(cmd: string[], cwd?: string): Promise<void> {
-  const { stdout, stderr, exitCode } = await captureCommand(cmd, { cwd });
-  if (exitCode !== 0) {
-    throw new Error(`Command failed (${exitCode}): ${cmd.join(' ')}\n${stderr || stdout}`);
-  }
 }
 
 async function main(): Promise<void> {

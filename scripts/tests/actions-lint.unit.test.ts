@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import {
   assertSafeArchiveEntries,
   type BootstrapIo,
-  createBootstrapIo,
+  bootstrapIo,
   ensureTool,
   installTool,
 } from '../lib/actions-lint/bootstrap';
@@ -28,7 +28,7 @@ import {
   createZizmorCommand,
   touchesActionsLintSurface,
 } from '../lib/actions-lint/run';
-import type { CaptureResult } from '../lib/exec';
+import { handBuiltZip } from './support/hand-built-zip';
 import { readText } from './support/read-text';
 
 const FAKE_ARCHIVE = new TextEncoder().encode('fake-archive-bytes');
@@ -90,27 +90,25 @@ class FakeBootstrapIo implements BootstrapIo {
   }
 }
 
-class FakePowerShellZipCommands {
-  readonly commands: string[][] = [];
-  entries = ['fake-tool.exe'];
-
-  run(command: string[]): Promise<CaptureResult> {
-    this.commands.push(command);
-    const script = command[3] ?? '';
-    if (script.includes('OpenRead')) {
-      return Promise.resolve({ stdout: this.entries.join('\r\n'), stderr: '', exitCode: 0 });
-    }
-    const destination = script.match(/-DestinationPath '((?:[^']|'')*)' -Force/)?.[1];
-    if (!destination) throw new Error(`Expected a ZIP extraction command, got ${script}`);
-    writeFileSync(join(destination.replaceAll("''", "'"), 'fake-tool.exe'), 'Windows binary');
-    return Promise.resolve({ stdout: '', stderr: '', exitCode: 0 });
-  }
-}
-
 async function tempCacheDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'actions-lint-test-'));
   cacheDirs.push(dir);
   return dir;
+}
+
+/** A Windows asset served from `bytes`: the real ZIP reader over an entry that pins them. */
+function zipDownload(bytes: Uint8Array): { entry: ToolManifestEntry; io: BootstrapIo } {
+  const entry = fakeEntry();
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const download = new FakeBootstrapIo();
+  download.bytes = bytes;
+  return {
+    entry: {
+      ...entry,
+      assets: { ...entry.assets, 'win32-x64': { ...entry.assets['win32-x64'], sha256 } },
+    },
+    io: { ...bootstrapIo, download: download.download.bind(download) },
+  };
 }
 
 describe('actions-lint manifest', () => {
@@ -161,55 +159,14 @@ describe('actions-lint bootstrap', () => {
 
   test('installs the Windows ZIP executable using the asset member override', async () => {
     const cacheDir = await tempCacheDir();
-    const commands = new FakePowerShellZipCommands();
-    const download = new FakeBootstrapIo();
-    const io = createBootstrapIo({
-      unzipCommand: null,
-      platform: 'win32',
-      runCommand: commands.run.bind(commands),
-    });
-    io.download = download.download.bind(download);
+    const { entry, io } = zipDownload(
+      handBuiltZip([{ name: 'fake-tool.exe', content: 'Windows binary', method: 8 }])
+    );
 
-    const binary = await installTool(fakeEntry(), 'win32-x64', cacheDir, io);
+    const binary = await installTool(entry, 'win32-x64', cacheDir, io);
 
     expect(binary).toBe(join(cacheDir, 'actionlint', '1.0.0', 'win32-x64', 'fake-tool.exe'));
     expect(await Bun.file(binary).text()).toBe('Windows binary');
-    expect(download.downloads).toEqual([
-      'https://example.invalid/releases/v1.0.0/fake-tool-1.0.0.zip',
-    ]);
-    // One listing to judge the entries, one extraction: the archive is not listed twice.
-    expect(
-      commands.commands.map((command) =>
-        (command[3] ?? '').includes('OpenRead') ? 'list' : 'extract'
-      ),
-      `expected ZIP commands: list, extract | received ${commands.commands.length} commands`
-    ).toEqual(['list', 'extract']);
-    expect(commands.commands.at(-1)?.[3]).toContain('Expand-Archive');
-  });
-
-  test('extracts a ZIP with the tool that listed it when PATH changes in between', async () => {
-    const recorded: string[][] = [];
-    const answers: (string | null)[] = ['/usr/bin/unzip', null];
-    const which = spyOn(Bun, 'which').mockImplementation(() => answers.shift() ?? null);
-    try {
-      const io = createBootstrapIo({
-        platform: 'linux',
-        runCommand: (command) => {
-          recorded.push(command);
-          return Promise.resolve({ stdout: 'fake-tool\n', stderr: '', exitCode: 0 });
-        },
-      });
-
-      await io.listArchiveEntries('/tmp/tool.zip');
-      await io.extractArchive('/tmp/tool.zip', '/tmp/extracted');
-    } finally {
-      which.mockRestore();
-    }
-
-    expect(
-      recorded.map((command) => command[0]),
-      `expected listing and extraction tools: /usr/bin/unzip, /usr/bin/unzip | received: ${recorded.map((command) => command[0]).join(', ')}`
-    ).toEqual(['/usr/bin/unzip', '/usr/bin/unzip']);
   });
 
   test('keeps same-version binaries from different platforms in separate caches', async () => {
@@ -281,37 +238,16 @@ describe('actions-lint bootstrap', () => {
     ).toBe(false);
   });
 
-  test('checks the ZIP digest before running any archive command', async () => {
-    const cacheDir = await tempCacheDir();
-    const commands = new FakePowerShellZipCommands();
-    const download = new FakeBootstrapIo();
-    download.bytes = new TextEncoder().encode('tampered ZIP bytes');
-    const io = createBootstrapIo({
-      unzipCommand: null,
-      platform: 'win32',
-      runCommand: commands.run.bind(commands),
-    });
-    io.download = download.download.bind(download);
-
-    await expect(installTool(fakeEntry(), 'win32-x64', cacheDir, io)).rejects.toThrow(
-      /SHA-256 mismatch .*Refusing to install/s
-    );
-    expect(commands.commands).toEqual([]);
-  });
-
-  test('keeps gzipped tar extraction in-process', async () => {
+  test('reads gzipped tars through the default archive I/O', async () => {
     const cacheDir = await tempCacheDir();
     const archivePath = join(cacheDir, 'fixture.tar.gz');
     await Bun.Archive.write(archivePath, { 'fake-tool': 'tar binary' }, { compress: 'gzip' });
-    const commands = new FakePowerShellZipCommands();
-    const io = createBootstrapIo({ runCommand: commands.run.bind(commands) });
     const destination = join(cacheDir, 'extracted');
 
-    expect(await io.listArchiveEntries(archivePath)).toEqual(['fake-tool']);
-    await io.extractArchive(archivePath, destination);
+    expect(await bootstrapIo.listArchiveEntries(archivePath)).toEqual(['fake-tool']);
+    await bootstrapIo.extractArchive(archivePath, destination);
 
     expect(await Bun.file(join(destination, 'fake-tool')).text()).toBe('tar binary');
-    expect(commands.commands).toEqual([]);
   });
 
   test('rejects archives with traversal or absolute entry paths', async () => {
@@ -341,23 +277,16 @@ describe('actions-lint bootstrap', () => {
     expect(io.operations).toEqual(['list']);
   });
 
-  test('rejects unsafe ZIP members before PowerShell extraction', async () => {
+  test('rejects unsafe ZIP members before extraction', async () => {
     const cacheDir = await tempCacheDir();
-    const commands = new FakePowerShellZipCommands();
-    commands.entries = ['fake-tool.exe', 'nested\\..\\outside-cache'];
-    const download = new FakeBootstrapIo();
-    const io = createBootstrapIo({
-      unzipCommand: null,
-      platform: 'win32',
-      runCommand: commands.run.bind(commands),
-    });
-    io.download = download.download.bind(download);
+    const { entry, io } = zipDownload(
+      handBuiltZip([{ name: 'nested\\..\\outside-cache', content: 'x', method: 0 }])
+    );
 
-    await expect(installTool(fakeEntry(), 'win32-x64', cacheDir, io)).rejects.toThrow(
+    await expect(installTool(entry, 'win32-x64', cacheDir, io)).rejects.toThrow(
       /unsafe entry path: nested\\\.\.\\outside-cache/
     );
-    expect(commands.commands).toHaveLength(1);
-    expect(commands.commands[0]?.[3]).toContain('OpenRead');
+    expect(await Bun.file(join(cacheDir, 'outside-cache')).exists()).toBe(false);
   });
 
   test('reports the expected Windows member when an archive omits its executable', async () => {

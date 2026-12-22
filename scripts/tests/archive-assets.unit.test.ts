@@ -20,10 +20,6 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
-import { zipCreationUnavailable } from './support/host-tools';
-
-// Skipped on a developer machine without `zip`; CI throws instead (see host-tools.ts).
-const ZIP_UNAVAILABLE = zipCreationUnavailable();
 
 let tempDirs: string[] = [];
 // A fixture plan creates up to two platform archives and one frontend archive.
@@ -181,7 +177,7 @@ const createMuslReleasePlan = (options: {
 };
 
 describe.serial('archiveReleaseAssets', () => {
-  test.skipIf(ZIP_UNAVAILABLE)(
+  test(
     'writes a flat Windows ZIP with matching binaries and checksum',
     async () => {
       const rootDir = makeTempDir();
@@ -303,7 +299,7 @@ describe.serial('archiveReleaseAssets', () => {
       const frontendMembers = (await openTarArchive(plan.frontendArchive.archivePath)).entries.join(
         '\n'
       );
-      expect(frontendMembers).toContain('./index.html');
+      expect(frontendMembers).toContain('index.html');
       expect(frontendMembers).not.toContain(BUILD_STATE_FILE);
       expect(existsSync(plan.checksumPath)).toBe(true);
 
