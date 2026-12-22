@@ -52,6 +52,21 @@ request is validated; they can no longer be published.
 `apps/api/tests/integration/routes/app-plugin-contract.integration.test.ts`
 covers this and will keep passing once upstream does the conversion.
 
+## `elysia@2.0.0-rc.11`
+
+### The TypeBox fallback is logged as an Elysia bug (`warnMirrorFailure`)
+
+The native hub runs with code generation from strings disallowed. The AOT plugin does not capture the
+`exact-mirror` cleaner of a schema with a union inside a record: `collectMirrorUnions` skips record
+values, so its union count differs from `exact-mirror`'s. At run time `exact-mirror` then throws an
+`EvalError`, and Elysia cleans with TypeBox, which is correct, but first logs the whole schema and asks
+to report it. The patch returns early for an `EvalError`. It covers `src/` too, because the plugin
+bundles Elysia's TypeScript sources.
+
+**Drop when** `collectMirrorUnions` in `src/compile/aot-reconstruct.ts` follows record values. To check,
+build the hub without the patch and request `GET /api/settings/app`: the log must not contain
+`Failed to create exactMirror`.
+
 ## `@xterm/addon-webgl@0.19.0`
 
 A failing `WebglRenderer` constructor can leave canvases, observers, listeners

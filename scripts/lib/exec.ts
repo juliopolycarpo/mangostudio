@@ -38,17 +38,17 @@ export interface CaptureResult {
 /**
  * Spawn a command and capture its output instead of streaming it, so callers can
  * fold stdout/stderr into an error message or inspect the result. Inherits
- * process.env, optionally extended by `env`.
+ * process.env, optionally extended by `env`; with `inheritEnv: false` the child gets `env` alone.
  * // Usage: const { exitCode, stderr } = await captureCommand(['tar', '-czf', out, dir]);
  */
 export async function captureCommand(
   cmd: string[],
-  opts?: { cwd?: string; env?: Record<string, string> }
+  opts?: { cwd?: string; env?: Record<string, string>; inheritEnv?: boolean }
 ): Promise<CaptureResult> {
   const proc = Bun.spawn({
     cmd,
     cwd: opts?.cwd,
-    env: opts?.env ? { ...process.env, ...opts.env } : process.env,
+    env: opts?.inheritEnv === false ? opts.env : { ...process.env, ...opts?.env },
     stdout: 'pipe',
     stderr: 'pipe',
   });

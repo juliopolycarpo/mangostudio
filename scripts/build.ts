@@ -25,6 +25,7 @@ import {
   type BinaryCompilerMode,
   createTurboBuildCommand,
   discardStandaloneReadme,
+  elysiaAotEntry,
   frontendDistAsidePath,
   hubBuildConfig,
   hubCompileRoot,
@@ -36,12 +37,14 @@ import { writeEmbedModules } from './lib/embed-frontend';
 import { buildWithCleanFrontendOutputs } from './lib/frontend-workspace-outputs';
 import { hostReleasePlatform } from './lib/host-release-platform';
 import { discardHubBuildRecord, writeHubBuildRecord, writeHubCompileRecord } from './lib/hub-build';
+import { createIsolatedHubHome, isolatedHubEnv, removeIsolatedHubHome } from './lib/hub-process';
 import { preparedFrontendBuildStamp } from './lib/prepared-frontend';
 import { type BinaryTarget, runtimeBinaryName } from './lib/release-targets';
 import { resolveReleaseVersion } from './lib/release-version';
 import {
   assertNoUnexpectedArguments,
   captureCommand,
+  type CaptureResult,
   fatal,
   header,
   parseArgs,
@@ -59,6 +62,9 @@ import {
 import { stampRuntimeFile } from './lib/runtime-stamp';
 import { renderStandaloneReadme } from './lib/standalone-readme';
 import { standaloneRunnerScripts } from './lib/standalone-runners';
+
+/** The port in the captured app's configuration. Nothing listens during a compile. */
+const CAPTURE_PORT = 3001;
 
 interface BinaryBuildOptions {
   buildType: 'production' | 'development';
@@ -195,6 +201,32 @@ function withFrontendDistAside(
 }
 
 /**
+ * Runs `scripts/compile-hub.ts`. A native build imports the hub's app, so it gets the environment of
+ * an isolated hub: neither the configuration nor the secrets of this machine can reach the binary.
+ */
+async function compileHub(
+  config: Bun.BuildConfig,
+  compiler: BinaryCompilerMode
+): Promise<CaptureResult> {
+  // `--no-env-file`: Bun would read the `.env` in the working directory, `apps/api`, into the child.
+  const command = [process.execPath, '--no-env-file', join(ROOT_DIR, 'scripts/compile-hub.ts')];
+  const cwd = hubCompileRoot(compiler);
+  const elysiaApp = elysiaAotEntry(compiler);
+  if (!elysiaApp) return captureCommand([...command, JSON.stringify(config)], { cwd });
+
+  const home = createIsolatedHubHome();
+  try {
+    return await captureCommand([...command, JSON.stringify(config), elysiaApp], {
+      cwd,
+      env: isolatedHubEnv(home, CAPTURE_PORT),
+      inheritEnv: false,
+    });
+  } finally {
+    removeIsolatedHubHome(home);
+  }
+}
+
+/**
  * Compiles the hub entrypoint for one Bun target. The build stamp carries the
  * release version; the cargo runtime beside it is stamped with the same one
  * (`scripts/lib/runtime-stamp.ts`), because the protocol handshake refuses a
@@ -225,10 +257,7 @@ async function compileBinary(
       },
       order
     );
-    const { stdout, stderr, exitCode } = await captureCommand(
-      [process.execPath, join(ROOT_DIR, 'scripts/compile-hub.ts'), JSON.stringify(config)],
-      { cwd: hubCompileRoot(options.compiler) }
-    );
+    const { stdout, stderr, exitCode } = await compileHub(config, options.compiler);
     if (exitCode !== 0) {
       console.error(`❌ Failed to build ${basename(output)} for ${target.arch}:`);
       if (stderr.trim()) console.error(stderr.trim());

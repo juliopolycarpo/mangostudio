@@ -140,6 +140,9 @@ export function hubBuildConfig(
       outfile: context.outfile,
       aot: native,
       trim: native ? { remove: trimmedHubFeatures(context.platformId) } : true,
+      // Without the interpreter a string cannot run as code. This makes the attempt an `EvalError`,
+      // which TypeBox probes for and falls back on.
+      disallowCodeGenerationFromStrings: native,
       autoloadDotenv: false,
       autoloadBunfig: false,
       autoloadTsconfig: false,
@@ -147,6 +150,15 @@ export function hubBuildConfig(
       ...order,
     },
   };
+}
+
+/**
+ * The module whose routes Elysia's build plugin compiles ahead of time, or null when the plugin is
+ * not used. The bytecode hub keeps a JIT, so its routes compile when it runs.
+ * @example elysiaAotEntry('native') // '<root>/apps/api/src/app.ts'
+ */
+export function elysiaAotEntry(compiler: BinaryCompilerMode): string | null {
+  return compiler === 'native' ? join(hubCompileRoot(compiler), 'src/app.ts') : null;
 }
 
 /** The directory the hub compile runs in, which is also its bundle root. */

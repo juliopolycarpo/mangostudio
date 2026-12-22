@@ -1,0 +1,40 @@
+diff --git a/dist/type/validator/index.js b/dist/type/validator/index.js
+index cc052be37fb13ae1993475689370d7e5f0465608..0705020478623e460e49e2187b8ec33d0c5a28af 100644
+--- a/dist/type/validator/index.js
++++ b/dist/type/validator/index.js
+@@ -235,6 +235,8 @@ function schemaMayHaveAsyncRefine(node, seen = /* @__PURE__ */ new WeakSet()) {
+ 	return false;
+ }
+ function warnMirrorFailure(schema, error) {
++	// Code generation is off (Bun AOT without an interpreter): TypeBox cleaning is the expected path.
++	if (error instanceof EvalError) return;
+ 	console.warn("Failed to create exactMirror. Please report the following to https://github.com/elysiajs/elysia/issues");
+ 	let report;
+ 	try {
+diff --git a/dist/type/validator/index.mjs b/dist/type/validator/index.mjs
+index 01d54ff398273f1c16e8c76b9e1f28a52656df9f..2c2894a82b3307137a6778668dfaa66afa884404 100644
+--- a/dist/type/validator/index.mjs
++++ b/dist/type/validator/index.mjs
+@@ -235,6 +235,8 @@ function schemaMayHaveAsyncRefine(node, seen = /* @__PURE__ */ new WeakSet()) {
+ 	return false;
+ }
+ function warnMirrorFailure(schema, error) {
++	// Code generation is off (Bun AOT without an interpreter): TypeBox cleaning is the expected path.
++	if (error instanceof EvalError) return;
+ 	console.warn("Failed to create exactMirror. Please report the following to https://github.com/elysiajs/elysia/issues");
+ 	let report;
+ 	try {
+diff --git a/src/type/validator/index.ts b/src/type/validator/index.ts
+index 849189891b6d0055c381cb39b4d661a47f8f783f..e5f826fdfdc01ba4a2a07500234b90a9f2cacbfc 100644
+--- a/src/type/validator/index.ts
++++ b/src/type/validator/index.ts
+@@ -454,6 +454,9 @@ export function schemaMayHaveAsyncRefine(
+ }
+ 
+ function warnMirrorFailure(schema: unknown, error: unknown) {
++	// Code generation is off (Bun AOT without an interpreter): TypeBox cleaning is the expected path.
++	if (error instanceof EvalError) return
++
+ 	console.warn(
+ 		'Failed to create exactMirror. Please report the following to https://github.com/elysiajs/elysia/issues'
+ 	)

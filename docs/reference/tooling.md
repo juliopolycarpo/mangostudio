@@ -193,65 +193,48 @@ and `bun check -i` on Bun 1.5.0 pass the same reproduction.
 - `--affected` filtering in CI pipelines.
 - Package-specific Turbo configuration once the base graph is stable.
 
-## Elysia build-time AOT — evaluated, not adopted
+## Elysia build-time AOT
 
-Elysia 2 ships a Bun build plugin (`elysia/plugin/aot/bun`) that moves handler
-and validator compilation from process start to build time. It was measured
-against MangoStudio on 2026-08-13 and **not adopted**: it is correct here, but
-it buys nothing this repository can spend.
+The native hub is compiled with Elysia's build plugin (`elysia/plugin/aot/bun`). The plugin imports
+`apps/api/src/app.ts`, compiles its handlers and validators, and puts them in the bundle. A native hub
+has no JIT, so without the plugin Elysia builds the same code from strings when the hub runs and Bun
+interprets it. The `--compiler bytecode` fallback keeps its JIT and does not use the plugin.
 
-### What was measured
+Elysia 2.0.0-rc.11, Bun 1.5.0, linux-x64, `--production`, medians:
 
-Elysia `2.0.0-beta.4`, Bun `1.3.14`, linux-x64, ten runs per figure, each under
-a throwaway `HOME` and database. Both binaries were produced by the same
-programmatic `Bun.build({ compile })` call from the same source, so the only
-variable is the plugin.
+| Measure                                    |    Without |       With | Change |
+| ------------------------------------------ | ---------: | ---------: | -----: |
+| Hub binary (B)                             | 85,305,424 | 83,818,576 |  -1.7% |
+| First six authenticated API calls (5 runs) |    52.7 ms |    20.8 ms | -60.5% |
+| Hub CPU for 3,000 API calls (5 runs)       |   1,400 ms |   1,260 ms | -10.0% |
+| RSS 3 s after the first health answer (11) |  55,724 KB |  53,172 KB |  -4.6% |
+| Start to `/api/health` (11 runs)           |   142.4 ms |   140.6 ms |  noise |
 
-| Measure                       |      JIT |      AOT | Delta | Gate        | Result |
-| ----------------------------- | -------: | -------: | ----: | ----------- | ------ |
-| Cold start → `/api/health`    |   980 ms |  1001 ms | +2.1% | ≥10% gain   | fail   |
-| Warm start → `/api/health`    |   898 ms |   907 ms | +1.0% | ≥10% gain   | fail   |
-| First schema-backed request   |   196 ms |   193 ms | −2.0% | not slower  | noise  |
-| Compile duration (per target) |  1094 ms |  4049 ms | +270% | ≤20% growth | fail   |
-| Binary size                   | 111.2 MB | 113.2 MB | +1.8% | ≤5% growth  | pass   |
-| Peak RSS during startup       |   152 MB |   157 MB | +2.7% | —           | —      |
+The plugin's output adds about 6.8 MB. Nothing is left that needs code built from a string, so the build
+also removes Bun's interpreter, which saves more than that, and turns such code into an `EvalError`.
 
-Reproduce the startup halves with `scripts/bench/startup.ts` against two
-binaries; see `scripts/README.md`.
+What keeps it safe:
 
-### Why there is nothing to win
+- `strip: true` fails the build when a route is not covered. Routes must be declared in `app.ts` or
+  what it imports: one added later, as the frontend's used to be, has no compiler to run it.
+- `scripts/lib/hub-trim.ts` searches the bundle for `Function`, `eval` and string workers, and fails
+  the build when it finds one outside the packages it lists as working without them. It reads names,
+  so a constructor reached another way, such as `(() => {}).constructor`, is not caught.
+- The capture imports the app, so it reads the hub's configuration. `scripts/build.ts` gives it a
+  throwaway home and an allowlisted environment without `.env` files, and
+  `apps/api/tests/integration/server/app-import-side-effects.integration.test.ts` pins that the import
+  opens no database.
 
-Startup is not spent in Elysia. It goes to migrations, opening SQLite, Better
-Auth initialization, and evaluating a ~111 MB bundle. Route compilation is a
-small enough slice that removing it entirely stays inside run-to-run noise —
-which is also why the AOT binary measured marginally _slower_: it carries a
-larger manifest to load.
+Two limits:
 
-### What the evaluation did establish
+- Validators with a coercion or codec schema report the failing field of a 422 coarsely. The hub's error
+  handler never sends field detail, so no response changes.
+- The plugin does not capture the response cleaner of a schema that holds a union inside a record: seven
+  schemas, among them the app settings. TypeBox cleans those. The keys come out in another order, and
+  `patches/README.md` explains the patch that keeps Elysia from logging it.
 
-The plugin is not broken here. Both binaries served a byte-identical OpenAPI
-document with the same 188 operations, so route and contract parity is not the
-objection. Three findings are worth keeping:
-
-- The capture step **imports the app inside the build process**. Anything the
-  app does at import time therefore happens during a build — which is how the
-  eager `getDb()` defaults in the repository factories were found, and why
-  `apps/api/tests/integration/server/app-import-side-effects.integration.test.ts`
-  now pins that importing the app opens no database.
-- Sealed validators carrying a coercion or codec schema report their 422 field
-  detail coarsely. That is 15 routes — across api-keys, environments,
-  external-agents, git, library, respond, settings, and tool-identities —
-  trading error-message precision for the compile-time win. The plugin only
-  says so under `verbose: true`, so adopting it without that flag would ship
-  the coarser errors silently.
-- `scripts/build.ts` shells out to the `bun build` CLI, which has no plugin
-  flag. Adopting AOT means moving binary compilation to programmatic
-  `Bun.build({ compile })` for every target — a build-pipeline rewrite that the
-  measurements above do not pay for.
-
-Revisit if Elysia's own startup share grows, if migrations and bundle
-evaluation stop dominating, or if a target appears (workerd) where runtime JIT
-is unavailable rather than merely slower.
+An evaluation on 2026-08-13 (Elysia 2.0.0-beta.4, Bun 1.3.14) rejected the plugin: that hub ran on a JIT,
+so it only made the binary larger.
 
 ## `Bun.Archive` — adopted for reading, rejected for writing
 

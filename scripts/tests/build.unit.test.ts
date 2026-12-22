@@ -11,6 +11,7 @@ import {
   binaryCompileTsconfig,
   createTurboBuildCommand,
   discardStandaloneReadme,
+  elysiaAotEntry,
   frontendDistAsidePath,
   hubBuildConfig,
   type HubBuildContext,
@@ -421,12 +422,22 @@ describe('build script', () => {
       sourcemap: 'external',
       minify: true,
       bytecode: false,
-      compile: { aot: true, target: 'bun-linux-x64-musl', outfile: '/out/mangostudio' },
+      compile: {
+        aot: true,
+        target: 'bun-linux-x64-musl',
+        outfile: '/out/mangostudio',
+        disallowCodeGenerationFromStrings: true,
+      },
     });
     expect(compileOptions(production).trim).toEqual({
       remove: trimmedHubFeatures('linux-x64-musl'),
     });
     expect(hubBuildConfig({ ...HUB_BUILD, buildType: 'development' }).minify).toBe(false);
+  });
+
+  test('compiles the routes of the hub app into native hubs only', () => {
+    expect(elysiaAotEntry('native')).toBe(join(ROOT_DIR, 'apps/api/src/app.ts'));
+    expect(elysiaAotEntry('bytecode')).toBeNull();
   });
 
   test('adds the AOT order options to the compile', () => {
@@ -490,7 +501,7 @@ describe('build script', () => {
       sourcemap: 'external',
       minify: true,
       bytecode: true,
-      compile: { aot: false, trim: true },
+      compile: { aot: false, trim: true, disallowCodeGenerationFromStrings: false },
     });
     expect(hubCompileRoot('bytecode')).toBe(ROOT_DIR);
   });
