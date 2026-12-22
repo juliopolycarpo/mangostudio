@@ -155,8 +155,7 @@ jobs:
     needs: [resolve, policy, fresh]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

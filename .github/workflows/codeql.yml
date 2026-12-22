@@ -40,8 +40,7 @@ jobs:
     # old the newest Rust analysis on main can get and keeps alerts current.
     name: Detect CodeQL-relevant changes
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       contents: read # checkout of the full history the coverage diff needs
       security-events: read # list main's code scanning analyses

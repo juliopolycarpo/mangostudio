@@ -150,7 +150,7 @@ jobs:
         with:
           bun-version-file: ${{ runner.temp }}/release-trust/.bun-version
 
-      # Bun replaces canary assets in place. A download can land during upload.
+      # One retry for a transient download failure.
       - name: Wait before retrying trusted Bun setup
         if: steps.trusted-bun.outcome == 'failure'
         shell: bash
@@ -274,8 +274,7 @@ jobs:
     name: Verify built Linux binary
     needs: build
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       actions: read # list and download this run's distribution artifact with gh
       attestations: read # fetch build provenance for gh attestation verify

@@ -42,9 +42,8 @@ jobs:
   windows-tests:
     name: Windows API and scripts tests
     runs-on: windows-latest
-    # Bun setup can wait four minutes for a republished canary asset. Around
-    # it: a cold Windows cargo build of the runtime, then the two lanes, which
-    # run together in 5 to 7 minutes.
+    # A cold Windows cargo build of the runtime, then the two lanes, which run
+    # together in 5 to 7 minutes.
     timeout-minutes: 50
     defaults:
       run:

@@ -313,8 +313,8 @@ the prepared build and checkout are clean, name the same HEAD and use the same
 build mode. It retains the original build time and regenerates absolute embed
 paths on each native host. Each producer uses a frozen dependency install from
 the same source and lockfile. Native compilation uses the running Bun and its
-runtime; it downloads no cross-target Bun runtime, and `--refresh-runtimes` has
-no effect. `.bun-version` pins the released Bun every host installs.
+runtime; it downloads no cross-target Bun runtime. `.bun-version` pins the released
+Bun every host installs.
 
 Each Rust producer records the source SHA, version, Cargo profile, and
 executable digest. When a producer cross-links a runtime, a separate job on

@@ -31,7 +31,7 @@ scripts/
 ├── changelog-separators.ts
 │                     Repair historical release separators only (--check for read-only validation)
 ├── bench/            Hermetic performance measurement (startup.ts, runtime-handshake.ts, grep.ts, runtime-results.ts, library-walk.ts + its fixture plans)
-├── ci/               Dependency-free workflow steps (gate evaluation, distribution identity, cross-runtime fetch, test-shard and timings merge, Rust lane relevance and qualification selection, frontend bundle report and first-load budget, PR title check against cliff.toml's commit types)
+├── ci/               Dependency-free workflow steps (gate evaluation, distribution identity, test-shard and timings merge, Rust lane relevance and qualification selection, frontend bundle report and first-load budget, PR title check against cliff.toml's commit types)
 ├── lib/              Shared toolkit (see below)
 ├── examples/         Runnable maintainer samples (dependency-free Bun scripts)
 ├── install/          Canonical installers (install.sh, install.ps1): staged by current release automation and embedded in the hub binary
@@ -52,41 +52,41 @@ The full Rust protocol gates run separately through `bun run protocol:check`.
 `lib/runner.ts` is a barrel re-exporting focused, single-concern modules — prefer
 importing the specific module in new code:
 
-| Module                    | Concern                                                                                                  |
-| ------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `log.ts`                  | Leveled console output + ANSI colors                                                                     |
-| `args.ts`                 | CLI argument + workspace-selection parsing                                                               |
-| `git.ts`                  | Change detection (`Bun.spawnSync`), workspace mapping                                                    |
-| `exec.ts`                 | `runCommand`, `captureCommand`, `mapWithConcurrency`, `archiveConcurrency`, `runParallel`, `runTask`     |
-| `process-tree.ts`         | Child limit and cancellation behind `runCommand`: process groups on POSIX, a job object on Windows       |
-| `summary.ts`              | Pass/fail reporting + exit handling                                                                      |
-| `github-retry.ts`         | One retry policy for GitHub reads over `fetch` and `gh`, async or blocking; built-ins, safe pre-install  |
-| `fs.ts`                   | Cross-platform `removePaths` (no spawned `rm`)                                                           |
-| `fs-assert.ts`            | `assertFile`/`assertDirectory` (throw) + `fileError` (collect)                                           |
-| `script-guards.ts`        | Dependency-free JSON object and integer guards (one failure format), SHA-256 digests, `toPosixPath`      |
-| `config.ts`               | Workspace definitions + root lint/format path lists                                                      |
-| `import-cycles.ts`        | TypeScript-resolved JS/TS graph scan shared by workspace checks and QA                                   |
-| `import-cycle-command.ts` | Builds the scanner's argv without loading the compiler                                                   |
-| `source-scans.ts`         | The source scans `check` runs as separate processes, and their commands                                  |
-| `source-scan-paths.ts`    | Which files each source scan enumerates from disk; the scans and their pass stamp both call it           |
-| `source-scan-stamp.ts`    | Input files, facts and the shared digest behind the seven source scans' pass stamps                      |
-| `file-hash-cache.ts`      | Persistent per-file SHA-256 cache (stat-validated) that the source scan digest reads through             |
-| `changelog.ts`            | git-cliff arg/format logic (wrapped behind a project API)                                                |
-| `npm-pack.ts`             | npm distribution manifest builders                                                                       |
-| `release-version.ts`      | Canonical release version resolver + lockstep consistency check                                          |
-| `prepare-release.ts`      | Two-phase lockstep version bump for release preparation                                                  |
-| `bun-cross-runtime.ts`    | Per-target Bun runtime for `--compile` when `.bun-version` names a channel                               |
-| `runtime-build.ts`        | Cargo runtime per release target: triple map, glibc floor, prebuilt-dir resolution, staged-binary checks |
-| `executable-header.ts`    | ELF / Mach-O / PE header reader: format, CPU, ELF interpreter, highest `GLIBC_` version                  |
-| `test-workers.ts`         | Test-lane worker plan, weighted partition, strict verdict, JUnit merge (+ test-worker-process.ts)        |
-| `test-lane-weights.ts`    | Tracked per-file weights that balance the root and API integration lanes' workers and CI shards          |
-| `weighted-shard.ts`       | Rewrites a `--shard=i/N` lane command into the shard's weighted file list                                |
-| `junit-report.ts`         | Reads Bun's JUnit XML; shared by the QA gate and the worker lanes                                        |
-| `actions-lint/`           | Pinned workflow static analysis: manifest, bootstrap, tasks                                              |
-| `pass-stamp.ts`           | Local "this task passed for these inputs" stamps: key, read, write, run-or-replay                        |
-| `protocol-test-stamp.ts`  | Input files and facts behind the TypeScript protocol suite's pass stamp                                  |
-| `crate-inputs.ts`         | Files a Rust crate reads from outside its directory (lane coverage test, stamp inputs)                   |
-| `rust-workspace-lane.ts`  | Opt-in `--rust` lane: cargo commands, scoped-run selection, tool probe, clean paths, stamp inputs        |
+| Module                     | Concern                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `log.ts`                   | Leveled console output + ANSI colors                                                                     |
+| `args.ts`                  | CLI argument + workspace-selection parsing                                                               |
+| `git.ts`                   | Change detection (`Bun.spawnSync`), workspace mapping                                                    |
+| `exec.ts`                  | `runCommand`, `captureCommand`, `mapWithConcurrency`, `archiveConcurrency`, `runParallel`, `runTask`     |
+| `process-tree.ts`          | Child limit and cancellation behind `runCommand`: process groups on POSIX, a job object on Windows       |
+| `summary.ts`               | Pass/fail reporting + exit handling                                                                      |
+| `github-retry.ts`          | One retry policy for GitHub reads over `fetch` and `gh`, async or blocking; built-ins, safe pre-install  |
+| `fs.ts`                    | Cross-platform `removePaths` (no spawned `rm`)                                                           |
+| `fs-assert.ts`             | `assertFile`/`assertDirectory` (throw) + `fileError` (collect)                                           |
+| `script-guards.ts`         | Dependency-free JSON object and integer guards (one failure format), SHA-256 digests, `toPosixPath`      |
+| `config.ts`                | Workspace definitions + root lint/format path lists                                                      |
+| `import-cycles.ts`         | TypeScript-resolved JS/TS graph scan shared by workspace checks and QA                                   |
+| `import-cycle-command.ts`  | Builds the scanner's argv without loading the compiler                                                   |
+| `source-scans.ts`          | The source scans `check` runs as separate processes, and their commands                                  |
+| `source-scan-paths.ts`     | Which files each source scan enumerates from disk; the scans and their pass stamp both call it           |
+| `source-scan-stamp.ts`     | Input files, facts and the shared digest behind the seven source scans' pass stamps                      |
+| `file-hash-cache.ts`       | Persistent per-file SHA-256 cache (stat-validated) that the source scan digest reads through             |
+| `changelog.ts`             | git-cliff arg/format logic (wrapped behind a project API)                                                |
+| `npm-pack.ts`              | npm distribution manifest builders                                                                       |
+| `release-version.ts`       | Canonical release version resolver + lockstep consistency check                                          |
+| `prepare-release.ts`       | Two-phase lockstep version bump for release preparation                                                  |
+| `host-release-platform.ts` | Release target of the machine running a script, libc included                                            |
+| `runtime-build.ts`         | Cargo runtime per release target: triple map, glibc floor, prebuilt-dir resolution, staged-binary checks |
+| `executable-header.ts`     | ELF / Mach-O / PE header reader: format, CPU, ELF interpreter, highest `GLIBC_` version                  |
+| `test-workers.ts`          | Test-lane worker plan, weighted partition, strict verdict, JUnit merge (+ test-worker-process.ts)        |
+| `test-lane-weights.ts`     | Tracked per-file weights that balance the root and API integration lanes' workers and CI shards          |
+| `weighted-shard.ts`        | Rewrites a `--shard=i/N` lane command into the shard's weighted file list                                |
+| `junit-report.ts`          | Reads Bun's JUnit XML; shared by the QA gate and the worker lanes                                        |
+| `actions-lint/`            | Pinned workflow static analysis: manifest, bootstrap, tasks                                              |
+| `pass-stamp.ts`            | Local "this task passed for these inputs" stamps: key, read, write, run-or-replay                        |
+| `protocol-test-stamp.ts`   | Input files and facts behind the TypeScript protocol suite's pass stamp                                  |
+| `crate-inputs.ts`          | Files a Rust crate reads from outside its directory (lane coverage test, stamp inputs)                   |
+| `rust-workspace-lane.ts`   | Opt-in `--rust` lane: cargo commands, scoped-run selection, tool probe, clean paths, stamp inputs        |
 
 Workspace `check:quick` scripts run cacheable Bun lint and format checks. The lint key
 includes the workspace's VCS inputs, upstream workspace sources through `transit`,
@@ -223,8 +223,7 @@ beside it is deleted); it is never committed, because any code change invalidate
 the compile receipt's `aotOrderSha256`.
 
 Native builds use the running compiler and its runtime, without downloading a
-cross-target Bun runtime; `--refresh-runtimes` has no effect on native builds.
-`.bun-version` pins a released Bun. Per-target compiler receipts
+cross-target Bun runtime. `.bun-version` pins a released Bun. Per-target compiler receipts
 record the executable version, revision and SHA-256 used by each producer.
 
 `--reuse-frontend` accepts a prepared `apps/frontend/dist/build-info.json` only

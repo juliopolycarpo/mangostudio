@@ -66,8 +66,7 @@ jobs:
   sources:
     name: Resolve immutable qualification sources
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read # list the last successful scheduled run for the skip decision

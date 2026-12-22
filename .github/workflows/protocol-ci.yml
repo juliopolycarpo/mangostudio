@@ -57,8 +57,7 @@ jobs:
   changes:
     name: Detect protocol changes
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     # A job-level block replaces the workflow's, so contents stays. The pull
     # request read is for the lane-set step's label lookup.
     permissions:
@@ -295,8 +294,7 @@ jobs:
     needs: [changes, typescript, rust, interop, deny, schema-equality]
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

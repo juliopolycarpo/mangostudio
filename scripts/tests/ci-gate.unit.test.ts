@@ -56,42 +56,6 @@ describe('Integration branch coverage', () => {
   );
 });
 
-describe('cross-runtime metadata credentials', () => {
-  test.each([
-    [
-      '.github/workflows/distribution-build.yml',
-      'hub',
-      'Build native hub',
-      'bun run build --binary',
-      'scripts/build.ts',
-    ],
-    [
-      '.github/workflows/ci.yml',
-      'cross-runtimes',
-      'Resolve every target runtime from a cold cache',
-      'bun ./scripts/ci/verify-cross-runtimes.ts',
-      'scripts/ci/verify-cross-runtimes.ts',
-    ],
-    [
-      '.github/workflows/cross-runtime-nightly.yml',
-      'cold-fetch',
-      'Resolve every target runtime from a cold cache',
-      'bun ./scripts/ci/verify-cross-runtimes.ts',
-      'scripts/ci/verify-cross-runtimes.ts',
-    ],
-  ])(
-    '%s passes the GitHub token to its metadata consumer',
-    (workflowPath, job, stepName, command, consumer) => {
-      const steps = extractStepBlocks(extractJobBlock(readText(workflowPath), job));
-      const step = steps.find((entry) => entry.includes(`name: ${stepName}`));
-      expect(step, `expected ${stepName} in ${workflowPath}`).toBeDefined();
-      expect(step).toContain(command);
-      expect(step).toContain(`GITHUB_TOKEN: ${EXPR} github.token }}`);
-      expect(readText(consumer)).toContain('githubToken: process.env.GITHUB_TOKEN');
-    }
-  );
-});
-
 describe('gate result evaluation', () => {
   const skips = parseAllowedSkips('qa-metrics');
 
@@ -251,7 +215,6 @@ describe('ci.yml trigger and concurrency policy', () => {
     expect(settled.sort()).toEqual([
       'changes',
       'check/check',
-      'cross-runtimes',
       'dependency-audit/audit',
       'dependency-audit/cargo-audit',
       'local-runtime/build',
@@ -333,14 +296,6 @@ describe('CI / Gate aggregate', () => {
     for (const job of ['distribution', 'smoke', 'smoke-container']) {
       expect(extractJobBlock(workflow, job), job).toContain(relevanceIf);
     }
-  });
-
-  test('the canary cross-runtime download is bounded and gates CI', () => {
-    const job = extractJobBlock(workflow, 'cross-runtimes');
-    expect(job).toContain('timeout-minutes: 9');
-    expect(job).toContain('bun ./scripts/ci/verify-cross-runtimes.ts');
-    expect(parseNeedsList(extractJobBlock(workflow, 'gate-unique'))).toContain('cross-runtimes');
-    expect(parseNeedsList(extractJobBlock(workflow, 'gate-unique'))).toContain('cross-runtimes');
   });
 
   test('non-pull_request events treat every lane as relevant', () => {

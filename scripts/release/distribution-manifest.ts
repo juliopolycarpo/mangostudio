@@ -3,7 +3,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { bunCompiledRuntimes, bunCrossCompileChannel } from '../lib/bun-cross-runtime';
 import { ROOT_DIR } from '../lib/config';
 import {
   createDistributionManifest,
@@ -13,6 +12,7 @@ import {
   type HubCompilerProvenance,
   parseRuntimeProfile,
   readDistributionManifest,
+  releasedBunRuntimes,
   type RuntimeProfile,
   validateDistributionManifest,
 } from '../lib/distribution-manifest';
@@ -137,7 +137,7 @@ async function main(): Promise<void> {
 
   header('Create distribution manifest');
   const records = readHubBuildRecords(ROOT_DIR);
-  const runtimes = await bunCompiledRuntimes(await bunCrossCompileChannel());
+  const runtimes = releasedBunRuntimes(Bun.revision);
   for (const record of records) {
     if (record.sourceSha !== sourceSha || record.version !== packageVersion) {
       throw new Error(
@@ -162,10 +162,6 @@ async function main(): Promise<void> {
     bunVersion: Bun.version,
     bunRevision: Bun.revision,
     runtimeProfile: parseRuntimeProfile(requiredEnv('RUNTIME_PROFILE')),
-    // Reads what the build already resolved, per target, and records nothing for
-    // a target it did not build — a `--platform`-limited run leaves most of them
-    // unbuilt, and the honest answer for those is that this build produced no
-    // runtime for them at all.
     bunRuntimes: runtimes,
     hubCompilers: Object.fromEntries(
       records.map((record) => [

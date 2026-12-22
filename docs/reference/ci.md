@@ -99,16 +99,16 @@ re-derives the author. The step needs `pull-requests: read` (job-level, with
 **What a light run keeps and drops.** Minutes are runner minutes from the check-run
 durations of six Dependabot pull requests (#2185, #2689 to #2693), rounded up per job:
 
-| Workflow lane                                                                                                                                                    | Light                     | Full minutes seen |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------- |
-| CI: Check, Dependency Audit (with the cargo advisory audit), Local Runtime, Test shards, Build, Browser smoke, Rust Coverage (Ubuntu), QA Metrics, Cross-runtime | kept                      | 25 to 33          |
-| CI: Distribution (eight targets), Smoke — Binary, Smoke — Container                                                                                              | dropped                   | 45 to 68          |
-| CI: Release Dry Run lanes                                                                                                                                        | dropped, the gate reports | 2 to 6            |
-| Cargo Shim: Workspace (Ubuntu), Runtime clippy (musl)                                                                                                            | kept                      | 2 to 10           |
-| Cargo Shim: Workspace (macOS, Windows, Windows ARM64), real-binary qualification                                                                                 | dropped                   | 9 to 35           |
-| Protocol CI: every Ubuntu lane (TypeScript, Rust, Interop, cargo-deny, schema equality)                                                                          | kept                      | 2 to 12           |
-| Protocol CI: macOS and Windows legs of Rust and Interop                                                                                                          | dropped                   | 0 to 19           |
-| Dependency Review, CodeQL, labeler, PR title, Windows PR Tests                                                                                                   | unchanged                 |                   |
+| Workflow lane                                                                                                                                     | Light                     | Full minutes seen |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------- |
+| CI: Check, Dependency Audit (with the cargo advisory audit), Local Runtime, Test shards, Build, Browser smoke, Rust Coverage (Ubuntu), QA Metrics | kept                      | 25 to 33          |
+| CI: Distribution (eight targets), Smoke — Binary, Smoke — Container                                                                               | dropped                   | 45 to 68          |
+| CI: Release Dry Run lanes                                                                                                                         | dropped, the gate reports | 2 to 6            |
+| Cargo Shim: Workspace (Ubuntu), Runtime clippy (musl)                                                                                             | kept                      | 2 to 10           |
+| Cargo Shim: Workspace (macOS, Windows, Windows ARM64), real-binary qualification                                                                  | dropped                   | 9 to 35           |
+| Protocol CI: every Ubuntu lane (TypeScript, Rust, Interop, cargo-deny, schema equality)                                                           | kept                      | 2 to 12           |
+| Protocol CI: macOS and Windows legs of Rust and Interop                                                                                           | dropped                   | 0 to 19           |
+| Dependency Review, CodeQL, labeler, PR title, Windows PR Tests                                                                                    | unchanged                 |                   |
 
 Light cost 432 runner minutes across those six pull requests against 981 for the full set
 (56% less): bun bumps 107 to 53, cargo bumps 188 to 74, 204 to 96 and 204 to 89, and an
@@ -426,7 +426,7 @@ runs are predictable and a newer commit always supersedes an older one:
   Only `push` and `pull_request` runs cancel: Canary accepts only a main `push`
   run, so a cron or manual dispatch on `main` queues behind it instead.
   A main push run also waits five minutes before its first job: every job
-  without `needs` (Preflight, Cross-runtime download, and the jobs of the
+  without `needs` (Preflight, and the jobs of the
   called Check, Dependency Audit and Local Runtime workflows) names the
   `main-ci-settle` environment, whose wait timer holds the run without a
   runner, so a push that lands in that window cancels it before it costs
@@ -439,7 +439,7 @@ runs are predictable and a newer commit always supersedes an older one:
   retains original version approvals, and checks channel ancestry inside each
   publisher before writes. Cancellation or failure can leave partial publication.
 - **Scheduled workflows.** Cron-driven runs other than Canary never cancel in progress.
-- **Diagnostics queue.** `cross-runtime-nightly.yml`, `protocol-fuzz.yml` and
+- **Diagnostics queue.** `protocol-fuzz.yml` and
   `randomized-order-nightly.yml` are cron or manual runs that nothing else waits on.
   They share `concurrency: { group: diagnostics, queue: max }`, so one runs at a
   time and the others wait in arrival order (up to 100 pending) instead of taking
@@ -754,7 +754,7 @@ whose import graph stays inside the checkout (no `node_modules`).
 | `smoke-binary.yml` | `binary` (`rebuild`) | `setup-mango` (full toolchain) |
 
 `setup-bun` is the local composite at `.github/actions/setup-bun`. It wraps
-`oven-sh/setup-bun` with two retries, after 60 and 180 seconds, for transient canary download
+`oven-sh/setup-bun` with one retry after 45 seconds for transient download
 failures, and `setup-mango` calls it too. Do not call `oven-sh/setup-bun`
 from a workflow; `bun-toolchain.unit.test.ts` allows only the release trust
 bootstraps, which cannot load an action from an unverified tag.

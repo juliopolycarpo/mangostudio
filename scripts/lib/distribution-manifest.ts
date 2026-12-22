@@ -51,27 +51,37 @@ export function parseRuntimeProfile(value: unknown): RuntimeProfile {
 /**
  * Which Bun ended up inside one target's binaries.
  *
- * Part of the manifest's recorded shape, so it lives here rather than in
- * `bun-cross-runtime.ts`, which produces it and imports this module.
- *
- * A foreign runtime cannot be executed here to ask its revision, so the two
- * sources answer with what each can actually prove: the host's own target is
- * compiled against the running Bun and reports its revision exactly, while a
- * fetched one is identified by the digest that was verified before it was used.
+ * `.bun-version` pins a released Bun, so the writer only records `host`. The
+ * `channel` source, `sha256` and `tagAdvanced` remain part of schema 5, which
+ * readers validate.
  */
 export interface BunRuntimeProvenance {
   readonly source: 'host' | 'channel';
-  /** Full 40-character revision. Known only for the running Bun. */
+  /** Full 40-character revision of the running Bun; null for a `channel` record. */
   readonly revision: string | null;
-  /** SHA-256 of the verified channel asset. Null for the host's own runtime. */
+  /** Digest of a `channel` runtime; null for `host`. */
   readonly sha256: string | null;
-  /**
-   * The channel tag moved while this asset was downloading: the digest published
-   * when the listing was read did not match the bytes that arrived, and a fresh
-   * listing did. Harmless on its own, and the reason binaries from one build can
-   * carry different Bun commits.
-   */
+  /** Whether a `channel` tag moved while its runtime was fetched. */
   readonly tagAdvanced: boolean;
+}
+
+/**
+ * Provenance for a released Bun: `bun build --compile` downloads the runtime
+ * matching the running version, so every target carries that build.
+ * `revision` is the full sha from `Bun.revision`, not the short `bun --revision`.
+ *
+ * @example
+ * releasedBunRuntimes(Bun.revision)['linux-x64']?.source; // 'host'
+ */
+export function releasedBunRuntimes(
+  revision: string
+): Partial<Record<ReleasePlatformId, BunRuntimeProvenance>> {
+  return Object.fromEntries(
+    ALL_BINARY_TARGETS.map((target) => [
+      target.arch,
+      { source: 'host', revision, sha256: null, tagAdvanced: false },
+    ])
+  );
 }
 
 /** The exact compiler executable that produced one target's hub. */

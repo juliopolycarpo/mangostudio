@@ -454,7 +454,6 @@ describe('workflow hygiene', () => {
   // release step reads. They share one FIFO group so they wait for each other
   // instead of competing with pull request CI for the runner cap.
   const DIAGNOSTIC_WORKFLOWS = [
-    '.github/workflows/cross-runtime-nightly.yml',
     '.github/workflows/protocol-fuzz.yml',
     '.github/workflows/randomized-order-nightly.yml',
   ];

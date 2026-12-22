@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { hostReleasePlatform } from '../lib/bun-cross-runtime';
+import { hostReleasePlatform } from '../lib/host-release-platform';
 import { readReleaseStamp, stampRuntimeFile } from '../lib/runtime-stamp';
 import { FakeNativeBuildInputs } from './support/fake-native-build-inputs';
 
