@@ -21,7 +21,7 @@
  * a process killed before it could clean up still leaves nothing behind.
  */
 
-import { readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { basename, join } from 'node:path';
 
@@ -260,6 +260,18 @@ function writeTestGitConfig(root: string): void {
   writeFileSync(join(root, '.gitconfig'), TEST_GIT_CONFIG);
 }
 
+/**
+ * Creates the `APPDATA` and `LOCALAPPDATA` directories inside `root`. Windows finds them for a
+ * program only when they exist, and Turbo exits with "Global config path not found" when they do
+ * not. A PowerShell child creates both, so without this a lane passes or fails by test order.
+ */
+function createAppDataDirectories(root: string): void {
+  const { APPDATA, LOCALAPPDATA } = fixtureHomeEnv(root);
+  for (const directory of [APPDATA, LOCALAPPDATA]) {
+    if (directory) mkdirSync(directory, { recursive: true });
+  }
+}
+
 /** Removes a test home, after proving it is one. */
 function removeTestHome(root: string, host: TemporaryHomeHost = launcherHost()): void {
   removeTemporaryHome(root, TEST_HOME_KIND, host);
@@ -341,6 +353,7 @@ export async function runWithTestHome(
   try {
     root = createTestHome(tempHost);
     writeTestGitConfig(root);
+    createAppDataDirectories(root);
     const child = dependencies.spawn(
       // The same Bun that runs the launcher, not whatever PATH says next.
       [program === 'bun' ? process.execPath : program, ...args],
