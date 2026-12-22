@@ -321,7 +321,6 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ inputs.version }}
-          GITHUB_TOKEN: ${{ github.token }}
           AOT_ORDER_FLAG: ${{ steps.aot.outputs.flag }}
           AOT_RUNTIME_DIR: ${{ steps.aot.outputs.runtime_dir }}
         run: bun run build --binary --hub-only --platform "$PLATFORM" --reuse-frontend ${AOT_ORDER_FLAG:+"$AOT_ORDER_FLAG"}
@@ -330,7 +329,6 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
           VERSION: ${{ inputs.version }}
-          GITHUB_TOKEN: ${{ github.token }}
           FRONTEND_ARTIFACT: ${{ inputs.frontend_artifact }}
           PRODUCER_BUN_REVISION: ${{ inputs.frontend_bun_revision }}
           AOT_ORDER_FLAG: ${{ steps.aot.outputs.flag }}
@@ -342,7 +340,7 @@ jobs:
           set -euo pipefail
           BUN_CHANNEL="$(tr -d '\r\n' < .bun-version)"
           docker run --rm -v "$PWD:/workspace" -w /workspace \
-            -e VERSION -e PLATFORM -e GITHUB_TOKEN -e FRONTEND_ARTIFACT -e PRODUCER_BUN_REVISION -e AOT_ORDER_FLAG -e AOT_RUNTIME_DIR \
+            -e VERSION -e PLATFORM -e FRONTEND_ARTIFACT -e PRODUCER_BUN_REVISION -e AOT_ORDER_FLAG -e AOT_RUNTIME_DIR \
             "oven/bun:${BUN_CHANNEL}-alpine" sh -ec '
               apk add --no-cache git bash libstdc++ libgcc
               git config --global --add safe.directory /workspace

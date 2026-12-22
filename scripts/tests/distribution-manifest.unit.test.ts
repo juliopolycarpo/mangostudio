@@ -10,6 +10,7 @@ import {
   distributionArtifactName,
   parseDistributionManifest,
   parseRuntimeProfile,
+  releasedBunRuntimes,
   type RuntimeProfile,
   validateDistributionManifest,
 } from '../lib/distribution-manifest';
@@ -88,6 +89,25 @@ function fixture(runtimeProfile: RuntimeProfile = 'shipping'): {
     }),
   };
 }
+
+describe('releasedBunRuntimes', () => {
+  test('credits every release target to the revision it is given', () => {
+    const revision = 'f'.repeat(40);
+    const runtimes = releasedBunRuntimes(revision);
+
+    expect(Object.keys(runtimes).sort()).toEqual(
+      ALL_BINARY_TARGETS.map((target) => target.arch).sort()
+    );
+    for (const [id, runtime] of Object.entries(runtimes)) {
+      expect(runtime, id).toEqual({
+        source: 'host',
+        revision,
+        sha256: null,
+        tagAdvanced: false,
+      });
+    }
+  });
+});
 
 describe('distribution manifest', () => {
   test('rejects traversal and absolute bundle entries before extraction', () => {
@@ -254,9 +274,8 @@ describe('distribution manifest', () => {
   });
 
   test('records what each target was compiled against, and nothing for the rest', () => {
-    // One field cannot describe eight independently fetched runtimes, and a
-    // foreign one cannot be executed here to be asked its revision — so each
-    // source is recorded by the only identity it can prove.
+    // Schema 5 keeps one record per target, each identified by what its source
+    // can prove: a revision for `host`, a digest for `channel`.
     const { manifest } = fixture();
     const byId = new Map(manifest.targets.map((target) => [target.id, target.bunRuntime]));
 

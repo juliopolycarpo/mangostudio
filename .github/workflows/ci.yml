@@ -52,8 +52,7 @@ jobs:
     environment:
       name: ${{ github.event_name == 'push' && 'main-ci-settle' || '' }}
       deployment: false
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     # A job-level block replaces the workflow's, so contents stays. The pull
     # request read is for the lane-set step's label lookup; a Dependabot
     # `pull_request` token may hold it, and no secret is involved.
@@ -231,25 +230,6 @@ jobs:
       frontend_artifact: ${{ needs.build.outputs.artifact }}
       frontend_bun_revision: ${{ needs.build.outputs.bun_revision }}
 
-  cross-runtimes:
-    name: Cross-runtime download
-    runs-on: ubuntu-latest
-    # Settle timer on a main push; see Preflight.
-    environment:
-      name: ${{ github.event_name == 'push' && 'main-ci-settle' || '' }}
-      deployment: false
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup-bun
-      - name: Resolve every target runtime from a cold cache
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bun ./scripts/ci/verify-cross-runtimes.ts
-
   check:
     name: Check
     uses: $/.github/workflows/lint.yml
@@ -386,7 +366,6 @@ jobs:
       [
         changes,
         distribution,
-        cross-runtimes,
         release-dry-run,
         check,
         dependency-audit,
@@ -401,8 +380,7 @@ jobs:
       ]
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    # Bun setup can wait four minutes for a republished canary asset.
-    timeout-minutes: 9
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read # advisory cache usage only

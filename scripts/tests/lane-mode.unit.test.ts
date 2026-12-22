@@ -359,7 +359,6 @@ describe('parseLaneSet', () => {
 const LIGHT_CARGO_NEEDS_ALL_GREEN = {
   changes: 'success',
   distribution: 'skipped',
-  'cross-runtimes': 'success',
   'release-dry-run': 'success',
   check: 'success',
   'dependency-audit': 'success',

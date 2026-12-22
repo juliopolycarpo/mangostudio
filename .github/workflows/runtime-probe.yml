@@ -45,8 +45,7 @@ jobs:
   probe:
     name: Probe
     runs-on: ${{ inputs.runner }}
-    # Bun setup can wait four minutes; the checkout, download and probe follow it.
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

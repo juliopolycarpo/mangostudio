@@ -142,7 +142,7 @@ jobs:
         with:
           bun-version-file: ${{ runner.temp }}/release-trust/.bun-version
 
-      # Bun replaces canary assets in place. A download can land during upload.
+      # One retry for a transient download failure.
       - name: Wait before retrying trusted Bun setup
         if: steps.trusted-bun.outcome == 'failure'
         shell: bash

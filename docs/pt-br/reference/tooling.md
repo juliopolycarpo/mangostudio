@@ -10,7 +10,7 @@
 cache do Turbo usam `bun --revision` e o manifesto de distribuição registra a revisão e a
 origem dos runtimes por plataforma. O CI instala o Bun pela ação composta local
 [`setup-bun`](../../../.github/actions/setup-bun/action.yml), que tenta uma vez,
-espera 60 s, tenta de novo, espera 180 s e tenta de novo.
+espera 45 s e tenta de novo.
 A seção [Bun em inglês](../../reference/tooling.md#bun) explica as duas exceções de `release.yml` e `protocol-release.yml`.
 
 ### Catálogo de dependências

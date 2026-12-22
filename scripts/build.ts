@@ -31,16 +31,10 @@ import {
   parseBinaryCompilerMode,
   selectBuildWorkspaces,
 } from './lib/build';
-import {
-  bunCompiledRuntimes,
-  bunCrossCompileChannel,
-  clearBunCrossRuntimeCache,
-  ensureBunCrossRuntime,
-  hostReleasePlatform,
-} from './lib/bun-cross-runtime';
 import { ROOT_DIR, type WorkspaceName } from './lib/config';
 import { writeEmbedModules } from './lib/embed-frontend';
 import { buildWithCleanFrontendOutputs } from './lib/frontend-workspace-outputs';
+import { hostReleasePlatform } from './lib/host-release-platform';
 import { discardHubBuildRecord, writeHubBuildRecord, writeHubCompileRecord } from './lib/hub-build';
 import { preparedFrontendBuildStamp } from './lib/prepared-frontend';
 import { type BinaryTarget, runtimeBinaryName } from './lib/release-targets';
@@ -87,8 +81,6 @@ interface BinaryBuildOptions {
    * Without it only the host's own target can be built, with `cargo build`.
    */
   runtimeDir?: string;
-  /** Discard the cached channel runtimes first, forcing a real download. */
-  refreshRuntimes: boolean;
   version: string;
 }
 
@@ -129,7 +121,6 @@ Binary flags:
                       record the hub's AOT function order
   --development       Use development binary settings
   --dry-run           Preview the build without writing artifacts
-  --refresh-runtimes  Re-download the channel Bun runtimes instead of reusing the cache
   --help              Show this help message`);
   process.exit(0);
 }
@@ -214,7 +205,7 @@ async function compileBinary(
   target: BinaryTarget,
   outfile: string,
   options: BinaryBuildOptions,
-  context: { buildTime: string; buildInfo: BuildStamp; crossRuntimePath?: string }
+  context: { buildTime: string; buildInfo: BuildStamp }
 ): Promise<{ ok: boolean; aotOrderSha256: string | null }> {
   const compileWith = async (
     extraFlags: readonly string[],
@@ -243,12 +234,6 @@ async function compileBinary(
       ...extraFlags,
     ];
 
-    // Supplying the target's Bun keeps `--compile` from resolving a download by
-    // version, which no channel build can satisfy.
-    if (context.crossRuntimePath) {
-      args.push('--compile-executable-path', context.crossRuntimePath);
-    }
-
     const compileRoot = options.compiler === 'native' ? join(ROOT_DIR, 'apps/api') : ROOT_DIR;
     if (options.compiler === 'native') args.push('--root', compileRoot);
 
@@ -267,9 +252,7 @@ async function compileBinary(
   const compiled = await compileWithAotOrder(
     {
       target: target.arch,
-      skipReason: context.crossRuntimePath
-        ? 'the target cannot run on this host, so nothing can record it'
-        : aotOrderSkipReason(options.compiler, process.platform, options.recordAotOrder),
+      skipReason: aotOrderSkipReason(options.compiler, process.platform, options.recordAotOrder),
       required: options.requireAotOrder,
       orderDir: join(ROOT_DIR, '.mango', 'aot-order', target.arch),
       binaryName: target.name,
@@ -364,7 +347,6 @@ async function buildStandaloneTarget(
     buildTime: string;
     buildInfo: BuildStamp;
     outDir: string;
-    crossRuntimeChannel: string | null;
     runtimeSource?: RuntimeSource;
   }
 ): Promise<boolean> {
@@ -392,32 +374,9 @@ async function buildStandaloneTarget(
     return true;
   }
 
-  let crossRuntimePath: string | undefined;
-  if (context.crossRuntimeChannel) {
-    try {
-      crossRuntimePath = await ensureBunCrossRuntime(target, {
-        channel: context.crossRuntimeChannel,
-        githubToken: process.env.GITHUB_TOKEN,
-      });
-      console.log(
-        `   🥟 ${context.crossRuntimeChannel} Bun for ${target.arch}: ${crossRuntimePath}`
-      );
-    } catch (caught) {
-      console.error(
-        `❌ Failed to resolve a ${context.crossRuntimeChannel} Bun runtime for ${target.arch}: ${
-          caught instanceof Error ? caught.message : String(caught)
-        }`
-      );
-      return false;
-    }
-  }
-
   try {
     const compiled = await Promise.all([
-      compileBinary(context.apiSource, target, binaryPath, options, {
-        ...context,
-        crossRuntimePath,
-      }),
+      compileBinary(context.apiSource, target, binaryPath, options, context),
       runtimeSource ? stageRuntime(target, runtimeSource, runtimePath, options.version) : true,
     ]);
     const [hub, runtimeStaged] = compiled;
@@ -500,37 +459,6 @@ async function writeStandaloneArtifacts(
 
   await Bun.write(join(outDir, 'run.bat'), batchScript);
   console.log(`🚀 Windows runner script created: ${join(outDir, 'run.bat')}`);
-}
-
-/**
- * Says so when the channel tag moved while the per-target runtimes were being
- * fetched, which leaves binaries from one build carrying different Bun commits.
- *
- * The signal is the digest, not a revision: a runtime built for another platform
- * cannot be executed here to be asked what it is, so what the build can observe
- * is that the digest published when it read the listing was not the digest that
- * arrived. That covers all eight targets, where executing the host's own asset
- * only ever covered one — and the host no longer fetches an asset at all.
- *
- * Reports and returns — never fails the build. The tag advancing mid-run is a
- * race with an upstream merge, not a defect in the change under test, and there
- * is nothing an author could do about a red build here. A pinned revision would
- * remove the race outright, but Bun publishes no per-commit artifact to pin to.
- */
-async function reportCrossRuntimeDrift(channel: string | null): Promise<void> {
-  if (!channel) return;
-
-  const runtimes = await bunCompiledRuntimes(channel);
-  const advanced = Object.entries(runtimes).filter(([, runtime]) => runtime?.tagAdvanced);
-  if (advanced.length === 0) return;
-
-  console.warn(`⚠️  The "${channel}" tag advanced while this build fetched its runtimes:`);
-  console.warn(`     host (ran the tests): ${Bun.revision}`);
-  for (const [id, runtime] of advanced) {
-    console.warn(`     ${id}: compiled against sha256 ${runtime?.sha256}`);
-  }
-  console.warn('     Not an error; recorded so an artifact that misbehaves can be traced to');
-  console.warn('     the Bun actually inside it.');
 }
 
 /**
@@ -656,28 +584,6 @@ async function buildStandaloneBinary(options: BinaryBuildOptions): Promise<void>
     console.log(`📦 Embedding frontend into binary (${embed.fileCount} asset file(s))`);
   }
 
-  // Resolved for every target, host included, so the shipped binaries are not a
-  // function of which machine ran the build.
-  const crossRuntimeChannel =
-    options.dryRun || options.compiler === 'native' ? null : await bunCrossCompileChannel();
-  if (crossRuntimeChannel) {
-    console.log(
-      `🥟 Bun channel "${crossRuntimeChannel}" has no version-resolvable download; fetching a runtime per target`
-    );
-    if (options.refreshRuntimes) {
-      const cleared = await clearBunCrossRuntimeCache(crossRuntimeChannel);
-      console.log(`🧹 Cleared cached ${crossRuntimeChannel} runtimes: ${cleared}`);
-    }
-  } else if (options.refreshRuntimes) {
-    warn(
-      options.dryRun
-        ? '`--refresh-runtimes` is ignored under `--dry-run`: no runtime is resolved, so there is no cache to clear.'
-        : options.compiler === 'native'
-          ? '`--refresh-runtimes` has no effect on native builds: the running Bun supplies its own runtime.'
-          : '`--refresh-runtimes` had nothing to clear: `.bun-version` pins a released version, so `--compile` resolves its own downloads.'
-    );
-  }
-
   if (runtimeSources) await buildHostRuntimes(runtimeSources, options);
 
   console.log(`🎯 Building executables for ${targets.length} platform(s)`);
@@ -689,7 +595,6 @@ async function buildStandaloneBinary(options: BinaryBuildOptions): Promise<void>
         buildTime,
         buildInfo,
         outDir,
-        crossRuntimeChannel,
         runtimeSource: runtimeSources?.get(target.arch),
       })
     )
@@ -699,7 +604,6 @@ async function buildStandaloneBinary(options: BinaryBuildOptions): Promise<void>
   const failedCount = results.length - successCount;
 
   console.log('---');
-  await reportCrossRuntimeDrift(crossRuntimeChannel);
   console.log('📊 Build summary:');
   console.log(`✅ ${successCount} platform(s) built successfully`);
 
@@ -727,7 +631,6 @@ const { workspaces, flags, values, positional, usedDefaultSelection } = parseArg
     '--production',
     '--development',
     '--dry-run',
-    '--refresh-runtimes',
     '--reuse-frontend',
     '--require-aot-order',
     '--hub-only',
@@ -744,7 +647,6 @@ assertNoUnexpectedArguments(positional);
 const isBinaryBuild = flags['--binary'] ?? false;
 const isProductionBuild = flags['--production'] ?? false;
 const isDevelopmentBuild = flags['--development'] ?? false;
-const refreshRuntimes = flags['--refresh-runtimes'] ?? false;
 const hubOnly = flags['--hub-only'] ?? false;
 const defaultBuildWorkspaces: WorkspaceName[] = ['frontend'];
 
@@ -756,7 +658,6 @@ if (
   !isBinaryBuild &&
   (isProductionBuild ||
     isDevelopmentBuild ||
-    refreshRuntimes ||
     hubOnly ||
     flags['--reuse-frontend'] ||
     flags['--require-aot-order'] ||
@@ -766,7 +667,7 @@ if (
     values['--compiler'])
 ) {
   fatal(
-    '`--platform`, `--runtime-dir`, `--aot-runtime-dir`, `--compiler`, `--production`, `--development`, `--refresh-runtimes`, `--reuse-frontend`, `--require-aot-order`, and `--hub-only` require `--binary`.'
+    '`--platform`, `--runtime-dir`, `--aot-runtime-dir`, `--compiler`, `--production`, `--development`, `--reuse-frontend`, `--require-aot-order`, and `--hub-only` require `--binary`.'
   );
 }
 
@@ -799,7 +700,6 @@ if (isBinaryBuild) {
     onlyPlatform: values['--platform'] ?? process.env.ONLY_PLATFORM,
     aotRuntimeDir: resolveRuntimeDir(values['--aot-runtime-dir'] ?? process.env.AOT_RUNTIME_DIR),
     runtimeDir: resolveRuntimeDir(values['--runtime-dir'] ?? process.env.RUNTIME_DIR),
-    refreshRuntimes,
     version,
   });
   process.exit(0);

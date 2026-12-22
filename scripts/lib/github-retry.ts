@@ -25,8 +25,7 @@ export interface RetryPolicy {
  *
  * Standard: three attempts, 5 s then 10 s, at most 60 s of waiting. Used by the
  * cache cleanups (steps of 10, 15 and 30 minutes), the native watch gate and
- * report (9-minute jobs that may spend four minutes in Bun setup) and the canary
- * recovery reads.
+ * report (5-minute jobs) and the canary recovery reads.
  */
 export const STANDARD_RETRY_POLICY: RetryPolicy = {
   backoffMs: [5_000, 10_000],

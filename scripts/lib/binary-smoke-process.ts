@@ -1,6 +1,6 @@
 import { delimiter, resolve } from 'node:path';
 
-import { hostReleasePlatform } from './bun-cross-runtime';
+import { hostReleasePlatform } from './host-release-platform';
 import { pickPlatformBudgetMs } from './platform-budget';
 import type { ReleasePlatformId } from './release-targets';
 

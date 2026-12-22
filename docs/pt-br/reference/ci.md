@@ -79,16 +79,16 @@ o token de um `pull_request` do Dependabot pode ter.
 check-runs de seis pull requests do Dependabot (#2185, #2689 a #2693), arredondados para cima
 por job:
 
-| Lane                                                                                                                                                                              | Leve                       | Minutos no completo |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------- |
-| CI: Check, Dependency Audit (com a auditoria de advisories do cargo), Local Runtime, shards de Test, Build, smoke de navegador, Rust Coverage (Ubuntu), QA Metrics, Cross-runtime | mantida                    | 25 a 33             |
-| CI: Distribution (oito alvos), Smoke — Binary, Smoke — Container                                                                                                                  | descartada                 | 45 a 68             |
-| CI: lanes do Release Dry Run                                                                                                                                                      | descartada, o gate reporta | 2 a 6               |
-| Cargo Shim: Workspace (Ubuntu), Runtime clippy (musl)                                                                                                                             | mantida                    | 2 a 10              |
-| Cargo Shim: Workspace (macOS, Windows, Windows ARM64), qualificação do binário real                                                                                               | descartada                 | 9 a 35              |
-| Protocol CI: todas as lanes Ubuntu (TypeScript, Rust, Interop, cargo-deny, schema)                                                                                                | mantida                    | 2 a 12              |
-| Protocol CI: pernas macOS e Windows de Rust e Interop                                                                                                                             | descartada                 | 0 a 19              |
-| Dependency Review, CodeQL, labeler, título do PR, Windows PR Tests                                                                                                                | sem mudança                |                     |
+| Lane                                                                                                                                                               | Leve                       | Minutos no completo |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ------------------- |
+| CI: Check, Dependency Audit (com a auditoria de advisories do cargo), Local Runtime, shards de Test, Build, smoke de navegador, Rust Coverage (Ubuntu), QA Metrics | mantida                    | 25 a 33             |
+| CI: Distribution (oito alvos), Smoke — Binary, Smoke — Container                                                                                                   | descartada                 | 45 a 68             |
+| CI: lanes do Release Dry Run                                                                                                                                       | descartada, o gate reporta | 2 a 6               |
+| Cargo Shim: Workspace (Ubuntu), Runtime clippy (musl)                                                                                                              | mantida                    | 2 a 10              |
+| Cargo Shim: Workspace (macOS, Windows, Windows ARM64), qualificação do binário real                                                                                | descartada                 | 9 a 35              |
+| Protocol CI: todas as lanes Ubuntu (TypeScript, Rust, Interop, cargo-deny, schema)                                                                                 | mantida                    | 2 a 12              |
+| Protocol CI: pernas macOS e Windows de Rust e Interop                                                                                                              | descartada                 | 0 a 19              |
+| Dependency Review, CodeQL, labeler, título do PR, Windows PR Tests                                                                                                 | sem mudança                |                     |
 
 O modo leve custou 432 minutos de runner nesses seis pull requests contra 981 do conjunto
 completo (56% a menos): bumps de bun de 107 para 53, bumps de cargo de 188 para 74, de 204 para

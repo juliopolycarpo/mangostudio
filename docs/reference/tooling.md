@@ -9,11 +9,11 @@ or from the matching [official release](https://github.com/oven-sh/bun/releases)
 To move to a new release, change the three together and rebuild `bun.lock` with that Bun.
 
 CI installs the pin through the local composite
-[`setup-bun`](../../.github/actions/setup-bun/action.yml). It tries once, waits 60 s, tries
-again, waits 180 s and tries once more; a third failure fails the job with `setup-bun`'s own
-error. The `release.yml` and `protocol-release.yml`
-trust bootstraps keep a direct call with one inline retry after 45 s, because the tag
-they authenticate has not been verified yet and none of its actions may run first.
+[`setup-bun`](../../.github/actions/setup-bun/action.yml). It tries once, waits 45 s and
+tries once more; a second failure fails the job with `setup-bun`'s own error. The
+`release.yml` and `protocol-release.yml` trust bootstraps keep a direct call with the same
+inline retry, because the tag they authenticate has not been verified yet and none of its
+actions may run first.
 The composite and the two bootstraps share one `oven-sh/setup-bun` pin, which
 `bun-toolchain.unit.test.ts` enforces; Dependabot's `setup-bun` group updates
 all of them in one pull request.
@@ -267,8 +267,8 @@ platform archive therefore ships a hub binary that will not run:
 - The npm platform packages are published from an extracted distribution bundle,
   so a `0644` binary inside that bundle reaches the registry.
 
-`scripts/install/install.sh`, `stage-docker-ctx.ts` and `bun-cross-runtime.ts`
-all chmod after extracting and would not have noticed.
+`scripts/install/install.sh` and `stage-docker-ctx.ts`
+both chmod after extracting and would not have noticed.
 
 ### What the conversion is worth
 
@@ -292,7 +292,7 @@ All verified against the Bun the repository pins, not inherited from docs:
 
 - **gzip and stored tar, both directions.** `.tar.xz` and `.tar.bz2` throw
   `Unrecognized archive format` where GNU tar auto-detects them. Zip is not
-  readable at all, so the Windows targets and the Bun cross-runtime download keep
+  readable at all, so the Windows targets keep
   their `unzip`/PowerShell/bsdtar subprocesses. Stored tar is detected from the
   bytes rather than the name, which is what lets the target distribution
   bundles ship uncompressed. See
