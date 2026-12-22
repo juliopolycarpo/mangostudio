@@ -399,8 +399,7 @@ describe('embedded asset representation headers', () => {
   });
 
   test('keeps the CORS Vary directive beside Accept-Encoding on every path', async () => {
-    // `/settings` reaches the shell through the not-found fallback, `/` and the
-    // asset through literal routes: each takes a different way to Elysia's headers.
+    // The shell at its own path, the shell for a deep link, and an asset.
     for (const path of ['/', '/settings', MAIN_URL]) {
       const response = await send(path, {
         'Accept-Encoding': 'gzip',

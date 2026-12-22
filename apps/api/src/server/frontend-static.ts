@@ -331,21 +331,16 @@ function serveEmbeddedAsset(
 }
 
 /**
- * Serve embedded assets without a root catch-all wildcard. A root
- * `app.get('/*')` would shadow other root-level wildcard routes — most
- * notably Better Auth's mounted `/api/auth/*` handler — so this mirrors the
- * filesystem path in `registerSpa`: one explicit GET route per embedded
- * asset, plus a NOT_FOUND error handler for SPA fallback. Explicit API
- * routes and mounted plugins keep matching first; the SPA shell only lands
- * on paths nothing else claimed.
+ * Serve embedded assets from the NotFound fallback, as `registerSpa` does for files on disk.
+ *
+ * No route is registered here. A root `app.get('/*')` would shadow other root-level wildcard
+ * routes, most notably Better Auth's mounted `/api/auth/*` handler, and one literal route per asset
+ * only repeated the manifest lookup below. API routes and mounted plugins match first, and the SPA
+ * shell only lands on paths nothing else claimed.
  *
  * The bundler content-hashes `/assets/*`, so those are immutable; index.html must
  * revalidate so browsers pick up new bundles after an upgrade instead of
  * serving a stale cached shell.
- *
- * HEAD never matches a literal GET route, so it arrives in the fallback below,
- * which answers it for embedded assets and the SPA shell only — API and upload
- * paths decline there exactly as for any other method.
  */
 function registerEmbeddedSpa(
   app: App,
@@ -384,22 +379,13 @@ function registerEmbeddedSpa(
     return;
   }
 
-  app.get('/', ({ request, set }) => serveEmbeddedAsset(shell, request, set));
-  for (const [urlPath, asset] of assets) {
-    app.get(urlPath, ({ request, set }) => serveEmbeddedAsset(asset, request, set));
-  }
-
   setFrontendFallback((request, set) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return undefined;
     const { pathname } = new URL(request.url);
-    // The literal routes are exact manifest keys and Elysia does not normalise
-    // percent escapes before matching them, so `/favicon%2eico` never reaches
-    // `/favicon.ico`'s route and arrives here instead. `isSpaRoute` *does*
-    // decode, recognises a root file and declines — a 404 for a file the same
-    // build serves fine from disk, where `resolveFrontendFile` decodes first.
-    // The shipped binary is this branch, so the decode has to happen here too.
-    // An exact key lookup is the whole guard: a decoded traversal, backslash
-    // or NUL form is simply not a manifest key and falls through below.
+    // The manifest holds decoded paths and `URL` keeps percent escapes, so `/favicon%2eico` misses
+    // the first lookup. `isSpaRoute` decodes, recognises a root file and declines, which would be a
+    // 404 for a file the same build serves fine from disk. An exact key lookup is the whole guard: a
+    // decoded traversal, backslash or NUL form is not a manifest key and falls through below.
     const asset = assets.get(pathname) ?? assets.get(decodedManifestKey(pathname) ?? '');
     if (asset) return serveEmbeddedAsset(asset, request, set);
     return isSpaRoute(pathname) ? serveEmbeddedAsset(shell, request, set) : undefined;
@@ -642,8 +628,8 @@ function realpathSyncSafe(path: string): string | null {
  * Serve a built frontend from disk without a root catch-all wildcard.
  *
  * Bun's native routing table promotes a root GET wildcard ahead of mounted
- * `.all('/*')` handlers, including Better Auth. Keep only the literal shell
- * route and serve files through the existing NotFound fallback instead.
+ * `.all('/*')` handlers, including Better Auth. The shell and every file are
+ * served from the NotFound fallback instead.
  */
 function registerSpa(app: App, frontendDir: string): void {
   // The shell follows the same eligibility checks as every other disk file.
@@ -654,13 +640,10 @@ function registerSpa(app: App, frontendDir: string): void {
       ? serveIndexFile(resolved.filePath, fileEtag(resolved.stats), request)
       : new Response(null, { status: 404 });
   };
-  app.get('/', ({ request }) => serveIndex(request, createFrontendRootResolver(frontendDir)));
-
   app.onError(NotFound, ({ request }) => frontendNotFound(request));
 
   setFrontendFallback((request) => {
-    // HEAD never matches the literal `GET /` route, so it arrives here too and gets
-    // the response GET would: the same status and headers, with Bun dropping the body.
+    // HEAD gets the response GET would: the same status and headers, with Bun dropping the body.
     if (request.method !== 'GET' && request.method !== 'HEAD') return undefined;
     const { pathname } = new URL(request.url);
     // This fallback sits on *every* unmatched request, so an unknown endpoint

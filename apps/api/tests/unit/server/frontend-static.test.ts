@@ -128,6 +128,21 @@ describe('registerFrontend with embedded assets', () => {
     expect(etag).not.toMatch(/-0"$/);
   });
 
+  // A route added here is one the Elysia AOT build cannot capture: it runs after `app.ts` is built.
+  test('registers no route of its own, embedded or from disk', () => {
+    registerEmbedded();
+    const embedded = new Elysia();
+    registerFrontend(embedded as unknown as App, assetDir);
+    resetEmbeddedFrontend();
+    const fromDisk = new Elysia();
+    registerFrontend(fromDisk as unknown as App, assetDir);
+
+    expect({
+      embedded: embedded.routes.map(({ path }) => path),
+      fromDisk: fromDisk.routes.map(({ path }) => path),
+    }).toEqual({ embedded: [], fromDisk: [] });
+  });
+
   test('falls back to index.html for SPA routes', async () => {
     const get = registerEmbedded();
     const response = await get('/settings');
@@ -146,11 +161,9 @@ describe('registerFrontend with embedded assets', () => {
     expect((await get('/never-built%2esvg')).status).toBe(404);
   });
 
-  // Elysia matches the literal manifest keys registered at boot and does not
-  // normalise percent escapes first, so an encoded spelling falls through to
-  // the fallback. It used to end there: `isSpaRoute` decodes, sees a root file
-  // and declines, so the shipped binary 404'd a file it holds — while the same
-  // request off disk was served, because `resolveFrontendFile` decodes.
+  // The manifest holds decoded paths, so an encoded spelling misses the first lookup. It used to
+  // end there: `isSpaRoute` decodes, sees a root file and declines, so the shipped binary 404'd a
+  // file it holds, while the same request off disk was served, because `resolveFrontendFile` decodes.
   describe('percent-encoded paths', () => {
     function registerWithRootFiles(): (path: string) => Promise<Response> {
       writeFileSync(join(assetDir, 'favicon.ico'), UPLOAD_BYTES);
@@ -164,7 +177,7 @@ describe('registerFrontend with embedded assets', () => {
       return buildApp();
     }
 
-    test('serves a root file, with the headers its literal route would have sent', async () => {
+    test('serves a root file, with the headers its plain spelling gets', async () => {
       const get = registerWithRootFiles();
 
       const literal = await get('/favicon.ico');
@@ -1155,12 +1168,9 @@ describe('registerFrontend from the filesystem, over a listening server', () => 
 
 describe('registerFrontend with embedded assets, over a listening server', () => {
   /**
-   * The embedded branch is the shipped binary, and it is the branch that
-   * registers one literal route per manifest key. `.listen()` promotes those
-   * into Bun's native route table, which is the only place it can be settled
-   * whether an encoded spelling reaches its literal route or falls through to
-   * the fallback — `app.handle()` cannot answer that, and the static-wildcard
-   * regression on this branch is the standing proof.
+   * The embedded branch is the shipped binary. `.listen()` promotes routes into Bun's native
+   * table, which `app.handle()` never consults, so only a real listener shows that the fallback
+   * answers assets and leaves mounted wildcards alone.
    */
   async function startEmbeddedServer(): Promise<{
     get: (path: string, headers?: Record<string, string>) => Promise<Response>;
