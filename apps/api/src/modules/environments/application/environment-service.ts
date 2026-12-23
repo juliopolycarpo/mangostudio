@@ -464,16 +464,7 @@ export function createEnvironmentService(
       // going to be refused refuses cleanly: it must not disconnect a live
       // runtime or wipe remote bytes on its way to a 409. Byte cleanup then
       // stays before the DB delete so a failed cleanup remains retriable.
-      const gate = await repository.removable(userId, id);
-      if (gate === 'referenced') {
-        throw new EnvironmentServiceError(
-          `Environment "${id}" is still used by one or more chats or MCP servers.`,
-          409
-        );
-      }
-      if (gate === 'missing') {
-        throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
-      }
+      refuseUnremovable(id, await repository.removable(userId, id));
 
       // Only now: disconnect before byte cleanup so a live spawn is not holding
       // the binary being deleted.
@@ -495,16 +486,7 @@ export function createEnvironmentService(
         }
       }
 
-      const result = await repository.remove(userId, id);
-      if (result === 'referenced') {
-        throw new EnvironmentServiceError(
-          `Environment "${id}" is still used by one or more chats or MCP servers.`,
-          409
-        );
-      }
-      if (result === 'missing') {
-        throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
-      }
+      refuseUnremovable(id, await repository.remove(userId, id));
 
       await removeRuntimeToken(userId, id, secretStore);
       publish(userId);
@@ -558,6 +540,19 @@ export function createEnvironmentService(
       return await toEnvironment(record, manager, secretStore, toolchain);
     },
   };
+}
+
+/** Throws the refusal for an environment the repository would not remove. */
+function refuseUnremovable(id: string, result: 'ok' | 'removed' | 'referenced' | 'missing'): void {
+  if (result === 'referenced') {
+    throw new EnvironmentServiceError(
+      `Environment "${id}" is still used by one or more chats or MCP servers.`,
+      409
+    );
+  }
+  if (result === 'missing') {
+    throw new EnvironmentServiceError(`Environment "${id}" was not found.`, 404);
+  }
 }
 
 export const environmentService = createEnvironmentService();
