@@ -4,6 +4,7 @@ import {
   assertValidPort,
   DEFAULT_LOG_LINES,
   parseDoctorArgs,
+  parseKillServerArgs,
   parseLogsArgs,
   parseServeArgs,
   parseServiceArgs,
@@ -213,7 +214,16 @@ describe('parseStatusArgs', () => {
   it('accepts --json and nothing else', () => {
     expect(parseStatusArgs([])).toEqual({ json: false });
     expect(parseStatusArgs(['--json'])).toEqual({ json: true });
-    expect(() => parseStatusArgs(['--verbose'])).toThrow(CliError);
+    expect(() => parseStatusArgs(['--verbose'])).toThrow('Unknown option for status: --verbose');
+    expect(() => parseStatusArgs(['toString'])).toThrow('Unknown option for status: toString');
+  });
+});
+
+describe('parseKillServerArgs', () => {
+  it('accepts --force and nothing else', () => {
+    expect(parseKillServerArgs([])).toEqual({ force: false });
+    expect(parseKillServerArgs(['--force'])).toEqual({ force: true });
+    expect(() => parseKillServerArgs(['--now'])).toThrow('Unknown option for killserver: --now');
   });
 });
 
