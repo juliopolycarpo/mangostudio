@@ -1989,9 +1989,23 @@ unsafe fn proc_pid_state(directory: RawFd, name: &[u8]) -> Option<ProcPidState> 
             start_time: 0,
         });
     }
+    let state = unsafe { read_proc_pid_state(file) };
+    unsafe { libc::close(file) };
+    state
+}
+
+/// Reads an open `/proc/<pid>/stat`. A process reaped after the open answers `ESRCH` here,
+/// which means gone, exactly like `ENOENT` from the open itself.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn read_proc_pid_state(file: RawFd) -> Option<ProcPidState> {
     let mut stat = [0_u8; 512];
     let read = unsafe { libc::read(file, stat.as_mut_ptr().cast(), stat.len()) };
-    unsafe { libc::close(file) };
+    if read < 0 && unsafe { errno_raw() } == libc::ESRCH {
+        return Some(ProcPidState {
+            running: false,
+            start_time: 0,
+        });
+    }
     if read <= 0 {
         return None;
     }
@@ -2598,6 +2612,29 @@ mod tests {
         let parsed = super::parse_proc_pid_state(stat).expect("valid proc stat");
         assert!(parsed.running);
         assert_eq!(parsed.start_time, 987654);
+    }
+
+    /// One member exiting between the open and the read must not end the whole session scan.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_process_reaped_after_its_stat_was_opened_reads_as_gone() {
+        use std::os::fd::AsRawFd;
+
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn a process to reap");
+        let stat = std::fs::File::open(format!("/proc/{}/stat", child.id()));
+        child.kill().expect("kill the child");
+        child.wait().expect("reap the child");
+        let stat = stat.expect("open the live child's stat");
+        // SAFETY: the descriptor stays open for the call.
+        let state = unsafe { super::read_proc_pid_state(stat.as_raw_fd()) };
+        assert_eq!(
+            state.map(|state| state.running),
+            Some(false),
+            "(proc stat): expected a reaped process to read as gone | received: no answer or running"
+        );
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
