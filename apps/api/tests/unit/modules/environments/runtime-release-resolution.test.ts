@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -424,15 +424,16 @@ describe('the default runtime cache writer', () => {
     try {
       const path = join(root, 'mangostudio-runtime');
       await writeFile(path, 'old bytes', { mode: 0o755 });
-      const before = await stat(path);
+      // A second name for the old file: writing into it would show here too.
+      const oldFile = join(root, 'old-file');
+      await link(path, oldFile);
 
       await writeRuntimeCacheFile(path, new TextEncoder().encode('new bytes'));
 
-      const after = await stat(path);
       expect(await readFile(path, 'utf8')).toBe('new bytes');
-      expect(after.ino).not.toBe(before.ino);
-      expect(after.mode).toBe(before.mode);
-      expect(await readdir(root)).toEqual(['mangostudio-runtime']);
+      expect(await readFile(oldFile, 'utf8')).toBe('old bytes');
+      expect((await stat(path)).mode).toBe((await stat(oldFile)).mode);
+      expect((await readdir(root)).sort()).toEqual(['mangostudio-runtime', 'old-file']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
