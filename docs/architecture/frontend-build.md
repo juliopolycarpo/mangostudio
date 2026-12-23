@@ -460,11 +460,11 @@ keeps running and persisting it when the live stream goes away. The notice says 
 
 `apps/api/src/server/frontend-static.ts` picks one of three modes at boot:
 
-| Mode      | When                                       | Behaviour                                                               |
-| --------- | ------------------------------------------ | ----------------------------------------------------------------------- |
-| Embedded  | the binary registered an embedded manifest | one explicit `GET` per embedded asset, negotiating precompressed copies |
-| Directory | `dist/index.html` exists on disk           | all disk assets resolved per request in the SPA fallback                |
-| API-only  | neither                                    | a plain 404 for non-`/api` paths                                        |
+| Mode      | When                                       | Behaviour                                                           |
+| --------- | ------------------------------------------ | ------------------------------------------------------------------- |
+| Embedded  | the binary registered an embedded manifest | manifest lookup in the NotFound fallback, with precompressed copies |
+| Directory | `dist/index.html` exists on disk           | disk lookup per request in the same fallback                        |
+| API-only  | neither                                    | a plain 404 for non-`/api` paths                                    |
 
 Two shapes there are deliberate and must survive any change:
 
@@ -473,10 +473,10 @@ Two shapes there are deliberate and must survive any change:
   mounted prefixed instance alike. Literal routes and `.get('/*')` wildcards are unaffected,
   which is why `/images/*` and `/uploads/*` kept working and Better Auth (mounted as
   `.all('/*')` in `routes/auth.ts`) did not: sign-in, sign-up and get-session answered 404
-  while `/api/auth/ok` worked. So the embedded mode registers assets one route at a time, and
-  directory mode registers only the literal shell route and resolves assets in the
-  NotFound fallback. `/assets` stays dynamic because a dev rebuild renames every bundle file;
-  no static plugin or wildcard owns the root.
+  while `/api/auth/ok` worked. So neither mode registers a frontend route:
+  the shell and every asset are answered in the NotFound fallback, after all API routes have
+  declined. Directory mode reads `dist/` per request because a dev rebuild renames every bundle
+  file.
 - **The SPA fallback returns a `Response`**, built from `Bun.file(indexPath)`, never an
   imported `HTMLBundle`. An `HTMLBundle` returned from an error handler gets JSON-serialized.
 
@@ -575,10 +575,9 @@ at least 128 B and 5 %; fonts and images are never tried.
   Cache policy is unchanged: hashed assets `immutable`, the shell and `/config.js` `no-cache`.
 - **HEAD** is answered wherever GET serves a static file, with the status and headers GET would
   send and no body: embedded assets and the SPA shell, directory-mode files and shell, and
-  `/uploads/*`. In the frontend it arrives in the not-found fallback, since HEAD never matches a
-  literal GET route; API paths decline there, as does a missing or private file. `/uploads/*` has
-  its own `HEAD` route beside the `GET` one, with the same `ETag`, `Last-Modified` and 304
-  handling.
+  `/uploads/*`. The frontend answers it in the not-found fallback, like GET; API paths decline
+  there, as does a missing or private file. `/uploads/*` has its own `HEAD` route beside the `GET`
+  one, with the same `ETag`, `Last-Modified` and 304 handling.
 - **Range** is Bun's: over the stored bytes of the selected representation. Bun ignores
   `If-Range`, for identity files too, so the per-copy `ETag` does not protect a resume. Bun does
   not slice the virtual files of a compiled binary, which answers `200` with the whole
