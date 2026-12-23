@@ -79,8 +79,29 @@ const RESPONSE_FAILURES = [
   },
 ];
 
+const OUTPUT_LIMIT_MESSAGE =
+  'The reply was cut short at a token limit. Ask for a shorter one, or raise the max output tokens of this provider in Settings if it has that setting.';
+const CONTENT_FILTER_MESSAGE = "The reply was cut short by the provider's content filter.";
+
+const RESPONSES_CUT_SHORT = [
+  { reason: 'max_output_tokens', message: OUTPUT_LIMIT_MESSAGE },
+  { reason: 'content_filter', message: CONTENT_FILTER_MESSAGE },
+  { reason: 'max_messages', message: 'The reply was cut short: max_messages' },
+  {
+    reason: undefined,
+    message:
+      'The reply was cut short before it was finished. The provider gave no reason; the output token limit is a common one.',
+  },
+].map(({ reason, message }) => ({
+  event: {
+    type: 'response.incomplete',
+    response: { status: 'incomplete', incomplete_details: reason ? { reason } : null },
+  },
+  message,
+}));
+
 describe('Responses terminal failure wire events', () => {
-  it.each(RESPONSE_FAILURES)(
+  it.each([...RESPONSE_FAILURES, ...RESPONSES_CUT_SHORT])(
     'fails OpenAI and ChatGPT streams on $message',
     async ({ event, message }) => {
       const { client, requests } = createSseFixture([
@@ -185,6 +206,85 @@ describe('non-streaming Chat Completions failures', () => {
       await expect(generateChatCompletionText(client, REQUEST, 'No text')).rejects.toThrow(
         `Chat Completions generation failed: ${reason}`
       );
+    }
+  );
+});
+
+describe('Chat Completions replies that were cut short', () => {
+  const CUT_SHORT = [
+    { reason: 'length', message: OUTPUT_LIMIT_MESSAGE },
+    { reason: 'content_filter', message: CONTENT_FILTER_MESSAGE },
+  ];
+  const req = { ...REQUEST, modelName: 'deepseek-v4-flash' };
+  const agentTurns = [streamDeepSeekAgentTurn, streamOAICompatAgentTurn];
+
+  /** Compatible servers often put the last text and the finish reason in one chunk. */
+  const replyEndingWith = (reason: string) =>
+    createSseFixture([
+      { choices: [{ delta: { content: 'Half an ' }, finish_reason: null }] },
+      { choices: [{ delta: { content: 'answer' }, finish_reason: reason }] },
+    ]).client;
+
+  it.each(CUT_SHORT)('reports $reason after all of its text', async ({ reason, message }) => {
+    const client = replyEndingWith(reason);
+
+    for (const streamTurn of agentTurns) {
+      expect(await collectAgentEvents(streamTurn(client, req))).toEqual([
+        { type: 'assistant_text_delta', text: 'Half an ' },
+        { type: 'assistant_text_delta', text: 'answer' },
+        { type: 'turn_error', error: message },
+      ]);
+    }
+
+    const text: StreamingChunk[] = [
+      { type: 'text', text: 'Half an ', done: false },
+      { type: 'text', text: 'answer', done: false },
+    ];
+    const deepSeek: StreamingChunk[] = [];
+    await collectText(streamDeepSeekText(client, req), deepSeek);
+    expect(deepSeek).toEqual([...text, { type: 'error', content: message, done: true }]);
+    const openAI: StreamingChunk[] = [];
+    await expect(
+      collectText(streamChatCompletionText(client, req, 'max_tokens'), openAI)
+    ).rejects.toThrow(message);
+    expect(openAI).toEqual(text);
+  });
+
+  it.each(CUT_SHORT)('reports $reason on a reply that is not streamed', async (cut) => {
+    const { client } = createWireFixture(
+      JSON.stringify({ choices: [{ message: { content: 'Half' }, finish_reason: cut.reason }] }),
+      'application/json'
+    );
+    await expect(generateChatCompletionText(client, REQUEST, 'No text')).rejects.toThrow(
+      cut.message
+    );
+  });
+
+  it('does not finish a tool call that was cut short', async () => {
+    const call = { index: 0, id: 'call_1', type: 'function' };
+    const { client } = createSseFixture([
+      {
+        choices: [
+          {
+            delta: { tool_calls: [{ ...call, function: { name: 'search', arguments: '{"q' } }] },
+            finish_reason: 'length',
+          },
+        ],
+      },
+    ]);
+    for (const streamTurn of agentTurns) {
+      const types = (await collectAgentEvents(streamTurn(client, req))).map(({ type }) => type);
+      expect(types).toEqual(['tool_call_started', 'tool_call_arguments_delta', 'turn_error']);
+    }
+  });
+
+  it.each(['stop', 'eos', 'end_turn', 'unknown', 'toString'])(
+    'accepts the finish reason %s from a compatible server',
+    async (reason) => {
+      const events = await collectAgentEvents(
+        streamOAICompatAgentTurn(replyEndingWith(reason), req)
+      );
+      expect(events.at(-1)?.type).toBe('turn_completed');
     }
   );
 });

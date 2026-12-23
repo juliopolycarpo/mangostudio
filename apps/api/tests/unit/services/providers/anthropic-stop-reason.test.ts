@@ -110,7 +110,7 @@ describe('an Anthropic reply that did not end normally', () => {
       name: 'the output limit',
       reply: { text: 'Half an ans', stop_reason: 'max_tokens' },
       error:
-        'The reply was cut short at the output token limit. Raise the max output tokens of this provider in Settings for longer replies.',
+        'The reply was cut short at a token limit. Ask for a shorter one, or raise the max output tokens of this provider in Settings if it has that setting.',
     },
     {
       name: 'a full context window',

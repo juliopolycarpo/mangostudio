@@ -52,9 +52,9 @@ export async function* streamChatCompletionText(
 
   for await (const chunk of stream) {
     if (req.signal?.aborted) break;
-    throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
     const delta = chunk.choices[0]?.delta?.content;
     if (delta) yield { type: 'text', text: delta, done: false };
+    throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
   }
   yield { type: 'text', text: '', done: true };
 }

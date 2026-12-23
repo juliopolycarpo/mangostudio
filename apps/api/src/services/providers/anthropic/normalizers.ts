@@ -8,6 +8,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { APIError as AnthropicAPIError } from '@anthropic-ai/sdk';
 
+import { describeCutShortReply } from '../core/cut-short-reply';
+
 // ---------------------------------------------------------------------------
 // SDK boundary cast — Anthropic Messages API
 //
@@ -68,16 +70,8 @@ export function assertCompleteAnthropicReply({
       const explanation = details?.explanation ? ` ${details.explanation}` : '';
       throw new Error(`Claude declined to answer this request${category}.${explanation}`);
     }
-    case 'max_tokens':
-      throw new Error(
-        'The reply was cut short at the output token limit. Raise the max output tokens of this provider in Settings for longer replies.'
-      );
-    case 'model_context_window_exceeded':
-      throw new Error(
-        "The reply was cut short because the conversation filled the model's context window. Compact the chat or start a new one."
-      );
     default:
-      throw new Error(`Generation stopped: ${reason}`);
+      throw new Error(describeCutShortReply(reason) ?? `Generation stopped: ${reason}`);
   }
 }
 

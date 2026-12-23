@@ -50,8 +50,8 @@ export async function* streamDeepSeekText(
     );
     for await (const chunk of stream) {
       if (req.signal?.aborted) break;
-      throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
       yield* toStreamingChunks(chunk);
+      throwOnChatCompletionsFailure(chunk.choices[0]?.finish_reason);
     }
   } catch (error) {
     if (!req.signal?.aborted) {

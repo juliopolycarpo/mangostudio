@@ -24,6 +24,7 @@ import {
   serializeContinuationEnvelope,
 } from '../continuation-envelope';
 import { logProviderDegrade } from '../continuation-logger';
+import { describeCutShortReply } from '../cut-short-reply';
 import { toolDefsToResponsesAPI } from '../tool-mapper';
 import { createResponsesAgentAccumulator } from './agent-accumulator';
 import { parseResponsesLoopState, serializeResponsesTurnState } from './loop-state';
@@ -46,6 +47,12 @@ import {
 class ResponsesStreamFailure extends Error {}
 
 function throwOnResponsesFailure(event: ResponseStreamEvent): void {
+  if (event.type === 'response.incomplete') {
+    const reason = event.response?.incomplete_details?.reason ?? 'incomplete';
+    throw new ResponsesStreamFailure(
+      describeCutShortReply(reason) ?? `The reply was cut short: ${reason}`
+    );
+  }
   if (event.type !== 'response.failed' && event.type !== 'error') return;
 
   const details = event.type === 'response.failed' ? event.response?.error : event;
