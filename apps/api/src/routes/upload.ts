@@ -3,7 +3,7 @@
  * Includes robust file validation using magic bytes detection.
  */
 
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 
 import { UploadChatAttachmentResponseSchema } from '@mangostudio/shared/chat';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
@@ -20,6 +20,8 @@ import {
 } from '../modules/attachments/application/attachment-storage';
 import {
   CHAT_ATTACHMENT_MAX_SIZE,
+  IMAGE_MIME_TYPES,
+  imageExtensionFor,
   InvalidAttachmentError,
   validateChatAttachmentFile,
 } from '../modules/attachments/application/attachment-validation';
@@ -64,13 +66,7 @@ export const uploadRoutes = (app: Elysia) =>
           },
         },
         async ({ body }) => {
-          const file = body.image;
-          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-          const ext = extname(file.name || '.png') || '.png';
-          const filename = `${uniqueSuffix}${ext}`;
-          const filePath = join(UPLOADS_DIR, filename);
-
-          const buffer = await file.arrayBuffer();
+          const buffer = await body.image.arrayBuffer();
 
           // Validate file content using magic bytes
           const fileType = await detectFileType(buffer);
@@ -81,42 +77,18 @@ export const uploadRoutes = (app: Elysia) =>
             });
           }
 
-          // Allow only specific image MIME types
-          const allowedMimeTypes = [
-            'image/jpeg',
-            'image/png',
-            'image/gif',
-            'image/webp',
-            'image/avif',
-            'image/heic',
-            'image/heif',
-          ];
-
-          if (!allowedMimeTypes.includes(fileType.mime)) {
+          const extension = imageExtensionFor(fileType.mime);
+          if (!extension) {
             return status(400, {
-              error: `Invalid file type: ${fileType.mime}. Allowed types: ${allowedMimeTypes.join(', ')}`,
+              error: `Invalid file type: ${fileType.mime}. Allowed types: ${IMAGE_MIME_TYPES.join(', ')}`,
               code: ERROR_CODES.VALIDATION,
             });
           }
 
-          // Additional security: ensure file extension matches detected type
-          const expectedExtensions: Record<string, string[]> = {
-            'image/jpeg': ['.jpg', '.jpeg'],
-            'image/png': ['.png'],
-            'image/gif': ['.gif'],
-            'image/webp': ['.webp'],
-            'image/avif': ['.avif'],
-            'image/heic': ['.heic', '.heif'],
-            'image/heif': ['.heic', '.heif'],
-          };
-
-          const expectedExts = expectedExtensions[fileType.mime] || [];
-          if (expectedExts.length > 0 && !expectedExts.includes(ext.toLowerCase())) {
-            uploadLogger.warn('extension_mismatch', {
-              detectedMime: fileType.mime,
-              extension: ext,
-            });
-          }
+          // Named from the detected type: the client's file name is never trusted.
+          const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+          const filename = `${uniqueSuffix}.${extension}`;
+          const filePath = join(UPLOADS_DIR, filename);
 
           await writeAttachmentFile(filePath, buffer);
 

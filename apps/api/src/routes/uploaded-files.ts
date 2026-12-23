@@ -18,7 +18,12 @@ import { sep } from 'node:path';
 
 import { type Context, Elysia, NotFound } from 'elysia';
 
+import { detectFileType } from '../lib/file-type-detector';
 import { fileEtag, isNotModified } from '../lib/http-cache';
+import {
+  hasAcceptedExtension,
+  imageExtensionFor,
+} from '../modules/attachments/application/attachment-validation';
 import { resolveContainedPath } from '../utils/paths';
 
 /**
@@ -27,6 +32,9 @@ import { resolveContainedPath } from '../utils/paths';
  * day's freshness plus validators is what the static plugin gave them.
  */
 export const UPLOADED_FILE_CACHE_CONTROL = 'public, max-age=86400';
+
+/** Leading bytes read to detect a type; `file-type` samples about this much. */
+const TYPE_DETECTION_BYTES = 4100;
 
 /** An upload that exists as a regular file inside the uploads directory. */
 export interface ResolvedUploadedFile {
@@ -87,6 +95,16 @@ export async function resolveUploadedFile(
 }
 
 /**
+ * The image type found in the file's leading bytes, or null when they are not an
+ * accepted image.
+ */
+async function detectStoredImageType(filePath: string): Promise<string | null> {
+  const head = await Bun.file(filePath).slice(0, TYPE_DETECTION_BYTES).arrayBuffer();
+  const detected = await detectFileType(head);
+  return detected && imageExtensionFor(detected.mime) ? detected.mime : null;
+}
+
+/**
  * The `GET` and `HEAD /uploads/*` routes over `uploadsDir`. `HEAD` answers the
  * status and headers `GET` would, with no body.
  *
@@ -94,6 +112,10 @@ export async function resolveUploadedFile(
  * uploads exist. Each response carries a size/mtime `ETag`, `Last-Modified`
  * and `Cache-Control`, and a matching conditional request answers 304. A miss
  * throws `NotFound`, which the app answers exactly as it did for the plugin.
+ *
+ * Older releases stored images under the client's extension. A file whose
+ * extension is not an accepted upload type is therefore typed from its bytes,
+ * and downloads as `application/octet-stream` when those are not an image.
  *
  * @example
  * const app = new Elysia().use(createUploadedFileRoutes(getConfig().uploads.dir));
@@ -113,6 +135,15 @@ export function createUploadedFileRoutes(uploadsDir: string) {
     set.headers['cache-control'] = UPLOADED_FILE_CACHE_CONTROL;
     set.headers.etag = etag;
     set.headers['last-modified'] = file.stats.mtime.toUTCString();
+    set.headers['x-content-type-options'] = 'nosniff';
+
+    if (!hasAcceptedExtension(file.filePath)) {
+      // Never a 304: browsers keep the cached Content-Type on one, so a copy
+      // cached under the old type would survive revalidation.
+      const imageType = await detectStoredImageType(file.filePath);
+      if (!imageType) set.headers['content-disposition'] = 'attachment';
+      return Bun.file(file.filePath, { type: imageType ?? 'application/octet-stream' });
+    }
 
     if (isNotModified(request.headers, etag, file.stats.mtimeMs)) {
       set.status = 304;

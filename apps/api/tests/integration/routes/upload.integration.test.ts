@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 
 import { UploadChatAttachmentResponseSchema } from '@mangostudio/shared/chat';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
@@ -265,6 +265,27 @@ describe('POST /upload', () => {
       error: 'Unsupported file type',
       code: ERROR_CODES.VALIDATION,
     });
+  });
+});
+
+describe('POST /upload stored name', () => {
+  it.each([
+    ['a mismatched extension', 'x.svg', 'GIF89a<p>not an image body</p>', '.gif'],
+    ['no extension', 'photo', TINY_PNG, '.png'],
+  ])('takes the extension from the bytes for %s', async (_case, name, bytes, extension) => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+
+    const formData = new FormData();
+    formData.append('image', new File([bytes], name, { type: 'image/gif' }));
+    const response = await app.handle(
+      new Request('http://localhost/upload', { method: 'POST', body: formData })
+    );
+
+    expect(response.status).toBe(200);
+    const { imageUrl } = (await response.json()) as { imageUrl: string };
+    expect(extname(imageUrl)).toBe(extension);
+    expect(existsSync(join(getConfig().uploads.dir, basename(imageUrl)))).toBe(true);
   });
 });
 

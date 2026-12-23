@@ -59,6 +59,49 @@ describe('GET /uploads/*', () => {
     expect(response.headers.get('last-modified')).not.toBeNull();
   });
 
+  test('sends nosniff with every upload', async () => {
+    const { get } = await buildUploads();
+    const response = await get('/uploads/photo.png');
+
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(response.headers.get('content-disposition')).toBeNull();
+  });
+
+  test('types a stored file with an unexpected extension from its bytes', async () => {
+    const { uploadsDir, get } = await buildUploads();
+    writeFileSync(join(uploadsDir, 'old.html'), 'GIF89a<p>old upload</p>');
+    writeFileSync(join(uploadsDir, 'old.jfif'), new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+
+    const html = await get('/uploads/old.html');
+    expect(html.headers.get('content-type')).toBe('image/gif');
+    expect(html.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(html.headers.get('content-disposition')).toBeNull();
+    expect(await outcome(html)).toBe('200 GIF89a<p>old upload</p>');
+    expect((await get('/uploads/old.jfif')).headers.get('content-type')).toBe('image/jpeg');
+  });
+
+  test('serves a stored file of no accepted type as a download', async () => {
+    const { uploadsDir, get } = await buildUploads();
+    for (const name of ['page.html', 'drawing.svg', 'noextension']) {
+      writeFileSync(join(uploadsDir, name), '<p>markup</p>');
+
+      const response = await get(`/uploads/${name}`);
+      const served = `${response.headers.get('content-type')} ${response.headers.get('content-disposition')}`;
+      expect(`${name} -> ${served}`).toBe(`${name} -> application/octet-stream attachment`);
+    }
+  });
+
+  test('resends a file typed from its bytes instead of answering 304', async () => {
+    // Browsers keep the cached Content-Type on a 304, so a copy cached as HTML
+    // would survive revalidation.
+    const { uploadsDir, get } = await buildUploads();
+    writeFileSync(join(uploadsDir, 'old.html'), 'GIF89a');
+    const etag = (await get('/uploads/old.html')).headers.get('etag') ?? '';
+
+    const response = await get('/uploads/old.html', { 'if-none-match': etag });
+    expect(await outcome(response)).toBe('200 GIF89a');
+  });
+
   test('serves a file uploaded after the routes were built', async () => {
     const { uploadsDir, get } = await buildUploads();
 
@@ -230,6 +273,7 @@ describe('HEAD /uploads/*', () => {
       'cache-control',
       'etag',
       'last-modified',
+      'x-content-type-options',
     ]) {
       expect(`${name}: ${head.headers.get(name)}`).toBe(`${name}: ${get.headers.get(name)}`);
     }
