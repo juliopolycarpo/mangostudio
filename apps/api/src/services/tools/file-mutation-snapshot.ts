@@ -154,6 +154,9 @@ async function persistLockedMutations(
     // A persist that threw leaves the staged copies of the mutations after it
     // on the runtime; free them now rather than waiting for its sweep.
     await releaseStagedBefores(context, mutations.slice(captured.length));
+    // Once for the whole call. After each file, a call that passes the byte
+    // limit would lose the rows of its first files and keep the rest.
+    await enforceChatRetention(context.db ?? getDb(), context.chatId);
   }
   scheduleGitFileMutationInvalidation({
     userId: context.userId,
@@ -233,7 +236,6 @@ async function persistCheckpointRow(
     blobKey,
     source,
   });
-  await enforceChatRetention(db, context.chatId);
   return {
     rowId,
     beforeHash,

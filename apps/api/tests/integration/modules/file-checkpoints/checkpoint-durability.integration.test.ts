@@ -6,9 +6,10 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdir, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import type {
   RuntimeMutationResult,
@@ -17,8 +18,10 @@ import type {
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
+import { getConfig } from '../../../../src/lib/config';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { hashCheckpointBytes } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
+import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
 import { executeEditFile } from '../../../../src/services/tools/builtin/edit-file';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
@@ -178,6 +181,38 @@ describe('mutation and checkpoint under one lock', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.beforeHash).toBe(hashOf('v1\n'));
     expect(rows[0]?.afterHash).toBe(hashOf('v3\n'));
+  });
+
+  it('never keeps only some of the files of one call when the chat is over its size limit', async () => {
+    // A sparse 300 MiB blob is past the 256 MiB a chat may hold and costs no disk.
+    const blobKey = hashOf(fixtures.uuid());
+    const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+    await mkdir(dirname(blobPath), { recursive: true });
+    const handle = await open(blobPath, 'w');
+    await handle.truncate(300 * 1024 * 1024);
+    await handle.close();
+    await insertCheckpointRow(getDb(), {
+      chatId: chat.id,
+      messageId,
+      environmentId: 'local',
+      path: join(tempDir, 'huge.bin'),
+      op: 'edit',
+      beforeHash: blobKey,
+      afterHash: hashOf('small'),
+      movedTo: null,
+      blobKey,
+    });
+    const paths = ['a.txt', 'b.txt', 'c.txt'].map((name) => join(tempDir, name));
+
+    await withMutationPersistence(turnContext(), paths, async () => {
+      const changes = await Promise.all(
+        paths.map((path) => stubMutation(path, `${path} before`, `${path} after`))
+      );
+      return { result: null, mutations: changes.flatMap(({ mutations }) => mutations) };
+    });
+
+    expect((await checkpointRows()).map((row) => row.path)).toEqual([]);
+    expect(existsSync(blobPath), `expected the evicted blob gone | path: ${blobPath}`).toBe(false);
   });
 
   it('serialises two edit_file calls on one path within a turn', async () => {
