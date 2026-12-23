@@ -265,7 +265,6 @@ interface CacheEntry<T> {
   /** The connection that answered. A different one means a different process. */
   readonly client: RuntimeClient;
   readonly status: T;
-  readonly environmentId: string;
 }
 
 type AnyStatus = RuntimeStatus | VersionManagerStatus | AgentCliStatus | LibraryLocationStatus;
@@ -351,10 +350,9 @@ export function createEnvironmentProbingService(
   // layout, so field 1 is the environment and field 2 is the probe kind.
   const environmentOf = (key: string) => key.split(SCOPE_SEP)[1];
   const kindOf = (key: string) => key.split(SCOPE_SEP)[2];
-  /** Drops every entry a `scopeKey`-prefixed map holds for one environment. */
-  const dropScopedTo = <V>(entries: Map<string, V>, environmentId: string): void => {
+  const dropMatching = (entries: Map<string, unknown>, matches: (key: string) => boolean): void => {
     for (const key of [...entries.keys()]) {
-      if (environmentOf(key) === environmentId) entries.delete(key);
+      if (matches(key)) entries.delete(key);
     }
   };
 
@@ -389,7 +387,6 @@ export function createEnvironmentProbingService(
         checkedAt,
         client,
         status,
-        environmentId: scope.environmentId,
       });
     }
   };
@@ -833,28 +830,20 @@ export function createEnvironmentProbingService(
         return;
       }
       envResetEpochs.set(environmentId, (envResetEpochs.get(environmentId) ?? 0) + 1);
-      for (const [key, entry] of [...cache.entries()]) {
-        if (entry.environmentId === environmentId) cache.delete(key);
-      }
-      // scopeKey is userId SEP environmentId SEP … — environment is field 1.
-      dropScopedTo(inflight, environmentId);
-      dropScopedTo(generations, environmentId);
-      dropScopedTo(forcedCompletions, environmentId);
+      const matches = (key: string) => environmentOf(key) === environmentId;
+      dropMatching(cache, matches);
+      dropMatching(inflight, matches);
+      dropMatching(generations, matches);
+      dropMatching(forcedCompletions, matches);
     },
 
     resetLocationCache(environmentId) {
       const matches = (key: string) =>
         kindOf(key) === 'location' &&
         (environmentId === undefined || environmentOf(key) === environmentId);
-      for (const key of [...cache.keys()]) {
-        if (matches(key)) cache.delete(key);
-      }
-      for (const key of [...inflight.keys()]) {
-        if (matches(key)) inflight.delete(key);
-      }
-      for (const key of [...forcedCompletions.keys()]) {
-        if (matches(key)) forcedCompletions.delete(key);
-      }
+      dropMatching(cache, matches);
+      dropMatching(inflight, matches);
+      dropMatching(forcedCompletions, matches);
       // Bumped rather than dropped, which is what the reset epochs exist for
       // on the whole-environment path: an in-flight location scan — or an
       // agent scan holding a reservation to seed from its own locations — must
