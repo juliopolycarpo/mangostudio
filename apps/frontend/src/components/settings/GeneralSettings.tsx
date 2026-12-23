@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
@@ -39,7 +40,7 @@ import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Chip } from '@/components/ui/Chip';
-import { FIELD_CLASS, Input } from '@/components/ui/Input';
+import { FIELD_CLASS } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { RerunSetupCard } from '@/features/onboarding/RerunSetupCard';
 import { WorkdirPickerDialog } from '@/features/workspace/WorkdirPickerDialog';
@@ -478,15 +479,14 @@ function NumberSetting({
 }) {
   return (
     <SettingsRow label={label} htmlFor={id}>
-      <Input
+      <CommitNumberInput
         id={id}
-        type="number"
         min={min}
         max={max}
+        clamp
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
-        className="w-32 text-center"
+        onCommit={onChange}
       />
     </SettingsRow>
   );

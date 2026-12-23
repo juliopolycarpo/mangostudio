@@ -9,10 +9,10 @@ import {
 } from '@mangostudio/shared/app-settings';
 import type { UpdateProviderRuntimeSettingsBody } from '@mangostudio/shared/provider-settings';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
-import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface ToolSettingsSectionProps {
@@ -37,22 +37,21 @@ export function ToolSettingsSection({
       {toolUseSupported && (
         // A range of a thousand steps is not something a slider can set, so the
         // number field is the whole control. An unset value is shown as the
-        // default and nothing here commits on blur: tabbing through the field
-        // must not pin that default as an override.
+        // default and an untouched field commits nothing: tabbing through it must
+        // not pin that default as an override.
         <SettingsRow
           label={s.maxToolIterations}
           hint={s.maxToolIterationsHint}
           htmlFor="tool-iterations"
         >
-          <Input
+          <CommitNumberInput
             id="tool-iterations"
-            type="number"
             min={MAX_TOOL_ITERATIONS_MIN}
             max={MAX_TOOL_ITERATIONS_MAX}
-            step={1}
+            clamp
+            normalize={Math.trunc}
             value={form.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT}
-            onChange={(e) => onChange({ ...form, maxToolIterations: Number(e.target.value) })}
-            className="w-32 text-center"
+            onCommit={(maxToolIterations) => onChange({ ...form, maxToolIterations })}
           />
         </SettingsRow>
       )}
@@ -66,21 +65,16 @@ export function ToolSettingsSection({
           )}
           htmlFor="max-output-tokens"
         >
-          <Input
+          <CommitNumberInput
             id="max-output-tokens"
-            type="number"
             min={1}
             max={maxOutputTokensLimit}
-            step={1}
+            clamp
+            normalize={Math.trunc}
             value={form.maxOutputTokens ?? ''}
-            onChange={(e) =>
-              onChange({
-                ...form,
-                maxOutputTokens: e.target.value ? Number(e.target.value) : undefined,
-              })
-            }
+            onCommit={(maxOutputTokens) => onChange({ ...form, maxOutputTokens })}
+            onClear={() => onChange({ ...form, maxOutputTokens: undefined })}
             placeholder={s.maxOutputTokensPlaceholder}
-            className="w-32 text-center"
           />
         </SettingsRow>
       )}

@@ -119,6 +119,12 @@ export function ProviderSettingsPage() {
   );
 }
 
+/** The one PUT that may be open: what it is saving, and when it has answered either way. */
+interface ActiveSave {
+  readonly form: UpdateProviderRuntimeSettingsBody;
+  readonly settled: Promise<void>;
+}
+
 interface ProviderSettingsEditorProps {
   provider: string;
   descriptor: NonNullable<ReturnType<typeof useProviderSettings>['descriptor']>;
@@ -132,12 +138,13 @@ function ProviderSettingsEditor({
 }: ProviderSettingsEditorProps) {
   const { t } = useI18n('settings');
   const { toast } = useToast();
-  const updateMutation = useUpdateProviderSettings(provider);
+  const { mutateAsync, isPending } = useUpdateProviderSettings(provider);
   const s = t.settings.providers;
   const initialForm = formFromDescriptor(descriptor.settings);
   const [form, setForm] = useState<UpdateProviderRuntimeSettingsBody>(initialForm);
   const [committedForm, setCommittedForm] =
     useState<UpdateProviderRuntimeSettingsBody>(initialForm);
+  const activeSaveRef = useRef<ActiveSave | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirty = !areProviderSettingsEqual(form, committedForm);
 
@@ -163,35 +170,34 @@ function ProviderSettingsEditor({
     setCommittedForm(nextForm);
   }, [descriptor.settings]);
 
-  const persistForm = useCallback(async () => {
-    if (!dirty) return;
-
-    const requestedForm = form;
-    try {
-      const nextDescriptor = await updateMutation.mutateAsync(requestedForm);
-      const nextCommittedForm = formFromDescriptor(nextDescriptor.settings);
-      setCommittedForm(nextCommittedForm);
-      setForm((currentForm) =>
-        areProviderSettingsEqual(currentForm, requestedForm) ? nextCommittedForm : currentForm
-      );
-    } catch (err) {
-      setForm((currentForm) =>
-        areProviderSettingsEqual(currentForm, requestedForm) ? committedForm : currentForm
-      );
-      toast(resolveApiErrorMessage(err, s.saveError), 'error');
-    }
-  }, [committedForm, dirty, form, s.saveError, toast, updateMutation]);
+  const persistForm = useCallback(
+    (requestedForm: UpdateProviderRuntimeSettingsBody): void => {
+      const save = async () => {
+        try {
+          const nextDescriptor = await mutateAsync(requestedForm);
+          const nextCommittedForm = formFromDescriptor(nextDescriptor.settings);
+          setCommittedForm(nextCommittedForm);
+          setForm((currentForm) =>
+            areProviderSettingsEqual(currentForm, requestedForm) ? nextCommittedForm : currentForm
+          );
+        } catch (err) {
+          setForm((currentForm) =>
+            areProviderSettingsEqual(currentForm, requestedForm) ? committedForm : currentForm
+          );
+          toast(resolveApiErrorMessage(err, s.saveError), 'error');
+        } finally {
+          activeSaveRef.current = null;
+        }
+      };
+      activeSaveRef.current = { form: requestedForm, settled: save() };
+    },
+    [committedForm, mutateAsync, s.saveError, toast]
+  );
 
   useEffect(() => {
-    if (!dirty || updateMutation.isPending) return;
+    if (!dirty || isPending) return;
 
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
-
-    saveTimerRef.current = setTimeout(() => {
-      void persistForm();
-    }, PROVIDER_SETTINGS_AUTOSAVE_MS);
+    saveTimerRef.current = setTimeout(() => persistForm(form), PROVIDER_SETTINGS_AUTOSAVE_MS);
 
     return () => {
       if (saveTimerRef.current) {
@@ -199,17 +205,27 @@ function ProviderSettingsEditor({
         saveTimerRef.current = null;
       }
     };
-  }, [dirty, persistForm, updateMutation.isPending]);
+  }, [dirty, form, isPending, persistForm]);
+
+  // The unmount effect reads its inputs from a ref so it can depend on nothing.
+  // Depending on them would run this cleanup on every render and save each edit
+  // at once, before the debounced save of the same edit.
+  const flushInputsRef = useRef({ dirty, form, persistForm });
+  flushInputsRef.current = { dirty, form, persistForm };
 
   useEffect(
     () => () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
+      const flush = flushInputsRef.current;
+      const activeSave = activeSaveRef.current;
+      if (!activeSave) {
+        if (flush.dirty) flush.persistForm(flush.form);
+        return;
       }
-      if (!dirty || updateMutation.isPending) return;
-      void persistForm();
+      if (areProviderSettingsEqual(activeSave.form, flush.form)) return;
+      // An edit made during a save follows it, so the older form cannot land last.
+      void activeSave.settled.then(() => flush.persistForm(flush.form));
     },
-    [dirty, persistForm, updateMutation.isPending]
+    []
   );
 
   return (
@@ -219,7 +235,7 @@ function ProviderSettingsEditor({
         title={providerName}
         description={s.detailDescription.replace('{provider}', providerName)}
         actions={
-          updateMutation.isPending ? (
+          isPending ? (
             <div
               className="inline-flex items-center gap-1.5 text-xs text-fg-muted"
               // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.

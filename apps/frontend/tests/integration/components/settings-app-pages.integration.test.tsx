@@ -407,4 +407,37 @@ describe('app settings pages integration', () => {
       );
     });
   });
+
+  it('saves a delegation limit only once the number is complete', async () => {
+    const initialSettings: AppSettings = {
+      ...DEFAULT_APP_SETTINGS,
+      multiAgentSettings: { ...DEFAULT_APP_SETTINGS.multiAgentSettings, enabled: true },
+    };
+    const putCalls = () =>
+      fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length;
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: initialSettings });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { body: initialSettings });
+
+    render(<GeneralSettingsHarness />);
+    const maxCalls = await screen.findByLabelText('Max subagent calls');
+    await waitFor(() => expect(maxCalls).toBeEnabled());
+
+    // An emptied field used to read as 0 and jump to the minimum, so typing 5
+    // after it gave 15.
+    fireEvent.change(maxCalls, { target: { value: '' } });
+    expect(maxCalls).toHaveValue(null);
+    fireEvent.change(maxCalls, { target: { value: '5' } });
+    expect(maxCalls).toHaveValue(5);
+    expect(putCalls()).toBe(0);
+    fireEvent.blur(maxCalls);
+
+    await waitFor(() => {
+      const body = getLatestRequestBody(
+        fetchScenario.fetchMock.mock.calls,
+        '/api/settings/app',
+        'PUT'
+      );
+      expect(body.multiAgentSettings.maxSubagentCalls).toBe(5);
+    });
+  });
 });

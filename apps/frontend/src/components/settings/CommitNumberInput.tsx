@@ -10,6 +10,11 @@ interface CommitNumberInputProps {
   max?: number;
   disabled?: boolean;
   normalize?: (value: number) => number;
+  /** Moves a number outside `min`..`max` to the nearest end instead of dropping it. */
+  clamp?: boolean;
+  /** For a setting that can be unset: called when the field is emptied. Without it, emptying restores `value`. */
+  onClear?: () => void;
+  placeholder?: string;
 }
 
 /**
@@ -26,15 +31,23 @@ export function CommitNumberInput({
   max,
   disabled,
   normalize,
+  clamp = false,
+  onClear,
+  placeholder,
 }: CommitNumberInputProps) {
   const [draft, setDraft] = useState<string>();
 
   const commit = () => {
     setDraft(undefined);
-    if (disabled || draft === undefined || draft.trim() === '') return;
+    if (disabled || draft === undefined) return;
+    if (draft.trim() === '') {
+      if (value !== '') onClear?.();
+      return;
+    }
     const number = Number(draft);
     if (!Number.isFinite(number)) return;
-    const next = normalize?.(number) ?? number;
+    let next = normalize?.(number) ?? number;
+    if (clamp) next = Math.min(max ?? next, Math.max(min ?? next, next));
     if (min !== undefined && next < min) return;
     if (max !== undefined && next > max) return;
     if (next !== value) onCommit(next);
@@ -61,6 +74,7 @@ export function CommitNumberInput({
         }
       }}
       disabled={disabled}
+      placeholder={placeholder}
       className="w-32 text-center"
     />
   );
