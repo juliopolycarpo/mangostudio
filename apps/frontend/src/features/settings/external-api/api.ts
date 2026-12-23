@@ -5,21 +5,16 @@ import type {
 } from '@mangostudio/shared/api-keys';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function listApiKeys(): Promise<ListApiKeysResponse> {
-  const { data, error } = await client.api['api-keys'].get();
-  if (error) throw new ApiError(error.value);
-  return data as ListApiKeysResponse;
+export function listApiKeys(): Promise<ListApiKeysResponse> {
+  return unwrapApi(client.api['api-keys'].get());
 }
 
-export async function createApiKey(body: CreateApiKeyBody): Promise<CreateApiKeyResponse> {
-  const { data, error } = await client.api['api-keys'].post(body);
-  if (error) throw new ApiError(error.value);
-  return data as CreateApiKeyResponse;
+export function createApiKey(body: CreateApiKeyBody): Promise<CreateApiKeyResponse> {
+  return unwrapApi(client.api['api-keys'].post(body));
 }
 
 export async function revokeApiKey(id: string): Promise<void> {
-  const { error } = await client.api['api-keys']({ id }).delete();
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(client.api['api-keys']({ id }).delete());
 }

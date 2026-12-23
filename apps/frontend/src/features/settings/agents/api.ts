@@ -8,40 +8,32 @@ import type {
 } from '@mangostudio/shared/agents';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function updateAgentProfile(
+export function updateAgentProfile(
   agentId: string,
   body: AgentProfileUpsertBody
 ): Promise<AgentProfile> {
-  const { data, error } = await client.api.settings
-    .agents({ agentId })
-    .put(toMutableAgentBody(body));
-  if (error) throw new ApiError(error.value);
-  return data as AgentProfile;
+  return unwrapApi(client.api.settings.agents({ agentId }).put(toMutableAgentBody(body)));
 }
 
-export async function createAgentProfile(body: CreateAgentProfileBody): Promise<AgentProfile> {
-  const { data, error } = await client.api.settings.agents.post({
-    ...toMutableAgentBody(body),
-    ...(body.slug ? { slug: body.slug } : {}),
-  });
-  if (error) throw new ApiError(error.value);
-  return data as AgentProfile;
+export function createAgentProfile(body: CreateAgentProfileBody): Promise<AgentProfile> {
+  return unwrapApi(
+    client.api.settings.agents.post({
+      ...toMutableAgentBody(body),
+      ...(body.slug ? { slug: body.slug } : {}),
+    })
+  );
 }
 
-export async function deleteAgentProfile(agentId: string): Promise<DeleteAgentProfileResponse> {
-  const { data, error } = await client.api.settings.agents({ agentId }).delete();
-  if (error) throw new ApiError(error.value);
-  return data as DeleteAgentProfileResponse;
+export function deleteAgentProfile(agentId: string): Promise<DeleteAgentProfileResponse> {
+  return unwrapApi(client.api.settings.agents({ agentId }).delete());
 }
 
-export async function previewAgentMarkdown(
+export function previewAgentMarkdown(
   body: AgentMarkdownPreviewBody
 ): Promise<AgentMarkdownPreviewResponse> {
-  const { data, error } = await client.api.settings.agents.preview.post(body);
-  if (error) throw new ApiError(error.value);
-  return data as AgentMarkdownPreviewResponse;
+  return unwrapApi(client.api.settings.agents.preview.post(body));
 }
 
 function toMutableAgentBody(body: AgentProfileUpsertBody) {

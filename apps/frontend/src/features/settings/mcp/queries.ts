@@ -3,16 +3,11 @@
  */
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import type {
-  McpServerListResponse,
-  McpServerPromptsResponse,
-  McpServerResourcesResponse,
-  McpServerToolsResponse,
-} from '@mangostudio/shared/mcp';
+import type { McpServerPromptsResponse, McpServerResourcesResponse } from '@mangostudio/shared/mcp';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export const mcpServerKeys = {
   all: ['mcp-servers'] as const,
@@ -35,11 +30,7 @@ export function mcpServerListQueryOptions() {
   return queryOptions({
     queryKey: mcpServerKeys.list(),
     staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.mcp.servers.get();
-      if (error) throw new ApiError(error.value);
-      return data as McpServerListResponse;
-    },
+    queryFn: () => unwrapApi(client.api.mcp.servers.get()),
   });
 }
 
@@ -47,11 +38,7 @@ export function mcpServerToolsQueryOptions(serverId: string) {
   return queryOptions({
     queryKey: mcpServerKeys.tools(serverId),
     staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.mcp.servers({ id: serverId }).tools.get();
-      if (error) throw new ApiError(error.value);
-      return data as McpServerToolsResponse;
-    },
+    queryFn: () => unwrapApi(client.api.mcp.servers({ id: serverId }).tools.get()),
   });
 }
 

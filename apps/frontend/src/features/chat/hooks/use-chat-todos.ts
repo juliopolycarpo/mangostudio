@@ -2,7 +2,7 @@ import type { ChatTodosResponse, TodoList } from '@mangostudio/shared/todos';
 import { type QueryClient, useQuery } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 const chatTodoKeys = {
   all: ['chat-todos'] as const,
@@ -13,11 +13,7 @@ const chatTodoKeys = {
 export function useChatTodos(chatId: string | null) {
   return useQuery({
     queryKey: chatTodoKeys.detail(chatId ?? ''),
-    queryFn: async () => {
-      const { data, error } = await client.api.chats({ id: chatId ?? '' }).todos.get();
-      if (error) throw new ApiError(error.value);
-      return data as ChatTodosResponse;
-    },
+    queryFn: () => unwrapApi(client.api.chats({ id: chatId ?? '' }).todos.get()),
     enabled: !!chatId,
   });
 }

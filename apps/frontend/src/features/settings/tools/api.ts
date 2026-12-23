@@ -8,13 +8,11 @@ import type {
 } from '@mangostudio/shared/tool-settings';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function updateToolSetting(
+export function updateToolSetting(
   toolName: string,
   body: UpdateToolSettingsBody
 ): Promise<ToolSettingsDescriptor> {
-  const { data, error } = await client.api.settings.tools({ toolName }).put(body);
-  if (error) throw new ApiError(error.value);
-  return data as ToolSettingsDescriptor;
+  return unwrapApi(client.api.settings.tools({ toolName }).put(body));
 }

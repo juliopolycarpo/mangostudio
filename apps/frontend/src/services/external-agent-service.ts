@@ -16,12 +16,11 @@ import type {
   ExternalNativeSessionListResponse,
   ExternalSteerResponse,
   ExternalWorkspaceTrust,
-  ExternalWorkspaceTrustListResponse,
   ExternalWorkspaceTrustRevokeBody,
 } from '@mangostudio/shared/external-agents';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export interface AnswerExternalApprovalBody {
   readonly requestId: string;
@@ -31,12 +30,10 @@ export interface AnswerExternalApprovalBody {
 /** What the server did with the answer. `rejected` is a fact, not an exception. */
 export type AnswerExternalApprovalResult = ExternalApprovalAnswerResult;
 
-export async function listExternalAgents(
+export function listExternalAgents(
   environmentId: string
 ): Promise<ExternalAgentDescriptorListResponse> {
-  const { data, error } = await client.api['external-agents'].get({ query: { environmentId } });
-  if (error) throw new ApiError(error.value);
-  return data as ExternalAgentDescriptorListResponse;
+  return unwrapApi(client.api['external-agents'].get({ query: { environmentId } }));
 }
 
 /**
@@ -95,10 +92,10 @@ export async function forkChatWithRunner(
   chatId: string,
   runner: ChatRunnerConfiguration
 ): Promise<Chat> {
-  const chat = client.api.chats({ id: chatId });
-  const { data, error } = await chat['fork-with-runner'].post({ runner });
-  if (error) throw new ApiError(error.value);
-  return (data as { chat: Chat }).chat;
+  const { chat } = await unwrapApi(
+    client.api.chats({ id: chatId })['fork-with-runner'].post({ runner })
+  );
+  return chat;
 }
 
 /**
@@ -119,16 +116,14 @@ export async function trustExternalWorkspace(
   }
 ): Promise<string> {
   const chat = client.api.chats({ id: chatId });
-  const { data, error } = await chat['external-agent']['trust-workspace'].post(scope);
-  if (error) throw new ApiError(error.value);
-  return (data as { workspacePath: string }).workspacePath;
+  const { workspacePath } = await unwrapApi(chat['external-agent']['trust-workspace'].post(scope));
+  return workspacePath;
 }
 
 /** Every folder the user has trusted a vendor to load configuration from. */
 export async function listExternalWorkspaceTrust(): Promise<readonly ExternalWorkspaceTrust[]> {
-  const { data, error } = await client.api['external-agents']['workspace-trust'].get();
-  if (error) throw new ApiError(error.value);
-  return (data as ExternalWorkspaceTrustListResponse).grants;
+  const { grants } = await unwrapApi(client.api['external-agents']['workspace-trust'].get());
+  return grants;
 }
 
 /**
@@ -141,12 +136,13 @@ export async function listExternalWorkspaceTrust(): Promise<readonly ExternalWor
 export async function revokeExternalWorkspaceTrust(
   grant: ExternalWorkspaceTrustRevokeBody
 ): Promise<void> {
-  const { error } = await client.api['external-agents']['workspace-trust'].delete({
-    targetId: grant.targetId,
-    environmentId: grant.environmentId,
-    workspacePath: grant.workspacePath,
-  });
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(
+    client.api['external-agents']['workspace-trust'].delete({
+      targetId: grant.targetId,
+      environmentId: grant.environmentId,
+      workspacePath: grant.workspacePath,
+    })
+  );
 }
 
 /**
@@ -162,16 +158,16 @@ export async function listExternalNativeSessions(query: {
   readonly workspacePath?: string;
   readonly cursor?: string;
 }): Promise<ExternalNativeSessionListResponse> {
-  const { data, error } = await client.api['external-agents'].sessions.get({
-    query: {
-      environmentId: query.environmentId,
-      targetId: query.targetId,
-      ...(query.workspacePath ? { workspacePath: query.workspacePath } : {}),
-      ...(query.cursor ? { cursor: query.cursor } : {}),
-    },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as ExternalNativeSessionListResponse;
+  return unwrapApi(
+    client.api['external-agents'].sessions.get({
+      query: {
+        environmentId: query.environmentId,
+        targetId: query.targetId,
+        ...(query.workspacePath ? { workspacePath: query.workspacePath } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      },
+    })
+  );
 }
 
 /**
@@ -186,12 +182,13 @@ export async function adoptExternalSession(input: {
   readonly environmentId: string;
   readonly session: ExternalNativeSession;
 }): Promise<Chat> {
-  const { data, error } = await client.api.chats['adopt-external-session'].post({
-    environmentId: input.environmentId,
-    session: input.session,
-  });
-  if (error) throw new ApiError(error.value);
-  return (data as { chat: Chat }).chat;
+  const { chat } = await unwrapApi(
+    client.api.chats['adopt-external-session'].post({
+      environmentId: input.environmentId,
+      session: input.session,
+    })
+  );
+  return chat;
 }
 
 /** One vendor the user has been shown the third-party notice for. */
@@ -202,9 +199,8 @@ export interface ExternalDisclosureRecord {
 }
 
 export async function listExternalDisclosures(): Promise<readonly ExternalDisclosureRecord[]> {
-  const { data, error } = await client.api['external-agents'].disclosures.get();
-  if (error) throw new ApiError(error.value);
-  return (data as { disclosures: ExternalDisclosureRecord[] }).disclosures;
+  const { disclosures } = await unwrapApi(client.api['external-agents'].disclosures.get());
+  return disclosures;
 }
 
 /**
@@ -219,50 +215,48 @@ export async function acknowledgeExternalDisclosure(
   targetId: string,
   environmentId: string
 ): Promise<void> {
-  const { error } = await client.api['external-agents']({ targetId }).disclosure.post(undefined, {
-    query: { environmentId },
-  });
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(
+    client.api['external-agents']({ targetId }).disclosure.post(undefined, {
+      query: { environmentId },
+    })
+  );
 }
 
 /** Withdraws it, which also stops whatever is running for this user right now. */
 export async function revokeExternalDisclosure(targetId: string): Promise<void> {
-  const { error } = await client.api['external-agents']({ targetId }).disclosure.delete();
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(client.api['external-agents']({ targetId }).disclosure.delete());
 }
 
-export async function getExternalAccountLimits(
+export function getExternalAccountLimits(
   targetId: string,
   query: { environmentId: string; vendorAccountFingerprint?: string }
 ): Promise<{ limits?: import('@mangostudio/shared/external-agents').ExternalAccountLimits }> {
-  const { data, error } = await client.api['external-agents']({ targetId })['account-limits'].get({
-    query: {
-      environmentId: query.environmentId,
-      ...(query.vendorAccountFingerprint
-        ? { vendorAccountFingerprint: query.vendorAccountFingerprint }
-        : {}),
-    },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as { limits?: import('@mangostudio/shared/external-agents').ExternalAccountLimits };
+  return unwrapApi(
+    client.api['external-agents']({ targetId })['account-limits'].get({
+      query: {
+        environmentId: query.environmentId,
+        ...(query.vendorAccountFingerprint
+          ? { vendorAccountFingerprint: query.vendorAccountFingerprint }
+          : {}),
+      },
+    })
+  );
 }
 
-export async function refreshExternalAccountLimits(
+export function refreshExternalAccountLimits(
   targetId: string,
   query: { environmentId: string; vendorAccountFingerprint?: string }
 ): Promise<{ limits?: import('@mangostudio/shared/external-agents').ExternalAccountLimits }> {
-  const { data, error } = await client.api['external-agents']({ targetId })[
-    'account-limits'
-  ].refresh.post(undefined, {
-    query: {
-      environmentId: query.environmentId,
-      ...(query.vendorAccountFingerprint
-        ? { vendorAccountFingerprint: query.vendorAccountFingerprint }
-        : {}),
-    },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as { limits?: import('@mangostudio/shared/external-agents').ExternalAccountLimits };
+  return unwrapApi(
+    client.api['external-agents']({ targetId })['account-limits'].refresh.post(undefined, {
+      query: {
+        environmentId: query.environmentId,
+        ...(query.vendorAccountFingerprint
+          ? { vendorAccountFingerprint: query.vendorAccountFingerprint }
+          : {}),
+      },
+    })
+  );
 }
 
 /**
@@ -270,13 +264,13 @@ export async function refreshExternalAccountLimits(
  * a reload before this chat's own first turn re-announces one of its own. An
  * empty `commands` array means nothing has ever been observed, not a failure.
  */
-export async function getExternalCommandCatalog(
+export function getExternalCommandCatalog(
   targetId: string,
   query: { environmentId: string }
 ): Promise<ExternalAgentCommandCatalogResponse> {
-  const { data, error } = await client.api['external-agents']({ targetId }).commands.get({
-    query: { environmentId: query.environmentId },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as ExternalAgentCommandCatalogResponse;
+  return unwrapApi(
+    client.api['external-agents']({ targetId }).commands.get({
+      query: { environmentId: query.environmentId },
+    })
+  );
 }

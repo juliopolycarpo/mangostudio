@@ -4,31 +4,26 @@ import type {
 } from '@mangostudio/shared/tool-identity';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function updateToolIdentity(
+export function updateToolIdentity(
   subjectKey: string,
   body: ToolIdentityUpdate
 ): Promise<ToolIdentityUpdateResponse> {
-  const { data, error } = await client.api['tool-identities']({ subjectKey }).put(body);
-  if (error) throw new ApiError(error.value);
-  return data as ToolIdentityUpdateResponse;
+  return unwrapApi(client.api['tool-identities']({ subjectKey }).put(body));
 }
 
 export async function resetToolIdentity(subjectKey: string): Promise<void> {
-  const { error } = await client.api['tool-identities']({ subjectKey }).delete();
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(client.api['tool-identities']({ subjectKey }).delete());
 }
 
 /**
  * Uploads an avatar image. Multipart, so it cannot ride on the update route —
  * the two are separate calls even when the dialog saves both at once.
  */
-export async function uploadToolIdentityImage(
+export function uploadToolIdentityImage(
   subjectKey: string,
   image: File
 ): Promise<ToolIdentityUpdateResponse> {
-  const { data, error } = await client.api['tool-identities']({ subjectKey }).image.post({ image });
-  if (error) throw new ApiError(error.value);
-  return data as ToolIdentityUpdateResponse;
+  return unwrapApi(client.api['tool-identities']({ subjectKey }).image.post({ image }));
 }

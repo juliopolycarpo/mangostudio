@@ -3,7 +3,7 @@ import { type OperationReceipt, OperationReceiptSchema } from '@mangostudio/shar
 import Value from 'typebox/value';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export async function getOperation(operationId: string): Promise<OperationReceipt | null> {
   const { data, error, status } = await client.api.operations({ operationId }).get();
@@ -15,8 +15,7 @@ export async function getOperation(operationId: string): Promise<OperationReceip
 export async function submitOperation(
   body: RespondStreamBody & { operationId: string }
 ): Promise<OperationReceipt> {
-  const { data, error } = await client.api.respond.stream.post(body);
-  if (error) throw new ApiError(error.value);
+  const data = await unwrapApi(client.api.respond.stream.post(body));
   if (!Value.Check(OperationReceiptSchema, data)) throw new Error('Invalid operation receipt');
   return data;
 }

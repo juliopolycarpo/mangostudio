@@ -7,7 +7,7 @@ import {
 import { type QueryClient, queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export const appSettingsKeys = {
   all: ['app-settings'] as const,
@@ -77,8 +77,7 @@ export function appSettingsQueryOptions() {
     // answer lands here normalized and without one (see
     // `libraryLocationDefaultsPending`).
     queryFn: async (): Promise<AppSettingsCache> => {
-      const { data, error } = await client.api.settings.app.get();
-      if (error) throw new ApiError(error.value);
+      const data = await unwrapApi(client.api.settings.app.get());
       // The normalizer only knows stored preferences, so the flag describing
       // this answer is carried across it explicitly.
       return keepAppSettingsMetadata(

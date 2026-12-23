@@ -3,7 +3,7 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { client } from '../lib/api-client';
-import { ApiError } from '../lib/utils';
+import { unwrapApi } from '../lib/utils';
 import { EMPTY_MODEL_CATALOG, LOADING_MODEL_CATALOG } from '../utils/model-utils';
 
 export const catalogKeys = {
@@ -13,11 +13,7 @@ export const catalogKeys = {
 export const catalogQueryOptions = () =>
   queryOptions({
     queryKey: catalogKeys.all,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.models.get();
-      if (error) throw new ApiError(error.value);
-      return data as ModelCatalogResponse;
-    },
+    queryFn: () => unwrapApi(client.api.settings.models.get()),
     staleTime: 1000 * 60 * 55, // 55 minutes
     // A shell bootstrap query: once refused, it is asked again by the bootstrap
     // panel's retry, not by whichever component mounts next — that would retry

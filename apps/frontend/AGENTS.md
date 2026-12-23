@@ -18,7 +18,7 @@ For per-task file maps, use `docs/reference/agent-playbooks.md`.
 ## Frontend Rules
 
 - Keep using TanStack Router; do not introduce `react-router-dom`.
-- Keep using Eden Treaty + TanStack Query for normal API access. Use direct `fetch` only in service modules when streaming, uploads, or browser-native APIs require it.
+- Keep using Eden Treaty + TanStack Query for normal API access. Use direct `fetch` only in service modules when streaming, uploads, or browser-native APIs require it. Wrap an Eden call in `unwrapApi` (`src/lib/utils.ts`), which infers the success type and throws `ApiError`; read `error` yourself only to answer a specific status.
 - Do not hardcode user-visible strings. Use `useI18n()` with keys from `apps/shared/src/i18n/pt-BR.ts` and `apps/shared/src/i18n/en.ts`. The `settings` and `onboarding` namespaces are deferred: name them (`useI18n('settings')`), load them in the owning route's `loader`, and keep anything the first paint reads in an eager namespace (`docs/architecture/i18n.md`).
 - Prefer existing UI primitives in `src/components/ui/` before creating new ones.
 - Read `docs/design/` before UI work. Off-system classes fail `tests/unit/design-system-conformance.test.ts`; a deliberate exception goes in its `ALLOWED` map with the reason.

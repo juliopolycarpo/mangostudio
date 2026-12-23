@@ -2,11 +2,10 @@
  * Tool settings query keys and options.
  */
 
-import type { ToolSettingsListResponse } from '@mangostudio/shared/tool-settings';
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 export const toolSettingsKeys = {
   all: ['tool-settings'] as const,
@@ -17,10 +16,6 @@ export function toolSettingsListQueryOptions() {
   return queryOptions({
     queryKey: toolSettingsKeys.list(),
     staleTime: 30_000,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.tools.get();
-      if (error) throw new ApiError(error.value);
-      return data as ToolSettingsListResponse;
-    },
+    queryFn: () => unwrapApi(client.api.settings.tools.get()),
   });
 }

@@ -68,6 +68,26 @@ export class ApiError extends Error {
   }
 }
 
+interface ApiResult {
+  readonly data: unknown;
+  readonly error: { readonly value: unknown } | null;
+}
+
+/**
+ * Awaits an Eden call and returns its success body, throwing `ApiError` for any
+ * failed status. The body type is inferred from the route. A caller that answers
+ * one status itself reads `error` directly, where Eden types it per status.
+ *
+ * @example const todos = await unwrapApi(client.api.chats({ id }).todos.get());
+ */
+export async function unwrapApi<Result extends ApiResult>(
+  request: Promise<Result>
+): Promise<Extract<Result, { readonly error: null }>['data']> {
+  const { data, error } = await request;
+  if (error) throw new ApiError(error.value);
+  return data;
+}
+
 /**
  * Picks the user-facing message for a failed request: the API's own error text
  * when the server sent one, otherwise the caller's localized label.

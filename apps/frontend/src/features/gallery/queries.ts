@@ -1,8 +1,7 @@
-import type { GalleryPage } from '@mangostudio/shared/chat';
 import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 export const galleryKeys = {
   all: ['gallery'] as const,
@@ -14,9 +13,7 @@ export const galleryListQueryOptions = () =>
     queryKey: galleryKeys.lists(),
     queryFn: async ({ pageParam }: { pageParam: string | null }) => {
       const query = pageParam ? { cursor: pageParam, limit: 20 } : { limit: 20 };
-      const { data, error } = await client.api.messages.images.get({ query });
-      if (error) throw new ApiError(error.value);
-      return data satisfies GalleryPage;
+      return unwrapApi(client.api.messages.images.get({ query }));
     },
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
