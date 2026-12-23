@@ -374,4 +374,72 @@ describe('applyLibraryRemoval across machines', () => {
       status: 422,
     });
   });
+
+  it('keeps the first backup handle when a later machine throws mid-removal', async () => {
+    const machines = ['local', 'remote-box', 'third-box'];
+    for (const environmentId of ['local', 'remote-box']) {
+      seedOn(environmentId, 'claude-skills', environmentId);
+    }
+    const preview = previewOf([
+      {
+        resourceKey: 'skill:gh',
+        ref: { kind: 'skill', slug: 'gh' },
+        divergence: 'divergent',
+        locations: await Promise.all(machines.map((id) => locationOn(id, 'claude-skills'))),
+        instancePlacements: machines.map((environmentId) => ({
+          environmentId,
+          locationId: 'claude-skills',
+        })),
+        wouldRemoveLastCopy: true,
+      },
+    ]);
+    const called: string[] = [];
+    const recorded: string[] = [];
+    const reset = new Set<string>();
+
+    const result = await applyLibraryRemoval(
+      'user-1',
+      requestFor(preview, { acknowledgeLastCopy: ['skill:gh'] }),
+      {
+        preview: () => Promise.resolve(preview),
+        pathEnv: envFor,
+        recordBackup: (_userId, { environmentId, backupId }) => {
+          recorded.push(`${environmentId}/${backupId}`);
+          return Promise.resolve();
+        },
+        resetCaches: (rows) => {
+          for (const row of rows) reset.add(row.environmentId);
+        },
+        runtimeRemove: ({ environmentId = '<unnamed>', operations }) => {
+          called.push(environmentId);
+          if (environmentId !== 'local') return Promise.reject(new Error('transport died'));
+          return Promise.resolve({
+            partial: false,
+            removed: operations.map((operation) => ({
+              resourceKey: operation.resourceKey,
+              environmentId,
+              locationId: operation.locationId,
+              path: operation.expectedPath,
+              contentHash: operation.expectedContentHash,
+              lastCopy: operation.lastCopy,
+            })),
+            kept: [],
+            failed: [],
+            backups: [{ environmentId, backupId: 'set-local' }],
+          });
+        },
+      }
+    );
+
+    expect(called).toEqual(['local', 'remote-box']);
+    expect(result.backups).toEqual([{ environmentId: 'local', backupId: 'set-local' }]);
+    expect(recorded).toEqual(['local/set-local']);
+    expect(result.partial).toBe(true);
+    expect(result.failed).toMatchObject([
+      { resourceKey: 'skill:gh', environmentId: 'remote-box', reason: 'remove-failed' },
+    ]);
+    expect(result.kept).toMatchObject([{ environmentId: 'third-box', reason: 'not-attempted' }]);
+    // The machine that threw may have deleted its copy, so its cache goes too.
+    expect([...reset].sort()).toEqual(['local', 'remote-box']);
+  });
 });

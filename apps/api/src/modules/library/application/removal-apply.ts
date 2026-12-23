@@ -37,6 +37,7 @@ import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
 import { compareText } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
+import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
@@ -152,7 +153,8 @@ async function runRemoval(
   }
   // Ahead of the backup indexing below: once copies are gone, the cached
   // location health for those machines is wrong whatever the index does.
-  deps.resetCaches([...removalResult.removed, ...removalResult.backups]);
+  // Failed machines count too: one that never confirmed may have deleted copies.
+  deps.resetCaches([...removalResult.removed, ...removalResult.failed, ...removalResult.backups]);
   // Pinned when it holds someone's last copy: the set is the only remaining
   // instance of that resource, and the index has to know that before retention
   // on the owning machine is ever asked about it.
@@ -179,6 +181,10 @@ async function runRemoval(
  * propagation: every batch already gone is a set of files that only exist inside
  * a backup, so the fewer machines a failed removal has touched, the less there
  * is to put back.
+ *
+ * A batch that throws is rethrown only while nothing has been removed. After
+ * that it becomes failure rows, so the finished machines keep their backup
+ * handles in the result.
  */
 async function runRemovalAcrossEnvironments(
   userId: string,
@@ -194,10 +200,22 @@ async function runRemovalAcrossEnvironments(
 
   const pending = [...batches];
   for (const [index, [environmentId, operations]] of pending.entries()) {
-    const batch = await runWriteEngine(userId, operations, plan, deps.pathEnv(environmentId), {
-      ...deps,
-      environmentId,
-    });
+    let batch: RemovalApply;
+    try {
+      batch = await runWriteEngine(userId, operations, plan, deps.pathEnv(environmentId), {
+        ...deps,
+        environmentId,
+      });
+    } catch (error) {
+      if (removed.length === 0 && backups.length === 0) throw error;
+      batch = {
+        partial: true,
+        removed: [],
+        kept: [],
+        failed: unconfirmedBatchFailures(environmentId, operations, 'remove-failed', error),
+        backups: [],
+      };
+    }
     removed.push(...batch.removed);
     kept.push(...batch.kept);
     failed.push(...batch.failed);
