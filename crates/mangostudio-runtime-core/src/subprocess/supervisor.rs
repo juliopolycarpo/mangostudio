@@ -468,11 +468,6 @@ impl ProcessControl {
         self.request_stop(StopRequest::Interrupt)
     }
 
-    /// Requests forceful tree termination and resolves only with terminal cleanup.
-    pub fn force_kill(&self) -> ProcessFuture<'_, ProcessStop> {
-        self.request_stop(StopRequest::Force)
-    }
-
     /// Records post-launch request cancellation and forcibly stops the owned tree.
     pub fn cancel(&self) -> ProcessFuture<'_, ProcessStop> {
         self.request_stop(StopRequest::Cancel)
@@ -1854,7 +1849,7 @@ mod tests {
     /// Force signals only the target group, leaving the guardian alive to report SIGKILL before
     /// it performs its final descendant cleanup.
     #[tokio::test]
-    async fn force_kill_reports_the_target_sigkill() {
+    async fn close_reports_the_target_sigkill() {
         let _guard = process_test_guard().await;
         let dir = scratch_dir("process-force-signal");
         let control = DefaultProcessSpawner
@@ -1866,7 +1861,7 @@ mod tests {
             .await
             .expect("script starts");
 
-        let terminal = observed(control.force_kill().await);
+        let terminal = observed(control.close().await);
         assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
         assert_eq!(
             terminal
@@ -1898,7 +1893,7 @@ mod tests {
         let interrupted = tokio::spawn(async move { interrupter.interrupt().await });
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        let terminal = observed(control.force_kill().await);
+        let terminal = observed(control.close().await);
         assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
         assert_eq!(
             terminal

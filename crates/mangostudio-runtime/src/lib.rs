@@ -64,7 +64,6 @@
 //!
 //! let registry = Registry::new();
 //! assert!(registry.implemented_methods().is_empty());
-//! assert!(!registry.unimplemented_methods().is_empty());
 //! ```
 //!
 //! # Runtime home

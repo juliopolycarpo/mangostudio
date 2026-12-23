@@ -186,13 +186,13 @@ async fn job_child_writes_stdout_under_the_full_request_shape() {
     );
 }
 
-/// The Job includes normal descendants and `force_kill` waits for it to become empty.
+/// The Job includes normal descendants and `close` waits for it to become empty.
 #[tokio::test(flavor = "current_thread")]
-async fn force_kill_reaps_the_target_and_descendant_before_terminal() {
+async fn close_reaps_the_target_and_descendant_before_terminal() {
     let directory = scratch_dir("windows-job-force");
     let (control, target, descendant) = start_tree(&directory, Duration::from_secs(30)).await;
 
-    let terminal = observed(control.force_kill().await);
+    let terminal = observed(control.close().await);
 
     assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
     assert_process_is_gone(&target).await;
@@ -223,7 +223,7 @@ async fn graceful_interrupt_is_explicitly_unsupported() {
         control.interrupt().await,
         ProcessStop::Unsupported
     ));
-    let terminal = observed(control.force_kill().await);
+    let terminal = observed(control.close().await);
 
     assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
     assert_process_is_gone(&target).await;
@@ -244,7 +244,7 @@ async fn repeated_unsupported_interrupts_keep_waiting_bounded() {
         ));
     }
 
-    let terminal = observed(control.force_kill().await);
+    let terminal = observed(control.close().await);
     assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
     assert_process_is_gone(&target).await;
     assert_process_is_gone(&descendant).await;
@@ -280,7 +280,7 @@ async fn concurrent_close_has_one_job_cleanup_owner() {
 }
 
 /// Closing the last runtime-side Job handle on an abrupt parent death must terminate every
-/// associated process, even though no supervisor worker remains to call `force_kill`.
+/// associated process, even though no supervisor worker remains to call `close`.
 #[tokio::test(flavor = "current_thread")]
 async fn job_kills_the_tree_when_its_runtime_parent_dies() {
     if let Some(directory) = fixture_directory() {
