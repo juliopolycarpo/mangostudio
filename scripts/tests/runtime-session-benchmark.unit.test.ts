@@ -31,9 +31,11 @@ describe.each(['grep.ts', 'fs-walk.ts', 'runtime-results.ts', 'runtime-requests.
     });
 
     test('names a binary that does not exist', () => {
-      const { exitCode, output } = runBenchmark(script, ['head=/nonexistent/runtime']);
+      // Resolved here: on Windows the benchmark may run from another drive.
+      const missing = resolve('/nonexistent/runtime');
+      const { exitCode, output } = runBenchmark(script, [`head=${missing}`]);
 
-      expect(output).toContain(`No such binary: ${resolve('/nonexistent/runtime')}`);
+      expect(output).toContain(`No such binary: ${missing}`);
       expect(exitCode).toBe(1);
     });
   }
