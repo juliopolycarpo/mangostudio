@@ -1,4 +1,5 @@
-import type { Locale } from '@mangostudio/shared/i18n';
+import type { Locale, Messages } from '@mangostudio/shared/i18n';
+import type { ProviderProbeOperation } from '@mangostudio/shared/observability';
 
 const timestampFormatters = new Map<Locale, Intl.DateTimeFormat>();
 
@@ -26,4 +27,11 @@ export function formatTokenCount(value: number, locale: Locale): string {
   return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(
     Math.round(value)
   );
+}
+
+/** The page's words for each probe operation, keyed as the API names them. */
+export function probeOperationLabels(
+  operations: Messages['settings']['logs' | 'metrics']['operations']
+): Record<ProviderProbeOperation, string> {
+  return { healthcheck: operations.healthcheck, 'model-list': operations.modelList };
 }

@@ -41,6 +41,8 @@ interface SettingsLoadErrorProps {
   readonly message: string;
   /** Offers the retry button when given. */
   readonly onRetry?: () => void;
+  /** The retry is running: the button shows it. */
+  readonly retrying?: boolean;
 }
 
 /**
@@ -49,14 +51,14 @@ interface SettingsLoadErrorProps {
  *
  * // Usage: <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
  */
-export function SettingsLoadError({ message, onRetry }: SettingsLoadErrorProps) {
+export function SettingsLoadError({ message, onRetry, retrying = false }: SettingsLoadErrorProps) {
   const { t } = useI18n();
   return (
     <Callout
       tone="danger"
       action={
         onRetry ? (
-          <Button variant="secondary" size="sm" onClick={onRetry}>
+          <Button variant="secondary" size="sm" onClick={onRetry} loading={retrying}>
             {t.common.retry}
           </Button>
         ) : undefined

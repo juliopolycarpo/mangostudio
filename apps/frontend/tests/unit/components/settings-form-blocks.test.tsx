@@ -104,4 +104,10 @@ describe('SettingsLoadError', () => {
 
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('shows a running retry on the button, so it is not pressed twice', () => {
+    render(<SettingsLoadError message="Failed to load tools" onRetry={jest.fn()} retrying />);
+
+    expect(screen.getByRole('button', { name: /retry/i })).toBeDisabled();
+  });
 });

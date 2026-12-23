@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
-import { formatTimestamp } from '../../../src/features/settings/observability/utils';
+import {
+  formatTimestamp,
+  probeOperationLabels,
+} from '../../../src/features/settings/observability/utils';
 
 const TIMESTAMP = 1_700_000_000_000;
 
@@ -35,4 +38,12 @@ describe('Settings timestamp formatting', () => {
       expect(() => formatTimestamp(timestamp, 'pt-BR')).toThrow(RangeError);
     }
   );
+});
+
+describe('probeOperationLabels', () => {
+  it('names every operation the API reports', () => {
+    expect(
+      probeOperationLabels({ healthcheck: 'Healthcheck', modelList: 'Model listing' })
+    ).toEqual({ healthcheck: 'Healthcheck', 'model-list': 'Model listing' });
+  });
 });

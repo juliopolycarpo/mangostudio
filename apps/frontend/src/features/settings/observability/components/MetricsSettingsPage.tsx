@@ -1,7 +1,6 @@
 import type {
   ProviderCacheMetrics,
   ProviderCacheName,
-  ProviderProbeOperation,
   ProviderUsageMetrics,
 } from '@mangostudio/shared/observability';
 import { useQuery } from '@tanstack/react-query';
@@ -9,20 +8,18 @@ import { BarChart3 } from 'lucide-react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { MicroLabel } from '@/components/ui/MicroLabel';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { formatCompactDuration } from '@/features/settings/connectors/components/ChatGptUsageMeter';
 import { connectorQueryOptions } from '@/features/settings/connectors/hooks/use-connectors';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityMetricsQueryOptions } from '../queries';
-import { formatPercent, formatTimestamp, formatTokenCount } from '../utils';
+import { formatPercent, formatTimestamp, formatTokenCount, probeOperationLabels } from '../utils';
 import { ChatGptMetricsCard } from './ChatGptMetricsCard';
 import { ObservabilityPageActions } from './ObservabilityPageActions';
 
@@ -161,10 +158,7 @@ export function MetricsSettingsPage() {
     'prepared-runtime': labels.caches.preparedRuntime,
     'provider-route': labels.caches.providerRoute,
   };
-  const operationLabels: Record<ProviderProbeOperation, string> = {
-    healthcheck: labels.operations.healthcheck,
-    'model-list': labels.operations.modelList,
-  };
+  const operationLabels = probeOperationLabels(labels.operations);
 
   return (
     <SettingsPage
@@ -193,30 +187,13 @@ export function MetricsSettingsPage() {
       ))}
 
       {isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="space-y-3"
-        >
-          <Skeleton className="h-40 w-full rounded-md" />
-          <span className="sr-only">{t.common.loading}</span>
-        </div>
+        <SettingsLoading shape="card" count={1} />
       ) : error ? (
-        <Callout
-          tone="danger"
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void refetch()}
-              loading={isFetching}
-            >
-              {t.common.retry}
-            </Button>
-          }
-        >
-          {labels.failedToLoad}
-        </Callout>
+        <SettingsLoadError
+          message={labels.failedToLoad}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
       ) : data?.providers.length ? (
         data.providers.map((providerMetrics) => (
           <SettingsSection
