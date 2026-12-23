@@ -170,6 +170,15 @@ impl ResponseBudget {
     }
 }
 
+/// What [`Service::rewrite_file`] writes and reports for one edit.
+struct FileRewrite {
+    updated: Vec<u8>,
+    /// The method's result fields; `sha256` is added from `updated`.
+    result: Value,
+    /// The last line number the chat observed that still names the same line.
+    lines_valid_through: u64,
+}
+
 impl Service {
     pub(super) fn authorize(
         &self,
@@ -425,7 +434,6 @@ impl Service {
                 if exists { "edit" } else { "create" },
                 observed.as_ref().map(|observed| observed.bytes.as_slice()),
                 expected_hash,
-                None,
             );
             let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
@@ -520,67 +528,37 @@ impl Service {
         if params.old_string == params.new_string {
             return Err(tool_argument("oldString and newString must be different."));
         }
-        let paths = vec![params.resolved_path.clone()];
-        let locks = self.state.locks.clone();
-        run_locked(locks, paths, cancel.clone(), move || {
-            let policy = self.compile_mutation_policy(
-                "fs.edit-file",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
-            let observed = self
-                .read_fresh(&policy, &params.mutation.chat_id, &params.resolved_path, &cancel)
-                .map_err(|error| io::explain_unread(&policy, &params.resolved_path, "edit", error))?;
-            if params.mutation.capture_snapshot {
-                snapshot_limit(
-                    &params.resolved_path,
-                    observed.bytes.len() as u64,
-                    snapshot_limit_bytes(params.mutation.snapshot_max_bytes),
-                )?;
-            }
+        let (mutation, path) = (params.mutation.clone(), params.resolved_path.clone());
+        self.rewrite_file("fs.edit-file", mutation, path, response, cancel, move |observed| {
             let replace_all = params.replace_all.unwrap_or(false);
-            let count = edit_match_count(&observed.bytes, params.old_string.as_bytes(), replace_all);
+            let count = edit_match_count(observed, params.old_string.as_bytes(), replace_all);
             if count == 0 { return Err(tool_argument(format!("The text to replace was not found in \"{}\". Re-read the file — it may have changed, or adjust oldString to match exactly (including whitespace).", params.input_path))); }
             if count > 1 && !replace_all { return Err(ambiguous_edit_error(count)); }
             let replacement_count = if replace_all { count } else { 1 };
             let projected_bytes = if params.new_string.len() >= params.old_string.len() {
                 params.new_string.len().checked_sub(params.old_string.len())
                     .and_then(|growth| growth.checked_mul(replacement_count))
-                    .and_then(|growth| observed.bytes.len().checked_add(growth))
+                    .and_then(|growth| observed.len().checked_add(growth))
             } else {
                 params.old_string.len().checked_sub(params.new_string.len())
                     .and_then(|shrinkage| shrinkage.checked_mul(replacement_count))
-                    .and_then(|shrinkage| observed.bytes.len().checked_sub(shrinkage))
+                    .and_then(|shrinkage| observed.len().checked_sub(shrinkage))
             };
             let Some(projected_bytes) = projected_bytes.filter(|size| *size <= READ_MAX_BYTES) else {
                 let received = projected_bytes.map_or_else(|| "an overflowing byte length".to_owned(), |size| format!("{size} bytes"));
                 return Err(tool_argument(format!("Cannot edit \"{}\": the replacement would produce {received}; expected at most {READ_MAX_BYTES} bytes so the result remains readable by fs.read-file.", params.input_path)));
             };
-            let (updated, replaced, first) = text::replace_matches(&observed.bytes, params.old_string.as_bytes(), params.new_string.as_bytes(), replace_all);
+            let (updated, replaced, first) = text::replace_matches(observed, params.old_string.as_bytes(), params.new_string.as_bytes(), replace_all);
             debug_assert_eq!(updated.len(), projected_bytes);
             debug_assert_eq!(replaced, replacement_count);
             if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": newString contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
-            let written = ContentDigest::of(&updated);
-            let expected_hash = &written.sha256;
-            let result = mutation_result(json!({"path":params.input_path,"replacements":replaced,"firstChangedLine":first,"sha256":expected_hash}), &params.mutation, &params.resolved_path,"edit",Some(&observed.bytes),expected_hash,None);
-            let result = response.preflight_mutation(result)?;
-            let policy = self.compile_mutation_policy(
-                "fs.edit-file",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
-            let mtime = self.write_io.write_atomic_if_unchanged(
-                &policy,
-                &params.resolved_path,
-                &observed.bytes,
-                &updated,
-            )?;
-            let changed_lines = params.old_string.bytes().filter(|byte| *byte == b'\n').count() != params.new_string.bytes().filter(|byte| *byte == b'\n').count();
-            let through = if changed_lines { (first - 1) as u64 } else { ALL_LINES_VALID };
-            lock(&self.state.ledger).record_edit_digest(&params.mutation.chat_id, &params.resolved_path, &written, mtime, through);
-            Ok(result)
+            let line_breaks = |text: &str| text.bytes().filter(|byte| *byte == b'\n').count();
+            let changed_lines = line_breaks(&params.old_string) != line_breaks(&params.new_string);
+            Ok(FileRewrite {
+                updated,
+                result: json!({"path":params.input_path,"replacements":replaced,"firstChangedLine":first}),
+                lines_valid_through: if changed_lines { (first - 1) as u64 } else { ALL_LINES_VALID },
+            })
         }).await
     }
 
@@ -590,51 +568,88 @@ impl Service {
         response: ResponseBudget,
         cancel: CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let paths = vec![params.resolved_path.clone()];
+        let (mutation, path) = (params.mutation.clone(), params.resolved_path.clone());
+        let state = Arc::clone(&self.state);
+        self.rewrite_file("fs.replace-range", mutation, path, response, cancel, move |observed| {
+            // Before the range check: a range the chat never saw is refused as
+            // unobserved, not as invalid.
+            lock(&state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.end_line as u64)?;
+            let total = text::total_lines(observed);
+            let (start, end) = validated_range(&params, total)?;
+            let updated = text::replace_range(observed,start,end,params.content.as_bytes());
+            if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": content contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
+            let replaced = end-start+1;
+            Ok(FileRewrite {
+                result: json!({"path":params.input_path,"replacedLines":replaced,"newTotalLines":text::total_lines(&updated)}),
+                updated,
+                lines_valid_through: if text::total_lines(params.content.as_bytes()) == replaced {ALL_LINES_VALID} else {(start-1) as u64},
+            })
+        }).await
+    }
+
+    /// Replaces the content of one file the chat has read, under its path lock.
+    ///
+    /// `transform` receives the observed bytes and returns the new ones, or
+    /// refuses. The policy is compiled again right before the write, and the
+    /// write is refused if the file no longer holds the observed bytes.
+    async fn rewrite_file(
+        self: Arc<Self>,
+        method: &'static str,
+        mutation: Mutation,
+        resolved_path: PathBuf,
+        response: ResponseBudget,
+        cancel: CancellationToken,
+        transform: impl FnOnce(&[u8]) -> Result<FileRewrite, RemoteError> + Send + 'static,
+    ) -> Result<Value, RemoteError> {
+        let paths = vec![resolved_path.clone()];
         let locks = self.state.locks.clone();
         run_locked(locks, paths, cancel.clone(), move || {
-            let policy = self.compile_mutation_policy(
-                "fs.replace-range",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
+            let policy =
+                self.compile_mutation_policy(method, &mutation, &[&resolved_path], &cancel)?;
             let observed = self
-                .read_fresh(&policy, &params.mutation.chat_id, &params.resolved_path, &cancel)
-                .map_err(|error| io::explain_unread(&policy, &params.resolved_path, "edit", error))?;
-            if params.mutation.capture_snapshot {
+                .read_fresh(&policy, &mutation.chat_id, &resolved_path, &cancel)
+                .map_err(|error| io::explain_unread(&policy, &resolved_path, "edit", error))?;
+            if mutation.capture_snapshot {
                 snapshot_limit(
-                    &params.resolved_path,
+                    &resolved_path,
                     observed.bytes.len() as u64,
-                    snapshot_limit_bytes(params.mutation.snapshot_max_bytes),
+                    snapshot_limit_bytes(mutation.snapshot_max_bytes),
                 )?;
             }
-            lock(&self.state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.end_line as u64)?;
-            let total = text::total_lines(&observed.bytes);
-            let (start, end) = validated_range(&params, total)?;
-            let updated = text::replace_range(&observed.bytes,start,end,params.content.as_bytes());
-            if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": content contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
+            let FileRewrite {
+                updated,
+                mut result,
+                lines_valid_through,
+            } = transform(&observed.bytes)?;
             let written = ContentDigest::of(&updated);
-            let expected_hash = &written.sha256;
-            let replaced = end-start+1;
-            let result = mutation_result(json!({"path":params.input_path,"replacedLines":replaced,"newTotalLines":text::total_lines(&updated),"sha256":expected_hash}),&params.mutation,&params.resolved_path,"edit",Some(&observed.bytes),expected_hash,None);
+            result["sha256"] = json!(written.sha256);
+            let result = mutation_result(
+                result,
+                &mutation,
+                &resolved_path,
+                "edit",
+                Some(&observed.bytes),
+                &written.sha256,
+            );
             let result = response.preflight_mutation(result)?;
-            let policy = self.compile_mutation_policy(
-                "fs.replace-range",
-                &params.mutation,
-                &[&params.resolved_path],
-                &cancel,
-            )?;
+            let policy =
+                self.compile_mutation_policy(method, &mutation, &[&resolved_path], &cancel)?;
             let mtime = self.write_io.write_atomic_if_unchanged(
                 &policy,
-                &params.resolved_path,
+                &resolved_path,
                 &observed.bytes,
                 &updated,
             )?;
-            let through = if text::total_lines(params.content.as_bytes()) == replaced {ALL_LINES_VALID} else {(start-1) as u64};
-            lock(&self.state.ledger).record_edit_digest(&params.mutation.chat_id, &params.resolved_path, &written, mtime, through);
+            lock(&self.state.ledger).record_edit_digest(
+                &mutation.chat_id,
+                &resolved_path,
+                &written,
+                mtime,
+                lines_valid_through,
+            );
             Ok(result)
-        }).await
+        })
+        .await
     }
 
     async fn delete(
@@ -691,7 +706,6 @@ impl Service {
                 "delete",
                 before.as_ref().map(|observed| observed.bytes.as_slice()),
                 "absent",
-                None,
             );
             let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
@@ -1126,20 +1140,11 @@ pub(super) fn mutation_result(
     op: &str,
     before: Option<&[u8]>,
     hash: &str,
-    moved_to: Option<&Path>,
 ) -> Value {
     if !params.capture_snapshot {
         return object([("result", result), ("mutations", Value::Array(Vec::new()))]);
     }
-    mutation_result_with(
-        result,
-        params,
-        path,
-        op,
-        before_json(before),
-        hash,
-        moved_to,
-    )
+    mutation_result_with(result, params, path, op, before_json(before), hash, None)
 }
 
 /// [`mutation_result`] for a caller that already holds the record's `before`
@@ -1571,7 +1576,6 @@ mod tests {
             "edit",
             Some(b"abc"),
             "after",
-            None,
         );
 
         let carried_at = answer["result"]["files"]
