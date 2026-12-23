@@ -26,8 +26,6 @@ import {
 import { assertBackupId } from '@mangostudio/shared/library/machine';
 import { Elysia, status, t } from 'elysia';
 
-import { apiErrorStatus } from '../../../lib/api-error-status';
-import { ProfileMismatchError } from '../../../lib/profile-context';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { describeBackupUsage, purgeEnvironmentBackup } from '../application/backup-inventory';
 import {
@@ -37,8 +35,7 @@ import {
 } from '../application/conflict-resolution';
 import { applyLibraryPropagation, undoLibraryPropagation } from '../application/propagation-apply';
 import { previewLibraryPropagation } from '../application/propagation-preview';
-import { LibraryRequestError } from '../domain/library-request-error';
-import { handleLibraryError } from './library-error';
+import { handleLibraryRequestError } from './library-error';
 
 export interface PropagationRouteService {
   preview(userId: string, request: PropagationPreviewRequest): Promise<PropagationPreview>;
@@ -64,28 +61,7 @@ const defaultPropagationRouteService: PropagationRouteService = {
   forgetAck: (userId, resourceKey) => forgetDivergenceAck(userId, resourceKey),
 };
 
-const ERROR_CODE_BY_STATUS = {
-  400: ERROR_CODES.VALIDATION,
-  404: ERROR_CODES.NOT_FOUND,
-  409: ERROR_CODES.CONFLICT,
-  422: ERROR_CODES.VALIDATION,
-} as const;
-
-function mapPropagationError(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-) {
-  if (error instanceof LibraryRequestError) {
-    return apiErrorStatus(error.status, {
-      error: error.message,
-      code: error.code ?? ERROR_CODE_BY_STATUS[error.status],
-    });
-  }
-  if (error instanceof ProfileMismatchError) {
-    return status(400, { error: error.message, code: ERROR_CODES.VALIDATION });
-  }
-  return handleLibraryError(error, set, '[library]', 'Unexpected library propagation error.');
-}
+const UNEXPECTED_ERROR_MESSAGE = 'Unexpected library propagation error.';
 
 function invalidResourceKey() {
   return status(422, { error: 'Invalid library resource key.', code: ERROR_CODES.VALIDATION });
@@ -115,7 +91,7 @@ export function createPropagationRoutes(
         try {
           return await service.preview(user?.id ?? '', body);
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -141,7 +117,7 @@ export function createPropagationRoutes(
         try {
           return await service.apply(user?.id ?? '', body);
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -169,7 +145,7 @@ export function createPropagationRoutes(
             body.environmentId ?? LOCAL_ENVIRONMENT_ID
           );
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -190,7 +166,7 @@ export function createPropagationRoutes(
         try {
           return await service.backupUsage(user?.id ?? '');
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -227,7 +203,7 @@ export function createPropagationRoutes(
           set.status = 204;
           return undefined;
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -248,7 +224,7 @@ export function createPropagationRoutes(
         try {
           return await service.listAcks(user?.id ?? '');
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -272,7 +248,7 @@ export function createPropagationRoutes(
         try {
           return await service.acknowledge(user?.id ?? '', body);
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -296,7 +272,7 @@ export function createPropagationRoutes(
           set.status = 204;
           return undefined;
         } catch (error) {
-          return mapPropagationError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     );
