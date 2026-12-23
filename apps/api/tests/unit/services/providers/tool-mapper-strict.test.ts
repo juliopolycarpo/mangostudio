@@ -432,6 +432,7 @@ function plainMappedSchemas(def: ToolDefinition): {
     systemPrompt: 'mapper-test',
     toolDefinitions: [def],
     messages: [{ role: 'user', content: 'hi' }],
+    outputParams: { max_tokens: 1000 },
   }).tools?.[0];
   return {
     chat: asSchema(chatTool.function.parameters, `${def.name} chat`),

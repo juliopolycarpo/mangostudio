@@ -133,9 +133,9 @@ describe('the max output tokens setting reaches the vendor request', () => {
 
   it('sends max_tokens to Anthropic and keeps the default when it is not set', async () => {
     expect(
-      await sentRequest(streamAnthropic, 'claude-model', { maxOutputTokens: 32_000 })
+      await sentRequest(streamAnthropic, 'claude-haiku-4-5', { maxOutputTokens: 32_000 })
     ).toMatchObject({ max_tokens: 32_000 });
-    expect(await sentRequest(streamAnthropic, 'claude-model', {})).toMatchObject({
+    expect(await sentRequest(streamAnthropic, 'claude-haiku-4-5', {})).toMatchObject({
       max_tokens: 8192,
     });
   });
@@ -148,7 +148,7 @@ describe('the max output tokens setting reaches the vendor request', () => {
   ])(
     'fits the Anthropic thinking budget inside a limit of $maxOutputTokens',
     async ({ maxOutputTokens, thinking }) => {
-      const sent = await sentRequest(streamAnthropic, 'claude-model', {
+      const sent = await sentRequest(streamAnthropic, 'claude-haiku-4-5', {
         thinkingEnabled: true,
         reasoningEffort: 'high',
         maxOutputTokens,
@@ -156,6 +156,23 @@ describe('the max output tokens setting reaches the vendor request', () => {
 
       expect(sent.max_tokens).toBe(maxOutputTokens);
       expect(sent.thinking).toEqual(thinking);
+    }
+  );
+
+  it.each(['claude-opus-4-7', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-next-9'])(
+    'sends adaptive thinking and an effort level, not a budget, to %s',
+    async (modelName) => {
+      const sent = await sentRequest(streamAnthropic, modelName, {
+        thinkingEnabled: true,
+        reasoningEffort: 'high',
+        maxOutputTokens: 32_000,
+      });
+
+      expect(sent).toMatchObject({
+        max_tokens: 32_000,
+        thinking: { type: 'adaptive', display: 'summarized' },
+        output_config: { effort: 'high' },
+      });
     }
   );
 });

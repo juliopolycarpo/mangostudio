@@ -30,7 +30,7 @@ import type {
 import { createAnthropicClient } from './client';
 import { narrowDelta, narrowSdkError, toMessageCreateParams } from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
-import { buildAnthropicThinkingConfig, resolveAnthropicMaxTokens } from './thinking-config';
+import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
 
 /**
  * Canonical fallback model IDs confirmed against the installed @anthropic-ai/sdk types.
@@ -212,7 +212,7 @@ export async function generateAnthropicText(
       client.messages.create(
         {
           model: req.modelName,
-          max_tokens: 8192,
+          max_tokens: resolveUnstreamedMaxTokens(req.modelName),
           ...(req.systemPrompt?.trim() ? { system: req.systemPrompt } : {}),
           messages: buildMessages(req),
         },
@@ -245,21 +245,17 @@ const anthropicProvider: AIProvider = {
   async *generateTextStream(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
 
-    const thinkingEnabled = req.generationConfig?.thinkingEnabled ?? false;
-    const effort = req.generationConfig?.reasoningEffort ?? 'medium';
-    const maxOutputTokens = req.generationConfig?.maxOutputTokens;
-    const thinkingConfig = buildAnthropicThinkingConfig(thinkingEnabled, effort, maxOutputTokens);
-
     const params: Record<string, unknown> = {
       model: req.modelName,
-      max_tokens: resolveAnthropicMaxTokens(thinkingConfig, maxOutputTokens),
+      ...buildAnthropicOutputParams({
+        model: req.modelName,
+        thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
+        effort: req.generationConfig?.reasoningEffort ?? 'medium',
+        maxOutputTokens: req.generationConfig?.maxOutputTokens,
+      }),
       ...(req.systemPrompt?.trim() ? { system: req.systemPrompt } : {}),
       messages: buildMessages(req),
     };
-
-    if (thinkingConfig) {
-      params.thinking = thinkingConfig;
-    }
 
     const stream = client.messages.stream(toMessageCreateParams(params), {
       signal: req.signal,

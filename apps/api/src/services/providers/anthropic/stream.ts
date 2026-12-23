@@ -18,7 +18,7 @@ import {
 } from './loop-state';
 import { extractCacheUsage, toMessageCreateParams } from './normalizers';
 import { createAnthropicStreamAccumulator } from './stream-accumulator';
-import { buildAnthropicThinkingConfig } from './thinking-config';
+import { buildAnthropicOutputParams } from './thinking-config';
 
 const anthropicStreamLogger = createDiagnosticLogger('anthropic-stream');
 
@@ -31,9 +31,6 @@ export async function* streamAnthropicAgentTurn(
   req: AgentTurnRequest
 ): AsyncIterable<AgentEvent> {
   const loopState = parseAnthropicLoopState(req.providerState);
-  const thinkingEnabled = req.generationConfig?.thinkingEnabled ?? false;
-  const effort = req.generationConfig?.reasoningEffort ?? 'medium';
-  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
 
   // Anthropic Messages API has no native JSON Schema constraint. Structured
   // output for Claude is achieved through prompt engineering and must be
@@ -51,8 +48,12 @@ export async function* streamAnthropicAgentTurn(
     systemPrompt: req.systemPrompt ?? '',
     toolDefinitions: req.toolDefinitions ?? [],
     messages,
-    thinkingConfig: buildAnthropicThinkingConfig(thinkingEnabled, effort, maxOutputTokens),
-    maxOutputTokens,
+    outputParams: buildAnthropicOutputParams({
+      model: req.modelName,
+      thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
+      effort: req.generationConfig?.reasoningEffort ?? 'medium',
+      maxOutputTokens: req.generationConfig?.maxOutputTokens,
+    }),
   });
 
   const params = { model: req.modelName, ...cachedReq };
