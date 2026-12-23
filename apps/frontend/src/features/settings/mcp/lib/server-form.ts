@@ -151,10 +151,6 @@ export function buildAddBody(state: McpServerFormState): AddMcpServerBody {
  */
 export function buildUpdateBody(state: McpServerFormState): UpdateMcpServerBody {
   const body = buildAddBody(state);
-  if (body.transport === 'stdio' && Object.keys(body.secretEnv ?? {}).length === 0) {
-    const { secretEnv: _secretEnv, ...rest } = body;
-    return rest;
-  }
   if (body.transport === 'http' && Object.keys(body.headers ?? {}).length === 0) {
     const { headers: _headers, ...rest } = body;
     return rest;

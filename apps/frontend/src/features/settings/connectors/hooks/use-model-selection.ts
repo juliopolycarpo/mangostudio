@@ -2,7 +2,6 @@
  * Hook: model enable/disable state, search/filter, and save.
  */
 
-import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
 import { useRef, useState } from 'react';
 
@@ -17,7 +16,6 @@ function withModelToggled(enabledModels: string[], modelId: string, checked: boo
 }
 
 export function useModelSelection(
-  modelCatalog: ModelCatalogResponse,
   reloadConnectors: () => Promise<void>,
   reloadModelCatalog: () => Promise<void>,
   onToggleError: (err: unknown) => void
@@ -38,16 +36,6 @@ export function useModelSelection(
   };
 
   const closeModal = () => setConnector(null);
-
-  const getDiscoveredModels = (connector: Connector) => {
-    const textModels = modelCatalog.discoveredTextModels.filter(
-      (m) => !m.provider || m.provider === connector.provider
-    );
-    const imageModels = modelCatalog.discoveredImageModels.filter(
-      (m) => !m.provider || m.provider === connector.provider
-    );
-    return { textModels, imageModels };
-  };
 
   const handleToggleModel = async (modelId: string, checked: boolean) => {
     const current = selectedConnectorRef.current;
@@ -86,7 +74,6 @@ export function useModelSelection(
     setModelSearchQuery,
     openModals,
     closeModal,
-    getDiscoveredModels,
     handleToggleModel,
   };
 }

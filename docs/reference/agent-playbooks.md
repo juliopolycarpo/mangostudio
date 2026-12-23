@@ -1058,8 +1058,8 @@ touches push, setup, service or probing internals belongs in one of the files ab
   `runPairedBootstrap` (push → setup → credential → service, over one channel; the ssh
   config is request-scoped and never stored, and the pairing token leaves the hub only over
   that ssh channel's stdin, never as a response or a command argument)
-- `apps/frontend/src/features/environments/onboarding/` (`steps.ts` is the flow shape and
-  the whole of resume — read it before any step component)
+- `apps/frontend/src/features/environments/onboarding/` (`steps.ts` is the flow shape:
+  read it before any step component)
 - Reference: `docs/operations/remote-runtimes.md` — Onboard a new machine
 
 Containers are the third launcher, and the only one whose point is what the agent _cannot_

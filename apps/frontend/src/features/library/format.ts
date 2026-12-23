@@ -328,15 +328,6 @@ export const DEFAULT_LIBRARY_FILTERS: LibraryFilters = {
   groupByLocation: false,
 };
 
-export function hasActiveFilters(filters: LibraryFilters): boolean {
-  return (
-    filters.search.trim().length > 0 ||
-    filters.targetId !== 'any' ||
-    filters.locationId !== 'any' ||
-    filters.show !== 'all'
-  );
-}
-
 function matchesShowFilter(resource: LibraryResource, show: LibraryShowFilter): boolean {
   switch (show) {
     case 'divergent':

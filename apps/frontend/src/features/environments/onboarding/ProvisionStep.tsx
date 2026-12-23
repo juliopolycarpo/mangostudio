@@ -58,9 +58,9 @@ export function ProvisionStep({
   const lifecycle = useRuntimeLifecycleQuery(environment.id);
   const [runId, setRunId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Tracked apart from `stream`/`runId`: closing the console (or a resumed
-  // wizard remounting) resets those, and a Continue gate that forgot a failed
-  // run the moment its console closed would not be a gate.
+  // Tracked apart from `stream`/`runId`: closing the console resets those,
+  // and a Continue gate that forgot a failed run the moment its console closed
+  // would not be a gate.
   const [succeeded, setSucceeded] = useState(false);
 
   const stream = useInstallStream({

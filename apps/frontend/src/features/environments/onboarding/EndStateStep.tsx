@@ -5,8 +5,7 @@
  * differs is who dials whom afterwards. That is worth asking once, in these
  * words, rather than leaving somebody to infer it from a transport name.
  *
- * The environment row is created here, and it is the flow's only anchor:
- * everything after this point is resumable from it, and abandoning the flow
+ * The environment row is created here, so abandoning the flow after this point
  * leaves a normal environment card rather than something stranded.
  */
 
@@ -38,7 +37,7 @@ import type { OnboardingEndState } from './steps';
 interface EndStateStepProps {
   readonly ssh: SshFormFields;
   readonly endState: OnboardingEndState;
-  /** Set when the row already exists, either from a retry or from a resume. */
+  /** Set once this step has created the row. */
   readonly existing: Environment | undefined;
   readonly onEndState: (endState: OnboardingEndState) => void;
   readonly onCreated: (environmentId: string) => void;
