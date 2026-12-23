@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs};
+use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs, report_error};
 use crate::hex::hex;
 use crate::ports::wall_clock::{
     EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH, SystemWallClock, WallClock, parse_rfc3339_instant,
@@ -536,15 +536,6 @@ pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
         }
         Err(error) => report_error(args.json, &error.to_string()),
     }
-}
-
-fn report_error(json_output: bool, message: &str) -> i32 {
-    if json_output {
-        println!("{}", json!({"error":message}));
-    } else {
-        eprintln!("mangostudio-runtime: {message}");
-    }
-    1
 }
 
 #[cfg(test)]
