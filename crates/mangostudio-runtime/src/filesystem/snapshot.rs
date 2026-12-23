@@ -271,10 +271,8 @@ impl Service {
             let checked_paths = all_paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
             let policy = compiler.compile(
                 &self,
-                "snapshot.revert",
                 &Some(requested_policy.clone()),
                 &checked_paths,
-                false,
                 &cancel,
             )?;
             let reverted = decide_revert(&policy, &params.expected, &cancel, &mut hasher)?;
@@ -300,14 +298,8 @@ impl Service {
             // containment path to change. Repeat both checks immediately
             // before the first possible mutation while the whole path set is
             // still locked.
-            let policy = compiler.compile(
-                &self,
-                "snapshot.revert",
-                &Some(requested_policy),
-                &checked_paths,
-                false,
-                &cancel,
-            )?;
+            let policy =
+                compiler.compile(&self, &Some(requested_policy), &checked_paths, &cancel)?;
             // `compile` checks cancellation before its own authorization and
             // path work. Check again after that work so a cancellation that
             // lands while it runs cannot report an idempotent success or
@@ -581,14 +573,14 @@ impl SnapshotHasher for NativeSnapshotHasher {
     }
 }
 
+/// Authorizes `snapshot.revert` again and compiles its policy; a seam so a test
+/// can cancel during the last compilation.
 trait SnapshotPolicyCompiler {
     fn compile(
         &mut self,
         service: &Service,
-        method: &str,
         policy: &Option<PathPolicy>,
         paths: &[&Path],
-        capture_snapshot: bool,
         cancel: &CancellationToken,
     ) -> Result<super::policy::CompiledPolicy, RemoteError>;
 }
@@ -599,13 +591,11 @@ impl SnapshotPolicyCompiler for NativeSnapshotPolicyCompiler {
     fn compile(
         &mut self,
         service: &Service,
-        method: &str,
         policy: &Option<PathPolicy>,
         paths: &[&Path],
-        capture_snapshot: bool,
         cancel: &CancellationToken,
     ) -> Result<super::policy::CompiledPolicy, RemoteError> {
-        service.compile_policy(method, policy, paths, capture_snapshot, cancel)
+        service.compile_policy("snapshot.revert", policy, paths, false, cancel)
     }
 }
 
@@ -671,6 +661,9 @@ fn verify_staged_sources(
     Ok(())
 }
 
+/// Publishes the restored content over `path` and records it as read. A staged
+/// upload is copied in fixed memory and checked against its hash before it
+/// replaces anything.
 fn restore_content(
     service: &Service,
     policy: &super::policy::CompiledPolicy,
@@ -678,52 +671,19 @@ fn restore_content(
     path: &Path,
     source: RestoreSource<'_>,
 ) -> Result<(), RemoteError> {
-    match source {
+    let (mtime, digest) = match source {
         RestoreSource::Inline(content_base64) => {
-            restore_bytes(service, policy, chat_id, path, content_base64)
+            let bytes = decode_node_base64(content_base64);
+            let mtime = service.write_io.write_atomic(policy, path, &bytes)?;
+            (mtime, ContentDigest::of(&bytes))
         }
         RestoreSource::Staged { id, hash } => {
-            restore_staged(service, policy, chat_id, path, id, hash)
+            let (mut staged, size) = service.state.stage.open(id)?;
+            let mtime = io::write_atomic_stream(policy, path, &mut staged, hash)?;
+            let sha256 = hash.to_owned();
+            (mtime, ContentDigest { sha256, size })
         }
-    }
-}
-
-/// Publishes a staged upload over `path` by copying it in fixed memory; the
-/// copy is checked against `hash` before it replaces anything.
-fn restore_staged(
-    service: &Service,
-    policy: &super::policy::CompiledPolicy,
-    chat_id: &str,
-    path: &Path,
-    staged_id: &str,
-    hash: &str,
-) -> Result<(), RemoteError> {
-    let (mut staged, size) = service.state.stage.open(staged_id)?;
-    let mtime = io::write_atomic_stream(policy, path, &mut staged, hash)?;
-    let digest = ContentDigest {
-        sha256: hash.to_owned(),
-        size,
     };
-    lock(&service.state.ledger).record_read_digest(
-        chat_id,
-        path,
-        &digest,
-        mtime,
-        ReadObservation::WholeFile,
-    );
-    Ok(())
-}
-
-fn restore_bytes(
-    service: &Service,
-    policy: &super::policy::CompiledPolicy,
-    chat_id: &str,
-    path: &Path,
-    content_base64: &str,
-) -> Result<(), RemoteError> {
-    let bytes = decode_node_base64(content_base64);
-    let mtime = service.write_io.write_atomic(policy, path, &bytes)?;
-    let digest = ContentDigest::of(&bytes);
     lock(&service.state.ledger).record_read_digest(
         chat_id,
         path,
@@ -883,14 +843,11 @@ mod tests {
         fn compile(
             &mut self,
             service: &Service,
-            method: &str,
             policy: &Option<PathPolicy>,
             paths: &[&Path],
-            capture_snapshot: bool,
             cancel: &CancellationToken,
         ) -> Result<super::super::policy::CompiledPolicy, RemoteError> {
-            let compiled =
-                service.compile_policy(method, policy, paths, capture_snapshot, cancel)?;
+            let compiled = NativeSnapshotPolicyCompiler.compile(service, policy, paths, cancel)?;
             self.calls += 1;
             if self.calls == 2 {
                 self.cancel.cancel();
