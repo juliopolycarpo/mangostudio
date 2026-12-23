@@ -12,6 +12,7 @@ import {
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
 import { createGeminiClient } from './client';
+import { assertGeminiResponse, type GeminiResponseOutcome } from './normalizers';
 import { getResolvedGeminiApiKey } from './secret';
 
 interface GeminiImagePart {
@@ -21,33 +22,12 @@ interface GeminiImagePart {
   };
 }
 
-interface GeminiImageResponse {
-  promptFeedback?: { blockReason?: string };
+interface GeminiImageResponse extends GeminiResponseOutcome {
   candidates?: ReadonlyArray<{
     finishReason?: unknown;
     content?: { parts?: ReadonlyArray<GeminiImagePart> };
   }>;
   text?: string;
-}
-
-function assertGeminiImageResponse(response: GeminiImageResponse): void {
-  if (response.promptFeedback?.blockReason) {
-    throw new Error(`Prompt blocked: ${response.promptFeedback.blockReason}`);
-  }
-
-  const finishReason = response.candidates?.[0]?.finishReason;
-  const finishReasonLabel = formatGeminiFinishReason(finishReason);
-  if (finishReasonLabel && finishReasonLabel !== 'STOP') {
-    throw new Error(`Generation stopped: ${finishReasonLabel}`);
-  }
-}
-
-function formatGeminiFinishReason(finishReason: unknown): string | null {
-  if (typeof finishReason === 'string') return finishReason;
-  if (typeof finishReason === 'number' || typeof finishReason === 'boolean') {
-    return `${finishReason}`;
-  }
-  return null;
 }
 
 function findGeminiInlineImage(
@@ -61,7 +41,7 @@ function findGeminiInlineImage(
 export async function saveGeminiGeneratedImageFromResponse(
   response: GeminiImageResponse
 ): Promise<string> {
-  assertGeminiImageResponse(response);
+  assertGeminiResponse(response);
 
   const inlineImage = findGeminiInlineImage(response);
   if (inlineImage?.data) {

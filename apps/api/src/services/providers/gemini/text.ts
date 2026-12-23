@@ -12,87 +12,61 @@ import {
   unsupportedAttachmentNotes,
 } from '../core/attachment-content';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
-import type {
-  GenerationConfig,
-  ModelCapabilities,
-  ProviderRuntimeAttachment,
-  StreamingChunk,
-  TextContextMessage,
-} from '../types';
-import { createGeminiClient } from './client';
+import type { StreamingChunk, TextGenerationRequest } from '../types';
+import type { createGeminiClient } from './client';
+import { assertGeminiResponse } from './normalizers';
 import { buildTextThinkingConfig } from './reasoning-config';
-import { getResolvedGeminiApiKey } from './secret';
+
+type GeminiTextClient = Pick<ReturnType<typeof createGeminiClient>, 'models'>;
 
 const GEMINI_CONTENT_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
 
-interface GeminiTextAttachmentOptions {
-  attachments?: ProviderRuntimeAttachment[];
-  modelCapabilities?: ModelCapabilities;
+interface GeminiTextRequest {
+  readonly contents: Content[];
+  readonly config: Record<string, unknown>;
 }
 
-/** The caller's abort and the deadline that bounds one non-streaming Gemini reply. */
-interface GeminiTextDeadline {
-  readonly signal?: AbortSignal;
-  /** {@link TEXT_GENERATION_TIMEOUT_MS} when omitted. */
-  readonly timeoutMs?: number;
-}
-
-/**
- * Generates a text response using the Gemini API.
- * Reconstructs conversation context from persisted messages.
- */
-export async function generateGeminiText(
-  userId: string,
-  history: TextContextMessage[],
-  prompt: string,
-  systemPrompt?: string,
-  modelName?: string,
-  attachmentOptions: GeminiTextAttachmentOptions = {},
-  client?: ReturnType<typeof createGeminiClient>,
-  deadline: GeminiTextDeadline = {}
-): Promise<string> {
-  if (!modelName) {
+/** Builds what every Gemini text call sends: the replayed history, the prompt, and the system text. */
+function buildGeminiTextRequest(req: TextGenerationRequest): GeminiTextRequest {
+  if (!req.modelName) {
     throw new Error('No Gemini text model was provided.');
   }
 
-  const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(userId, modelName));
+  return {
+    contents: [
+      ...req.history.map((msg): Content => ({
+        role: msg.role === 'ai' ? 'model' : 'user',
+        parts: [{ text: msg.text }],
+      })),
+      { role: 'user', parts: buildGeminiUserParts(req.prompt, req) },
+    ],
+    config: req.systemPrompt?.trim() ? { systemInstruction: req.systemPrompt } : {},
+  };
+}
 
-  const historyContents: Content[] = history.map((msg) => ({
-    role: msg.role === 'ai' ? 'model' : 'user',
-    parts: [{ text: msg.text }],
-  }));
-
-  const contents: Content[] = [
-    ...historyContents,
-    { role: 'user', parts: buildGeminiUserParts(prompt, attachmentOptions) },
-  ];
-
-  const config: Record<string, unknown> = {};
-  if (systemPrompt?.trim()) {
-    config.systemInstruction = systemPrompt;
-  }
+/**
+ * One non-streaming Gemini reply, bounded by `req.timeoutMs`
+ * ({@link TEXT_GENERATION_TIMEOUT_MS} by default) on top of the caller's own signal.
+ */
+export async function generateGeminiText(
+  client: GeminiTextClient,
+  req: TextGenerationRequest
+): Promise<string> {
+  const { contents, config } = buildGeminiTextRequest(req);
 
   const response = await withGenerationDeadline(
     'Gemini generateText',
-    deadline.signal,
-    deadline.timeoutMs ?? TEXT_GENERATION_TIMEOUT_MS,
+    req.signal,
+    req.timeoutMs ?? TEXT_GENERATION_TIMEOUT_MS,
     (signal) =>
-      ai.models.generateContent({
-        model: modelName,
+      client.models.generateContent({
+        model: req.modelName,
         contents,
         config: { ...config, abortSignal: signal },
       })
   );
 
-  if (response.promptFeedback?.blockReason) {
-    throw new Error(`Prompt blocked: ${response.promptFeedback.blockReason}`);
-  }
-
-  const candidate = response.candidates?.[0];
-  const finishReason = candidate?.finishReason;
-  if (finishReason && String(finishReason) !== 'STOP') {
-    throw new Error(`Generation stopped: ${finishReason}`);
-  }
+  assertGeminiResponse(response);
 
   const text = response.text;
   if (!text) {
@@ -105,85 +79,63 @@ export async function generateGeminiText(
 
 /**
  * Streams a text response using the Gemini API.
- * Yields incremental chunks and a final sentinel with done:true.
+ * Yields incremental chunks and a final sentinel with done:true. The caller's
+ * abort cancels the request and ends the stream without the sentinel.
  */
 export async function* generateGeminiTextStream(
-  userId: string,
-  history: TextContextMessage[],
-  prompt: string,
-  systemPrompt?: string,
-  modelName?: string,
-  generationConfig?: GenerationConfig,
-  attachmentOptions: GeminiTextAttachmentOptions = {},
-  client?: ReturnType<typeof createGeminiClient>
+  client: GeminiTextClient,
+  req: TextGenerationRequest
 ): AsyncGenerator<StreamingChunk> {
-  if (!modelName) {
-    throw new Error('No Gemini text model was provided.');
-  }
+  const { contents, config } = buildGeminiTextRequest(req);
+  if (req.signal) config.abortSignal = req.signal;
 
-  const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(userId, modelName));
-
-  const historyContents: Content[] = history.map((msg) => ({
-    role: msg.role === 'ai' ? 'model' : 'user',
-    parts: [{ text: msg.text }],
-  }));
-
-  const contents: Content[] = [
-    ...historyContents,
-    { role: 'user', parts: buildGeminiUserParts(prompt, attachmentOptions) },
-  ];
-
-  const config: Record<string, unknown> = {};
-  if (systemPrompt?.trim()) {
-    config.systemInstruction = systemPrompt;
-  }
-
-  if (modelName && generationConfig) {
-    const thinkingConfig = buildTextThinkingConfig(
-      modelName,
-      generationConfig.thinkingEnabled,
-      generationConfig.reasoningEffort
-    );
+  if (req.generationConfig) {
+    const { thinkingEnabled, reasoningEffort, structuredOutput } = req.generationConfig;
+    const thinkingConfig = buildTextThinkingConfig(req.modelName, thinkingEnabled, reasoningEffort);
     if (thinkingConfig) {
       config.thinkingConfig = thinkingConfig;
     }
 
-    if (generationConfig.structuredOutput) {
+    if (structuredOutput) {
       config.responseMimeType = 'application/json';
-      config.responseSchema = generationConfig.structuredOutput.schema;
+      config.responseSchema = structuredOutput.schema;
     }
   }
 
-  const stream = await ai.models.generateContentStream({ model: modelName, contents, config });
+  try {
+    const stream = await client.models.generateContentStream({
+      model: req.modelName,
+      contents,
+      config,
+    });
 
-  for await (const chunk of stream) {
-    if (chunk.promptFeedback?.blockReason) {
-      throw new Error(`Prompt blocked: ${chunk.promptFeedback.blockReason}`);
-    }
+    for await (const chunk of stream) {
+      if (req.signal?.aborted) return;
+      assertGeminiResponse(chunk);
 
-    const candidate = chunk.candidates?.[0];
-    const finishReason = candidate?.finishReason;
-    if (finishReason && String(finishReason) !== 'STOP') {
-      throw new Error(`Generation stopped: ${finishReason}`);
-    }
-
-    if (candidate?.content?.parts) {
-      for (const part of candidate.content.parts) {
-        if ((part as { thought?: boolean }).thought && part.text) {
-          yield { type: 'thinking', text: part.text, done: false };
-        } else if (part.text) {
-          yield { type: 'text', text: part.text, done: false };
+      const parts = chunk.candidates?.[0]?.content?.parts;
+      if (parts) {
+        for (const part of parts) {
+          if (!part.text) continue;
+          yield { type: part.thought ? 'thinking' : 'text', text: part.text, done: false };
         }
+      } else if (chunk.text) {
+        yield { type: 'text', text: chunk.text, done: false };
       }
-    } else if (chunk.text) {
-      yield { type: 'text', text: chunk.text, done: false };
     }
+  } catch (error) {
+    // The SDK reports the caller's own abort as an error; it is not a failure.
+    if (req.signal?.aborted) return;
+    throw error;
   }
 
   yield { type: 'text', text: '', done: true };
 }
 
-function buildGeminiUserParts(prompt: string, options: GeminiTextAttachmentOptions): Part[] {
+function buildGeminiUserParts(
+  prompt: string,
+  options: Pick<TextGenerationRequest, 'attachments' | 'modelCapabilities'>
+): Part[] {
   const attachments = options.attachments ?? [];
   if (attachments.length === 0) return [{ text: prompt }];
 
