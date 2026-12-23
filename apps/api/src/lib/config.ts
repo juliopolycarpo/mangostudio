@@ -303,10 +303,7 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
     cfg.checkpoints.dir = v;
   },
   MANGO_CHECKPOINTS_MAX_FILE_BYTES: (cfg, v) => {
-    const bytes = Number(v);
-    if (Number.isSafeInteger(bytes) && bytes > 0) {
-      cfg.checkpoints.maxFileBytes = bytes;
-    }
+    cfg.checkpoints.maxFileBytes = readPositiveInteger(Number(v)) ?? cfg.checkpoints.maxFileBytes;
   },
   BETTER_AUTH_SECRET: (cfg, v) => {
     cfg.auth.secret = v;
@@ -354,16 +351,12 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
     cfg.library.backupDir = v;
   },
   MANGO_LIBRARY_BACKUP_RETENTION_COUNT: (cfg, v) => {
-    const count = Number(v);
-    if (Number.isSafeInteger(count) && count > 0) {
-      cfg.library.backupRetentionCount = count;
-    }
+    cfg.library.backupRetentionCount =
+      readPositiveInteger(Number(v)) ?? cfg.library.backupRetentionCount;
   },
   MANGO_LIBRARY_BACKUP_RETENTION_BYTES: (cfg, v) => {
-    const bytes = Number(v);
-    if (Number.isSafeInteger(bytes) && bytes > 0) {
-      cfg.library.backupRetentionBytes = bytes;
-    }
+    cfg.library.backupRetentionBytes =
+      readPositiveInteger(Number(v)) ?? cfg.library.backupRetentionBytes;
   },
   MANGO_TERMINAL_ENABLED: (cfg, v) => {
     cfg.terminal.enabled = parseBooleanFlag(v);
@@ -679,31 +672,9 @@ export function resetFrontendPortDeprecationWarning(): void {
   warnedFrontendPortDeprecated = false;
 }
 
-/** Deep-clones the default config. */
+/** Deep-clones the default config, so one loaded config never mutates the next. */
 function cloneDefaults(): MangoConfig {
-  return {
-    // allowedOrigins is copied, not shared: a spread would alias the default
-    // array into every clone, so one loaded config could mutate the next.
-    server: { ...DEFAULT_CONFIG.server, allowedOrigins: [...DEFAULT_CONFIG.server.allowedOrigins] },
-    frontend: { ...DEFAULT_CONFIG.frontend },
-    database: { ...DEFAULT_CONFIG.database },
-    uploads: { ...DEFAULT_CONFIG.uploads },
-    images: { ...DEFAULT_CONFIG.images },
-    toolImages: { ...DEFAULT_CONFIG.toolImages },
-    agents: { ...DEFAULT_CONFIG.agents },
-    skills: { ...DEFAULT_CONFIG.skills },
-    library: { ...DEFAULT_CONFIG.library },
-    checkpoints: { ...DEFAULT_CONFIG.checkpoints },
-    auth: { ...DEFAULT_CONFIG.auth },
-    security: { ...DEFAULT_CONFIG.security },
-    updates: { ...DEFAULT_CONFIG.updates },
-    environments: { ...DEFAULT_CONFIG.environments },
-    terminal: { ...DEFAULT_CONFIG.terminal },
-    chatgpt: { ...DEFAULT_CONFIG.chatgpt },
-    secretStore: { ...DEFAULT_CONFIG.secretStore },
-    corsOrigins: [],
-    configFilePath: '',
-  };
+  return { ...structuredClone(DEFAULT_CONFIG), corsOrigins: [], configFilePath: '' };
 }
 
 /** Applies parsed TOML sections onto a config object. */
@@ -760,32 +731,17 @@ function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>): void {
   const library = parsed.library as Record<string, unknown> | undefined;
   if (library) {
     if (typeof library.backup_dir === 'string') cfg.library.backupDir = library.backup_dir;
-    if (
-      typeof library.backup_retention_count === 'number' &&
-      Number.isSafeInteger(library.backup_retention_count) &&
-      library.backup_retention_count > 0
-    ) {
-      cfg.library.backupRetentionCount = library.backup_retention_count;
-    }
-    if (
-      typeof library.backup_retention_bytes === 'number' &&
-      Number.isSafeInteger(library.backup_retention_bytes) &&
-      library.backup_retention_bytes > 0
-    ) {
-      cfg.library.backupRetentionBytes = library.backup_retention_bytes;
-    }
+    cfg.library.backupRetentionCount =
+      readPositiveInteger(library.backup_retention_count) ?? cfg.library.backupRetentionCount;
+    cfg.library.backupRetentionBytes =
+      readPositiveInteger(library.backup_retention_bytes) ?? cfg.library.backupRetentionBytes;
   }
 
   const checkpoints = parsed.checkpoints as Record<string, unknown> | undefined;
   if (checkpoints) {
     if (typeof checkpoints.dir === 'string') cfg.checkpoints.dir = checkpoints.dir;
-    if (
-      typeof checkpoints.max_file_bytes === 'number' &&
-      Number.isSafeInteger(checkpoints.max_file_bytes) &&
-      checkpoints.max_file_bytes > 0
-    ) {
-      cfg.checkpoints.maxFileBytes = checkpoints.max_file_bytes;
-    }
+    cfg.checkpoints.maxFileBytes =
+      readPositiveInteger(checkpoints.max_file_bytes) ?? cfg.checkpoints.maxFileBytes;
   }
 
   const auth = parsed.auth as Record<string, unknown> | undefined;
@@ -864,6 +820,11 @@ function applyEnvOverrides(cfg: MangoConfig, env: Record<string, string>): void 
   }
 }
 
+/** A configured directory resolved against the monorepo root, or `~/.mango/<name>` when empty. */
+function resolveDataDir(dir: string, name: string): string {
+  return dir ? resolveUserPath(dir) : join(getHomeMangoDir(), name);
+}
+
 /** Computes derived values after all overrides are applied. */
 function computeDerived(cfg: MangoConfig, tomlPath: string): void {
   cfg.configFilePath = tomlPath;
@@ -886,48 +847,13 @@ function computeDerived(cfg: MangoConfig, tomlPath: string): void {
     cfg.database.path = resolveUserPath(cfg.database.path);
   }
 
-  // uploads.dir: auto-detect when empty, resolve relative paths against monorepo root
-  if (!cfg.uploads.dir) {
-    cfg.uploads.dir = join(getHomeMangoDir(), 'uploads');
-  } else {
-    cfg.uploads.dir = resolveUserPath(cfg.uploads.dir);
-  }
-
-  if (!cfg.images.dir) {
-    cfg.images.dir = join(getHomeMangoDir(), 'images');
-  } else {
-    cfg.images.dir = resolveUserPath(cfg.images.dir);
-  }
-
-  if (!cfg.toolImages.dir) {
-    cfg.toolImages.dir = join(getHomeMangoDir(), 'tool-images');
-  } else {
-    cfg.toolImages.dir = resolveUserPath(cfg.toolImages.dir);
-  }
-
-  if (!cfg.agents.dir) {
-    cfg.agents.dir = join(getHomeMangoDir(), 'agents');
-  } else {
-    cfg.agents.dir = resolveUserPath(cfg.agents.dir);
-  }
-
-  if (!cfg.skills.dir) {
-    cfg.skills.dir = join(getHomeMangoDir(), 'skills');
-  } else {
-    cfg.skills.dir = resolveUserPath(cfg.skills.dir);
-  }
-
-  if (!cfg.library.backupDir) {
-    cfg.library.backupDir = join(getHomeMangoDir(), 'library-backups');
-  } else {
-    cfg.library.backupDir = resolveUserPath(cfg.library.backupDir);
-  }
-
-  if (!cfg.checkpoints.dir) {
-    cfg.checkpoints.dir = join(getHomeMangoDir(), 'checkpoints');
-  } else {
-    cfg.checkpoints.dir = resolveUserPath(cfg.checkpoints.dir);
-  }
+  cfg.uploads.dir = resolveDataDir(cfg.uploads.dir, 'uploads');
+  cfg.images.dir = resolveDataDir(cfg.images.dir, 'images');
+  cfg.toolImages.dir = resolveDataDir(cfg.toolImages.dir, 'tool-images');
+  cfg.agents.dir = resolveDataDir(cfg.agents.dir, 'agents');
+  cfg.skills.dir = resolveDataDir(cfg.skills.dir, 'skills');
+  cfg.library.backupDir = resolveDataDir(cfg.library.backupDir, 'library-backups');
+  cfg.checkpoints.dir = resolveDataDir(cfg.checkpoints.dir, 'checkpoints');
 
   if (cfg.secretStore.unsafeFileFallbackDir) {
     cfg.secretStore.unsafeFileFallbackDir = resolveUserPath(cfg.secretStore.unsafeFileFallbackDir);
@@ -994,6 +920,25 @@ export const TEST_MANAGED_CONFIG_DIR = join(
 );
 export const TEST_MANAGED_CONFIG_PATH = join(TEST_MANAGED_CONFIG_DIR, 'config.toml');
 
+/**
+ * Points every writable directory a test left empty at the managed test
+ * directory. `computeDerived` resolves an empty one to ~/.mango, so a directory
+ * missing here makes tests write to the machine they run on. They sit beside
+ * the managed config file, as they sit beside ~/.mango/config.toml in
+ * production, so a probe's config home and its `mango-*` locations share one
+ * root.
+ */
+function applyTestDirectories(cfg: MangoConfig): void {
+  const testDir = (dir: string, name: string) => dir || join(TEST_MANAGED_CONFIG_DIR, name);
+  cfg.uploads.dir = testDir(cfg.uploads.dir, 'uploads');
+  cfg.images.dir = testDir(cfg.images.dir, 'images');
+  cfg.toolImages.dir = testDir(cfg.toolImages.dir, 'tool-images');
+  cfg.agents.dir = testDir(cfg.agents.dir, 'agents');
+  cfg.skills.dir = testDir(cfg.skills.dir, 'skills');
+  cfg.library.backupDir = testDir(cfg.library.backupDir, 'library-backups');
+  cfg.checkpoints.dir = testDir(cfg.checkpoints.dir, 'checkpoints');
+}
+
 let warnedTestSandboxFallback = false;
 
 /**
@@ -1007,13 +952,7 @@ function loadTestSandboxConfig(): MangoConfig {
   const cfg = cloneDefaults();
   cfg.database.path = ':memory:';
   cfg.auth.secret = 'test-sandbox-secret-at-least-32-characters';
-  cfg.uploads.dir = join(TEST_MANAGED_CONFIG_DIR, 'uploads');
-  cfg.images.dir = join(TEST_MANAGED_CONFIG_DIR, 'images');
-  cfg.toolImages.dir = join(TEST_MANAGED_CONFIG_DIR, 'tool-images');
-  cfg.agents.dir = join(TEST_MANAGED_CONFIG_DIR, 'agents');
-  cfg.skills.dir = join(TEST_MANAGED_CONFIG_DIR, 'skills');
-  cfg.library.backupDir = join(TEST_MANAGED_CONFIG_DIR, 'library-backups');
-  cfg.checkpoints.dir = join(TEST_MANAGED_CONFIG_DIR, 'checkpoints');
+  applyTestDirectories(cfg);
   computeDerived(cfg, TEST_MANAGED_CONFIG_PATH);
 
   if (!warnedTestSandboxFallback) {
@@ -1121,23 +1060,9 @@ export function loadConfigForTest(partial: Partial<MangoConfig> = {}): MangoConf
   const cfg = cloneDefaults();
 
   // Apply partial overrides
-  if (partial.server) Object.assign(cfg.server, partial.server);
-  if (partial.frontend) Object.assign(cfg.frontend, partial.frontend);
-  if (partial.database) Object.assign(cfg.database, partial.database);
-  if (partial.uploads) Object.assign(cfg.uploads, partial.uploads);
-  if (partial.images) Object.assign(cfg.images, partial.images);
-  if (partial.toolImages) Object.assign(cfg.toolImages, partial.toolImages);
-  if (partial.agents) Object.assign(cfg.agents, partial.agents);
-  if (partial.skills) Object.assign(cfg.skills, partial.skills);
-  if (partial.library) Object.assign(cfg.library, partial.library);
-  if (partial.checkpoints) Object.assign(cfg.checkpoints, partial.checkpoints);
-  if (partial.auth) Object.assign(cfg.auth, partial.auth);
-  if (partial.security) Object.assign(cfg.security, partial.security);
-  if (partial.updates) Object.assign(cfg.updates, partial.updates);
-  if (partial.environments) Object.assign(cfg.environments, partial.environments);
-  if (partial.terminal) Object.assign(cfg.terminal, partial.terminal);
-  if (partial.chatgpt) Object.assign(cfg.chatgpt, partial.chatgpt);
-  if (partial.secretStore) Object.assign(cfg.secretStore, partial.secretStore);
+  for (const section of Object.keys(DEFAULT_CONFIG) as (keyof typeof DEFAULT_CONFIG)[]) {
+    Object.assign(cfg[section], partial[section]);
+  }
   if (partial.corsOrigins) cfg.corsOrigins = partial.corsOrigins;
 
   // Default to the single managed test config path (not /dev/null, which
@@ -1145,32 +1070,7 @@ export function loadConfigForTest(partial: Partial<MangoConfig> = {}): MangoConf
   // silently deleting just-created connectors). The test environment removes
   // this file between tests, so config-file writes never leak across tests.
   if (!cfg.database.path) cfg.database.path = ':memory:';
-  if (!cfg.library.backupDir) {
-    cfg.library.backupDir = join(TEST_MANAGED_CONFIG_DIR, 'library-backups');
-  }
-  // Kept out of the developer's real ~/.mango for the same reason: a test that
-  // stores a tool image must not write into the machine it runs on. Uploads and
-  // generated images need the same treatment — `computeDerived` resolves an
-  // empty dir to ~/.mango, so leaving them unset pointed the upload suites at
-  // the developer's own uploads directory and left real files behind there.
-  if (!cfg.toolImages.dir) {
-    cfg.toolImages.dir = join(TEST_MANAGED_CONFIG_DIR, 'tool-images');
-  }
-  if (!cfg.uploads.dir) {
-    cfg.uploads.dir = join(TEST_MANAGED_CONFIG_DIR, 'uploads');
-  }
-  if (!cfg.images.dir) {
-    cfg.images.dir = join(TEST_MANAGED_CONFIG_DIR, 'images');
-  }
-  // The library directories sit beside the managed config file, as they sit
-  // beside ~/.mango/config.toml in production, so a probe's config home and its
-  // `mango-*` locations share one root.
-  if (!cfg.agents.dir) {
-    cfg.agents.dir = join(TEST_MANAGED_CONFIG_DIR, 'agents');
-  }
-  if (!cfg.skills.dir) {
-    cfg.skills.dir = join(TEST_MANAGED_CONFIG_DIR, 'skills');
-  }
+  applyTestDirectories(cfg);
   const configFilePath = partial.configFilePath ?? TEST_MANAGED_CONFIG_PATH;
 
   computeDerived(cfg, configFilePath);

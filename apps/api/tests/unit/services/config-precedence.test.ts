@@ -558,18 +558,41 @@ describe('config precedence', () => {
     expect(loadConfig(TMP_TOML).checkpoints.maxFileBytes).toBe(128 * 1024 * 1024);
   });
 
-  test('keeps test library backups inside the managed test sandbox', () => {
-    const cfg = loadConfigForTest();
+  test.each([
+    ['loadConfigForTest', () => loadConfigForTest()],
+    ['the test-runtime fallback of loadConfig', () => loadConfig()],
+  ])('keeps every writable directory of %s inside the managed test sandbox', (_name, load) => {
+    const cfg = load();
 
-    expect(cfg.library.backupDir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'library-backups'));
+    expect({
+      uploads: cfg.uploads.dir,
+      images: cfg.images.dir,
+      toolImages: cfg.toolImages.dir,
+      agents: cfg.agents.dir,
+      skills: cfg.skills.dir,
+      libraryBackups: cfg.library.backupDir,
+      checkpoints: cfg.checkpoints.dir,
+    }).toEqual({
+      uploads: join(TEST_MANAGED_CONFIG_DIR, 'uploads'),
+      images: join(TEST_MANAGED_CONFIG_DIR, 'images'),
+      toolImages: join(TEST_MANAGED_CONFIG_DIR, 'tool-images'),
+      agents: join(TEST_MANAGED_CONFIG_DIR, 'agents'),
+      skills: join(TEST_MANAGED_CONFIG_DIR, 'skills'),
+      libraryBackups: join(TEST_MANAGED_CONFIG_DIR, 'library-backups'),
+      checkpoints: join(TEST_MANAGED_CONFIG_DIR, 'checkpoints'),
+    });
   });
 
-  test('test-runtime config fallback isolates writable directories from ~/.mango', () => {
-    const cfg = loadConfig();
+  test('keeps a directory a test names itself', () => {
+    const cfg = loadConfigForTest({ uploads: { dir: '/tmp/own-uploads' } });
 
-    expect(cfg.uploads.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'uploads'));
-    expect(cfg.images.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'images'));
-    expect(cfg.toolImages.dir).toBe(join(TEST_MANAGED_CONFIG_DIR, 'tool-images'));
+    expect(cfg.uploads.dir).toBe('/tmp/own-uploads');
+  });
+
+  test('gives each loaded config its own copy of the defaults', () => {
+    loadConfigForTest().server.allowedOrigins.push('https://leaked.example');
+
+    expect(loadConfigForTest().server.allowedOrigins).toEqual([]);
   });
 
   test('defaults [terminal] to enabled with the documented limits', () => {
