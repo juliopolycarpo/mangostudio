@@ -20,10 +20,11 @@ import { runDoctor } from '../../../../src/cli/commands/doctor';
 import type { FsProbe } from '../../../../src/cli/doctor-checks';
 import { probeRuntimeSlots } from '../../../../src/cli/runtime-slot-probe';
 import type { BuildInfo } from '../../../../src/lib/build-info';
-import { getHomeMangoDir, getVersion, type MangoConfig } from '../../../../src/lib/config';
+import { getHomeMangoDir, getVersion } from '../../../../src/lib/config';
 import { getLogsDir, getRunDir } from '../../../../src/lib/mango-paths';
 import { isStandaloneExecutable } from '../../../../src/lib/runtime-paths';
 import type { ServerState } from '../../../../src/lib/server-state';
+import { makeMangoConfig } from '../../../support/mango-config-fixture';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
@@ -44,40 +45,6 @@ const SERVER_BUILD: BuildInfo = {
   buildType: 'production',
 };
 const SERVER_BUILD_TEXT = 'abc123 (built 2026-07-04T12:00:00.000Z, clean, production)';
-
-function makeConfig(overrides: Partial<MangoConfig> = {}): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
-    database: { path: '/data/db.sqlite' },
-    uploads: { dir: '/data/uploads' },
-    images: { dir: '/data/images' },
-    toolImages: { dir: '/data/tool-images' },
-    agents: { dir: '/data/agents' },
-    skills: { dir: '/data/skills' },
-    library: {
-      backupDir: '/data/library-backups',
-      backupRetentionCount: 10,
-      backupRetentionBytes: 1024,
-    },
-    checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
-    configFilePath: '/data/config.toml',
-    ...overrides,
-  };
-}
 
 /** Two slots on a temporary runtime home: a narrowed host and a remote one awaiting consent. */
 async function slotHome(): Promise<string> {
@@ -111,7 +78,7 @@ async function printCoreRows(
   const exitCodes: number[] = [];
   const home = await slotHome();
   await runDoctor({ ...DEFAULT_DOCTOR_ARGS, ...args }, {
-    loadConfig: () => makeConfig(),
+    loadConfig: () => makeMangoConfig(),
     env: {},
     fs: ALL_OK,
     frontendDir: () => '/app',
@@ -222,7 +189,7 @@ describe('mangostudio doctor core rows on a degraded install', () => {
     const checkoutBuild: BuildInfo = { ...SERVER_BUILD, gitSha: 'def456' };
     const { lines, exitCodes } = await printCoreRows({
       loadConfig: () =>
-        makeConfig({
+        makeMangoConfig({
           auth: { secret: 'short', url: '' },
           configFilePath: '',
           database: { path: ':memory:' },

@@ -8,9 +8,9 @@ import { runDoctor } from '../../../../src/cli/commands/doctor';
 import type { FsProbe } from '../../../../src/cli/doctor-checks';
 import type { SshClientProbe } from '../../../../src/cli/ssh-client-probe';
 import type { BuildInfo } from '../../../../src/lib/build-info';
-import type { MangoConfig } from '../../../../src/lib/config';
 import type { InstallOriginProbe } from '../../../../src/modules/updates/domain/install-origin';
 import { resetRuntimeConnectionReleaseForTests } from '../../../../src/services/runtime-client/runtime-connection-release';
+import { makeMangoConfig } from '../../../support/mango-config-fixture';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { FakeRuntimeSpawner } from '../../../support/mocks/fake-runtime-spawner';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
@@ -51,39 +51,6 @@ function legacyInstallProbe(): InstallOriginProbe {
   return selfManagedProbe({ readFile: () => null });
 }
 
-function makeConfig(): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
-    database: { path: '/data/db.sqlite' },
-    uploads: { dir: '/data/uploads' },
-    images: { dir: '/data/images' },
-    toolImages: { dir: '/data/tool-images' },
-    agents: { dir: '/data/agents' },
-    skills: { dir: '/data/skills' },
-    library: {
-      backupDir: '/data/library-backups',
-      backupRetentionCount: 10,
-      backupRetentionBytes: 1024,
-    },
-    checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
-    configFilePath: '/data/config.toml',
-  };
-}
-
 /** The doctor checklist fixture never probes the host's installed SSH client. */
 function healthySshClientProbe(): Promise<SshClientProbe> {
   return Promise.resolve({ path: '/fixture/ssh', version: 'OpenSSH_fixture', error: null });
@@ -96,7 +63,7 @@ function noExecutablesOnHost(): null {
 
 function makeDoctorDeps(overrides: Record<string, unknown> = {}) {
   return {
-    loadConfig: makeConfig,
+    loadConfig: makeMangoConfig,
     // A clean environment: the runner's own CI=true must not turn the Update
     // row into "skipped" underneath a test that asserts a real answer.
     env: {},
@@ -631,7 +598,7 @@ describe('runDoctor Installed via / Update rows', () => {
       { ...DEFAULT_DOCTOR_ARGS },
       {
         ...makeDoctorDeps({
-          loadConfig: () => ({ ...makeConfig(), updates: { check: false, channel: null } }),
+          loadConfig: () => ({ ...makeMangoConfig(), updates: { check: false, channel: null } }),
         }),
         log: (msg) => lines.push(msg),
       }

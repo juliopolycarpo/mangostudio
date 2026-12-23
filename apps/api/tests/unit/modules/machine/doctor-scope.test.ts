@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type { McpServerSelect } from '../../../../src/db/types';
 import type { MangoConfig } from '../../../../src/lib/config';
 import { collectDoctorChecks } from '../../../../src/modules/machine/application/doctor-service';
+import { makeMangoConfig } from '../../../support/mango-config-fixture';
 import { FakeProcessController } from '../../../support/mocks/fake-process-controller';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -59,32 +60,11 @@ function seedDatabase(path: string): void {
 }
 
 function makeConfig(): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
+  return makeMangoConfig({
     database: { path: dbPath },
-    uploads: { dir: join(dir, 'uploads') },
-    images: { dir: join(dir, 'images') },
-    toolImages: { dir: join(dir, 'tool-images') },
-    agents: { dir: join(dir, 'agents') },
     skills: { dir: join(dir, 'skills') },
-    checkpoints: { dir: join(dir, 'checkpoints'), maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    library: { backupDir: '', backupRetentionCount: 5, backupRetentionBytes: 0 },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
     configFilePath: join(dir, 'config.toml'),
-  } as MangoConfig;
+  });
 }
 
 /** Records the rows each collector was handed, which is what reaches a reader. */
