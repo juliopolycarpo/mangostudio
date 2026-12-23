@@ -88,10 +88,14 @@ export function AgentEditor({
   }, [isNew, agent, onCancelNew]);
 
   const handlePreviewMarkdown = useCallback(() => {
-    void onPreviewMarkdown(rawMarkdown, draft.id).then((profile) => {
-      setDraft({ ...profile, slug: draft.slug });
-      setRawMarkdown(serializeAgentMarkdown(profile));
-    });
+    void onPreviewMarkdown(rawMarkdown, draft.id).then(
+      (profile) => {
+        setDraft({ ...profile, slug: draft.slug });
+        setRawMarkdown(serializeAgentMarkdown(profile));
+      },
+      // The page reports the failure; the text stays as typed so it can be fixed.
+      () => undefined
+    );
   }, [draft.id, draft.slug, onPreviewMarkdown, rawMarkdown]);
 
   useEffect(() => {

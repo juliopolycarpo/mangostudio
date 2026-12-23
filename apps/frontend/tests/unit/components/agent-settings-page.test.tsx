@@ -230,6 +230,27 @@ describe('AgentSettingsPage', () => {
     );
   });
 
+  it('keeps the raw text and reports a preview the server refused', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+    fetchScenario.respondWithJson('POST', '/api/settings/agents/preview', {
+      status: 422,
+      body: { error: 'Agent role must be primary, subagent, or both.', code: 'VALIDATION' },
+    });
+
+    render(<AgentSettingsPage />);
+    await user.click(await screen.findByRole('radio', { name: /researcher/i }));
+    await user.click(screen.getByRole('button', { name: 'Markdown' }));
+    const markdown = screen.getByRole('textbox', { name: 'Raw Markdown' });
+    fireEvent.change(markdown, { target: { value: '---\nrole: nobody\n---\n' } });
+    // A rejection nobody handles fails this test: the runner reports it itself.
+    await user.click(screen.getByRole('button', { name: 'Preview' }));
+
+    expect(await screen.findByText(/must be primary, subagent, or both/)).toBeInTheDocument();
+    expect(markdown).toHaveValue('---\nrole: nobody\n---\n');
+  });
+
   it('exposes Primary, Subagent, and Both role options', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
