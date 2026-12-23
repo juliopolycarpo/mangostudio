@@ -4,6 +4,7 @@ import { throwOnChatCompletionsFailure } from '../core/chat-completions-errors';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import type { StreamingChunk, TextGenerationRequest, TextGenerationResult } from '../types';
 import { buildChatMessages } from './message-mapper';
+import type { openAIPromptCacheParams } from './prompt-cache';
 
 export async function generateChatCompletionText(
   client: OpenAI,
@@ -32,12 +33,14 @@ export async function generateChatCompletionText(
 /**
  * Streams one chat reply. OpenAI's own reasoning models reject `max_tokens`, and
  * many compatible servers do not know `max_completion_tokens`, so the caller
- * names the field that carries the user's output limit.
+ * names the field that carries the user's output limit. `vendorParams` holds
+ * fields only one vendor knows.
  */
 export async function* streamChatCompletionText(
   client: OpenAI,
   req: TextGenerationRequest,
-  outputLimitField: 'max_tokens' | 'max_completion_tokens'
+  outputLimitField: 'max_tokens' | 'max_completion_tokens',
+  vendorParams: ReturnType<typeof openAIPromptCacheParams> = {}
 ): AsyncIterable<StreamingChunk> {
   const maxOutputTokens = req.generationConfig?.maxOutputTokens;
   const stream = await client.chat.completions.create(
@@ -46,6 +49,7 @@ export async function* streamChatCompletionText(
       messages: buildChatMessages(req),
       stream: true,
       ...(maxOutputTokens ? { [outputLimitField]: maxOutputTokens } : {}),
+      ...vendorParams,
     },
     { signal: req.signal }
   );

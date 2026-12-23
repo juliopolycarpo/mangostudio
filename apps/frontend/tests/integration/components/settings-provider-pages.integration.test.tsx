@@ -31,6 +31,7 @@ const DEEPSEEK_DESCRIPTOR = {
     reasoningWithToolsSupported: true,
   },
   promptCachingSupported: false,
+  promptCachePreferences: [],
   toolUseSupported: true,
   structuredOutputSupported: false,
   maxOutputTokensLimit: 64000,

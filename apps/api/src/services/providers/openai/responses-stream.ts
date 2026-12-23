@@ -8,6 +8,7 @@ import { rejectCredentialFailures } from '../core/provider-credential-rejected';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
 import type { AgentEvent, AgentTurnRequest, StreamingChunk, TextGenerationRequest } from '../types';
+import { openAIPromptCacheParams } from './prompt-cache';
 
 const OPENAI_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'openai',
@@ -15,6 +16,7 @@ const OPENAI_RESPONSES_POLICY: ResponsesRequestPolicy = {
   continuation: 'previous-response-id',
   instructions: 'system-prompt',
   allowMaxOutputTokens: true,
+  promptCacheParams: openAIPromptCacheParams,
 };
 
 export async function* streamWithResponsesAPI(

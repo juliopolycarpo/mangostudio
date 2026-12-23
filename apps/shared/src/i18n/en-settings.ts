@@ -431,8 +431,9 @@ export const messages: Pick<Messages, 'settings'> = {
       cachePreference: 'Prompt cache preference',
       cachePreferenceHint:
         'Caching the repeated start of each prompt makes follow-up turns faster and cheaper.',
+      cacheAlwaysOnHint: 'Some models always cache. "Off" does not change them.',
       cacheAuto: 'Auto',
-      cacheStablePrefix: 'Stable prefix',
+      cacheStablePrefix: 'System prompt and tools only',
       cacheOff: 'Off',
       capabilityThinking: 'Thinking',
       capabilityTools: 'Tools',

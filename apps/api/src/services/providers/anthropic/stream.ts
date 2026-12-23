@@ -44,6 +44,7 @@ export async function* streamAnthropicAgentTurn(
     systemPrompt: req.systemPrompt ?? '',
     toolDefinitions: req.toolDefinitions ?? [],
     messages,
+    cachePreference: req.generationConfig?.promptCachePreference,
     outputParams: buildAnthropicOutputParams({
       model: req.modelName,
       thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,

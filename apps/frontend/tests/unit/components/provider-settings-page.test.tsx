@@ -39,6 +39,7 @@ const DEEPSEEK_DESCRIPTOR = {
     reasoningWithToolsSupported: true,
   },
   promptCachingSupported: false,
+  promptCachePreferences: [],
   toolUseSupported: true,
   structuredOutputSupported: false,
   maxOutputTokensLimit: 64000,
@@ -96,6 +97,36 @@ describe('ProviderSettingsPage', () => {
 
     await screen.findByText('DeepSeek');
     expect(screen.getByText(/back to providers/i)).toBeInTheDocument();
+  });
+
+  it('offers no cache preference when the provider leaves no choice', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: { ...DEEPSEEK_DESCRIPTOR, promptCachingSupported: true, promptCachePreferences: [] },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('Provider-side compaction');
+    expect(screen.queryByRole('combobox', { name: 'Prompt cache preference' })).toBeNull();
+  });
+
+  it('offers only the cache preferences the provider can honour, and says what "off" misses', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        promptCachePreferences: ['auto', 'off'],
+        promptCacheAlwaysOnForSomeModels: true,
+      },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Prompt cache preference' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Auto',
+      'Off',
+    ]);
+    expect(screen.getByText(/some models always cache/i)).toBeInTheDocument();
   });
 
   it('renders reasoning effort options from descriptor', async () => {

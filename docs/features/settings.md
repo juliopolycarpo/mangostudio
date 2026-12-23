@@ -164,6 +164,14 @@ These flags describe MangoStudio configuration support, not all vendor-side beha
 | Cursor (deprecated) | Yes             | No             | Yes   | No                |
 | ChatGPT             | Yes             | No             | Yes   | No                |
 
+`promptCachePreferences` lists the cache choices a request can carry out, and the settings page offers only those:
+
+| Provider  | Choices                        | What is sent                                                                                                      |
+| --------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Anthropic | `auto`, `stable-prefix`, `off` | `cache_control` on the system prompt, tools and conversation; on the first two only; on nothing                   |
+| OpenAI    | `auto`, `off`                  | `off` sends `prompt_cache_options.mode: 'explicit'` with no breakpoint from GPT-5.6 on; older models always cache |
+| Others    | none                           | Nothing. Gemini documents a `cache_control` opt-out that takes effect on 2027-01-12                               |
+
 Settings are normalized against the provider policy on every read and write. For example, Anthropic will always return `structuredOutputSupported: false` regardless of saved data.
 
 ### Runtime Settings Shape

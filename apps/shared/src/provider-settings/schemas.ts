@@ -104,6 +104,10 @@ export const ProviderSettingsDescriptorSchema = Type.Object({
   scope: ProviderSettingScopeSchema,
   reasoning: ReasoningPolicySchema,
   promptCachingSupported: Type.Boolean(),
+  /** The cache preferences this provider can honour; empty when there is nothing to choose. */
+  promptCachePreferences: ReadonlyArraySchema(PromptCachePreferenceSchema),
+  /** Some models cache whatever the request says, so "off" does not reach them. */
+  promptCacheAlwaysOnForSomeModels: Type.Optional(Type.Boolean()),
   toolUseSupported: Type.Boolean(),
   structuredOutputSupported: Type.Boolean(),
   /** Null when the provider takes no output limit; `maxOutputTokens` is then ignored. */

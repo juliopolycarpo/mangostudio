@@ -4,6 +4,7 @@ import {
   MAX_TOOL_ITERATIONS_MIN,
 } from '@mangostudio/shared/app-settings';
 import type {
+  PromptCachePreference,
   ProviderRuntimeSettings,
   ProviderSettingsDescriptor,
   ReasoningPolicy,
@@ -36,6 +37,13 @@ interface ProviderSettingsPolicy {
   displayName: string;
   reasoning: ReasoningPolicy;
   promptCachingSupported: boolean;
+  /**
+   * The cache preferences a request can carry out, empty when the vendor leaves
+   * no choice. Gemini is empty although it has an opt-out: the vendor says it
+   * has no effect before 2027-01-12.
+   */
+  promptCachePreferences: ReadonlyArray<PromptCachePreference>;
+  promptCacheAlwaysOnForSomeModels?: boolean;
   toolUseSupported: boolean;
   structuredOutputSupported: boolean;
   /** Highest limit a user may set, or null when the provider takes none. */
@@ -51,6 +59,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'Gemini',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, true),
     promptCachingSupported: true,
+    promptCachePreferences: [],
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
@@ -64,6 +73,8 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'OpenAI',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high', 'xhigh'], true, true),
     promptCachingSupported: true,
+    promptCachePreferences: ['auto', 'off'],
+    promptCacheAlwaysOnForSomeModels: true,
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 128_000,
@@ -77,6 +88,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'OpenAI compatible',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], false, false),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
@@ -93,6 +105,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
       thinkingAlwaysOnForSomeModels: true,
     },
     promptCachingSupported: true,
+    promptCachePreferences: ['auto', 'stable-prefix', 'off'],
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
@@ -106,6 +119,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'DeepSeek',
     reasoning: buildReasoningPolicy(['high', 'max'], true, true, 'high'),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
@@ -121,6 +135,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     displayName: 'Cursor',
     reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, false),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 128_000,
@@ -135,6 +150,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     // xhigh is offered in the UI and clamped to the backend's high on the wire.
     reasoning: buildReasoningPolicy(['low', 'medium', 'high', 'xhigh'], true, true),
     promptCachingSupported: false,
+    promptCachePreferences: [],
     toolUseSupported: true,
     structuredOutputSupported: false,
     // The backend takes no max_output_tokens, so the adapter never sends one.
@@ -181,6 +197,8 @@ export function buildProviderSettingsDescriptor(
     scope: 'provider',
     reasoning: policy.reasoning,
     promptCachingSupported: policy.promptCachingSupported,
+    promptCachePreferences: policy.promptCachePreferences,
+    ...(policy.promptCacheAlwaysOnForSomeModels ? { promptCacheAlwaysOnForSomeModels: true } : {}),
     toolUseSupported: policy.toolUseSupported,
     structuredOutputSupported: policy.structuredOutputSupported,
     maxOutputTokensLimit: policy.maxOutputTokensLimit,
@@ -210,7 +228,8 @@ export function normalizeProviderRuntimeSettings(
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
     maxToolIterations: normalizeToolIterations(rawSettings?.maxToolIterations),
     providerCompactionEnabled: rawSettings?.providerCompactionEnabled ?? true,
-    ...(policy.promptCachingSupported && rawSettings?.promptCachePreference
+    ...(rawSettings?.promptCachePreference &&
+    policy.promptCachePreferences.includes(rawSettings.promptCachePreference)
       ? { promptCachePreference: rawSettings.promptCachePreference }
       : {}),
     ...(rawSettings?.parallelToolCallsEnabled !== undefined && policy.toolUseSupported

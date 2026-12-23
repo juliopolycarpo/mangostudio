@@ -1007,8 +1007,9 @@ export const messages = {
       cachePreference: 'Preferência de cache de prompt',
       cachePreferenceHint:
         'Guardar em cache o início repetido de cada prompt deixa os turnos seguintes mais rápidos e baratos.',
+      cacheAlwaysOnHint: 'Alguns modelos sempre usam cache. "Desligado" não muda isso neles.',
       cacheAuto: 'Automático',
-      cacheStablePrefix: 'Prefixo estável',
+      cacheStablePrefix: 'Só o prompt do sistema e as ferramentas',
       cacheOff: 'Desligado',
       capabilityThinking: 'Raciocínio',
       capabilityTools: 'Ferramentas',
