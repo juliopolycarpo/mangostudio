@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'bun:test';
 
+import { NODE_RELEASE_SCHEDULE } from '@mangostudio/shared/environments/detection';
+
 import {
   latestVersionsFromIndex,
+  NODE_RELEASE_SCHEDULE_OUTPUTS,
   renderNodeReleaseSchedule,
+  renderRustNodeReleaseSchedule,
   scheduleLinesFromUpstream,
 } from '../update-node-release-schedule';
+import { readText } from './support/read-text';
 
 describe('update-node-release-schedule', () => {
   it('combines lifecycle dates with the latest patch for each release line', () => {
@@ -78,6 +83,33 @@ describe('update-node-release-schedule', () => {
 
     expect(source).not.toContain('maintenance');
     expect(source).not.toContain('undefined');
+  });
+
+  it('renders the Rust table with None for a value upstream does not have', () => {
+    const source = renderRustNodeReleaseSchedule('2026-07-26', [
+      { major: 24, start: '2025-05-06', lts: '2025-10-28', end: '2028-04-30', latest: '24.18.0' },
+    ]);
+
+    expect(source).toContain('generated_at: "2026-07-26"');
+    expect(source).toContain(`            lts: Some("2025-10-28"),
+            maintenance: None,
+            end: "2028-04-30",
+            codename: None,
+            latest: Some("24.18.0"),`);
+  });
+
+  // The refresh once wrote to a path the table had moved away from, and never
+  // updated the Rust copy, which is the one the runtime reads.
+  it('owns every committed copy of the schedule', () => {
+    expect(NODE_RELEASE_SCHEDULE_OUTPUTS.map(({ path }) => path)).toContain(
+      'crates/mangostudio-runtime-cold/src/probing/detection/node_release_schedule.rs'
+    );
+    const { generatedAt, lines } = NODE_RELEASE_SCHEDULE;
+    for (const { path, render } of NODE_RELEASE_SCHEDULE_OUTPUTS) {
+      expect(readText(path), `${path}: run bun run update:node-release-schedule`).toBe(
+        render(generatedAt, lines)
+      );
+    }
   });
 
   it('rejects malformed upstream lifecycle dates', () => {

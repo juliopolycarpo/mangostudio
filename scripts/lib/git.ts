@@ -16,6 +16,18 @@ function git(args: string[], cwd?: string): string {
   return result.stdout.toString();
 }
 
+/** Run a git command that prints NUL-terminated paths (`-z`). Without `-z` git quotes non-ASCII names. */
+function gitPaths(args: string[], cwd?: string): string[] {
+  return git(args, cwd).split('\0').filter(Boolean);
+}
+
+/**
+ * `git diff` arguments that list every changed path. `--no-renames` reports a
+ * rename as its deletion and its addition: with rename detection only the
+ * destination is listed, and the workspace that lost the file is not checked.
+ */
+const DIFF_PATHS = ['diff', '--no-renames', '--name-only', '-z'];
+
 /**
  * Files staged for commit, deletions included.
  *
@@ -30,14 +42,12 @@ function git(args: string[], cwd?: string): string {
  * getStagedFiles(); // ['apps/api/src/routes/chats.ts']
  */
 export function getStagedFiles(cwd?: string): string[] {
-  const out = git(['diff', '--name-only', '--cached', '--diff-filter=ACMRD'], cwd);
-  return out.split('\n').filter(Boolean);
+  return gitPaths([...DIFF_PATHS, '--cached', '--diff-filter=ACMD'], cwd);
 }
 
 /** Files changed between baseRef and HEAD. */
-export function getChangedFiles(baseRef: string): string[] {
-  const out = git(['diff', '--name-only', `${baseRef}...HEAD`]);
-  return out.split('\n').filter(Boolean);
+export function getChangedFiles(baseRef: string, cwd?: string): string[] {
+  return gitPaths([...DIFF_PATHS, `${baseRef}...HEAD`], cwd);
 }
 
 /**
@@ -50,9 +60,12 @@ export function getChangedFiles(baseRef: string): string[] {
  * getWorkingTreeChanges('origin/main'); // ['apps/api/src/app.ts', 'notes.md']
  */
 export function getWorkingTreeChanges(baseRef: string, cwd?: string): string[] {
-  const tracked = git(['diff', '--name-only', baseRef], cwd);
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '--full-name', ':/'], cwd);
-  return [...new Set(`${tracked}\n${untracked}`.split('\n').filter(Boolean))];
+  const tracked = gitPaths([...DIFF_PATHS, baseRef], cwd);
+  const untracked = gitPaths(
+    ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'],
+    cwd
+  );
+  return [...new Set([...tracked, ...untracked])];
 }
 
 /**
@@ -64,8 +77,9 @@ export function getWorkingTreeChanges(baseRef: string, cwd?: string): string[] {
  * listCheckoutFiles(); // ['AGENTS.md', 'apps/api/src/app.ts', ...]
  */
 export function listCheckoutFiles(cwd?: string): string[] {
-  const out = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd);
-  return [...new Set(out.split('\0').filter(Boolean))];
+  return [
+    ...new Set(gitPaths(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd)),
+  ];
 }
 
 /**

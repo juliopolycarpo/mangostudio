@@ -62,6 +62,7 @@ importing the specific module in new code:
 | `summary.ts`               | Pass/fail reporting + exit handling                                                                      |
 | `github-retry.ts`          | One retry policy for GitHub reads over `fetch` and `gh`, async or blocking; built-ins, safe pre-install  |
 | `fs.ts`                    | Cross-platform `removePaths` (no spawned `rm`)                                                           |
+| `clean-paths.ts`           | Per-workspace directories `clean` removes, read from the root manifest's `workspaces`                    |
 | `fs-assert.ts`             | `assertFile`/`assertDirectory` (throw) + `fileError` (collect)                                           |
 | `script-guards.ts`         | Dependency-free JSON object and integer guards (one failure format), SHA-256 digests, `toPosixPath`      |
 | `config.ts`                | Workspace definitions + root lint/format path lists                                                      |

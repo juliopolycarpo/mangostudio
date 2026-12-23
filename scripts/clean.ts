@@ -1,3 +1,4 @@
+import { workspaceDirectories } from './lib/clean-paths';
 import { ROOT_DIR } from './lib/config';
 import { removePaths } from './lib/fs';
 import {
@@ -12,16 +13,12 @@ import { rustCleanPaths } from './lib/rust-workspace-lane';
 
 // Build and local test artifacts removed by a plain `clean`.
 const ARTIFACT_PATHS = [
-  'apps/frontend/dist',
-  'apps/api/dist',
-  'apps/shared/dist',
+  ...workspaceDirectories('dist'),
   '.mango/artifacts',
   '.mango/out',
   '.mango/pass-stamps',
   '.mango/knip-cache',
-  'apps/frontend/coverage',
-  'apps/api/coverage',
-  'apps/shared/coverage',
+  ...workspaceDirectories('coverage'),
   'playwright-report',
   'test-results',
   '.jscpd-out',
@@ -29,12 +26,7 @@ const ARTIFACT_PATHS = [
 ];
 
 // Additionally removed by `--dist-clean`.
-const NODE_MODULES_PATHS = [
-  'node_modules',
-  'apps/frontend/node_modules',
-  'apps/api/node_modules',
-  'apps/shared/node_modules',
-];
+const NODE_MODULES_PATHS = ['node_modules', ...workspaceDirectories('node_modules')];
 
 function printHelp(): never {
   console.log(`Usage: bun run clean [flags]
