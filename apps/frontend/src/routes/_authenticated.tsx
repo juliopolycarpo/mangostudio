@@ -203,7 +203,7 @@ function AuthenticatedLayout() {
         chats={app.chats}
         chatPaging={app.chatPaging}
         chatSearch={app.chatSearch}
-        onChatSearchTextChange={app.setChatSearchText}
+        onSearchTextChange={app.setChatSearchText}
         pinnedChat={app.pinnedChat}
         currentChatId={app.currentChatId}
         onSelectChat={app.handleSelectChat}
@@ -214,10 +214,10 @@ function AuthenticatedLayout() {
         gitSummaries={gitSummaries}
         onGitRowsInViewChange={setGitChatIdsInView}
         environmentAlertCount={environmentAlertCount}
-        isMobileSidebarOpen={isMobileSidebarOpen}
-        onMobileSidebarClose={() => setIsMobileSidebarOpen(false)}
-        chatSidebarWidth={app.settings.workspaceSettings.chatSidebarWidth}
-        onChatSidebarWidthChange={app.settings.setChatSidebarWidth}
+        isMobileOpen={isMobileSidebarOpen}
+        onMobileClose={() => setIsMobileSidebarOpen(false)}
+        width={app.settings.workspaceSettings.chatSidebarWidth}
+        onWidthChange={app.settings.setChatSidebarWidth}
       >
         <Header
           currentPage={activePage}

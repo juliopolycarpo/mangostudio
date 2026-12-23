@@ -64,7 +64,7 @@ import { NavItem } from './NavItem';
  */
 const GIT_DETAIL_MIN_WIDTH = 320;
 
-interface Props {
+export interface SidebarProps {
   currentPage: AppPage;
   onNavigate: (page: AppPage) => void;
   /** The chats loaded so far, newest first; the list may continue past them (`chatPaging`). */
@@ -146,7 +146,7 @@ export function Sidebar({
   width = CHAT_SIDEBAR_WIDTH_DEFAULT,
   onWidthPreview,
   onWidthChange,
-}: Props) {
+}: SidebarProps) {
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [query, setQueryState] = useState('');
