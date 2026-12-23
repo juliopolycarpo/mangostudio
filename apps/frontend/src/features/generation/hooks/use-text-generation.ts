@@ -472,6 +472,7 @@ export function useTextGeneration({
       // and this is the backstop for any other way a turn can be started.
       if (isModelResolving && !getExternalRunnerTargetId?.()) return;
       setModelUnavailable(null);
+      stream.clearFallbackNotice();
       stream.setIsGenerating(true);
 
       let activeChatId = chats.currentChatId;
@@ -624,7 +625,7 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'context_info') {
-              stream.updateContextInfo(activeChatId, {
+              stream.seedContextInfo(activeChatId, {
                 estimatedInputTokens: chunk.estimatedInputTokens,
                 contextLimit: chunk.contextLimit,
                 estimatedUsageRatio: chunk.estimatedUsageRatio,
@@ -638,7 +639,11 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'fallback_notice') {
-              stream.setFallbackNotice({ from: chunk.from, to: chunk.to, reason: chunk.reason });
+              stream.setFallbackNotice(activeChatId, {
+                from: chunk.from,
+                to: chunk.to,
+                reason: chunk.reason,
+              });
             }
 
             if (chunk.type === 'todo_update') {

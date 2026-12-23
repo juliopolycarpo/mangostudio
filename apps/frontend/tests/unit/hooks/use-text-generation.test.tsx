@@ -1346,6 +1346,106 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
     );
   });
 
+  describe('a turn that keeps streaming after the user opens another chat', () => {
+    /** Sends in chat-1, opens chat-2, and hands back the running turn's chunk callback. */
+    async function startTurnThenOpenAnotherChat() {
+      const held: { emit?: Parameters<typeof respondTextStream>[1]; finish?: () => void } = {};
+      mockStream.mockImplementation(
+        (_req: unknown, onChunk: Parameters<typeof respondTextStream>[1]) =>
+          new Promise<void>((resolve) => {
+            held.emit = onChunk;
+            held.finish = resolve;
+          })
+      );
+      const props = makeProps();
+      const view = renderHook(
+        ({ openChatId }: { openChatId: string }) =>
+          useTextGeneration({
+            ...props,
+            chats: { ...props.chats, currentChatId: openChatId },
+            currentChatId: openChatId,
+          }),
+        { initialProps: { openChatId: 'chat-1' } }
+      );
+      let turn: Promise<void> | undefined;
+      act(() => {
+        turn = view.result.current.handleRespond('ping');
+      });
+      await waitFor(() => expect(held.emit).toBeDefined());
+      view.rerender({ openChatId: 'chat-2' });
+      return {
+        ...view,
+        emit: (chunk: Parameters<NonNullable<typeof held.emit>>[0]) =>
+          act(() => held.emit?.(chunk)),
+        finish: () =>
+          act(async () => {
+            held.finish?.();
+            await turn;
+          }),
+      };
+    }
+
+    it('keeps its context usage out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+      const usage = {
+        estimatedInputTokens: 7800,
+        contextLimit: 8192,
+        estimatedUsageRatio: 0.95,
+        mode: 'stateful' as const,
+        severity: 'critical' as const,
+      };
+
+      emit({ type: 'context_info', ...usage, done: false });
+      expect(result.current.contextInfo).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.contextInfo).toEqual(usage);
+      await finish();
+    });
+
+    it('keeps its fallback notice out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+      const notice = { from: 'gpt-5', to: 'gpt-4.1', reason: 'provider overload' };
+
+      emit({ type: 'fallback_notice', ...notice, done: false });
+      expect(result.current.fallbackNotice).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.fallbackNotice).toEqual(notice);
+      await finish();
+    });
+
+    it('keeps its vendor thread usage out of the open chat', async () => {
+      const { result, rerender, emit, finish } = await startTurnThenOpenAnotherChat();
+
+      emit({ type: 'external_thread_usage', usage: { contextWindowTokens: 200_000 }, done: false });
+      expect(result.current.threadUsage).toBeNull();
+
+      rerender({ openChatId: 'chat-1' });
+      expect(result.current.threadUsage?.contextWindowTokens).toBe(200_000);
+      await finish();
+    });
+  });
+
+  it('drops a fallback notice when the next turn starts', async () => {
+    mockStream.mockImplementationOnce(
+      makeStreamFn([
+        { type: 'fallback_notice', from: 'gpt-5', to: 'gpt-4.1', reason: 'overload', done: false },
+        { type: 'done', done: true, generationTime: '0.5s' },
+      ])
+    );
+    const props = makeProps();
+    const { result } = renderHook(() => useTextGeneration(props));
+    await act(() => result.current.handleRespond('ping'));
+    expect(result.current.fallbackNotice?.to).toBe('gpt-4.1');
+
+    mockStream.mockImplementationOnce(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    await act(() => result.current.handleRespond('ping again'));
+    expect(result.current.fallbackNotice).toBeNull();
+  });
+
   it('marks the optimistic assistant message as stopped after an abort', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
