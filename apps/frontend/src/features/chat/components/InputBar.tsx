@@ -142,17 +142,25 @@ export function InputBar({
   const { t } = useI18n();
   const { toast } = useToast();
   const [prompt, setPrompt] = useComposerDraft(chatId);
-  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  // Every chat's unsent files. Only the open chat's are shown or sent: the hub
+  // refuses a send that names another chat's attachment, and an upload can finish
+  // after the user has moved on.
+  const [unsentAttachments, setUnsentAttachments] = useState<ChatAttachment[]>([]);
+  const pendingAttachments = unsentAttachments.filter((attachment) => attachment.chatId === chatId);
   const [steering, setSteering] = useState(false);
   // `warning` is a steer whose delivery the hub could not confirm; `danger` is a
   // refusal or a send that failed. They differ because the first may have landed.
-  const [steerError, setSteerError] = useState<{
+  const [lastSteerError, setLastSteerError] = useState<{
+    readonly chatId: string;
     readonly tone: 'danger' | 'warning';
     readonly title: string;
     readonly detail?: string;
   } | null>(null);
+  const steerError = lastSteerError?.chatId === chatId ? lastSteerError : null;
   const [dragging, setDragging] = useState(false);
-  const pendingSteerId = useRef<string | null>(null);
+  // By chat: a steer that failed without an answer must be retried under its own
+  // id, and only in the chat it was meant for.
+  const pendingSteerIds = useRef(new Map<string, string>());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const history = usePromptHistory(chatId);
 
@@ -170,7 +178,7 @@ export function InputBar({
 
   const handleAttachments = useCallback((attachments: ChatAttachment[]) => {
     if (attachments.length === 0) return;
-    setPendingAttachments((current) => {
+    setUnsentAttachments((current) => {
       const known = new Set(current.map((attachment) => attachment.id));
       return [...current, ...attachments.filter((attachment) => !known.has(attachment.id))];
     });
@@ -346,10 +354,10 @@ export function InputBar({
   const handleSteer = async (text: string) => {
     if (!chatId || steering) return;
     setSteering(true);
-    setSteerError(null);
+    setLastSteerError(null);
     try {
-      const clientMessageId = pendingSteerId.current ?? crypto.randomUUID();
-      pendingSteerId.current = clientMessageId;
+      const clientMessageId = pendingSteerIds.current.get(chatId) ?? crypto.randomUUID();
+      pendingSteerIds.current.set(chatId, clientMessageId);
       const result = await steerExternalTurn(chatId, {
         clientMessageId,
         text,
@@ -358,27 +366,31 @@ export function InputBar({
       // the next send is the user's own choice and takes a fresh one. Resending
       // the unknown one here, or after a reload, would never reach the agent
       // again and must not be done on the user's behalf.
-      pendingSteerId.current = null;
+      pendingSteerIds.current.delete(chatId);
       setPrompt('');
       // The outcome itself renders inline in the turn once the live stream
       // reports it; this is only for a rejection nobody else will surface.
       if (!result.accepted) {
-        setSteerError(
+        setLastSteerError(
           'deliveryUnknown' in result
             ? {
+                chatId,
                 tone: 'warning',
                 title: t.externalAgents.steer.deliveryUnknownLabel,
                 detail: t.externalAgents.steer.deliveryUnknownHint,
               }
-            : { tone: 'danger', title: t.externalAgents.steer.reason[result.reasonCode] }
+            : { chatId, tone: 'danger', title: t.externalAgents.steer.reason[result.reasonCode] }
         );
       }
     } catch {
-      setSteerError({ tone: 'danger', title: t.externalAgents.steer.submitError });
+      setLastSteerError({ chatId, tone: 'danger', title: t.externalAgents.steer.submitError });
     } finally {
       setSteering(false);
     }
   };
+
+  const discardPendingAttachments = () =>
+    setUnsentAttachments((current) => current.filter((attachment) => attachment.chatId !== chatId));
 
   /**
    * Runs a built-in instead of sending it. A command that did not take — an
@@ -388,7 +400,7 @@ export function InputBar({
   const runBuiltInCommand = (invocation: BuiltInSlashInvocation) => {
     if (invocation.name === 'clear') {
       setPrompt('');
-      setPendingAttachments([]);
+      discardPendingAttachments();
       void onNewChat?.();
       return;
     }
@@ -447,7 +459,7 @@ export function InputBar({
     history.record(prompt);
     onSubmit(prompt, attachmentIds.length > 0 ? attachmentIds : undefined);
     setPrompt('');
-    setPendingAttachments([]);
+    discardPendingAttachments();
   };
 
   const handleInsertPrompt = (text: string) => {
@@ -577,7 +589,7 @@ export function InputBar({
                 <button
                   type="button"
                   onClick={() =>
-                    setPendingAttachments((current) =>
+                    setUnsentAttachments((current) =>
                       current.filter((pending) => pending.id !== attachment.id)
                     )
                   }
@@ -680,7 +692,7 @@ export function InputBar({
                 // the text it was showing over, not for the rest of the chat.
                 setSlashDismissed(false);
                 history.release();
-                if (steerError) setSteerError(null);
+                if (steerError) setLastSteerError(null);
                 if (uploads.error) uploads.clearError();
               }}
               onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}

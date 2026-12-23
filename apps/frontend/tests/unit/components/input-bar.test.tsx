@@ -607,6 +607,49 @@ describe('InputBar — mid-turn steering', () => {
     });
   });
 
+  it('keeps a failed steer, and the id to retry it under, in its own chat', async () => {
+    const scenario = createFetchScenario();
+    const failure = { status: 500, body: { error: 'runtime disconnected mid-call' } };
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', failure)
+      .respondWithJson('POST', '/api/chats/chat-2/external-agent/steer', failure)
+      .install();
+    const composerFor = (chatId: string) => (
+      <InputBar
+        onSubmit={jest.fn()}
+        chatId={chatId}
+        runner={EXTERNAL_RUNNER}
+        externalDescriptor={steerableDescriptor()}
+        isGenerating
+        disabled
+      />
+    );
+
+    try {
+      const user = userEvent.setup();
+      const { rerender } = render(composerFor('chat-1'));
+      await user.type(screen.getByRole('textbox'), 'for chat one');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+
+      rerender(composerFor('chat-2'));
+      expect(screen.queryByRole('status')).toBeNull();
+      await user.type(screen.getByRole('textbox'), 'for chat two');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+
+      rerender(composerFor('chat-1'));
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(3));
+
+      const [first, second, retry] = steerBodies(scenario);
+      expect(second?.clientMessageId).not.toBe(first?.clientMessageId);
+      expect(retry).toEqual(first);
+    } finally {
+      scenario.restore();
+    }
+  });
+
   it('resends a steer that failed without an answer under the same id', async () => {
     const scenario = createFetchScenario();
     scenario

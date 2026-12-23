@@ -130,6 +130,112 @@ describe('composer editing', () => {
     }
   });
 
+  describe('files attached in a chat the user then leaves', () => {
+    const PNG = () => new File(['x'], 'screenshot.png', { type: 'image/png' });
+    const uploaded: ChatAttachment = {
+      id: 'att-1',
+      chatId: 'chat-1',
+      originalName: 'screenshot.png',
+      mimeType: 'image/png',
+      sizeBytes: 12,
+      kind: 'image',
+      url: '/uploads/screenshot.png',
+      createdAt: 1,
+    };
+
+    /** Holds the upload open until the test answers it. */
+    function holdUpload() {
+      const scenario = createFetchScenario().install();
+      let answer!: (response: Response) => void;
+      scenario.fetchMock.mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+      );
+      return {
+        scenario,
+        answer: (response: Response) =>
+          act(async () => {
+            answer(response);
+            await Promise.resolve();
+          }),
+      };
+    }
+
+    it('sends only the open chat\u2019s attachments and keeps the others for their chat', async () => {
+      const scenario = createFetchScenario();
+      scenario
+        .respondWithJson('POST', '/api/upload/chat', { body: { attachment: uploaded } })
+        .install();
+
+      try {
+        const user = userEvent.setup();
+        const onSubmit = jest.fn();
+        const { rerender } = renderComposer({ chatId: 'chat-1', onSubmit });
+        screen.getByRole('textbox').focus();
+        await user.paste(fileClipboard(PNG()));
+        await screen.findByText('screenshot.png');
+
+        rerender(<InputBar onSubmit={onSubmit} chatId="chat-2" />);
+        expect(screen.queryByText('screenshot.png')).toBeNull();
+        await user.type(screen.getByRole('textbox'), 'for chat two{Enter}');
+        expect(onSubmit).toHaveBeenLastCalledWith('for chat two', undefined);
+
+        rerender(<InputBar onSubmit={onSubmit} chatId="chat-1" />);
+        expect(screen.getByText('screenshot.png')).toBeInTheDocument();
+        await user.type(screen.getByRole('textbox'), 'for chat one{Enter}');
+        expect(onSubmit).toHaveBeenLastCalledWith('for chat one', ['att-1']);
+        expect(screen.queryByText('screenshot.png')).toBeNull();
+      } finally {
+        scenario.restore();
+      }
+    });
+
+    it('files an upload that finishes late under the chat it started in', async () => {
+      const { scenario, answer } = holdUpload();
+
+      try {
+        const user = userEvent.setup();
+        const { rerender } = renderComposer({ chatId: 'chat-1' });
+        screen.getByRole('textbox').focus();
+        await user.paste(fileClipboard(PNG()));
+        await screen.findByRole('status');
+
+        rerender(<InputBar onSubmit={jest.fn()} chatId="chat-2" />);
+        expect(screen.queryByRole('status')).toBeNull();
+        await answer(Response.json({ attachment: uploaded }));
+        expect(screen.queryByText('screenshot.png')).toBeNull();
+
+        rerender(<InputBar onSubmit={jest.fn()} chatId="chat-1" />);
+        expect(screen.getByText('screenshot.png')).toBeInTheDocument();
+      } finally {
+        scenario.restore();
+      }
+    });
+
+    it('reports an upload that fails late in the chat it started in', async () => {
+      const { scenario, answer } = holdUpload();
+
+      try {
+        const user = userEvent.setup();
+        const { rerender } = renderComposer({ chatId: 'chat-1' });
+        screen.getByRole('textbox').focus();
+        await user.paste(fileClipboard(PNG()));
+        await screen.findByRole('status');
+
+        rerender(<InputBar onSubmit={jest.fn()} chatId="chat-2" />);
+        await answer(Response.json({ error: 'disk full' }, { status: 500 }));
+        expect(screen.queryByRole('status')).toBeNull();
+
+        rerender(<InputBar onSubmit={jest.fn()} chatId="chat-1" />);
+        expect(await screen.findByRole('status')).toHaveTextContent('screenshot.png');
+      } finally {
+        scenario.restore();
+      }
+    });
+  });
+
   it('refuses a paste before a chat exists instead of letting the request 404', async () => {
     const user = userEvent.setup();
     renderComposer({ chatId: null });
