@@ -75,6 +75,7 @@ Open these first:
 - `apps/api/src/services/providers/core/replay-builder.ts`
 - `apps/api/src/services/providers/gemini/interactions-stream.ts`
 - `apps/api/src/services/providers/openai/responses-stream.ts`
+- `apps/api/src/services/providers/openai/stateless-chat-turn.ts`
 - `apps/api/src/services/providers/openai-compatible/chat-completions-stream.ts`
 - `apps/api/src/services/providers/anthropic/stream.ts`
 - `apps/api/src/services/providers/deepseek/agent-stream.ts`

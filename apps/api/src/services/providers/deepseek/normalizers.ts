@@ -2,7 +2,7 @@ import type { ReasoningEffort } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
-import type { TextGenerationRequest } from '../types';
+import type { GenerationConfig, TextGenerationRequest } from '../types';
 
 /**
  * Maps Mango's `ReasoningEffort` to values accepted by the DeepSeek API.
@@ -59,4 +59,17 @@ export function buildDeepSeekChatMessages(
 
 export function toErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+/** Thinking fields of a DeepSeek request; none when thinking is off. */
+export function buildDeepSeekThinkingParams(
+  config: GenerationConfig | undefined
+): Record<string, unknown> {
+  if (!config?.thinkingEnabled) return {};
+  return {
+    thinking: { type: 'enabled' },
+    ...(config.reasoningEffort
+      ? { reasoning_effort: normalizeDeepSeekReasoningEffort(config.reasoningEffort) }
+      : {}),
+  };
 }

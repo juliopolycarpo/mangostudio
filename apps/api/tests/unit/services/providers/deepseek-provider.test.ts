@@ -7,18 +7,11 @@ import {
   decideTurnPersistence,
   getContinuationStrategy,
 } from '../../../../src/services/providers/core/continuation-runtime';
-import {
-  parseDeepSeekLoopState,
-  streamDeepSeekAgentTurn,
-} from '../../../../src/services/providers/deepseek/agent-stream';
+import { streamDeepSeekAgentTurn } from '../../../../src/services/providers/deepseek/agent-stream';
 import {
   createDeepSeekClient,
   validateDeepSeekApiKey,
 } from '../../../../src/services/providers/deepseek/client';
-import {
-  buildDeepSeekAgentMessages,
-  buildDeepSeekRequestBody,
-} from '../../../../src/services/providers/deepseek/message-mapper';
 import {
   fetchDeepSeekModels,
   getDeepSeekFallbackModels,
@@ -27,13 +20,10 @@ import {
 import {
   buildDeepSeekChatMessages,
   buildDeepSeekSystemPrompt,
+  buildDeepSeekThinkingParams,
   normalizeDeepSeekReasoningEffort,
 } from '../../../../src/services/providers/deepseek/normalizers';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  ChatTurnContext,
-} from '../../../../src/services/providers/types';
+import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
   chainChunks,
@@ -63,12 +53,6 @@ function createModelListFetch(
         { status, headers: { 'Content-Type': 'application/json' } }
       )
     );
-}
-
-function buildHistory(
-  turns: Array<{ id: string; role: 'user' | 'ai'; text: string }>
-): ChatTurnContext[] {
-  return turns.map((t) => ({ id: t.id, role: t.role, text: t.text }));
 }
 
 interface CompletedEvent {
@@ -274,195 +258,21 @@ describe('buildDeepSeekChatMessages', () => {
 });
 
 // ---------------------------------------------------------------------------
-// buildDeepSeekAgentMessages
+// buildDeepSeekThinkingParams
 // ---------------------------------------------------------------------------
 
-describe('buildDeepSeekAgentMessages', () => {
-  const history = buildHistory([
-    { id: '1', role: 'user', text: 'What is the weather?' },
-    { id: '2', role: 'ai', text: 'The weather is sunny.' },
-  ]);
-
-  it('includes system prompt when provided', () => {
-    const messages = buildDeepSeekAgentMessages({
-      systemPrompt: 'You are a helpful assistant.',
-      history: [],
-    });
-
-    expect(messages[0]).toEqual({ role: 'system', content: 'You are a helpful assistant.' });
+describe('buildDeepSeekThinkingParams', () => {
+  it('sends the thinking switch and the effort in the DeepSeek scale', () => {
+    expect(
+      buildDeepSeekThinkingParams({ thinkingEnabled: true, reasoningEffort: 'medium' })
+    ).toEqual({ thinking: { type: 'enabled' }, reasoning_effort: 'high' });
   });
 
-  it('omits system prompt when not provided', () => {
-    const messages = buildDeepSeekAgentMessages({ history: [] });
-
-    expect(messages.some((m) => m.role === 'system')).toBe(false);
-  });
-
-  it('builds replay from history', () => {
-    const messages = buildDeepSeekAgentMessages({ history });
-
-    expect(messages).toContainEqual({ role: 'user', content: 'What is the weather?' });
-    expect(messages).toContainEqual({ role: 'assistant', content: 'The weather is sunny.' });
-  });
-
-  it('includes loop messages after history', () => {
-    const loopMessages = [{ role: 'assistant', content: 'Intermediate thought.' }];
-    const messages = buildDeepSeekAgentMessages({ history, loopMessages });
-
-    const idx1 = messages.findIndex((m) => m.content === 'What is the weather?');
-    const idx2 = messages.findIndex((m) => m.content === 'Intermediate thought.');
-    expect(idx2).toBeGreaterThan(idx1);
-  });
-
-  it('adds tool results as tool role messages', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history,
-      toolResults: [{ callId: 'call_1', name: 'get_weather', result: '{"temp":22}' }],
-    });
-
-    expect(messages).toContainEqual({
-      role: 'tool',
-      tool_call_id: 'call_1',
-      content: '{"temp":22}',
-    });
-  });
-
-  it('adds user prompt when no tool results', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history: [],
-      prompt: 'Hello!',
-    });
-
-    expect(messages).toContainEqual({ role: 'user', content: 'Hello!' });
-  });
-
-  it('prefers tool results over user prompt', () => {
-    const messages = buildDeepSeekAgentMessages({
-      history: [],
-      prompt: 'This should not appear',
-      toolResults: [{ callId: 'c1', name: 'tool', result: 'result' }],
-    });
-
-    expect(messages.some((m) => m.content === 'This should not appear')).toBe(false);
-    expect(messages.some((m) => m.role === 'tool')).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildDeepSeekRequestBody
-// ---------------------------------------------------------------------------
-
-describe('buildDeepSeekRequestBody', () => {
-  it('includes stream and stream_options', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-    });
-
-    expect(body.stream).toBe(true);
-    expect(body.stream_options).toEqual({ include_usage: true });
-  });
-
-  it('includes thinking when enabled', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-    });
-
-    expect(body.thinking).toEqual({ type: 'enabled' });
-    expect(body.reasoning_effort).toBe('high');
-  });
-
-  it('normalizes reasoning effort according to DeepSeek mapping', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: true,
-      reasoningEffort: 'medium',
-    });
-
-    expect(body.reasoning_effort).toBe('high');
-  });
-
-  it('omits thinking config when thinking is disabled', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-    });
-
-    expect(body.thinking).toBeUndefined();
-    expect(body.reasoning_effort).toBeUndefined();
-  });
-
-  it('includes tools when provided', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-      tools: [
-        {
-          type: 'function',
-          function: { name: 'get_weather', description: 'Get weather', parameters: {} },
-        },
-      ],
-    });
-
-    expect(body.tools).toHaveLength(1);
-    expect(body.tool_choice).toBe('auto');
-  });
-
-  it('omits tools when empty', () => {
-    const body = buildDeepSeekRequestBody({
-      modelName: 'deepseek-v4-flash',
-      messages: [{ role: 'user', content: 'Hi' }],
-      thinkingEnabled: false,
-      tools: [],
-    });
-
-    expect(body.tools).toBeUndefined();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// parseDeepSeekLoopState
-// ---------------------------------------------------------------------------
-
-describe('parseDeepSeekLoopState', () => {
-  it('returns null for null input', () => {
-    expect(parseDeepSeekLoopState(null)).toBeNull();
-  });
-
-  it('returns null for undefined input', () => {
-    expect(parseDeepSeekLoopState(undefined)).toBeNull();
-  });
-
-  it('returns null for malformed JSON', () => {
-    expect(parseDeepSeekLoopState('not-json')).toBeNull();
-  });
-
-  it('returns null for wrong provider', () => {
-    const state = JSON.stringify({ provider: 'openai-compatible', loopMessages: [] });
-    expect(parseDeepSeekLoopState(state)).toBeNull();
-  });
-
-  it('parses valid loop state', () => {
-    const state = JSON.stringify({
-      provider: 'deepseek',
-      loopMessages: [{ role: 'assistant', content: 'Hello' }],
-    });
-    const parsed = parseDeepSeekLoopState(state);
-    expect(parsed).not.toBeNull();
-    expect(parsed?.provider).toBe('deepseek');
-    expect(parsed?.loopMessages).toHaveLength(1);
-  });
-
-  it('returns null when loopMessages is not an array', () => {
-    const state = JSON.stringify({ provider: 'deepseek', loopMessages: 'not-array' });
-    expect(parseDeepSeekLoopState(state)).toBeNull();
+  it('sends nothing when thinking is disabled', () => {
+    expect(
+      buildDeepSeekThinkingParams({ thinkingEnabled: false, reasoningEffort: 'high' })
+    ).toEqual({});
+    expect(buildDeepSeekThinkingParams(undefined)).toEqual({});
   });
 });
 
@@ -600,23 +410,6 @@ describe('streamDeepSeekAgentTurn', () => {
     expect(assistantMsg?.reasoning_content).toBeUndefined();
   });
 
-  it('includes cache metrics in provider state when DeepSeek returns them', async () => {
-    const stream = chainChunks(
-      textDeltaChunk('Cached response'),
-      stopChunk(),
-      deepSeekUsageChunk(100, 20, 80, 20)
-    );
-    const events: unknown[] = [];
-    for await (const ev of collect(baseReq, stream)) events.push(ev);
-
-    const completed = events.find(isCompletedEvent);
-    expect(completed).toBeDefined();
-
-    const state = parseProviderState((completed as CompletedEvent).providerState as string);
-    expect(state.promptCacheHitTokens).toBe(80);
-    expect(state.promptCacheMissTokens).toBe(20);
-  });
-
   it('captures provider-reported prompt tokens in the completion envelope', async () => {
     const stream = chainChunks(
       textDeltaChunk('Token usage'),
@@ -632,6 +425,16 @@ describe('streamDeepSeekAgentTurn', () => {
       providerReportedInputTokens: 100,
     });
     expect(envelope?.context?.contextLimit).toBe(1_048_576);
+  });
+
+  it('omits context when usage is not reported', async () => {
+    const events = [];
+    for await (const ev of collect(baseReq, chainChunks(textDeltaChunk('Hi'), stopChunk()))) {
+      events.push(ev);
+    }
+
+    const completed = events.find(isCompletedEvent);
+    expect(parseProviderState(completed?.providerState as string).context).toBeUndefined();
   });
 
   it('emits turn_error on API failure', async () => {

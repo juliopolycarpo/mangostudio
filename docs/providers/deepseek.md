@@ -25,7 +25,7 @@ DeepSeek supports thinking modes via the `deepseek-reasoner` and `deepseek-v4-*`
 ### `reasoning_content` Lifecycle
 
 1. **During streaming** — `reasoning_delta` events are yielded as the model thinks.
-2. **In tool loops** — Accumulated `reasoning_content` MUST be included in the assistant loop message sent back to the provider on the next iteration. Omitting it causes HTTP 400 errors. The `message-mapper.ts` explicitly passes `reasoning_content` when building loop messages.
+2. **In tool loops** — Accumulated `reasoning_content` MUST be included in the assistant loop message sent back to the provider on the next iteration. Omitting it causes HTTP 400 errors. The `openai/stateless-chat-turn.ts` explicitly passes `reasoning_content` when building loop messages.
 3. **After turn completion** — `reasoning_content` is stripped from the final message (when no pending tool calls remain). It is never persisted to `messages.content` or carried across user turns. This preserves prompt prefix stability for cache hits.
 
 ### Reasoning Effort Mapping
@@ -53,8 +53,6 @@ Write reasoning in the same language as the user message.
 DeepSeek supports automatic prompt caching. Cache behavior:
 
 - **All models** report `promptCaching: true` in the catalog.
-- Cache metrics (`promptCacheHitTokens`, `promptCacheMissTokens`) are captured from the `usage` object in the streaming response.
-- Metrics are stored in provider state metadata for observability.
 - **Stable prefix** strategy: system prompt + tool definitions (sorted) + persisted history maintain a consistent prefix to maximize cache hit rates.
 
 ## Tool Calling

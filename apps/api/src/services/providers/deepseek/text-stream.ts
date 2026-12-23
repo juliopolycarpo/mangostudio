@@ -4,8 +4,11 @@ import { throwOnChatCompletionsFailure } from '../core/chat-completions-errors';
 import { TEXT_GENERATION_TIMEOUT_MS } from '../core/generation-deadline';
 import { extractReasoningChunks } from '../openai/normalizers';
 import type { StreamingChunk, TextGenerationRequest, TextGenerationResult } from '../types';
-import { buildDeepSeekRequestBody } from './message-mapper';
-import { buildDeepSeekChatMessages, toErrorMessage } from './normalizers';
+import {
+  buildDeepSeekChatMessages,
+  buildDeepSeekThinkingParams,
+  toErrorMessage,
+} from './normalizers';
 
 type DeepSeekChatClient = Pick<OpenAI, 'chat'>;
 
@@ -30,12 +33,13 @@ export async function* streamDeepSeekText(
   const timeoutMs = options.timeoutMs ?? req.timeoutMs ?? TEXT_GENERATION_TIMEOUT_MS;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline;
-  const body = buildDeepSeekRequestBody({
-    modelName: req.modelName,
+  const body = {
+    model: req.modelName,
     messages: buildDeepSeekChatMessages(req),
-    thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
-    reasoningEffort: req.generationConfig?.reasoningEffort,
-  });
+    stream: true,
+    stream_options: { include_usage: true },
+    ...buildDeepSeekThinkingParams(req.generationConfig),
+  };
 
   try {
     const stream = await client.chat.completions.create(

@@ -81,8 +81,6 @@ export async function* streamAgentTurnLoop<TChunk, TAccumulator, TContext>(
 
 interface ChatCompletionsUsage {
   readonly prompt_tokens?: number;
-  readonly prompt_cache_hit_tokens?: number;
-  readonly prompt_cache_miss_tokens?: number;
 }
 
 interface ChatCompletionsChoice {
@@ -97,8 +95,6 @@ interface ChatCompletionsAgentStreamChunk {
 
 interface ChatCompletionsAgentStreamContext {
   providerReportedInputTokens?: number;
-  promptCacheHitTokens?: number;
-  promptCacheMissTokens?: number;
 }
 
 interface ChatCompletionsAgentTurnLoopOptions<TChunk> {
@@ -171,11 +167,5 @@ function captureUsage(
 
   if (typeof usage.prompt_tokens === 'number') {
     context.providerReportedInputTokens = usage.prompt_tokens;
-  }
-  if (typeof usage.prompt_cache_hit_tokens === 'number') {
-    context.promptCacheHitTokens = usage.prompt_cache_hit_tokens;
-  }
-  if (typeof usage.prompt_cache_miss_tokens === 'number') {
-    context.promptCacheMissTokens = usage.prompt_cache_miss_tokens;
   }
 }
