@@ -34,7 +34,7 @@ import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
 import { requireActiveProfileId } from './preview-request';
-import { compareText } from './preview-state';
+import { compareText, placementKey } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
@@ -268,11 +268,6 @@ async function runWriteEngine(
     { ...batch, backupRoot, retentionCount, retentionBytes },
     { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
   );
-}
-
-/** A copy is the machine and the location; neither identifies one alone. */
-function placementKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
 }
 
 interface PlannedRemoval {

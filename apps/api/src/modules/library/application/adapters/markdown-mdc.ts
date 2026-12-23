@@ -1,6 +1,7 @@
 import type { AdaptNote } from '@mangostudio/shared/library';
 import { parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 
+import { compareText } from '../preview-state';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
 import type { FormatAdapter } from './types';
 
@@ -96,10 +97,4 @@ function deriveDescription(markdown: string): string {
 function truncate(value: string, maxLength: number): string {
   if (value.length <= maxLength) return value;
   return `${value.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

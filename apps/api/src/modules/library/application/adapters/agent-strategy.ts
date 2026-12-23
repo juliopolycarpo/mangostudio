@@ -1,5 +1,6 @@
 import type { ResourceFormat, ResourceKind } from '@mangostudio/shared/library';
 
+import { raceAgainstAbort } from '../../../../lib/abort-race';
 import { warmProviderForRequest } from '../../../../services/providers/core/provider-readiness';
 import {
   getProvider,
@@ -74,14 +75,15 @@ export function createAgentStrategyAdapter(
         const signal = input.signal
           ? AbortSignal.any([input.signal, timeoutSignal])
           : timeoutSignal;
-        const generated = await withAbort(
+        const generated = await raceAgainstAbort(
           deps.generate({
             userId: input.userId,
             content: input.content,
             to: input.to,
             signal,
           }),
-          signal
+          signal,
+          () => signal.reason
         );
         if (Buffer.byteLength(generated.text, 'utf8') > AGENT_ADAPTER_MAX_OUTPUT_BYTES) {
           return {
@@ -143,25 +145,6 @@ function classifyAgentAdapterFailure(error: unknown): {
     code: 'provider-failed',
     message: 'The model provider failed during agent adaptation.',
   };
-}
-
-function withAbort<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    operation.then(
-      (result) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(result);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
 }
 
 async function generateConfiguredAgentDraft(

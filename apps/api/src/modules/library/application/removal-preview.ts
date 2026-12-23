@@ -46,7 +46,7 @@ import {
   requireActiveProfileId,
   stateSlicesFor,
 } from './preview-request';
-import { compareText, hashJson, hashLibraryState } from './preview-state';
+import { compareText, hashJson, hashLibraryState, placementKey } from './preview-state';
 import {
   assertResourcesObserved,
   type EnvironmentSnapshot,
@@ -166,10 +166,6 @@ interface PlacedInstance {
   readonly environmentId: string;
   readonly instance: LibraryInstance;
   readonly directoryHashDomain: number;
-}
-
-function placementKey(environmentId: string, locationId: LibraryLocationId): string {
-  return `${environmentId}\u001f${locationId}`;
 }
 
 function buildRemovalEntry(

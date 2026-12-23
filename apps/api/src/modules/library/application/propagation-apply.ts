@@ -56,6 +56,7 @@ import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
 import { requireActiveProfileId } from './preview-request';
+import { compareText, placementKey } from './preview-state';
 import { previewLibraryPropagation } from './propagation-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
@@ -642,7 +643,7 @@ function assertEveryDestinationDecided(
 ): void {
   const decided = new Set<string>();
   for (const target of decision.destinations) {
-    const key = destinationKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
+    const key = placementKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
     if (decided.has(key)) {
       throw validationError(
         `Duplicate decision for destination "${target.locationId}" on "${target.environmentId ?? LOCAL_ENVIRONMENT_ID}" of "${entry.resourceKey}".`
@@ -653,8 +654,7 @@ function assertEveryDestinationDecided(
 
   const missing = entry.destinations
     .filter(
-      (destination) =>
-        !decided.has(destinationKey(destination.environmentId, destination.locationId))
+      (destination) => !decided.has(placementKey(destination.environmentId, destination.locationId))
     )
     .map((destination) => `"${destination.locationId}" on "${destination.environmentId}"`);
   if (missing.length > 0) {
@@ -662,11 +662,6 @@ function assertEveryDestinationDecided(
       `Apply must decide every destination the preview offered for "${entry.resourceKey}"; missing ${missing.join(', ')}.`
     );
   }
-}
-
-/** A destination is the machine and the location; neither identifies one alone. */
-function destinationKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
 }
 
 /**
@@ -1225,10 +1220,4 @@ function describePrepareFailure(operation: PlannedOperation, error: unknown): Pr
 
 function validationError(message: string): LibraryRequestError {
   return new LibraryRequestError(422, message);
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }
