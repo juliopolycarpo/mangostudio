@@ -33,6 +33,12 @@ import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/loc
 import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import {
+  type LibraryWriteBookkeeping,
+  type MachineBatches,
+  runMachineBatches,
+  settleLibraryWrite,
+} from './machine-batches';
 import { requireActiveProfileId } from './preview-request';
 import { compareText, placementKey } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
@@ -47,28 +53,12 @@ export type LibraryRemoveBatch = Omit<
   'backupRoot' | 'retentionCount' | 'retentionBytes'
 >;
 
-export interface RemovalApplyDeps {
+export interface RemovalApplyDeps extends LibraryWriteBookkeeping {
   preview(userId: string, request: RemovalPreviewRequest): Promise<RemovalPreview>;
   /** Layout of one machine; see `PropagationApplyDeps.pathEnv`. */
   pathEnv(environmentId: string): PathEnv;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
   runtimeRemove?: (batch: LibraryRemoveBatch) => Promise<RemovalApply>;
-  /** Files the produced backup set in the hub-side listing index. */
-  recordBackup: (
-    userId: string,
-    input: {
-      readonly environmentId: string;
-      readonly backupId: string;
-      readonly operation: 'propagation' | 'removal';
-      readonly pinned: boolean;
-      readonly createdAtMs: number;
-    }
-  ) => Promise<void>;
-  /**
-   * Drops cached location health for machines this removal touched. See
-   * `PropagationApplyDeps.resetCaches`.
-   */
-  resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
 }
 
 function resolveDeps(overrides: Partial<RemovalApplyDeps>): RemovalApplyDeps {
@@ -130,118 +120,74 @@ async function runRemoval(
     else batches.set(operation.environmentId, [wire]);
   }
 
+  const removalResult = await settleLibraryWrite(
+    {
+      userId,
+      operation: 'removal',
+      // Pinned when it holds someone's last copy: the set is the only remaining
+      // instance of that resource, and the index has to know that before
+      // retention on the owning machine is ever asked about it.
+      pinned: plan.lastCopyResourceKeys.length > 0,
+      environmentIds: batches.keys(),
+      write: () => runRemovalAcrossEnvironments(userId, batches, plan, deps),
+      changedRows: (result) => result.removed,
+    },
+    deps
+  );
   // The plan's own `kept` entries are merged here rather than shipped and
   // echoed: the hub decided them, and the engine returns only what it kept
   // itself — rolled back, or never attempted.
-  let removalResult: RemovalApply;
-  try {
-    removalResult = await runRemovalAcrossEnvironments(userId, batches, plan, deps);
-  } catch (error) {
-    // A throw from the engine is not proof that nothing was deleted: machines
-    // are removed from one after another, so an earlier one may already be
-    // missing copies. Over-invalidating costs one rescan; under-invalidating
-    // reports the pre-removal matrix as current.
-    deps.resetCaches([...batches.keys()].map((environmentId) => ({ environmentId })));
-    throw error;
-  }
-  // Ahead of the backup indexing below: once copies are gone, the cached
-  // location health for those machines is wrong whatever the index does.
-  // Failed machines count too: one that never confirmed may have deleted copies.
-  deps.resetCaches([...removalResult.removed, ...removalResult.failed, ...removalResult.backups]);
-  // Pinned when it holds someone's last copy: the set is the only remaining
-  // instance of that resource, and the index has to know that before retention
-  // on the owning machine is ever asked about it.
-  for (const handle of removalResult.backups) {
-    await deps
-      .recordBackup(userId, {
-        environmentId: handle.environmentId,
-        backupId: handle.backupId,
-        operation: 'removal',
-        pinned: plan.lastCopyResourceKeys.length > 0,
-        createdAtMs: Date.now(),
-      })
-      .catch((error: unknown) => {
-        console.error('[library] Could not index the backup set for this removal:', error);
-      });
-  }
   return { ...removalResult, kept: [...plan.kept, ...removalResult.kept] };
 }
 
 /**
- * One removal batch per machine, in a fixed order.
+ * Runs one removal batch per machine, by the rules of {@link runMachineBatches}.
  *
- * A machine that fails stops the rest, and it matters more here than it does in
- * propagation: every batch already gone is a set of files that only exist inside
- * a backup, so the fewer machines a failed removal has touched, the less there
- * is to put back.
- *
- * A batch that throws is rethrown only while nothing has been removed. After
- * that it becomes failure rows, so the finished machines keep their backup
- * handles in the result.
+ * Stopping at the first failure matters more here than it does in propagation:
+ * every batch already gone is a set of files that only exist inside a backup,
+ * so the fewer machines a failed removal has touched, the less there is to put
+ * back.
  */
 async function runRemovalAcrossEnvironments(
   userId: string,
-  batches: ReadonlyMap<string, PreparedRemovalOperation[]>,
+  batches: MachineBatches<PreparedRemovalOperation>,
   plan: RemovalPlan,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  const removed: RemovalApply['removed'] = [];
-  const kept: RemovalApply['kept'] = [];
-  const failed: RemovalApply['failed'] = [];
-  const backups: RemovalApply['backups'] = [];
-  let partial = false;
+  const { results, notReached, partial, backups, backupId } = await runMachineBatches<
+    PreparedRemovalOperation,
+    RemovalApply
+  >(batches, {
+    write: (environmentId, operations) =>
+      runWriteEngine(userId, environmentId, operations, plan, deps),
+    changedRows: (batch) => batch.removed,
+    unconfirmed: (environmentId, operations, error) => ({
+      partial: true,
+      removed: [],
+      kept: [],
+      failed: unconfirmedBatchFailures(environmentId, operations, 'remove-failed', error),
+      backups: [],
+    }),
+  });
 
-  const pending = [...batches];
-  for (const [index, [environmentId, operations]] of pending.entries()) {
-    let batch: RemovalApply;
-    try {
-      batch = await runWriteEngine(userId, environmentId, operations, plan, deps);
-    } catch (error) {
-      if (removed.length === 0 && backups.length === 0) throw error;
-      batch = {
-        partial: true,
-        removed: [],
-        kept: [],
-        failed: unconfirmedBatchFailures(environmentId, operations, 'remove-failed', error),
-        backups: [],
-      };
-    }
-    removed.push(...batch.removed);
-    kept.push(...batch.kept);
-    failed.push(...batch.failed);
-    backups.push(...batch.backups);
-    partial ||= batch.partial;
-    // A clean compensation only covers *that* machine's own disk: once an
-    // earlier machine already landed a backup, this failure still leaves the
-    // removal partially done overall.
-    if (batch.failed.length > 0) {
-      if (backups.length > batch.backups.length) partial = true;
-      // Machines after this one never ran: their placements still count as
-      // kept, the same way `notAttempted` reports a mid-machine stop.
-      for (const [skippedEnvironmentId, skipped] of pending.slice(index + 1)) {
-        for (const operation of skipped) {
-          kept.push({
-            resourceKey: operation.resourceKey,
-            environmentId: skippedEnvironmentId,
-            locationId: operation.locationId,
-            reason: 'not-attempted',
-          });
-        }
-      }
-      break;
-    }
-  }
+  // Machines after a failure never ran: their placements still count as kept,
+  // the same way the runtime reports the rest of a machine it stopped on.
+  const notAttempted = notReached.flatMap(([environmentId, operations]) =>
+    operations.map(({ resourceKey, locationId }) => ({
+      resourceKey,
+      environmentId,
+      locationId,
+      reason: 'not-attempted' as const,
+    }))
+  );
 
   return {
     partial,
-    removed,
-    kept,
-    failed,
+    removed: results.flatMap((batch) => batch.removed),
+    kept: [...results.flatMap((batch) => batch.kept), ...notAttempted],
+    failed: results.flatMap((batch) => batch.failed),
     backups,
-    // Only when one machine was touched: a cross-machine removal has one
-    // irreplaceable set per machine, and naming one is how a user restores half
-    // of what they lost believing they restored all of it.
-    ...(backups.length === 1 && { backupId: backups[0].backupId }),
+    ...(backupId !== undefined && { backupId }),
   };
 }
 

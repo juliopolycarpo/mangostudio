@@ -55,6 +55,12 @@ import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import {
+  type LibraryWriteBookkeeping,
+  type MachineBatches,
+  runMachineBatches,
+  settleLibraryWrite,
+} from './machine-batches';
 import { requireActiveProfileId } from './preview-request';
 import { compareText, placementKey } from './preview-state';
 import { previewLibraryPropagation } from './propagation-preview';
@@ -69,7 +75,7 @@ export type LibraryApplyBatch = Omit<
   'backupRoot' | 'retentionCount' | 'retentionBytes'
 >;
 
-export interface PropagationApplyDeps {
+export interface PropagationApplyDeps extends LibraryWriteBookkeeping {
   preview(userId: string, request: PropagationPreviewRequest): Promise<PropagationPreview>;
   /**
    * Path layout of one machine, as the hub sees it.
@@ -106,23 +112,6 @@ export interface PropagationApplyDeps {
   acknowledge(userId: string, request: LibraryDivergenceAckRequest): Promise<unknown>;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
   runtimeApply?: (batch: LibraryApplyBatch) => Promise<PropagationApply>;
-  /** Files the produced backup set in the hub-side listing index. */
-  recordBackup: (
-    userId: string,
-    input: {
-      readonly environmentId: string;
-      readonly backupId: string;
-      readonly operation: 'propagation' | 'removal';
-      readonly pinned: boolean;
-      readonly createdAtMs: number;
-    }
-  ) => Promise<void>;
-  /**
-   * Drops cached location health for machines this write touched. Location
-   * listing shares the probing TTL, so a create would otherwise keep reporting
-   * the pre-write exists/entryCount until that window closes.
-   */
-  resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
 }
 
 function resolveDeps(overrides: Partial<PropagationApplyDeps>): PropagationApplyDeps {
@@ -221,42 +210,21 @@ async function runApply(
     });
   }
 
-  let writeResult: PropagationApply;
-  try {
-    writeResult = withCopiesNotMade(
-      plan.operations,
-      await runPreparedWrites(userId, batches, plan.skipped, deps)
-    );
-  } catch (error) {
-    // A throw from the engine is not proof that nothing landed: machines are
-    // written one after another, so an earlier one may already hold new files.
-    // Over-invalidating costs one rescan; under-invalidating reports the
-    // pre-write matrix as current.
-    deps.resetCaches([...batches.keys()].map((environmentId) => ({ environmentId })));
-    throw error;
-  }
-  // Ahead of the bookkeeping below, which can throw on its own: once bytes
-  // have landed, the cached location health for those machines is wrong no
-  // matter what the backup index or the acknowledgements do next.
-  // Failed machines count too: one that never confirmed may hold new files.
-  deps.resetCaches([...writeResult.applied, ...writeResult.failed, ...writeResult.backups]);
-
-  // Indexed even when the apply was partial: a partial apply is precisely the
-  // one whose backup handles the user needs to find again later, and a failure
-  // to file a row must not turn a completed write into a reported failure.
-  for (const handle of writeResult.backups) {
-    await deps
-      .recordBackup(userId, {
-        environmentId: handle.environmentId,
-        backupId: handle.backupId,
-        operation: 'propagation',
-        pinned: false,
-        createdAtMs: Date.now(),
-      })
-      .catch((error: unknown) => {
-        console.error('[library] Could not index the backup set for this apply:', error);
-      });
-  }
+  const writeResult = await settleLibraryWrite(
+    {
+      userId,
+      operation: 'propagation',
+      pinned: false,
+      environmentIds: batches.keys(),
+      write: async () =>
+        withCopiesNotMade(
+          plan.operations,
+          await runPreparedWrites(userId, batches, plan.skipped, deps)
+        ),
+      changedRows: (result) => result.applied,
+    },
+    deps
+  );
 
   if (writeResult.failed.length === 0) {
     for (const acknowledgement of plan.acknowledgements) {
@@ -307,7 +275,7 @@ function recordAppliedActivity(
  */
 async function runPreparedWrites(
   userId: string,
-  batches: ReadonlyMap<string, PreparedPropagationOperation[]>,
+  batches: MachineBatches<PreparedPropagationOperation>,
   skipped: readonly PropagationSkipped[],
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
@@ -352,75 +320,38 @@ function withCopiesNotMade(
   };
 }
 
-/**
- * Runs one write batch per destination machine, in a fixed order.
- *
- * Each machine backs its own files up under its own root, so a cross-machine
- * apply produces one backup set per machine rather than one for the whole thing.
- * Machines are written one after another rather than in parallel: an apply that
- * fails partway should leave as few machines touched as possible, and the
- * per-machine engine already compensates its own writes.
- *
- * A batch that throws is rethrown only while nothing has been written. After
- * that it becomes failure rows, so the finished machines keep their backup
- * handles in the result.
- */
+/** Runs one write batch per destination machine, by the rules of {@link runMachineBatches}. */
 async function runWriteEngineAcrossEnvironments(
   userId: string,
-  batches: ReadonlyMap<string, PreparedPropagationOperation[]>,
+  batches: MachineBatches<PreparedPropagationOperation>,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  const applied: PropagationApply['applied'] = [];
-  const skipped: PropagationApply['skipped'] = [];
-  const failed: PropagationApply['failed'] = [];
-  const backups: PropagationApply['backups'] = [];
-  let partial = false;
-
   // Every batch is measured before the first write, so an oversized one is
   // refused while no machine has changed.
   for (const operations of batches.values()) collectBatchContents(operations);
 
-  for (const [environmentId, operations] of batches) {
-    let batch: PropagationApply;
-    try {
-      batch = await runWriteEngine(userId, environmentId, operations, deps);
-    } catch (error) {
-      if (applied.length === 0 && backups.length === 0) throw error;
-      batch = {
-        partial: true,
-        applied: [],
-        skipped: [],
-        failed: unconfirmedBatchFailures(environmentId, operations, 'write-failed', error),
-        backups: [],
-      };
-    }
-    applied.push(...batch.applied);
-    skipped.push(...batch.skipped);
-    failed.push(...batch.failed);
-    backups.push(...batch.backups);
-    partial ||= batch.partial;
-    // A machine that failed stops the rest. Carrying on would spread a
-    // half-applied change across more hosts and give the user more to undo,
-    // not less — and every machine already compensated its own writes. But a
-    // clean compensation only covers *that* machine's own disk: once an
-    // earlier machine already landed a backup, this failure still leaves the
-    // apply partially done overall.
-    if (batch.failed.length > 0) {
-      if (backups.length > batch.backups.length) partial = true;
-      break;
-    }
-  }
+  const { results, partial, backups, backupId } = await runMachineBatches<
+    PreparedPropagationOperation,
+    PropagationApply
+  >(batches, {
+    write: (environmentId, operations) => runWriteEngine(userId, environmentId, operations, deps),
+    changedRows: (batch) => batch.applied,
+    unconfirmed: (environmentId, operations, error) => ({
+      partial: true,
+      applied: [],
+      skipped: [],
+      failed: unconfirmedBatchFailures(environmentId, operations, 'write-failed', error),
+      backups: [],
+    }),
+  });
 
   return {
     partial,
-    applied,
-    skipped,
-    failed,
+    applied: results.flatMap((batch) => batch.applied),
+    skipped: results.flatMap((batch) => batch.skipped),
+    failed: results.flatMap((batch) => batch.failed),
     backups,
-    // Only when one machine was written to. A cross-machine apply has no single
-    // undo handle, and offering one would name whichever set happened to be
-    // first.
-    ...(backups.length === 1 && { backupId: backups[0].backupId }),
+    ...(backupId !== undefined && { backupId }),
   };
 }
 
@@ -1076,7 +1007,7 @@ export interface PropagationUndoDeps {
   environmentId: string;
   /**
    * Drops cached location health for the machine this restore touched. See
-   * `PropagationApplyDeps.resetCaches`.
+   * `LibraryWriteBookkeeping.resetCaches`.
    */
   resetCaches(rows: Iterable<{ readonly environmentId: string }>): void;
 }
