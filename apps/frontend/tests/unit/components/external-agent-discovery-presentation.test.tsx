@@ -90,6 +90,24 @@ describe('discovery uncertainty outside the runner selector', () => {
     expect(missing).toHaveAttribute('title', 'Not installed on this machine');
   });
 
+  it('names the version an outdated agent needs', async () => {
+    const OUTDATED: ExternalAgentDescriptor = {
+      ...UNDETERMINED,
+      discoveryState: 'determined',
+      unavailableReason: 'version-unsupported',
+      requiredVersion: '2.1.0',
+    };
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      body: { environmentId: 'local', agents: [OUTDATED] },
+    });
+    render(<AgentsCard environmentId="local" />);
+
+    const pill = await screen.findByTestId('hub-agent-pill');
+    const sentence = 'Update this agent to 2.1.0 or later on this machine';
+    expect(pill).toHaveAttribute('title', sentence);
+    expect(within(pill).getByText(sentence)).toBeInTheDocument();
+  });
+
   it('keeps red for a fault: an absent CLI is a neutral fact and a sign-in is a warning', async () => {
     const MISSING: ExternalAgentDescriptor = {
       ...UNDETERMINED,

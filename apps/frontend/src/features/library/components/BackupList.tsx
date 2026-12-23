@@ -26,7 +26,7 @@
  */
 
 import type { PropagationBackupSet } from '@mangostudio/shared/library';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Archive, ArrowLeft, Pin, Server, Timer, Trash2, Undo2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
@@ -42,15 +42,10 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
-import { purgeBackup } from '../api';
 import { resourceKeyLabel } from '../format';
-import {
-  type BackupTarget,
-  backupTargetKey,
-  type BackupUndoState,
-  useBackupUndo,
-} from '../hooks/use-backup-undo';
-import { backupUsageQueryOptions, libraryKeys } from '../queries';
+import { useBackupPurge } from '../hooks/use-backup-purge';
+import { backupTargetKey, type BackupUndoState, useBackupUndo } from '../hooks/use-backup-undo';
+import { backupUsageQueryOptions } from '../queries';
 import { BackupSummary, formatBackupUsage } from './BackupSummary';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
@@ -77,7 +72,6 @@ function groupByEnvironment(
 export function BackupList() {
   const { t, locale } = useI18n(libraryMessages);
   const l = t.library;
-  const queryClient = useQueryClient();
   const query = useQuery(backupUsageQueryOptions());
   // Names only. A row whose machine has since been deleted still lists — the
   // bytes outlive the configuration — and falls back to naming the id.
@@ -90,10 +84,10 @@ export function BackupList() {
   // rows happened to be pinned — was an accident of pinned rows being the only
   // rows, not a considered rule about which copies deserve one.
   const [confirming, setConfirming] = useState<string | null>(null);
-  const purge = useMutation({
-    mutationFn: (target: BackupTarget) => purgeBackup(target.backupId, target.environmentId),
-    onSettled: () => setConfirming(null),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.backups() }),
+  const backupPurge = useBackupPurge({
+    // Only its own: another row's confirmation may have been opened meanwhile.
+    onSettled: (target) =>
+      setConfirming((current) => (current === backupTargetKey(target) ? null : current)),
   });
   // Restore needs no confirmation to match the purge: it refuses any destination
   // that changed since the apply, so the worst outcome is a no-op the row
@@ -109,8 +103,6 @@ export function BackupList() {
   const usage = query.data;
   const pinnedCount = usage.sets.filter((set) => set.pinned).length;
   const machines = groupByEnvironment(usage.sets);
-  const pending = (target: BackupTarget) =>
-    purge.variables !== undefined && backupTargetKey(purge.variables) === backupTargetKey(target);
 
   return (
     <div className="space-y-4" data-testid="backup-list">
@@ -202,10 +194,10 @@ export function BackupList() {
                   confirming={confirming === backupTargetKey(target)}
                   onConfirm={() => setConfirming(backupTargetKey(target))}
                   onCancelConfirm={() => setConfirming(null)}
-                  onPurge={() => purge.mutate(target)}
+                  onPurge={() => backupPurge.purge(target)}
                   onRestore={() => restore.undo(target)}
-                  purgePending={purge.isPending && pending(target)}
-                  purgeFailed={purge.isError && pending(target)}
+                  purgePending={backupPurge.stateOf(target) === 'pending'}
+                  purgeFailed={backupPurge.stateOf(target) === 'failed'}
                   restoreState={restore.stateOf(target)}
                 />
               );

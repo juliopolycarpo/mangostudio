@@ -105,7 +105,11 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
               className="text-fg-muted text-sm"
               data-testid="skipped-row"
             >
-              {resourceKeyLabel(skipped.resourceKey, l.kinds)} — {l.skipReason[skipped.reason]}
+              {resourceKeyLabel(skipped.resourceKey, l.kinds)} —{' '}
+              {/* No location means a divergence kept everywhere: the row is about the
+                  resource, and its machine is only a placeholder. */}
+              {skipped.locationId !== undefined && `${environmentName(skipped.environmentId)} — `}
+              {l.skipReason[skipped.reason]}
             </li>
           ))}
         </ResultSection>

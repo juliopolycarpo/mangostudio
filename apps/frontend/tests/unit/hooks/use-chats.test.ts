@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { Chat, UpdateChatBody } from '@mangostudio/shared/chat';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import { NO_MORE_CHATS } from '../../../src/features/chat/chat-list-pages';
 import type { ChatSearchResult } from '../../../src/features/chat/queries';
+import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook } from '../../support/harness/render';
 import { useFakeTimers } from '../../support/harness/timers';
 
@@ -53,7 +55,9 @@ const NO_SEARCH_RESULTS: ChatSearchResult = {
 };
 
 const mockChatDetailQuery = jest.fn(
-  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined } => ({ data: undefined })
+  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined; error?: Error } => ({
+    data: undefined,
+  })
 );
 const mockChatSearch = jest.fn((_text: string): ChatSearchResult => NO_SEARCH_RESULTS);
 
@@ -544,6 +548,54 @@ describe('useChats', () => {
       act(() => result.current.selectChat('chat-deep'));
 
       expect(lastDetailRequest()).toEqual(['chat-deep', false]);
+    });
+
+    /** Answers the by-id read of `chatId` with `error`, keeping the copy read before it. */
+    function failDetailRead(chatId: string, error: Error) {
+      mockChatDetailQuery.mockImplementation((requested) =>
+        requested === chatId ? { data: DEEP_CHAT, error } : { data: undefined }
+      );
+    }
+
+    it('opens the newest chat when the selected one was deleted elsewhere', () => {
+      const { result } = renderHook(() => useChats());
+      failDetailRead(
+        'chat-deep',
+        new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND })
+      );
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      expect(result.current.currentChat).toEqual(CHAT_A);
+      expect(result.current.pinnedChat).toBeNull();
+    });
+
+    it('selects nothing when the deleted chat was the only one', () => {
+      mockChatsQueryResult.mockReturnValue({
+        data: [],
+        isLoading: false,
+        error: null,
+        refetch: mockLoadChats,
+      });
+      const { result } = renderHook(() => useChats());
+      failDetailRead(
+        'chat-deep',
+        new ApiError({ error: 'Chat not found', code: ERROR_CODES.NOT_FOUND })
+      );
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBeNull();
+    });
+
+    it('keeps the selection when the by-id read fails for another reason', () => {
+      const { result } = renderHook(() => useChats());
+      failDetailRead('chat-deep', new TypeError('Failed to fetch'));
+
+      act(() => result.current.selectChat('chat-deep'));
+
+      expect(result.current.currentChatId).toBe('chat-deep');
     });
 
     it('stops pinning once a later page brings the chat into the list', () => {

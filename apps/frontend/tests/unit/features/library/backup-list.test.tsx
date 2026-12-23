@@ -22,6 +22,7 @@ import { BackupList } from '../../../../src/features/library/components/BackupLi
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { createFakePurgeEndpoint } from './fake-purge-endpoint';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const REMOVAL_ID = '2026-07-28T10-00-00.000Z-abc123';
@@ -380,6 +381,52 @@ describe('BackupList', () => {
       expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup-error')).toHaveTextContent(
         en.library.backups.purgeError
       );
+    });
+  });
+
+  describe('when two purges overlap', () => {
+    async function confirmPurge(backupId: string) {
+      await userEvent.click(within(rowFor(backupId)).getByTestId('purge-backup'));
+      await userEvent.click(within(rowFor(backupId)).getByTestId('purge-backup-confirm'));
+    }
+
+    it('keeps each one pending, then failed, on its own row', async () => {
+      await renderList([set(), set({ backupId: PROPAGATION_ID, operation: 'propagation' })]);
+      const purgeEndpoint = createFakePurgeEndpoint().install();
+
+      await confirmPurge(REMOVAL_ID);
+      await confirmPurge(PROPAGATION_ID);
+      await waitFor(() =>
+        expect(purgeEndpoint.openPurges()).toEqual([PROPAGATION_ID, REMOVAL_ID].sort())
+      );
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup')).toBeDisabled();
+
+      purgeEndpoint.fail(REMOVAL_ID);
+      expect(
+        await within(rowFor(REMOVAL_ID)).findByTestId('purge-backup-error')
+      ).toBeInTheDocument();
+      expect(within(rowFor(PROPAGATION_ID)).queryByTestId('purge-backup-error')).toBeNull();
+
+      purgeEndpoint.fail(PROPAGATION_ID);
+      expect(
+        await within(rowFor(PROPAGATION_ID)).findByTestId('purge-backup-error')
+      ).toBeInTheDocument();
+      expect(within(rowFor(REMOVAL_ID)).getByTestId('purge-backup-error')).toBeInTheDocument();
+    });
+
+    it('leaves the confirmation open on another row when one finishes', async () => {
+      await renderList([set(), set({ backupId: PROPAGATION_ID, operation: 'propagation' })]);
+      const purgeEndpoint = createFakePurgeEndpoint().install();
+
+      await confirmPurge(REMOVAL_ID);
+      await userEvent.click(within(rowFor(PROPAGATION_ID)).getByTestId('purge-backup'));
+      await waitFor(() => expect(purgeEndpoint.openPurges()).toEqual([REMOVAL_ID]));
+      purgeEndpoint.fail(REMOVAL_ID);
+      await within(rowFor(REMOVAL_ID)).findByTestId('purge-backup-error');
+
+      expect(
+        within(rowFor(PROPAGATION_ID)).getByTestId('purge-backup-confirm')
+      ).toBeInTheDocument();
     });
   });
 

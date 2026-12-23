@@ -1348,6 +1348,34 @@ describe('useTextGeneration — a first message whose chat cannot be started', (
     expect(createChat).toHaveBeenCalledTimes(1);
     expect(mockStream).toHaveBeenCalledTimes(1);
   });
+
+  it('sends nothing when stopped while the chat is being created, and gives the message back', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const onChatCreated = jest.fn().mockResolvedValue({ agentId: 'default' });
+    const props = propsWithoutChat(
+      jest.fn(() => creation.promise),
+      { onChatCreated }
+    );
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const send = result.current.handleRespond('hello');
+      result.current.handleStop();
+      creation.resolve({ id: 'chat-new' });
+      await send;
+    });
+
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(props.optimistic.appendOptimisticMessages).not.toHaveBeenCalled();
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    // The chat exists whether or not the message was sent, so it is still set up.
+    expect(onChatCreated).toHaveBeenCalledWith('chat-new');
+
+    // The stop was for that send only.
+    await act(() => result.current.handleRespond('hello'));
+    expect(mockStream).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('useTextGeneration — stream metadata and abort lifecycle', () => {

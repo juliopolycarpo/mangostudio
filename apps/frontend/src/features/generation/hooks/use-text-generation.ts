@@ -336,10 +336,12 @@ export function useTextGeneration({
     null
   );
   /**
-   * A chat is being created for a turn that has no abort controller yet, so the
-   * controller cannot tell a second send that one is already on its way.
+   * Set while a chat is being created for a turn that has not started: it tells
+   * a second send that one is already on its way, and a stop aborts it so the
+   * turn never starts. Not `stream.abortControllerRef`, which says a stream is
+   * being read and holds transcript re-reads back.
    */
-  const creatingChatRef = useRef(false);
+  const chatCreationRef = useRef<AbortController | null>(null);
   /** The turn a stop has already been handed to the server for — see `handleStop`. */
   const stopRequestedRef = useRef<string | null>(null);
   /**
@@ -474,7 +476,7 @@ export function useTextGeneration({
 
   const runTurn = useCallback(
     async ({ prompt, toolIntent, attachmentIds, recovery, review }: RunTurnOptions) => {
-      if (stream.abortControllerRef.current || creatingChatRef.current) return;
+      if (stream.abortControllerRef.current || chatCreationRef.current) return;
       // Before anything is created or shown: the composer already refuses this,
       // and this is the backstop for any other way a turn can be started.
       if (isModelResolving && !getExternalRunnerTargetId?.()) return;
@@ -491,7 +493,15 @@ export function useTextGeneration({
       let activeEnvironmentId = chats.currentChat?.environmentId ?? null;
       let boundAgentSelection: { agentId: string; agentName?: string } | null = null;
       if (!activeChatId) {
-        creatingChatRef.current = true;
+        const creation = new AbortController();
+        chatCreationRef.current = creation;
+        // The composer cleared on submit and nothing was sent. The text goes
+        // back to whichever chat is open now: the new one once it exists, none
+        // when it was never created.
+        const giveMessageBack = () => {
+          stream.setIsGenerating(false);
+          if (getComposerDraft(activeChatId) === '') setComposerDraft(activeChatId, prompt);
+        };
         try {
           const newChat = await chats.createChat();
           activeChatId = newChat.id;
@@ -501,15 +511,15 @@ export function useTextGeneration({
           boundAgentSelection = (await onChatCreated?.(newChat.id)) ?? null;
         } catch (error) {
           console.error('[respond] Failed to start a chat for this message', error);
-          stream.setIsGenerating(false);
-          // The composer cleared on submit and nothing was sent. The text goes
-          // back to whichever chat is open now: the new one when only its setup
-          // failed, none when it was never created.
-          if (getComposerDraft(activeChatId) === '') setComposerDraft(activeChatId, prompt);
+          giveMessageBack();
           toast(resolveApiErrorMessage(error, t.chat.newChatFailed), 'error');
           return;
         } finally {
-          creatingChatRef.current = false;
+          chatCreationRef.current = null;
+        }
+        if (creation.signal.aborted) {
+          giveMessageBack();
+          return;
         }
       }
 
@@ -947,6 +957,7 @@ export function useTextGeneration({
   const handleStop = useCallback(() => {
     const activeTurn = activeTurnRef.current;
     if (!activeTurn) {
+      chatCreationRef.current?.abort();
       stream.handleStop();
       return;
     }
