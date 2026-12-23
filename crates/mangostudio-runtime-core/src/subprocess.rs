@@ -135,7 +135,7 @@ impl PtyChild {
     }
 }
 
-pub use pipe_child::PipeChild;
+pub use pipe_child::{GateError, PipeChild, Reaped};
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
