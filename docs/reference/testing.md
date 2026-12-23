@@ -1358,12 +1358,17 @@ evaluation and `beforeAll` hooks, which both run before any `beforeEach`. That
 window is where an override reaches module-level state — it once dropped
 `server.allowedOrigins` for a whole shard. Suite-local `afterEach` hooks run
 before the preload-registered one, so a local teardown still sees its own
-override — `describe` scopes unwind inner→outer, and hooks sharing a scope run
-in reverse registration order, which is what covers a test file's own top-level
-`afterEach` (root scope, same as the preload's, registered later). Both verified
-on Bun 1.4.0 and 1.4.2. `afterAll` is the other side of that: it runs _after_ the
+override: `describe` scopes unwind inner→outer, then the file's top-level hooks
+run, then the preload's. `afterAll` is the other side of that: it runs _after_ the
 preload's `afterEach`, so per-file teardown cannot read the last test's
 override.
+
+`afterEach` and `afterAll` hooks that share a scope run in registration order. A
+hook that removes a directory must therefore be registered after the hook that
+stops the children using it, and a helper that registers a removal
+(`useSocketTestHome`, `useScratchDirs`) is called below that hook.
+`apps/api/tests/unit/support/hook-order.test.ts` runs real Bun and fails when a
+Bun release changes any of these orders.
 
 ### Code Health
 
