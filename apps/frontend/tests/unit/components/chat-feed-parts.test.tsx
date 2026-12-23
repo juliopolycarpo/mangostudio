@@ -93,6 +93,36 @@ describe('ChatFeed — MessageParts interleaved rendering', () => {
     expect(card).not.toHaveTextContent('stopped after 1000 tool calls');
   });
 
+  // The shape adoption persists: an ai message with no text and no model.
+  it('draws an adopted-session marker as its event rule alone, with no turn header', async () => {
+    const parts: MessagePart[] = [
+      { type: 'system_event', event: 'external_session_adopted', detail: 'codex' },
+    ];
+    render(
+      <ChatFeed
+        chatId="chat-1"
+        messages={[makeMessage({ parts, text: '', interactionMode: 'agent' })]}
+      />
+    );
+    await flushAsyncRender();
+
+    expect(screen.getByText(/outside MangoStudio/)).toBeInTheDocument();
+    expect(screen.queryByText('AI model')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy message' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the header of a model turn that left only an event behind', async () => {
+    const parts: MessagePart[] = [
+      { type: 'system_event', event: 'tool_loop_exhausted', detail: 'Reached 25 iterations' },
+    ];
+    render(
+      <ChatFeed chatId="chat-1" messages={[makeMessage({ parts, modelName: 'claude-opus-4' })]} />
+    );
+    await flushAsyncRender();
+
+    expect(screen.getByText('claude-opus-4')).toBeInTheDocument();
+  });
+
   it('still marks a tool-loop stop that has no error card after it', async () => {
     const parts: MessagePart[] = [
       { type: 'system_event', event: 'tool_loop_exhausted', detail: 'Reached 25 iterations' },
