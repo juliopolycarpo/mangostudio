@@ -26,24 +26,16 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { loadavg, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-
-import { Session } from '@mangostudio/protocol';
-import { spawnPort } from '@mangostudio/protocol/spawn';
-import {
-  RUNTIME_CONTRACT_NAME,
-  RUNTIME_CONTRACT_VERSION,
-} from '@mangostudio/shared/runtime-contract';
+import { join } from 'node:path';
 
 import { fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
-import { summarizeLatencies } from '../lib/latency-stats';
+import { interquartileSpread, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
-import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
+import { buildProfileOf } from './runtime-binary';
+import { peakRssKb, resolveCandidates, warmUp, withRuntime } from './runtime-session';
 
-const HANDSHAKE_CEILING_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 120_000;
-const REPO_ROOT = resolve(import.meta.dir, '../..');
 const SCENARIOS = ['list-directory', 'read-file', 'hello'] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -62,11 +54,6 @@ interface Answer {
   readonly content?: string;
 }
 
-interface Candidate {
-  readonly label: string;
-  readonly binary: string;
-}
-
 function printHelp(): never {
   log(`Usage: bun run scripts/bench/runtime-results.ts [[label=]binary ...] [--runs N] [--warmup N] [--scenario a,b] [--entries N] [--read-mib N] [--json]
 
@@ -80,72 +67,16 @@ function printHelp(): never {
   process.exit(0);
 }
 
-async function readPeakRssKb(pid: number): Promise<number> {
-  try {
-    const status = await Bun.file(`/proc/${pid}/status`).text();
-    return Number(status.match(/VmHWM:\s+(\d+) kB/)?.[1] ?? 0);
-  } catch {
-    return 0;
-  }
-}
-
-function parseCandidate(argument: string): Candidate {
-  const separator = argument.indexOf('=');
-  if (separator <= 0) return { label: 'binary', binary: resolve(argument) };
-  return { label: argument.slice(0, separator), binary: resolve(argument.slice(separator + 1)) };
-}
-
-/** Nearest-rank quartiles, so the IQR names measured samples like the summary does. */
-function spread(samples: readonly number[]) {
-  const sorted = [...samples].sort((left, right) => left - right);
-  const at = (fraction: number) =>
-    sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(fraction * sorted.length) - 1))] ?? 0;
-  const round = (value: number) => Math.round(value * 10) / 10;
-  return { p25: round(at(0.25)), p75: round(at(0.75)), iqr: round(at(0.75) - at(0.25)) };
-}
-
 const digestOf = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-/** Spawns a child, handshakes like the hub, and hands the session to `body`. */
-async function withRuntime<T>(
-  binary: string,
-  mangoHome: string,
-  body: (session: Session, pid: number) => Promise<T>
-): Promise<T> {
-  const peer = spawnPort({
-    argv: [binary, '--stdio'],
-    env: { ...(process.env as Record<string, string>), MANGO_HOME: mangoHome },
-  });
-  if (peer.pid === undefined) {
-    fatal(`could not start ${binary}: ${peer.stderrTail().trim() || 'no pid assigned'}`);
-  }
-  const session = new Session(peer.port, {
-    peer: { name: 'mangostudio-bench', version: 'bench', role: 'hub' },
-    capabilities: { contracts: { [RUNTIME_CONTRACT_NAME]: RUNTIME_CONTRACT_VERSION } },
-    handshakeTimeoutMs: HANDSHAKE_CEILING_MS,
-  });
-  try {
-    return await body(session, peer.pid);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}\nRuntime stderr:\n${peer.stderrTail().trim().slice(-2_000)}`);
-  } finally {
-    session.closeNow();
-    await peer.terminate();
-  }
-}
-
-const health = (session: Session) =>
-  session.request('runtime.health', {}, { timeoutMs: REQUEST_TIMEOUT_MS });
-
 async function helloSample(binary: string, home: string): Promise<Sample> {
   const startedAt = performance.now();
-  return await withRuntime(binary, home, async (session, pid) => {
-    await session.ready;
-    await health(session);
+  return await withRuntime({ binary, env: { MANGO_HOME: home } }, async (session, pid) => {
+    // Timed here: starting and answering the first request is what this scenario measures.
+    await warmUp(session);
     const elapsedMs = performance.now() - startedAt;
-    return { elapsedMs, peakRssKb: await readPeakRssKb(pid), digest: '', carried: 0 };
+    return { elapsedMs, peakRssKb: (await peakRssKb(pid)) ?? 0, digest: '', carried: 0 };
   });
 }
 
@@ -156,10 +87,8 @@ async function callSample(
   params: Record<string, unknown>,
   carriedBy: (result: Answer) => number
 ): Promise<Sample> {
-  return await withRuntime(binary, home, async (session, pid) => {
-    await session.ready;
-    // Untimed: the first request pays lazy initialisation no call should be charged for.
-    await health(session);
+  return await withRuntime({ binary, env: { MANGO_HOME: home } }, async (session, pid) => {
+    await warmUp(session);
     const startedAt = performance.now();
     const result = (await session.request(method, params, {
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -167,7 +96,7 @@ async function callSample(
     const elapsedMs = performance.now() - startedAt;
     return {
       elapsedMs,
-      peakRssKb: await readPeakRssKb(pid),
+      peakRssKb: (await peakRssKb(pid)) ?? 0,
       digest: digestOf(result),
       carried: carriedBy(result),
     };
@@ -188,23 +117,7 @@ function positiveInteger(flag: string, fallback: number, minimum = 1): number {
   return value;
 }
 
-const candidates: Candidate[] = positional.splice(0).map(parseCandidate);
-if (candidates.length === 0) {
-  const newest = await newestWorkspaceBuild(REPO_ROOT);
-  if (!newest)
-    fatal(
-      'No runtime binary. Build one with `cargo build --release -p mangostudio-runtime --locked`.'
-    );
-  candidates.push({ label: 'binary', binary: newest });
-}
-for (const { binary } of candidates) {
-  if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
-}
-if (new Set(candidates.map(({ label }) => label)).size !== candidates.length) {
-  fatal(
-    `binary labels must be unique | received: ${candidates.map(({ label }) => label).join(', ')}`
-  );
-}
+const candidates = await resolveCandidates(positional);
 
 const runs = positiveInteger('--runs', 15);
 const warmup = positiveInteger('--warmup', 0, 0);
@@ -292,8 +205,8 @@ try {
       perBinary[label] = {
         carried: own[0]?.carried ?? 0,
         answerDigest: own[0]?.digest ?? '',
-        elapsedMs: { ...summarizeLatencies(elapsed), ...spread(elapsed) },
-        peakRssKb: { ...summarizeLatencies(peak), ...spread(peak) },
+        elapsedMs: { ...summarizeLatencies(elapsed), ...interquartileSpread(elapsed) },
+        peakRssKb: { ...summarizeLatencies(peak), ...interquartileSpread(peak) },
         rawElapsedMs: elapsed.map((value) => Math.round(value * 10) / 10),
         rawPeakRssKb: peak,
       };

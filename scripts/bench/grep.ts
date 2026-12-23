@@ -33,26 +33,28 @@
  */
 
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os';
-import { join, resolve } from 'node:path';
+import { loadavg, tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { RESERVED_ERROR_CODES, Session } from '@mangostudio/protocol';
-import { spawnPort } from '@mangostudio/protocol/spawn';
-import {
-  RUNTIME_CONTRACT_NAME,
-  RUNTIME_CONTRACT_VERSION,
-} from '@mangostudio/shared/runtime-contract';
+import type { Session } from '@mangostudio/protocol';
+import { RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 
 import { fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
-import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
+import { interquartileSpread, type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
-import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
+import { buildProfileOf } from './runtime-binary';
+import {
+  type Candidate,
+  hostEnvironment,
+  peakRssKb,
+  resolveCandidates,
+  warmUp,
+  withRuntime,
+} from './runtime-session';
 
-const HANDSHAKE_CEILING_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 const CANCEL_AFTER_MS = 200;
-const REPO_ROOT = resolve(import.meta.dir, '../..');
 const SCENARIOS = ['files-1', 'files-100', 'files-1000', 'large-file', 'cancel'] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
@@ -101,15 +103,6 @@ function printHelp(): never {
   --json           Print only the JSON result
   --help           Show this help message`);
   process.exit(0);
-}
-
-async function readPeakRssKb(pid: number): Promise<number> {
-  try {
-    const status = await Bun.file(`/proc/${pid}/status`).text();
-    return Number(status.match(/VmHWM:\s+(\d+) kB/)?.[1] ?? 0);
-  } catch {
-    return 0;
-  }
 }
 
 /** `count` small files of `SMALL_FILE_LINES` lines, one in five lines matching. */
@@ -182,38 +175,6 @@ function grepParams(
   };
 }
 
-/** Spawns a child, handshakes like the hub, and hands the session to `body`. */
-async function withRuntime<T>(
-  binary: string,
-  mangoHome: string,
-  body: (session: Session, pid: number) => Promise<T>
-): Promise<T> {
-  const peer = spawnPort({
-    argv: [binary, '--stdio'],
-    env: { ...(process.env as Record<string, string>), MANGO_HOME: mangoHome },
-  });
-  if (peer.pid === undefined) {
-    fatal(`could not start ${binary}: ${peer.stderrTail().trim() || 'no pid assigned'}`);
-  }
-  const session = new Session(peer.port, {
-    peer: { name: 'mangostudio-bench', version: 'bench', role: 'hub' },
-    capabilities: { contracts: { [RUNTIME_CONTRACT_NAME]: RUNTIME_CONTRACT_VERSION } },
-    handshakeTimeoutMs: HANDSHAKE_CEILING_MS,
-  });
-  try {
-    await session.ready;
-    // Untimed: the first request pays lazy initialisation no grep should be charged for.
-    await session.request('runtime.health', {}, { timeoutMs: REQUEST_TIMEOUT_MS });
-    return await body(session, peer.pid);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}\nRuntime stderr:\n${peer.stderrTail().trim().slice(-2_000)}`);
-  } finally {
-    session.closeNow();
-    await peer.terminate();
-  }
-}
-
 interface GrepResult {
   readonly matches: readonly unknown[];
   readonly filesScanned: number;
@@ -232,7 +193,7 @@ async function timedGrep(
   const elapsedMs = performance.now() - startedAt;
   return {
     elapsedMs,
-    peakRssKb: await readPeakRssKb(pid),
+    peakRssKb: (await peakRssKb(pid)) ?? 0,
     matches: result.matches.length,
     filesScanned: result.filesScanned,
     truncated: result.truncated,
@@ -272,40 +233,18 @@ async function cancelledGrep(
   }
   return {
     elapsedMs,
-    peakRssKb: await readPeakRssKb(pid),
+    peakRssKb: (await peakRssKb(pid)) ?? 0,
     matches: 0,
     filesScanned: 0,
     truncated: false,
   };
 }
 
-/** Nearest-rank quartiles, so the IQR names measured samples like the summary does. */
-function spread(samples: readonly number[]) {
-  const sorted = [...samples].sort((left, right) => left - right);
-  const at = (fraction: number) =>
-    sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(fraction * sorted.length) - 1))] ?? 0;
-  const round = (value: number) => Math.round(value * 10) / 10;
-  return { p25: round(at(0.25)), p75: round(at(0.75)), iqr: round(at(0.75) - at(0.25)) };
-}
-
 function summarize(samples: readonly Sample[], pick: (sample: Sample) => number): LatencySummary {
   return summarizeLatencies(samples.map(pick));
 }
 
-interface Candidate {
-  readonly label: string;
-  readonly binary: string;
-}
-
-/** `label=path` or a bare path (labelled `binary`); labels keep interleaved results apart. */
-function parseCandidate(argument: string): Candidate {
-  const separator = argument.indexOf('=');
-  if (separator <= 0) return { label: 'binary', binary: resolve(argument) };
-  return { label: argument.slice(0, separator), binary: resolve(argument.slice(separator + 1)) };
-}
-
 async function environmentNotes(candidates: readonly Candidate[]) {
-  const cpu = cpus();
   const binaries = await Promise.all(
     candidates.map(async ({ label, binary }) => ({
       label,
@@ -318,9 +257,7 @@ async function environmentNotes(candidates: readonly Candidate[]) {
     }))
   );
   return {
-    os: `${platform()} ${release()} ${arch()}`,
-    cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-    memoryGiB: Math.round(totalmem() / 2 ** 30),
+    ...hostEnvironment(),
     bun: Bun.version,
     binaries,
     pattern,
@@ -338,25 +275,7 @@ if (flags['--help']) printHelp();
 const pattern = values['--pattern'] ?? DEFAULT_PATTERN;
 const ignoreCase = flags['--ignore-case'] ?? false;
 
-const candidates: Candidate[] = positional.splice(0).map(parseCandidate);
-if (candidates.length === 0) {
-  const newest = await newestWorkspaceBuild(REPO_ROOT);
-  if (!newest) {
-    fatal(
-      'No runtime binary. Build one with `cargo build --profile release-fast -p mangostudio-runtime --locked`.'
-    );
-  }
-  candidates.push({ label: 'binary', binary: newest });
-}
-for (const { binary } of candidates) {
-  if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
-}
-const labels = new Set(candidates.map(({ label }) => label));
-if (labels.size !== candidates.length) {
-  fatal(
-    `binary labels must be unique | received: ${candidates.map(({ label }) => label).join(', ')}`
-  );
-}
+const candidates = await resolveCandidates(positional);
 
 const runs = Number(values['--runs'] ?? 15);
 if (!Number.isInteger(runs) || runs < 1) {
@@ -414,10 +333,14 @@ try {
     for (let run = -warmup; run < runs; run += 1) {
       for (const { label, binary } of rotatedOrder(candidates, run)) {
         const home = join(scratch, `home-${scenario}-${label}-${run + warmup}`);
-        const sample = await withRuntime(binary, home, (session, pid) =>
-          scenario === 'cancel'
-            ? cancelledGrep(session, pid, params)
-            : timedGrep(session, pid, params)
+        const sample = await withRuntime(
+          { binary, env: { MANGO_HOME: home } },
+          async (session, pid) => {
+            await warmUp(session);
+            return scenario === 'cancel'
+              ? await cancelledGrep(session, pid, params)
+              : await timedGrep(session, pid, params);
+          }
         );
         if (run < 0) continue;
         samples.get(label)?.push(sample);
@@ -436,10 +359,10 @@ try {
       perBinary[label] = {
         filesScanned: first.filesScanned,
         matches: first.matches,
-        elapsedMs: { ...elapsed, ...spread(own.map((sample) => sample.elapsedMs)) },
+        elapsedMs: { ...elapsed, ...interquartileSpread(own.map((sample) => sample.elapsedMs)) },
         peakRssKb: {
           ...summarize(own, (sample) => sample.peakRssKb),
-          ...spread(own.map((sample) => sample.peakRssKb)),
+          ...interquartileSpread(own.map((sample) => sample.peakRssKb)),
         },
         ...(scenario === 'large-file'
           ? {

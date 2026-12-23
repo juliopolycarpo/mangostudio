@@ -19,23 +19,18 @@
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { loadavg, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
-import { Session } from '@mangostudio/protocol';
-import { spawnPort } from '@mangostudio/protocol/spawn';
-import {
-  RUNTIME_CONTRACT_NAME,
-  RUNTIME_CONTRACT_VERSION,
-} from '@mangostudio/shared/runtime-contract';
+import type { Session } from '@mangostudio/protocol';
 
 import { fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { pairedComparison, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
-import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
+import { buildProfileOf } from './runtime-binary';
+import { hostEnvironment, resolveCandidates, warmUp, withRuntime } from './runtime-session';
 
-const HANDSHAKE_CEILING_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 const MIB = 2 ** 20;
 
@@ -260,54 +255,6 @@ function readParams(resolvedPath: string, maxLines: number) {
   };
 }
 
-/** Spawns a child, handshakes like the hub, and runs one untimed request before `body`. */
-async function withRuntime<T>(
-  binary: string,
-  mangoHome: string,
-  body: (session: Session) => Promise<T>
-): Promise<T> {
-  const peer = spawnPort({
-    argv: [binary, '--stdio'],
-    env: { ...(process.env as Record<string, string>), MANGO_HOME: mangoHome },
-  });
-  if (peer.pid === undefined) {
-    throw new Error(`could not start ${binary}: ${peer.stderrTail().trim() || 'no pid assigned'}`);
-  }
-  const session = new Session(peer.port, {
-    peer: { name: 'mangostudio-bench', version: 'bench', role: 'hub' },
-    capabilities: {
-      contracts: { [RUNTIME_CONTRACT_NAME]: RUNTIME_CONTRACT_VERSION },
-    },
-    handshakeTimeoutMs: HANDSHAKE_CEILING_MS,
-  });
-  try {
-    await session.ready;
-    await request(session, 'runtime.health', {});
-    return await body(session);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}\nRuntime stderr:\n${peer.stderrTail().trim().slice(-2_000)}`);
-  } finally {
-    session.closeNow();
-    await peer.terminate();
-  }
-}
-
-interface Candidate {
-  readonly label: string;
-  readonly binary: string;
-}
-
-/** `label=path` or a bare path (labelled `binary`). */
-export function parseCandidate(argument: string): Candidate {
-  const separator = argument.indexOf('=');
-  if (separator <= 0) return { label: 'binary', binary: resolve(argument) };
-  return {
-    label: argument.slice(0, separator),
-    binary: resolve(argument.slice(separator + 1)),
-  };
-}
-
 function printHelp(): never {
   log(`Usage: bun run scripts/bench/runtime-requests.ts [[label=]binary ...] [--runs N] [--warmup N] [--scenario a,b] [--payload-mib N] [--json]
 
@@ -327,15 +274,7 @@ async function main() {
     valueFlags: ['--runs', '--warmup', '--scenario', '--payload-mib'],
   });
   if (flags['--help']) printHelp();
-  const candidates = positional.map(parseCandidate);
-  if (candidates.length === 0) {
-    const newest = await newestWorkspaceBuild(resolve(import.meta.dir, '../..'));
-    if (!newest)
-      fatal(
-        'No runtime binary. Build one with `cargo build --release -p mangostudio-runtime --locked`.'
-      );
-    candidates.push({ label: 'binary', binary: newest });
-  }
+  const candidates = await resolveCandidates(positional);
   const runs = Number(values['--runs'] ?? 15);
   const warmup = Number(values['--warmup'] ?? 0);
   const payloadMiB = Number(values['--payload-mib'] ?? 8);
@@ -380,13 +319,17 @@ async function main() {
       for (let run = -warmup; run < runs; run += 1) {
         for (const { label, binary } of rotatedOrder(candidates, run)) {
           const home = join(scratch, `home-${scenario}-${label}-${run + warmup}`);
-          const elapsedMs = await withRuntime(binary, home, async (session) => {
-            const startedAt = performance.now();
-            await workload.runBatch(session);
-            const elapsed = performance.now() - startedAt;
-            await workload.cleanup?.();
-            return elapsed;
-          });
+          const elapsedMs = await withRuntime(
+            { binary, env: { MANGO_HOME: home } },
+            async (session) => {
+              await warmUp(session);
+              const startedAt = performance.now();
+              await workload.runBatch(session);
+              const elapsed = performance.now() - startedAt;
+              await workload.cleanup?.();
+              return elapsed;
+            }
+          );
           if (run < 0) continue;
           samples.get(label)?.push(elapsedMs);
           if (!quiet)
@@ -423,14 +366,11 @@ async function main() {
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  const cpu = cpus();
   console.log(
     JSON.stringify(
       {
         environment: {
-          os: `${platform()} ${release()} ${arch()}`,
-          cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-          memoryGiB: Math.round(totalmem() / 2 ** 30),
+          ...hostEnvironment(),
           bun: Bun.version,
           binaries: candidates,
           order: 'rotated every run: ABBA for two candidates',
