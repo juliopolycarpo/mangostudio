@@ -57,6 +57,7 @@ import {
   scratchMangoHome,
 } from '../../support/rust-runtime-binary';
 import { connectUntilListening, reserveEphemeralPort } from '../../support/rust-serve-dial';
+import { waitUntil } from '../../support/wait-until';
 
 const binary = resolveRustRuntimeBinary();
 const fakeCursorAgent = resolveFakeCursorAgent();
@@ -467,24 +468,30 @@ describe('Real Rust runtime external-agent admission', () => {
 
   async function waitForLiveSessions(rust: RuntimeClient, expected: number): Promise<void> {
     let last: number | undefined;
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      last = (await rust.health()).externalAgents?.liveSessionCount;
-      if (last === expected) return;
-      await Bun.sleep(25);
-    }
-    throw new Error(`expected ${expected} live runtime sessions | received: ${last}`);
+    await waitUntil(
+      async () => {
+        last = (await rust.health()).externalAgents?.liveSessionCount;
+        return last === expected;
+      },
+      `${expected} live runtime sessions`,
+      undefined,
+      () => `last count: ${last}`
+    );
   }
 
   /** Waits for the runtime to report its one session in `state`, e.g. idle after a cancel. */
   async function waitForSessionState(rust: RuntimeClient, state: string): Promise<void> {
     let last = '<no live session>';
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      const sessions = (await rust.health()).externalAgents?.liveSessions ?? [];
-      last = JSON.stringify(sessions.map((session) => session.state));
-      if (sessions.length === 1 && sessions[0]?.state === state) return;
-      await Bun.sleep(25);
-    }
-    throw new Error(`expected the one runtime session to be ${state} | received states: ${last}`);
+    await waitUntil(
+      async () => {
+        const sessions = (await rust.health()).externalAgents?.liveSessions ?? [];
+        last = JSON.stringify(sessions.map((session) => session.state));
+        return sessions.length === 1 && sessions[0]?.state === state;
+      },
+      `the one runtime session to be ${state}`,
+      undefined,
+      () => `last states: ${last}`
+    );
   }
 
   it.skipIf(!binary.available || !fakeCursorAgent.available)(

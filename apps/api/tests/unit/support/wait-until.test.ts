@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -80,6 +80,22 @@ describe('waitUntil', () => {
     expect(checks).toBe(2);
   });
 
+  it('keeps its deadline when the test moves the system time past it', async () => {
+    let checks = 0;
+    const jumpThenReady = (): boolean => {
+      checks += 1;
+      if (checks === 1) setSystemTime(new Date(Date.now() + 60_000));
+      return checks >= 3;
+    };
+    try {
+      await waitUntil(jumpThenReady, 'readiness after a clock jump', 5_000);
+    } finally {
+      setSystemTime();
+    }
+
+    expect(checks).toBe(3);
+  });
+
   it('fails an unsatisfied async condition with the expectation and timeout', async () => {
     await expect(
       waitUntil(() => Promise.resolve(false), 'the completed receipt', 10)
@@ -89,7 +105,7 @@ describe('waitUntil', () => {
   it('fails an unsatisfied condition with the expectation and timeout', async () => {
     const condition = new FakeCondition(Infinity);
 
-    // Several 20 ms polls wide. A 10 ms budget gave one check whenever the
+    // Several 5 ms polls wide. A 10 ms budget gave one check whenever the
     // first one or a Windows clock tick (about 15.6 ms) used it all up.
     await expect(waitUntil(condition.matches, 'the child PID marker', 100)).rejects.toThrow(
       'expected the child PID marker | received: nothing within 100ms'
@@ -111,7 +127,7 @@ describe('waitUntil', () => {
     const directory = mkdtempSync(join(tmpdir(), 'wait-until-pid-'));
     const pidFile = join(directory, 'pid.txt');
     const publisher = new FakePidPublisher(pidFile);
-    const clock = spyOn(Date, 'now').mockReturnValue(0);
+    const clock = spyOn(performance, 'now').mockReturnValue(0);
     try {
       await waitUntil(publisher.hasCompleteMarker, 'the complete positive PID marker', 200);
       expect(publisher.observations).toEqual(['', '123', '12345\n']);

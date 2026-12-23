@@ -35,6 +35,7 @@ import {
   fixedConsent,
   type TestHandler,
 } from '../../support/runtime-fixture';
+import { waitUntil } from '../../support/wait-until';
 
 const TEST_USER = {
   id: 'runtime-socket-user',
@@ -180,17 +181,13 @@ async function startHub(options: StartHubOptions = {}) {
     url: `ws://127.0.0.1:${port}/api/runtime`,
     /** Resolves once the manager has finished adopting `count` connections. */
     whenAdopted: (count: number) =>
-      waitFor(() => adoptions >= count, `${count} adoption(s); the manager finished ${adoptions}`),
+      waitUntil(
+        () => adoptions >= count,
+        `${count} adoption(s)`,
+        undefined,
+        () => `the manager finished ${adoptions}`
+      ),
   };
-}
-
-/** Resolves once `predicate` holds, so a test never races the route's own turns. */
-async function waitFor(predicate: () => boolean, expected: string): Promise<void> {
-  for (let attempt = 0; attempt < 400; attempt += 1) {
-    if (predicate()) return;
-    await Bun.sleep(5);
-  }
-  throw new Error(`Timed out; expected ${expected}.`);
 }
 
 interface DialedRuntime {

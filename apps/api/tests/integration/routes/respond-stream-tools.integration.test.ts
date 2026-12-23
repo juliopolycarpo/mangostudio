@@ -12,6 +12,7 @@ import { SseRecorder } from '../../support/harness/sse-recorder';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../support/shell-availability';
+import { waitUntil } from '../../support/wait-until';
 import {
   buildRespondStreamRequest,
   createTestStreamDb,
@@ -43,14 +44,6 @@ const tempDirs: string[] = [];
 // directory (`/c/Users/...`). `cygpath -w` prints the same directory the way
 // the host names it, which is the form the chat workdir is stored in.
 const PRINT_WORKING_DIRECTORY = process.platform === 'win32' ? 'cygpath -w "$PWD"' : 'pwd';
-
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
 
 afterEach(async () => {
   restoreAuth?.();
@@ -290,7 +283,7 @@ describe('POST /respond/stream — tools', () => {
     );
     const assistantMessageId = String(assistantEvent.messageId);
 
-    await waitFor(
+    await waitUntil(
       () => generateImageCalls.length >= 1,
       'the first image request to reach the provider'
     );

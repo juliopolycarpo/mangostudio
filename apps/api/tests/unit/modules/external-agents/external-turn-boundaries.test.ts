@@ -40,6 +40,7 @@ import {
   type FakeExternalRuntime,
 } from '../../../support/external-agents/fake-external-runtime';
 import { insertTestUser } from '../../../support/factories';
+import { waitUntil } from '../../../support/wait-until';
 
 const API_ROOT = fileURLToPath(new URL('../../../..', import.meta.url));
 
@@ -148,12 +149,8 @@ function harness() {
   return { runtime, controller };
 }
 
-async function waitForTurnStart(runtime: FakeExternalRuntime): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    if (runtime.calls.turn.length === 1) return;
-    await new Promise((resolve_) => setTimeout(resolve_, 1));
-  }
-  throw new Error('Timed out waiting for the turn to reach the runtime');
+function waitForTurnStart(runtime: FakeExternalRuntime): Promise<void> {
+  return waitUntil(() => runtime.calls.turn.length === 1, 'the turn to reach the runtime');
 }
 
 function runTurn(controller: ReturnType<typeof harness>['controller'], chatId: string) {

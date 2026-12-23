@@ -48,6 +48,7 @@ import {
 } from '../../../support/external-agents/fake-external-runtime';
 import { insertTestUser } from '../../../support/factories';
 import { connectTestRuntime } from '../../../support/runtime-fixture';
+import { waitUntil } from '../../../support/wait-until';
 
 const EVERY_PAIR: readonly ExternalSupportedConfiguration[] = [
   { level: 'read-only', routing: 'user', supported: true, unattended: false },
@@ -211,16 +212,8 @@ async function readChunks(response: Response): Promise<StreamChunk[]> {
     .map((frame) => JSON.parse(frame.slice('data: '.length)) as StreamChunk);
 }
 
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  for (let attempt = 0; attempt < 500; attempt += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
 function waitForTurnStart(runtime: FakeExternalRuntime): Promise<void> {
-  return waitFor(() => runtime.calls.turn.length === 1, 'the turn to reach the runtime');
+  return waitUntil(() => runtime.calls.turn.length === 1, 'the turn to reach the runtime');
 }
 
 beforeEach(async () => {
@@ -500,7 +493,7 @@ describe('external turn stream', () => {
     // emit above only *schedules*. Waiting on the registry itself is what makes
     // the rejection below a statement about the option id rather than a race
     // with an approval that has not registered yet.
-    await waitFor(() => approvals.pendingCount(chatId) === 1, 'the approval to bind');
+    await waitUntil(() => approvals.pendingCount(chatId) === 1, 'the approval to bind');
 
     const rejected = await controller.answerApproval({
       userId,
@@ -598,7 +591,7 @@ describe('external turn stream', () => {
         expiresAtMs: Date.now() + 60_000,
       },
     });
-    await waitFor(() => approvals.pendingCount(chatId) === 1, 'the approval to bind');
+    await waitUntil(() => approvals.pendingCount(chatId) === 1, 'the approval to bind');
 
     // The client sends only the request and option ids; the session and vendor
     // turn ids are server-owned and never cross the wire. The controller has to
@@ -910,7 +903,7 @@ describe('a turn the agent refused because its account is signed out', () => {
     expect(runtime.calls.turn.length).toBe(1);
 
     const second = send('second');
-    await waitFor(() => runtime.calls.turn.length === 2, 'the next send to reach the runtime');
+    await waitUntil(() => runtime.calls.turn.length === 2, 'the next send to reach the runtime');
     runtime.emit({ type: 'text_delta', text: 'signed in now' });
     runtime.emit({ type: 'completed' });
     await second;
@@ -1497,7 +1490,10 @@ describe('the native review action', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    await waitFor(() => runtime.calls.startReview.length === 1, 'the review to reach the runtime');
+    await waitUntil(
+      () => runtime.calls.startReview.length === 1,
+      'the review to reach the runtime'
+    );
     runtime.emit({ type: 'text_delta', text: 'P1: the retry loop never exits.' });
     runtime.emit({ type: 'completed' });
 
@@ -1868,7 +1864,7 @@ describe('browser detach', () => {
     // The browser goes away before the turn has even been accepted.
     await result.response.body?.cancel();
 
-    await waitFor(() => runtime.calls.turn.length === 4, 'the fourth submission attempt');
+    await waitUntil(() => runtime.calls.turn.length === 4, 'the fourth submission attempt');
     runtime.emit({
       type: 'activity_started',
       callId: 'call-1',
@@ -1881,11 +1877,10 @@ describe('browser detach', () => {
       const { messages } = await getChatMessagesUseCase({ chatId, userId }, getDb());
       return messages.find((message) => message.role === 'ai');
     };
-    for (let tick = 0; tick < 500; tick += 1) {
-      const message = await reattach();
-      if (message && !message.isGenerating) break;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await waitUntil(async () => {
+      const running = await reattach();
+      return running !== undefined && !running.isGenerating;
+    }, 'the reattached message to settle');
     const message = await reattach();
     expect(clock.waits.length).toBe(3);
     expect(message?.isGenerating).toBeFalsy();
@@ -1932,7 +1927,7 @@ describe('a turn the runtime has not taken yet', () => {
     if (!result.ok) throw new Error('the send was refused');
 
     const reading = readChunks(result.response);
-    await waitFor(() => runtime.calls.turn.length === 7, 'the seventh submission attempt');
+    await waitUntil(() => runtime.calls.turn.length === 7, 'the seventh submission attempt');
     runtime.emit({ type: 'completed' });
     const chunks = await reading;
 

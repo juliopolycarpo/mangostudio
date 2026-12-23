@@ -60,6 +60,7 @@ import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { waitUntil } from '../../../support/wait-until';
 
 const CONFIGURATION: ExternalAgentConfiguration = {
   level: 'default',
@@ -283,15 +284,12 @@ async function settleTurn(
 }
 
 async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  if (!fakeClockInstalled) return waitUntil(predicate, label);
+  // A real-timer poll would never fire here, and a fake advance would skew the boundaries a case
+  // asserts.
   for (let attempt = 0; attempt < 500; attempt += 1) {
     if (predicate()) return;
-    if (fakeClockInstalled) {
-      // A 1 ms real-timer poll would never fire here, and a 1 ms fake advance would skew the
-      // boundaries a case asserts.
-      await flushFakeClockWork();
-    } else {
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await flushFakeClockWork();
   }
   throw new Error(`Timed out waiting for ${label}`);
 }
@@ -3479,10 +3477,14 @@ describe('external turn controller', () => {
 
 async function waitForStoredText(expected: string) {
   let stored = await readAssistantRow();
-  for (let attempt = 0; attempt < 500 && !stored.text.includes(expected); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    stored = await readAssistantRow();
-  }
-  if (!stored.text.includes(expected)) throw new Error(`stored text never became "${expected}"`);
+  await waitUntil(
+    async () => {
+      stored = await readAssistantRow();
+      return stored.text.includes(expected);
+    },
+    `stored text to include "${expected}"`,
+    undefined,
+    () => `stored text: "${stored.text}"`
+  );
   return stored;
 }
