@@ -272,6 +272,27 @@ describe('openai-compatible resolveClientConfig (via secretService)', () => {
     expect(resolved).toEqual({ apiKey: 'key-for-compat-b', baseUrl: DEEPSEEK_BASE_URL });
   });
 
+  it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
+    const rowWithoutAllowlist = makeCompatRow({
+      id: 'compat-new',
+      baseUrl: OPENROUTER_BASE_URL,
+      enabledModels: JSON.stringify([]),
+    });
+    const rowWithModel = makeCompatRow({
+      id: 'compat-llama',
+      baseUrl: DEEPSEEK_BASE_URL,
+      enabledModels: JSON.stringify(['llama-3']),
+    });
+
+    const resolved = await resolveCompatibleClientConfig(
+      [rowWithoutAllowlist, rowWithModel],
+      (row) => Promise.resolve(`key-for-${row.id}`),
+      'llama-3'
+    );
+
+    expect(resolved).toEqual({ apiKey: 'key-for-compat-llama', baseUrl: DEEPSEEK_BASE_URL });
+  });
+
   it('does NOT fall back to https://api.openai.com/v1', async () => {
     let thrownError: unknown = null;
     try {
