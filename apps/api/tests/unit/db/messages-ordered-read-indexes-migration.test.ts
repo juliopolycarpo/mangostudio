@@ -8,14 +8,10 @@
  * ones a real database gets.
  */
 
-import { Database as SQLiteDatabase } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
-import { type CompiledQuery, Kysely, sql } from 'kysely';
-import { Migrator } from 'kysely/migration';
+import { type CompiledQuery, type Kysely, sql } from 'kysely';
 
-import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
-import { allMigrations } from '../../../src/db/migrations';
 import type { Database } from '../../../src/db/types';
 import type { GalleryCursor } from '../../../src/modules/messages/domain/gallery-cursor';
 import {
@@ -28,6 +24,7 @@ import {
   loadHistory,
   loadRichHistory,
 } from '../../../src/modules/messages/infrastructure/message-repository';
+import { useMigrationDatabase } from '../../support/migration-database';
 
 const TARGET = '063_messages_ordered_read_indexes';
 const PREVIOUS = '062_environment_toolchain_revision';
@@ -39,45 +36,16 @@ const REPLACED_GALLERY_INDEX = 'idx_messages_role_image_url_timestamp';
 const USER_ID = 'user-1';
 const CHAT_ID = 'chat-1';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- migrating incrementally through schemas `Database` does not describe.
-type AnyDb = Kysely<any>;
-
-let sqlite: SQLiteDatabase;
-let db: AnyDb;
-let executed: CompiledQuery[];
+const replay = useMigrationDatabase();
+const { executed, indexSql, migrateTo, planOf } = replay;
 
 function typedDb(): Kysely<Database> {
-  return db as Kysely<Database>;
-}
-
-function migrator(): Migrator {
-  return new Migrator({ db, provider: { getMigrations: () => Promise.resolve(allMigrations) } });
-}
-
-async function migrateTo(name: string): Promise<void> {
-  const { error } = await migrator().migrateTo(name);
-  // eslint-disable-next-line @typescript-eslint/only-throw-error -- The migration error is rethrown unchanged so the test observes the original failure.
-  if (error) throw error;
-}
-
-async function indexSql(name: string): Promise<string | null> {
-  const result = await sql<{
-    sql: string;
-  }>`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ${name}`.execute(db);
-  return result.rows[0]?.sql ?? null;
-}
-
-/** Plans one captured query on a fresh statement, as the dialect prepares one per query. */
-function planOf(query: CompiledQuery): string[] {
-  const statement = sqlite.prepare(`EXPLAIN QUERY PLAN ${query.sql}`);
-  const rows = statement.all(...(query.parameters as never[])) as { detail: string }[];
-  statement.finalize();
-  return rows.map((row) => row.detail);
+  return replay.db as Kysely<Database>;
 }
 
 /** The one ordered messages read a production call sent, as executed. */
 async function capturedOrderedRead(read: () => Promise<unknown>): Promise<CompiledQuery> {
-  executed = [];
+  executed.length = 0;
   await read();
   const reads = executed.filter(
     (query) => /^select .* from "messages"/.test(query.sql) && query.sql.includes(' order by ')
@@ -102,7 +70,7 @@ const SEEDED_IMAGE_IDS = ['m01', 'm02', 'm05', 'm08', 'm11', 'm14'];
  */
 async function seedChat(): Promise<void> {
   await sql`INSERT INTO chats (id, title, createdAt, updatedAt, userId)
-    VALUES (${CHAT_ID}, 'chat', 1, 1, ${USER_ID})`.execute(db);
+    VALUES (${CHAT_ID}, 'chat', 1, 1, ${USER_ID})`.execute(replay.db);
   for (let index = 0; index < 15; index++) {
     const id = `m${String(index).padStart(2, '0')}`;
     const isImage = SEEDED_IMAGE_IDS.includes(id);
@@ -117,11 +85,13 @@ async function seedChat(): Promise<void> {
         0,
         ${isImage ? 'image' : 'agent'},
         ${index === 7 ? JSON.stringify([{ type: 'system_event', event: 'chat_compacted' }]) : null}
-      )`.execute(db);
+      )`.execute(replay.db);
   }
   // `role` is not `ai` for this one, so it never enters the gallery.
   await sql`INSERT INTO messages (id, chatId, role, text, imageUrl, timestamp, isGenerating, interactionMode)
-    VALUES ('ref', ${CHAT_ID}, 'user', 'reference', '/img/ref.png', 999, 0, 'image')`.execute(db);
+    VALUES ('ref', ${CHAT_ID}, 'user', 'reference', '/img/ref.png', 999, 0, 'image')`.execute(
+    replay.db
+  );
 }
 
 /** Every page of a transcript walk, three rows at a time. */
@@ -160,21 +130,6 @@ async function readEverything(): Promise<unknown> {
     gallery: await walkGallery(),
   };
 }
-
-beforeEach(() => {
-  sqlite = new SQLiteDatabase(':memory:');
-  executed = [];
-  db = new Kysely({
-    dialect: createBunSqliteDialect(sqlite),
-    log: (event) => {
-      if (event.level === 'query') executed.push(event.query);
-    },
-  });
-});
-
-afterEach(() => {
-  sqlite.close();
-});
 
 describe('063_messages_ordered_read_indexes', () => {
   it('replaces the chatId and gallery indexes with ordered ones', async () => {

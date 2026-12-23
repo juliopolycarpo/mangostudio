@@ -9,14 +9,10 @@
  * the ones a real database gets.
  */
 
-import { Database as SQLiteDatabase } from 'bun:sqlite';
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
-import { type CompiledQuery, Kysely, sql } from 'kysely';
-import { Migrator } from 'kysely/migration';
+import { type CompiledQuery, type Kysely, sql } from 'kysely';
 
-import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
-import { allMigrations } from '../../../src/db/migrations';
 import type { Database } from '../../../src/db/types';
 import {
   getById,
@@ -28,6 +24,7 @@ import {
   verifyChatOwnership,
 } from '../../../src/modules/chats/infrastructure/chat-repository';
 import { updateChatAfterTurn } from '../../../src/modules/generation/infrastructure/conversation-persistence';
+import { useMigrationDatabase } from '../../support/migration-database';
 
 const TARGET = '064_chats_user_updated_index';
 const PREVIOUS = '063_messages_ordered_read_indexes';
@@ -39,32 +36,11 @@ const OWNER = 'user-owner';
 const OTHER = 'user-other';
 const STATE_COLUMNS = ['lastProviderState', 'lastContextState'];
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- migrating incrementally through schemas `Database` does not describe.
-type AnyDb = Kysely<any>;
-
-let sqlite: SQLiteDatabase;
-let db: AnyDb;
-let executed: CompiledQuery[];
+const replay = useMigrationDatabase();
+const { executed, indexSql, migrateTo, planOf } = replay;
 
 function typedDb(): Kysely<Database> {
-  return db as Kysely<Database>;
-}
-
-async function migrateTo(name: string): Promise<void> {
-  const migrator = new Migrator({
-    db,
-    provider: { getMigrations: () => Promise.resolve(allMigrations) },
-  });
-  const { error } = await migrator.migrateTo(name);
-  // eslint-disable-next-line @typescript-eslint/only-throw-error -- The migration error is rethrown unchanged so the test observes the original failure.
-  if (error) throw error;
-}
-
-async function indexSql(name: string): Promise<string | null> {
-  const result = await sql<{
-    sql: string;
-  }>`SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ${name}`.execute(db);
-  return result.rows[0]?.sql ?? null;
+  return replay.db as Kysely<Database>;
 }
 
 /** The whole list in one page, the way the old unpaged read returned it. */
@@ -72,17 +48,9 @@ async function listByUserId(userId: string, database: Kysely<Database>) {
   return (await listPageByUserId(userId, { limit: 1_000 }, database)).chats;
 }
 
-/** Plans one captured query on a fresh statement, as the dialect prepares one per query. */
-function planOf(query: CompiledQuery): string[] {
-  const statement = sqlite.prepare(`EXPLAIN QUERY PLAN ${query.sql}`);
-  const rows = statement.all(...(query.parameters as never[])) as { detail: string }[];
-  statement.finalize();
-  return rows.map((row) => row.detail);
-}
-
 /** The one `chats` read a production call sent, as executed. */
 async function capturedChatsRead(read: () => Promise<unknown>): Promise<CompiledQuery> {
-  executed = [];
+  executed.length = 0;
   await read();
   const reads = executed.filter((query) => /^select .* from "chats"/.test(query.sql));
   if (reads.length !== 1) {
@@ -97,7 +65,7 @@ async function capturedChatsRead(read: () => Promise<unknown>): Promise<Compiled
 
 /** Every statement a production call sent against `chats`, as executed. */
 async function capturedChatsStatements(read: () => Promise<unknown>): Promise<CompiledQuery[]> {
-  executed = [];
+  executed.length = 0;
   await read();
   const statements = executed.filter((query) => /(from|update) "chats"/.test(query.sql));
   if (statements.length === 0) {
@@ -129,7 +97,7 @@ async function seedChats(): Promise<void> {
         ${index % 3 === 0 ? `/work/${index}` : null},
         ${hasState ? JSON.stringify({ cursor: `cursor-${index}`.repeat(50) }) : null},
         ${hasState ? JSON.stringify({ estimatedInputTokens: index }) : null}
-      )`.execute(db);
+      )`.execute(replay.db);
   }
 }
 
@@ -143,21 +111,6 @@ async function listWithPreviousQuery(): Promise<Record<string, unknown>[]> {
     .orderBy(sql`rowid`, 'asc')
     .execute()) as unknown as Record<string, unknown>[];
 }
-
-beforeEach(() => {
-  sqlite = new SQLiteDatabase(':memory:');
-  executed = [];
-  db = new Kysely({
-    dialect: createBunSqliteDialect(sqlite),
-    log: (event) => {
-      if (event.level === 'query') executed.push(event.query);
-    },
-  });
-});
-
-afterEach(() => {
-  sqlite.close();
-});
 
 describe('064_chats_user_updated_index', () => {
   it('replaces the userId index with a (userId, updatedAt DESC) one', async () => {
