@@ -721,12 +721,9 @@ export const messages: CoreMessages = {
     refresh: 'Refresh repository state',
     remote: {
       fetch: 'Fetch',
-      fetching: 'Fetching…',
       pull: 'Pull {count} commits',
-      pulling: 'Pulling…',
       push: 'Push {count} commits',
       publish: 'Publish branch',
-      pushing: 'Pushing…',
       fetched: 'Remote refs updated.',
       pulled: 'Branch fast-forwarded.',
       pushed: 'Branch pushed.',

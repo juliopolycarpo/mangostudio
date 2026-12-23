@@ -34,12 +34,10 @@ export const messages: FeatureMessages<'git'> = {
       menu: 'Change branch',
       itemMenu: 'More actions for {branch}',
       tracking: 'Tracking {upstream}',
-      current: 'Current',
       switchTo: 'Switch to {branch}',
       checkoutRemote: 'Check out {branch}',
       create: 'Create branch',
       createPlaceholder: 'feat/branch-name',
-      creating: 'Creating…',
       created: 'Created and switched to {branch}.',
       switched: 'Switched to {branch}.',
       actionError: 'The branch could not be changed.',
@@ -136,7 +134,6 @@ export const messages: FeatureMessages<'git'> = {
       hint: 'Resolve conflict markers in the working tree, then stage the fixed files. Merge and rebase stay in the terminal for now.',
     },
     commit: {
-      title: 'Commit',
       titleLabel: 'Summary',
       titlePlaceholder: 'e.g. Fix redirect after sign-in',
       titleCount: '{count}/72',
@@ -232,7 +229,6 @@ export const messages: FeatureMessages<'git'> = {
       cancel: 'Cancel',
       added: 'Worktree created at {path}.',
       open: 'Worktree at {path}',
-      remove: 'Remove',
       removeLabel: 'Remove the worktree at {path}',
       removeTitle: 'Remove this worktree?',
       removeHint:

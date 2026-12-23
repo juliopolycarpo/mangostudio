@@ -185,7 +185,6 @@ export const messages: FeatureMessages<'environments'> = {
       resetFailed: 'The identity could not be reset.',
     },
     loadError: 'The environment state could not be loaded.',
-    checkedAt: 'Checked at {time}',
     overview: {
       description: 'What this machine can run agents with, and what needs attention.',
       // Each section is a summary of a tab, so its link says which one it opens.
