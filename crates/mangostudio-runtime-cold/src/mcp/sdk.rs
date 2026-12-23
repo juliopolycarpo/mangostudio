@@ -98,11 +98,12 @@ impl ClientHandler for Handler {
             ..
         } = request
         else {
-            (self.hooks.diagnostic)(
-                "mcp_elicitation_unsupported_mode",
-                &[("serverSlug", &self.slug), ("mode", "url")],
-            );
-            return Ok(ElicitResult::new(RmcpElicitationAction::Cancel));
+            // `rmcp` answers a mode `get_info` does not declare with -32602 and never calls this
+            // handler for it; the enum still needs the arm.
+            return Err(ErrorData::invalid_params(
+                "client does not support this elicitation mode",
+                None,
+            ));
         };
         let active = self
             .active
@@ -1379,7 +1380,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn url_mode_and_questions_outside_a_tool_call_are_cancelled_with_diagnostics() {
+    async fn url_mode_is_refused_and_a_question_outside_a_tool_call_is_cancelled() {
         let (config, _log, _dir) = logged_fixture("elicit-refused");
         let (hooks, log) = recording(accept_pro());
         let client = connected_with(&config, hooks).await;
@@ -1392,7 +1393,12 @@ mod tests {
             )
             .await
             .expect("the url question is answered");
-        assert_eq!(url["contentText"], json!(r#"{"action":"cancel"}"#));
+        assert_eq!(
+            url["contentText"],
+            json!(
+                r#"{"code":-32602,"message":"client does not support elicitation mode \"url\""}"#
+            )
+        );
         let outside = client
             .call_tool("ask".into(), Map::new(), Some("   ".into()), options())
             .await
@@ -1404,10 +1410,7 @@ mod tests {
         );
         assert_eq!(
             *log.diagnostics.lock().unwrap(),
-            vec![
-                "mcp_elicitation_unsupported_mode",
-                "mcp_elicitation_outside_tool_call"
-            ]
+            vec!["mcp_elicitation_outside_tool_call"]
         );
         client.close().await.expect("closes");
     }

@@ -96,12 +96,12 @@ skip = [
   # mangostudio-runtime's own CSPRNG use 0.4. We keep 0.3 uncontested — it is now only ahash's
   # (via jsonschema), the chain most likely to move next; when it moves to 0.4, drop the 0.4 skip.
   { crate = "getrandom@0.2.17", reason = "ring 0.17's RNG shim; ring does not track getrandom's latest major" },
-  { crate = "getrandom@0.4.3", reason = "shared by rand 0.10 (tungstenite frame masking) and mangostudio-runtime's CSPRNG" },
+  { crate = "getrandom@0.4.4", reason = "shared by rand 0.10 (tungstenite frame masking) and mangostudio-runtime's CSPRNG" },
 
   # r-efi is a UEFI target binding, unreachable on every platform this crate builds for. It is
   # duplicated only because it rides along as getrandom 0.3's and 0.4's own UEFI shim; skipping
   # it here is downstream of the getrandom decision above, not an independent call.
-  { crate = "r-efi@6.0.0", reason = "getrandom 0.4's UEFI shim; unreachable, see the getrandom@0.4.3 skip above" },
+  { crate = "r-efi@7.2.0", reason = "getrandom 0.4's UEFI shim; unreachable, see the getrandom@0.4.4 skip above" },
 
   # strum 0.28 (an enum-name dependency of jsonschema, for its keyword tables) has not moved off
   # syn 2 yet; every other proc-macro in the graph (schemars, serde, thiserror, tokio-macros) is

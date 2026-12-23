@@ -204,10 +204,11 @@ chunk into the open chat turn, and renders a form card. The user accepts (with f
 declines, or cancels via `POST /mcp/elicitations/:id/respond`; that unblocks the awaited MCP
 tool call so it can finish normally.
 
-URL-mode elicitation is not declared; unexpected URL requests resolve as `{ action: "cancel" }`
-so servers degrade. If the tool call ends while a form is still pending — it returns cleanly,
-returns `isError: true`, throws, times out, aborts, or loses its session — the registry answers
-`{ action: "cancel" }` as well and records the cause as the elicitation's terminal reason.
+URL-mode elicitation is not declared; the SDK answers an unexpected URL request with a JSON-RPC
+`-32602` error, as the MCP specification requires. If the tool call ends while a form is still
+pending — it returns cleanly, returns `isError: true`, throws, times out, aborts, or loses its
+session — the registry answers `{ action: "cancel" }` and records the cause as the elicitation's
+terminal reason.
 Without an active turn sink (for example a server probing elicitation outside a chat tool
 call), the handler also cancels.
 
