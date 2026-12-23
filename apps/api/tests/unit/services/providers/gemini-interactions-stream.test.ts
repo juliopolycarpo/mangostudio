@@ -322,6 +322,41 @@ describe('streamGeminiAgentTurn — continuation matrix', () => {
     expect(captured?.previous_interaction_id).toBe('int_prev');
   });
 
+  it('keeps the cursor through a tool loop when the prompt carries per-turn sections', async () => {
+    // A chat with todos sends a system prompt that differs from the one the
+    // envelope hashes. Losing the cursor here would send a bare function_result
+    // with neither the user prompt nor the call it answers.
+    const requests: Array<Record<string, unknown>> = [];
+    const fakeClient = createFakeGeminiInteractionsClient((params) => {
+      requests.push(params);
+      return Promise.resolve(completedInteractionEvent(`int_${requests.length}`));
+    });
+    const firstTurn = baseRequest({
+      continuationSystemPrompt: 'Be concise',
+      systemPrompt: 'Be concise\n\nTodos: write the report',
+    });
+
+    const events = await collectAgentEvents(streamGeminiAgentTurn(firstTurn, fakeClient as never));
+    const completed = events.find((event) => event.type === 'turn_completed');
+    await collectAgentEvents(
+      streamGeminiAgentTurn(
+        {
+          ...firstTurn,
+          prompt: undefined,
+          toolResults: [{ callId: 'call_1', name: 'search', result: 'found' }],
+          providerState: completed?.providerState,
+        },
+        fakeClient as never
+      )
+    );
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.previous_interaction_id).toBe('int_1');
+    expect(requests[1]?.input).toEqual([
+      expect.objectContaining({ type: 'function_result', call_id: 'call_1' }),
+    ]);
+  });
+
   it('provider switch ignores foreign cursor and replays', async () => {
     const req = baseRequest({ providerState: buildOpenAIEnvelope() });
     let captured: Record<string, unknown> | undefined;
