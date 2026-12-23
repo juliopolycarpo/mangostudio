@@ -4,7 +4,7 @@ import Type from 'typebox';
 import Value from 'typebox/value';
 
 import { settingsRoutes } from '../../../src/routes/settings';
-import { clearGeminiModelCatalog } from '../../../src/services/gemini';
+import { clearGeminiModelCatalog } from '../../../src/services/providers/gemini/model-catalog';
 import { isProviderModelsUrl } from '../../support/connectors';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 

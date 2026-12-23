@@ -16,7 +16,7 @@ import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   GeminiValidationUnavailableError,
   InvalidGeminiApiKeyError,
-} from '../../../services/gemini';
+} from '../../../services/providers/gemini/secret';
 import { SecretStorageUnavailableError } from '../../../services/secret-store';
 import { addConnector, ConnectorValidationError } from '../application/add-connector';
 import { ChatGptUsageActionError } from '../application/chatgpt-usage';

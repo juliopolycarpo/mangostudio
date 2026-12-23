@@ -1,8 +1,9 @@
 /**
- * Use case: list all connectors for a user across all providers.
+ * Use case: list a user's connectors, across all providers or for one.
  */
 
 import type { Connector, ConnectorStatus } from '@mangostudio/shared/connectors';
+import type { ProviderType } from '@mangostudio/shared/types';
 
 import { getChatGptUsage } from '../../../services/providers/chatgpt/usage-fetch';
 import {
@@ -43,13 +44,19 @@ async function toConnectorStatus(row: Parameters<typeof toConnector>[0]): Promis
   }
 }
 
-export async function listConnectors(userId: string): Promise<ConnectorStatus> {
+export async function listConnectors(
+  userId: string,
+  provider?: ProviderType
+): Promise<ConnectorStatus> {
+  const providerTypes = provider ? [provider] : listRegisteredProviderTypes();
   await Promise.allSettled(
-    listRegisteredProviderTypes().map(async (providerType) => {
+    providerTypes.map(async (providerType) => {
       await getProvider(providerType).syncConfigFileConnectors?.(userId);
     })
   );
 
-  const rows = await listAllSecretMetadata(userId);
-  return { connectors: await Promise.all(rows.filter(isVisibleConnector).map(toConnectorStatus)) };
+  const rows = (await listAllSecretMetadata(userId)).filter(
+    (row) => isVisibleConnector(row) && (!provider || row.provider === provider)
+  );
+  return { connectors: await Promise.all(rows.map(toConnectorStatus)) };
 }
