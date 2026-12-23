@@ -62,6 +62,15 @@ Execute `git grep -n -F '@typescript/typescript6'` para encontrar os imports
 e as declarações de dependência atuais. Remova a dependência de
 compatibilidade depois de migrar todos os consumidores.
 
+O TypeScript 7.1 traz uma API estável (`typescript/sync`, `typescript/async`,
+`typescript/ast`), mas os consumidores continuam na 6.0.2 por enquanto. A API
+executa o compilador nativo em um processo filho e, no Bun 1.5.0,
+`typescript/sync` lança um erro ao abrir os pipes (`stdout._handle.fd` é
+undefined). `typescript/async` funciona no Bun, mas foi de 2,3 a 3,5 vezes mais
+lenta que a 6.0.2 ao analisar e percorrer os 4.203 arquivos TypeScript em
+`apps/`, `packages/` e `scripts/` (TypeScript 7.1.2, 2026-12-22). Meça de novo
+quando `typescript/sync` carregar no Bun.
+
 ## Turborepo
 
 Este monorepo usa [Turborepo](https://turborepo.dev) **2.x** estável, com versão exata
@@ -140,9 +149,20 @@ anteriores e entradas confiáveis de `main`; `main` nunca restaura o cache de um
 A [política de cache de CI em inglês](../../reference/testing.md#ci-cache-policy) mantém as
 chaves, a ordem de restauração, a retenção e os invalidadores completos.
 
-A lane check não tem cache separado de build-info TypeScript: `bun check` não
-gera build-info, e `incremental` está desativado em todos os tsconfigs. O Turbo é o único cache de typecheck. O teste
-`scripts/tests/typescript-incremental.unit.test.ts` fixa esse contrato.
+A lane check não tem cache separado de build-info TypeScript: os scripts
+`typecheck` não geram nenhum, e o Turbo é o único cache de typecheck.
+
+`bun check --no-script -i -p <projeto>` serve para repetir a checagem à mão. Ele
+grava um `tsconfig.bun-check.tsbuildinfo`, ignorado pelo Git, ao lado do
+tsconfig, ou em `outDir` quando o projeto define um. Os scripts `typecheck` não
+passam `-i`: depois de uma edição em `apps/shared`, o `turbo run typecheck` com
+cache miss caiu de cerca de 2,5 s para 0,4 s, mas a diferença no `bun run check`
+inteiro ficou dentro da variação entre execuções (2026-12-22, 18 CPUs, máquina
+carregada).
+
+O TypeScript 7.0.2 relatava um `TS2589` falso ao ler um build-info gerado a
+partir de outros fontes, e por isso `incremental` foi desativado. O TypeScript
+7.1.2 e o `bun check -i` no Bun 1.5.0 passam na mesma reprodução.
 
 ### Trabalho futuro
 
