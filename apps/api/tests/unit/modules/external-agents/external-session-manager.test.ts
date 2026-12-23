@@ -10,6 +10,7 @@ import {
   createExternalSessionManager,
   type EnsureExternalSessionInput,
   type ExternalSessionConsumer,
+  ExternalSessionHeldError,
   ExternalSessionOpenStoppedError,
   ExternalSessionReapedError,
   isUnconfirmedClose,
@@ -102,6 +103,18 @@ function refuseContinuationWrites() {
     return original.call(this);
   } as typeof original);
   return { refused: () => refused, restore: () => spy.mockRestore() };
+}
+
+/** Fails every continuation insert, as a database that has gone read-only would. */
+function refuseContinuationInserts() {
+  const original = InsertQueryBuilder.prototype.execute;
+  const spy = spyOn(InsertQueryBuilder.prototype, 'execute');
+  spy.mockImplementation(function (this: InsertQueryBuilder<never, never, never>) {
+    return this.compile().sql.startsWith('insert into "external_session_continuations"')
+      ? Promise.reject(new Error('attempt to write a readonly database'))
+      : original.call(this);
+  } as typeof original);
+  return { restore: () => spy.mockRestore() };
 }
 
 /**
@@ -519,6 +532,125 @@ describe('external session manager', () => {
       });
     });
 
+    describe('a stored conversation another chat has taken over', () => {
+      // Unique, because a lease is keyed by the vendor session and outlives the test that took it.
+      const nativeSessionId = `taken-over-${crypto.randomUUID()}`;
+      const LEASE = { environmentId: 'local', targetId: 'codex', nativeSessionId } as const;
+
+      beforeEach(async () => {
+        await getDb()
+          .deleteFrom('external_session_adoption_leases')
+          .where('nativeSessionId', '=', nativeSessionId)
+          .execute();
+      });
+
+      async function otherChat(): Promise<string> {
+        const id = `${chatId}-other`;
+        await insertExternalChat(userId, id);
+        return id;
+      }
+
+      it.each([
+        ['starts a new conversation while the lease is current', 1_001, undefined, 'nonresumable'],
+        ['resumes once the lease has expired', 1_000, nativeSessionId, undefined],
+      ] as const)('%s', async (_label, expiresAt, resumeRef, reset) => {
+        await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
+        await acquireAdoptionLease(
+          { ...LEASE, userId, chatId: await otherChat(), acquiredAt: 1, expiresAt },
+          getDb()
+        );
+        const runtime = createFakeExternalRuntime({ nativeSessionId });
+
+        const handle = await managerFor(runtime).ensureSession(baseInput());
+
+        expect({
+          resumeRef: runtime.calls.open[0]?.resumeRef,
+          reset: handle.takeConversationReset(),
+        }).toEqual({ resumeRef, reset });
+      });
+
+      it('starts a new conversation while the other chat has it open', async () => {
+        const other = await otherChat();
+        await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
+        const runtime = createFakeExternalRuntime({ nativeSessionId });
+        const manager = managerFor(runtime);
+        await manager.ensureSession(baseInput({ chatId: other }));
+
+        const handle = await manager.ensureSession(baseInput());
+
+        expect({
+          resumeRef: runtime.calls.open[1]?.resumeRef,
+          reset: handle.takeConversationReset(),
+        }).toEqual({ resumeRef: undefined, reset: 'nonresumable' });
+      });
+
+      it('is reported held from the moment a chat starts resuming it until its session ends', async () => {
+        await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
+        // eslint-disable-next-line prefer-const -- This binding is assigned after a callback closes over it.
+        let manager: ReturnType<typeof managerFor> | undefined;
+        const held: (boolean | undefined)[] = [];
+        const runtime = createFakeExternalRuntime({
+          nativeSessionId,
+          onOpen: () => held.push(manager?.holdsNativeSession(LEASE)),
+        });
+        manager = managerFor(runtime);
+
+        const handle = await manager.ensureSession(baseInput());
+        held.push(manager.holdsNativeSession(LEASE));
+        const elsewhere = manager.holdsNativeSession({ ...LEASE, environmentId: 'remote' });
+        await handle.retire();
+        held.push(manager.holdsNativeSession(LEASE));
+
+        expect({ held, elsewhere }).toEqual({ held: [true, true, false], elsewhere: false });
+      });
+
+      it('is not left held by a resume that failed', async () => {
+        await managerFor(createFakeExternalRuntime({ nativeSessionId })).ensureSession(baseInput());
+        const manager = managerFor(
+          createFakeExternalRuntime({ openFailure: () => new Error('vendor did not start') })
+        );
+
+        await expect(manager.ensureSession(baseInput())).rejects.toThrow('vendor did not start');
+
+        expect(manager.holdsNativeSession(LEASE)).toBe(false);
+      });
+
+      it('refuses the first open of an adopted conversation rather than starting another', async () => {
+        await writeContinuation(
+          {
+            chatId,
+            userId,
+            environmentId: 'local',
+            targetId: 'codex',
+            canonicalWorkspacePath: '/work/repo',
+            vendorAccountFingerprint: 'account-a',
+            credentialHomeFingerprint: 'sha256:home-a',
+            runtimeSessionId: '',
+            nativeSessionId,
+            effectiveConfiguration: null,
+            updatedAt: 1,
+            pendingAdoption: true,
+          },
+          getDb()
+        );
+        await acquireAdoptionLease(
+          { ...LEASE, userId, chatId: await otherChat(), acquiredAt: 1, expiresAt: 2_000 },
+          getDb()
+        );
+        const runtime = createFakeExternalRuntime({ nativeSessionId });
+
+        await expect(managerFor(runtime).ensureSession(baseInput())).rejects.toBeInstanceOf(
+          ExternalSessionHeldError
+        );
+
+        expect(runtime.calls.open).toEqual([]);
+        await expect(readContinuation(chatId, getDb())).resolves.toMatchObject({
+          nativeSessionId,
+          pendingAdoption: true,
+        });
+      });
+    });
+
     it('reports no reset for a first open', async () => {
       const handle = await managerFor(
         createFakeExternalRuntime({ resumeSucceeds: false })
@@ -637,7 +769,13 @@ describe('external session manager', () => {
     await manager.ensureSession(baseInput());
     const failingChatId = `${chatId}-hold-only`;
     manager.holdChat(
-      { chatId: failingChatId, userId, environmentId: 'local', targetId: 'codex' },
+      {
+        chatId: failingChatId,
+        userId,
+        environmentId: 'local',
+        targetId: 'codex',
+        credentialHomeFingerprint: 'sha256:home-a',
+      },
       () => {
         throw new Error('hold notice failed');
       }
@@ -686,8 +824,15 @@ describe('external session manager', () => {
       const manager = managerFor(runtime);
       const handle = await manager.ensureSession(baseInput());
       const holdNotices: string[] = [];
-      manager.holdChat({ chatId, userId, environmentId: 'local', targetId: 'codex' }, (reason) =>
-        holdNotices.push(reason)
+      manager.holdChat(
+        {
+          chatId,
+          userId,
+          environmentId: 'local',
+          targetId: 'codex',
+          credentialHomeFingerprint: 'sha256:home-a',
+        },
+        (reason) => holdNotices.push(reason)
       );
 
       await handle.retire();
@@ -750,6 +895,43 @@ describe('external session manager', () => {
     await expect(readContinuation(chatId, getDb())).resolves.toBeUndefined();
   });
 
+  it('reaps only the sessions and waiting turns on the credential home a scope names', async () => {
+    const runtime = createFakeExternalRuntime();
+    const manager = managerFor(runtime, ['session-shared', 'session-laptop']);
+    const laptopChatId = `${chatId}-laptop`;
+    await insertExternalChat(userId, laptopChatId);
+    await manager.ensureSession(baseInput({ credentialHomeFingerprint: 'sha256:shared' }));
+    await manager.ensureSession(
+      baseInput({ chatId: laptopChatId, credentialHomeFingerprint: 'sha256:laptop' })
+    );
+    const heldReaps: string[] = [];
+    for (const home of ['shared', 'laptop']) {
+      // Turns waiting to reconnect, which hold no session of their own.
+      manager.holdChat(
+        {
+          chatId: `${chatId}-waiting-${home}`,
+          userId,
+          environmentId: 'local',
+          targetId: 'codex',
+          credentialHomeFingerprint: `sha256:${home}`,
+        },
+        () => heldReaps.push(home)
+      );
+    }
+
+    await manager.reapScope(
+      { userId, credentialHomeFingerprint: 'sha256:shared' },
+      'consent-revoked',
+      { keepContinuation: true }
+    );
+
+    expect({ closes: runtime.calls.close, live: manager.liveSessionCount(), heldReaps }).toEqual({
+      closes: [{ sessionId: 'session-shared' }],
+      live: 1,
+      heldReaps: ['shared'],
+    });
+  });
+
   it('keeps the continuation when the hub shuts down', async () => {
     const runtime = createFakeExternalRuntime();
     const manager = managerFor(runtime);
@@ -779,6 +961,62 @@ describe('external session manager', () => {
     );
     expect(runtime.calls.close).toEqual([{ sessionId: 'session-a' }]);
     expect(manager.liveSessionCount()).toBe(0);
+  });
+
+  it('closes the session and reports a reap when the chat row is deleted while the vendor starts', async () => {
+    // eslint-disable-next-line prefer-const -- This binding is assigned after a callback closes over it.
+    let manager: ReturnType<typeof managerFor> | undefined;
+    let deleted: Promise<unknown> | undefined;
+    const runtime = createFakeExternalRuntime({
+      // What `deleteChatUseCase` does: reap without waiting, then delete the row, which makes the
+      // continuation insert that follows the open violate its foreign key.
+      onOpen: () => {
+        void manager?.reapChat(chatId, 'cancelled-by-user');
+        deleted = getDb().deleteFrom('chats').where('id', '=', chatId).execute();
+      },
+    });
+    manager = managerFor(runtime, ['session-a']);
+
+    await expect(manager.ensureSession(baseInput())).rejects.toBeInstanceOf(
+      ExternalSessionReapedError
+    );
+    await deleted;
+    expect({
+      closes: runtime.calls.close,
+      live: manager.liveSessionCount(),
+      eventListeners: runtime.eventListenerCount(),
+      closeListeners: runtime.closeListenerCount(),
+    }).toEqual({
+      closes: [{ sessionId: 'session-a' }],
+      live: 0,
+      eventListeners: 0,
+      closeListeners: 0,
+    });
+  });
+
+  it('closes the session and rethrows when the continuation cannot be written', async () => {
+    const runtime = createFakeExternalRuntime();
+    const manager = managerFor(runtime, ['session-a']);
+    const store = refuseContinuationInserts();
+    try {
+      await expect(manager.ensureSession(baseInput())).rejects.toThrow(
+        'attempt to write a readonly database'
+      );
+    } finally {
+      store.restore();
+    }
+
+    expect({
+      closes: runtime.calls.close,
+      live: manager.liveSessionCount(),
+      eventListeners: runtime.eventListenerCount(),
+      closeListeners: runtime.closeListenerCount(),
+    }).toEqual({
+      closes: [{ sessionId: 'session-a' }],
+      live: 0,
+      eventListeners: 0,
+      closeListeners: 0,
+    });
   });
 
   it('closes a session still opening when its scope is revoked', async () => {

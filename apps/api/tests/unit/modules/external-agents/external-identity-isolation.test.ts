@@ -23,6 +23,7 @@ const ATTESTED: ExternalIdentityIsolation = {
 interface ReapCall {
   readonly userId?: string;
   readonly environmentId?: string;
+  readonly credentialHomeFingerprint?: string;
 }
 
 function harness() {
@@ -123,6 +124,24 @@ describe('external identity isolation registry', () => {
     subject.registry.resolve({ userId: 'u1', environmentId: 'ssh-1', isolation: ATTESTED });
     subject.registry.resolve({ userId: 'u2', environmentId: 'ssh-1', isolation: ATTESTED });
     expect(subject.reaps.map((reap) => reap.userId).sort()).toEqual(['u1', 'u2']);
+  });
+
+  /**
+   * The incumbent may be running a turn on a machine of their own at that moment. Its credential
+   * home was never shared, so nothing about it became unaccountable.
+   */
+  it('limits the stop to the contested home, leaving the same user"s other homes alone', () => {
+    subject.registry.resolve({
+      userId: 'u1',
+      environmentId: 'laptop',
+      isolation: { method: 'single-user-host', credentialHomeFingerprint: 'sha256:laptop-home' },
+    });
+    subject.registry.resolve({ userId: 'u1', environmentId: 'ssh-1', isolation: ATTESTED });
+    subject.registry.resolve({ userId: 'u2', environmentId: 'ssh-1', isolation: ATTESTED });
+    expect(subject.reaps).toEqual([
+      { userId: 'u1', credentialHomeFingerprint: 'sha256:shared-home' },
+      { userId: 'u2', credentialHomeFingerprint: 'sha256:shared-home' },
+    ]);
   });
 
   it('reaps once on the transition rather than on every later poll', () => {

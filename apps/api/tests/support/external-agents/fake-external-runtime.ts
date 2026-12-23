@@ -141,6 +141,10 @@ export interface FakeExternalRuntime {
   /** The sequence the next auto-numbered emit will carry. */
   nextSequence(): number;
   sessionId(): string;
+  /** Subscriptions still registered for session events, so a test can assert that none leaked. */
+  eventListenerCount(): number;
+  /** Subscriptions still registered for the connection's close. */
+  closeListenerCount(): number;
   /** Drops the transport, as a lost runtime connection does. */
   dropConnection(): void;
 }
@@ -311,6 +315,12 @@ export function createFakeExternalRuntime(
     },
     sessionId() {
       return openSessionId;
+    },
+    eventListenerCount() {
+      return [...listeners.values()].reduce((total, registered) => total + registered.size, 0);
+    },
+    closeListenerCount() {
+      return closeListeners.size;
     },
     dropConnection() {
       for (const listener of [...closeListeners]) listener();
