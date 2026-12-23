@@ -11,10 +11,10 @@ import type Anthropic from '@anthropic-ai/sdk';
 
 import { parseJsonWith } from '../../../lib/safe-parse';
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
-import { getModelContextLimit } from '../core/context-policy';
 import { createContinuationEnvelope } from '../core/continuation-envelope';
 import { buildAnthropicReplay } from '../core/replay-builder';
 import type { AgentTurnRequest } from '../types';
+import { getAnthropicContextLimit } from './context-limit';
 
 /** Opaque loop-state stored in providerState during the tool-call loop. */
 export interface AnthropicLoopState {
@@ -105,7 +105,7 @@ export function serializeAnthropicTurnState(
 ): string {
   const envelope = createContinuationEnvelope('anthropic', 'stateless-loop', req, undefined, {
     providerReportedInputTokens,
-    contextLimit: getModelContextLimit(req.modelName),
+    contextLimit: getAnthropicContextLimit(req.modelName),
   });
   return JSON.stringify({ ...envelope, loopMessages });
 }

@@ -8,7 +8,6 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { isReasoningModel } from '../core/capability-detector';
-import { getModelContextLimit } from '../core/context-policy';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
@@ -28,6 +27,7 @@ import type {
   TextGenerationResult,
 } from '../types';
 import { createAnthropicClient } from './client';
+import { getAnthropicContextLimit, recordReportedContextLimit } from './context-limit';
 import { narrowDelta, narrowSdkError, toMessageCreateParams } from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
 import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
@@ -138,11 +138,12 @@ const listModelsWithCache = withModelCache(
       );
 
       for await (const model of modelPage) {
+        recordReportedContextLimit(model.id, model.max_input_tokens);
         models.push({
           modelId: model.id,
           displayName: model.display_name || model.id,
           provider: 'anthropic',
-          inputTokenLimit: getModelContextLimit(model.id),
+          inputTokenLimit: getAnthropicContextLimit(model.id),
           capabilities: {
             text: true,
             image: false,
