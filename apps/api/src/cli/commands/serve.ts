@@ -4,7 +4,7 @@
  */
 
 import { displayHost, getConfig } from '../../lib/config';
-import { isStateLive, readState, removeState } from '../../lib/server-state';
+import { isStateLeftBehind, readState, removeState } from '../../lib/server-state';
 import { createHubServiceManager } from '../../modules/machine/application/hub-service';
 import { HUB_SERVICE_UNIT_ENV } from '../../modules/machine/domain/hub-service-identity';
 import { assertValidPort, type ServeArgs } from '../args';
@@ -62,7 +62,7 @@ async function ensureNotRunning(deps: Partial<ServeDeps>): Promise<void> {
   if (!state) {
     return;
   }
-  if (isStateLive(state, (pid) => controller.isAlive(pid))) {
+  if (!(await isStateLeftBehind(state, controller))) {
     if (!serviceUnit || !(await wait(state.pid))) {
       throw new CliError(
         `Another instance is already running (PID ${state.pid}, port ${state.port}).`
@@ -71,7 +71,7 @@ async function ensureNotRunning(deps: Partial<ServeDeps>): Promise<void> {
     // The predecessor removed its own state file on the way out.
     return;
   }
-  // Stale file from a crashed server — clear it and continue.
+  // Stale file from a crashed server, whose pid may be in use again: clear it and continue.
   await remove();
 }
 

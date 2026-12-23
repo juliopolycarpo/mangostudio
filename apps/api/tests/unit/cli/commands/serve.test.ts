@@ -153,6 +153,65 @@ describe('runServe (detached)', () => {
     expect(lines.join('\n')).toContain('Logs: /l.log');
   });
 
+  // After a crash the file outlives the hub, and in a container the next hub
+  // usually gets the same pid.
+  it.each([
+    { owner: 'an unrelated process', pid: 42 },
+    { owner: 'this very process', pid: process.pid },
+  ])('clears a state file whose pid now belongs to $owner', async ({ pid }) => {
+    const controller = new FakeProcessController([pid]);
+    const waited: number[] = [];
+    let removals = 0;
+    let spawns = 0;
+
+    await runServe(
+      { host: undefined, port: 3000, detached: true },
+      {
+        readState: () => Promise.resolve({ ...STATE, pid, startToken: 'crashed-hub-token' }),
+        removeState: () => {
+          removals += 1;
+          return Promise.resolve();
+        },
+        controller,
+        serviceUnit: 'mangostudio.service',
+        removeRetargetHelper: noop,
+        waitForPredecessor: (predecessor) => {
+          waited.push(predecessor);
+          return Promise.resolve(false);
+        },
+        spawnDetached: (port) => {
+          spawns += 1;
+          return Promise.resolve({ pid: 99, port, logFile: '/l.log' });
+        },
+        log: () => undefined,
+      }
+    );
+
+    expect({ removals, spawns, waited }).toEqual({ removals: 1, spawns: 1, waited: [] });
+  });
+
+  it('refuses when the live pid cannot be identified', async () => {
+    const controller = new FakeProcessController([42]);
+    controller.hideStartTime(42);
+    let removals = 0;
+
+    const refuse = runServe(
+      { host: undefined, port: 3000, detached: true },
+      {
+        readState: () => Promise.resolve({ ...STATE, startToken: 'fake-token-42' }),
+        removeState: () => {
+          removals += 1;
+          return Promise.resolve();
+        },
+        controller,
+        log: () => undefined,
+      }
+    );
+
+    await expect(refuse).rejects.toThrow(/already running/i);
+    expect(removals).toBe(0);
+  });
+
   it('spawns directly when no instance exists', async () => {
     let spawnedPort = 0;
     let spawnedHost = '';
