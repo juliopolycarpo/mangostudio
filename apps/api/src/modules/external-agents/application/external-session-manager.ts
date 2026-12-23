@@ -325,7 +325,6 @@ export interface ExternalSessionHandle {
   turnParams(input: ExternalTurnInput): ExternalAgentTurnParams;
   /** Submits exactly `params`; resolves with the vendor's turn id. */
   sendTurn(params: ExternalAgentTurnParams): Promise<string>;
-  startTurn(input: ExternalTurnInput): Promise<string>;
   respond(input: {
     readonly nativeTurnId: string;
     readonly requestId: string;
@@ -337,7 +336,15 @@ export interface ExternalSessionHandle {
     readonly text: string;
   }): Promise<ExternalAgentSteerResult>;
   /**
-   * Starts a vendor-native review as this session's turn.
+   * Builds the exact review request once, for a receipt-safe resend.
+   *
+   * @example
+   * const params = handle.reviewParams({ clientMessageId, target });
+   */
+  reviewParams(input: ExternalReviewInput): ExternalAgentStartReviewParams;
+  /**
+   * Starts a vendor-native review as this session's turn, sending the preserved
+   * params without rebuilding them.
    *
    * Returns the same `nativeTurnId` an ordinary turn does, plus the thread the
    * vendor ran the review on. Both are persisted by the caller: inline delivery
@@ -348,17 +355,6 @@ export interface ExternalSessionHandle {
    * sandbox, approval policy and model this session was opened with; a later
    * permission change takes effect on the next ordinary turn, not by
    * reconfiguring this one.
-   */
-  startReview(input: ExternalReviewInput): Promise<ExternalAgentStartReviewResult>;
-  /**
-   * Builds the exact review request once, for a receipt-safe resend.
-   *
-   * @example
-   * const params = handle.reviewParams({ clientMessageId, target });
-   */
-  reviewParams(input: ExternalReviewInput): ExternalAgentStartReviewParams;
-  /**
-   * Sends the preserved review params without rebuilding them.
    *
    * @example
    * const started = await handle.sendReview(params);
@@ -654,9 +650,6 @@ export function createExternalSessionManager(
       endTurn(nativeTurnId) {
         record.sequencer.endTurn(nativeTurnId);
       },
-      startTurn(input) {
-        return sendTurn(turnParams(input));
-      },
       async respond(input) {
         await record.client.externalAgents.respond(
           {
@@ -681,10 +674,6 @@ export function createExternalSessionManager(
       },
       reviewParams,
       sendReview,
-      startReview(input) {
-        // The session's existing policy applies: review/start has no configuration.
-        return sendReview(reviewParams(input));
-      },
       async cancel(nativeTurnId) {
         await record.client.externalAgents.cancel(
           { sessionId: record.sessionId, ...(nativeTurnId ? { nativeTurnId } : {}) },

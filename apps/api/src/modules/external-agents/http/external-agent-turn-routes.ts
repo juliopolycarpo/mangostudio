@@ -56,7 +56,7 @@ import { requireAuth } from '../../../plugins/auth-middleware';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { AppSettingsConflict } from '../../app-settings/domain/app-settings-conflict';
 import { toPublicChat } from '../../chats/application/public-chat';
-import { createChat, getOwnedChat, updateChat } from '../../chats/infrastructure/chat-repository';
+import { createChat, getOwnedChat } from '../../chats/infrastructure/chat-repository';
 import {
   type ExternalTurnController,
   externalTurnController,
@@ -290,45 +290,24 @@ export function createExternalAgentTurnRoutes(
           return status(404, { error: 'Chat not found', code: ERROR_CODES.NOT_FOUND });
         }
 
-        // One transaction, because a fork is one thing. `createChat` commits a
-        // blank MangoStudio chat and `updateChat` is what makes it the fork the
-        // user asked for; a failure between them would answer with an error and
-        // still leave that blank chat in the sidebar.
-        const { created, forked } = await db.transaction().execute(async (trx) => {
-          const created = await createChat(
-            { title: '', userId, environmentId: source.environmentId },
-            trx
-          );
-          // Environment and workdir carry; the transcript does not. That
-          // asymmetry is the whole point — the user keeps their working context
-          // and the new runner starts with a history it did not produce.
-          await updateChat(
-            created.id,
+        // Environment and workdir carry; the transcript does not. That asymmetry
+        // is the whole point — the user keeps their working context and the new
+        // runner starts with a history it did not produce. Permissions do not
+        // carry either: the source's pair was chosen for a different runner,
+        // which may not even support it.
+        const forked = await createChat(
+          {
+            title: '',
             userId,
-            {
-              runner: body.runner,
-              workdir: source.workdir,
-              // A forked chat has made no permission choice of its own. Copying
-              // the source's would carry a choice made for a different runner,
-              // which may not even support the pair.
-              runnerPermissions: {},
-            },
-            trx
-          );
-          const forked = await getOwnedChat(created.id, userId, trx);
-          if (!forked) throw new Error(`Forked chat "${created.id}" was not readable after write.`);
-          return { created, forked };
-        });
+            environmentId: source.environmentId,
+            runner: body.runner,
+            workdir: source.workdir,
+          },
+          db
+        );
 
         set.status = 201;
-        return {
-          chat: toPublicChat({
-            ...created,
-            runner: forked.runner,
-            runnerPermissions: forked.runnerPermissions,
-            workdir: source.workdir,
-          }),
-        };
+        return { chat: toPublicChat(forked) };
       }
     )
     .post(

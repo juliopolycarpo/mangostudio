@@ -32,12 +32,12 @@ import {
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
-import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   type ExternalNativeSessionRefusalCode,
   type ExternalNativeSessionService,
   externalNativeSessionService,
 } from '../application/external-native-sessions';
+import { requireUserId } from './require-user-id';
 
 const SessionQuerySchema = t.Object({
   environmentId: t.Optional(EnvironmentIdSchema),
@@ -49,11 +49,6 @@ const SessionQuerySchema = t.Object({
 });
 
 const AdoptResponseSchema = t.Object({ chat: ChatSchema });
-
-const UNAUTHENTICATED = {
-  error: 'Authentication required.',
-  code: ERROR_CODES.UNAUTHORIZED,
-} as const;
 
 /**
  * How a refusal reads over HTTP.
@@ -119,7 +114,7 @@ export function createExternalSessionRoutes(
   sessions: ExternalNativeSessionService = externalNativeSessionService
 ) {
   return new Elysia()
-    .use(requireAuth)
+    .use(requireUserId)
     .get(
       '/external-agents/sessions',
       {
@@ -134,11 +129,7 @@ export function createExternalSessionRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ query, user }) => {
-        const userId = user?.id;
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ query, userId }) => {
         if (!isExternalAgentTargetId(query.targetId)) {
           return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
         }
@@ -174,11 +165,7 @@ export function createExternalSessionRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, user, set }) => {
-        const userId = user?.id;
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ body, userId, set }) => {
         const adopted = await sessions.adopt({
           userId,
           environmentId: body.environmentId,

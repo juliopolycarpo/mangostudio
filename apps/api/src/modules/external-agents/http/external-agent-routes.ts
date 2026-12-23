@@ -27,7 +27,6 @@
 import { EnvironmentIdSchema, LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import {
-  type ExternalAccountLimits,
   ExternalAccountLimitsSchema,
   ExternalAgentCommandCatalogResponseSchema,
   type ExternalAgentDescriptor,
@@ -39,9 +38,9 @@ import {
   isExternalAgentTargetId,
 } from '@mangostudio/shared/external-agents';
 import { Elysia, status, t } from 'elysia';
+import type { Static } from 'typebox';
 
 import { getDb } from '../../../db/database';
-import { requireAuth } from '../../../plugins/auth-middleware';
 import { AppSettingsConflict } from '../../app-settings/domain/app-settings-conflict';
 import {
   readCachedExternalAccountLimits,
@@ -67,6 +66,7 @@ import {
   externalSessionManager,
 } from '../application/external-session-manager';
 import { listWorkspaceTrust, revokeWorkspaceTrust } from '../application/external-workspace-trust';
+import { requireUserId } from './require-user-id';
 
 /**
  * Which machine the question is about. Omitted means the hub's own, matching
@@ -113,27 +113,38 @@ export interface ExternalAgentRouteDependencies {
   readonly commandCatalog?: Pick<ExternalCommandCatalogCache, 'read'>;
 }
 
-/**
- * The signed-in user, or nothing.
- *
- * `requireAuth` already rejects an unauthenticated request, so this is a second
- * line — but it is not redundant, because the value it replaces was `?? ''`, and
- * an empty user id is not merely useless here: `reapScope` treats a falsy
- * `userId` as "no filter" and would close **every live external session for
- * every user on the hub**. A sentinel that widens a scope has to be refused
- * rather than passed on.
- */
-function authenticatedUserId(
-  user: { readonly id?: string } | null | undefined
-): string | undefined {
-  const id = user?.id;
-  return id && id.length > 0 ? id : undefined;
-}
+const TargetParamsSchema = t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) });
 
-const UNAUTHENTICATED = {
-  error: 'Authentication required.',
-  code: ERROR_CODES.UNAUTHORIZED,
-} as const;
+const UNKNOWN_AGENT = { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND } as const;
+
+const accountLimitsRoute = {
+  params: TargetParamsSchema,
+  query: AccountLimitsQuerySchema,
+  response: {
+    200: AccountLimitsResponseSchema,
+    401: ApiErrorResponseSchema,
+    404: ApiErrorResponseSchema,
+  },
+};
+
+/** Answers with whatever `load` knows; the cached read and the refresh differ in nothing else. */
+function accountLimitsHandler(load: typeof readCachedExternalAccountLimits) {
+  return async (context: {
+    readonly params: Static<typeof TargetParamsSchema>;
+    readonly query: Static<typeof AccountLimitsQuerySchema>;
+    readonly userId: string;
+  }) => {
+    const { params, query, userId } = context;
+    if (!isExternalAgentTargetId(params.targetId)) return status(404, UNKNOWN_AGENT);
+    const limits = await load({
+      userId,
+      environmentId: query.environmentId ?? LOCAL_ENVIRONMENT_ID,
+      targetId: params.targetId,
+      vendorAccountFingerprint: query.vendorAccountFingerprint ?? null,
+    });
+    return limits ? { limits } : {};
+  };
+}
 
 export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDependencies = {}) {
   const discovery = dependencies.discovery ?? externalAgentDiscoveryService;
@@ -141,7 +152,7 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
   const commandCatalog = dependencies.commandCatalog ?? externalCommandCatalogCache;
 
   return new Elysia()
-    .use(requireAuth)
+    .use(requireUserId)
     .get(
       '/external-agents',
       {
@@ -151,11 +162,7 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           401: ApiErrorResponseSchema,
         },
       },
-      async ({ query, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ query, userId }) => {
         const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
         // Discovery answers for an environment it could not reach rather than
         // throwing, so there is no failure arm here to write.
@@ -171,18 +178,14 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           401: ApiErrorResponseSchema,
         },
       },
-      async ({ user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ userId }) => {
         return { disclosures: [...(await listExternalDisclosures(userId, getDb()))] };
       }
     )
     .post(
       '/external-agents/:targetId/disclosure',
       {
-        params: t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) }),
+        params: TargetParamsSchema,
         query: environmentQuery,
         response: {
           200: AcknowledgeResponseSchema,
@@ -191,14 +194,8 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ params, query, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
-        if (!isExternalAgentTargetId(params.targetId)) {
-          return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
-        }
+      async ({ params, query, userId }) => {
+        if (!isExternalAgentTargetId(params.targetId)) return status(404, UNKNOWN_AGENT);
         const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
         // The one discovery call that waits for the adapter. Everywhere else a
         // cold cache degrades to the cheap pass and the worst case is a selector
@@ -243,21 +240,15 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
     .delete(
       '/external-agents/:targetId/disclosure',
       {
-        params: t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) }),
+        params: TargetParamsSchema,
         response: {
           200: RevokeResponseSchema,
           401: ApiErrorResponseSchema,
           404: ApiErrorResponseSchema,
         },
       },
-      async ({ params, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
-        if (!isExternalAgentTargetId(params.targetId)) {
-          return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
-        }
+      async ({ params, userId }) => {
+        if (!isExternalAgentTargetId(params.targetId)) return status(404, UNKNOWN_AGENT);
         await revokeExternalDisclosure({ userId, targetId: params.targetId }, getDb());
         // Blocking the next start is not enough. Revoking while a vendor process
         // is mid-turn would leave the exact thing the user just refused still
@@ -282,11 +273,7 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           401: ApiErrorResponseSchema,
         },
       },
-      async ({ user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ userId }) => {
         return { grants: [...(await listWorkspaceTrust(userId, getDb()))] };
       }
     )
@@ -301,11 +288,7 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           409: ApiErrorResponseSchema,
         },
       },
-      async ({ body, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
+      async ({ body, userId }) => {
         // The user id comes from the session and nothing else: the grants live
         // in that user's own settings row, so there is no way to name another
         // user's. A key this user never granted answers 404, the same as one
@@ -332,67 +315,18 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
     )
     .get(
       '/external-agents/:targetId/account-limits',
-      {
-        params: t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) }),
-        query: AccountLimitsQuerySchema,
-        response: {
-          200: AccountLimitsResponseSchema,
-          401: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-        },
-      },
-      async ({ params, query, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
-        if (!isExternalAgentTargetId(params.targetId)) {
-          return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
-        }
-        const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
-        const limits = await readCachedExternalAccountLimits({
-          userId,
-          environmentId,
-          targetId: params.targetId,
-          vendorAccountFingerprint: query.vendorAccountFingerprint ?? null,
-        });
-        return limits ? { limits } : {};
-      }
+      accountLimitsRoute,
+      accountLimitsHandler(readCachedExternalAccountLimits)
     )
     .post(
       '/external-agents/:targetId/account-limits/refresh',
-      {
-        params: t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) }),
-        query: AccountLimitsQuerySchema,
-        response: {
-          200: AccountLimitsResponseSchema,
-          401: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-        },
-      },
-      async ({ params, query, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
-        if (!isExternalAgentTargetId(params.targetId)) {
-          return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
-        }
-        const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
-        // Short-lived probe when no live session is named — see application layer.
-        const limits: ExternalAccountLimits | undefined = await refreshExternalAccountLimits({
-          userId,
-          environmentId,
-          targetId: params.targetId,
-          vendorAccountFingerprint: query.vendorAccountFingerprint ?? null,
-        });
-        return limits ? { limits } : {};
-      }
+      accountLimitsRoute,
+      accountLimitsHandler(refreshExternalAccountLimits)
     )
     .get(
       '/external-agents/:targetId/commands',
       {
-        params: t.Object({ targetId: t.String({ minLength: 1, maxLength: 64 }) }),
+        params: TargetParamsSchema,
         query: environmentQuery,
         response: {
           200: ExternalAgentCommandCatalogResponseSchema,
@@ -400,14 +334,8 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
           404: ApiErrorResponseSchema,
         },
       },
-      ({ params, query, user }) => {
-        const userId = authenticatedUserId(user);
-        if (!userId) {
-          return status(401, UNAUTHENTICATED);
-        }
-        if (!isExternalAgentTargetId(params.targetId)) {
-          return status(404, { error: 'Unknown external agent.', code: ERROR_CODES.NOT_FOUND });
-        }
+      ({ params, query, userId }) => {
+        if (!isExternalAgentTargetId(params.targetId)) return status(404, UNKNOWN_AGENT);
         const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
         // Absent means nothing has been observed for this key yet, which is not
         // a 404: the hint is legitimately empty, not addressed to an unknown

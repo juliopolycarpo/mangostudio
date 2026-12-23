@@ -21,7 +21,6 @@ import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { sshArgv } from '@mangostudio/protocol/spawn';
 import type { SshEnvironmentConfig, SshFailureReason } from '@mangostudio/shared/environments';
 import { expandUserPath, sshRuntimePath } from '@mangostudio/shared/environments';
-import { narrowRuntimeErrorCode } from '@mangostudio/shared/runtime-contract';
 
 import { getVersion } from '../../lib/config';
 import type { RuntimeLaunchCommand } from '../../lib/runtime-paths';
@@ -31,7 +30,13 @@ import {
   describeSshFailure,
 } from '../../modules/environments/domain/ssh-failure';
 import { resolveRemoteHandshakeTimeoutMs } from './handshake-budget';
-import { RuntimeClient } from './runtime-client';
+import {
+  launchFailureWithReason,
+  type ManagedRuntimeConnection,
+  type RuntimeConnectContext,
+  type RuntimeDialTarget,
+  spawnedConnection,
+} from './runtime-connector';
 import {
   type RuntimeLaunchFailure,
   spawnRuntimeChild,
@@ -40,34 +45,6 @@ import {
 
 /** How long `ssh` may spend reaching the host before it gives up. */
 const CONNECT_TIMEOUT_SECONDS = 10;
-
-/** Minimal definition shape — kept local to avoid a cycle with the manager. */
-export interface SshRuntimeDefinition {
-  readonly id: string;
-  /** The owner; `hub.workspace.authorize` answers for this user only. */
-  readonly userId: string;
-  readonly config: unknown;
-}
-
-export interface SshRuntimeConnection {
-  readonly client: RuntimeClient;
-  close(): void | Promise<void>;
-}
-
-/**
- * What the attempt gives this launch. Structurally the manager's connect
- * context, kept local for the same reason {@link SshRuntimeDefinition} is.
- */
-export interface SshConnectContext {
-  /**
-   * Aborted when the attempt is released. Threaded into the spawn, so a
-   * disconnect terminates `ssh` mid-handshake instead of waiting out the key
-   * exchange and the far process start.
-   */
-  readonly signal?: AbortSignal;
-  /** Told once `ssh` is running and the hub is waiting for the far runtime's hello. */
-  readonly report?: (phase: 'handshaking') => void;
-}
 
 /**
  * Starts a runtime on an SSH host through `ssh` and handshakes with it.
@@ -80,11 +57,11 @@ export interface SshConnectContext {
  * await connectSshRuntime(definition, markUnavailable, {}, { spawnPort: fake.spawnPort });
  */
 export async function connectSshRuntime(
-  definition: SshRuntimeDefinition,
+  definition: RuntimeDialTarget,
   onUnavailable: () => void,
-  context: SshConnectContext = {},
+  context: Partial<RuntimeConnectContext> = {},
   deps: SpawnRuntimeChildDeps = {}
-): Promise<SshRuntimeConnection> {
+): Promise<ManagedRuntimeConnection> {
   const config = environmentConfigFor('ssh', definition.config);
   // OpenSSH expands `~/…` for `-i`; `existsSync` does not. Resolve the same
   // home-relative form before the precheck and pass the expanded path through
@@ -139,32 +116,10 @@ export async function connectSshRuntime(
       deps
     );
 
-    return {
-      client: new RuntimeClient(connection.hub, onUnavailable, definition.id),
-      close: () => connection.close(),
-    };
+    return spawnedConnection(connection, onUnavailable, definition.id);
   } catch (error) {
-    throw withFailureReason(error, failureReason);
+    throw launchFailureWithReason(error, { sshFailureReason: failureReason });
   }
-}
-
-/**
- * Re-throws with the classified reason attached, keeping whatever typed code
- * the launch produced. `PROTOCOL_MISMATCH` in particular has to survive: the
- * manager latches on it, and a runtime too old to speak this protocol is not
- * fixed by retrying.
- */
-function withFailureReason(error: unknown, reason: SshFailureReason): RemoteError {
-  if (reason === 'unknown' && error instanceof RemoteError) return error;
-  const code =
-    error instanceof RemoteError
-      ? narrowRuntimeErrorCode(error.code)
-      : RESERVED_ERROR_CODES.UNAVAILABLE;
-  const message = error instanceof Error ? error.message : String(error);
-  return new RemoteError(code, message, {
-    ...(error instanceof RemoteError ? error.details : {}),
-    sshFailureReason: reason,
-  });
 }
 
 /**

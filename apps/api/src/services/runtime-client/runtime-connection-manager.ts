@@ -54,8 +54,16 @@ import {
   type PrunedHealthReport,
   pruneUnknownExternalAgentHealth,
 } from './manifest-from-health';
-import { RuntimeClient } from './runtime-client';
+import type { RuntimeClient } from './runtime-client';
 import { registerRuntimeConnectionRelease } from './runtime-connection-release';
+import {
+  type ManagedRuntimeConnection,
+  type RuntimeConnectContext,
+  type RuntimeConnectionCloseReason,
+  type RuntimeConnectPhase,
+  type RuntimeEnvironmentDefinition,
+  spawnedConnection,
+} from './runtime-connector';
 import {
   type RuntimeDiscoveryCache,
   runtimeDiscoveryCache,
@@ -73,82 +81,10 @@ export interface CachedRuntimeHealth {
   readonly readAtMs: number;
 }
 
-export interface RuntimeEnvironmentDefinition {
-  readonly id: string;
-  readonly userId: string;
-  readonly name: string;
-  readonly transportKind: EnvironmentTransportKind;
-  readonly config: unknown;
-  readonly enabled: boolean;
-}
-
-/**
- * Why a connection is being closed. Transports that can say so on the wire —
- * a WebSocket close code, say — turn this into something the peer can act on:
- * a superseded runtime must not redial into a loop, and a released one should.
- */
-type RuntimeConnectionCloseReason = 'released' | 'superseded';
-
-export interface ManagedRuntimeConnection {
-  readonly client: RuntimeClient;
-  /**
-   * True only for a Local connection the single-user-host connector proved is
-   * bound to one MangoStudio account (see `createLocalRuntimeConnector`).
-   * Absent for every other transport, and for a Local connection opened before
-   * a real user was known (the `local` stand-in) or after a second account
-   * showed up and the process fell back to unproven isolation.
-   */
-  readonly identityAttested?: boolean;
-  /** Resolves once the runtime is released — for a spawned child, once it has exited. */
-  close(reason?: RuntimeConnectionCloseReason): void | Promise<void>;
-}
-
 export type RuntimeEnvironmentResolver = (
   userId: string,
   environmentId: string
 ) => Promise<RuntimeEnvironmentDefinition | null>;
-
-/**
- * Something about an attempt the card has to name.
- *
- * `pulling` is a step long enough that showing `connecting` for minutes would
- * read as a hub that has stopped answering. `offline-cache` is not a step at
- * all: it says the runtime came from this hub's cache because the release could
- * not be reached, which is the one thing about a successful launch worth
- * saying. Only container and WSL launches raise either.
- *
- * `handshaking` is the wait for a spawned child's hello: the process exists and
- * the handshake budget is counting. Every launch that spawns a child raises it
- * (Local, `stdio`, `wsl`, `ssh`, `container`), so a slow cold start reads as a
- * named step instead of an unexplained `connecting`.
- */
-export type RuntimeConnectPhase = 'pulling' | 'offline-cache' | 'handshaking';
-
-/**
- * What an attempt hands its connector besides the definition.
- *
- * `signal` is aborted when the attempt is released — a disconnect, a delete, or
- * shutdown — and exists for the steps that can outlive the request that started
- * them: an image pull and a WSL provision both move gigabytes. Only the pull is
- * also the reason {@link RuntimeConnectionManager.connectInteractive} stops
- * waiting — a WSL provision is not the phase that wakes it, so that connect
- * still waits it out; see {@link connectWslRuntime}. Every connector that
- * spawns a process — Local, `stdio`, `wsl`, `ssh` and `container` — threads
- * `signal` into `spawnRuntimeChild`, which terminates the child the moment it
- * fires instead of waiting out its own handshake timeout; `http` threads it
- * into its WebSocket dial and handshake, which close the socket the same way.
- * A connector that neither watches the signal nor spawns anything is bounded
- * by the manager instead; see {@link CONNECT_DEADLINE_MS}.
- */
-export interface RuntimeConnectContext {
-  readonly report: (phase: RuntimeConnectPhase) => void;
-  readonly signal: AbortSignal;
-  /**
-   * Made where the manager was asked to connect, before any await, so its
-   * stack still names the caller. Only read for diagnostics.
-   */
-  readonly requestedBy?: Error;
-}
 
 export type RuntimeEnvironmentConnector = (
   definition: RuntimeEnvironmentDefinition,
@@ -1676,10 +1612,7 @@ async function openLocalRuntime(
   } catch (error) {
     throw localLaunchFailure(error, binaryMissing);
   }
-  return {
-    client: new RuntimeClient(connection.hub, options.onUnavailable, LOCAL_ENVIRONMENT_ID),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, options.onUnavailable, LOCAL_ENVIRONMENT_ID);
 }
 
 /**
@@ -1979,14 +1912,7 @@ async function connectStdioRuntime(
     onHandshakeStart: () => context.report('handshaking'),
     signal: context.signal,
   });
-  return {
-    // Both signals are wired on purpose and `#markUnavailable` is idempotent, so
-    // a child that dies mid-request reporting through both costs nothing. Neither
-    // covers the other: the pipe closing catches a death with no request in
-    // flight, and a request failing catches a child that answers but is gone.
-    client: new RuntimeClient(connection.hub, onUnavailable, definition.id),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, onUnavailable, definition.id);
 }
 
 /**
@@ -2037,10 +1963,7 @@ export async function connectWslRuntime(
     signal: context?.signal,
     onHandshakeStart: () => context?.report?.('handshaking'),
   });
-  return {
-    client: new RuntimeClient(connection.hub, onUnavailable, definition.id),
-    close: () => connection.close(),
-  };
+  return spawnedConnection(connection, onUnavailable, definition.id);
 }
 
 /**

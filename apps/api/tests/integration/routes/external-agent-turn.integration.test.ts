@@ -352,15 +352,14 @@ describe('fork with runner', () => {
     });
   });
 
-  it('leaves no half-made chat behind when the fork cannot be completed', async () => {
+  it('creates no chat when the fork is refused', async () => {
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
     );
     const before = await getDb().selectFrom('chats').select('id').execute();
 
     const response = await app.handle(
-      // `AgentIdSchema` rejects this, so the write fails after `createChat` has
-      // already inserted a row — exactly the window the transaction closes.
+      // `AgentIdSchema` rejects this, so the request never reaches the insert.
       post(`/chats/${chatId}/fork-with-runner`, {
         runner: { kind: 'mangostudio', agentId: 'not a valid agent id' },
       })

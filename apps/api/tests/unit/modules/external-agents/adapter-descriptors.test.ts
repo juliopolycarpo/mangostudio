@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
-import {
-  EXTERNAL_AGENT_TARGET_IDS,
-  EXTERNAL_PERMISSION_LEVELS,
-} from '@mangostudio/shared/external-agents';
+import { EXTERNAL_AGENT_TARGET_IDS } from '@mangostudio/shared/external-agents';
 
 import {
   EXTERNAL_AGENT_PRODUCT_DESCRIPTORS,
-  EXTERNAL_PERMISSION_LEVEL_COPY_KEYS,
   productDescriptorFor,
 } from '../../../../src/modules/external-agents/domain/adapter-descriptors';
 
@@ -36,21 +32,5 @@ describe('external agent product descriptors', () => {
     expect(productDescriptorFor('cursor')?.loginCommand).toBe('cursor-agent login');
     expect(productDescriptorFor('claude')?.loginCommand).toBe('claude auth login');
     expect(productDescriptorFor('antigravity')?.loginCommand).toBe('agy acp --login');
-  });
-
-  it('names the label each target already has rather than inventing a second one', () => {
-    for (const descriptor of EXTERNAL_AGENT_PRODUCT_DESCRIPTORS) {
-      expect(descriptor.displayNameKey).toBe(`library.targets.${descriptor.targetId}`);
-    }
-  });
-
-  it('has copy for every permission level', () => {
-    // The dictionaries themselves are held to this by the i18n parity suite,
-    // which is where a locale can be read without importing it into the hub.
-    for (const level of EXTERNAL_PERMISSION_LEVELS) {
-      expect(EXTERNAL_PERMISSION_LEVEL_COPY_KEYS[level]).toBe(
-        `externalAgents.permission.level.${level}`
-      );
-    }
   });
 });

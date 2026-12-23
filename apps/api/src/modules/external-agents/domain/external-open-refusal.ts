@@ -22,6 +22,7 @@ import {
 } from '@mangostudio/shared/external-agents';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 
+import { firstInCauseChain } from '../../../lib/error-cause';
 import { productDescriptorFor } from './adapter-descriptors';
 
 /** The runtime's open-time error kinds that name an existing unavailable reason. */
@@ -77,23 +78,18 @@ interface FoundRefusal {
 }
 
 function refusalOf(error: unknown): FoundRefusal | undefined {
-  let current = error;
-  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if (current instanceof RuntimeConsentDeniedError) {
+  return firstInCauseChain<FoundRefusal>(error, (link) => {
+    if (link instanceof RuntimeConsentDeniedError) {
       return { reason: 'runtime-denied', requiredVersion: undefined };
     }
-    if (current instanceof RemoteError) {
-      const kind = current.details?.kind;
-      if (typeof kind === 'string' && Object.hasOwn(OPEN_REFUSAL_REASONS, kind)) {
-        return {
-          reason: OPEN_REFUSAL_REASONS[kind as keyof typeof OPEN_REFUSAL_REASONS],
-          requiredVersion: boundedVersion(current.details?.requiredVersion),
-        };
-      }
-    }
-    current = current.cause;
-  }
-  return undefined;
+    if (!(link instanceof RemoteError)) return undefined;
+    const kind = link.details?.kind;
+    if (typeof kind !== 'string' || !Object.hasOwn(OPEN_REFUSAL_REASONS, kind)) return undefined;
+    return {
+      reason: OPEN_REFUSAL_REASONS[kind as keyof typeof OPEN_REFUSAL_REASONS],
+      requiredVersion: boundedVersion(link.details?.requiredVersion),
+    };
+  });
 }
 
 function boundedVersion(value: unknown): string | undefined {
@@ -117,13 +113,8 @@ function boundedVersion(value: unknown): string | undefined {
  * // 'external_agent_capacity'
  */
 export function openFailureCodeFor(error: unknown): string | undefined {
-  let current = error;
-  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if (current instanceof RemoteError) {
-      const kind = current.details?.kind;
-      if (isExternalAgentKindCode(kind)) return kind;
-    }
-    current = current.cause;
-  }
-  return undefined;
+  return firstInCauseChain(error, (link) => {
+    const kind = link instanceof RemoteError ? link.details?.kind : undefined;
+    return isExternalAgentKindCode(kind) ? kind : undefined;
+  });
 }

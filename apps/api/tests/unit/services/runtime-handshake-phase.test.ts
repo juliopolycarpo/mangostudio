@@ -16,10 +16,10 @@ import type { RuntimeClient } from '../../../src/services/runtime-client/runtime
 import {
   createLocalRuntimeConnector,
   type LocalRuntimeOpenOptions,
-  type ManagedRuntimeConnection,
   RuntimeConnectionManager,
   type RuntimeEnvironmentConnector,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../src/services/runtime-client/runtime-connector';
 import { spawnRuntimeChild } from '../../../src/services/runtime-client/spawn-runtime-child';
 import { DeferredSpawnPort } from '../../support/mocks/deferred-spawn-port';
 import { TEST_RUNTIME_MANIFEST } from '../../support/runtime-fixture';

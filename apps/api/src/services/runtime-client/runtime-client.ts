@@ -5,32 +5,11 @@ import {
   RESERVED_ERROR_CODES,
 } from '@mangostudio/protocol';
 import {
-  type ExternalAgentAckResult,
-  type ExternalAgentCancelParams,
-  type ExternalAgentCloseParams,
-  type ExternalAgentDiscoverParams,
-  type ExternalAgentDiscoverResult,
   type ExternalAgentEventEnvelope,
   type ExternalAgentEventEnvelopeFrame,
   ExternalAgentEventSchema,
-  type ExternalAgentListSessionsParams,
-  type ExternalAgentListSessionsResult,
-  type ExternalAgentOpenParams,
-  type ExternalAgentOpenResult,
-  type ExternalAgentRefreshAccountUsageParams,
-  type ExternalAgentRefreshAccountUsageResult,
-  type ExternalAgentRespondParams,
-  type ExternalAgentStartReviewParams,
-  type ExternalAgentStartReviewResult,
-  type ExternalAgentSteerParams,
-  type ExternalAgentSteerResult,
-  type ExternalAgentTurnParams,
-  type ExternalAgentTurnResult,
 } from '@mangostudio/shared/external-agents';
-import {
-  directoryHashDomainOf,
-  type RuntimeSettingsSourcesResult,
-} from '@mangostudio/shared/library';
+import { directoryHashDomainOf } from '@mangostudio/shared/library';
 import {
   CONSENT_DENIED_KIND,
   FileNotReadError,
@@ -39,119 +18,14 @@ import {
   PathAccessError,
   RUNTIME_EXTERNAL_AGENT_TOPIC,
   RUNTIME_TERMINAL_OUTPUT_TOPIC,
-  type RuntimeApplyPatchParams,
-  type RuntimeApplyPatchResult,
-  type RuntimeBeforeSnapshot,
   type RuntimeCapabilityManifest,
   RuntimeConsentDeniedError,
-  type RuntimeCreateFileParams,
-  type RuntimeCreateFileResult,
-  type RuntimeDeleteFileParams,
-  type RuntimeDeleteFileResult,
-  type RuntimeEditFileParams,
-  type RuntimeEditFileResult,
-  type RuntimeGhExecParams,
-  type RuntimeGhExecResult,
-  type RuntimeGitExecParams,
-  type RuntimeGitExecResult,
-  type RuntimeGlobParams,
-  type RuntimeGlobResult,
-  type RuntimeGrepParams,
-  type RuntimeGrepResult,
-  type RuntimeInstallCancelParams,
-  type RuntimeInstallRunParams,
-  type RuntimeInstallRunResult,
-  type RuntimeLibraryApplyParams,
-  type RuntimeLibraryApplyResult,
-  type RuntimeLibraryBackupsParams,
-  type RuntimeLibraryBackupsResult,
-  type RuntimeLibraryGcParams,
-  type RuntimeLibraryGcResult,
-  type RuntimeLibraryLocationsParams,
-  type RuntimeLibraryLocationsResult,
-  type RuntimeLibraryReadParams,
-  type RuntimeLibraryReadResult,
-  type RuntimeLibraryReadTreeParams,
-  type RuntimeLibraryReadTreeResult,
-  type RuntimeLibraryRemoveParams,
-  type RuntimeLibraryRemoveResult,
-  type RuntimeLibraryScanParams,
-  type RuntimeLibraryScanResult,
-  type RuntimeLibrarySettingsSourcesParams,
-  type RuntimeLibraryUndoParams,
-  type RuntimeLibraryUndoResult,
-  type RuntimeListDirectoryParams,
-  type RuntimeListDirectoryResult,
-  type RuntimeMcpAckResult,
-  type RuntimeMcpCallResult,
-  type RuntimeMcpCallToolParams,
-  type RuntimeMcpConnectParams,
-  type RuntimeMcpConnectResult,
-  type RuntimeMcpElicitResponseParams,
-  type RuntimeMcpGetPromptParams,
-  type RuntimeMcpListPromptsResult,
-  type RuntimeMcpListResourcesResult,
-  type RuntimeMcpListToolsResult,
-  type RuntimeMcpPromptResult,
-  type RuntimeMcpReadResourceParams,
-  type RuntimeMcpReadResourceResult,
-  type RuntimeMcpServerParams,
   type RuntimeMethod,
   type RuntimeMethodMap,
-  type RuntimeMoveFileParams,
-  type RuntimeMoveFileResult,
-  type RuntimeMutationResult,
   type RuntimePathPolicyParams,
   RuntimePolicyDeniedError,
-  type RuntimeProbeAgentClisParams,
-  type RuntimeProbeAgentClisResult,
-  type RuntimeProbeRuntimesParams,
-  type RuntimeProbeRuntimesResult,
-  type RuntimeProbeVersionManagersParams,
-  type RuntimeProbeVersionManagersResult,
-  type RuntimeReadFileParams,
-  type RuntimeReadFileResult,
-  type RuntimeReplaceRangeParams,
-  type RuntimeReplaceRangeResult,
-  type RuntimeShellResult,
-  type RuntimeShellRunParams,
-  type RuntimeSnapshotCaptureParams,
   RuntimeSnapshotConflictError,
-  type RuntimeSnapshotHashParams,
-  type RuntimeSnapshotHashResult,
-  type RuntimeSnapshotReadChunkParams,
-  type RuntimeSnapshotReadChunkResult,
-  type RuntimeSnapshotReleaseParams,
-  type RuntimeSnapshotReleaseResult,
-  type RuntimeSnapshotRevertParams,
-  type RuntimeSnapshotRevertResult,
-  type RuntimeSnapshotStageChunkParams,
-  type RuntimeSnapshotStageChunkResult,
-  type RuntimeTerminalAckParams,
-  type RuntimeTerminalAttachParams,
-  type RuntimeTerminalAttachResult,
-  type RuntimeTerminalCloseParams,
-  type RuntimeTerminalDetachParams,
-  type RuntimeTerminalListResult,
-  type RuntimeTerminalOpenParams,
-  type RuntimeTerminalOpenResult,
   type RuntimeTerminalOutputEvent,
-  type RuntimeTerminalResizeParams,
-  type RuntimeTerminalWriteParams,
-  type RuntimeUpdateBeginParams,
-  type RuntimeUpdateBeginResult,
-  type RuntimeUpdateChunkParams,
-  type RuntimeUpdateChunkResult,
-  type RuntimeUpdateCommitParams,
-  type RuntimeUpdateCommitResult,
-  type RuntimeWorkspaceBrowseParams,
-  type RuntimeWorkspaceBrowseResult,
-  type RuntimeWorkspaceResolveContainedParams,
-  type RuntimeWorkspaceResolveContainedResult,
-  type RuntimeWorkspaceValidateParams,
-  type RuntimeWorkspaceValidateResult,
-  type RuntimeWriteFileParams,
-  type RuntimeWriteFileResult,
   ShellExecutionError,
   StaleFileError,
   StaleLineNumbersError,
@@ -169,345 +43,208 @@ import { createTargetPaths, type TargetPaths } from './target-paths';
 
 const logger = createDiagnosticLogger('runtime-client');
 
-interface RuntimeFsClient {
-  readFile(params: RuntimeReadFileParams, options?: RequestOptions): Promise<RuntimeReadFileResult>;
-  writeFile(
-    params: RuntimeWriteFileParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeWriteFileResult>>;
-  createFile(
-    params: RuntimeCreateFileParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeCreateFileResult>>;
-  editFile(
-    params: RuntimeEditFileParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeEditFileResult>>;
-  replaceRange(
-    params: RuntimeReplaceRangeParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeReplaceRangeResult>>;
-  deleteFile(
-    params: RuntimeDeleteFileParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeDeleteFileResult>>;
-  moveFile(
-    params: RuntimeMoveFileParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeMoveFileResult>>;
-  listDirectory(
-    params: RuntimeListDirectoryParams,
-    options?: RequestOptions
-  ): Promise<RuntimeListDirectoryResult>;
-  glob(params: RuntimeGlobParams, options?: RequestOptions): Promise<RuntimeGlobResult>;
-  grep(params: RuntimeGrepParams, options?: RequestOptions): Promise<RuntimeGrepResult>;
-  applyPatch(
-    params: RuntimeApplyPatchParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMutationResult<RuntimeApplyPatchResult>>;
-}
-
-interface RuntimeShellClient {
-  run(params: RuntimeShellRunParams, options?: RequestOptions): Promise<RuntimeShellResult>;
-}
-
-interface RuntimeGitClient {
-  exec(params: RuntimeGitExecParams, options?: RequestOptions): Promise<RuntimeGitExecResult>;
-}
-
 /**
- * Two calls with one shape, because the runtime's consent gate reads the method
- * name and never the parameters: `exec` runs the read-only subcommands under
- * `git` consent, `mutate` runs the writing ones and additionally needs `shell`.
- * Choosing the wrong one here does not widen anything — the runtime keeps its
- * own allowlist per method and refuses the mismatch.
+ * One contract method as the facade exposes it. Params and result come from the contract, so a
+ * schema change reaches every caller through the typecheck.
  */
-interface RuntimeGhClient {
-  exec(params: RuntimeGhExecParams, options?: RequestOptions): Promise<RuntimeGhExecResult>;
-  mutate(params: RuntimeGhExecParams, options?: RequestOptions): Promise<RuntimeGhExecResult>;
-}
-
-interface RuntimeSnapshotClient {
-  capture(
-    params: RuntimeSnapshotCaptureParams,
-    options?: RequestOptions
-  ): Promise<RuntimeBeforeSnapshot>;
-  hash(
-    params: RuntimeSnapshotHashParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSnapshotHashResult>;
-  revert(
-    params: RuntimeSnapshotRevertParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSnapshotRevertResult>;
-  /** Reads one bounded slice of a capture the runtime staged (`before.stagedId`). */
-  readChunk(
-    params: RuntimeSnapshotReadChunkParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSnapshotReadChunkResult>;
-  /** Appends one in-order slice to an upload a later `snapshot.revert` names. */
-  stageChunk(
-    params: RuntimeSnapshotStageChunkParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSnapshotStageChunkResult>;
-  /** Drops a staged capture or upload; idempotent. */
-  release(
-    params: RuntimeSnapshotReleaseParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSnapshotReleaseResult>;
-}
-
-interface RuntimeWorkspaceClient {
-  browse(
-    params?: RuntimeWorkspaceBrowseParams,
-    options?: RequestOptions
-  ): Promise<RuntimeWorkspaceBrowseResult>;
-  validate(
-    params: RuntimeWorkspaceValidateParams,
-    options?: RequestOptions
-  ): Promise<RuntimeWorkspaceValidateResult>;
-  resolveContained(
-    params: RuntimeWorkspaceResolveContainedParams,
-    options?: RequestOptions
-  ): Promise<RuntimeWorkspaceResolveContainedResult>;
-}
-
-/**
- * One interactive shell on the target machine, addressed by a hub-minted
- * session id exactly like the external-agent client below.
- */
-interface RuntimeTerminalClient {
-  open(
-    params: RuntimeTerminalOpenParams,
-    options?: RequestOptions
-  ): Promise<RuntimeTerminalOpenResult>;
-  attach(
-    params: RuntimeTerminalAttachParams,
-    options?: RequestOptions
-  ): Promise<RuntimeTerminalAttachResult>;
-  detach(
-    params: RuntimeTerminalDetachParams,
-    options?: RequestOptions
-  ): Promise<{ readonly ok: true }>;
-  write(
-    params: RuntimeTerminalWriteParams,
-    options?: RequestOptions
-  ): Promise<{ readonly ok: true }>;
-  resize(
-    params: RuntimeTerminalResizeParams,
-    options?: RequestOptions
-  ): Promise<{ readonly ok: true }>;
-  ack(params: RuntimeTerminalAckParams, options?: RequestOptions): Promise<{ readonly ok: true }>;
-  close(
-    params: RuntimeTerminalCloseParams,
-    options?: RequestOptions
-  ): Promise<{ readonly ok: true }>;
-  list(options?: RequestOptions): Promise<RuntimeTerminalListResult>;
-  /**
-   * Subscribes to one session's output frames, filtered by `streamId` the way
-   * `RuntimeExternalAgentsClient.onEvent` filters by `sessionId`.
-   *
-   * The topic has no buffer and frames are dispatched synchronously, while a
-   * response only settles its promise a microtask later — so a frame the port
-   * delivers in the same read as the `terminal.attach` response reaches an
-   * empty listener set and is dropped. Subscribe *before* sending the request,
-   * not after it resolves.
-   */
-  onOutput(sessionId: string, listener: (event: RuntimeTerminalOutputEvent) => void): () => void;
-}
-
-/**
- * MCP sessions live on the target machine, so every method here addresses one
- * by `serverId` rather than holding a client: the hub owns the rows and the
- * secrets, the runtime owns the connection.
- */
-interface RuntimeMcpClient {
-  connect(
-    params: RuntimeMcpConnectParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpConnectResult>;
-  listTools(
-    params: RuntimeMcpServerParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpListToolsResult>;
-  callTool(
-    params: RuntimeMcpCallToolParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpCallResult>;
-  listResources(
-    params: RuntimeMcpServerParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpListResourcesResult>;
-  readResource(
-    params: RuntimeMcpReadResourceParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpReadResourceResult>;
-  listPrompts(
-    params: RuntimeMcpServerParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpListPromptsResult>;
-  getPrompt(
-    params: RuntimeMcpGetPromptParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpPromptResult>;
-  respondToElicitation(
-    params: RuntimeMcpElicitResponseParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpAckResult>;
-  disconnect(
-    params: RuntimeMcpServerParams,
-    options?: RequestOptions
-  ): Promise<RuntimeMcpAckResult>;
-}
-
-/** Vendor-agent sessions run on the target machine and are addressed by hub-minted session ids. */
-interface RuntimeExternalAgentsClient {
-  discover(
-    params: ExternalAgentDiscoverParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentDiscoverResult>;
-  open(params: ExternalAgentOpenParams, options?: RequestOptions): Promise<ExternalAgentOpenResult>;
-  turn(params: ExternalAgentTurnParams, options?: RequestOptions): Promise<ExternalAgentTurnResult>;
-  respond(
-    params: ExternalAgentRespondParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentAckResult>;
-  steer(
-    params: ExternalAgentSteerParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentSteerResult>;
-  /** A vendor-native review, delivered on the session's own event stream. */
-  startReview(
-    params: ExternalAgentStartReviewParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentStartReviewResult>;
-  cancel(
-    params: ExternalAgentCancelParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentAckResult>;
-  close(
-    params: ExternalAgentCloseParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentAckResult>;
-  refreshAccountUsage(
-    params: ExternalAgentRefreshAccountUsageParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentRefreshAccountUsageResult>;
-  /** The vendor's own conversation history on that machine, one page at a time. */
-  listSessions(
-    params: ExternalAgentListSessionsParams,
-    options?: RequestOptions
-  ): Promise<ExternalAgentListSessionsResult>;
-  /**
-   * Subscribes to one hub-owned session's events. Only the envelope frame is
-   * validated; `event` itself may be a type this build doesn't recognize.
-   */
-  onEvent(sessionId: string, listener: (event: ExternalAgentEventEnvelope) => void): () => void;
-}
-
-/**
- * Install execution on the target machine. The hub keeps the recipe, the audit
- * row and the decision to run at all; only the child process is over there.
- */
-interface RuntimeInstallClient {
-  run(params: RuntimeInstallRunParams, options?: RequestOptions): Promise<RuntimeInstallRunResult>;
-  cancel(
-    params: RuntimeInstallCancelParams,
-    options?: RequestOptions
-  ): Promise<{ readonly ok: true }>;
-}
-
-interface RuntimeUpdateClient {
-  begin(
-    params: RuntimeUpdateBeginParams,
-    options?: RequestOptions
-  ): Promise<RuntimeUpdateBeginResult>;
-  chunk(
-    params: RuntimeUpdateChunkParams,
-    options?: RequestOptions
-  ): Promise<RuntimeUpdateChunkResult>;
-  commit(
-    params: RuntimeUpdateCommitParams,
-    options?: RequestOptions
-  ): Promise<RuntimeUpdateCommitResult>;
-}
-
-/**
- * Toolchain detection on the target machine. Every method takes what the hub
- * decided — which ids to look for, which of them it could install, which Node
- * releases it knows about — and returns the same status shapes the umbrella has
- * always published, resolved against that machine's PATH rather than the hub's.
- */
-interface RuntimeProbingClient {
-  runtimes(
-    params: RuntimeProbeRuntimesParams,
-    options?: RequestOptions
-  ): Promise<RuntimeProbeRuntimesResult>;
-  versionManagers(
-    params: RuntimeProbeVersionManagersParams,
-    options?: RequestOptions
-  ): Promise<RuntimeProbeVersionManagersResult>;
-  agentClis(
-    params: RuntimeProbeAgentClisParams,
-    options?: RequestOptions
-  ): Promise<RuntimeProbeAgentClisResult>;
-}
-
-interface RuntimeLibraryClient {
-  scan(
-    params: RuntimeLibraryScanParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryScanResult>;
-  read(
-    params: RuntimeLibraryReadParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryReadResult>;
-  readTree(
-    params: RuntimeLibraryReadTreeParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryReadTreeResult>;
-  locations(
-    params?: RuntimeLibraryLocationsParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryLocationsResult>;
-  settingsSources(
-    params?: RuntimeLibrarySettingsSourcesParams,
-    options?: RequestOptions
-  ): Promise<RuntimeSettingsSourcesResult>;
-  apply(
-    params: RuntimeLibraryApplyParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryApplyResult>;
-  remove(
-    params: RuntimeLibraryRemoveParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryRemoveResult>;
-  undo(
-    params: RuntimeLibraryUndoParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryUndoResult>;
-  backups(
-    params: RuntimeLibraryBackupsParams,
-    options?: RequestOptions
-  ): Promise<RuntimeLibraryBackupsResult>;
-  gc(params: RuntimeLibraryGcParams, options?: RequestOptions): Promise<RuntimeLibraryGcResult>;
-}
+type RuntimeCall<K extends RuntimeMethod> = (
+  params: RuntimeMethodMap[K]['params'],
+  options?: RequestOptions
+) => Promise<RuntimeMethodMap[K]['result']>;
 
 /** Typed API-side facade over the transport-level runtime request multiplexer. */
 export class RuntimeClient {
-  readonly fs: RuntimeFsClient;
-  readonly shell: RuntimeShellClient;
-  readonly git: RuntimeGitClient;
-  readonly gh: RuntimeGhClient;
-  readonly install: RuntimeInstallClient;
-  readonly update: RuntimeUpdateClient;
-  readonly mcp: RuntimeMcpClient;
-  readonly externalAgents: RuntimeExternalAgentsClient;
-  readonly probing: RuntimeProbingClient;
-  readonly library: RuntimeLibraryClient;
-  readonly snapshot: RuntimeSnapshotClient;
-  readonly workspace: RuntimeWorkspaceClient;
-  readonly terminal: RuntimeTerminalClient;
+  readonly fs = {
+    readFile: this.call('fs.read-file'),
+    writeFile: this.call('fs.write-file'),
+    createFile: this.call('fs.create-file'),
+    editFile: this.call('fs.edit-file'),
+    replaceRange: this.call('fs.replace-range'),
+    deleteFile: this.call('fs.delete-file'),
+    moveFile: this.call('fs.move-file'),
+    listDirectory: this.call('fs.list-directory'),
+    glob: this.call('fs.glob'),
+    grep: this.call('fs.grep'),
+    applyPatch: this.call('fs.apply-patch'),
+  };
+  readonly shell = {
+    run: this.call('shell.run'),
+  };
+  readonly git = {
+    exec: this.call('git.exec'),
+  };
+  /**
+   * Two calls with one shape, because the runtime's consent gate reads the method
+   * name and never the parameters: `exec` runs the read-only subcommands under
+   * `git` consent, `mutate` runs the writing ones and additionally needs `shell`.
+   * Choosing the wrong one here does not widen anything — the runtime keeps its
+   * own allowlist per method and refuses the mismatch.
+   */
+  readonly gh = {
+    exec: this.call('gh.exec'),
+    mutate: this.call('gh.mutate'),
+  };
+  /**
+   * Install execution on the target machine. The hub keeps the recipe, the audit
+   * row and the decision to run at all; only the child process is over there.
+   */
+  readonly install = {
+    run: this.call('install.run'),
+    cancel: this.call('install.cancel'),
+  };
+  readonly update = {
+    begin: this.call('runtime.update.begin'),
+    chunk: this.call('runtime.update.chunk'),
+    commit: this.call('runtime.update.commit'),
+  };
+  /**
+   * MCP sessions live on the target machine, so every method here addresses one
+   * by `serverId` rather than holding a client: the hub owns the rows and the
+   * secrets, the runtime owns the connection.
+   */
+  readonly mcp = {
+    connect: this.call('mcp.connect'),
+    listTools: this.call('mcp.list-tools'),
+    callTool: this.call('mcp.call-tool'),
+    listResources: this.call('mcp.list-resources'),
+    readResource: this.call('mcp.read-resource'),
+    listPrompts: this.call('mcp.list-prompts'),
+    getPrompt: this.call('mcp.get-prompt'),
+    respondToElicitation: this.call('mcp.elicit-response'),
+    disconnect: this.call('mcp.disconnect'),
+  };
+  /** Vendor-agent sessions run on the target machine and are addressed by hub-minted session ids. */
+  readonly externalAgents = {
+    discover: this.call('external-agent.discover'),
+    open: this.call('external-agent.open'),
+    turn: this.call('external-agent.turn'),
+    respond: this.call('external-agent.respond'),
+    steer: this.call('external-agent.steer'),
+    /** A vendor-native review, delivered on the session's own event stream. */
+    startReview: this.call('external-agent.start-review'),
+    cancel: this.call('external-agent.cancel'),
+    close: this.call('external-agent.close'),
+    refreshAccountUsage: this.call('external-agent.refresh-account-usage'),
+    /** The vendor's own conversation history on that machine, one page at a time. */
+    listSessions: this.call('external-agent.list-sessions'),
+    /**
+     * Subscribes to one hub-owned session's events. Only the envelope frame is
+     * validated; `event` itself may be a type this build doesn't recognize.
+     */
+    onEvent: (
+      sessionId: string,
+      listener: (event: ExternalAgentEventEnvelope) => void
+    ): (() => void) =>
+      this.hub.onEvent((frame) => {
+        if (frame.topic !== RUNTIME_EXTERNAL_AGENT_TOPIC) return;
+        // Every open session adds a listener on this topic, so the cheap
+        // session match runs before the event-shape check below: a delta
+        // stream otherwise pays one full schema check per unrelated
+        // subscriber.
+        //
+        // The hub's session boundary already checked the *envelope* —
+        // sessionId, sequence, nativeTurnId — against
+        // `ExternalAgentEventEnvelopeFrameSchema` and would have closed the
+        // connection had it failed, so `frame.payload` is expected to be one
+        // here. The guard below stays anyway: a future test double, or a
+        // transport that forwards a frame without going through that
+        // boundary, must get an early return rather than a bare cast's
+        // `TypeError` reaching the session's own dispatch loop. `event`
+        // travels past that boundary unchecked on purpose: a runtime newer
+        // than this hub's copy of `ExternalAgentEventSchema` can emit a
+        // `type` this build has never heard of, and the envelope check must
+        // not conflate that with a corrupt frame — dropping either loses a
+        // sequence number nothing else will ever cover, so the *next*,
+        // perfectly ordinary event reads as a gap and ends the turn. See
+        // #964. Whether a *known* type's own shape is malformed is
+        // `withKnownEventChecked`'s job.
+        const envelope = frame.payload as ExternalAgentEventEnvelopeFrame | null;
+        if (envelope?.sessionId !== sessionId) return;
+        listener(withKnownEventChecked(envelope));
+      }),
+  };
+  /**
+   * Toolchain detection on the target machine. Every method takes what the hub
+   * decided — which ids to look for, which of them it could install, which Node
+   * releases it knows about — and returns the same status shapes the umbrella has
+   * always published, resolved against that machine's PATH rather than the hub's.
+   */
+  readonly probing = {
+    runtimes: this.call('probing.runtimes'),
+    versionManagers: this.call('probing.version-managers'),
+    agentClis: this.call('probing.agent-clis'),
+  };
+  readonly library = {
+    scan: this.call('library.scan'),
+    read: this.call('library.read'),
+    readTree: this.call('library.read-tree'),
+    locations: (
+      params: RuntimeMethodMap['library.locations']['params'] = {},
+      options?: RequestOptions
+    ) => this.request('library.locations', params, options),
+    settingsSources: (
+      params: RuntimeMethodMap['library.settings-sources']['params'] = {},
+      options?: RequestOptions
+    ) => this.request('library.settings-sources', params, options),
+    // Hub callers should pass an explicit timeoutMs (60_000 matches library reads).
+    apply: this.call('library.apply'),
+    remove: this.call('library.remove'),
+    undo: this.call('library.undo'),
+    backups: this.call('library.backups'),
+    gc: this.call('library.gc'),
+  };
+  readonly snapshot = {
+    capture: this.call('snapshot.capture'),
+    hash: this.call('snapshot.hash'),
+    revert: this.call('snapshot.revert'),
+    /** Reads one bounded slice of a capture the runtime staged (`before.stagedId`). */
+    readChunk: this.call('snapshot.read-chunk'),
+    /** Appends one in-order slice to an upload a later `snapshot.revert` names. */
+    stageChunk: this.call('snapshot.stage-chunk'),
+    /** Drops a staged capture or upload; idempotent. */
+    release: this.call('snapshot.release'),
+  };
+  readonly workspace = {
+    browse: (
+      params: RuntimeMethodMap['workspace.browse']['params'] = {},
+      options?: RequestOptions
+    ) => this.request('workspace.browse', params, options),
+    validate: this.call('workspace.validate'),
+    resolveContained: this.call('workspace.resolve-contained'),
+  };
+  /**
+   * One interactive shell on the target machine, addressed by a hub-minted
+   * session id exactly like the external-agent client above.
+   */
+  readonly terminal = {
+    open: this.call('terminal.open'),
+    attach: this.call('terminal.attach'),
+    detach: this.call('terminal.detach'),
+    write: this.call('terminal.write'),
+    resize: this.call('terminal.resize'),
+    ack: this.call('terminal.ack'),
+    close: this.call('terminal.close'),
+    list: (options?: RequestOptions) => this.request('terminal.list', {}, options),
+    /**
+     * Subscribes to one session's output frames, filtered by `streamId` the way
+     * `externalAgents.onEvent` filters by `sessionId`.
+     *
+     * The topic has no buffer and frames are dispatched synchronously, while a
+     * response only settles its promise a microtask later — so a frame the port
+     * delivers in the same read as the `terminal.attach` response reaches an
+     * empty listener set and is dropped. Subscribe *before* sending the request,
+     * not after it resolves.
+     */
+    onOutput: (
+      sessionId: string,
+      listener: (event: RuntimeTerminalOutputEvent) => void
+    ): (() => void) =>
+      this.hub.onEvent((frame) => {
+        if (frame.topic !== RUNTIME_TERMINAL_OUTPUT_TOPIC) return;
+        if (frame.streamId !== sessionId) return;
+        listener(frame.payload as RuntimeTerminalOutputEvent);
+      }),
+  };
   private targetPaths?: TargetPaths;
   private unenforcedContainment = false;
   private pathPolicyEnforced = false;
@@ -527,143 +264,6 @@ export class RuntimeClient {
     private readonly environmentId?: string
   ) {
     this.runtimeManifest = applyHubIsolationClaim(hub.manifest, hub.externalAgentIsolation);
-    this.fs = {
-      readFile: (params, options) => this.request('fs.read-file', params, options),
-      writeFile: (params, options) => this.request('fs.write-file', params, options),
-      createFile: (params, options) => this.request('fs.create-file', params, options),
-      editFile: (params, options) => this.request('fs.edit-file', params, options),
-      replaceRange: (params, options) => this.request('fs.replace-range', params, options),
-      deleteFile: (params, options) => this.request('fs.delete-file', params, options),
-      moveFile: (params, options) => this.request('fs.move-file', params, options),
-      listDirectory: (params, options) => this.request('fs.list-directory', params, options),
-      glob: (params, options) => this.request('fs.glob', params, options),
-      grep: (params, options) => this.request('fs.grep', params, options),
-      applyPatch: (params, options) => this.request('fs.apply-patch', params, options),
-    };
-    this.shell = {
-      run: (params, options) => this.request('shell.run', params, options),
-    };
-    this.git = {
-      exec: (params, options) => this.request('git.exec', params, options),
-    };
-    this.gh = {
-      exec: (params, options) => this.request('gh.exec', params, options),
-      mutate: (params, options) => this.request('gh.mutate', params, options),
-    };
-    this.mcp = {
-      connect: (params, options) => this.request('mcp.connect', params, options),
-      listTools: (params, options) => this.request('mcp.list-tools', params, options),
-      callTool: (params, options) => this.request('mcp.call-tool', params, options),
-      listResources: (params, options) => this.request('mcp.list-resources', params, options),
-      readResource: (params, options) => this.request('mcp.read-resource', params, options),
-      listPrompts: (params, options) => this.request('mcp.list-prompts', params, options),
-      getPrompt: (params, options) => this.request('mcp.get-prompt', params, options),
-      respondToElicitation: (params, options) =>
-        this.request('mcp.elicit-response', params, options),
-      disconnect: (params, options) => this.request('mcp.disconnect', params, options),
-    };
-    this.externalAgents = {
-      discover: (params, options) => this.request('external-agent.discover', params, options),
-      open: (params, options) => this.request('external-agent.open', params, options),
-      turn: (params, options) => this.request('external-agent.turn', params, options),
-      respond: (params, options) => this.request('external-agent.respond', params, options),
-      steer: (params, options) => this.request('external-agent.steer', params, options),
-      startReview: (params, options) =>
-        this.request('external-agent.start-review', params, options),
-      cancel: (params, options) => this.request('external-agent.cancel', params, options),
-      close: (params, options) => this.request('external-agent.close', params, options),
-      refreshAccountUsage: (params, options) =>
-        this.request('external-agent.refresh-account-usage', params, options),
-      listSessions: (params, options) =>
-        this.request('external-agent.list-sessions', params, options),
-      onEvent: (sessionId, listener) =>
-        this.hub.onEvent((frame) => {
-          if (frame.topic !== RUNTIME_EXTERNAL_AGENT_TOPIC) return;
-          // Every open session adds a listener on this topic, so the cheap
-          // session match runs before the event-shape check below: a delta
-          // stream otherwise pays one full schema check per unrelated
-          // subscriber.
-          //
-          // The hub's session boundary already checked the *envelope* —
-          // sessionId, sequence, nativeTurnId — against
-          // `ExternalAgentEventEnvelopeFrameSchema` and would have closed the
-          // connection had it failed, so `frame.payload` is expected to be one
-          // here. The guard below stays anyway: a future test double, or a
-          // transport that forwards a frame without going through that
-          // boundary, must get an early return rather than a bare cast's
-          // `TypeError` reaching the session's own dispatch loop. `event`
-          // travels past that boundary unchecked on purpose: a runtime newer
-          // than this hub's copy of `ExternalAgentEventSchema` can emit a
-          // `type` this build has never heard of, and the envelope check must
-          // not conflate that with a corrupt frame — dropping either loses a
-          // sequence number nothing else will ever cover, so the *next*,
-          // perfectly ordinary event reads as a gap and ends the turn. See
-          // #964. Whether a *known* type's own shape is malformed is
-          // `withKnownEventChecked`'s job.
-          const envelope = frame.payload as ExternalAgentEventEnvelopeFrame | null;
-          if (envelope?.sessionId !== sessionId) return;
-          listener(withKnownEventChecked(envelope));
-        }),
-    };
-    this.install = {
-      run: (params, options) => this.request('install.run', params, options),
-      cancel: (params, options) => this.request('install.cancel', params, options),
-    };
-    this.update = {
-      begin: (params, options) => this.request('runtime.update.begin', params, options),
-      chunk: (params, options) => this.request('runtime.update.chunk', params, options),
-      commit: (params, options) => this.request('runtime.update.commit', params, options),
-    };
-    this.probing = {
-      runtimes: (params, options) => this.request('probing.runtimes', params, options),
-      versionManagers: (params, options) =>
-        this.request('probing.version-managers', params, options),
-      agentClis: (params, options) => this.request('probing.agent-clis', params, options),
-    };
-    this.library = {
-      scan: (params, options) => this.request('library.scan', params, options),
-      read: (params, options) => this.request('library.read', params, options),
-      readTree: (params, options) => this.request('library.read-tree', params, options),
-      locations: (params = {}, options) => this.request('library.locations', params, options),
-      settingsSources: (params = {}, options) =>
-        this.request('library.settings-sources', params, options),
-      // Hub callers should pass an explicit timeoutMs (60_000 matches library reads).
-      apply: (params, options) => this.request('library.apply', params, options),
-      remove: (params, options) => this.request('library.remove', params, options),
-      undo: (params, options) => this.request('library.undo', params, options),
-      backups: (params, options) => this.request('library.backups', params, options),
-      gc: (params, options) => this.request('library.gc', params, options),
-    };
-    this.snapshot = {
-      capture: (params, options) => this.request('snapshot.capture', params, options),
-      hash: (params, options) => this.request('snapshot.hash', params, options),
-      revert: (params, options) => this.request('snapshot.revert', params, options),
-      readChunk: (params, options) => this.request('snapshot.read-chunk', params, options),
-      stageChunk: (params, options) => this.request('snapshot.stage-chunk', params, options),
-      release: (params, options) => this.request('snapshot.release', params, options),
-    };
-    this.workspace = {
-      browse: (params = {}, options) => this.request('workspace.browse', params, options),
-      validate: (params, options) => this.request('workspace.validate', params, options),
-      resolveContained: (params, options) =>
-        this.request('workspace.resolve-contained', params, options),
-    };
-    this.terminal = {
-      open: (params, options) => this.request('terminal.open', params, options),
-      attach: (params, options) => this.request('terminal.attach', params, options),
-      detach: (params, options) => this.request('terminal.detach', params, options),
-      write: (params, options) => this.request('terminal.write', params, options),
-      resize: (params, options) => this.request('terminal.resize', params, options),
-      ack: (params, options) => this.request('terminal.ack', params, options),
-      close: (params, options) => this.request('terminal.close', params, options),
-      list: (options) => this.request('terminal.list', {}, options),
-      onOutput: (sessionId, listener) =>
-        this.hub.onEvent((frame) => {
-          if (frame.topic !== RUNTIME_TERMINAL_OUTPUT_TOPIC) return;
-          if (frame.streamId !== sessionId) return;
-          listener(frame.payload as RuntimeTerminalOutputEvent);
-        }),
-    };
   }
 
   get manifest(): RuntimeCapabilityManifest {
@@ -758,6 +358,11 @@ export class RuntimeClient {
    */
   onClose(listener: () => void): () => void {
     return this.hub.onClose(listener);
+  }
+
+  /** The facade function for `method`, sent through {@link request} like every other call. */
+  private call<K extends RuntimeMethod>(method: K): RuntimeCall<K> {
+    return (params, options) => this.request(method, params, options);
   }
 
   private async request<K extends RuntimeMethod>(

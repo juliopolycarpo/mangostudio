@@ -32,13 +32,15 @@ import {
   getRuntimeClient,
   localLaunchFailure,
   type LocalRuntimeOpenOptions,
-  type ManagedRuntimeConnection,
   MANIFEST_REFRESH_TIMEOUT_MS,
-  type RuntimeConnectContext,
   RuntimeConnectionManager,
   type RuntimeEnvironmentConnector,
   setRuntimeConnectionManagerForTests,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type {
+  ManagedRuntimeConnection,
+  RuntimeConnectContext,
+} from '../../../src/services/runtime-client/runtime-connector';
 import { RuntimeDiscoveryCache } from '../../../src/services/runtime-client/runtime-discovery-cache';
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { advanceFakeClock } from '../../support/fake-clock';

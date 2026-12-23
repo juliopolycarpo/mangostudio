@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
 import {
-  type ManagedRuntimeConnection,
   RuntimeConnectionManager,
   type RuntimeEnvironmentConnector,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../src/services/runtime-client/runtime-connector';
 
 /** A warmup opener that returns only after cancellation, with a separately gated close. */
 class PendingRuntimeOpener {

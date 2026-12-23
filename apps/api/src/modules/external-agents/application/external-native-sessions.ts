@@ -60,7 +60,7 @@ import { getRuntimeClient, type RuntimeClient } from '../../../services/runtime-
 import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { generateId } from '../../../utils/id';
 import { toPublicChat } from '../../chats/application/public-chat';
-import { createChat, getOwnedChat, updateChat } from '../../chats/infrastructure/chat-repository';
+import { createChat } from '../../chats/infrastructure/chat-repository';
 import { insertMessage } from '../../messages/infrastructure/message-repository';
 import {
   acquireAdoptionLease,
@@ -379,20 +379,16 @@ export function createExternalNativeSessionService(
 
       const runAdoption = () =>
         db.transaction().execute(async (trx) => {
+          // An adopted chat has made no permission choice of its own, exactly
+          // like a forked one. The vendor's own session settings are the
+          // vendor's; MangoStudio's pair starts at its default.
           const chat = await createChat(
-            { title: '', userId: input.userId, environmentId: input.environmentId },
-            trx
-          );
-          await updateChat(
-            chat.id,
-            input.userId,
             {
+              title: '',
+              userId: input.userId,
+              environmentId: input.environmentId,
               runner: { kind: 'external', targetId: expected.targetId },
               workdir: canonicalWorkspacePath,
-              // An adopted chat has made no permission choice of its own, exactly
-              // like a forked one. The vendor's own session settings are the
-              // vendor's; MangoStudio's pair starts at its default.
-              runnerPermissions: {},
             },
             trx
           );
@@ -405,7 +401,7 @@ export function createExternalNativeSessionService(
             targetId: expected.targetId,
             nativeSessionId: session.nativeSessionId,
           };
-          const lease = await acquireAdoptionLease(
+          const acquired = await acquireAdoptionLease(
             {
               ...nativeSession,
               userId: input.userId,
@@ -418,7 +414,7 @@ export function createExternalNativeSessionService(
           // A free lease is not a free session: a chat that stays on a warm session outlives its
           // lease, and one that started the conversation itself never took one. Asked after the
           // lease is taken, so a chat that starts resuming meanwhile sees that lease.
-          if (!lease.acquired || sessions.holdsNativeSession(nativeSession)) {
+          if (!acquired || sessions.holdsNativeSession(nativeSession)) {
             throw new AdoptionLeaseHeldError();
           }
 
@@ -467,22 +463,11 @@ export function createExternalNativeSessionService(
             trx
           );
 
-          const stored = await getOwnedChat(chat.id, input.userId, trx);
-          if (!stored) throw new Error(`Adopted chat "${chat.id}" was not readable after write.`);
-          return { chat, stored };
+          return chat;
         });
 
       try {
-        const { chat, stored } = await runAdoption();
-        return {
-          ok: true,
-          chat: toPublicChat({
-            ...chat,
-            runner: stored.runner,
-            runnerPermissions: stored.runnerPermissions,
-            workdir: canonicalWorkspacePath,
-          }),
-        };
+        return { ok: true, chat: toPublicChat(await runAdoption()) };
       } catch (error) {
         if (error instanceof AdoptionLeaseHeldError) {
           return { ok: false, code: 'held', message: error.message };
