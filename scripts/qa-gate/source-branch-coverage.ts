@@ -1,36 +1,19 @@
 import * as ts from '@typescript/typescript6';
 
-import type { CoveredSource } from './lcov-sources';
+import {
+  addTotals,
+  type CoverageTotals,
+  type CoveredSource,
+  lineOf,
+  maxHitsInNode,
+} from './lcov-sources';
 import { type CoverageBucket, coverageBucket } from './parse-lcov';
-
-interface BranchTotals {
-  readonly total: number;
-  readonly covered: number;
-}
 
 const SHORT_CIRCUIT_OPERATORS = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.AmpersandAmpersandToken,
   ts.SyntaxKind.BarBarToken,
   ts.SyntaxKind.QuestionQuestionToken,
 ]);
-
-const lineOf = (sourceFile: ts.SourceFile, position: number): number => {
-  return sourceFile.getLineAndCharacterOfPosition(position).line + 1;
-};
-
-const maxHitsInNode = (
-  sourceFile: ts.SourceFile,
-  lineHits: ReadonlyMap<number, number>,
-  node: ts.Node
-): number => {
-  const start = lineOf(sourceFile, node.getStart(sourceFile));
-  const end = lineOf(sourceFile, node.getEnd());
-  let maxHits = 0;
-  for (let line = start; line <= end; line++) {
-    maxHits = Math.max(maxHits, lineHits.get(line) ?? 0);
-  }
-  return maxHits;
-};
 
 const statementCovered = (
   sourceFile: ts.SourceFile,
@@ -72,7 +55,7 @@ const countIfStatement = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>,
   node: ts.IfStatement
-): BranchTotals => {
+): CoverageTotals => {
   const thenCovered = statementCovered(sourceFile, lineHits, node.thenStatement);
   const elseCovered = node.elseStatement
     ? statementCovered(sourceFile, lineHits, node.elseStatement)
@@ -84,7 +67,7 @@ const countConditionalExpression = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>,
   node: ts.ConditionalExpression
-): BranchTotals => ({
+): CoverageTotals => ({
   total: 2,
   covered:
     Number(maxHitsInNode(sourceFile, lineHits, node.whenTrue) > 0) +
@@ -95,7 +78,7 @@ const countSwitchStatement = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>,
   node: ts.SwitchStatement
-): BranchTotals => {
+): CoverageTotals => {
   let covered = 0;
   for (const clause of node.caseBlock.clauses) {
     const hit = clause.statements.some(
@@ -111,34 +94,30 @@ const countShortCircuit = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>,
   node: ts.BinaryExpression
-): BranchTotals => {
+): CoverageTotals => {
   const leftLine = lineOf(sourceFile, node.left.getStart(sourceFile));
   const leftHits = lineHits.get(leftLine) ?? 0;
   const rightHits = maxHitsInNode(sourceFile, lineHits, node.right);
   return { total: 2, covered: Number(rightHits > 0) + Number(leftHits > rightHits) };
 };
 
-const add = (left: BranchTotals, right: BranchTotals): BranchTotals => ({
-  total: left.total + right.total,
-  covered: left.covered + right.covered,
-});
-
 const countBranches = (
   sourceFile: ts.SourceFile,
   lineHits: ReadonlyMap<number, number>,
   node: ts.Node = sourceFile
-): BranchTotals => {
-  let totals: BranchTotals = { total: 0, covered: 0 };
-  if (ts.isIfStatement(node)) totals = add(totals, countIfStatement(sourceFile, lineHits, node));
+): CoverageTotals => {
+  let totals: CoverageTotals = { total: 0, covered: 0 };
+  if (ts.isIfStatement(node))
+    totals = addTotals(totals, countIfStatement(sourceFile, lineHits, node));
   if (ts.isConditionalExpression(node))
-    totals = add(totals, countConditionalExpression(sourceFile, lineHits, node));
+    totals = addTotals(totals, countConditionalExpression(sourceFile, lineHits, node));
   if (ts.isSwitchStatement(node))
-    totals = add(totals, countSwitchStatement(sourceFile, lineHits, node));
+    totals = addTotals(totals, countSwitchStatement(sourceFile, lineHits, node));
   if (ts.isBinaryExpression(node) && SHORT_CIRCUIT_OPERATORS.has(node.operatorToken.kind)) {
-    totals = add(totals, countShortCircuit(sourceFile, lineHits, node));
+    totals = addTotals(totals, countShortCircuit(sourceFile, lineHits, node));
   }
   node.forEachChild((child) => {
-    totals = add(totals, countBranches(sourceFile, lineHits, child));
+    totals = addTotals(totals, countBranches(sourceFile, lineHits, child));
   });
   return totals;
 };
@@ -148,10 +127,10 @@ const countBranches = (
 export const sourceBranchCoverageFromSources = (
   sources: readonly CoveredSource[]
 ): CoverageBucket => {
-  let totals: BranchTotals = { total: 0, covered: 0 };
+  let totals: CoverageTotals = { total: 0, covered: 0 };
 
   for (const { sourceFile, lineHits } of sources) {
-    totals = add(totals, countBranches(sourceFile, lineHits));
+    totals = addTotals(totals, countBranches(sourceFile, lineHits));
   }
 
   return coverageBucket(totals.total, totals.covered);

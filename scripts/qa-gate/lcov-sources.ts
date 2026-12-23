@@ -113,3 +113,33 @@ export const readCoveredSources = async (
   }
   return sources;
 };
+
+/** Covered and total counts summed over sources. */
+export interface CoverageTotals {
+  readonly total: number;
+  readonly covered: number;
+}
+
+export const addTotals = (left: CoverageTotals, right: CoverageTotals): CoverageTotals => ({
+  total: left.total + right.total,
+  covered: left.covered + right.covered,
+});
+
+/** The 1-based line of `position`, the numbering LCOV uses. */
+export const lineOf = (sourceFile: ts.SourceFile, position: number): number =>
+  sourceFile.getLineAndCharacterOfPosition(position).line + 1;
+
+/** The highest hit count of the lines `node` spans; 0 when none has a record. */
+export const maxHitsInNode = (
+  sourceFile: ts.SourceFile,
+  lineHits: ReadonlyMap<number, number>,
+  node: ts.Node
+): number => {
+  const start = lineOf(sourceFile, node.getStart(sourceFile));
+  const end = lineOf(sourceFile, node.getEnd());
+  let max = 0;
+  for (let line = start; line <= end; line++) {
+    max = Math.max(max, lineHits.get(line) ?? 0);
+  }
+  return max;
+};
