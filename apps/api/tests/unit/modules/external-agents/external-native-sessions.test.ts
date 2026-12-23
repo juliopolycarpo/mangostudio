@@ -8,12 +8,17 @@ import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-age
 
 import { getDb } from '../../../../src/db/database';
 import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
+import { createChat } from '../../../../src/modules/chats/infrastructure/chat-repository';
 import type { ExternalAgentDiscoveryService } from '../../../../src/modules/external-agents/application/external-agent-discovery';
 import { createExternalIdentityIsolationRegistry } from '../../../../src/modules/external-agents/application/external-identity-isolation';
 import {
   createExternalNativeSessionService,
   EXTERNAL_SESSION_ADOPTED_EVENT,
 } from '../../../../src/modules/external-agents/application/external-native-sessions';
+import {
+  createExternalSessionManager,
+  type EnsureExternalSessionInput,
+} from '../../../../src/modules/external-agents/application/external-session-manager';
 import { readAdoptionLease } from '../../../../src/modules/external-agents/infrastructure/external-session-adoption-lease-repository';
 import { readContinuation } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 import {
@@ -76,6 +81,10 @@ function serviceFor(
   const isolationRegistry = createExternalIdentityIsolationRegistry({
     sessions: { reapScope: () => Promise.resolve() },
   });
+  const sessions = createExternalSessionManager({
+    resolveRuntimeClient: () => Promise.resolve(runtime.client),
+    ...(options.now ? { now: options.now } : {}),
+  });
   const service = createExternalNativeSessionService({
     discovery: discoveryOf(...(options.agents ?? [descriptor()])),
     resolveRuntimeClient: () =>
@@ -87,9 +96,33 @@ function serviceFor(
               : runtime.client
           ),
     isolationRegistry,
+    sessions,
     ...(options.now ? { now: options.now } : {}),
   });
-  return { service, runtime };
+  return { service, runtime, sessions };
+}
+
+/** What the turn controller asks for on the first send of a chat adopted from {@link session}. */
+function sessionInput(chatId: string): EnsureExternalSessionInput {
+  return {
+    userId,
+    chatId,
+    environmentId: 'local',
+    targetId: 'codex',
+    canonicalWorkspacePath: '/work/repo',
+    vendorAccountFingerprint: 'account-a',
+    credentialHomeFingerprint: 'sha256:home-a',
+    configuration: { level: 'default', routing: 'user', workspaceRoots: ['/work/repo'] },
+  };
+}
+
+async function chatIds(): Promise<string[]> {
+  const rows = await getDb()
+    .selectFrom('chats')
+    .select('id')
+    .where('userId', '=', userId)
+    .execute();
+  return rows.map((row) => row.id);
 }
 
 beforeEach(async () => {
@@ -271,6 +304,44 @@ describe('external native session adoption', () => {
       .where('userId', '=', userId)
       .execute();
     expect(chats).toHaveLength(1);
+  });
+
+  it('refuses a session another chat has had open for longer than the lease lasts', async () => {
+    let clock = 1_000;
+    const row = session();
+    const { service, sessions } = serviceFor({
+      runtime: {
+        nativeSessionId: row.nativeSessionId,
+        listSessions: () => ({ sessions: [row] }),
+      },
+      now: () => clock,
+    });
+    const first = await service.adopt({ userId, environmentId: 'local', session: row });
+    if (!first.ok) throw new Error(`expected an adopted chat | received: ${first.code}`);
+    await sessions.ensureSession(sessionInput(first.chat.id));
+
+    clock += 24 * 60 * 60_000;
+
+    const second = await service.adopt({ userId, environmentId: 'local', session: row });
+    expect(second).toMatchObject({ ok: false, code: 'held' });
+    expect(await chatIds()).toEqual([first.chat.id]);
+  });
+
+  it('refuses a live session MangoStudio started itself, which never had a lease', async () => {
+    const row = session();
+    const { service, sessions } = serviceFor({
+      runtime: {
+        nativeSessionId: row.nativeSessionId,
+        listSessions: () => ({ sessions: [row] }),
+      },
+    });
+    const chat = await createChat({ title: '', userId, environmentId: 'local' }, getDb());
+    await sessions.ensureSession(sessionInput(chat.id));
+
+    const adopted = await service.adopt({ userId, environmentId: 'local', session: row });
+
+    expect(adopted).toMatchObject({ ok: false, code: 'held' });
+    expect(await chatIds()).toEqual([chat.id]);
   });
 
   it('lets an expired lease be re-acquired', async () => {

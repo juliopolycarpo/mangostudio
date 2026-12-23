@@ -68,6 +68,7 @@ import {
   type ExternalIdentityIsolationRegistry,
   externalIdentityIsolationRegistry,
 } from './external-identity-isolation';
+import { type ExternalSessionManager, externalSessionManager } from './external-session-manager';
 
 /** How long one listing call may take, including a cold vendor start. */
 const LIST_TIMEOUT_MS = 30_000;
@@ -153,6 +154,8 @@ export interface ExternalNativeSessionDependencies {
   readonly discovery?: Pick<ExternalAgentDiscoveryService, 'listExternalAgents'>;
   readonly resolveRuntimeClient?: typeof getRuntimeClient;
   readonly isolationRegistry?: ExternalIdentityIsolationRegistry;
+  /** Asked whether a chat has the session open, which a lease that lapsed cannot say. */
+  readonly sessions?: Pick<ExternalSessionManager, 'holdsNativeSession'>;
   readonly db?: () => Kysely<Database>;
   readonly now?: () => number;
   readonly newMessageId?: () => string;
@@ -169,6 +172,7 @@ export function createExternalNativeSessionService(
   const discovery = dependencies.discovery ?? externalAgentDiscoveryService;
   const resolveRuntimeClient = dependencies.resolveRuntimeClient ?? getRuntimeClient;
   const isolationRegistry = dependencies.isolationRegistry ?? externalIdentityIsolationRegistry;
+  const sessions = dependencies.sessions ?? externalSessionManager;
   const resolveDb = dependencies.db ?? getDb;
   const now = dependencies.now ?? Date.now;
   const newMessageId = dependencies.newMessageId ?? generateId;
@@ -377,11 +381,14 @@ export function createExternalNativeSessionService(
           // The lease is taken inside the transaction that creates the chat, so
           // a refused claim cannot leave a chat behind pointing at a session
           // this hub was just told it may not have.
+          const nativeSession = {
+            environmentId: input.environmentId,
+            targetId: expected.targetId,
+            nativeSessionId: session.nativeSessionId,
+          };
           const lease = await acquireAdoptionLease(
             {
-              environmentId: input.environmentId,
-              targetId: expected.targetId,
-              nativeSessionId: session.nativeSessionId,
+              ...nativeSession,
               userId: input.userId,
               chatId: chat.id,
               acquiredAt: timestamp,
@@ -389,7 +396,12 @@ export function createExternalNativeSessionService(
             },
             trx
           );
-          if (!lease.acquired) throw new AdoptionLeaseHeldError();
+          // A free lease is not a free session: a chat that stays on a warm session outlives its
+          // lease, and one that started the conversation itself never took one. Asked after the
+          // lease is taken, so a chat that starts resuming meanwhile sees that lease.
+          if (!lease.acquired || sessions.holdsNativeSession(nativeSession)) {
+            throw new AdoptionLeaseHeldError();
+          }
 
           // The native session id goes here and nowhere else. The chat's runner
           // is user-set and client-visible; which vendor conversation it

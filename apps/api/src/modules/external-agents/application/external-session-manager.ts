@@ -66,6 +66,8 @@ import {
 } from '../domain/external-runtime-session-state';
 import {
   EXTERNAL_ADOPTION_LEASE_TTL_MS,
+  type ExternalAdoptionLeaseKey,
+  readAdoptionLease,
   refreshAdoptionLease,
   releaseAdoptionLease,
 } from '../infrastructure/external-session-adoption-lease-repository';
@@ -137,6 +139,20 @@ export class ExternalSessionOpenStoppedError extends Error {
   constructor(chatId: string) {
     super(`The external session for chat "${chatId}" was not opened: its turn was stopped.`);
     this.name = 'ExternalSessionOpenStoppedError';
+  }
+}
+
+/**
+ * The conversation this chat adopted is open in another MangoStudio chat, so it was not opened here.
+ *
+ * Only an adoption the vendor has not confirmed yet ends this way: the user picked that conversation
+ * by name, and a new one in its place would be the wrong answer. Any other chat starts a new
+ * conversation and says so.
+ */
+export class ExternalSessionHeldError extends Error {
+  constructor(chatId: string) {
+    super(`The session adopted by chat "${chatId}" is already open in another MangoStudio chat.`);
+    this.name = 'ExternalSessionHeldError';
   }
 }
 
@@ -268,11 +284,12 @@ export interface ExternalSessionHandle {
    * What this session's open says about the chat's earlier conversation, once.
    *
    * Returns `nonresumable` when the hub deliberately opened a new conversation because the
-   * stored one is not safe to resume, `unavailable` when the open asked the agent to resume and
-   * it said it could not, and nothing otherwise (a harness whose resume is confirmed lazily,
-   * Claude, says nothing at open: its `resumed: false` means unconfirmed, not failed). The first
-   * call takes the answer: the turn that first uses the session reports it, and later turns on
-   * the same session continue the conversation that turn started.
+   * stored one is not safe to resume or another chat has taken it over, `unavailable` when the
+   * open asked the agent to resume and it said it could not, and nothing otherwise (a harness
+   * whose resume is confirmed lazily, Claude, says nothing at open: its `resumed: false` means
+   * unconfirmed, not failed). The first call takes the answer: the turn that first uses the
+   * session reports it, and later turns on the same session continue the conversation that turn
+   * started.
    */
   takeConversationReset(): ExternalConversationResetReason | undefined;
   readonly effectiveConfiguration: ExternalAgentConfiguration;
@@ -406,6 +423,13 @@ export interface ExternalSessionManager {
     scope: ExternalChatHoldScope,
     onReap: (reason: ExternalTurnTerminalReason) => void
   ): () => void;
+  /**
+   * Whether a chat has this vendor conversation open, or is opening a session to resume it.
+   *
+   * The adoption lease cannot answer that: it is refreshed only by an open, so it lapses under a
+   * session that stays warm, and a conversation MangoStudio started itself never had one.
+   */
+  holdsNativeSession(key: ExternalAdoptionLeaseKey): boolean;
   liveSessionCount(): number;
 }
 
@@ -467,6 +491,17 @@ function sameBinding(left: ExternalSessionBinding, right: ExternalSessionBinding
   );
 }
 
+function sameNativeSession(
+  left: ExternalAdoptionLeaseKey,
+  right: ExternalAdoptionLeaseKey
+): boolean {
+  return (
+    left.environmentId === right.environmentId &&
+    left.targetId === right.targetId &&
+    left.nativeSessionId === right.nativeSessionId
+  );
+}
+
 export function createExternalSessionManager(
   options: ExternalSessionManagerOptions = {}
 ): ExternalSessionManager {
@@ -521,6 +556,8 @@ export function createExternalSessionManager(
       readonly signal: AbortSignal | undefined;
     }
   >();
+  /** The vendor conversation each in-flight open is resuming, by chat. Cleared as the open settles. */
+  const resuming = new Map<string, ExternalAdoptionLeaseKey>();
   /**
    * Bumped by every reap. An open is slow — it starts a process on someone
    * else's machine — and a consent revocation or a chat deletion landing while
@@ -741,6 +778,42 @@ export function createExternalSessionManager(
     if (record) await closeRemote(record, waitMs);
   }
 
+  function isHeldByChatOtherThan(
+    chatId: string | undefined,
+    key: ExternalAdoptionLeaseKey
+  ): boolean {
+    for (const [holder, record] of sessions) {
+      const { environmentId, targetId } = record.binding;
+      const { nativeSessionId } = record.open;
+      const open = { environmentId, targetId, nativeSessionId };
+      if (holder !== chatId && sameNativeSession(open, key)) return true;
+    }
+    for (const [holder, claimed] of resuming) {
+      if (holder !== chatId && sameNativeSession(claimed, key)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Claims a stored conversation for the open that is about to resume it, or answers `false` when
+   * another chat has it: adopted under a lease that is still current, or open right now.
+   *
+   * The claim is made before the lease is read, and an adoption takes its lease before it asks
+   * {@link ExternalSessionManager.holdsNativeSession}, so when the two race one of them sees the other.
+   */
+  async function claimForResume(
+    chatId: string,
+    key: ExternalAdoptionLeaseKey,
+    db: Kysely<Database>
+  ): Promise<boolean> {
+    if (isHeldByChatOtherThan(chatId, key)) return false;
+    resuming.set(chatId, key);
+    const lease = await readAdoptionLease(key, db);
+    if (!lease || lease.chatId === chatId || lease.expiresAt <= now()) return true;
+    resuming.delete(chatId);
+    return false;
+  }
+
   /**
    * What an open says about the earlier conversation: `nonresumable` when the hub chose a new
    * one, `unavailable` when it asked the agent to resume and the agent declined by name.
@@ -782,9 +855,17 @@ export function createExternalSessionManager(
     }
     // A conversation marked unsafe to resume is not offered to the vendor: resuming it could
     // carry on a turn the user stopped. The open starts a new one and the turn says so.
-    const startsFresh =
+    const unsafeToResume =
       matching?.unresumable === true ||
       (matching !== undefined && unwrittenMarks.get(input.chatId) === matching.runtimeSessionId);
+    // Nor is one another chat took over since this chat last had it open: resuming it would put two
+    // chats' turns into one vendor transcript.
+    const heldElsewhere =
+      matching !== undefined &&
+      !unsafeToResume &&
+      !(await claimForResume(input.chatId, matching, db));
+    if (heldElsewhere && matching.pendingAdoption) throw new ExternalSessionHeldError(input.chatId);
+    const startsFresh = unsafeToResume || heldElsewhere;
     if (startsFresh) await releaseAdoptionLease(input.chatId, db);
     const resumable = startsFresh ? undefined : matching;
 
@@ -951,6 +1032,7 @@ export function createExternalSessionManager(
 
       const pending = ensureSession(input).finally(() => {
         if (opening.get(input.chatId)?.promise === pending) opening.delete(input.chatId);
+        resuming.delete(input.chatId);
       });
       opening.set(input.chatId, { promise: pending, binding: input, signal: input.signal });
       return pending;
@@ -1042,6 +1124,10 @@ export function createExternalSessionManager(
       if (failures.length > 1) {
         throw new AggregateError(failures, 'Several external session reaps failed at shutdown.');
       }
+    },
+
+    holdsNativeSession(key) {
+      return isHeldByChatOtherThan(undefined, key);
     },
 
     liveSessionCount() {

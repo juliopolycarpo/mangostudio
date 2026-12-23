@@ -900,6 +900,12 @@ Three properties adoption needs beyond the listing itself:
   refreshed while the chat keeps opening sessions and released when its continuation is dropped. It
   cannot see the user's own terminal — nothing on the hub can — but it makes the half MangoStudio
   owns single-writer, and gives adoption somewhere to refuse rather than a race to lose.
+  A lease lapses under a session that stays open, and a conversation MangoStudio started never had
+  one, so adoption also asks the session manager and refuses a session any chat has open or is
+  opening. The reverse is checked when a chat resumes its stored conversation: if another chat
+  holds the lease or has it open, the resume starts a new conversation and reports
+  `conversationReset: nonresumable`. An adoption the vendor has not confirmed fails instead,
+  because adoption is strict.
 
 Listing is guarded exactly like a turn, with one addition: without an isolation attestation it is
 not offered at all. Showing another OS user's conversation titles is a worse disclosure than
