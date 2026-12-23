@@ -11,6 +11,7 @@ import {
 import { getDb } from '../../db/database';
 import type { FileCheckpointRowSource } from '../../db/types';
 import { getConfig } from '../../lib/config';
+import { createKeyedLock } from '../../lib/keyed-lock';
 import { createDiagnosticLogger } from '../../lib/logger';
 import {
   messageStagedUsage,
@@ -38,7 +39,7 @@ import type { ToolContext } from './types';
 const BINARY_SNIFF_BYTES = 8192;
 const BEFORE_MAX_BYTES = 128 * 1024;
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
-const persistenceLockTails = new Map<string, Promise<void>>();
+const persistenceLock = createKeyedLock();
 const logger = createDiagnosticLogger('file-checkpoints');
 
 /**
@@ -504,25 +505,10 @@ async function withPersistenceLocks<T>(
   const releases: Array<() => void> = [];
   try {
     for (const path of [...new Set(paths)].sort()) {
-      releases.push(await acquirePersistenceLock(path));
+      releases.push(await persistenceLock.acquire(path));
     }
     return await execute();
   } finally {
     for (let index = releases.length - 1; index >= 0; index--) releases[index]?.();
   }
-}
-
-async function acquirePersistenceLock(path: string): Promise<() => void> {
-  const previous = persistenceLockTails.get(path) ?? Promise.resolve();
-  let releaseGate: () => void = () => undefined;
-  const gate = new Promise<void>((resolve) => {
-    releaseGate = resolve;
-  });
-  const tail = previous.then(() => gate);
-  persistenceLockTails.set(path, tail);
-  await previous;
-  return () => {
-    releaseGate();
-    if (persistenceLockTails.get(path) === tail) persistenceLockTails.delete(path);
-  };
 }
