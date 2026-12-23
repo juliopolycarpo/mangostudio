@@ -735,9 +735,6 @@ async fn gh_without_waiting(
     }
 }
 
-/// The channel a background `--version` run reports its outcome on.
-type ProbeOutcome = tokio::sync::watch::Receiver<Option<GitAvailability>>;
-
 /// One `--version` run started without anyone waiting for it.
 struct InFlightProbe {
     executable: PathBuf,
@@ -745,30 +742,15 @@ struct InFlightProbe {
     /// a caller that saw the same file: a binary replaced mid-run would
     /// otherwise hand the old version to the new one.
     fingerprint: Option<String>,
-    outcome: ProbeOutcome,
-    /// Callers blocked on `outcome` right now.
-    waiting: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The run's own sender, cloned: a caller subscribes to wait on it. The
+    /// entry leaves with its task ([`BackgroundProbeEntry`]), so this clone
+    /// cannot keep the channel open for a run that ended without reporting.
+    outcome: tokio::sync::watch::Sender<Option<GitAvailability>>,
 }
 
 impl InFlightProbe {
     fn is_for(&self, executable: &Path, fingerprint: Option<&str>) -> bool {
         self.executable == executable && self.fingerprint.as_deref() == fingerprint
-    }
-}
-
-/// Counts one caller as waiting on a run for as long as it lives.
-struct Waiting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-impl Waiting {
-    fn begin(counter: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
-        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Self(counter)
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -805,14 +787,13 @@ impl BackgroundProbes {
         {
             return None;
         }
-        let (sender, outcome) = tokio::sync::watch::channel(None);
+        let outcome = tokio::sync::watch::Sender::new(None);
         entries.push(InFlightProbe {
             executable: executable.to_path_buf(),
             fingerprint: fingerprint.map(str::to_owned),
-            outcome,
-            waiting: std::sync::Arc::default(),
+            outcome: outcome.clone(),
         });
-        Some(sender)
+        Some(outcome)
     }
 
     fn remove(&self, executable: &Path, fingerprint: Option<&str>) {
@@ -837,13 +818,8 @@ impl BackgroundProbes {
             .entries()
             .iter()
             .find(|probe| probe.is_for(executable, fingerprint))
-            .map(|probe| {
-                (
-                    probe.outcome.clone(),
-                    Waiting::begin(std::sync::Arc::clone(&probe.waiting)),
-                )
-            });
-        let Some((mut outcome, _waiting)) = joined else {
+            .map(|probe| probe.outcome.subscribe());
+        let Some(mut outcome) = joined else {
             return Ok(None);
         };
         tokio::select! {
@@ -862,7 +838,7 @@ impl BackgroundProbes {
         self.entries()
             .iter()
             .find(|probe| probe.is_for(executable, fingerprint))
-            .map(|probe| probe.waiting.load(std::sync::atomic::Ordering::SeqCst))
+            .map(|probe| probe.outcome.receiver_count())
     }
 }
 
