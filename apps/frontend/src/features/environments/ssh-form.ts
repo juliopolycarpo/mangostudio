@@ -9,7 +9,7 @@
 import type { SshEnvironmentConfig } from '@mangostudio/shared/environments';
 
 /** Mirrors `SshArgumentValueSchema`; the server is still the authority. */
-export const SSH_LEADING_DASH = /^-/;
+const SSH_LEADING_DASH = /^-/;
 
 export interface SshFormFields {
   readonly host: string;
@@ -42,25 +42,27 @@ export function sshFormToConfig(form: SshFormFields): SshEnvironmentConfig {
 }
 
 /**
- * The one field that must be there, the range a port has, and the shape the
- * transport refuses outright everywhere. A leading dash is caught here rather
- * than only server-side because the value it would become — an ssh option
- * instead of an argument — deserves a message beside the field that produced
- * it.
+ * Every field the transport would refuse: a missing host, a port out of range,
+ * and a leading dash anywhere. The dash is caught here rather than only
+ * server-side because the value it would become — an ssh option instead of an
+ * argument — deserves a message beside the field that produced it.
+ *
+ * All of them rather than the first, so one bad field cannot hide another's
+ * message.
  */
-export function validateSshForm(form: SshFormFields): SshFormField | null {
-  const host = form.host.trim();
-  if (host.length === 0 || SSH_LEADING_DASH.test(host)) return 'host';
-  for (const field of ['user', 'identityFile', 'remoteRuntimePath'] as const) {
-    if (SSH_LEADING_DASH.test(form[field].trim())) return field;
-  }
+export function validateSshForm(form: SshFormFields): readonly SshFormField[] {
+  const refused = (['host', 'user', 'identityFile', 'remoteRuntimePath'] as const).filter(
+    (field): boolean => SSH_LEADING_DASH.test(form[field].trim())
+  );
+  const errors: SshFormField[] = [...refused];
+  if (form.host.trim().length === 0) errors.push('host');
   const port = form.port.trim();
-  if (port.length === 0) return null;
-  if (!/^\d+$/.test(port)) return 'port';
-  const parsed = Number(port);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65_535 ? null : 'port';
+  if (port.length > 0 && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65_535)) {
+    errors.push('port');
+  }
+  return errors;
 }
 
 export function isSshFormUsable(form: SshFormFields): boolean {
-  return validateSshForm(form) === null && form.host.trim().length > 0;
+  return validateSshForm(form).length === 0;
 }

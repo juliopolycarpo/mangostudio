@@ -11,7 +11,6 @@
 
 import type { CreateEnvironmentBody, WslDistribution } from '@mangostudio/shared/environments';
 import {
-  DEFAULT_SSH_RUNTIME_PATH,
   shouldWarnPlaintextHttpRuntime,
   sshPreflightCommands,
 } from '@mangostudio/shared/environments/values';
@@ -37,19 +36,21 @@ import {
   validateContainerForm,
 } from '../container-form';
 import {
+  ENVIRONMENT_ID_MAX_LENGTH,
+  ENVIRONMENT_NAME_MAX_LENGTH,
+  isEnvironmentIdMalformed,
+  suggestEnvironmentId,
+} from '../environment-id';
+import {
   useContainerDetectionQuery,
   useCreateEnvironmentMutation,
   useWslDetectionQuery,
 } from '../queries';
-import { isSshFormUsable, SSH_LEADING_DASH, sshFormToConfig, validateSshForm } from '../ssh-form';
+import { emptySshForm, isSshFormUsable, type SshFormFields, sshFormToConfig } from '../ssh-form';
 import { ContainerConfigFields } from './ContainerConfigFields';
 import { CopyLine } from './CopyLine';
+import { SshField } from './SshField';
 import { WslDistributionPicker } from './WslDistributionPicker';
-
-/** Mirrors `EnvironmentIdSchema`; the server is still the authority. */
-const ENVIRONMENT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const ENVIRONMENT_ID_MAX_LENGTH = 63;
-const ENVIRONMENT_NAME_MAX_LENGTH = 80;
 
 /** One answer to "how do you reach it", and the transport that answer implies. */
 type ReachabilityChoice = 'stdio' | 'wsl' | 'container' | 'websocket' | 'http' | 'ssh';
@@ -62,20 +63,6 @@ interface AddEnvironmentDialogProps {
    * a user who has one does not know yet that it is an ssh answer.
    */
   readonly onStartOnboarding?: () => void;
-}
-
-/** Derives an id from a name so the common case needs one field, not two. */
-function suggestId(name: string): string {
-  return (
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, ENVIRONMENT_ID_MAX_LENGTH)
-      // The cut can land just after an internal dash, and a trailing one fails
-      // the pattern — leaving submit disabled over an id the user never typed.
-      .replace(/-+$/, '')
-  );
 }
 
 /** The one to offer first: the host's default, else whatever is configurable. */
@@ -100,11 +87,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
   const [distro, setDistro] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [token, setToken] = useState('');
-  const [sshHost, setSshHost] = useState('');
-  const [sshUser, setSshUser] = useState('');
-  const [sshPort, setSshPort] = useState('');
-  const [sshIdentityFile, setSshIdentityFile] = useState('');
-  const [sshRuntimePath, setSshRuntimePath] = useState('');
+  const [ssh, setSsh] = useState<SshFormFields>(emptySshForm());
   const [container, setContainer] = useState<ContainerFormFields>(defaultContainerForm());
   const [error, setError] = useState<string | null>(null);
 
@@ -144,20 +127,17 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
   const trimmedName = name.trim();
   const trimmedBaseUrl = baseUrl.trim();
   const trimmedToken = token.trim();
-  const effectiveId = idEdited ? id.trim() : suggestId(trimmedName);
-  const idInvalid = effectiveId.length > 0 && !ENVIRONMENT_ID_PATTERN.test(effectiveId);
+  const effectiveId = idEdited ? id.trim() : suggestEnvironmentId(trimmedName);
+  const idInvalid = isEnvironmentIdMalformed(effectiveId);
   const httpIncomplete =
     kind === 'http' && (trimmedBaseUrl.length === 0 || trimmedToken.length === 0);
-  const sshForm = {
-    host: sshHost,
-    user: sshUser,
-    port: sshPort,
-    identityFile: sshIdentityFile,
-    remoteRuntimePath: sshRuntimePath,
+  const sshConfig = sshFormToConfig(ssh);
+  const sshInvalid = kind === 'ssh' && !isSshFormUsable(ssh);
+  const sshFieldProps = {
+    idPrefix: 'add-environment-ssh',
+    form: ssh,
+    onChange: (patch: Partial<SshFormFields>) => setSsh((current) => ({ ...current, ...patch })),
   };
-  const sshConfig = sshFormToConfig(sshForm);
-  const sshFieldInvalid = validateSshForm(sshForm);
-  const sshInvalid = kind === 'ssh' && !isSshFormUsable(sshForm);
   const containerErrors = validateContainerForm(container);
   const containerInvalid = kind === 'container' && !isContainerFormUsable(container);
   const blocked =
@@ -423,69 +403,18 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
 
         {kind === 'ssh' ? (
           <>
-            <Input
-              id="add-environment-ssh-host"
-              label={labels.sshHostLabel}
-              value={sshHost}
-              error={
-                sshHost.trim().length > 0 && SSH_LEADING_DASH.test(sshHost.trim())
-                  ? labels.sshDashInvalid
-                  : undefined
-              }
-              onChange={(event) => setSshHost(event.target.value)}
-            />
+            <SshField field="host" {...sshFieldProps} />
 
             <OptionalFields label={labels.optional}>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Input
-                  id="add-environment-ssh-user"
-                  label={labels.sshUserLabel}
-                  value={sshUser}
-                  error={
-                    sshUser.trim().length > 0 && SSH_LEADING_DASH.test(sshUser.trim())
-                      ? labels.sshDashInvalid
-                      : undefined
-                  }
-                  onChange={(event) => setSshUser(event.target.value)}
-                />
-                <Input
-                  id="add-environment-ssh-port"
-                  label={labels.sshPortLabel}
-                  inputMode="numeric"
-                  placeholder="22"
-                  value={sshPort}
-                  error={
-                    sshPort.trim().length > 0 && sshFieldInvalid === 'port'
-                      ? labels.sshPortInvalid
-                      : undefined
-                  }
-                  onChange={(event) => setSshPort(event.target.value)}
-                />
-                <Input
-                  id="add-environment-ssh-identity"
-                  label={labels.sshIdentityFileLabel}
-                  value={sshIdentityFile}
-                  error={
-                    sshIdentityFile.trim().length > 0 &&
-                    SSH_LEADING_DASH.test(sshIdentityFile.trim())
-                      ? labels.sshDashInvalid
-                      : undefined
-                  }
-                  onChange={(event) => setSshIdentityFile(event.target.value)}
-                />
+                <SshField field="user" {...sshFieldProps} />
+                <SshField field="port" {...sshFieldProps} />
+                <SshField field="identityFile" {...sshFieldProps} />
               </div>
 
-              <Input
-                id="add-environment-ssh-runtime-path"
-                label={labels.sshRuntimePathLabel}
-                placeholder={DEFAULT_SSH_RUNTIME_PATH}
-                value={sshRuntimePath}
-                error={
-                  sshRuntimePath.trim().length > 0 && SSH_LEADING_DASH.test(sshRuntimePath.trim())
-                    ? labels.sshDashInvalid
-                    : undefined
-                }
-                onChange={(event) => setSshRuntimePath(event.target.value)}
+              <SshField
+                field="remoteRuntimePath"
+                {...sshFieldProps}
                 hint={labels.sshRuntimePathHint}
               />
             </OptionalFields>

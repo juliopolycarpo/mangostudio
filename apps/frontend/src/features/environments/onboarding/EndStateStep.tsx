@@ -23,25 +23,17 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
+import {
+  ENVIRONMENT_ID_MAX_LENGTH,
+  ENVIRONMENT_NAME_MAX_LENGTH,
+  isEnvironmentIdMalformed,
+  suggestEnvironmentId,
+} from '../environment-id';
 import { useCreateEnvironmentMutation, useRuntimePairingQuery } from '../queries';
 import type { SshFormFields } from '../ssh-form';
 import { sshFormToConfig } from '../ssh-form';
 import { StepActions } from './StepActions';
 import type { OnboardingEndState } from './steps';
-
-/** Mirrors `EnvironmentIdSchema`; the server is still the authority. */
-const ENVIRONMENT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const ENVIRONMENT_ID_MAX_LENGTH = 63;
-const ENVIRONMENT_NAME_MAX_LENGTH = 80;
-
-function suggestId(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, ENVIRONMENT_ID_MAX_LENGTH)
-    .replace(/-+$/, '');
-}
 
 interface EndStateStepProps {
   readonly ssh: SshFormFields;
@@ -75,8 +67,8 @@ export function EndStateStep({
   const [error, setError] = useState<string | null>(null);
 
   const trimmedName = name.trim();
-  const effectiveId = existing?.id ?? (idEdited ? id.trim() : suggestId(trimmedName));
-  const idInvalid = effectiveId.length > 0 && !ENVIRONMENT_ID_PATTERN.test(effectiveId);
+  const effectiveId = existing?.id ?? (idEdited ? id.trim() : suggestEnvironmentId(trimmedName));
+  const idInvalid = isEnvironmentIdMalformed(effectiveId);
 
   // Asking the hub for its own dial address needs a pairable row, so the gate
   // can only answer once one exists. That is why this reads the pairing status
