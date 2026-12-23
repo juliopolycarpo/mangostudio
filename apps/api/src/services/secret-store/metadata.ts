@@ -6,9 +6,6 @@ import type { SecretMetadataRow, SecretSource } from '@mangostudio/shared/types'
 
 import { getDb } from '../../db/database';
 
-/** Supported provider key for Gemini secret metadata. */
-export const GEMINI_PROVIDER = 'gemini' as const;
-
 /** Shape used when upserting provider metadata. */
 export interface SecretMetadataInput {
   id: string;

@@ -39,6 +39,7 @@ function createFakeModelHosts(modelsByHost: Record<string, string[]>) {
           ? new Response('unavailable', { status: 503 })
           : Response.json({
               data: models.map((id) => ({ id, display_name: id })),
+              models: models.map((id) => ({ name: `models/${id}` })),
               has_more: false,
             })
       );
@@ -108,17 +109,22 @@ describe('a provider lists its models again soon after a failed listing', () => 
     expect(recovered.map((model) => model.modelId)).toContain('listed-by-vendor');
   });
 
-  it('rejects a failed Gemini listing so the catalog does not take it for an empty one', async () => {
+  it('recovers the Gemini list', async () => {
     const user = await insertTestUser();
     await insertConnector('gemini', user.id, 'only');
     const host = 'generativelanguage.googleapis.com';
-    const hosts = createFakeModelHosts({ [host]: [] });
+    const hosts = createFakeModelHosts({ [host]: ['gemini-listed'] });
     globalThis.fetch = hosts.fetch;
     hosts.down.add(host);
 
-    await expect(geminiProvider.listModels(user.id)).rejects.toThrow(
-      'Gemini model listing failed:'
-    );
+    expect(await geminiProvider.listModels(user.id)).toEqual([]);
+    expect(geminiProvider.isModelListIncomplete?.(user.id)).toBe(true);
+
+    hosts.down.clear();
+    advancePastRetry();
+
+    const recovered = await geminiProvider.listModels(user.id);
+    expect(recovered.map((model) => model.modelId)).toEqual(['gemini-listed']);
   });
 
   it('serves the healthy compatible endpoint and recovers the other one', async () => {

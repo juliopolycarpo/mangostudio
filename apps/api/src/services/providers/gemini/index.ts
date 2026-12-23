@@ -3,7 +3,6 @@
  * Merges the agentic Interactions API path with the non-agentic text and image generation.
  */
 
-import { isReasoningModel } from '../core/capability-detector';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import type {
   AgentEvent,
@@ -11,7 +10,6 @@ import type {
   AIProvider,
   ImageGenerationRequest,
   ImageGenerationResult,
-  ModelInfo,
   ProviderHealthcheckRequest,
   StreamingChunk,
   TextGenerationRequest,
@@ -20,11 +18,7 @@ import type {
 import { createGeminiClient } from './client';
 import { generateGeminiImage } from './image-generation';
 import { streamGeminiAgentTurn } from './interactions-stream';
-import {
-  clearAllGeminiModelCatalogs,
-  clearGeminiModelCatalog,
-  getGeminiModelCatalog,
-} from './model-catalog';
+import { listModelsWithCache } from './model-catalog';
 import {
   getResolvedGeminiApiKey,
   syncGeminiConfigFileConnectors,
@@ -51,14 +45,7 @@ async function loadPreparedRuntime(
 const lifecycle = createProviderLifecycle<PreparedGeminiRuntime>({
   provider: 'gemini',
   loadPreparedRuntime,
-  invalidateCachedModels: (userId?: string) => {
-    if (userId) {
-      clearGeminiModelCatalog(userId);
-      return;
-    }
-
-    clearAllGeminiModelCatalogs();
-  },
+  invalidateCachedModels: listModelsWithCache.invalidate,
   syncConfigFileConnectors: syncGeminiConfigFileConnectors,
 });
 
@@ -95,41 +82,8 @@ const geminiProvider: AIProvider = {
     return { imageUrl };
   },
 
-  async listModels(userId: string): Promise<ModelInfo[]> {
-    const catalog = await getGeminiModelCatalog(userId);
-    if (catalog.status === 'error') {
-      throw new Error(`Gemini model listing failed: ${catalog.error}`);
-    }
-    return catalog.allModels.map((m) => {
-      const isText = catalog.discoveredTextModels.some((t) => t.modelId === m.modelId);
-      const isImage = catalog.discoveredImageModels.some((i) => i.modelId === m.modelId);
-
-      return {
-        modelId: m.modelId,
-        displayName: m.displayName,
-        description: m.description,
-        provider: 'gemini' as const,
-        inputTokenLimit: m.inputTokenLimit,
-        capabilities: {
-          text: isText,
-          image: isImage,
-          streaming: true,
-          reasoning: isReasoningModel(m.modelId),
-          tools: isText,
-          statefulContinuation: isText,
-          promptCaching: true,
-          parallelToolCalls: false,
-          reasoningWithTools: isReasoningModel(m.modelId),
-          structuredOutput: isText,
-          fileAttachments: isText,
-          imageInput: isText,
-          pdfInput: isText,
-          textFileInput: isText,
-        },
-      };
-    });
-  },
-
+  listModels: listModelsWithCache,
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
   invalidateModelCache: lifecycle.invalidateModelCache,
   syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
