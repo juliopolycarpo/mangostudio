@@ -2,6 +2,8 @@ import { tmpdir } from 'node:os';
 
 import { expect, type Page, test } from '@playwright/test';
 
+import { createBoundChat } from './support/chats';
+
 /**
  * The narrowest title the row may leave, in CSS pixels. Well under the ~167 px
  * the title has with no metadata at all, and well over the 0 px the regression
@@ -26,12 +28,7 @@ interface SidebarRow {
  * The runner badge needs no setup: every chat has one.
  */
 async function openRowWithWideMetadata(page: Page): Promise<SidebarRow> {
-  const created = await page.request.post('/api/chats', { data: { title: CHAT_TITLE } });
-  expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
-  const { id: chatId } = (await created.json()) as { id: string };
-
-  const bound = await page.request.put(`/api/chats/${chatId}`, { data: { workdir: tmpdir() } });
-  expect(bound.ok(), `expected workdir bind: 2xx | received: ${bound.status()}`).toBe(true);
+  const chatId = await createBoundChat(page, CHAT_TITLE);
 
   await page.route('**/api/git/state/batch', async (route) => {
     await route.fulfill({

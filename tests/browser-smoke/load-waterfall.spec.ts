@@ -1,7 +1,6 @@
-import { tmpdir } from 'node:os';
-
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
 
+import { createBoundChat } from './support/chats';
 import { STORAGE_STATE_PATH } from './support/global-auth';
 import { dismissWorkdirPicker } from './support/workdir-picker';
 
@@ -110,35 +109,11 @@ async function report(
 
 const now = (page: Page): Promise<number> => page.evaluate(() => performance.now());
 
-async function createChat(
-  page: Page,
-  title: string,
-  options: { readonly text?: string }
-): Promise<void> {
-  const created = await page.request.post('/api/chats', { data: { title } });
-  expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
-  const { id } = (await created.json()) as { id: string };
-  // A chat with a working directory is what makes the Git panel available.
-  const bound = await page.request.put(`/api/chats/${id}`, { data: { workdir: tmpdir() } });
-  expect(bound.ok(), `expected workdir bind: 2xx | received: ${bound.status()}`).toBe(true);
-  if (options.text === undefined) return;
-  const stored = await page.request.post('/api/messages', {
-    data: {
-      id: `${id}-message`,
-      chatId: id,
-      role: 'user',
-      text: options.text,
-      timestamp: Date.now(),
-      interactionMode: 'agent',
-    },
-  });
-  expect(stored.ok(), `expected message stored: 2xx | received: ${stored.status()}`).toBe(true);
-}
-
 /**
  * A signed-in context whose account has one freshly seeded chat, the newest,
  * which the landing opens. The chat is seeded from a throwaway context, so the
- * measured one starts with an empty cache.
+ * measured one starts with an empty cache. Its working directory is what makes
+ * the Git panel available.
  */
 async function contextWithChat(
   browser: Browser,
@@ -146,7 +121,7 @@ async function contextWithChat(
   text?: string
 ): Promise<BrowserContext> {
   const seeding = await signedInContext(browser);
-  await createChat(await seeding.newPage(), title, { text });
+  await createBoundChat(await seeding.newPage(), title, { text });
   await seeding.close();
   return signedInContext(browser);
 }

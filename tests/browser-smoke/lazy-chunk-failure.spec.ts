@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { expect, type Page, test as base } from '@playwright/test';
 
+import { createBoundChat } from './support/chats';
 import { newSignedInContext } from './support/own-account';
 import { dismissWorkdirPicker } from './support/workdir-picker';
 
@@ -40,31 +41,6 @@ const MARKDOWN_CHUNK = /\/assets\/chunk-MarkdownContentRenderer-[^/]*\.js$/;
 const DIFF_VIEWER_CHUNK = /\/assets\/chunk-DiffViewer-[^/]*\.js$/;
 const GITHUB_PANEL_CHUNK = /\/assets\/chunk-GithubPanel-[^/]*\.js$/;
 
-/** A chat with a working directory, which makes the Git panel the rail's first. */
-async function seedChat(
-  page: Page,
-  title: string,
-  options: { readonly workdir: string; readonly text?: string }
-): Promise<void> {
-  const created = await page.request.post('/api/chats', { data: { title } });
-  expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
-  const { id } = (await created.json()) as { id: string };
-  const bound = await page.request.put(`/api/chats/${id}`, { data: { workdir: options.workdir } });
-  expect(bound.ok(), `expected workdir bind: 2xx | received: ${bound.status()}`).toBe(true);
-  if (options.text === undefined) return;
-  const stored = await page.request.post('/api/messages', {
-    data: {
-      id: `${id}-message`,
-      chatId: id,
-      role: 'user',
-      text: options.text,
-      timestamp: Date.now(),
-      interactionMode: 'agent',
-    },
-  });
-  expect(stored.ok(), `expected message stored: 2xx | received: ${stored.status()}`).toBe(true);
-}
-
 async function openNewestChat(page: Page, title: string): Promise<void> {
   await page.goto('/');
   await dismissWorkdirPicker(page, 2_000);
@@ -76,7 +52,7 @@ async function openNewestChat(page: Page, title: string): Promise<void> {
 test('markdown stays readable as plain text when its chunk cannot be fetched', async ({ page }) => {
   test.setTimeout(90_000);
   const title = `lazy-markdown-${Date.now()}`;
-  await seedChat(page, title, { workdir: tmpdir(), text: 'a **bold** claim' });
+  await createBoundChat(page, title, { text: 'a **bold** claim' });
 
   await page.route(MARKDOWN_CHUNK, (route) => route.abort('failed'));
   const chunkFailed = page.waitForEvent('requestfailed', (request) =>
@@ -112,7 +88,8 @@ test('a diff viewer chunk that cannot be fetched fails in place and recovers on 
     writeFileSync(join(repo, 'notes.txt'), 'one\ntwo\n');
 
     const title = `lazy-diff-${Date.now()}`;
-    await seedChat(page, title, { workdir: repo });
+    // A chat with a working directory makes the Git panel the rail's first.
+    await createBoundChat(page, title, { workdir: repo });
     await page.route(DIFF_VIEWER_CHUNK, (route) => route.abort('failed'));
     await openNewestChat(page, title);
 
@@ -200,7 +177,7 @@ test('after a hub upgrade a tab showing only markdown gets the notice and stops 
 }) => {
   test.setTimeout(90_000);
   const title = `lazy-markdown-stale-${Date.now()}`;
-  await seedChat(page, title, { workdir: tmpdir(), text: 'first **message**' });
+  await createBoundChat(page, title, { text: 'first **message**' });
   for (const [index, text] of ['second', 'third'].entries()) {
     // A fresh hub holds only this test's chats, so the first page lists them all.
     const { items: chats } = (await (await page.request.get('/api/chats')).json()) as {
