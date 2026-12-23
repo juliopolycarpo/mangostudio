@@ -8,6 +8,7 @@ runs:
   using: composite
   steps:
     - name: Install zig
+      id: zig
       shell: bash
       env:
         # Checksum from https://ziglang.org/download/index.json.
@@ -16,12 +17,28 @@ runs:
       run: |
         set -euo pipefail
         archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
-        # Without the stall limits a dead connection holds the job until its timeout.
-        curl --fail --silent --show-error --location --retry 3 \
-          --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
-          "https://ziglang.org/download/${ZIG_VERSION}/${archive}" -o "${RUNNER_TEMP}/${archive}"
-        echo "${ZIG_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
-        tar -xJf "${RUNNER_TEMP}/${archive}" -C "$RUNNER_TEMP"
+        download="${RUNNER_TEMP}/${archive}"
+
+        # Usage: fetch_zig <base URL> <slowest accepted bytes per second>
+        fetch_zig() {
+          echo "Downloading zig ${ZIG_VERSION} from $1"
+          curl --fail --silent --show-error --location \
+            --connect-timeout 10 --speed-limit "$2" --speed-time 15 \
+            "$1/${archive}" -o "$download" &&
+            echo "${ZIG_SHA256}  ${download}" | sha256sum --check --strict
+        }
+
+        # ziglang.org can take 15 minutes for this file and asks CI to use its
+        # mirrors: https://ziglang.org/download/community-mirrors/. The checksum
+        # decides whether a mirror is trusted, so a bad one only costs a retry.
+        # ziglang.org stays last and may be slow, but not stalled.
+        fetch_zig "https://zig.squirl.dev" 1048576 ||
+          fetch_zig "https://zigmirror.com" 1048576 ||
+          fetch_zig "https://zig.chainsafe.dev" 1048576 ||
+          fetch_zig "https://zig.linus.dev/zig" 1048576 ||
+          fetch_zig "https://ziglang.org/download/${ZIG_VERSION}" 1024
+
+        tar -xJf "$download" -C "$RUNNER_TEMP"
         echo "${RUNNER_TEMP}/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
     - name: Install cargo-zigbuild
