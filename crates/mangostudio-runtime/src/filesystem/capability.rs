@@ -605,20 +605,30 @@ fn open_or_create_child(
     create_missing: bool,
     requested: &Path,
 ) -> Result<Dir, RemoteError> {
+    open_or_create_child_with_hook(dir, component, create_missing, requested, || {})
+}
+
+/// [`open_or_create_child`], with a step between finding the child missing and
+/// creating it so a test can act as another writer there.
+fn open_or_create_child_with_hook(
+    dir: Dir,
+    component: &OsString,
+    create_missing: bool,
+    requested: &Path,
+    before_create: impl FnOnce(),
+) -> Result<Dir, RemoteError> {
     match dir.open_dir_nofollow(component) {
         Ok(child) => Ok(child),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && create_missing => {
-            dir.create_dir(component).map_err(|create_error| {
-                if create_error.kind() == std::io::ErrorKind::AlreadyExists {
-                    path_error(format!(
-                        "Cannot create parent for \"{}\": \"{}\" changed while it was being created.",
-                        requested.display(),
-                        Path::new(component).display()
-                    ))
-                } else {
-                    open_error(requested, create_error)
-                }
-            })?;
+            before_create();
+            match dir.create_dir(component) {
+                Ok(()) => {}
+                // Another writer took the name first, most often a parallel
+                // write below the same new directory. The no-follow open below
+                // accepts a directory and refuses anything else.
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(open_error(requested, error)),
+            }
             dir.open_dir_nofollow(component).map_err(|open_error| {
                 path_error(format!(
                     "Cannot create parent for \"{}\": \"{}\" was not a directory after creation. Cause: {open_error}",
@@ -872,6 +882,73 @@ mod tests {
 
         assert_eq!(error.details.unwrap()["kind"], "path_access");
         assert!(!outside.join("new/note.txt").exists());
+    }
+
+    /// Runs [`open_or_create_child`] for the missing child `new` of a fresh
+    /// `root` while `other_writer` takes that name first.
+    fn create_child_after(
+        name: &str,
+        other_writer: impl FnOnce(&Path),
+    ) -> (crate::test_support::ScratchDir, Result<Dir, RemoteError>) {
+        let scratch = scratch_dir(name);
+        let root = scratch.join("root");
+        std::fs::create_dir(&root).unwrap();
+        let child = root.join("new");
+        let outcome = open_or_create_child_with_hook(
+            Dir::open_ambient_dir(&root, ambient_authority()).unwrap(),
+            &OsString::from("new"),
+            true,
+            &child.join("note.txt"),
+            || other_writer(&child),
+        );
+        (scratch, outcome)
+    }
+
+    #[test]
+    fn a_missing_parent_another_writer_creates_first_is_used() {
+        let (scratch, outcome) = create_child_after("filesystem-capability-parent-race", |child| {
+            std::fs::create_dir(child).unwrap();
+        });
+
+        let dir = outcome.unwrap_or_else(|error| {
+            panic!("expected the other writer's directory to be used | received {error:?}")
+        });
+        dir.write("note.txt", b"ours").unwrap();
+        assert_eq!(
+            std::fs::read(scratch.join("root/new/note.txt")).unwrap(),
+            b"ours"
+        );
+    }
+
+    #[test]
+    fn a_file_planted_where_a_missing_parent_goes_is_refused() {
+        let (scratch, outcome) = create_child_after("filesystem-capability-parent-file", |child| {
+            std::fs::write(child, b"theirs").unwrap();
+        });
+
+        let error = outcome.expect_err("a planted file must be refused");
+        assert_eq!(error.details.unwrap()["kind"], "path_access");
+        assert_eq!(std::fs::read(scratch.join("root/new")).unwrap(), b"theirs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_planted_where_a_missing_parent_goes_is_not_followed() {
+        for (name, target) in [("existing", "outside"), ("dangling", "absent")] {
+            let (_scratch, outcome) = create_child_after(
+                &format!("filesystem-capability-parent-symlink-{name}"),
+                |child| {
+                    let scratch = child.ancestors().nth(2).unwrap();
+                    std::fs::create_dir(scratch.join("outside")).unwrap();
+                    std::os::unix::fs::symlink(scratch.join(target), child).unwrap();
+                },
+            );
+
+            let error = outcome
+                .err()
+                .unwrap_or_else(|| panic!("a symlink to an {name} target must be refused"));
+            assert_eq!(error.details.unwrap()["kind"], "path_access", "{name}");
+        }
     }
 
     #[test]
