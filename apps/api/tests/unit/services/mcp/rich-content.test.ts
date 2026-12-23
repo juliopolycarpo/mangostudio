@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { KyselyPlugin } from 'kysely';
 
 import { getDb } from '../../../../src/db/database';
+import { loadConfigForTest } from '../../../../src/lib/config';
+import { deleteChat } from '../../../../src/modules/chats/infrastructure/chat-repository';
 import {
   extractMcpMediaCandidates,
   MCP_MEDIA_MAX_BYTES,
@@ -8,6 +16,8 @@ import {
   persistMcpMediaParts,
 } from '../../../../src/services/mcp/rich-content';
 import type { McpContentBlock } from '../../../../src/services/mcp/types';
+import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const PNG_BASE64 = Buffer.from('fake-png-bytes').toString('base64');
 const PDF_BASE64 = Buffer.from('fake-pdf-bytes').toString('base64');
@@ -172,5 +182,67 @@ describe('persistMcpMediaParts', () => {
       await persistMcpMediaParts([{ type: 'text', text: 'plain' }], mediaContext(), storage)
     ).toEqual([]);
     expect(saved).toEqual([]);
+  });
+});
+
+describe('MCP files in attachment storage', () => {
+  const pdfBlock: McpContentBlock = {
+    type: 'resource',
+    uri: 'file:///doc.pdf',
+    mimeType: 'application/pdf',
+    blob: PDF_BASE64,
+  };
+  let uploadsDir: string;
+
+  beforeEach(() => {
+    uploadsDir = mkdtempSync(join(tmpdir(), 'mango-mcp-uploads-'));
+    loadConfigForTest({ uploads: { dir: uploadsDir } });
+  });
+
+  afterEach(() => {
+    removeFixtureDirSync({ role: 'mcp-uploads', path: uploadsDir });
+  });
+
+  async function storedFiles(): Promise<string[]> {
+    const entries = await readdir(uploadsDir, { recursive: true, withFileTypes: true });
+    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  }
+
+  it('keeps the file of a chat that still exists', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+
+    const parts = await persistMcpMediaParts([pdfBlock], {
+      ...mediaContext(),
+      userId: user.id,
+      chatId: chat.id,
+    });
+
+    expect(parts).toHaveLength(1);
+    expect(await storedFiles()).toEqual([expect.stringMatching(/-doc\.pdf$/)]);
+  });
+
+  it('leaves no file when the chat is deleted before the attachment row is written', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    // The chat lookup is the first query, so the delete lands right after it
+    // answered "still there" and before the file is written.
+    const deleteChatAfterLookup: KyselyPlugin = {
+      transformQuery: ({ node }) => node,
+      async transformResult({ result }) {
+        await deleteChat(chat.id, user.id, getDb());
+        return result;
+      },
+    };
+
+    const parts = await persistMcpMediaParts([pdfBlock], {
+      ...mediaContext(),
+      db: getDb().withPlugin(deleteChatAfterLookup),
+      userId: user.id,
+      chatId: chat.id,
+    });
+
+    expect(parts).toEqual([]);
+    expect(await storedFiles()).toEqual([]);
   });
 });

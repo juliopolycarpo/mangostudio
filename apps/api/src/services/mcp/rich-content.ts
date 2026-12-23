@@ -13,6 +13,7 @@ import type { Database } from '../../db/types';
 import { createDiagnosticLogger } from '../../lib/logger';
 import {
   buildAttachmentStoragePath,
+  removeAttachmentFile,
   writeAttachmentFile,
 } from '../../modules/attachments/application/attachment-storage';
 import { insertChatAttachment } from '../../modules/attachments/infrastructure/attachment-repository';
@@ -330,5 +331,12 @@ async function storeMcpResourceAttachment(
       createdAt: uploadedAt,
     },
     scope.db
-  );
+  ).catch(async (insertError: unknown) => {
+    // The chat can be deleted while the file is written. Its delete saw no row
+    // for this file, so nothing else would ever remove it.
+    await removeAttachmentFile(storagePath.absolutePath).catch((error: unknown) => {
+      logger.error('orphan_cleanup_failed', { path: storagePath.absolutePath, error });
+    });
+    throw insertError;
+  });
 }
