@@ -121,6 +121,8 @@ export class FakeNativeBuildInputs {
         `expected fake runtime compile exit 0 | received: ${compiled.exitCode} ${compiled.stderr.toString()}`
       );
     await this.bundleCommand('scripts/build.ts', 'build.mjs');
+    // `build.ts` starts this one by its repository path.
+    await this.bundleCommand('scripts/compile-hub.ts', '../compile-hub.ts');
   }
 
   private async bundleCommand(entrypoint: string, name: string): Promise<void> {

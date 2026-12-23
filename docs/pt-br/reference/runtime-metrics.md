@@ -139,11 +139,11 @@ para testes Rust e fixtures congeladas.
 O hub de distribuição é compilado com o `--aot` nativo do Bun (veja `docs/reference/releasing.md`);
 a seção de bytecode abaixo é o fallback explícito `--compiler bytecode`. Um build Linux que pede
 a ordem (`--production` ou `--require-aot-order`; um build local simples, de smoke ou de teste não
-pede) compila o hub duas vezes: uma com `--aot-record-order` e outra com `--aot-order=<arquivo>`,
+pede) compila o hub duas vezes: uma com `aotRecordOrder` e outra com `aotOrder: <arquivo>`,
 onde o arquivo é o que o primeiro binário escreveu ao executar uma carga de trabalho fixa.
 
-`--aot-record-order` faz o binário escrever a ordem em que suas funções rodaram pela primeira vez
-quando termina com `BUN_AOT_ORDER_OUT` definido; `--aot-order` organiza a compilação seguinte nessa
+`aotRecordOrder` faz o binário escrever a ordem em que suas funções rodaram pela primeira vez
+quando termina com `BUN_AOT_ORDER_OUT` definido; `aotOrder` organiza a compilação seguinte nessa
 ordem, de modo que o código que o hub toca ao iniciar e servir fica junto e o resto não é paginado.
 O binário tem o mesmo tamanho.
 
@@ -248,10 +248,30 @@ bun run scripts/bench/hub-footprint.ts --rounds 15 --idle-seconds 10 --workload 
 ```
 
 **Não distribuído.** `--no-compile-function-source` produziu um binário idêntico byte a byte: com
-`--sourcemap=external` o código-fonte das funções já é `[native code]`. `compile.trim.remove` para
-`webassembly`, `inspector`, `profiler`, `intl-segmenter`, `ffi` e `native-addons` tirou 5,1 MB
-(5,01%) do hub base e passou no smoke do binário, mas não tem efeito na memória, só é acessível por
-`Bun.build`, e um recurso removido falha com `ERR_FEATURE_REMOVED` no primeiro uso, não no build.
+`--sourcemap=external` o código-fonte das funções já é `[native code]`.
+
+### Recursos do Bun removidos
+
+O `--trim` só descarta um recurso do Bun quando o compilador prova que nada o alcança, e uma busca
+computada num objeto nativo (`new globalThis[name]()` no `jose`, por exemplo) faz todos parecerem
+alcançáveis. O build nativo lista os recursos a descartar em `scripts/lib/hub-trim.ts` e os passa como
+`compile.trim.remove`. Bun 1.5.0, linux-x64 glibc, `--production`:
+
+| Hub                   | Tamanho (B) | Variação |
+| --------------------- | ----------: | -------: |
+| `trim: true`          |  98.856.656 |          |
+| 16 recursos removidos |  85.551.184 |   -13,5% |
+
+O bundler responde por 4,7 MB disso e o `Intl.Segmenter` por 3,1 MB. A memória não muda. A lista só tem
+recursos que valem pelo menos 100 KB cada.
+
+Uma chamada a um recurso removido lança `ERR_FEATURE_REMOVED` em execução, então o build procura no
+programa empacotado, dependências incluídas, os nomes de cada API removida e falha com o módulo e a
+linha do primeiro uso. Tire o recurso da lista quando o hub passar a precisar dele. O hub do Windows
+mantém `ffi` e `native-addons`: ele lê a hora de criação dos processos pelo `kernel32.dll`.
+
+`compile.trim.locales` não é usado: a ferramenta de data formata com um locale escolhido pelo usuário,
+e pedir um locale removido encerra o processo com código 70.
 
 ## Binário do hub: bytecode
 

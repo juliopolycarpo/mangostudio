@@ -16,7 +16,7 @@ export type ReleaseBinaryName = 'mangostudio' | 'mangostudio.exe';
 export type ReleaseRuntimeBinaryName = 'mangostudio-runtime' | 'mangostudio-runtime.exe';
 
 export interface BinaryTarget {
-  readonly target: string;
+  readonly target: Bun.Build.CompileTarget;
   readonly arch: ReleasePlatformId;
   readonly name: ReleaseBinaryName;
   readonly archiveFormat: ReleaseArchiveFormat;

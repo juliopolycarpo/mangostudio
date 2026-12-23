@@ -20,14 +20,14 @@ import {
   recordAotOrder,
 } from './lib/aot-order';
 import {
+  type AotOrderCompileOptions,
   binaryBuildTargets,
-  binaryCompileDefines,
-  binaryCompileFlags,
   type BinaryCompilerMode,
-  binaryCompileTsconfig,
   createTurboBuildCommand,
   discardStandaloneReadme,
   frontendDistAsidePath,
+  hubBuildConfig,
+  hubCompileRoot,
   parseBinaryCompilerMode,
   selectBuildWorkspaces,
 } from './lib/build';
@@ -208,38 +208,27 @@ async function compileBinary(
   context: { buildTime: string; buildInfo: BuildStamp }
 ): Promise<{ ok: boolean; aotOrderSha256: string | null }> {
   const compileWith = async (
-    extraFlags: readonly string[],
+    order: AotOrderCompileOptions,
     output: string
   ): Promise<CompileOutcome> => {
-    const args = [
-      'build',
-      // Native AOT needs a project for the generated entry outside the API
-      // tree. That project excludes ambient root tests. Bytecode uses the root project.
-      '--tsconfig-override',
-      binaryCompileTsconfig(options.compiler),
-      entry,
-      '--compile',
-      '--target',
-      target.target,
-      '--outfile',
-      output,
-      ...binaryCompileDefines({
+    const config = hubBuildConfig(
+      {
+        entry,
+        outfile: output,
+        compiler: options.compiler,
+        target: target.target,
         buildTime: context.buildTime,
         buildInfo: context.buildInfo,
         buildType: options.buildType,
         version: options.version,
         platformId: target.arch,
-      }),
-      ...binaryCompileFlags(options.buildType, options.compiler),
-      ...extraFlags,
-    ];
-
-    const compileRoot = options.compiler === 'native' ? join(ROOT_DIR, 'apps/api') : ROOT_DIR;
-    if (options.compiler === 'native') args.push('--root', compileRoot);
-
-    const { stdout, stderr, exitCode } = await captureCommand([process.execPath, ...args], {
-      cwd: compileRoot,
-    });
+      },
+      order
+    );
+    const { stdout, stderr, exitCode } = await captureCommand(
+      [process.execPath, join(ROOT_DIR, 'scripts/compile-hub.ts'), JSON.stringify(config)],
+      { cwd: hubCompileRoot(options.compiler) }
+    );
     if (exitCode !== 0) {
       console.error(`❌ Failed to build ${basename(output)} for ${target.arch}:`);
       if (stderr.trim()) console.error(stderr.trim());

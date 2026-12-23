@@ -207,9 +207,9 @@ hash cache in `.mango/pass-stamps` means unchanged files are not read again. The
 production minification, and retains all 8 cross-compilation targets.
 
 On a Linux host a native build with `--production` (given explicitly) or `--require-aot-order`
-compiles twice: once with `--aot-record-order`, then — after `scripts/lib/aot-order.ts` has run that
+compiles twice: once with `aotRecordOrder`, then — after `scripts/lib/aot-order.ts` has run that
 binary through `scripts/lib/hub-workload.ts` and checked the file it wrote — with
-`--aot-order=<file>`. A plain local, smoke or test build compiles once. With
+`aotOrder: <file>`. A plain local, smoke or test build compiles once. With
 `--aot-runtime-dir <dir>` (or `AOT_RUNTIME_DIR`; a `<dir>/<platform-id>/mangostudio-runtime[.exe]` layout
 like `--runtime-dir`) the recording hub runs with that platform's runtime beside it, so the order covers
 a hub with Local attached; the build fails when the runtime is missing or the hub does not launch it,

@@ -269,11 +269,11 @@ fixtures.
 The shipping hub is compiled with Bun's native `--aot` (see `docs/reference/releasing.md`); the
 bytecode section below is the explicit `--compiler bytecode` fallback. A Linux build that asks for it
 (`--production` or `--require-aot-order`; a plain local, smoke or test build does not) compiles the
-hub twice: once with `--aot-record-order`, then again with `--aot-order=<file>`, where the file is
+hub twice: once with `aotRecordOrder`, then again with `aotOrder: <file>`, where the file is
 what the first binary wrote when it ran a fixed workload.
 
-`--aot-record-order` makes a binary write the order its functions first ran in when it exits with
-`BUN_AOT_ORDER_OUT` set; `--aot-order` lays the next compile out that way, so the code a hub touches
+`aotRecordOrder` makes a binary write the order its functions first ran in when it exits with
+`BUN_AOT_ORDER_OUT` set; `aotOrder` lays the next compile out that way, so the code a hub touches
 while starting and serving sits together and the rest is not paged in. The binary is the same size.
 
 Measured with `scripts/bench/hub-footprint.ts`: seven interleaved rounds, a fresh isolated home per
@@ -377,11 +377,30 @@ bun run scripts/bench/hub-footprint.ts --rounds 15 --idle-seconds 10 --workload 
 ```
 
 **Not shipped.** `--no-compile-function-source` produced a byte-identical binary: with
-`--sourcemap=external` function source is already `[native code]`. `compile.trim.remove` for
-`webassembly`, `inspector`, `profiler`, `intl-segmenter`, `ffi` and `native-addons` took 5.1 MB
-(5.01%) off the base hub and passed the binary smoke, but it has no effect on memory, is only
-reachable through `Bun.build`, and a removed feature fails with `ERR_FEATURE_REMOVED` at first use
-rather than at build time.
+`--sourcemap=external` function source is already `[native code]`.
+
+### Removed Bun features
+
+`--trim` drops a Bun feature only when the compiler can prove that nothing reaches it, and a computed
+lookup on a built-in object (`new globalThis[name]()` in `jose`, for example) makes all of them look
+reachable. The native build names the features to drop in `scripts/lib/hub-trim.ts` and passes them as
+`compile.trim.remove`. Bun 1.5.0, linux-x64 glibc, `--production`:
+
+| Hub                 |   Size (B) | Change |
+| ------------------- | ---------: | -----: |
+| `trim: true`        | 98,856,656 |        |
+| 16 features removed | 85,551,184 | -13.5% |
+
+The bundler is 4.7 MB of that and `Intl.Segmenter` 3.1 MB. Memory does not change. The list holds only
+features worth at least 100 KB each.
+
+A call to a removed feature throws `ERR_FEATURE_REMOVED` at run time, so the build scans the bundled
+program, dependencies included, for the names of each removed API and fails with the module and line of
+the first use. Take the feature off the list when the hub starts to need it. The Windows hub keeps
+`ffi` and `native-addons`: it reads process creation times through `kernel32.dll`.
+
+`compile.trim.locales` is not used: the date tool formats with a locale the user chooses, and asking
+for a removed locale ends the process with exit code 70.
 
 ## Hub binary: bytecode
 
