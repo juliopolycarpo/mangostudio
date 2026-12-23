@@ -21,7 +21,7 @@ use super::capability::{
     open_existing_file, verify_opened_file,
 };
 use super::grep_prefilter::LinePrefilter;
-use super::io::{check_cancel, io_error, path_error, read};
+use super::io::{check_cancel, detail_flag, io_error, path_error, read};
 use super::policy::{CompiledPolicy, PathPolicy, absolute};
 use crate::result_value::object;
 use crate::workspace::lexically_normalize;
@@ -1176,12 +1176,7 @@ struct WalkFrame {
 }
 
 fn is_anchor_reopen_error(error: &RemoteError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("anchorReopen"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    detail_flag(error, "anchorReopen") == Some(true)
 }
 
 fn open_candidate_file(

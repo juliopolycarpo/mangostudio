@@ -14,6 +14,7 @@ mod snapshot;
 mod stage;
 mod text;
 
+pub(crate) use io::open_read;
 pub(crate) use service::register;
 
 /// Why [`open_contained_file`] refused a path.
@@ -56,13 +57,7 @@ pub(crate) fn open_contained_file(
         if io::is_not_found(&error) {
             return ContainedOpenError::Unopenable(error.message);
         }
-        let outside = error
-            .details
-            .as_ref()
-            .and_then(|details| details.get("kind"))
-            .and_then(serde_json::Value::as_str)
-            == Some("path_access");
-        if outside {
+        if io::detail_str(&error, "kind") == Some("path_access") {
             ContainedOpenError::Outside
         } else {
             ContainedOpenError::Unopenable(error.message)

@@ -333,13 +333,7 @@ fn commit_revalidated_with_hook(
             continue;
         };
         if let Err(error) = io::delete_file(&policy, resolved_path) {
-            let error = if error
-                .details
-                .as_ref()
-                .and_then(|details| details.get("notFound"))
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
+            let error = if io::detail_flag(&error, "notFound") == Some(true) {
                 super::freshness::stale_file_error(resolved_path)
             } else {
                 error
@@ -364,13 +358,7 @@ fn record_uncertain_move_paths(
     destination: &Path,
     error: &RemoteError,
 ) {
-    let changed = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("pathsMayHaveChanged"))
-        .and_then(Value::as_bool)
-        == Some(true);
-    if changed {
+    if io::detail_flag(error, "pathsMayHaveChanged") == Some(true) {
         changed_paths.push(source.to_path_buf());
         changed_paths.push(destination.to_path_buf());
     }

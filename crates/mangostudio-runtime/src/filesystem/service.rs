@@ -445,9 +445,7 @@ impl Service {
             let mtime = if exclusive || !exists {
                 io::create_new(&policy, &params.resolved_path, params.content.as_bytes()).map_err(
                     |error| {
-                        if error.details.as_ref().is_some_and(|details| {
-                            details.get("alreadyExists").and_then(Value::as_bool) == Some(true)
-                        }) {
+                        if io::detail_flag(&error, "alreadyExists") == Some(true) {
                             return occupied_path(&policy, &params, exclusive);
                         }
                         if exclusive {
@@ -715,9 +713,7 @@ impl Service {
                 &cancel,
             )?;
             io::delete_file(&policy, &params.resolved_path).map_err(|error| {
-                if error.details.as_ref().is_some_and(|details| {
-                    details.get("notFound").and_then(Value::as_bool) == Some(true)
-                }) {
+                if io::detail_flag(&error, "notFound") == Some(true) {
                     return super::freshness::stale_file_error(&params.resolved_path);
                 }
                 error
@@ -960,12 +956,7 @@ fn ambiguous_edit_error(count: usize) -> RemoteError {
 /// Words a create blocked by a non-directory parent as the TypeScript
 /// runtime's `fs.create-file` did; any other error passes through.
 fn blocked_create_parent(params: &WriteParams, error: RemoteError) -> RemoteError {
-    let Some(blocker) = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("notDirectoryParent"))
-        .and_then(Value::as_str)
-    else {
+    let Some(blocker) = io::detail_str(&error, "notDirectoryParent") else {
         return error;
     };
     path_error(format!(

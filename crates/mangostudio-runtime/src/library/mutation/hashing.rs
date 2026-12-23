@@ -18,13 +18,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::fs::{LibraryFs, NativeLibraryFs, ReadFailure, join_relative};
 use super::super::hash::{
-    DirectoryManifest, ManifestViolation, hash_file_bytes, relative_path_violation,
+    DirectoryManifest, FILE_HASH_DOMAIN, ManifestViolation, hash_file_bytes,
+    relative_path_violation,
 };
 use super::super::reader::{MAX_LIBRARY_INSTANCE_BYTES, WalkError, collect_leaf_files};
 use super::paths::ResourceKind;
 use crate::hex::hex;
-
-const FILE_HASH_DOMAIN: &[u8] = b"mangostudio/library/file\0";
 
 /// Why `hashResourceAt` produced no digest. The split matters on the wire:
 /// [`HashError::Invalid`] is `LibraryHashInvalidError` (a

@@ -409,13 +409,7 @@ impl Drop for StagedGuard<'_> {
 /// Names the file in a refusal raised while streaming it into the staging
 /// area, where the stage itself only knows byte counts.
 fn oversized_while_streaming(path: &Path, max_bytes: u64, error: RemoteError) -> RemoteError {
-    let too_large = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("kind"))
-        .and_then(Value::as_str)
-        == Some("snapshot_too_large");
-    if !too_large {
+    if io::detail_str(&error, "kind") != Some("snapshot_too_large") {
         return error;
     }
     error

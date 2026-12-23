@@ -14,7 +14,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use mango_protocol::error::RemoteError;
 
-use super::io::{io_error, not_directory_parent_error, open_read, path_error};
+use super::io::{detail_flag, io_error, not_directory_parent_error, open_read, path_error};
 use super::policy::{CompiledPolicy, absolute};
 use crate::workspace::lexically_normalize;
 
@@ -364,12 +364,7 @@ pub(super) fn open_checked_child(
 /// Whether `error` came from [`open_checked_child`] refusing a directory that
 /// resolves outside the policy, as opposed to failing to read its path.
 pub(super) fn is_outside_policy_error(error: &RemoteError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("outsidePolicy"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    detail_flag(error, "outsidePolicy") == Some(true)
 }
 
 /// Whether a no-follow directory open failed because the name is gone, is not

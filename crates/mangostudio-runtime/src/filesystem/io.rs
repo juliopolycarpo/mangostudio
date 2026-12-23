@@ -147,6 +147,28 @@ pub(super) fn io_error(error: std::io::Error) -> RemoteError {
     RemoteError::new(codes::INTERNAL, error.to_string())
 }
 
+/// The boolean a refusal carries under `key`, or `None` when it carries none.
+///
+/// # Example
+///
+/// ```ignore
+/// if detail_flag(&error, "notFound") == Some(true) { /* already gone */ }
+/// ```
+pub(super) fn detail_flag(error: &RemoteError, key: &str) -> Option<bool> {
+    error.details.as_ref()?.get(key)?.as_bool()
+}
+
+/// The text a refusal carries under `key`, or `None` when it carries none.
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(detail_str(&path_error("refused"), "kind"), Some("path_access"));
+/// ```
+pub(super) fn detail_str<'a>(error: &'a RemoteError, key: &str) -> Option<&'a str> {
+    error.details.as_ref()?.get(key)?.as_str()
+}
+
 fn file_not_found(path: &Path) -> RemoteError {
     path_error(format!("File not found: \"{}\"", path.display()))
 }
@@ -158,9 +180,7 @@ fn is_missing_path_error(error: &RemoteError) -> bool {
 
 /// Whether an I/O helper found no filesystem object at its requested path.
 pub(super) fn is_not_found(error: &RemoteError) -> bool {
-    error.details.as_ref().is_some_and(|details| {
-        details.get("notFound").and_then(serde_json::Value::as_bool) == Some(true)
-    }) || is_missing_path_error(error)
+    detail_flag(error, "notFound") == Some(true) || is_missing_path_error(error)
 }
 
 /// Gives actionable read-before-write guidance only for an unread file.
@@ -170,9 +190,7 @@ pub(super) fn explain_unread(
     action: &str,
     error: RemoteError,
 ) -> RemoteError {
-    if !error.details.as_ref().is_some_and(|details| {
-        details.get("kind").and_then(serde_json::Value::as_str) == Some("file_not_read")
-    }) {
+    if detail_str(&error, "kind") != Some("file_not_read") {
         return error;
     }
     let Ok(metadata) = metadata_for_diagnostic(policy, path) else {
@@ -308,7 +326,7 @@ pub(super) fn read(
 /// ```ignore
 /// let file = open_read(path).map_err(io_error)?;
 /// ```
-pub(super) fn open_read(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_read(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -771,12 +789,7 @@ pub(super) fn create_new(
         write_exclusive_bound(&parent, path, bytes, create_error)
     };
     created.map_err(|error| {
-        let refused_open = error.details.as_ref().is_some_and(|details| {
-            details
-                .get("alreadyExists")
-                .and_then(serde_json::Value::as_bool)
-                == Some(false)
-        });
+        let refused_open = detail_flag(&error, "alreadyExists") == Some(false);
         if refused_open && windows_refused_directory(policy, path) {
             return error.with_detail("alreadyExists", true);
         }
@@ -1643,7 +1656,7 @@ fn copy_source_to_temporary(
         source
             .file
             .rewind()
-            .and_then(|()| copy_retained_source(&mut source.file, &mut file))
+            .and_then(|()| std::io::copy(&mut source.file, &mut file))
             .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
         file.set_permissions(source.mode.clone())
             .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
@@ -1699,17 +1712,6 @@ fn open_move_temporary(dir: &cap_std::fs::Dir, temporary: &OsString) -> std::io:
     }
     dir.open_with(temporary, &options)
         .map(|file| file.into_std())
-}
-
-fn copy_retained_source(source: &mut File, destination: &mut File) -> std::io::Result<()> {
-    let mut chunk = [0; 64 * 1024];
-    loop {
-        let count = source.read(&mut chunk)?;
-        if count == 0 {
-            return Ok(());
-        }
-        destination.write_all(&chunk[..count])?;
-    }
 }
 
 fn publish_temporary_no_replace(
@@ -2990,6 +2992,19 @@ mod tests {
 
     fn unrestricted() -> CompiledPolicy {
         PathPolicy::default().compile().unwrap()
+    }
+
+    #[test]
+    fn detail_readers_answer_none_for_an_absent_or_differently_typed_detail() {
+        let error = path_error("refused").with_detail("alreadyExists", false);
+        assert_eq!(detail_flag(&error, "alreadyExists"), Some(false));
+        assert_eq!(detail_flag(&error, "notFound"), None);
+        assert_eq!(detail_flag(&error, "kind"), None);
+        assert_eq!(detail_str(&error, "kind"), Some("path_access"));
+        assert_eq!(detail_str(&error, "alreadyExists"), None);
+        let bare = RemoteError::new(codes::INTERNAL, "no details");
+        assert_eq!(detail_flag(&bare, "notFound"), None);
+        assert_eq!(detail_str(&bare, "kind"), None);
     }
 
     #[test]
