@@ -1,11 +1,10 @@
 import type { ResourceFormat, ResourceKind } from '@mangostudio/shared/library';
 
 import { raceAgainstAbort } from '../../../../lib/abort-race';
-import { warmProviderForRequest } from '../../../../services/providers/core/provider-readiness';
 import {
-  getProvider,
-  getProviderForModel,
-} from '../../../../services/providers/core/provider-registry';
+  type GeneratedShortText,
+  generateShortText,
+} from '../../../generation/application/generate-short-text';
 import { NoModelAvailableError, resolveModel } from '../../../generation/application/resolve-model';
 import {
   buildLibraryAgentAdapterPrompt,
@@ -26,13 +25,8 @@ interface GenerateAgentDraftInput {
   readonly signal?: AbortSignal;
 }
 
-interface GenerateAgentDraftResult {
-  readonly text: string;
-  readonly modelId: string;
-}
-
 export interface AgentStrategyDeps {
-  generate(input: GenerateAgentDraftInput): Promise<GenerateAgentDraftResult>;
+  generate(input: GenerateAgentDraftInput): Promise<GeneratedShortText>;
   readonly timeoutMs: number;
 }
 
@@ -147,33 +141,14 @@ function classifyAgentAdapterFailure(error: unknown): {
   };
 }
 
-async function generateConfiguredAgentDraft(
-  input: GenerateAgentDraftInput
-): Promise<GenerateAgentDraftResult> {
-  const resolved = await resolveModel({ userId: input.userId, type: 'text' });
-  const provider = resolved.providerType
-    ? getProvider(resolved.providerType)
-    : await getProviderForModel(resolved.modelId, input.userId);
-  await warmProviderForRequest(provider.providerType, {
+function generateConfiguredAgentDraft(input: GenerateAgentDraftInput): Promise<GeneratedShortText> {
+  return generateShortText({
     userId: input.userId,
-    modelName: resolved.modelId,
-    purpose: 'text',
-  });
-  const generated = await provider.generateText({
-    userId: input.userId,
-    history: [],
     prompt: buildLibraryAgentAdapterPrompt(input.content, input.to),
     systemPrompt: LIBRARY_AGENT_ADAPTER_SYSTEM_PROMPT,
-    modelName: resolved.modelId,
-    modelCapabilities: resolved.capabilities,
     signal: input.signal,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'low',
-      maxOutputTokens: AGENT_ADAPTER_MAX_OUTPUT_TOKENS,
-    },
+    maxOutputTokens: AGENT_ADAPTER_MAX_OUTPUT_TOKENS,
   });
-  return { text: generated.text, modelId: resolved.modelId };
 }
 
 export async function isAgentStrategyAvailable(userId: string): Promise<boolean> {

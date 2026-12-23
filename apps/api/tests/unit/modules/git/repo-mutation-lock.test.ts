@@ -88,7 +88,7 @@ describe('withRepoMutationLock', () => {
     // Awaited before the second call so the first has actually entered: the
     // scope resolves through its own `rev-parse`, so nothing is queued until
     // that promise settles.
-    await Promise.resolve();
+    await Bun.sleep(0);
     const second = withRepoMutationLock(SELECTION, '/work/linked', () => {
       log.push('linked:enter');
       return Promise.resolve();
@@ -112,7 +112,7 @@ describe('withRepoMutationLock', () => {
       log.push('other:enter');
       await firstHeld;
     });
-    await Promise.resolve();
+    await Bun.sleep(0);
     const second = withRepoMutationLock(SELECTION, '/repo', () => {
       log.push('repo:enter');
       return Promise.resolve();

@@ -4,10 +4,7 @@ import {
   sanitizeGeneratedChatTitle,
 } from '@mangostudio/shared/chat';
 
-import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/core/generation-deadline';
-import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
-import { resolveModel } from '../../generation/application/resolve-model';
+import { generateShortText } from '../../generation/application/generate-short-text';
 
 const CHAT_TITLE_SYSTEM_PROMPT =
   'Create a concise chat title from the user prompt. Return only the title, without quotes or punctuation wrappers.';
@@ -33,31 +30,13 @@ export async function generateChatTitleUseCase(
   const fallbackTitle = createPromptChatTitle(input.prompt);
   if (!fallbackTitle) throw new EmptyChatTitlePromptError();
 
-  const { modelId, capabilities, providerType } = await resolveModel({
+  const { text } = await generateShortText({
+    userId: input.userId,
     requestedModel: input.model,
-    userId: input.userId,
-    type: 'text',
-  });
-  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
-  await warmProviderForRequest(provider.providerType, {
-    userId: input.userId,
-    modelName: modelId,
-    purpose: 'text',
-  });
-  const result = await provider.generateText({
-    userId: input.userId,
-    history: [],
     prompt: `${CHAT_TITLE_PROMPT_PREFIX}\n${input.prompt}`,
     systemPrompt: CHAT_TITLE_SYSTEM_PROMPT,
-    modelName: modelId,
-    modelCapabilities: capabilities,
-    timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'low',
-      maxOutputTokens: CHAT_TITLE_MAX_OUTPUT_TOKENS,
-    },
+    maxOutputTokens: CHAT_TITLE_MAX_OUTPUT_TOKENS,
   });
 
-  return { title: sanitizeGeneratedChatTitle(result.text, fallbackTitle) };
+  return { title: sanitizeGeneratedChatTitle(text, fallbackTitle) };
 }
