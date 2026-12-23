@@ -567,8 +567,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
         profile,
         allow_overrides: &args.allow,
     };
-    match setup::run_non_interactive_setup_with_audit(&request, &home, &SystemWallClock, args.audit)
-    {
+    match setup::run_non_interactive_setup(&request, &home, &SystemWallClock, args.audit) {
         Ok(outcome) => {
             report_replaced_unusable(outcome.replaced_unusable.as_ref());
             if args.json {

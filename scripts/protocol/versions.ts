@@ -12,6 +12,7 @@
 
 import { cargoLockVersion } from '../lib/cargo-version';
 import { ROOT_DIR } from '../lib/config';
+import { escapeRegExp } from '../lib/escape-reg-exp';
 
 export interface ManifestVersion {
   readonly file: string;
@@ -60,11 +61,6 @@ export const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 /** The `"version": "…"` line of a package manifest; the field may already hold the target. */
 const VERSION_FIELD = /^(\s*"version":\s*)"[^"]+"/m;
-
-/** Escapes regex metacharacters so a crate name can be dropped into a pattern literally. */
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 /**
  * Reads the version each manifest under `root` declares.

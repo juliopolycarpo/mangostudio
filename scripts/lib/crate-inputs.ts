@@ -17,6 +17,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
+import { escapeRegExp } from './escape-reg-exp';
 import { toPosixPath } from './script-guards';
 
 /** One file a crate reads from outside its own source file. */
@@ -244,9 +245,7 @@ export function extractBuildScriptHazards(
       });
     }
   }
-  const roots = new RegExp(
-    `^(?:\\./)?(?:${repositoryRoots.map(escapeForRegExp).join('|')})(?:/|$)`
-  );
+  const roots = new RegExp(`^(?:\\./)?(?:${repositoryRoots.map(escapeRegExp).join('|')})(?:/|$)`);
   if (repositoryRoots.length > 0) {
     for (const match of code.matchAll(/"([^"\n]+)"/g)) {
       if (roots.test(match[1] as string)) {
@@ -315,7 +314,7 @@ export function isInsideCfgTestModule(text: string, line: number): boolean {
 export function isMountedUnderCfgTest(text: string, basename: string): boolean {
   const lines = text.split('\n');
   const stem = basename.replace(/\.rs$/, '');
-  const mount = new RegExp(`^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${escapeForRegExp(stem)}\\s*;`);
+  const mount = new RegExp(`^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?mod\\s+${escapeRegExp(stem)}\\s*;`);
   const pathAttribute = `#[path = "${basename}"]`;
   for (let index = 0; index < lines.length; index += 1) {
     const current = lines[index] as string;
@@ -328,10 +327,6 @@ export function isMountedUnderCfgTest(text: string, basename: string): boolean {
     }
   }
   return false;
-}
-
-function escapeForRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** One environment variable a crate reads while it compiles. */

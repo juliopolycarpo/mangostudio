@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { setCargoLockVersion, setCargoManifestVersion } from './cargo-version';
 import { ROOT_DIR } from './config';
+import { escapeRegExp } from './escape-reg-exp';
 import {
   APP_VERSIONED_CRATES,
   LOCKSTEP_PACKAGES,
@@ -18,8 +19,6 @@ import {
   readPackageVersion,
   WORKSPACE_CARGO_LOCKFILE,
 } from './release-version';
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Rewrite the top-level `version` field of a package.json source string,
  * preserving the file's formatting. Targets the exact current value (read via

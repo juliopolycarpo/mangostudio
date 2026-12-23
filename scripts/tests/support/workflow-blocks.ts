@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 
+import { escapeRegExp } from '../../lib/escape-reg-exp';
 import { scanWorkflowScalars } from './workflow-scalars';
 
 // Regex-level GitHub workflow block extraction shared by the workflow policy
@@ -99,10 +100,6 @@ export function extractStepBlocksUsing(source: string, action: string, indent = 
     'm'
   );
   return extractStepBlocksAtIndent(source, indent).filter((step) => usesLine.test(step));
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** One line of a `run:` script, with its 1-based position in the file. */
