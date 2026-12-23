@@ -440,10 +440,12 @@ fn reclaim_guard_path(lock_path: &Path) -> Option<PathBuf> {
 /// same machine, and only *this* side needs the extra care — a Rust holder
 /// reading its own lock back always matches itself exactly.
 ///
-/// Waiters take [`ReclaimGuard`] before they read, and keep it through the
-/// unlink. Without it, waiter B can read the dead owner's body, lose the CPU
-/// while waiter A reclaims and recreates the lock, and then unlink A's fresh
-/// lock by path, so both hold it. The hub's WSL script takes the same lock but
+/// A waiter that finds the owner gone takes [`ReclaimGuard`], asks again, and
+/// keeps the guard through the unlink. Without it, waiter B can read the dead
+/// owner's body, lose the CPU while waiter A reclaims and recreates the lock,
+/// and then unlink A's fresh lock by path, so both hold it. The first question
+/// is asked without the guard so that waiting for a live owner, the usual case,
+/// leaves no sidecar behind. The hub's WSL script takes the same lock but
 /// never reclaims, so it needs no guard. Waiters on different hosts of a
 /// shared mount are only as exclusive as that mount's OS locks.
 fn reclaim_if_abandoned(path: &Path, policy: &LockPolicy) -> bool {
@@ -453,9 +455,36 @@ fn reclaim_if_abandoned(path: &Path, policy: &LockPolicy) -> bool {
 /// [`reclaim_if_abandoned`] with a pause point between the decision and the
 /// unlink, so a test can run another waiter exactly there.
 fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce()) -> bool {
+    if !is_abandoned(path, policy) {
+        return false;
+    }
     let Some(_guard) = ReclaimGuard::try_acquire(path) else {
         return false;
     };
+    if !is_abandoned(path, policy) {
+        return false;
+    }
+    before_unlink();
+    // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
+    // immediately, with no deadline check and no sleep in between — correct
+    // only when the path really is clear. `NotFound` means another waiter's
+    // own reclaim already won the race (mirroring `reclaimAbandonedLock`'s
+    // swallowed-`ENOENT` intent), so the file is gone either way and a
+    // retry is exactly right. Any other error — a read-only directory, a
+    // Windows handle still open on the file — means the stale file is
+    // still sitting there: reporting `true` anyway would send the caller
+    // straight back into the same `AlreadyExists` with nothing changed,
+    // spinning instead of backing off to its poll interval and deadline.
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+/// Whether the lock at `path` has an owner that is provably gone; see
+/// [`reclaim_if_abandoned`]. A lock that cannot be read is not.
+fn is_abandoned(path: &Path, policy: &LockPolicy) -> bool {
     let Ok(raw) = std::fs::read(path) else {
         return false;
     };
@@ -483,29 +512,10 @@ fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce())
             .as_deref()
             .zip(platform::hostname().ok())
             .is_some_and(|(recorded, here)| recorded.eq_ignore_ascii_case(&here));
-    let abandoned = if owned_here {
+    if owned_here {
         !platform::is_process_alive(owner.pid.expect("checked by owned_here"))
     } else {
         age > policy.stale_after
-    };
-    if !abandoned {
-        return false;
-    }
-    before_unlink();
-    // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
-    // immediately, with no deadline check and no sleep in between — correct
-    // only when the path really is clear. `NotFound` means another waiter's
-    // own reclaim already won the race (mirroring `reclaimAbandonedLock`'s
-    // swallowed-`ENOENT` intent), so the file is gone either way and a
-    // retry is exactly right. Any other error — a read-only directory, a
-    // Windows handle still open on the file — means the stale file is
-    // still sitting there: reporting `true` anyway would send the caller
-    // straight back into the same `AlreadyExists` with nothing changed,
-    // spinning instead of backing off to its poll interval and deadline.
-    match std::fs::remove_file(path) {
-        Ok(()) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(_) => false,
     }
 }
 
@@ -1068,6 +1078,22 @@ mod tests {
         assert!(
             !reclaim_if_abandoned(&lock, &policy),
             "(runtime.lock): expected the winner's fresh lock to stay | received: reclaimed"
+        );
+    }
+
+    #[test]
+    fn waiting_for_a_live_owner_leaves_no_guard_file() {
+        let dir = scratch_dir("reclaim-live-owner");
+        let lock = dir.join("runtime.lock");
+        create_lock_file(&lock).unwrap();
+
+        assert!(
+            !reclaim_if_abandoned(&lock, &LockPolicy::default()),
+            "(runtime.lock): expected a live owner's lock to stay | received: reclaimed"
+        );
+        assert!(
+            !reclaim_guard_path(&lock).unwrap().exists(),
+            "(.runtime.lock.reclaim): expected no guard file without a reclaim | received: created"
         );
     }
 
