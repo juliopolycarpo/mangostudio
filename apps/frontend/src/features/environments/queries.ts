@@ -7,21 +7,11 @@
  */
 
 import type {
-  AgentCliStatusList,
-  ContainerDetection,
   CreateEnvironmentBody,
   Environment,
-  InstallRecipePreview,
-  RuntimeLifecycleStartResponse,
-  RuntimeLifecycleView,
   RuntimePairedBootstrapBody,
-  RuntimePairingIssue,
-  RuntimePairingStatus,
   RuntimeSetupBody,
-  RuntimeStatusList,
   UpdateEnvironmentBody,
-  VersionManagerStatusList,
-  WslDetection,
 } from '@mangostudio/shared/environments';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { ENVIRONMENTS_TOPIC } from '@mangostudio/shared/realtime';
@@ -37,7 +27,7 @@ import { client } from '@/lib/api-client';
 import { invalidateEnvironmentUnavailableQueries } from '@/lib/environment-unavailable';
 import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 import { enableInstalls } from './api';
 
@@ -75,11 +65,7 @@ function environmentQuery(environmentId: string): { environmentId?: string } {
 function environmentEntitiesQueryOptions() {
   return queryOptions({
     queryKey: environmentKeys.entities(),
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.get();
-      if (error) throw new ApiError(error.value);
-      return data as Environment[];
-    },
+    queryFn: () => unwrapApi(client.api.environments.get()),
   });
 }
 
@@ -129,11 +115,7 @@ function invalidateWslDetection(queryClient: QueryClient): Promise<void> {
 export function useCreateEnvironmentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: CreateEnvironmentBody) => {
-      const { data, error } = await client.api.environments.post(body);
-      if (error) throw new ApiError(error.value);
-      return data as Environment;
-    },
+    mutationFn: (body: CreateEnvironmentBody) => unwrapApi(client.api.environments.post(body)),
     // A new row changes the list's shape rather than one entry, and its status
     // starts moving the moment the server sees it, so refetch instead of
     // splicing a snapshot that is already stale.
@@ -147,11 +129,8 @@ export function useCreateEnvironmentMutation() {
 export function useUpdateEnvironmentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: UpdateEnvironmentBody }) => {
-      const { data, error } = await client.api.environments({ id }).put(updates);
-      if (error) throw new ApiError(error.value);
-      return data as Environment;
-    },
+    mutationFn: ({ id, updates }: { id: string; updates: UpdateEnvironmentBody }) =>
+      unwrapApi(client.api.environments({ id }).put(updates)),
     // An update can carry a new transport config, which is what decides the
     // distribution an environment claims. Flipping allowInstalls also changes
     // which recipes the install catalog reports as runnable for that machine.
@@ -168,11 +147,7 @@ export function useUpdateEnvironmentMutation() {
 export function useConnectEnvironmentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await client.api.environments({ id }).connect.post();
-      if (error) throw new ApiError(error.value);
-      return data as Environment;
-    },
+    mutationFn: (id: string) => unwrapApi(client.api.environments({ id }).connect.post()),
     onSuccess: (environment) => replaceEnvironment(queryClient, environment),
   });
 }
@@ -180,11 +155,7 @@ export function useConnectEnvironmentMutation() {
 export function useDisconnectEnvironmentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await client.api.environments({ id }).disconnect.post();
-      if (error) throw new ApiError(error.value);
-      return data as Environment;
-    },
+    mutationFn: (id: string) => unwrapApi(client.api.environments({ id }).disconnect.post()),
     onSuccess: (environment) => replaceEnvironment(queryClient, environment),
   });
 }
@@ -192,13 +163,12 @@ export function useDisconnectEnvironmentMutation() {
 export function useRemoveEnvironmentMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, removeRuntime = false }: { id: string; removeRuntime?: boolean }) => {
-      const { data, error } = await client.api.environments({ id }).delete({
-        query: removeRuntime ? { removeRuntime: true } : {},
-      });
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: ({ id, removeRuntime = false }: { id: string; removeRuntime?: boolean }) =>
+      unwrapApi(
+        client.api.environments({ id }).delete({
+          query: removeRuntime ? { removeRuntime: true } : {},
+        })
+      ),
     onSuccess: (_, { id }) => {
       queryClient.setQueryData<Environment[]>(environmentKeys.entities(), (current) =>
         current?.filter((environment) => environment.id !== id)
@@ -218,11 +188,7 @@ export function useRuntimePairingQuery(id: string, enabled: boolean) {
   return useQuery({
     queryKey: environmentKeys.pairing(id),
     enabled,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments({ id }).pairing.get();
-      if (error) throw new ApiError(error.value);
-      return data as RuntimePairingStatus;
-    },
+    queryFn: () => unwrapApi(client.api.environments({ id }).pairing.get()),
   });
 }
 
@@ -234,11 +200,7 @@ export function useRuntimePairingQuery(id: string, enabled: boolean) {
 export function useIssueRuntimePairingMutation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      const { data, error } = await client.api.environments({ id }).pairing.post();
-      if (error) throw new ApiError(error.value);
-      return data as RuntimePairingIssue;
-    },
+    mutationFn: () => unwrapApi(client.api.environments({ id }).pairing.post()),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: environmentKeys.pairing(id) }),
   });
 }
@@ -246,11 +208,7 @@ export function useIssueRuntimePairingMutation(id: string) {
 export function useRevokeRuntimePairingMutation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
-      const { data, error } = await client.api.environments({ id }).pairing.delete();
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: () => unwrapApi(client.api.environments({ id }).pairing.delete()),
     // Revoking drops whatever the credential had connected, so the card's own
     // status is stale too, not just the pairing panel's.
     onSuccess: async () => {
@@ -266,11 +224,7 @@ export function useRuntimeLifecycleQuery(id: string, enabled = true) {
     enabled,
     staleTime: 5_000,
     refetchInterval: enabled ? 15_000 : false,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments({ id }).runtime.get();
-      if (error) throw new ApiError(error.value);
-      return data as RuntimeLifecycleView;
-    },
+    queryFn: () => unwrapApi(client.api.environments({ id }).runtime.get()),
   });
 }
 
@@ -285,11 +239,10 @@ export function useRuntimeSlotBytesQuery(id: string, enabled: boolean) {
     enabled,
     staleTime: 0,
     queryFn: async () => {
-      const { data, error } = await client.api
-        .environments({ id })
-        .runtime.get({ query: { slotBytes: true } });
-      if (error) throw new ApiError(error.value);
-      return (data as RuntimeLifecycleView).slotBytes;
+      const { slotBytes } = await unwrapApi(
+        client.api.environments({ id }).runtime.get({ query: { slotBytes: true } })
+      );
+      return slotBytes;
     },
   });
 }
@@ -297,13 +250,8 @@ export function useRuntimeSlotBytesQuery(id: string, enabled: boolean) {
 export function useStartRuntimeInstallMutation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (action: 'install' | 'reinstall' | 'upgrade' | 'download') => {
-      const { data, error } = await client.api
-        .environments({ id })
-        .runtime.install.post({ action });
-      if (error) throw new ApiError(error.value);
-      return data as RuntimeLifecycleStartResponse;
-    },
+    mutationFn: (action: 'install' | 'reinstall' | 'upgrade' | 'download') =>
+      unwrapApi(client.api.environments({ id }).runtime.install.post({ action })),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: environmentKeys.runtimeLifecycle(id) });
       await queryClient.invalidateQueries({ queryKey: environmentKeys.entities() });
@@ -313,14 +261,8 @@ export function useStartRuntimeInstallMutation(id: string) {
 
 export function useCancelRuntimeInstallMutation(id: string) {
   return useMutation({
-    mutationFn: async (runId: string) => {
-      const { data, error } = await client.api
-        .environments({ id })
-        .runtime.runs({ runId })
-        .cancel.post();
-      if (error) throw new ApiError(error.value);
-      return data as { runId: string; cancellationRequested: boolean };
-    },
+    mutationFn: (runId: string) =>
+      unwrapApi(client.api.environments({ id }).runtime.runs({ runId }).cancel.post()),
   });
 }
 
@@ -335,11 +277,8 @@ export function useCancelRuntimeInstallMutation(id: string) {
 export function useStartPairedBootstrapMutation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: RuntimePairedBootstrapBody) => {
-      const { data, error } = await client.api.environments({ id }).runtime.bootstrap.post(body);
-      if (error) throw new ApiError(error.value);
-      return data as RuntimeLifecycleStartResponse;
-    },
+    mutationFn: (body: RuntimePairedBootstrapBody) =>
+      unwrapApi(client.api.environments({ id }).runtime.bootstrap.post(body)),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: environmentKeys.runtimeLifecycle(id) });
       await queryClient.invalidateQueries({ queryKey: environmentKeys.entities() });
@@ -350,11 +289,8 @@ export function useStartPairedBootstrapMutation(id: string) {
 export function useRuntimeSetupMutation(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: RuntimeSetupBody) => {
-      const { data, error } = await client.api.environments({ id }).runtime.setup.post(body);
-      if (error) throw new ApiError(error.value);
-      return data as RuntimeLifecycleView;
-    },
+    mutationFn: (body: RuntimeSetupBody) =>
+      unwrapApi(client.api.environments({ id }).runtime.setup.post(body)),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: environmentKeys.runtimeLifecycle(id) });
       await queryClient.invalidateQueries({ queryKey: environmentKeys.entities() });
@@ -366,13 +302,12 @@ export function runtimeStatusesQueryOptions(environmentId: string = LOCAL_ENVIRO
   return queryOptions({
     queryKey: environmentKeys.runtimes(environmentId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.runtimes.get({
-        query: environmentQuery(environmentId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as RuntimeStatusList;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.environments.runtimes.get({
+          query: environmentQuery(environmentId),
+        })
+      ),
   });
 }
 
@@ -380,13 +315,12 @@ export function versionManagerStatusesQueryOptions(environmentId: string = LOCAL
   return queryOptions({
     queryKey: environmentKeys.versionManagers(environmentId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments['version-managers'].get({
-        query: environmentQuery(environmentId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as VersionManagerStatusList;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.environments['version-managers'].get({
+          query: environmentQuery(environmentId),
+        })
+      ),
   });
 }
 
@@ -394,13 +328,12 @@ export function agentCliStatusesQueryOptions(environmentId: string = LOCAL_ENVIR
   return queryOptions({
     queryKey: environmentKeys.agents(environmentId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.agents.get({
-        query: environmentQuery(environmentId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as AgentCliStatusList;
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.environments.agents.get({
+          query: environmentQuery(environmentId),
+        })
+      ),
   });
 }
 
@@ -413,11 +346,7 @@ export function useWslDetectionQuery(enabled: boolean) {
     queryKey: environmentKeys.wsl(),
     enabled,
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.wsl.get();
-      if (error) throw new ApiError(error.value);
-      return data as WslDetection;
-    },
+    queryFn: () => unwrapApi(client.api.environments.wsl.get()),
   });
 }
 
@@ -431,11 +360,7 @@ export function useContainerDetectionQuery(enabled: boolean) {
     queryKey: environmentKeys.containers(),
     enabled,
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.containers.get();
-      if (error) throw new ApiError(error.value);
-      return data as ContainerDetection;
-    },
+    queryFn: () => unwrapApi(client.api.environments.containers.get()),
   });
 }
 
@@ -443,13 +368,12 @@ export function installRecipesQueryOptions(environmentId: string = LOCAL_ENVIRON
   return queryOptions({
     queryKey: environmentKeys.installRecipes(environmentId),
     staleTime: STALE_TIME_MS,
-    queryFn: async () => {
-      const { data, error } = await client.api.environments.install.recipes.get({
-        query: environmentQuery(environmentId),
-      });
-      if (error) throw new ApiError(error.value);
-      return data as InstallRecipePreview[];
-    },
+    queryFn: () =>
+      unwrapApi(
+        client.api.environments.install.recipes.get({
+          query: environmentQuery(environmentId),
+        })
+      ),
   });
 }
 

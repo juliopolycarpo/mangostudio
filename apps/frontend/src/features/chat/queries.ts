@@ -1,5 +1,4 @@
 import {
-  type Chat,
   CHAT_SEARCH_MAX_LENGTH,
   type ChatListPage,
   type MessagesPage,
@@ -25,7 +24,7 @@ import { invalidateAllGitScopes } from '@/features/workspace/hooks/use-git-state
 import { client } from '@/lib/api-client';
 import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 import {
   type ChatListCache,
@@ -76,11 +75,9 @@ async function fetchChatListPage(request: {
     ...(request.cursor ? { cursor: request.cursor } : {}),
     ...(request.text ? { q: request.text } : {}),
   };
-  const { data, error } = await client.api.chats.get(
-    request.signal ? { query, fetch: { signal: request.signal } } : { query }
+  return unwrapApi(
+    client.api.chats.get(request.signal ? { query, fetch: { signal: request.signal } } : { query })
   );
-  if (error) throw new ApiError(error.value);
-  return data satisfies ChatListPage;
 }
 
 /**
@@ -163,11 +160,8 @@ export function useChatSearch(input: string): ChatSearchResult {
 export function useChatDetailQuery(chatId: string | null, enabled: boolean) {
   return useQuery({
     queryKey: chatKeys.detail(chatId ?? ''),
-    queryFn: async (): Promise<ChatWithContext> => {
-      const { data, error } = await client.api.chats({ id: chatId ?? '' }).get();
-      if (error) throw new ApiError(error.value);
-      return data satisfies Chat;
-    },
+    queryFn: (): Promise<ChatWithContext> =>
+      unwrapApi(client.api.chats({ id: chatId ?? '' }).get()),
     enabled: enabled && chatId !== null,
     // A 404 means the chat is gone; asking again cannot change that.
     retry: false,
@@ -244,11 +238,8 @@ export function useLoadedChatsQuery() {
 export function useCreateChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (newChat: { title: string; model?: string; operationId?: string }) => {
-      const { data, error } = await client.api.chats.post(newChat);
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: (newChat: { title: string; model?: string; operationId?: string }) =>
+      unwrapApi(client.api.chats.post(newChat)),
     onSuccess: (chat) => {
       queryClient.setQueryData(chatKeys.detail(chat.id), chat);
       updateChatListCache(queryClient, (current) => insertChatAtHead(current, chat));
@@ -261,11 +252,8 @@ export function useCreateChatMutation() {
 export function useUpdateChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: UpdateChatBody }) => {
-      const { data, error } = await client.api.chats({ id }).put(updates);
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: ({ id, updates }: { id: string; updates: UpdateChatBody }) =>
+      unwrapApi(client.api.chats({ id }).put(updates)),
     onSuccess: (_, variables) => {
       const previousEnvironmentId = queryClient.getQueryData<ChatWithContext>(
         chatKeys.detail(variables.id)
@@ -316,11 +304,7 @@ export function useUpdateChatMutation() {
 export function useDeleteChatMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await client.api.chats({ id }).delete();
-      if (error) throw new ApiError(error.value);
-      return data;
-    },
+    mutationFn: (id: string) => unwrapApi(client.api.chats({ id }).delete()),
     onSuccess: (_, chatId) => {
       queryClient.removeQueries({ queryKey: chatKeys.detail(chatId), exact: true });
       updateChatListCache(queryClient, (current) => removeChatFromPages(current, chatId), {
@@ -355,11 +339,9 @@ async function fetchMessagesPage(
   const query = cursor
     ? { limit: MESSAGES_PAGE_SIZE, order: 'desc' as const, cursor }
     : { limit: MESSAGES_PAGE_SIZE, order: 'desc' as const };
-  const { data, error } = await client.api
-    .chats({ id: chatId })
-    .messages.get(signal ? { query, fetch: { signal } } : { query });
-  if (error) throw new ApiError(error.value);
-  return data satisfies MessagesPage;
+  return unwrapApi(
+    client.api.chats({ id: chatId }).messages.get(signal ? { query, fetch: { signal } } : { query })
+  );
 }
 
 /**

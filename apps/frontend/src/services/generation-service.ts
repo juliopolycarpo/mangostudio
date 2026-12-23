@@ -13,7 +13,7 @@ import { DelimitedTextSplitter } from '@mangostudio/shared/utils/delimited-text-
 import { getApiBaseUrl } from '../lib/api-base-url';
 import { client } from '../lib/api-client';
 import { ExternalRefusalError, type ExternalRefusalFields } from '../lib/external-refusal-error';
-import { ApiError } from '../lib/utils';
+import { ApiError, unwrapApi } from '../lib/utils';
 
 export type GenerateImageRequest = Omit<GenerateImageBody, 'model'> & { model: string };
 export type RespondTextRequest = RespondStreamBody;
@@ -32,16 +32,8 @@ export async function uploadReferenceImage(file: File): Promise<string | null> {
   }
 }
 
-export async function generateImage(request: GenerateImageRequest): Promise<GenerateImageResponse> {
-  const { data, error } = await client.api.generate.post(request);
-
-  if (error) {
-    throw new ApiError(error.value);
-  }
-
-  // Eden Treaty infers a union that includes the error shape even after the guard above.
-  // The double cast is intentional and safe here.
-  return data as unknown as GenerateImageResponse;
+export function generateImage(request: GenerateImageRequest): Promise<GenerateImageResponse> {
+  return unwrapApi(client.api.generate.post(request));
 }
 
 export type { StreamChunk };

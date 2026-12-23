@@ -11,17 +11,17 @@
 import type { ListActivityQuery, ListActivityResponse } from '@mangostudio/shared/activity';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function listActivity(query: ListActivityQuery = {}): Promise<ListActivityResponse> {
-  const { data, error } = await client.api.activity.get({
-    query: {
-      ...(query.since !== undefined ? { since: query.since } : {}),
-      ...(query.workdir ? { workdir: query.workdir } : {}),
-      ...(query.limit !== undefined ? { limit: query.limit } : {}),
-      ...(query.cursor ? { cursor: query.cursor } : {}),
-    },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as ListActivityResponse;
+export function listActivity(query: ListActivityQuery = {}): Promise<ListActivityResponse> {
+  return unwrapApi(
+    client.api.activity.get({
+      query: {
+        ...(query.since !== undefined ? { since: query.since } : {}),
+        ...(query.workdir ? { workdir: query.workdir } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      },
+    })
+  );
 }

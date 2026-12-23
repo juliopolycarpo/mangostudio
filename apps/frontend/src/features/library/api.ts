@@ -23,7 +23,7 @@ import type {
 } from '@mangostudio/shared/library';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 import { libraryEnvironmentSearch } from './queries';
 
@@ -47,26 +47,21 @@ interface EdenErrorLike {
   readonly value?: unknown;
 }
 
-export async function rescanLibrary(
-  force: boolean,
-  environmentId?: string
-): Promise<LibraryScanResult> {
-  const { data, error } = await client.api.library.rescan.post(undefined, {
-    query: {
-      force: force ? 'true' : 'false',
-      ...libraryEnvironmentSearch(environmentId),
-    },
-  });
-  if (error) throw new ApiError(error.value);
-  return data as LibraryScanResult;
+export function rescanLibrary(force: boolean, environmentId?: string): Promise<LibraryScanResult> {
+  return unwrapApi(
+    client.api.library.rescan.post(undefined, {
+      query: {
+        force: force ? 'true' : 'false',
+        ...libraryEnvironmentSearch(environmentId),
+      },
+    })
+  );
 }
 
-export async function previewPropagation(
+export function previewPropagation(
   request: PropagationPreviewRequest
 ): Promise<PropagationPreview> {
-  const { data, error } = await client.api.library.propagate.preview.post(request);
-  if (error) throw new ApiError(error.value);
-  return data as PropagationPreview;
+  return unwrapApi(client.api.library.propagate.preview.post(request));
 }
 
 export async function applyPropagation(
@@ -80,22 +75,20 @@ export async function applyPropagation(
   return { outcome: 'applied', result: data as PropagationApply };
 }
 
-export async function undoPropagation(
+export function undoPropagation(
   backupId: string,
   environmentId?: string
 ): Promise<PropagationUndo> {
-  const { data, error } = await client.api.library.propagate.undo.post({
-    backupId,
-    ...(environmentId !== undefined && { environmentId }),
-  });
-  if (error) throw new ApiError(error.value);
-  return data as PropagationUndo;
+  return unwrapApi(
+    client.api.library.propagate.undo.post({
+      backupId,
+      ...(environmentId !== undefined && { environmentId }),
+    })
+  );
 }
 
-export async function previewRemoval(request: RemovalPreviewRequest): Promise<RemovalPreview> {
-  const { data, error } = await client.api.library.removal.preview.post(request);
-  if (error) throw new ApiError(error.value);
-  return data as RemovalPreview;
+export function previewRemoval(request: RemovalPreviewRequest): Promise<RemovalPreview> {
+  return unwrapApi(client.api.library.removal.preview.post(request));
 }
 
 export async function applyRemoval(request: RemovalApplyRequest): Promise<RemovalApplyResult> {
@@ -117,8 +110,9 @@ export async function applyRemoval(request: RemovalApplyRequest): Promise<Remova
  * reclaiming that disk has to be something the user asks for by name.
  */
 export async function purgeBackup(backupId: string, environmentId?: string): Promise<void> {
-  const { error } = await client.api.library.propagate.backups({ backupId }).delete(undefined, {
-    query: environmentId === undefined ? {} : { environmentId },
-  });
-  if (error) throw new ApiError(error.value);
+  await unwrapApi(
+    client.api.library.propagate.backups({ backupId }).delete(undefined, {
+      query: environmentId === undefined ? {} : { environmentId },
+    })
+  );
 }

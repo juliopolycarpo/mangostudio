@@ -1,12 +1,10 @@
 import type { GenerateChatTitleBody, GenerateChatTitleResponse } from '@mangostudio/shared/chat';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function generateChatTitleSuggestion(
+export function generateChatTitleSuggestion(
   request: GenerateChatTitleBody
 ): Promise<GenerateChatTitleResponse> {
-  const { data, error } = await client.api.chats['title-suggestion'].post(request);
-  if (error) throw new ApiError(error.value);
-  return data;
+  return unwrapApi(client.api.chats['title-suggestion'].post(request));
 }

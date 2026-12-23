@@ -1,8 +1,8 @@
-import type { ListDirectoryResponse, ValidatePathResponse } from '@mangostudio/shared/workspaces';
+import type { ValidatePathResponse } from '@mangostudio/shared/workspaces';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 const workspaceDirectoryKeys = {
   all: ['workspace-directories'] as const,
@@ -38,9 +38,7 @@ function directoryListingQueryOptions(path?: string, scope?: DirectoryScope) {
         ...(path ? { path } : {}),
         ...scopeQuery(scope),
       };
-      const { data, error } = await client.api.workspace.fs.get({ query });
-      if (error) throw new ApiError(error.value);
-      return data as ListDirectoryResponse;
+      return unwrapApi(client.api.workspace.fs.get({ query }));
     },
   });
 }
@@ -53,14 +51,14 @@ export function useDirectoryListing(
   return useQuery({ ...directoryListingQueryOptions(path, scope), enabled });
 }
 
-export async function validateWorkspacePath(
+export function validateWorkspacePath(
   path: string,
   scope?: DirectoryScope
 ): Promise<ValidatePathResponse> {
-  const { data, error } = await client.api.workspace.fs.validate.post({
-    path,
-    ...scopeQuery(scope),
-  });
-  if (error) throw new ApiError(error.value);
-  return data as ValidatePathResponse;
+  return unwrapApi(
+    client.api.workspace.fs.validate.post({
+      path,
+      ...scopeQuery(scope),
+    })
+  );
 }

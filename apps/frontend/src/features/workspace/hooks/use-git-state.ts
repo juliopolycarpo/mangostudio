@@ -3,7 +3,6 @@ import {
   type CommitResponse,
   type DiscardPathsBody,
   type GenerateCommitMessageResponse,
-  type GitBatchStateResponse,
   type GitBranchesResponse,
   type GitCommitDetailsResponse,
   type GitDiffResponse,
@@ -47,7 +46,7 @@ import {
   useRealtimeInvalidation,
   useRealtimeInvalidations,
 } from '@/lib/realtime/use-realtime-invalidation';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 import {
   createGitInvalidationCoalescer,
@@ -140,11 +139,7 @@ export interface GitDiffInput {
 function gitStateQueryOptions(chatId: string) {
   return queryOptions({
     queryKey: gitStateKeys.detail(chatId),
-    queryFn: async () => {
-      const { data, error } = await client.api.git.state.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    queryFn: () => unwrapApi(client.api.git.state.get({ query: { chatId } })),
     refetchOnWindowFocus: true,
   });
 }
@@ -249,9 +244,8 @@ async function invalidateChatGitScopes(
 async function fetchGitSummaryChunk(
   chatIds: readonly string[]
 ): Promise<Record<string, GitSummary>> {
-  const { data, error } = await client.api.git.state.batch.post({ chatIds: [...chatIds] });
-  if (error) throw new ApiError(error.value);
-  return (data as GitBatchStateResponse).states;
+  const { states } = await unwrapApi(client.api.git.state.batch.post({ chatIds: [...chatIds] }));
+  return states;
 }
 
 const gitSummaryBatchers = new WeakMap<QueryClient, GitSummaryBatcher>();
@@ -546,11 +540,7 @@ function scheduleGitScopeInvalidation(
 export function useInitRepo(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<InitRepoResponse> => {
-      const { data, error } = await client.api.git.init.post({ chatId });
-      if (error) throw new ApiError(error.value);
-      return data as InitRepoResponse;
-    },
+    mutationFn: (): Promise<InitRepoResponse> => unwrapApi(client.api.git.init.post({ chatId })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.init),
   });
 }
@@ -558,11 +548,8 @@ export function useInitRepo(chatId: string) {
 export function useStagePaths(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (selection: GitPathSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.stage.post({ chatId, ...selection });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
+    mutationFn: (selection: GitPathSelection): Promise<GitStatus> =>
+      unwrapApi(client.api.git.stage.post({ chatId, ...selection })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stage),
   });
 }
@@ -570,11 +557,8 @@ export function useStagePaths(chatId: string) {
 export function useUnstagePaths(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (selection: GitPathSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.unstage.post({ chatId, ...selection });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
+    mutationFn: (selection: GitPathSelection): Promise<GitStatus> =>
+      unwrapApi(client.api.git.unstage.post({ chatId, ...selection })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.unstage),
   });
 }
@@ -582,11 +566,8 @@ export function useUnstagePaths(chatId: string) {
 export function useDiscardPaths(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: GitDiscardSelection): Promise<GitStatus> => {
-      const { data, error } = await client.api.git.discard.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitStatus;
-    },
+    mutationFn: (input: GitDiscardSelection): Promise<GitStatus> =>
+      unwrapApi(client.api.git.discard.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.discard),
   });
 }
@@ -594,46 +575,32 @@ export function useDiscardPaths(chatId: string) {
 export function useCommit(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: CommitInput): Promise<CommitResponse> => {
-      const { data, error } = await client.api.git.commit.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as CommitResponse;
-    },
+    mutationFn: (input: CommitInput): Promise<CommitResponse> =>
+      unwrapApi(client.api.git.commit.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.commit),
   });
 }
 
 export function useGenerateCommitMessage(chatId: string) {
   return useMutation({
-    mutationFn: async (
-      input: GenerateCommitMessageInput = {}
-    ): Promise<GenerateCommitMessageResponse> => {
-      const { data, error } = await client.api.git['commit-message'].post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GenerateCommitMessageResponse;
-    },
+    mutationFn: (input: GenerateCommitMessageInput = {}): Promise<GenerateCommitMessageResponse> =>
+      unwrapApi(client.api.git['commit-message'].post({ chatId, ...input })),
   });
 }
 
 export function useGitStashes(chatId: string) {
   return useQuery({
     queryKey: gitStashKeys.detail(chatId),
-    queryFn: async (): Promise<StashListResponse> => {
-      const { data, error } = await client.api.git.stashes.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as StashListResponse;
-    },
+    queryFn: (): Promise<StashListResponse> =>
+      unwrapApi(client.api.git.stashes.get({ query: { chatId } })),
   });
 }
 
 export function useStashSave(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: StashSaveInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (input: StashSaveInput): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.stash.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashSave),
   });
 }
@@ -641,11 +608,8 @@ export function useStashSave(chatId: string) {
 export function useStashPop(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.pop.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (input: StashPopInput): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.stash.pop.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashPop),
   });
 }
@@ -653,11 +617,8 @@ export function useStashPop(chatId: string) {
 export function useStashApply(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.stash.apply.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (input: StashPopInput): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.stash.apply.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashApply),
   });
 }
@@ -665,11 +626,8 @@ export function useStashApply(chatId: string) {
 export function useStashDrop(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: StashPopInput): Promise<StashListResponse> => {
-      const { data, error } = await client.api.git.stash.drop.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as StashListResponse;
-    },
+    mutationFn: (input: StashPopInput): Promise<StashListResponse> =>
+      unwrapApi(client.api.git.stash.drop.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashDrop),
   });
 }
@@ -677,22 +635,16 @@ export function useStashDrop(chatId: string) {
 export function useGitBranches(chatId: string) {
   return useQuery({
     queryKey: gitBranchKeys.detail(chatId),
-    queryFn: async (): Promise<GitBranchesResponse> => {
-      const { data, error } = await client.api.git.branches.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitBranchesResponse;
-    },
+    queryFn: (): Promise<GitBranchesResponse> =>
+      unwrapApi(client.api.git.branches.get({ query: { chatId } })),
   });
 }
 
 export function useSwitchBranch(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (name: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.switch.post({ chatId, name });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (name: string): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.branches.switch.post({ chatId, name })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.switchBranch),
   });
 }
@@ -700,11 +652,8 @@ export function useSwitchBranch(chatId: string) {
 export function useCreateBranch(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (name: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.post({ chatId, name });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (name: string): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.branches.post({ chatId, name })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.createBranch),
   });
 }
@@ -712,11 +661,8 @@ export function useCreateBranch(chatId: string) {
 export function useDeleteBranch(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: DeleteBranchInput): Promise<GitBranchesResponse> => {
-      const { data, error } = await client.api.git.branches.delete({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitBranchesResponse;
-    },
+    mutationFn: (input: DeleteBranchInput): Promise<GitBranchesResponse> =>
+      unwrapApi(client.api.git.branches.delete({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.deleteBranch),
   });
 }
@@ -724,11 +670,8 @@ export function useDeleteBranch(chatId: string) {
 export function useRenameBranch(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: RenameBranchInput): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches.rename.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (input: RenameBranchInput): Promise<GitRepoState> =>
+      unwrapApi(client.api.git.branches.rename.post({ chatId, ...input })),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.renameBranch),
   });
 }
@@ -736,14 +679,13 @@ export function useRenameBranch(chatId: string) {
 export function useCheckoutRemoteBranch(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (remoteRef: string): Promise<GitRepoState> => {
-      const { data, error } = await client.api.git.branches['checkout-remote'].post({
-        chatId,
-        remoteRef,
-      });
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
-    },
+    mutationFn: (remoteRef: string): Promise<GitRepoState> =>
+      unwrapApi(
+        client.api.git.branches['checkout-remote'].post({
+          chatId,
+          remoteRef,
+        })
+      ),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote),
   });
 }
@@ -754,9 +696,7 @@ export function useGitHistory(chatId: string) {
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }): Promise<GitHistoryResponse> => {
       const query = pageParam ? { chatId, cursor: pageParam } : { chatId };
-      const { data, error } = await client.api.git.history.get({ query });
-      if (error) throw new ApiError(error.value);
-      return data as GitHistoryResponse;
+      return unwrapApi(client.api.git.history.get({ query }));
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
@@ -768,9 +708,7 @@ export function useGitCommit(chatId: string, hash: string | null) {
     enabled: hash !== null,
     queryFn: async (): Promise<GitCommitDetailsResponse> => {
       if (!hash) throw new Error('A commit hash is required.');
-      const { data, error } = await client.api.git.commit.get({ query: { chatId, hash } });
-      if (error) throw new ApiError(error.value);
-      return data as GitCommitDetailsResponse;
+      return unwrapApi(client.api.git.commit.get({ query: { chatId, hash } }));
     },
   });
 }
@@ -781,11 +719,11 @@ export function useGitDiff(chatId: string, input: GitDiffInput | null) {
     enabled: input !== null,
     queryFn: async (): Promise<GitDiffResponse> => {
       if (!input) throw new Error('A diff selection is required.');
-      const { data, error } = await client.api.git.diff.get({
-        query: { chatId, ...input },
-      });
-      if (error) throw new ApiError(error.value);
-      return data as GitDiffResponse;
+      return unwrapApi(
+        client.api.git.diff.get({
+          query: { chatId, ...input },
+        })
+      );
     },
   });
 }
@@ -806,9 +744,7 @@ function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull' | 'push')
           : operation === 'push'
             ? { chatId, ...(input.force ? { force: input.force } : {}) }
             : { chatId };
-      const { data, error } = await endpoint.post(body);
-      if (error) throw new ApiError(error.value);
-      return data as GitRepoState;
+      return unwrapApi(endpoint.post(body));
     },
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[operation]),
   });
@@ -846,11 +782,8 @@ export function useGitHeadMessage(chatId: string, enabled: boolean) {
   return useQuery({
     queryKey: gitHeadMessageKeys.detail(chatId),
     enabled,
-    queryFn: async (): Promise<GitHeadMessageResponse> => {
-      const { data, error } = await client.api.git['head-message'].get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitHeadMessageResponse;
-    },
+    queryFn: (): Promise<GitHeadMessageResponse> =>
+      unwrapApi(client.api.git['head-message'].get({ query: { chatId } })),
   });
 }
 
@@ -871,11 +804,8 @@ export function useGitWorktrees(chatId: string, enabled = true) {
   return useQuery({
     queryKey: gitWorktreeKeys.detail(chatId),
     enabled,
-    queryFn: async (): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.get({ query: { chatId } });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    queryFn: (): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.get({ query: { chatId } })),
     staleTime: 30_000,
   });
 }
@@ -902,11 +832,8 @@ function settleWorktreeWrite(
 export function useAddWorktree(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: AddWorktreeInput): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.post({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    mutationFn: (input: AddWorktreeInput): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.post({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeAdd),
   });
@@ -916,11 +843,8 @@ export function useAddWorktree(chatId: string) {
 export function useRemoveWorktree(chatId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (input: RemoveWorktreeInput): Promise<GitWorktreeListResponse> => {
-      const { data, error } = await client.api.git.worktrees.delete({ chatId, ...input });
-      if (error) throw new ApiError(error.value);
-      return data as GitWorktreeListResponse;
-    },
+    mutationFn: (input: RemoveWorktreeInput): Promise<GitWorktreeListResponse> =>
+      unwrapApi(client.api.git.worktrees.delete({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeRemove),
   });

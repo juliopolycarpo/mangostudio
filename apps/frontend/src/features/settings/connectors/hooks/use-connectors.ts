@@ -2,12 +2,11 @@
  * Hook: connector list state and refresh.
  */
 
-import type { ConnectorStatus } from '@mangostudio/shared/connectors';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
 const connectorKeys = {
   status: ['connector-status'] as const,
@@ -16,13 +15,7 @@ const connectorKeys = {
 export const connectorQueryOptions = () =>
   queryOptions({
     queryKey: connectorKeys.status,
-    queryFn: async () => {
-      const { data, error } = await client.api.settings.connectors.get();
-      if (error) {
-        throw new ApiError(error.value);
-      }
-      return data as ConnectorStatus;
-    },
+    queryFn: () => unwrapApi(client.api.settings.connectors.get()),
   });
 
 export function useConnectors() {

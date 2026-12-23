@@ -8,13 +8,11 @@ import type {
 } from '@mangostudio/shared/provider-settings';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export async function updateProviderSettings(
+export function updateProviderSettings(
   provider: string,
   body: UpdateProviderRuntimeSettingsBody
 ): Promise<ProviderSettingsDescriptor> {
-  const { data, error } = await client.api.settings.providers({ provider }).put(body);
-  if (error) throw new ApiError(error.value);
-  return data as ProviderSettingsDescriptor;
+  return unwrapApi(client.api.settings.providers({ provider }).put(body));
 }
