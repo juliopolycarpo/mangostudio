@@ -32,8 +32,9 @@
 
 import { Elysia } from 'elysia';
 
+import { varyOn } from '../lib/http-cache';
 import { isLoopback } from '../lib/ip-address';
-import { negotiateEncoding, varyOnAcceptEncoding } from '../server/accept-encoding';
+import { negotiateEncoding } from '../server/accept-encoding';
 
 /** Below this the saving is a few hundred bytes and not worth a `Vary` split. */
 export const COMPRESSION_MIN_BYTES = 8 * 1024;
@@ -123,7 +124,7 @@ function isCompressible(response: Response): boolean {
 /** Adds `Accept-Encoding` to the answer's `Vary`, next to what is there. */
 function varyOnEncoding(headers: Headers): void {
   const field = { vary: headers.get('vary') ?? undefined };
-  varyOnAcceptEncoding(field);
+  varyOn(field, 'Accept-Encoding');
   if (field.vary) headers.set('vary', field.vary);
 }
 

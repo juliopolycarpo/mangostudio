@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import {
-  type EncodingChoice,
-  negotiateEncoding,
-  varyOnAcceptEncoding,
-} from '../../../src/server/accept-encoding';
+import { type EncodingChoice, negotiateEncoding } from '../../../src/server/accept-encoding';
 
 const BOTH = ['br', 'gzip'] as const;
 
@@ -52,37 +48,4 @@ describe('negotiateEncoding', () => {
     expect(negotiateEncoding('*', ['br'])).toBe('br');
     expect(negotiateEncoding('identity;q=0, br', ['gzip'])).toBe('identity');
   });
-});
-
-describe('varyOnAcceptEncoding', () => {
-  test('sets Vary when nothing is there yet', () => {
-    const headers: Record<string, unknown> = {};
-    varyOnAcceptEncoding(headers);
-
-    expect(headers).toEqual({ Vary: 'Accept-Encoding' });
-  });
-
-  test('keeps an existing directive, whatever the key casing', () => {
-    const headers: Record<string, unknown> = { vary: 'Origin' };
-    varyOnAcceptEncoding(headers);
-
-    expect(headers).toEqual({ vary: 'Origin, Accept-Encoding' });
-  });
-
-  test('folds an array-valued Vary into one header', () => {
-    const headers: Record<string, unknown> = { Vary: ['Origin', 'Accept'] };
-    varyOnAcceptEncoding(headers);
-
-    expect(headers).toEqual({ Vary: 'Origin, Accept, Accept-Encoding' });
-  });
-
-  test.each(['Accept-Encoding', 'origin, accept-encoding', '*'])(
-    'leaves %p alone, since it already covers the header',
-    (existing) => {
-      const headers: Record<string, unknown> = { Vary: existing };
-      varyOnAcceptEncoding(headers);
-
-      expect(headers).toEqual({ Vary: existing });
-    }
-  );
 });
