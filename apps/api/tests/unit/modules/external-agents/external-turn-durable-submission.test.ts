@@ -703,6 +703,18 @@ describe('stopping', () => {
     await expectNoLaterSubmission(runtime, clock, submission);
   });
 
+  it('(e) a contested credential home during backoff ends every retry', async () => {
+    const { runtime, clock, sessions, running, submission } = await waitingInBackoff();
+    // The turn holds no session here, so only its hold can say which home it is waiting on.
+    await sessions.reapScope(
+      { userId, credentialHomeFingerprint: 'sha256:home-a' },
+      'consent-revoked',
+      { keepContinuation: true }
+    );
+    expect((await running).reason).toBe('consent-revoked');
+    await expectNoLaterSubmission(runtime, clock, submission);
+  });
+
   it('(e) hub shutdown during backoff ends every retry', async () => {
     const { runtime, clock, sessions, running, submission } = await waitingInBackoff();
     await sessions.reapAll('hub-restarted');

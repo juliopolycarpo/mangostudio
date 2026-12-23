@@ -649,7 +649,13 @@ describe('external session manager', () => {
     await manager.ensureSession(baseInput());
     const failingChatId = `${chatId}-hold-only`;
     manager.holdChat(
-      { chatId: failingChatId, userId, environmentId: 'local', targetId: 'codex' },
+      {
+        chatId: failingChatId,
+        userId,
+        environmentId: 'local',
+        targetId: 'codex',
+        credentialHomeFingerprint: 'sha256:home-a',
+      },
       () => {
         throw new Error('hold notice failed');
       }
@@ -698,8 +704,15 @@ describe('external session manager', () => {
       const manager = managerFor(runtime);
       const handle = await manager.ensureSession(baseInput());
       const holdNotices: string[] = [];
-      manager.holdChat({ chatId, userId, environmentId: 'local', targetId: 'codex' }, (reason) =>
-        holdNotices.push(reason)
+      manager.holdChat(
+        {
+          chatId,
+          userId,
+          environmentId: 'local',
+          targetId: 'codex',
+          credentialHomeFingerprint: 'sha256:home-a',
+        },
+        (reason) => holdNotices.push(reason)
       );
 
       await handle.retire();
@@ -760,6 +773,43 @@ describe('external session manager', () => {
     expect(consumer.teardowns).toEqual(['consent-revoked']);
     expect(runtime.calls.close).toHaveLength(1);
     await expect(readContinuation(chatId, getDb())).resolves.toBeUndefined();
+  });
+
+  it('reaps only the sessions and waiting turns on the credential home a scope names', async () => {
+    const runtime = createFakeExternalRuntime();
+    const manager = managerFor(runtime, ['session-shared', 'session-laptop']);
+    const laptopChatId = `${chatId}-laptop`;
+    await insertExternalChat(userId, laptopChatId);
+    await manager.ensureSession(baseInput({ credentialHomeFingerprint: 'sha256:shared' }));
+    await manager.ensureSession(
+      baseInput({ chatId: laptopChatId, credentialHomeFingerprint: 'sha256:laptop' })
+    );
+    const heldReaps: string[] = [];
+    for (const home of ['shared', 'laptop']) {
+      // Turns waiting to reconnect, which hold no session of their own.
+      manager.holdChat(
+        {
+          chatId: `${chatId}-waiting-${home}`,
+          userId,
+          environmentId: 'local',
+          targetId: 'codex',
+          credentialHomeFingerprint: `sha256:${home}`,
+        },
+        () => heldReaps.push(home)
+      );
+    }
+
+    await manager.reapScope(
+      { userId, credentialHomeFingerprint: 'sha256:shared' },
+      'consent-revoked',
+      { keepContinuation: true }
+    );
+
+    expect({ closes: runtime.calls.close, live: manager.liveSessionCount(), heldReaps }).toEqual({
+      closes: [{ sessionId: 'session-shared' }],
+      live: 1,
+      heldReaps: ['shared'],
+    });
   });
 
   it('keeps the continuation when the hub shuts down', async () => {

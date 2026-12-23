@@ -1160,6 +1160,7 @@ export function createExternalTurnController(
             userId: input.userId,
             environmentId: context.chat.environmentId,
             targetId,
+            credentialHomeFingerprint: input.credentialHomeFingerprint,
           },
           (reason) => terminate(reason)
         )

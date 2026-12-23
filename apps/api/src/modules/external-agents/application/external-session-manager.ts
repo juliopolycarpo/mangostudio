@@ -240,6 +240,8 @@ export interface ExternalChatHoldScope {
   readonly userId: string;
   readonly environmentId: string;
   readonly targetId: ExternalAgentTargetId;
+  /** So a home that becomes contested also reaches a turn that has no session at that moment. */
+  readonly credentialHomeFingerprint: string | null;
 }
 
 /** What arrives on the session's event topic, already ordered and deduplicated. */
@@ -380,12 +382,15 @@ export interface ExternalSessionManager {
    * because a disclosure is withdrawn from *one vendor*: without it, refusing
    * Anthropic would also kill the OpenAI turn running in the next tab, which is
    * a different company's consent that nobody withdrew.
+   * `credentialHomeFingerprint` exists because a contested credential home says
+   * nothing about the same user's sessions on their other machines.
    */
   reapScope(
     scope: {
       readonly userId?: string;
       readonly environmentId?: string;
       readonly targetId?: ExternalAgentTargetId;
+      readonly credentialHomeFingerprint?: string;
     },
     reason: ExternalTurnTerminalReason,
     options?: ReapOptions
@@ -962,11 +967,16 @@ export function createExternalSessionManager(
 
     async reapScope(scope, reason, reapOptions) {
       const inScope = (
-        binding: Pick<ExternalSessionBinding, 'userId' | 'environmentId' | 'targetId'>
+        binding: Pick<
+          ExternalSessionBinding,
+          'userId' | 'environmentId' | 'targetId' | 'credentialHomeFingerprint'
+        >
       ): boolean =>
         (!scope.userId || binding.userId === scope.userId) &&
         (!scope.environmentId || binding.environmentId === scope.environmentId) &&
-        (!scope.targetId || binding.targetId === scope.targetId);
+        (!scope.targetId || binding.targetId === scope.targetId) &&
+        (!scope.credentialHomeFingerprint ||
+          binding.credentialHomeFingerprint === scope.credentialHomeFingerprint);
 
       const chatIds = new Set<string>();
       for (const [chatId, record] of sessions) {

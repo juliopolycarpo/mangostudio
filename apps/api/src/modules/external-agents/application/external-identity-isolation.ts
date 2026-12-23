@@ -104,8 +104,11 @@ export function createExternalIdentityIsolationRegistry(
       // Continuation is kept: the vendor conversation is intact and is still
       // this chat's to resume if the environment ever becomes eligible again.
       // What is withdrawn is permission to keep running against it now.
+      // Only on this home: the same user's sessions elsewhere run on a login nobody disputes.
       void sessions
-        .reapScope({ userId }, 'consent-revoked', { keepContinuation: true })
+        .reapScope({ userId, credentialHomeFingerprint: fingerprint }, 'consent-revoked', {
+          keepContinuation: true,
+        })
         .catch((error: unknown) => {
           logger.warn('contested_reap_failed', { error: String(error) });
         });
