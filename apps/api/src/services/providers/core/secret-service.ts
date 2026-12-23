@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import type { ProviderType, SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { getConfig } from '../../../lib/config';
+import { createKeyedLock } from '../../../lib/keyed-lock';
 import { readTomlStringSections } from '../../../lib/toml';
 import { parseStringArray } from '../../../utils/json';
 import { maskSecret } from '../../../utils/secrets';
@@ -27,11 +28,11 @@ const DEFAULT_SYNC_TTL_MS = 30_000;
 let syncTtlMsOverride: number | null = null;
 
 /**
- * Last config-file work queued per provider. Each sync reads the rows and then
- * inserts the missing ones, so overlapping runs would both insert. The queue is
- * per provider rather than per user because synced rows are shared by all users.
+ * Each sync reads the rows and then inserts the missing ones, so overlapping
+ * runs would both insert. The lock is per provider rather than per user because
+ * synced rows are shared by all users.
  */
-const configFileWorkTails = new Map<ProviderType, Promise<void>>();
+const configFileWork = createKeyedLock();
 
 /**
  * Runs `work` with no config-file sync of `provider` under way. Adding a key
@@ -44,16 +45,7 @@ export function runExclusiveConfigFileWork<T>(
   provider: ProviderType,
   work: () => Promise<T>
 ): Promise<T> {
-  const run = (configFileWorkTails.get(provider) ?? Promise.resolve()).then(work);
-  // Settled either way, so one failure cannot block the work queued behind it.
-  configFileWorkTails.set(
-    provider,
-    run.then(
-      () => undefined,
-      () => undefined
-    )
-  );
-  return run;
+  return configFileWork.runExclusive(provider, work);
 }
 
 /**
