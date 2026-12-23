@@ -52,6 +52,10 @@ pub(crate) fn open_contained_file(
         containment_root: Some(containment_root.to_path_buf()),
     };
     let classify = |error: mango_protocol::RemoteError| {
+        // A missing file carries the same `path_access` kind as an escape.
+        if io::is_not_found(&error) {
+            return ContainedOpenError::Unopenable(error.message);
+        }
         let outside = error
             .details
             .as_ref()
