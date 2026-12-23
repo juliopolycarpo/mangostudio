@@ -3,10 +3,9 @@ import { describe, expect, it } from 'bun:test';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 
 import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
+import { LibraryFeatureUnavailableError } from '../../../../src/modules/library/domain/library-feature-error';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
 import { handleLibraryRequestError } from '../../../../src/modules/library/http/library-error';
-
-const UNEXPECTED = 'Unexpected library removal error.';
 
 describe('handleLibraryRequestError', () => {
   it.each([
@@ -15,31 +14,34 @@ describe('handleLibraryRequestError', () => {
     { status: 409 as const, code: ERROR_CODES.CONFLICT },
     { status: 422 as const, code: ERROR_CODES.VALIDATION },
   ])('answers a $status refusal with $code', ({ status, code }) => {
-    expect(
-      handleLibraryRequestError(new LibraryRequestError(status, 'refused'), {}, UNEXPECTED)
-    ).toMatchObject({ status, response: { error: 'refused', code } });
+    expect(handleLibraryRequestError(new LibraryRequestError(status, 'refused'))).toMatchObject({
+      status,
+      response: { error: 'refused', code },
+    });
   });
 
   it('keeps the code a refusal names itself', () => {
     const error = new LibraryRequestError(422, 'refused', ERROR_CODES.LAST_COPY_UNACKNOWLEDGED);
 
-    expect(handleLibraryRequestError(error, {}, UNEXPECTED)).toMatchObject({
+    expect(handleLibraryRequestError(error)).toMatchObject({
       status: 422,
       response: { code: ERROR_CODES.LAST_COPY_UNACKNOWLEDGED },
     });
   });
 
-  it('leaves other failures to the shared library mapping', () => {
+  it('answers 422 for a machine without the library feature', () => {
     expect(
-      handleLibraryRequestError(
-        new EnvironmentUnavailableError('unavailable', 'box is down'),
-        {},
-        UNEXPECTED
-      )
-    ).toMatchObject({ status: 503 });
-    expect(handleLibraryRequestError(new Error('disk path'), {}, UNEXPECTED)).toMatchObject({
-      status: 500,
-      response: { error: UNEXPECTED, code: ERROR_CODES.INTERNAL },
+      handleLibraryRequestError(new LibraryFeatureUnavailableError('no library here'))
+    ).toMatchObject({
+      status: 422,
+      response: { error: 'no library here', code: ERROR_CODES.VALIDATION },
     });
+  });
+
+  it.each([
+    ['a connect refusal', new EnvironmentUnavailableError('unavailable', 'box is down')],
+    ['an unexpected error', new Error('disk path')],
+  ])('throws %s on to the global error handler', (_label, error) => {
+    expect(() => handleLibraryRequestError(error)).toThrow(error);
   });
 });

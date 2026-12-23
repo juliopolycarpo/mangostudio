@@ -4,7 +4,7 @@ import {
   AgentProfileUpsertBodySchema,
   CreateAgentProfileBodySchema,
 } from '@mangostudio/shared/agents';
-import { Elysia, status, t } from 'elysia';
+import { Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -28,11 +28,12 @@ function handleAgentSettingsError(
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
+  // The global handler answers this too, but its statuses do not reach the types
+  // of the settings routes: without this arm Eden loses the 503.
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
 
-  console.error('[agents] Unexpected error:', error);
-  return status(500, { error: 'Unexpected agent settings error.', code: 'INTERNAL' });
+  throw error;
 }
 
 export const agentRoutes = new Elysia()

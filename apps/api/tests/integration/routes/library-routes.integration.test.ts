@@ -27,6 +27,7 @@ import {
   STATE_REQUIRES_TARGET_MESSAGE,
 } from '../../../src/modules/library/http/library-routes';
 import { LibraryCache } from '../../../src/modules/library/infrastructure/library-cache';
+import { errorHandler } from '../../../src/plugins/error-handler';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -570,7 +571,11 @@ describe('library routes', () => {
       Promise.reject(
         new EnvironmentUnavailableError('unavailable', 'Environment "remote-box" was not found.')
       );
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, createLibraryRoutes(service));
+    const { app, restore } = createAuthenticatedApiTestApp(
+      TEST_USER,
+      errorHandler,
+      createLibraryRoutes(service)
+    );
     restoreAuth = restore;
 
     const response = await app.handle(

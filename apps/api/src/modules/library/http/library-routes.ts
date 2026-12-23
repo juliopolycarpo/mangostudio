@@ -349,7 +349,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ query, set, user }) => {
+        async ({ query, user }) => {
           // Before the scan: a filter combination with no answer should not cost
           // a filesystem walk to reject.
           const filters = parseResourceFilters(query);
@@ -368,7 +368,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             );
             return filterLibraryScanResult(scan, filters.filters);
           } catch (error) {
-            return handleLibraryError(error, set);
+            return handleLibraryError(error);
           }
         }
       )
@@ -390,7 +390,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ params, query, set, user }) => {
+        async ({ params, query, user }) => {
           const ref = parseResourceKey(params.key);
           if (!ref) return invalidResourceKey();
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
@@ -414,7 +414,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
               )) ?? missingResourceResponse(scan, ref.kind, query.location)
             );
           } catch (error) {
-            return handleLibraryError(error, set);
+            return handleLibraryError(error);
           }
         }
       )
@@ -435,7 +435,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ params, query, set, user }) => {
+        async ({ params, query, user }) => {
           const ref = parseResourceKey(params.key);
           if (!ref) return invalidResourceKey();
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
@@ -452,7 +452,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
               missingResourceResponse(scan, ref.kind)
             );
           } catch (error) {
-            return handleLibraryError(error, set);
+            return handleLibraryError(error);
           }
         }
       )
@@ -470,13 +470,13 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ query, set, user }) => {
+        async ({ query, user }) => {
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
           if (!workspace.ok) return workspace.failure;
           try {
             return await service.listLocations(user?.id ?? '', workspace.root, query.environmentId);
           } catch (error) {
-            return handleLibraryError(error, set);
+            return handleLibraryError(error);
           }
         }
       )
@@ -504,7 +504,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ query, set, user }) => {
+        async ({ query, user }) => {
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
           if (!workspace.ok) return workspace.failure;
           try {
@@ -515,7 +515,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
               query.environmentId
             );
           } catch (error) {
-            return handleLibraryError(error, set);
+            return handleLibraryError(error);
           }
         }
       )

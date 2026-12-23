@@ -61,8 +61,6 @@ const defaultPropagationRouteService: PropagationRouteService = {
   forgetAck: (userId, resourceKey) => forgetDivergenceAck(userId, resourceKey),
 };
 
-const UNEXPECTED_ERROR_MESSAGE = 'Unexpected library propagation error.';
-
 function invalidResourceKey() {
   return status(422, { error: 'Invalid library resource key.', code: ERROR_CODES.VALIDATION });
 }
@@ -87,11 +85,11 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.preview(user?.id ?? '', body);
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -113,11 +111,11 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.apply(user?.id ?? '', body);
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -137,7 +135,7 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.undo(
             user?.id ?? '',
@@ -145,7 +143,7 @@ export function createPropagationRoutes(
             body.environmentId ?? LOCAL_ENVIRONMENT_ID
           );
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -162,11 +160,11 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ set, user }) => {
+      async ({ user }) => {
         try {
           return await service.backupUsage(user?.id ?? '');
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -203,7 +201,7 @@ export function createPropagationRoutes(
           set.status = 204;
           return undefined;
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -220,11 +218,11 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ set, user }) => {
+      async ({ user }) => {
         try {
           return await service.listAcks(user?.id ?? '');
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -244,11 +242,11 @@ export function createPropagationRoutes(
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.acknowledge(user?.id ?? '', body);
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -272,7 +270,7 @@ export function createPropagationRoutes(
           set.status = 204;
           return undefined;
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     );

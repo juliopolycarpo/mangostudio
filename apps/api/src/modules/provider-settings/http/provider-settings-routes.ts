@@ -1,6 +1,6 @@
 import type { ProviderSettingsListResponse } from '@mangostudio/shared/provider-settings';
 import { UpdateProviderRuntimeSettingsBodySchema } from '@mangostudio/shared/provider-settings';
-import { Elysia, status, t } from 'elysia';
+import { Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -18,8 +18,7 @@ function handleProviderSettingsError(error: unknown) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
-  console.error('[provider-settings] Unexpected error:', error);
-  return status(500, { error: 'Unexpected provider settings error.', code: 'INTERNAL' });
+  throw error;
 }
 
 export const providerSettingsRoutes = new Elysia()
