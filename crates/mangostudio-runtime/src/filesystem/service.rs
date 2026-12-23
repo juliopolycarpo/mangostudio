@@ -161,6 +161,10 @@ impl ResponseBudget {
         preflight_response(result, &self.id, self.limit_bytes, "read")
     }
 
+    pub(super) fn preflight_patch(&self, result: Value) -> Result<Value, RemoteError> {
+        preflight_response(result, &self.id, self.limit_bytes, "patch")
+    }
+
     pub(super) fn preflight_snapshot(&self, result: Value) -> Result<Value, RemoteError> {
         preflight_response(result, &self.id, self.limit_bytes, "snapshot")
     }
@@ -1082,7 +1086,7 @@ fn positive_integer(value: f64, name: &str) -> Result<usize, RemoteError> {
 /// ```ignore
 /// let result = preflight_response(result, "request-id", limit_bytes, "read")?;
 /// ```
-pub(super) fn preflight_response(
+fn preflight_response(
     result: Value,
     response_id: &str,
     response_limit_bytes: usize,
@@ -1296,15 +1300,8 @@ pub(crate) fn register(registry: Registry, consent: ConsentSource) -> Registry {
             },
         )
         .implement("fs.apply-patch", move |params, ctx: CallContext| {
-            let response_id = ctx.id().to_string();
-            let response_limit_bytes = ctx.session().send_limit_bytes();
-            super::patch_apply::apply(
-                Arc::clone(&service),
-                params,
-                ctx.cancel().clone(),
-                response_id,
-                response_limit_bytes,
-            )
+            let response = ResponseBudget::from_context(&ctx);
+            super::patch_apply::apply(Arc::clone(&service), params, ctx.cancel().clone(), response)
         })
 }
 

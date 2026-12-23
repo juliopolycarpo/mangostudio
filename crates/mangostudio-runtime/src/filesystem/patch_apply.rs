@@ -16,7 +16,7 @@ use super::{
     params::Mutation,
     patch::{self, V4aUpdateHunk},
     policy::CompiledPolicy,
-    service::{Service, preflight_response, run_locked, snapshot_record},
+    service::{ResponseBudget, Service, run_locked, snapshot_record},
 };
 use crate::result_value::object;
 use crate::tool_argument::tool_argument;
@@ -97,8 +97,7 @@ pub(super) async fn apply(
     service: Arc<Service>,
     params: ApplyPatchParams,
     cancel: CancellationToken,
-    response_id: String,
-    response_limit_bytes: usize,
+    response: ResponseBudget,
 ) -> Result<Value, RemoteError> {
     let plan_params = params.clone();
     let planned = run_blocking({
@@ -108,7 +107,7 @@ pub(super) async fn apply(
     })
     .await?;
     assert_no_path_conflicts(&planned)?;
-    preflight_mutation_response(&params, &planned, response_id, response_limit_bytes)?;
+    preflight_mutation_response(&params, &planned, &response)?;
     let paths = planned.iter().flat_map(operation_paths).collect::<Vec<_>>();
     let locks = service.state.locks.clone();
     run_locked(locks, paths, cancel.clone(), move || {
@@ -252,22 +251,22 @@ fn commit_operations(
     planned: &[PlannedOperation],
     cancel: &CancellationToken,
 ) -> Result<Value, RemoteError> {
-    let revalidated = revalidate_operations(service, params, planned, cancel)?;
-    commit_revalidated(service, params, planned, &revalidated, cancel)
+    let revalidated_mtimes = revalidate_operations(service, params, planned, cancel)?;
+    commit_revalidated(service, params, planned, &revalidated_mtimes, cancel)
 }
 
 fn commit_revalidated(
     service: &Service,
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
-    revalidated: &[Option<io::Observed>],
+    revalidated_mtimes: &[Option<f64>],
     cancel: &CancellationToken,
 ) -> Result<Value, RemoteError> {
     commit_revalidated_with_hook(
         service,
         params,
         planned,
-        revalidated,
+        revalidated_mtimes,
         cancel,
         &NoopCommitHook,
     )
@@ -277,7 +276,7 @@ fn commit_revalidated_with_hook(
     service: &Service,
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
-    revalidated: &[Option<io::Observed>],
+    revalidated_mtimes: &[Option<f64>],
     cancel: &CancellationToken,
     hook: &dyn CommitHook,
 ) -> Result<Value, RemoteError> {
@@ -303,18 +302,11 @@ fn commit_revalidated_with_hook(
             } => io::write_atomic(&policy, resolved_path, content.as_bytes(), true),
             PlannedOperation::Update {
                 resolved_path,
+                source,
                 content,
                 has_content_changes: true,
                 ..
-            } => io::write_atomic_if_unchanged(
-                &policy,
-                resolved_path,
-                &revalidated[index]
-                    .as_ref()
-                    .expect("updates are revalidated before commit")
-                    .bytes,
-                content.as_bytes(),
-            ),
+            } => io::write_atomic_if_unchanged(&policy, resolved_path, source, content.as_bytes()),
             PlannedOperation::Delete { .. }
             | PlannedOperation::Update {
                 has_content_changes: false,
@@ -371,7 +363,14 @@ fn commit_revalidated_with_hook(
         }
         changed_paths.push(resolved_path.clone());
     }
-    outcomes(service, params, planned, revalidated, &writes, &move_hashes)
+    Ok(outcomes(
+        service,
+        params,
+        planned,
+        revalidated_mtimes,
+        &writes,
+        &move_hashes,
+    ))
 }
 
 fn record_uncertain_move_paths(
@@ -392,12 +391,16 @@ fn record_uncertain_move_paths(
     }
 }
 
+/// Proves under the path locks that every operation still applies as planned.
+///
+/// Returns the current modification time of each file an operation patches or
+/// deletes. Its bytes are not returned: they equal the planned `source`.
 fn revalidate_operations(
     service: &Service,
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
     cancel: &CancellationToken,
-) -> Result<Vec<Option<io::Observed>>, RemoteError> {
+) -> Result<Vec<Option<f64>>, RemoteError> {
     let mut values = Vec::with_capacity(planned.len());
     let mut failures = Vec::new();
     for operation in planned {
@@ -466,7 +469,7 @@ fn revalidate_operations(
                             move_to.as_deref().unwrap_or_default(),
                         )?;
                     }
-                    Ok(Some(observed))
+                    Ok(Some(observed.mtime_ms))
                 })
             }
         };
@@ -488,33 +491,113 @@ fn revalidate_operations(
     }
 }
 
+/// Records what the commit left on disk, then reports it.
 fn outcomes(
     service: &Service,
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
-    revalidated: &[Option<io::Observed>],
+    revalidated_mtimes: &[Option<f64>],
     writes: &[Option<f64>],
     move_hashes: &[Option<String>],
-) -> Result<Value, RemoteError> {
-    let mut files = Vec::with_capacity(planned.len());
-    let mut mutations = Vec::new();
+) -> Value {
+    let chat_id = &params.mutation.chat_id;
+    let mut content_hashes = vec![None; planned.len()];
     for (index, operation) in planned.iter().enumerate() {
         match operation {
             PlannedOperation::Add {
-                input_path,
                 resolved_path,
                 content,
+                ..
             } => {
                 let mtime = writes[index].expect("committed add has a write timestamp");
                 let digest = ContentDigest::of(content.as_bytes());
                 lock(&service.state.ledger).record_read_digest(
-                    &params.mutation.chat_id,
+                    chat_id,
                     resolved_path,
                     &digest,
                     mtime,
                     ReadObservation::WholeFile,
                 );
-                let sha256 = digest.sha256;
+                content_hashes[index] = Some(digest.sha256);
+            }
+            PlannedOperation::Delete { resolved_path, .. } => {
+                lock(&service.state.ledger).forget(chat_id, resolved_path);
+            }
+            PlannedOperation::Update {
+                resolved_path,
+                resolved_move_to,
+                source,
+                content,
+                has_content_changes,
+                line_numbers_valid_through_line,
+                ..
+            } => {
+                let target = resolved_move_to.as_ref().unwrap_or(resolved_path);
+                if resolved_move_to.is_some() {
+                    lock(&service.state.ledger).rekey(chat_id, resolved_path, target);
+                }
+                let mtime = writes[index]
+                    .or(revalidated_mtimes[index])
+                    .expect("update was revalidated");
+                let digest = if *has_content_changes {
+                    let digest = ContentDigest::of(content.as_bytes());
+                    lock(&service.state.ledger).record_edit_digest(
+                        chat_id,
+                        target,
+                        &digest,
+                        mtime,
+                        *line_numbers_valid_through_line,
+                    );
+                    digest
+                } else {
+                    let digest = ContentDigest::of(source);
+                    lock(&service.state.ledger).record_read_digest(
+                        chat_id,
+                        target,
+                        &digest,
+                        mtime,
+                        ReadObservation::WholeFile,
+                    );
+                    digest
+                };
+                content_hashes[index] = Some(digest.sha256);
+            }
+        }
+    }
+    patch_report(params, planned, |index| ReportedHashes {
+        content: content_hashes[index].as_deref(),
+        moved: move_hashes[index].as_deref(),
+    })
+}
+
+/// The hashes one operation reports. A move's snapshot carries the hash the
+/// move verified at its destination, which is not the planned content's hash
+/// when another writer changed the file.
+struct ReportedHashes<'a> {
+    content: Option<&'a str>,
+    moved: Option<&'a str>,
+}
+
+/// Builds the `fs.apply-patch` answer for `planned`. The size check before the
+/// commit and the answer after it both use this, so the check measures the
+/// response that is sent.
+fn patch_report<'a>(
+    params: &ApplyPatchParams,
+    planned: &[PlannedOperation],
+    hashes_of: impl Fn(usize) -> ReportedHashes<'a>,
+) -> Value {
+    let mut files = Vec::with_capacity(planned.len());
+    let mut mutations = Vec::with_capacity(planned.len());
+    for (index, operation) in planned.iter().enumerate() {
+        let hashes = hashes_of(index);
+        let content_hash = || hashes.content.expect("written content has a hash");
+        match operation {
+            PlannedOperation::Add {
+                input_path,
+                resolved_path,
+                ..
+            } => {
+                let sha256 = content_hash();
                 files.push(json!({"path":input_path,"op":"add","sha256":sha256}));
                 push_snapshot(
                     &mut mutations,
@@ -523,146 +606,7 @@ fn outcomes(
                     "create",
                     None,
                     None,
-                    &sha256,
-                );
-            }
-            PlannedOperation::Delete {
-                input_path,
-                resolved_path,
-                ..
-            } => {
-                let current = revalidated[index].as_ref().expect("delete was revalidated");
-                lock(&service.state.ledger).forget(&params.mutation.chat_id, resolved_path);
-                files.push(json!({"path":input_path,"op":"delete"}));
-                push_snapshot(
-                    &mut mutations,
-                    params,
-                    resolved_path,
-                    "delete",
-                    Some(&current.bytes),
-                    None,
-                    "absent",
-                );
-            }
-            PlannedOperation::Update {
-                input_path,
-                resolved_path,
-                move_to,
-                resolved_move_to,
-                content,
-                has_content_changes,
-                line_numbers_valid_through_line,
-                ..
-            } => {
-                let current = revalidated[index].as_ref().expect("update was revalidated");
-                let target = resolved_move_to.as_ref().unwrap_or(resolved_path);
-                if resolved_move_to.is_some() {
-                    lock(&service.state.ledger).rekey(
-                        &params.mutation.chat_id,
-                        resolved_path,
-                        target,
-                    );
-                }
-                let mtime = writes[index].unwrap_or(current.mtime_ms);
-                let sha256 = if *has_content_changes {
-                    let digest = ContentDigest::of(content.as_bytes());
-                    lock(&service.state.ledger).record_edit_digest(
-                        &params.mutation.chat_id,
-                        target,
-                        &digest,
-                        mtime,
-                        *line_numbers_valid_through_line,
-                    );
-                    digest.sha256
-                } else {
-                    let digest = ContentDigest::of(&current.bytes);
-                    lock(&service.state.ledger).record_read_digest(
-                        &params.mutation.chat_id,
-                        target,
-                        &digest,
-                        mtime,
-                        ReadObservation::WholeFile,
-                    );
-                    digest.sha256
-                };
-                if let Some(moved_to) = move_to {
-                    files.push(
-                        json!({"path":input_path,"op":"move","movedTo":moved_to,"sha256":sha256}),
-                    );
-                    push_snapshot(
-                        &mut mutations,
-                        params,
-                        resolved_path,
-                        "move",
-                        Some(&current.bytes),
-                        Some(target),
-                        move_hashes[index]
-                            .as_deref()
-                            .expect("committed move has a destination hash"),
-                    );
-                } else {
-                    files.push(json!({"path":input_path,"op":"update","sha256":sha256}));
-                    push_snapshot(
-                        &mut mutations,
-                        params,
-                        resolved_path,
-                        "edit",
-                        Some(&current.bytes),
-                        None,
-                        &sha256,
-                    );
-                }
-            }
-        }
-    }
-    Ok(patch_response(files, mutations))
-}
-
-/// The `fs.apply-patch` answer. `mutations` holds each file's prior content in base64, so both
-/// lists move into the result rather than being copied.
-fn patch_response(files: Vec<Value>, mutations: Vec<Value>) -> Value {
-    let count = files.len();
-    let summary = format!(
-        "{count} {} changed",
-        if count == 1 { "file" } else { "files" }
-    );
-    object([
-        (
-            "result",
-            object([
-                ("files", Value::Array(files)),
-                ("summary", Value::String(summary)),
-            ]),
-        ),
-        ("mutations", Value::Array(mutations)),
-    ])
-}
-
-fn preflight_mutation_response(
-    params: &ApplyPatchParams,
-    planned: &[PlannedOperation],
-    response_id: String,
-    response_limit_bytes: usize,
-) -> Result<(), RemoteError> {
-    const HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-    let mut files = Vec::with_capacity(planned.len());
-    let mut mutations = Vec::with_capacity(planned.len());
-    for operation in planned {
-        match operation {
-            PlannedOperation::Add {
-                input_path,
-                resolved_path,
-                ..
-            } => {
-                files.push(json!({"path":input_path,"op":"add","sha256":HASH}));
-                push_snapshot(
-                    &mut mutations,
-                    params,
-                    resolved_path,
-                    "create",
-                    None,
-                    None,
-                    HASH,
+                    sha256,
                 );
             }
             PlannedOperation::Delete {
@@ -689,9 +633,10 @@ fn preflight_mutation_response(
                 source,
                 ..
             } => {
+                let sha256 = content_hash();
                 if let Some(moved_to) = move_to {
                     files.push(
-                        json!({"path":input_path,"op":"move","movedTo":moved_to,"sha256":HASH}),
+                        json!({"path":input_path,"op":"move","movedTo":moved_to,"sha256":sha256}),
                     );
                     push_snapshot(
                         &mut mutations,
@@ -700,10 +645,10 @@ fn preflight_mutation_response(
                         "move",
                         Some(source),
                         resolved_move_to.as_deref(),
-                        HASH,
+                        hashes.moved.expect("committed move has a destination hash"),
                     );
                 } else {
-                    files.push(json!({"path":input_path,"op":"update","sha256":HASH}));
+                    files.push(json!({"path":input_path,"op":"update","sha256":sha256}));
                     push_snapshot(
                         &mut mutations,
                         params,
@@ -711,14 +656,46 @@ fn preflight_mutation_response(
                         "edit",
                         Some(source),
                         None,
-                        HASH,
+                        sha256,
                     );
                 }
             }
         }
     }
-    let result = patch_response(files, mutations);
-    preflight_response(result, &response_id, response_limit_bytes, "patch").map(drop)
+    patch_response(files, mutations)
+}
+
+/// The `fs.apply-patch` answer. `mutations` holds each file's prior content in base64, so both
+/// lists move into the result rather than being copied.
+fn patch_response(files: Vec<Value>, mutations: Vec<Value>) -> Value {
+    let count = files.len();
+    let summary = format!(
+        "{count} {} changed",
+        if count == 1 { "file" } else { "files" }
+    );
+    object([
+        (
+            "result",
+            object([
+                ("files", Value::Array(files)),
+                ("summary", Value::String(summary)),
+            ]),
+        ),
+        ("mutations", Value::Array(mutations)),
+    ])
+}
+
+fn preflight_mutation_response(
+    params: &ApplyPatchParams,
+    planned: &[PlannedOperation],
+    response: &ResponseBudget,
+) -> Result<(), RemoteError> {
+    const HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+    let report = patch_report(params, planned, |_| ReportedHashes {
+        content: Some(HASH),
+        moved: Some(HASH),
+    });
+    response.preflight_patch(report).map(drop)
 }
 
 fn push_snapshot(
@@ -927,8 +904,7 @@ mod tests {
             service,
             params,
             cancel,
-            "test-request".to_string(),
-            mango_protocol::codec::ndjson::DEFAULT_MAX_FRAME_BYTES,
+            ResponseBudget::limited(mango_protocol::codec::ndjson::DEFAULT_MAX_FRAME_BYTES),
         )
         .await
     }
@@ -1186,8 +1162,7 @@ mod tests {
                 {"type":"delete","inputPath":"second.txt","resolvedPath":second}
             ]})),
             CancellationToken::new(),
-            "small-frame".to_string(),
-            mango_protocol::codec::ndjson::MIN_MAX_FRAME_BYTES,
+            ResponseBudget::limited(mango_protocol::codec::ndjson::MIN_MAX_FRAME_BYTES),
         )
         .await
         .unwrap_err();
@@ -1225,8 +1200,7 @@ mod tests {
                 "chatId":"chat", "captureSnapshot":false, "operations":operations
             })),
             CancellationToken::new(),
-            "small-frame".to_string(),
-            mango_protocol::codec::ndjson::MIN_MAX_FRAME_BYTES,
+            ResponseBudget::limited(mango_protocol::codec::ndjson::MIN_MAX_FRAME_BYTES),
         )
         .await
         .unwrap_err();
@@ -1281,8 +1255,7 @@ mod tests {
             &revalidated,
             &[None],
             &[Some(committed_hash.clone())],
-        )
-        .unwrap();
+        );
         assert_eq!(result["mutations"][0]["afterHash"], committed_hash);
         assert_ne!(result["result"]["files"][0]["sha256"], committed_hash);
     }
