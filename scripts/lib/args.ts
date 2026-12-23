@@ -65,7 +65,10 @@ export function parseArgs(
     else if (arg === '--all') allExplicit = true;
     else if (booleanFlags.has(arg)) flags[arg] = true;
     else if (arg.startsWith('--')) {
-      const [flagName, inlineValue] = arg.split('=', 2);
+      // Split at the first `=` only: a value such as a path may contain more.
+      const separator = arg.indexOf('=');
+      const flagName = separator === -1 ? arg : arg.slice(0, separator);
+      const inlineValue = separator === -1 ? undefined : arg.slice(separator + 1);
       if (valueFlags.has(flagName)) {
         const nextValue = inlineValue ?? args[index + 1];
         if (!nextValue || (inlineValue === undefined && nextValue.startsWith('--'))) {
