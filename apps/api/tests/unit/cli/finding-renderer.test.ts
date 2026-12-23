@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { RuntimeFindingCode } from '@mangostudio/shared/environments';
-import { environmentFindingTemplatesEn } from '@mangostudio/shared/environments';
+import { environmentFindingTemplatesEn, findingSeverity } from '@mangostudio/shared/environments';
 
 import {
   displayName,
   findingParams,
-  findingSeverity,
   renderFinding,
   runtimeHealthToCheckStatus,
 } from '../../../src/cli/finding-renderer';

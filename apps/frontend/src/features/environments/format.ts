@@ -7,6 +7,7 @@
  */
 
 import type {
+  FindingIdentifierParam,
   InstallAction,
   InstallGuardReason,
   InstallRecipeId,
@@ -22,7 +23,11 @@ import type {
   ToolchainRuntimeId,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
-import { TOOLCHAIN_RUNTIME_IDS } from '@mangostudio/shared/environments/values';
+import {
+  findingSeverity,
+  findingTemplateParams,
+  TOOLCHAIN_RUNTIME_IDS,
+} from '@mangostudio/shared/environments/values';
 import type { CoreMessages, LoadedMessages } from '@mangostudio/shared/i18n';
 import type { ToolIdentityKind } from '@mangostudio/shared/tool-identity';
 import { toolSubjectKey } from '@mangostudio/shared/tool-identity';
@@ -32,20 +37,23 @@ import { formatMessage } from '@/lib/i18n-format';
 import type { ResolvedToolIdentity } from './identity/resolve';
 import { type InstallChainStep, resolveInstallChain } from './install-chain';
 
+export {
+  type FindingSeverity,
+  findingSeverity,
+  pathPosition,
+} from '@mangostudio/shared/environments/values';
+
 /**
  * Params that name a runtime, agent, or version manager rather than a value,
  * mapped to the identity kind that names the same thing. The param name is what
  * tells us which registry entry a bare id belongs to.
  */
-const IDENTIFIER_PARAM_KINDS: Record<string, ToolIdentityKind> = {
+const IDENTIFIER_PARAM_KINDS: Record<FindingIdentifierParam, ToolIdentityKind> = {
   runtime: 'runtime',
   targetId: 'agent',
   consumer: 'agent',
   manager: 'version-manager',
 };
-
-/** Params carrying a zero-based PATH index the UI shows one-based. */
-const PATH_INDEX_PARAMS = new Set(['effectivePathIndex', 'shadowedPathIndex']);
 
 /**
  * Resolves a runtime, agent target, or version manager id to its product name.
@@ -74,11 +82,6 @@ function toolDisplayName(
   lookup?: ToolNameLookup
 ): string {
   return lookup?.(toolSubjectKey(kind, id)) ?? displayName(t, id);
-}
-
-/** PATH entries are shown one-based: `PATH #1` is the first directory searched. */
-export function pathPosition(pathIndex: number): number {
-  return pathIndex + 1;
 }
 
 export function ltsLabel(t: CoreMessages, status: LtsStatus): string {
@@ -125,53 +128,16 @@ export function describeFinding(
   finding: RuntimeFinding,
   lookup?: ToolNameLookup
 ): string {
-  const params: Record<string, string> = {};
-  for (const [key, value] of Object.entries(finding.params ?? {})) {
-    const identifierKind = IDENTIFIER_PARAM_KINDS[key];
-    if (identifierKind) {
-      params[key] = toolDisplayName(t, identifierKind, value, lookup);
-    } else if (PATH_INDEX_PARAMS.has(key)) {
-      const parsed = Number(value);
-      params[key] = Number.isFinite(parsed) ? String(pathPosition(parsed)) : value;
-    } else if (key === 'ltsStatus') {
-      params[key] = ltsLabel(t, value as LtsStatus);
-    } else {
-      params[key] = value;
-    }
-  }
-  // `not-found` is shared by runtimes and version managers, but its template
-  // names the subject `{runtime}`; a version manager's finding carries
-  // `manager` instead, so that name is the subject when no runtime is given.
-  // The CLI's `renderFinding` applies the same rule.
-  if (params.runtime === undefined && params.manager !== undefined) {
-    params.runtime = params.manager;
+  const params = findingTemplateParams(finding, (param, id) =>
+    toolDisplayName(t, IDENTIFIER_PARAM_KINDS[param], id, lookup)
+  );
+  if (params.ltsStatus !== undefined) {
+    params.ltsStatus = ltsLabel(t, params.ltsStatus as LtsStatus);
   }
   // A code added to the contract before its translation lands must degrade to
   // something readable, exactly as `displayName` does — never crash the page.
   const template = (t.environments.findings as Record<string, string | undefined>)[finding.code];
   return template ? formatMessage(template, params) : finding.code;
-}
-
-/** Severity of a finding, which drives both its colour and its sort position. */
-export type FindingSeverity = 'fail' | 'warn';
-
-const FAIL_CODES = new Set<RuntimeFinding['code']>([
-  'not-found',
-  'not-executable',
-  'version-below-minimum',
-  'version-below-minimum-for',
-  'cli-not-installed',
-  'version-probe-failed',
-]);
-
-export function findingSeverity(finding: RuntimeFinding): FindingSeverity {
-  // The analyzer's own severity wins when it set one. An `info` finding is
-  // explicitly detail that must not escalate — a stale install below the floor,
-  // a floor belonging to a disabled consumer — so it renders and sorts below a
-  // fail even though its code is one the table would otherwise promote. Without
-  // this, a card could show a green `ok` badge above a red finding row.
-  if (finding.severity === 'info') return 'warn';
-  return FAIL_CODES.has(finding.code) ? 'fail' : 'warn';
 }
 
 /**
