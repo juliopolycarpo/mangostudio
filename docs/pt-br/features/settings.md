@@ -150,6 +150,8 @@ Os settings são normalizados contra a policy do provedor em toda leitura e escr
 
 Use `ProviderRuntimeSettings`, derivado do schema em `@mangostudio/shared/provider-settings`; o [schema canônico](../../../apps/shared/src/provider-settings/schemas.ts) inclui `provider` obrigatório e `thinkingEnabled`, `reasoningEffort`, `maxOutputTokens`, `maxToolIterations`, `providerCompactionEnabled`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) e `parallelToolCallsEnabled` opcionais.
 
+`maxOutputTokens` vai em cada turno de agente. Na Anthropic o limite inclui o raciocínio: o orçamento de raciocínio usa no máximo metade dele, e abaixo de 2048 o raciocínio é omitido. O ChatGPT não aceita limite, então seu descriptor traz `maxOutputTokensLimit: null` e a página de configurações esconde o campo.
+
 ## Tool Settings
 
 Controlam quais tools ficam habilitadas e quais valores de parâmetro cada usuário usa.

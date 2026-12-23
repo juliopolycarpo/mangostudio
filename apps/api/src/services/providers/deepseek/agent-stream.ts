@@ -50,6 +50,7 @@ export async function* streamDeepSeekAgentTurn(
     tools,
     thinkingEnabled,
     reasoningEffort,
+    maxOutputTokens: req.generationConfig?.maxOutputTokens,
     signal: req.signal,
   });
 

@@ -148,6 +148,29 @@ describe('ProviderSettingsPage', () => {
     expect(iterInputs.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('hides max output tokens for a provider that takes no limit', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: { ...DEEPSEEK_DESCRIPTOR, maxOutputTokensLimit: null },
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('DeepSeek');
+    expect(screen.getByLabelText(/max tool iterations/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/max output tokens/i)).not.toBeInTheDocument();
+  });
+
+  it('renders max output tokens for a provider that takes a limit', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+
+    render(<ProviderSettingsPage />);
+
+    await screen.findByText('DeepSeek');
+    expect(screen.getByLabelText(/max output tokens/i)).toBeInTheDocument();
+  });
+
   it('does not render explicit save actions', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
       body: DEEPSEEK_DESCRIPTOR,

@@ -126,8 +126,12 @@ function buildGeminiInteractionParams(
         req.generationConfig.reasoningEffort
       )
     : undefined;
-  if (thinkingConfig) {
-    params.generation_config = thinkingConfig;
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
+  if (thinkingConfig || maxOutputTokens) {
+    params.generation_config = {
+      ...thinkingConfig,
+      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
+    };
   }
 
   // `@google/genai` 2.x made `response_format` a tagged object that carries its

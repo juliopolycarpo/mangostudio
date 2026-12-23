@@ -81,6 +81,7 @@ export function buildDeepSeekRequestBody(params: {
   tools?: OpenAI.ChatCompletionTool[];
   thinkingEnabled: boolean;
   reasoningEffort?: string;
+  maxOutputTokens?: number;
   signal?: AbortSignal;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -93,6 +94,10 @@ export function buildDeepSeekRequestBody(params: {
   if (params.tools && params.tools.length > 0) {
     body.tools = params.tools;
     body.tool_choice = 'auto';
+  }
+
+  if (params.maxOutputTokens) {
+    body.max_tokens = params.maxOutputTokens;
   }
 
   if (params.thinkingEnabled) {

@@ -65,6 +65,13 @@ describe('provider settings contracts', () => {
     };
 
     expect(Value.Check(ProviderSettingsDescriptorSchema, descriptor)).toBe(true);
+    // Null means the provider takes no output limit, so there is nothing to set.
+    expect(
+      Value.Check(ProviderSettingsDescriptorSchema, { ...descriptor, maxOutputTokensLimit: null })
+    ).toBe(true);
+    expect(
+      Value.Check(ProviderSettingsDescriptorSchema, { ...descriptor, maxOutputTokensLimit: 0 })
+    ).toBe(false);
   });
 
   // The Cursor descriptor is still described — an existing connector's settings
