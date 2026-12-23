@@ -14,82 +14,48 @@ import type {
 } from '@mangostudio/shared/connectors';
 
 import { client } from '@/lib/api-client';
-import { ApiError } from '@/lib/utils';
+import { unwrapApi } from '@/lib/utils';
 
-export class ConnectorApiError extends ApiError {
-  constructor(value: unknown) {
-    super(value);
-    this.name = 'ConnectorApiError';
-  }
-}
-
-export async function addConnector(
+export function addConnector(
   body: Parameters<typeof client.api.settings.connectors.post>[0]
 ): Promise<Connector> {
-  const { data, error } = await client.api.settings.connectors.post(body);
-  if (error) throw new ConnectorApiError(error.value);
-  return data as Connector;
+  return unwrapApi(client.api.settings.connectors.post(body));
 }
 
 export async function deleteConnector(id: string): Promise<void> {
-  const { error } = await client.api.settings.connectors({ id }).delete();
-  if (error) throw new ConnectorApiError(error.value);
+  await unwrapApi(client.api.settings.connectors({ id }).delete());
 }
 
 export async function updateConnectorModels(id: string, enabledModels: string[]): Promise<void> {
-  const { error } = await client.api.settings.connectors({ id }).models.put({ enabledModels });
-  if (error) throw new ConnectorApiError(error.value);
+  await unwrapApi(client.api.settings.connectors({ id }).models.put({ enabledModels }));
 }
 
-export async function startChatGptOAuth(
-  body: StartChatGptOAuthBody
-): Promise<StartChatGptOAuthResponse> {
-  const { data, error } = await client.api.settings.connectors.chatgpt.oauth.start.post(body);
-  if (error) throw new ConnectorApiError(error.value);
-  return data as StartChatGptOAuthResponse;
+export function startChatGptOAuth(body: StartChatGptOAuthBody): Promise<StartChatGptOAuthResponse> {
+  return unwrapApi(client.api.settings.connectors.chatgpt.oauth.start.post(body));
 }
 
-export async function getChatGptOAuthStatus(sessionId: string): Promise<ChatGptOAuthStatus> {
-  const { data, error } = await client.api.settings.connectors.chatgpt
-    .oauth({
-      sessionId,
-    })
-    .status.get();
-  if (error) throw new ConnectorApiError(error.value);
-  return data as ChatGptOAuthStatus;
+export function getChatGptOAuthStatus(sessionId: string): Promise<ChatGptOAuthStatus> {
+  return unwrapApi(client.api.settings.connectors.chatgpt.oauth({ sessionId }).status.get());
 }
 
-export async function redeemChatGptResetCredit(
+export function redeemChatGptResetCredit(
   id: string,
   redeemRequestId: string
 ): Promise<RedeemChatGptResetCreditResponse> {
-  const { data, error } = await client.api.settings
-    .connectors({ id })
-    .usage.reset.post({ redeemRequestId });
-  if (error) throw new ConnectorApiError(error.value);
-  return data as RedeemChatGptResetCreditResponse;
+  return unwrapApi(client.api.settings.connectors({ id }).usage.reset.post({ redeemRequestId }));
 }
 
-export async function getChatGptUsageStats(id: string): Promise<ChatGptUsageStatsResponse> {
-  const { data, error } = await client.api.settings.connectors({ id }).usage.stats.get();
-  if (error) throw new ConnectorApiError(error.value);
-  return data as ChatGptUsageStatsResponse;
+export function getChatGptUsageStats(id: string): Promise<ChatGptUsageStatsResponse> {
+  return unwrapApi(client.api.settings.connectors({ id }).usage.stats.get());
 }
 
-export async function getChatGptUsageHistory(
+export function getChatGptUsageHistory(
   id: string,
   query: { window: ChatGptUsageWindowKey; days: number }
 ): Promise<ChatGptUsageHistoryResponse> {
-  const { data, error } = await client.api.settings.connectors({ id }).usage.history.get({ query });
-  if (error) throw new ConnectorApiError(error.value);
-  return data as ChatGptUsageHistoryResponse;
+  return unwrapApi(client.api.settings.connectors({ id }).usage.history.get({ query }));
 }
 
 export async function cancelChatGptOAuth(sessionId: string): Promise<void> {
-  const { error } = await client.api.settings.connectors.chatgpt
-    .oauth({
-      sessionId,
-    })
-    .cancel.post();
-  if (error) throw new ConnectorApiError(error.value);
+  await unwrapApi(client.api.settings.connectors.chatgpt.oauth({ sessionId }).cancel.post());
 }
