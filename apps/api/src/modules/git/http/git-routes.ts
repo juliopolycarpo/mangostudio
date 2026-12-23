@@ -104,6 +104,22 @@ import {
 import type { OtherChatWorkdirs } from '../application/worktree-ownership';
 import { GitCliError } from '../infrastructure/git-cli';
 
+/**
+ * The error codes a chat-scoped Git route can answer with, declared once.
+ *
+ * Deliberately not `as const`: spread into a route's `response` map, a readonly
+ * object makes Eden read the whole error channel as `unknown`, and every client
+ * call site loses `error.value`. `api-client-types.test.ts` pins this.
+ */
+const CHAT_GIT_ERRORS = {
+  403: ApiErrorResponseSchema,
+  404: ApiErrorResponseSchema,
+  409: ApiErrorResponseSchema,
+  422: ApiErrorResponseSchema,
+  500: ApiErrorResponseSchema,
+  503: ApiErrorResponseSchema,
+};
+
 type GitCommandFailure = ElysiaStatus<503, ApiErrorResponse> | ElysiaStatus<500, ApiErrorResponse>;
 
 function gitCommandError(
@@ -143,13 +159,17 @@ function gitWriteError(
   });
 }
 
+/** The checkout one chat-scoped request acts on, and whom its writes notify. */
+interface ChatRepo {
+  readonly workdir: string;
+  readonly chat: ChatRecord;
+  readonly invalidationTarget: GitInvalidationTarget;
+}
+
 async function routeWorkdir(
   chatId: string,
   userId: string
-): Promise<
-  | { workdir: string; chat: ChatRecord; invalidationTarget: GitInvalidationTarget }
-  | { error: ChatTargetRefusal }
-> {
+): Promise<ChatRepo | { error: ChatTargetRefusal }> {
   const resolution = await resolveChatWorkdir(chatId, userId, getDb());
   if (resolution.state === 'ok') {
     return {
@@ -166,6 +186,33 @@ async function routeWorkdir(
     return { error: chatWorkdirConflict() };
   }
   return { error: chatAccessDenied(resolution) };
+}
+
+/**
+ * Runs one Git call against a chat's checkout, answering the refusal when the
+ * chat has none and mapping whatever the call throws.
+ *
+ * Only `run` is inside the catch: resolving the chat is a database read, and a
+ * storage failure there must not be reported as "Git command failed".
+ *
+ * @example
+ * await withChatRepo(set, query.chatId, userId, ({ workdir, invalidationTarget }) =>
+ *   listBranches(workdir, request.signal, invalidationTarget)
+ * );
+ */
+async function withChatRepo<T>(
+  set: { headers?: Record<string, string | number | string[]> },
+  chatId: string,
+  userId: string,
+  run: (repo: ChatRepo) => Promise<T>
+): Promise<T | ChatTargetRefusal | ReturnType<typeof gitWriteError>> {
+  const resolved = await routeWorkdir(chatId, userId);
+  if ('error' in resolved) return resolved.error;
+  try {
+    return await run(resolved);
+  } catch (error) {
+    return gitWriteError(error, set);
+  }
 }
 
 /**
@@ -265,91 +312,34 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       '/stage',
       {
         body: StagePathsBodySchema,
-        response: {
-          200: GitStatusSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitStatusSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stagePaths(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stagePaths(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/unstage',
       {
         body: UnstagePathsBodySchema,
-        response: {
-          200: GitStatusSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitStatusSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await unstagePaths(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          unstagePaths(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/discard',
       {
         body: DiscardPathsBodySchema,
-        response: {
-          200: GitStatusSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitStatusSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await discardPaths(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          discardPaths(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/commit-message',
@@ -357,12 +347,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
         body: GenerateCommitMessageBodySchema,
         response: {
           200: GenerateCommitMessageResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
+          ...CHAT_GIT_ERRORS,
           504: ApiErrorResponseSchema,
         },
       },
@@ -428,645 +413,288 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       '/commit',
       {
         body: CommitBodySchema,
-        response: {
-          200: CommitResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: CommitResponseSchema, ...CHAT_GIT_ERRORS },
       },
       async ({ body, request, set, user }) => {
-        const db = getDb();
         const userId = user?.id ?? '';
-        const resolved = await routeWorkdir(body.chatId, userId);
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          const settings = await getAppSettings(db, userId);
-          return await commitChanges(
-            resolved.workdir,
-            body,
-            settings.gitSettings,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
+        return await withChatRepo(
+          set,
+          body.chatId,
+          userId,
+          async ({ workdir, invalidationTarget }) => {
+            const { gitSettings } = await getAppSettings(getDb(), userId);
+            return await commitChanges(
+              workdir,
+              body,
+              gitSettings,
+              invalidationTarget,
+              request.signal
+            );
+          }
+        );
       }
     )
     .get(
       '/head-message',
       {
         query: GitStateQuerySchema,
-        response: {
-          200: GitHeadMessageResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitHeadMessageResponseSchema, ...CHAT_GIT_ERRORS },
       },
       async ({ query, request, set, user }) => {
-        const db = getDb();
         const userId = user?.id ?? '';
-        const resolved = await routeWorkdir(query.chatId, userId);
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          // `/commit` re-adds this user's trailer from the same setting, so the
-          // form must not be prefilled with one it would then duplicate.
-          const settings = await getAppSettings(db, userId);
-          return await getHeadMessage(
-            resolved.workdir,
-            settings.gitSettings.signOff,
-            request.signal,
-            resolved.invalidationTarget
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
+        return await withChatRepo(
+          set,
+          query.chatId,
+          userId,
+          async ({ workdir, invalidationTarget }) => {
+            // `/commit` re-adds this user's trailer from the same setting, so the
+            // form must not be prefilled with one it would then duplicate.
+            const { gitSettings } = await getAppSettings(getDb(), userId);
+            return await getHeadMessage(
+              workdir,
+              gitSettings.signOff,
+              request.signal,
+              invalidationTarget
+            );
+          }
+        );
       }
     )
     .post(
       '/stash',
       {
         body: StashSaveBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stashSave(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stashSave(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/stash/pop',
       {
         body: StashPopBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stashPop(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stashPop(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/stash/apply',
       {
         body: StashApplyBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stashApply(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stashApply(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/stash/drop',
       {
         body: StashDropBodySchema,
-        response: {
-          200: StashListResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: StashListResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stashDrop(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stashDrop(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .get(
       '/stashes',
       {
         query: GitStateQuerySchema,
-        response: {
-          200: StashListResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: StashListResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-
-        try {
-          return await stashList(resolved.workdir, request.signal, resolved.invalidationTarget);
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          stashList(workdir, request.signal, invalidationTarget)
+        )
     )
     .get(
       '/branches',
       {
         query: GitStateQuerySchema,
-        response: {
-          200: GitBranchesResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitBranchesResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await listBranches(resolved.workdir, request.signal, resolved.invalidationTarget);
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          listBranches(workdir, request.signal, invalidationTarget)
+        )
     )
     .post(
       '/branches/switch',
       {
         body: SwitchBranchBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await switchBranch(
-            resolved.workdir,
-            body.name,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          switchBranch(workdir, body.name, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/branches/checkout-remote',
       {
         body: CheckoutRemoteBranchBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await checkoutRemoteBranch(
-            resolved.workdir,
-            body.remoteRef,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          checkoutRemoteBranch(workdir, body.remoteRef, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/branches',
       {
         body: CreateBranchBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await createBranch(
-            resolved.workdir,
-            body.name,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          createBranch(workdir, body.name, invalidationTarget, request.signal)
+        )
     )
     .delete(
       '/branches',
       {
         body: DeleteBranchBodySchema,
-        response: {
-          200: GitBranchesResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitBranchesResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await deleteBranch(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          deleteBranch(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/branches/rename',
       {
         body: RenameBranchBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await renameBranch(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          renameBranch(workdir, body, invalidationTarget, request.signal)
+        )
     )
     .get(
       '/worktrees',
       {
         query: GitStateQuerySchema,
-        response: {
-          200: GitWorktreeListResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitWorktreeListResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await listWorktrees(
-            resolved.workdir,
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          listWorktrees(
+            workdir,
             request.signal,
-            resolved.invalidationTarget,
-            otherChatWorkdirsOf(resolved.invalidationTarget)
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+            invalidationTarget,
+            otherChatWorkdirsOf(invalidationTarget)
+          )
+        )
     )
     .post(
       '/worktrees',
       {
         body: AddWorktreeBodySchema,
-        response: {
-          200: GitWorktreeListResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitWorktreeListResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await addWorktree(
-            resolved.workdir,
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          addWorktree(
+            workdir,
             body,
-            resolved.invalidationTarget,
+            invalidationTarget,
             request.signal,
-            otherChatWorkdirsOf(resolved.invalidationTarget)
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+            otherChatWorkdirsOf(invalidationTarget)
+          )
+        )
     )
     .delete(
       '/worktrees',
       {
         body: RemoveWorktreeBodySchema,
-        response: {
-          200: GitWorktreeListResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitWorktreeListResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await removeWorktree(
-            resolved.workdir,
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          removeWorktree(
+            workdir,
             body,
-            resolved.invalidationTarget,
+            invalidationTarget,
             request.signal,
-            otherChatWorkdirsOf(resolved.invalidationTarget)
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+            otherChatWorkdirsOf(invalidationTarget)
+          )
+        )
     )
     .get(
       '/history',
       {
         query: GitHistoryQuerySchema,
-        response: {
-          200: GitHistoryResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitHistoryResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await listHistory(
-            resolved.workdir,
-            query.cursor,
-            request.signal,
-            resolved.invalidationTarget
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          listHistory(workdir, query.cursor, request.signal, invalidationTarget)
+        )
     )
     .get(
       '/commit',
       {
         query: GitCommitQuerySchema,
-        response: {
-          200: GitCommitDetailsResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitCommitDetailsResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await getCommitDetails(
-            resolved.workdir,
-            query.hash,
-            request.signal,
-            resolved.invalidationTarget
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          getCommitDetails(workdir, query.hash, request.signal, invalidationTarget)
+        )
     )
     .get(
       '/diff',
       {
         query: GitDiffQuerySchema,
-        response: {
-          200: GitDiffResponseSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitDiffResponseSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ query, request, set, user }) => {
-        const resolved = await routeWorkdir(query.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await getFileDiff(
-            resolved.workdir,
-            query,
-            request.signal,
-            resolved.invalidationTarget
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ query, request, set, user }) =>
+        await withChatRepo(set, query.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          getFileDiff(workdir, query, request.signal, invalidationTarget)
+        )
     )
     .post(
       '/fetch',
       {
         body: GitFetchBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await fetchRemote(
-            resolved.workdir,
-            body.prune ?? false,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          fetchRemote(workdir, body.prune ?? false, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/pull',
       {
         body: GitRemoteBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await pullFastForward(
-            resolved.workdir,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          pullFastForward(workdir, invalidationTarget, request.signal)
+        )
     )
     .post(
       '/push',
       {
         body: GitPushBodySchema,
-        response: {
-          200: GitRepoStateSchema,
-          403: ApiErrorResponseSchema,
-          404: ApiErrorResponseSchema,
-          409: ApiErrorResponseSchema,
-          422: ApiErrorResponseSchema,
-          500: ApiErrorResponseSchema,
-          503: ApiErrorResponseSchema,
-        },
+        response: { 200: GitRepoStateSchema, ...CHAT_GIT_ERRORS },
       },
-      async ({ body, request, set, user }) => {
-        const resolved = await routeWorkdir(body.chatId, user?.id ?? '');
-        if ('error' in resolved) return resolved.error;
-        try {
-          return await pushBranch(
-            resolved.workdir,
-            body,
-            resolved.invalidationTarget,
-            request.signal
-          );
-        } catch (error) {
-          return gitWriteError(error, set);
-        }
-      }
+      async ({ body, request, set, user }) =>
+        await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
+          pushBranch(workdir, body, invalidationTarget, request.signal)
+        )
     )
 );
