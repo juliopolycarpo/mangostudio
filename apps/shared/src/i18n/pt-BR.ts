@@ -450,6 +450,7 @@ export const messages = {
     agents: {
       label: 'Agentes',
       empty: 'Nenhum CLI de agente detectado neste ambiente.',
+      discoveryFailed: 'Não foi possível verificar os CLIs de agente neste ambiente.',
       manage: 'Gerenciar agentes',
       quotaRefresh: 'Atualizar cota',
       sessionsThisWeek: '{count} nesta semana',

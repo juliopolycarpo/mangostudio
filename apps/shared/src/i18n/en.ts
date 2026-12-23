@@ -456,6 +456,7 @@ export const messages: CoreMessages = {
     agents: {
       label: 'Agents',
       empty: 'No agent CLI detected in this environment.',
+      discoveryFailed: 'Could not check this environment for agent CLIs.',
       manage: 'Manage agents',
       quotaRefresh: 'Refresh quota',
       sessionsThisWeek: '{count} this week',

@@ -33,6 +33,8 @@ export interface ExternalAgentsView {
    * answer.
    */
   readonly isError: boolean;
+  /** Asks again after a failed discovery. */
+  readonly retry: () => void;
   readonly find: (targetId: ExternalAgentTargetId) => ExternalAgentDescriptor | undefined;
 }
 
@@ -52,7 +54,7 @@ export function useExternalAgents(environmentId: string | null): ExternalAgentsV
   // permission picker — and this is what fills them in once the vendor answers.
   useRealtimeInvalidation(EXTERNAL_AGENTS_TOPIC, 'external-agents', invalidate);
 
-  const { data, isLoading, isError } = useQuery(externalAgentsQueryOptions(environmentId));
+  const { data, isLoading, isError, refetch } = useQuery(externalAgentsQueryOptions(environmentId));
   const agents = useMemo(() => data?.agents ?? [], [data?.agents]);
 
   return useMemo(
@@ -60,9 +62,10 @@ export function useExternalAgents(environmentId: string | null): ExternalAgentsV
       agents,
       isLoading,
       isError,
+      retry: () => void refetch(),
       find: (targetId) => agents.find((agent) => agent.targetId === targetId),
     }),
-    [agents, isLoading, isError]
+    [agents, isLoading, isError, refetch]
   );
 }
 

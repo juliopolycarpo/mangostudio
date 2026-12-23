@@ -17,6 +17,8 @@ import type { CoreMessages, Messages } from '@mangostudio/shared/i18n';
 import { Link } from '@tanstack/react-router';
 
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
@@ -73,8 +75,24 @@ export function AgentsCard({
     >
       {external.isLoading ? <HubSkeletonLines /> : null}
 
+      {/* A failed request also leaves the list empty, and must not read as an
+          answer about the machine. */}
       {!external.isLoading && external.agents.length === 0 ? (
-        <p className="text-xs text-fg-muted">{labels.empty}</p>
+        external.isError ? (
+          <Callout
+            tone="danger"
+            role="alert"
+            action={
+              <Button variant="secondary" size="sm" onClick={external.retry}>
+                {t.common.retry}
+              </Button>
+            }
+          >
+            {labels.discoveryFailed}
+          </Callout>
+        ) : (
+          <p className="text-xs text-fg-muted">{labels.empty}</p>
+        )
       ) : null}
 
       {external.agents.length > 0 ? (
