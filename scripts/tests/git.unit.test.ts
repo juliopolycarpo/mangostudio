@@ -3,7 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { getStagedFiles, getWorkingTreeChanges, resolveMergeBase } from '../lib/git';
+import {
+  getChangedFiles,
+  getStagedFiles,
+  getWorkingTreeChanges,
+  resolveMergeBase,
+} from '../lib/git';
 
 /**
  * A throwaway repository with one commit, so the index has something to delete
@@ -125,6 +130,56 @@ describe('getWorkingTreeChanges', () => {
     const dir = repoWith(['kept.ts']);
     try {
       expect(getWorkingTreeChanges('HEAD', dir)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+/** A repository whose second commit, or index, moves a file between workspaces and adds a non-ASCII name. */
+function repoWithWorkspaceMove(): { dir: string; base: string } {
+  const dir = repoWith(['kept.ts']);
+  mkdirSync(join(dir, 'apps', 'shared'), { recursive: true });
+  mkdirSync(join(dir, 'apps', 'api'), { recursive: true });
+  writeFileSync(join(dir, 'apps', 'shared', 'moved.ts'), 'export const moved = 1;\n'.repeat(20));
+  commitAll(dir, 'shared file');
+  const base = run(dir, 'rev-parse', 'HEAD');
+  run(dir, 'mv', 'apps/shared/moved.ts', 'apps/api/moved.ts');
+  writeFileSync(join(dir, 'apps', 'api', 'é.ts'), 'new\n');
+  run(dir, 'add', '--all');
+  return { dir, base };
+}
+
+// A rename changes the workspace that lost the file as much as the one that
+// got it. Git reports only the destination when it detects the rename, and it
+// quotes a non-ASCII path, so that path matched no `apps/<workspace>/` prefix.
+describe('a file moved between workspaces', () => {
+  const expected = ['apps/api/moved.ts', 'apps/api/é.ts', 'apps/shared/moved.ts'];
+
+  it('lists both sides when staged', () => {
+    const { dir } = repoWithWorkspaceMove();
+    try {
+      expect(getStagedFiles(dir).sort()).toEqual(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists both sides when committed', () => {
+    const { dir, base } = repoWithWorkspaceMove();
+    try {
+      commitAll(dir, 'move');
+      expect(getChangedFiles(base, dir).sort()).toEqual(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists both sides in the working tree', () => {
+    const { dir, base } = repoWithWorkspaceMove();
+    try {
+      writeFileSync(join(dir, 'ü.md'), 'untracked\n');
+      expect(getWorkingTreeChanges(base, dir).sort()).toEqual([...expected, 'ü.md']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
