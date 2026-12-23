@@ -73,12 +73,17 @@ function renderHook<Result, Props>(
  * full-lane run — which prints "not wrapped in act(...)" against a green test
  * and blames whichever file the runner is on.
  *
+ * Two timer turns, because React Query only sets its timer once the response has
+ * resolved, which is after this function set its own. The second turn is queued
+ * behind that timer; with one turn the two race, and a busy machine loses.
+ *
  * Call it after a render whose content arrives asynchronously, before
  * asserting. Do not call it while fake timers are installed: a `setTimeout`
  * does not fire on its own then. Use the timer harness there instead.
  */
 async function flushAsyncRender(): Promise<void> {
   await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }

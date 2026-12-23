@@ -44,7 +44,7 @@
     "typebox": "catalog:"
   },
   "devDependencies": {
-    "@happy-dom/global-registrator": "^21.0.4",
+    "happy-dom": "^21.0.4",
     "@mangostudio/api": "workspace:*",
     "@tanstack/router-generator": "1.169.1",
     "@testing-library/jest-dom": "^8.0.0",
