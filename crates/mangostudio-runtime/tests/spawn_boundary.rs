@@ -21,8 +21,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime-core/src/subprocess/windows_job.rs",
         "CreateProcessW(",
-        2,
-        "the bounded spawn takes its flags from the request; the ConPTY spawn must not hide",
+        1,
+        "create_in_job: a bounded spawn passes the request's flags; a ConPTY spawn must not hide",
     ),
     (
         "mangostudio-runtime-cold/src/external_agents/adapter/launcher.rs",
