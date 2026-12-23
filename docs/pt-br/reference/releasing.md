@@ -239,10 +239,10 @@ arquivos e o layout de dois binários permanecem iguais. Os toolchains Rust são
   símbolo versionado mais alto nas duas arquiteturas), então linkar o runtime no
   mesmo piso não acrescenta requisito ao par. `GLIBC_FLOOR` em
   `scripts/lib/runtime-build.ts` é o único lugar que o nomeia.
-- **Dependências C e assembly.** `ring` e `rquickjs-sys` são compilados por
-  alvo; `aws-lc` não está no grafo. No Linux o zig é o toolchain C deles;
+- **Dependências C e assembly.** `aws-lc-sys` (TLS), `ring` (hash e bytes
+  aleatórios nos crates `mango-agent`) e `rquickjs-sys` são compilados por alvo. No Linux o zig é o toolchain C deles;
   `windows-arm64` é compilado de forma cruzada na imagem Windows x64, que traz as
-  bibliotecas MSVC ARM64 e o clang de que o `ring` precisa.
+  bibliotecas MSVC ARM64 e o clang de que `ring` e `aws-lc-sys` precisam.
 - **CRT estático no Windows.** `.cargo/config.toml` linka o runtime C do MSVC
   estaticamente (`+crt-static`). Um CRT dinâmico importa `VCRUNTIME140.dll`, que
   vem do Visual C++ Redistributable e não do Windows, e o runtime não iniciaria

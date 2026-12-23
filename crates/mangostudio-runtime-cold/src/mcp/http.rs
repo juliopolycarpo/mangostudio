@@ -3,7 +3,7 @@
 //! [`McpHttp`] implements the SDK's streamable-HTTP client trait over a project-configured
 //! `reqwest` client, so this module — not the SDK — decides three things:
 //!
-//! - **TLS**: a `ring` rustls config with the webpki root store, the same policy
+//! - **TLS**: an `aws-lc-rs` rustls config with the webpki root store, the same policy
 //!   `mango-protocol`'s WebSocket dialler uses; never a process-default provider.
 //! - **Status**: a failed pre-session POST (the `initialize`) always surfaces as
 //!   [`HttpError::Status`], which is what the legacy HTTP+SSE fallback keys on, exactly as the
@@ -103,22 +103,26 @@ pub(crate) fn http_client() -> Result<reqwest::Client, String> {
 /// let response = stream_client.get(url).send().await?;
 /// ```
 pub(crate) fn new_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(tls_client_config()?)
+        .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
+        .build()
+        .map_err(|error| format!("the MCP HTTP client could not be built: {error}"))
+}
+
+/// The rustls configuration every MCP HTTP client dials with.
+fn tls_client_config() -> Result<rustls::ClientConfig, String> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
     // Named rather than installed as the process default, so this module never decides the
     // provider for anything else linked into the binary.
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let tls = rustls::ClientConfig::builder_with_provider(provider)
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| format!("the TLS provider refused the protocol versions: {error}"))?
         .with_root_certificates(roots)
-        .with_no_client_auth();
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls)
-        .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
-        .build()
-        .map_err(|error| format!("the MCP HTTP client could not be built: {error}"))
+        .with_no_client_auth())
 }
 
 /// Parses a row's URL, accepting only `http` and `https`.
@@ -601,6 +605,17 @@ mod tests {
     // Keep these explicit: they pin the transport contract rather than a helper's implementation.
     const JSON_LIMIT: usize = 16 * 1024 * 1024;
     const ERROR_LIMIT: usize = 64 * 1024;
+
+    #[test]
+    fn the_tls_configuration_prefers_post_quantum_key_exchange() {
+        let config = tls_client_config().expect("the provider and the webpki roots agree");
+        let preferred = config.crypto_provider().kx_groups[0].name();
+        assert_eq!(
+            preferred,
+            rustls::NamedGroup::X25519MLKEM768,
+            "expected first key exchange group: X25519MLKEM768 | received: {preferred:?}"
+        );
+    }
 
     #[test]
     fn declared_length_check_accepts_unknown_and_exact_lengths() {

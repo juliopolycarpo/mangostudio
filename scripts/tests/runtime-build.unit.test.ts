@@ -92,7 +92,7 @@ describe('runtime target mapping', () => {
       zig: false,
       cargoHome: '/home/ci/.cargo',
     });
-    expect(command.slice(-2)).toEqual([
+    expect(command.slice(-4, -2)).toEqual([
       '--config',
       `target.'cfg(all())'.rustflags=["--remap-path-prefix=/home/ci/.cargo=/cargo"]`,
     ]);
@@ -105,12 +105,33 @@ describe('runtime target mapping', () => {
     ['a home with a single quote', "/home/o'brien/.cargo"],
     ['a home with a double quote and a Windows path', String.raw`D:\"odd"\.cargo`],
   ])('the remap argument for %s parses as TOML into one exact rustc flag', (_name, home) => {
-    const command = cargoRuntimeBuildCommand('windows-x64', { zig: false, cargoHome: home });
+    const command = cargoRuntimeBuildCommand('linux-x64', { zig: false, cargoHome: home });
     expect(command.at(-2)).toBe('--config');
     const parsed = Bun.TOML.parse(command.at(-1) as string) as {
       target: Record<string, { rustflags: string[] }>;
     };
     expect(parsed.target['cfg(all())']?.rustflags).toEqual([`--remap-path-prefix=${home}=/cargo`]);
+  });
+
+  test('keeps the Cargo home out of the AWS-LC C code on windows-x64', () => {
+    const command = cargoRuntimeBuildCommand('windows-x64', {
+      zig: false,
+      cargoHome: String.raw`C:\Users\ci\.cargo`,
+    });
+    expect(command.at(-2)).toBe('--config');
+    expect(Bun.TOML.parse(command.at(-1) as string)).toEqual({
+      env: { AWS_LC_SYS_CFLAGS: String.raw`/d1trimfile:C:\Users\ci\.cargo` },
+    });
+  });
+
+  test.each([
+    ['linux-x64', '/home/ci/.cargo'],
+    ['darwin-arm64', '/Users/ci/.cargo'],
+    ['windows-arm64', String.raw`C:\Users\ci\.cargo`],
+    ['windows-x64', String.raw`C:\Users\Ana Maria\.cargo`],
+  ] as const)('passes no AWS-LC flag for %s with Cargo home %s', (platform, cargoHome) => {
+    const command = cargoRuntimeBuildCommand(platform, { zig: false, cargoHome });
+    expect(command.join(' ')).not.toContain('AWS_LC_SYS_CFLAGS');
   });
 
   test('flags a Windows-shaped binary that embeds either spelling of the builder paths', () => {

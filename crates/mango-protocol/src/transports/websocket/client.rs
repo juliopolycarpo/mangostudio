@@ -224,7 +224,7 @@ fn build_request(
 }
 
 /// The TLS client configuration `wss://` dials under: the webpki root set and
-/// the `ring` provider, built once for the process.
+/// the `aws-lc-rs` provider, built once for the process.
 fn tls_connector(target: &str) -> Result<Connector, ConnectError> {
     static CONNECTOR: OnceLock<Result<Connector, String>> = OnceLock::new();
     CONNECTOR
@@ -245,7 +245,7 @@ fn build_tls_connector() -> Result<Connector, String> {
     // The provider is named rather than taken from the process default: a
     // library that installed a default would be deciding for the binary it is
     // linked into.
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| format!("the TLS provider refused the protocol versions: {error}"))?
@@ -280,6 +280,7 @@ mod tests {
     use super::{WebSocketConnectOptions, build_request, tls_connector};
     use crate::transports::deadline::ConnectError;
     use crate::transports::websocket::WEBSOCKET_SUBPROTOCOL;
+    use tokio_tungstenite::Connector;
     use tokio_tungstenite::tungstenite::http::header;
 
     #[test]
@@ -334,10 +335,19 @@ mod tests {
     }
 
     #[test]
-    fn the_tls_configuration_builds_with_the_ring_provider() {
+    fn the_tls_configuration_prefers_post_quantum_key_exchange() {
         // A provider that would not build is a `wss://` dial that fails at
         // run time on exactly the platforms the CI matrix covers.
-        tls_connector("wss://hub.example/runtime")
-            .expect("the ring provider and the webpki roots agree");
+        let connector = tls_connector("wss://hub.example/runtime")
+            .expect("the aws-lc-rs provider and the webpki roots agree");
+        let Connector::Rustls(config) = connector else {
+            panic!("expected connector: Rustls | received: another TLS backend");
+        };
+        let preferred = config.crypto_provider().kx_groups[0].name();
+        assert_eq!(
+            preferred,
+            rustls::NamedGroup::X25519MLKEM768,
+            "expected first key exchange group: X25519MLKEM768 | received: {preferred:?}"
+        );
     }
 }

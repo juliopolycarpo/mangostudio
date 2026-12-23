@@ -147,6 +147,7 @@ export function cargoRuntimeBuildCommand(
   const spec = RUNTIME_TARGETS[platform];
   const zig = options.zig && spec.os === 'linux';
   const target = zig && spec.libc === 'gnu' ? `${spec.triple}.${GLIBC_FLOOR}` : spec.triple;
+  const cargoHome = options.cargoHome ?? resolveCargoHome();
   return [
     'cargo',
     zig ? 'zigbuild' : 'build',
@@ -156,7 +157,8 @@ export function cargoRuntimeBuildCommand(
     RUNTIME_CARGO_PACKAGE,
     '--target',
     target,
-    ...remapCargoHomeConfigArgs(options.cargoHome ?? resolveCargoHome()),
+    ...remapCargoHomeConfigArgs(cargoHome),
+    ...remapAwsLcSourceConfigArgs(platform, cargoHome),
   ];
 }
 
@@ -201,6 +203,23 @@ const CARGO_HOME_REMAP_TARGET = '/cargo';
 function remapCargoHomeConfigArgs(cargoHome: string): string[] {
   const flag = `--remap-path-prefix=${cargoHome}=${CARGO_HOME_REMAP_TARGET}`;
   return ['--config', `target.'cfg(all())'.rustflags=[${JSON.stringify(flag)}]`];
+}
+
+/**
+ * `--config` arguments that keep the Cargo home out of AWS-LC's C code on `windows-x64`. Its
+ * error macros embed `__FILE__`, which rustc's remap does not reach. `aws-lc-sys` remaps it on
+ * the other platforms, but not for MSVC's `cl`, which needs `/d1trimfile`.
+ *
+ * `AWS_LC_SYS_CFLAGS` reaches that crate alone. It is split on whitespace, so a Cargo home with a
+ * space gets no flag and {@link embeddedBuildPathProblems} reports the path.
+ *
+ * @example
+ * remapAwsLcSourceConfigArgs('windows-x64', 'C:\\Users\\me\\.cargo');
+ * // → ['--config', 'env.AWS_LC_SYS_CFLAGS="/d1trimfile:C:\\\\Users\\\\me\\\\.cargo"']
+ */
+function remapAwsLcSourceConfigArgs(platform: ReleasePlatformId, cargoHome: string): string[] {
+  if (platform !== 'windows-x64' || /\s/.test(cargoHome)) return [];
+  return ['--config', `env.AWS_LC_SYS_CFLAGS=${JSON.stringify(`/d1trimfile:${cargoHome}`)}`];
 }
 
 /**

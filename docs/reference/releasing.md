@@ -354,11 +354,11 @@ stay the same. Rust toolchains remain:
   same floor adds no requirement to the pair. `GLIBC_FLOOR` in
   `scripts/lib/runtime-build.ts` is the one place that names it; cargo-zigbuild
   applies it through the `.2.17` target suffix.
-- **C and assembly dependencies.** `ring` (TLS, C + assembly) and
-  `rquickjs-sys` (QuickJS, C) are compiled per target; `aws-lc` is not in the
-  graph. zig is their C toolchain on Linux. `windows-arm64` is cross-compiled on
+- **C and assembly dependencies.** `aws-lc-sys` (TLS, C + assembly),
+  `ring` (hashing and random bytes in the `mango-agent` crates, C + assembly) and
+  `rquickjs-sys` (QuickJS, C) are compiled per target. zig is their C toolchain on Linux. `windows-arm64` is cross-compiled on
   the x64 Windows image, which carries the ARM64 MSVC libraries and the clang
-  that `ring` needs for aarch64 Windows; a native `windows-11-arm` runner is the
+  that `ring` and `aws-lc-sys` need for aarch64 Windows; a native `windows-11-arm` runner is the
   fallback if that image ever drops them.
 - **Static CRT on Windows.** `.cargo/config.toml` links the MSVC C runtime
   statically (`+crt-static`). A dynamic CRT imports `VCRUNTIME140.dll`, which
