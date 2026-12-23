@@ -104,6 +104,18 @@ function refuseContinuationWrites() {
   return { refused: () => refused, restore: () => spy.mockRestore() };
 }
 
+/** Fails every continuation insert, as a database that has gone read-only would. */
+function refuseContinuationInserts() {
+  const original = InsertQueryBuilder.prototype.execute;
+  const spy = spyOn(InsertQueryBuilder.prototype, 'execute');
+  spy.mockImplementation(function (this: InsertQueryBuilder<never, never, never>) {
+    return this.compile().sql.startsWith('insert into "external_session_continuations"')
+      ? Promise.reject(new Error('attempt to write a readonly database'))
+      : original.call(this);
+  } as typeof original);
+  return { restore: () => spy.mockRestore() };
+}
+
 /**
  * Aborts `stop` right after the first statement whose SQL starts with `sqlPrefix` has run, as a
  * Stop landing in the window between two awaits of the session open. Other statements run as usual.
@@ -779,6 +791,62 @@ describe('external session manager', () => {
     );
     expect(runtime.calls.close).toEqual([{ sessionId: 'session-a' }]);
     expect(manager.liveSessionCount()).toBe(0);
+  });
+
+  it('closes the session and reports a reap when the chat row is deleted while the vendor starts', async () => {
+    // eslint-disable-next-line prefer-const -- This binding is assigned after a callback closes over it.
+    let manager: ReturnType<typeof managerFor> | undefined;
+    let deleted: Promise<unknown> | undefined;
+    const runtime = createFakeExternalRuntime({
+      // What `deleteChatUseCase` does: reap without waiting, then delete the row, which makes the
+      // continuation insert that follows the open violate its foreign key.
+      onOpen: () => {
+        void manager?.reapChat(chatId, 'cancelled-by-user');
+        deleted = getDb().deleteFrom('chats').where('id', '=', chatId).execute();
+      },
+    });
+    manager = managerFor(runtime, ['session-a']);
+
+    await expect(manager.ensureSession(baseInput())).rejects.toBeInstanceOf(
+      ExternalSessionReapedError
+    );
+    await deleted;
+    expect({
+      closes: runtime.calls.close,
+      live: manager.liveSessionCount(),
+      eventListeners: runtime.eventListenerCount(),
+      closeListeners: runtime.closeListenerCount(),
+    }).toEqual({
+      closes: [{ sessionId: 'session-a' }],
+      live: 0,
+      eventListeners: 0,
+      closeListeners: 0,
+    });
+  });
+
+  it('closes the session and rethrows when the continuation cannot be written', async () => {
+    const runtime = createFakeExternalRuntime();
+    const manager = managerFor(runtime, ['session-a']);
+    const store = refuseContinuationInserts();
+    try {
+      await expect(manager.ensureSession(baseInput())).rejects.toThrow(
+        'attempt to write a readonly database'
+      );
+    } finally {
+      store.restore();
+    }
+
+    expect({
+      closes: runtime.calls.close,
+      live: manager.liveSessionCount(),
+      eventListeners: runtime.eventListenerCount(),
+      closeListeners: runtime.closeListenerCount(),
+    }).toEqual({
+      closes: [{ sessionId: 'session-a' }],
+      live: 0,
+      eventListeners: 0,
+      closeListeners: 0,
+    });
   });
 
   it('closes a session still opening when its scope is revoked', async () => {

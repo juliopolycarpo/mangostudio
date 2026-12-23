@@ -765,6 +765,7 @@ export function createExternalSessionManager(
     };
 
     const generation = reapGenerations.get(input.chatId) ?? 0;
+    const reaped = () => (reapGenerations.get(input.chatId) ?? 0) !== generation;
     const stored = await readContinuation(input.chatId, db);
     // A stale binding is dropped before the open, not after: resuming against
     // another environment's session id would hand one binding's conversation to
@@ -814,16 +815,16 @@ export function createExternalSessionManager(
     } satisfies Parameters<typeof client.externalAgents.open>[0];
     const opened = await openRetryingAtCapacity(
       () => client.externalAgents.open(openParams, { timeoutMs: openTimeoutMs }),
-      () => (reapGenerations.get(input.chatId) ?? 0) !== generation,
+      reaped,
       input.chatId,
       input.signal
     );
+    const closeOpened = () =>
+      client.externalAgents.close({ sessionId }, { timeoutMs: closeWaitMs }).catch(() => undefined);
     // The stop landed while the vendor was starting: nothing is registered or written yet, so
     // closing the session is the whole cleanup and the stored continuation stays as it was.
     if (input.signal?.aborted) {
-      await client.externalAgents
-        .close({ sessionId }, { timeoutMs: closeWaitMs })
-        .catch(() => undefined);
+      await closeOpened();
       throw new ExternalSessionOpenStoppedError(input.chatId);
     }
 
@@ -864,44 +865,49 @@ export function createExternalSessionManager(
       unsubscribeClose();
     };
 
-    await writeContinuation(
-      {
-        ...binding,
-        chatId: input.chatId,
-        runtimeSessionId: sessionId,
-        nativeSessionId: opened.nativeSessionId,
-        effectiveConfiguration: opened.effectiveConfiguration,
-        updatedAt: now(),
-        // Cleared by the vendor's own confirmation, not by having tried: a
-        // strict open that did not resume never reaches here, and one that did
-        // has nothing left to be strict about.
-        pendingAdoption: resumable?.pendingAdoption === true && !opened.resumed,
-      },
-      db
-    );
-    // A chat that is still opening sessions is still using the conversation it
-    // adopted, so the claim is renewed by use rather than by a timer. Scoped to
-    // this chat, so a lease that expired and was taken over cannot be reclaimed
-    // by continuing to send.
-    if (resumable) {
-      await refreshAdoptionLease(input.chatId, now() + EXTERNAL_ADOPTION_LEASE_TTL_MS, db);
-    }
+    try {
+      await writeContinuation(
+        {
+          ...binding,
+          chatId: input.chatId,
+          runtimeSessionId: sessionId,
+          nativeSessionId: opened.nativeSessionId,
+          effectiveConfiguration: opened.effectiveConfiguration,
+          updatedAt: now(),
+          // Cleared by the vendor's own confirmation, not by having tried: a
+          // strict open that did not resume never reaches here, and one that did
+          // has nothing left to be strict about.
+          pendingAdoption: resumable?.pendingAdoption === true && !opened.resumed,
+        },
+        db
+      );
+      // A chat that is still opening sessions is still using the conversation it
+      // adopted, so the claim is renewed by use rather than by a timer. Scoped to
+      // this chat, so a lease that expired and was taken over cannot be reclaimed
+      // by continuing to send.
+      if (resumable) {
+        await refreshAdoptionLease(input.chatId, now() + EXTERNAL_ADOPTION_LEASE_TTL_MS, db);
+      }
 
-    // Checked after the last await and registered on the same tick, so a reap
-    // that landed while the vendor was starting cannot be followed by the row it
-    // just deleted, or by a session the owner has already refused.
-    const reapedWhileOpening = (reapGenerations.get(input.chatId) ?? 0) !== generation;
-    if (reapedWhileOpening || input.signal?.aborted) {
+      // Checked after the last await and registered on the same tick, so a reap
+      // that landed while the vendor was starting cannot be followed by the row it
+      // just deleted, or by a session the owner has already refused.
+      if (reaped()) throw new ExternalSessionReapedError(input.chatId);
+      if (input.signal?.aborted) throw new ExternalSessionOpenStoppedError(input.chatId);
+    } catch (error) {
+      // The vendor session is open and nothing else knows its id, so whatever went wrong it is
+      // closed here. A write can fail because of the reap itself: a deleted chat takes the row the
+      // continuation refers to with it, and the caller is told about the reap, not the constraint.
       record.unsubscribe();
-      // Only a reap withdraws the row. A stop leaves the conversation the open just started or
-      // resumed on record, so the next turn resumes it instead of silently starting over.
-      if (reapedWhileOpening) await deleteContinuation(input.chatId, db);
-      await client.externalAgents
-        .close({ sessionId }, { timeoutMs: closeWaitMs })
-        .catch(() => undefined);
-      throw reapedWhileOpening
-        ? new ExternalSessionReapedError(input.chatId)
-        : new ExternalSessionOpenStoppedError(input.chatId);
+      const reapedWhileOpening = reaped();
+      try {
+        // Only a reap withdraws the row. A stop leaves the conversation the open just started or
+        // resumed on record, so the next turn resumes it instead of silently starting over.
+        if (reapedWhileOpening) await deleteContinuation(input.chatId, db);
+      } finally {
+        await closeOpened();
+      }
+      throw reapedWhileOpening ? new ExternalSessionReapedError(input.chatId) : error;
     }
     sessions.set(input.chatId, record);
     // The row just written describes the new conversation, which the old mark does not concern.
