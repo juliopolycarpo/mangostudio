@@ -299,7 +299,7 @@ fn persist(
     context
         .store
         .write_manifest(&manifest)
-        .and_then(|()| context.store.prune(Some(backup_id)))
+        .and_then(|()| context.store.prune(Some(backup_id)).map(drop))
         .map_err(|error| error.to_string())
 }
 

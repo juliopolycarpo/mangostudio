@@ -342,7 +342,7 @@ fn prune_never_deletes_a_directory_not_shaped_like_a_set() {
 #[test]
 fn prune_and_listing_are_quiet_before_the_first_backup() {
     let fixture = fixture("backup-prune-empty");
-    assert_eq!(fixture.store.prune(None), Ok(()));
+    assert_eq!(fixture.store.prune(None), Ok(Vec::new()));
     assert_eq!(fixture.store.list(), Ok(Vec::new()));
 }
 
@@ -545,6 +545,20 @@ fn gc_purges_named_sets_and_reports_what_retention_took() {
         }
     );
     assert_eq!(ids(&fixture), vec!["b", "c"]);
+    for (index, id) in ["e", "f"].iter().enumerate() {
+        seed(
+            &fixture,
+            id,
+            10.0 + index as f64,
+            1,
+            Some(manifest(id, vec![])),
+        );
+    }
+    assert_eq!(
+        fixture.store.gc(&[]).unwrap().pruned,
+        vec!["c", "b"],
+        "every set retention took is reported, newest first"
+    );
     fixture.store.retention_count = 10.0;
     assert_eq!(
         fixture.store.gc(&[]).unwrap(),

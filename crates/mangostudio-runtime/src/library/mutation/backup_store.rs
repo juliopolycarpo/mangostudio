@@ -674,23 +674,28 @@ impl BackupStore {
     }
 
     /// `pruneBackupSets(currentBackupId)`, or the standalone sweep when
-    /// `current` is `None` (`pruneBackupSetsAgainstBounds`).
-    pub(crate) fn prune(&self, current: Option<&str>) -> Result<(), StoreError> {
+    /// `current` is `None` (`pruneBackupSetsAgainstBounds`). Returns the ids it
+    /// removed, newest first.
+    pub(crate) fn prune(&self, current: Option<&str>) -> Result<Vec<String>, StoreError> {
         let sets = self.collect_sets()?;
         if sets.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.assert_retention_count()?;
         let retained = self.select_retained(&sets, current);
         // Every eviction is attempted, as `Promise.all` starts them all; the
         // first failure is what the caller hears about.
         let mut first_error = None;
-        for set in sets.iter().filter(|set| !retained.contains(&set.id)) {
-            if let Err(error) = self.fs.remove_all(&fs_path(&set.path)) {
-                first_error.get_or_insert(io(error));
+        let mut removed = Vec::new();
+        for set in sets.into_iter().filter(|set| !retained.contains(&set.id)) {
+            match self.fs.remove_all(&fs_path(&set.path)) {
+                Ok(()) => removed.push(set.id),
+                Err(error) => {
+                    first_error.get_or_insert(io(error));
+                }
             }
         }
-        first_error.map_or(Ok(()), Err)
+        first_error.map_or(Ok(removed), Err)
     }
 
     /// `listBackupSets`: read-only. A count too small to keep anything is
@@ -747,17 +752,8 @@ impl BackupStore {
             self.purge_set(backup_id)?;
             purged.push(backup_id.clone());
         }
-        let before = self.collect_sets()?;
-        self.prune(None)?;
-        let after: HashSet<String> = self.collect_sets()?.into_iter().map(|set| set.id).collect();
-        Ok(GcResult {
-            purged,
-            pruned: before
-                .into_iter()
-                .map(|set| set.id)
-                .filter(|id| !after.contains(id))
-                .collect(),
-        })
+        let pruned = self.prune(None)?;
+        Ok(GcResult { purged, pruned })
     }
 }
 
