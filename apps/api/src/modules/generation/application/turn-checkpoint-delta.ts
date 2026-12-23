@@ -52,6 +52,8 @@ type PartMark =
 
 interface PersistedState {
   readonly marks: PartMark[];
+  /** The live part each mark describes, by reference; see {@link CheckpointPlanner}. */
+  readonly parts: readonly MessagePart[];
   readonly textLength: number;
   readonly textTail: string;
   readonly providerState: string | null;
@@ -158,6 +160,10 @@ function markPart(part: MessagePart, json?: string): PartMark {
  * test (`turn-checkpoint-differential.test.ts`) guards. Only the small parts
  * that can change in place are serialized again.
  *
+ * Removing a part moves the ones behind it to a lower index, where a mark describes
+ * another part and a matching tail proves nothing. A part that was at a higher index in the
+ * previous plan is therefore written whole.
+ *
  * Plans assume they are written in order. After a failed write, call
  * {@link reset}: the next plan is then a rebase, which does not depend on any
  * earlier plan having landed.
@@ -168,20 +174,18 @@ export class CheckpointPlanner {
   plan(live: CheckpointSource): CheckpointPlan {
     const source = holdBackSplitPairs(live);
     const previous = this.persisted;
-    if (
-      !previous ||
-      source.parts.length < previous.marks.length ||
-      !endsStoredPrefixWith(source.text, previous.textLength, previous.textTail)
-    ) {
-      return this.rebase(source);
+    if (!previous || !endsStoredPrefixWith(source.text, previous.textLength, previous.textTail)) {
+      return this.rebase(source, live.parts);
     }
 
-    const marks = [...previous.marks];
+    const marks = previous.marks.slice(0, source.parts.length);
     const ops: CheckpointPartOp[] = [];
     for (let i = 0; i < source.parts.length; i++) {
       const part = source.parts[i] as MessagePart;
       const mark = previous.marks[i];
-      if (!mark) {
+      const livePart = live.parts[i] as MessagePart;
+      const movedDown = livePart !== previous.parts[i] && previous.parts.includes(livePart, i + 1);
+      if (!mark || movedDown) {
         ops.push({ i, part: toCheckpointPart(part) });
         marks[i] = markPart(part);
         continue;
@@ -226,6 +230,7 @@ export class CheckpointPlanner {
       ...(source.text.length > previous.textLength
         ? { text: source.text.slice(previous.textLength) }
         : {}),
+      ...(source.parts.length < previous.marks.length ? { keepParts: source.parts.length } : {}),
       ...(ops.length > 0 ? { ops } : {}),
       ...(source.providerState === previous.providerState
         ? {}
@@ -234,6 +239,7 @@ export class CheckpointPlanner {
     };
     this.persisted = {
       marks,
+      parts: [...live.parts],
       textLength: source.text.length,
       textTail: tailOf(source.text),
       providerState: source.providerState,
@@ -246,10 +252,11 @@ export class CheckpointPlanner {
     this.persisted = null;
   }
 
-  private rebase(source: CheckpointSource): CheckpointPlan {
+  private rebase(source: CheckpointSource, liveParts: readonly MessagePart[]): CheckpointPlan {
     const serialized = source.parts.map((part) => JSON.stringify(toCheckpointPart(part)));
     this.persisted = {
       marks: source.parts.map((part, index) => markPart(part, serialized[index])),
+      parts: [...liveParts],
       textLength: source.text.length,
       textTail: tailOf(source.text),
       providerState: source.providerState,
