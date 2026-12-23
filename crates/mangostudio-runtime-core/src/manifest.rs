@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn update_feature_requires_publication_support_on_this_platform() {
+    fn update_feature_follows_the_whole_update_method_family() {
         let registry = [
             "runtime.update.begin",
             "runtime.update.chunk",
@@ -210,7 +210,10 @@ mod tests {
             })
         });
         let features = build_features(&registry, &full_allow(), true);
-        assert_eq!(features.update, cfg!(any(unix, windows)));
+        assert!(
+            features.update,
+            "expected features.update once every runtime.update method is implemented | received: false"
+        );
     }
 
     #[test]

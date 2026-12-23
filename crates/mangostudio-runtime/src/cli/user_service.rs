@@ -5,24 +5,16 @@ use std::fs::{self, OpenOptions};
 use std::io;
 #[cfg(unix)]
 use std::io::Write;
-use std::path::Path;
-#[cfg(any(unix, windows))]
-use std::path::PathBuf;
-#[cfg(any(unix, windows))]
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-#[cfg(any(unix, windows))]
 use std::thread;
-#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-#[cfg(any(unix, windows))]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::{ServiceAction, ServiceMode};
 #[cfg(unix)]
 use crate::runtime_home::home_dir;
-#[cfg(any(unix, windows))]
 use crate::runtime_home::{
     RuntimeSlot, read_runtime_slot_config, read_runtime_slot_credentials, slot_current_binary_path,
 };
@@ -45,7 +37,6 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// `describe` names the command in that failure.
 ///
 /// Usage: `wait_bounded(&mut child, COMMAND_TIMEOUT, || "systemctl --user stop".to_owned())?`.
-#[cfg(any(unix, windows))]
 fn wait_bounded(
     child: &mut Child,
     timeout: Duration,
@@ -130,7 +121,6 @@ fn unit_path(home: &Path) -> PathBuf {
     }
 }
 
-#[cfg(any(unix, windows))]
 fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<ServiceMode> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -193,14 +183,12 @@ fn mode_from_unit_body(body: &str) -> Option<ServiceMode> {
 /// Adds the shared `RuntimeServiceStatusSchema`'s required `mode` to a
 /// status report: the installed unit's own mode when it names one, else
 /// what the slot's config implies, else `null`.
-#[cfg(any(unix, windows))]
 fn with_mode(mut status: Value, unit_mode: Option<ServiceMode>, home: &Path) -> Value {
     let mode = unit_mode.or_else(|| configured_mode(None, home).ok());
     status["mode"] = mode.map_or(Value::Null, |mode| json!(mode.as_str()));
     status
 }
 
-#[cfg(any(unix, windows))]
 fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -2073,31 +2061,6 @@ mod windows_tests {
         assert!(install.contains("-LogonType Interactive -RunLevel Limited"));
         assert!(install.contains("-MultipleInstances IgnoreNew"));
         assert!(!install.contains("pairingToken"));
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-pub(super) fn run(
-    _action: ServiceAction,
-    _mode: Option<ServiceMode>,
-    _force: bool,
-    _home: &Path,
-) -> io::Result<Value> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "per-user service management requires Linux systemd or macOS launchd",
-    ))
-}
-
-#[cfg(all(test, not(any(unix, windows))))]
-mod unsupported_tests {
-    use super::*;
-
-    #[test]
-    fn service_operation_reports_unsupported_until_a_native_backend_exists() {
-        let error = run(ServiceAction::Status, None, false, Path::new(".")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("Linux systemd or macOS launchd"));
     }
 }
 

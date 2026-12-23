@@ -155,7 +155,7 @@ pub(crate) async fn build_health_report(
     let resolved_home_dir = home_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let terminal = resolved.allow.shell && !shells.is_empty() && cfg!(any(unix, windows));
+    let terminal = resolved.allow.shell && !shells.is_empty();
 
     let mut report = json!({
         "schemaVersion": resolved.schema_version,
@@ -274,10 +274,9 @@ pub(crate) async fn build_capability_manifest(
     // `terminal::register` installs these methods together with the consent watcher. Its
     // close handler remains callable after shell consent is revoked. Attest that invariant
     // independently of current consent or shell discovery, which can change after hello.
-    let terminal_implementation = cfg!(any(unix, windows))
-        && crate::terminal::TERMINAL_METHODS.iter().all(|method| {
-            registry.classify(method) == crate::registry::Classification::Implemented
-        });
+    let terminal_implementation = crate::terminal::TERMINAL_METHODS
+        .iter()
+        .all(|method| registry.classify(method) == crate::registry::Classification::Implemented);
     manifest.terminal_close_after_revocation = terminal_implementation.then_some(true);
     manifest.terminal_login_argv = terminal_implementation.then_some(true);
     manifest.terminal = Some(allow.shell && !manifest.shells.is_empty() && terminal_implementation);
