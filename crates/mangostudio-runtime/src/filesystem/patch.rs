@@ -86,6 +86,7 @@ pub(super) fn apply_update_hunks(
         let location = locate_hunk(&lines, hunk, input_path, index + 1)?;
         lines = apply_hunk_at(&lines, hunk, location);
     }
+    terminate_followed_lines(&mut lines, &original);
     let content = lines
         .iter()
         .map(|line| format!("{}{}", line.content, line.ending.as_str()))
@@ -141,6 +142,28 @@ fn split_lines(input: &str) -> Vec<TextLine> {
         });
     }
     lines
+}
+
+/// Gives a line ending to every line that has none but is followed by another.
+///
+/// A source's unterminated last line stops being last when a hunk adds below
+/// it, and would otherwise join with the added line. It takes the source's own
+/// line ending, or the following line's when the source had only that line.
+fn terminate_followed_lines(lines: &mut [TextLine], original: &[TextLine]) {
+    let source_ending = original
+        .iter()
+        .rev()
+        .map(|line| line.ending)
+        .find(|ending| *ending != LineEnding::None);
+    for index in 1..lines.len() {
+        if lines[index - 1].ending != LineEnding::None {
+            continue;
+        }
+        lines[index - 1].ending = source_ending.unwrap_or(match lines[index].ending {
+            LineEnding::None => LineEnding::Lf,
+            following => following,
+        });
+    }
 }
 
 fn unchanged_prefix_length(before: &[TextLine], after: &[TextLine]) -> usize {
@@ -334,6 +357,38 @@ mod tests {
         );
         let applied = apply_update_hunks("old\r\nold value\r\nlast\n", &[hunk], "x").unwrap();
         assert_eq!(applied.content, "old\r\nnew value\r\nlast\n");
+    }
+
+    #[test]
+    fn an_unterminated_last_line_gets_a_line_ending_when_a_line_follows_it() {
+        for (source, patches, expected) in [
+            ("a\nb", &[" b\n+c\n"][..], "a\nb\nc\n"),
+            // The source line keeps its file's line-ending style.
+            ("a\r\nb", &[" b\n+c\n"], "a\r\nb\r\nc\n"),
+            // A one-line file has no style of its own: the added line supplies it.
+            ("b", &[" b\r\n+c\r\n"], "b\r\nc\r\n"),
+            ("b", &[" b\n+c"], "b\nc"),
+            ("a\nb", &["-b\n+B\n+c\n"], "a\nB\nc\n"),
+            // The first hunk adds below the last line, the second replaces what was added.
+            ("a\nb", &[" b\n+c\n", "-c\n+d\n"], "a\nb\nd\n"),
+        ] {
+            let hunks: Vec<_> = patches
+                .iter()
+                .map(|patch| update_operation(patch))
+                .collect();
+            let applied = apply_update_hunks(source, &hunks, "x").unwrap();
+            assert_eq!(
+                applied.content, expected,
+                "source {source:?}, patch {patches:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unterminated_last_line_stays_unterminated_when_nothing_follows_it() {
+        let hunk = update_operation("-a\n+A\n b\n");
+        let applied = apply_update_hunks("a\nb", &[hunk], "x").unwrap();
+        assert_eq!(applied.content, "A\nb");
     }
 
     #[test]
