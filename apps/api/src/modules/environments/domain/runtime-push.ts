@@ -254,7 +254,8 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
   }
 }
 
-function describeResult(result: RuntimeCommandResult): string {
+/** Why a command did not succeed, in the operator's words: its output, its signal or its exit code. */
+export function describeResult(result: RuntimeCommandResult): string {
   const detail = result.stderr.trim() || result.stdout.trim();
   if (result.signal) {
     const cause = `it was stopped by ${result.signal}`;
