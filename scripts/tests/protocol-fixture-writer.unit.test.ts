@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { writeOrCheckFixture } from '../protocol/fixtures/write-or-check';
@@ -36,7 +36,6 @@ describe('writeOrCheckFixture', () => {
     expect(existsSync(path)).toBe(false);
 
     await writeOrCheckFixture('sample', { a: 1 }, '1 case', { rootDir, check: false });
-    writeFileSync(path, readFileSync(path, 'utf8'));
     expect(await check()).toBe(1);
     expect(readFileSync(path, 'utf8')).toContain('"a": 1');
     expect(errorSpy).toHaveBeenLastCalledWith(
