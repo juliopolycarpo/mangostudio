@@ -13,6 +13,7 @@ import { parseJsonWith } from '../../../lib/safe-parse';
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { getModelContextLimit } from '../core/context-policy';
 import { createContinuationEnvelope } from '../core/continuation-envelope';
+import { buildAnthropicReplay } from '../core/replay-builder';
 import type { AgentTurnRequest } from '../types';
 
 /** Opaque loop-state stored in providerState during the tool-call loop. */
@@ -73,10 +74,9 @@ export function buildAnthropicRequestMessages(
   currentInput: Anthropic.MessageParam[]
 ): Anthropic.MessageParam[] {
   return [
-    ...req.history.map((turn): Anthropic.MessageParam => ({
-      role: turn.role === 'ai' ? 'assistant' : 'user',
-      content: turn.text,
-    })),
+    ...buildAnthropicReplay(req.history, {
+      includeToolCalls: (req.toolDefinitions?.length ?? 0) > 0,
+    }),
     ...(loopState?.loopMessages ?? []),
     ...currentInput,
   ];

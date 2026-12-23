@@ -14,6 +14,7 @@ import { withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { buildAnthropicReplay } from '../core/replay-builder';
 import { createProviderSecretService } from '../core/secret-service';
 import type {
   AgentEvent,
@@ -111,10 +112,7 @@ function buildMessages(req: TextGenerationRequest): Anthropic.MessageCreateParam
   const prompt = appendAttachmentFallbackNotes(req.prompt, req.attachments, req.modelCapabilities);
 
   return [
-    ...req.history.map((msg): Anthropic.MessageParam => ({
-      role: msg.role === 'ai' ? 'assistant' : 'user',
-      content: msg.text,
-    })),
+    ...buildAnthropicReplay(req.history, { includeToolCalls: false }),
     { role: 'user' as const, content: prompt },
   ];
 }

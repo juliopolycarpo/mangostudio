@@ -208,6 +208,53 @@ describe('buildAnthropicRequestMessages', () => {
   });
 });
 
+describe('buildAnthropicRequestMessages tool history', () => {
+  const history: AgentTurnRequest['history'] = [
+    { id: 'h1', role: 'user', text: 'Ask me something' },
+    {
+      id: 'h2',
+      role: 'ai',
+      text: '',
+      parts: [
+        { type: 'tool_call', toolCallId: 'tu_1', name: 'ask_user_question', args: { q: 'Which?' } },
+        { type: 'tool_result', toolCallId: 'tu_1', content: 'asked' },
+      ],
+    },
+  ];
+  const currentInput: Anthropic.MessageParam[] = [{ role: 'user', content: 'The first' }];
+
+  it('replays a turn that only called a tool as its call and result', () => {
+    const req = baseRequest({
+      history,
+      toolDefinitions: [{ name: 'ask_user_question', description: 'Ask', parameters: {} }],
+    });
+
+    expect(buildAnthropicRequestMessages(req, null, currentInput)).toEqual([
+      { role: 'user', content: 'Ask me something' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'tu_1', name: 'ask_user_question', input: { q: 'Which?' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'asked', is_error: false }],
+      },
+      { role: 'user', content: 'The first' },
+    ]);
+  });
+
+  it('leaves tool blocks out when the request defines no tools', () => {
+    const req = baseRequest({ history, toolDefinitions: [] });
+
+    expect(buildAnthropicRequestMessages(req, null, currentInput)).toEqual([
+      { role: 'user', content: 'Ask me something' },
+      { role: 'user', content: 'The first' },
+    ]);
+  });
+});
+
 describe('buildAnthropicLoopMessages', () => {
   it('appends current input and assistant reply to prior loop messages', () => {
     const currentInput: Anthropic.MessageParam[] = [{ role: 'user', content: 'Now' }];
