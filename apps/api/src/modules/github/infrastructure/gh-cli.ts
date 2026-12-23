@@ -1,4 +1,3 @@
-import { RemoteError } from '@mangostudio/protocol';
 /**
  * Hub-side facade over the runtime's `gh.exec` / `gh.mutate` methods.
  *
@@ -22,11 +21,9 @@ import {
 import { isEnvironmentUnavailable } from '../../../lib/environment-unavailable';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import {
-  detailBoolean,
-  detailExitCode,
-  detailString,
-  isAbortError,
-} from '../../../services/runtime-client/remote-error-details';
+  mapRuntimeCliFailure,
+  RuntimeCliError,
+} from '../../../services/runtime-client/runtime-cli-error';
 import { getRuntimeConnectionManager } from '../../../services/runtime-client/runtime-connection-manager';
 import { exceedsWindowsCommandLine } from '../domain/gh-command-line';
 import {
@@ -97,14 +94,7 @@ export class GhMutationDeniedError extends Error {
   }
 }
 
-export class GhCliError extends Error {
-  readonly exitCode: number | null;
-  readonly stderr: string;
-  readonly stdout: string;
-  readonly args: readonly string[];
-  /** True when the caller cancelled the request rather than gh failing. */
-  readonly aborted: boolean;
-
+export class GhCliError extends RuntimeCliError {
   constructor(
     args: readonly string[],
     exitCode: number | null,
@@ -112,14 +102,8 @@ export class GhCliError extends Error {
     aborted = false,
     stdout = ''
   ) {
-    const detail = stderr.trim() || stdout.trim() || 'GitHub CLI command failed.';
-    super(detail);
+    super('GitHub CLI', args, exitCode, stderr, aborted, stdout);
     this.name = 'GhCliError';
-    this.exitCode = exitCode;
-    this.stderr = stderr.trim();
-    this.stdout = stdout.trim();
-    this.args = [...args];
-    this.aborted = aborted;
   }
 }
 
@@ -451,23 +435,9 @@ function mapGhFailure(args: readonly string[], error: unknown): GhCliError {
   // and the sentence a user should read; re-wrapping it would replace all three
   // with `error.message` alone.
   if (error instanceof GhCliError) return error;
-  if (isAbortError(error)) {
-    return new GhCliError(args, null, 'GitHub CLI command aborted.', true);
-  }
-  if (error instanceof RemoteError && detailString(error, 'kind') === 'gh_execution') {
-    // The argv is the one this hub sent. The runtime echoes it back, but a
-    // refusal raised before launch (a missing cwd, a preparation timeout)
-    // echoes an empty list, and an older runtime may do the same.
-    return new GhCliError(
-      args,
-      detailExitCode(error),
-      detailString(error, 'stderr') ?? error.message,
-      detailBoolean(error, 'aborted'),
-      detailString(error, 'stdout') ?? ''
-    );
-  }
-  if (error instanceof Error) {
-    return new GhCliError(args, null, error.message);
-  }
-  return new GhCliError(args, null, 'GitHub CLI command failed.');
+  return mapRuntimeCliFailure(
+    { ErrorClass: GhCliError, kind: 'gh_execution', label: 'GitHub CLI' },
+    args,
+    error
+  );
 }
