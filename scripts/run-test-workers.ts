@@ -1,26 +1,21 @@
 #!/usr/bin/env bun
-// Runs a test lane as several isolated `bun test` processes and reports it as
-// one lane. The API workspace's `test:unit` script and the root
-// `test:scripts:workers` script are the callers:
+// Runs a test lane wide and reports it as one lane. The API workspace's
+// `test:unit` and `test:integration` scripts and the root `test:scripts:workers`
+// script are the callers:
 //
-//   bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 --isolate=modules tests/unit
-//   bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts
+//   bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --isolate=modules tests/unit
+//   bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test --timeout 15000 tests/integration
 //
-// The lane (scripts/lib/test-lanes.ts) says which directory it owns; the
-// command after `--` is the serial command, unchanged. `MANGO_TEST_WORKERS`
-// sets the width (1 to 8, default six for unit and four for integration, never
-// more than half the cores, and one on
-// Windows: see resolveWorkerCount).
-//
-// A worker takes `--shard=i/N`, or, for a lane with tracked weights
-// (scripts/lib/test-lane-weights.ts), the explicit files `partitionByWeight`
-// gives it, so the split is balanced and still a function of the commit.
+// The lane (scripts/lib/test-lanes.ts) says which directory it owns and how it
+// goes wide. A `bunWorkers` lane (api-unit, root) is one `bun test --parallel=N`.
+// The integration lane is N processes, each a `bun test` over the explicit files
+// `partitionByWeight` gives it, because its files share a module graph.
+// `MANGO_TEST_WORKERS` sets the width (see resolveWorkerCount).
 //
 // A command with anything after the lane's directory (`bun run test --changed`
-// appends `--changed=<sha>`) selects files, so it is not the whole lane and
-// runs as one process exactly as before. The one exception is the root lane under
-// `--changed=<sha>`, whose one process gets Bun's own `--parallel=<width>`
-// (see selectedRunCommand).
+// appends `--changed=<sha>`) selects files, so it is not the whole lane: it runs
+// as one process, with no census and no report. A `bunWorkers` lane keeps its
+// width there too.
 //
 // The merged JUnit goes to `workerReportPath(lane)`, never to the lane's
 // `junitPath`, which is its coverage run's evidence.
@@ -36,8 +31,7 @@ import { ROOT_DIR } from './lib/config';
 import { error, info, log } from './lib/log';
 import { GuardianLink, launchGuardian } from './lib/runner-guardian';
 import { runWithTestHome } from './lib/test-home';
-import type { HostFacts } from './lib/test-lane-weights';
-import { laneById, type TestLaneId, workerReportPath } from './lib/test-lanes';
+import { laneById, type TestLaneId, workerReportPath, workerTimingsPath } from './lib/test-lanes';
 import {
   guardWorkerSpawn,
   type SpawnWorker,
@@ -47,12 +41,14 @@ import {
   workerEnvironment,
 } from './lib/test-worker-process';
 import {
+  discardUnreadableTimings,
   formatLaneSummary,
   laneSpec,
   resolveWorkerCount,
   runWorkerLane,
   splitLaneCommand,
   type StartWorker,
+  withBunWorkers,
   WORKERS_ENV,
 } from './lib/test-workers';
 
@@ -77,8 +73,6 @@ export interface RunnerDeps {
   readonly rootDir?: string;
   /** What starts each worker's `bun test`; the temporary-HOME launcher by default. */
   readonly launcher?: readonly string[];
-  /** What the machine has that weights a file (`powershell.exe`); detected on the real host by default. */
-  readonly host?: HostFacts;
 }
 
 /**
@@ -118,35 +112,6 @@ export const systemDeps = (): RunnerDeps => ({
   print: (line, isFailure) => (isFailure ? error(line) : log(line)),
 });
 
-const ROOT_LANE_ID = 'root';
-
-/**
- * The command a selected run (`--changed=<sha>`) executes. The root lane gives
- * Bun its own `--parallel=<width>` workers: the selection can be most of the
- * lane (an edit to `scripts/lib/log.ts` selects 81 of 376 files), and one serial
- * process takes about four times as long as the worker-split lane runs them.
- * A width of one, any other lane and any other kind of selection (a name filter)
- * keep the serial command as it was, as does a command that already sets
- * `--parallel`. The selection and its result are Bun's either way; only the file
- * schedule differs. This is the local `--changed` loop, never the gate: CI runs
- * the whole lane.
- *
- * @example
- * selectedRunCommand('root', ['bun', 'test', '--timeout', '15000', 'scripts', '--changed=abc'], ['--changed=abc'], 6);
- * // => ['bun', 'test', '--parallel=6', '--timeout', '15000', 'scripts', '--changed=abc']
- */
-export function selectedRunCommand(
-  laneId: string,
-  command: readonly string[],
-  extra: readonly string[],
-  width: number
-): readonly string[] {
-  const isChangedSelection = extra.length === 1 && extra[0]?.startsWith('--changed=');
-  if (laneId !== ROOT_LANE_ID || !isChangedSelection || width < 2) return command;
-  if (command.some((arg) => arg === '--parallel' || arg.startsWith('--parallel='))) return command;
-  return [command[0] as string, command[1] as string, `--parallel=${width}`, ...command.slice(2)];
-}
-
 function parseArguments(argv: readonly string[]): { laneId: string; command: string[] } {
   const separator = argv.indexOf('--');
   const options = separator === -1 ? argv : argv.slice(0, separator);
@@ -163,7 +128,7 @@ function parseArguments(argv: readonly string[]): { laneId: string; command: str
  * Runs the lane named in `argv` and returns the exit code.
  *
  * @example
- * const code = await main(['--lane=api-unit', '--', 'bun', 'test', '--parallel=1', 'tests/unit']);
+ * const code = await main(['--lane=api-unit', '--', 'bun', 'test', '--isolate=modules', 'tests/unit']);
  */
 export async function main(
   argv: readonly string[],
@@ -171,38 +136,31 @@ export async function main(
 ): Promise<number> {
   const { laneId, command } = parseArguments(argv);
   const lane = laneById(laneId as TestLaneId);
-  const spec = laneSpec(lane, command, deps.launcher, deps.platform, deps.host);
-  const mergedPath = deps.mergedPath ?? join(deps.rootDir ?? ROOT_DIR, workerReportPath(lane));
+  const plain = laneSpec(lane, command, deps.launcher, deps.platform);
+  const rootDir = deps.rootDir ?? ROOT_DIR;
+  const mergedPath = deps.mergedPath ?? join(rootDir, workerReportPath(lane));
+  const width = resolveWorkerCount(
+    deps.env,
+    deps.cpus,
+    deps.platform,
+    lane.workers?.defaultWidth,
+    lane.workers?.windowsWidth
+  );
+  const bunWorkers = lane.workers?.bunWorkers ?? false;
 
-  const { extra } = splitLaneCommand(command, spec.testDir);
-  const resolveWidth = (): number =>
-    resolveWorkerCount(
-      deps.env,
-      deps.cpus,
-      deps.platform,
-      lane.workers?.defaultWidth,
-      lane.workers?.windowsWidth
-    );
+  const { extra } = splitLaneCommand(command, plain.testDir);
   if (extra.length > 0) {
     // Not the whole lane, so no merged report: and none left over from another run.
     rmSync(mergedPath, { force: true });
-    const selected = selectedRunCommand(
-      laneId,
-      command,
-      extra,
-      // Windows keeps the serial command: its workers cost seconds per spawn and
-      // the isolated schedule has not been measured there.
-      laneId === ROOT_LANE_ID && deps.platform !== 'win32' ? resolveWidth() : 1
-    );
-    info(
-      selected === command
-        ? `${laneId}: ${extra.join(' ')} selects files, so this run is one process`
-        : `${laneId}: ${extra.join(' ')} selects files, so this run is one process with Bun's own ${selected[2]}`
-    );
-    return deps.runSerial(selected);
+    info(`${laneId}: ${extra.join(' ')} selects files, so this run has no census and no report`);
+    return deps.runSerial(bunWorkers ? withBunWorkers(command, width) : command);
   }
 
-  const count = resolveWidth();
+  const timingsPath = join(rootDir, workerTimingsPath(lane));
+  if (bunWorkers) discardUnreadableTimings(timingsPath);
+  const spec = bunWorkers
+    ? { ...plain, command: withBunWorkers(command, width, timingsPath) }
+    : plain;
   const cancellation = new AbortController();
   const interrupt: { by: Interrupt | null } = { by: null };
   deps.onInterrupt((signal) => {
@@ -210,10 +168,10 @@ export async function main(
     cancellation.abort();
   });
 
-  info(`${laneId}: ${count} worker${count === 1 ? '' : 's'} (${WORKERS_ENV} overrides)`);
+  info(`${laneId}: ${width} worker${width === 1 ? '' : 's'} (${WORKERS_ENV} overrides)`);
   const { verdict, wallMs } = await runWorkerLane({
     spec,
-    count,
+    count: bunWorkers ? 1 : width,
     mergedPath,
     signal: cancellation.signal,
     start: deps.start,

@@ -174,18 +174,16 @@ describe('api lanes', () => {
     expect(script).not.toContain('tests/integration');
   });
 
-  // The plain unit run is several processes, each a complete `--parallel=1`
-  // `bun test`. The runner takes the serial command after `--` unchanged and
-  // the lane table says which directory it owns, so the two have to agree:
-  // a runner told `tests/unit` over a command that runs `tests/integration`
-  // would split, count and merge the wrong suite.
+  // The runner adds `--parallel` to the command after `--` and the lane table says
+  // which directory it owns, so the two have to agree: a runner told `tests/unit`
+  // over a command that runs `tests/integration` would count the wrong suite.
   it('runs the plain unit script through the worker runner over the lane directory', async () => {
     const lane = laneById('api-unit');
     const scripts = await readScripts(lane.manifest);
     const script = scripts['test:unit'] ?? '';
-    expect(lane.workers).toEqual({ testDir: 'tests/unit' });
+    expect(lane.workers).toEqual({ testDir: 'tests/unit', bunWorkers: true });
     expect(script).toContain(`run-test-workers.ts --lane=${lane.id} -- bun test`);
-    expect(script).toContain('--parallel=1');
+    expect(script).not.toContain('--parallel');
     expect(script.endsWith(` ${lane.workers?.testDir}`)).toBe(true);
     expect(script).not.toContain('--shard');
   });
@@ -222,6 +220,19 @@ describe('api lanes', () => {
       expect(scripts[lane.coverageScript]).toContain('bun test');
       // The api-unit lane isolates its files; the root lane never did.
       if (lane.id === 'api-unit') expect(scripts[lane.coverageScript]).toContain('--parallel=4');
+    }
+  );
+
+  // Bun hands files to whichever worker is free, so a lane may use its workers only
+  // when no file can see another's modules.
+  it.each(TEST_LANES.filter((lane) => lane.workers))(
+    'lets Bun’s workers run $id only if its script isolates modules',
+    async (lane) => {
+      const scripts = await readScripts(lane.manifest);
+      const script = Object.values(scripts).find((candidate) =>
+        candidate.includes(`run-test-workers.ts --lane=${lane.id} `)
+      );
+      expect(script?.includes('--isolate=modules')).toBe(lane.workers?.bunWorkers ?? false);
     }
   );
 

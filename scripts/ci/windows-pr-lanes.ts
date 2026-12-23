@@ -7,9 +7,9 @@
 // with no failed case in six jobs of either mode (docs/reference/ci.md has the measurement).
 // `bun run test` already runs these lanes side by side on every platform, so they share no state.
 //
-// Both lanes always finish, so one push shows both failures. Each lane prefixes its own lines
-// (`@mangostudio/api test:unit:` and `[root n/2]`), which keeps the shared log readable. Exits
-// 1 when either lane fails.
+// Both lanes always finish, so one push shows both failures. The API lane's lines
+// start with `@mangostudio/api test:unit:` and the root lane's have no prefix, which keeps the
+// shared log readable. Exits 1 when either lane fails.
 
 import { runCommand, runParallel, type RunResult } from '../lib/exec';
 import { exitWithResults } from '../lib/summary';

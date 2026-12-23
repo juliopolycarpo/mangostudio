@@ -77,20 +77,26 @@ const DIRECT_SCRIPTS: Readonly<Record<string, string>> = {
     'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate=modules --timeout 15000 tests/integration',
   protocol: 'bun test --timeout 15000 packages/protocol',
 };
-// A qualification baseline may predate `--isolate=modules`: a global per file
-// selects the same cases, so both forms certify the same suite.
-const PREVIOUS_SCRIPTS: Readonly<Record<string, string>> = {
-  'api-unit':
+// A qualification baseline may predate `--isolate=modules`, or Bun's own workers in
+// the root and api-unit lanes: the older forms select the same cases, so every form
+// certifies the same suite.
+const PREVIOUS_SCRIPTS: Readonly<Record<string, readonly string[]>> = {
+  root: ['bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts'],
+  'api-unit': [
+    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 --isolate=modules tests/unit',
     'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 tests/unit',
-  'frontend-unit':
+  ],
+  'frontend-unit': [
     'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate --timeout 15000 tests/unit',
-  'frontend-integration':
+  ],
+  'frontend-integration': [
     'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate --timeout 15000 tests/integration',
+  ],
 };
 const WORKER_SCRIPTS: Readonly<Record<string, string>> = {
-  root: 'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts',
+  root: 'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 --isolate=modules scripts',
   'api-unit':
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 --isolate=modules tests/unit',
+    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --isolate=modules tests/unit',
   'api-integration':
     'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test --timeout 15000 tests/integration',
 };
@@ -209,7 +215,7 @@ export async function nativeTestInventory(
       );
     }
     const expected = worker ? WORKER_SCRIPTS[id] : DIRECT_SCRIPTS[id];
-    if (script !== expected && script !== PREVIOUS_SCRIPTS[id]) {
+    if (script !== expected && !PREVIOUS_SCRIPTS[id]?.includes(script)) {
       throw new Error(
         `Invalid ${origin}: ${JSON.stringify(script)}; expected accepted ${worker ? 'worker' : 'direct'} producer ${JSON.stringify(expected)}`
       );

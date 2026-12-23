@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { parseJunitXml } from '../lib/junit-report';
 import { laneById } from '../lib/test-lanes';
 import { startWorkerProcess } from '../lib/test-worker-process';
-import { discoverTestFiles, laneSpec, planWorkers } from '../lib/test-workers';
+import { discoverTestFiles, laneSpec, planWorkers, withBunWorkers } from '../lib/test-workers';
 
 const reports: string[] = [];
 afterEach(() => {
@@ -17,15 +17,11 @@ afterEach(() => {
 async function runFixture(pattern: string, file: string) {
   const directory = mkdtempSync(join(tmpdir(), 'mangostudio-supervision-fixture-'));
   reports.push(directory);
-  const spec = laneSpec(laneById('root'), [
-    'bun',
-    'test',
-    '--timeout',
-    '15000',
-    '--test-name-pattern',
-    pattern,
-    'scripts',
-  ]);
+  const command = ['bun', 'test', '--timeout', '15000', '--isolate=modules'];
+  const spec = laneSpec(
+    laneById('root'),
+    withBunWorkers([...command, '--test-name-pattern', pattern, 'scripts'], 2)
+  );
   const plan = planWorkers(spec, 1, directory)[0];
   if (!plan) throw new Error('expected a one-worker plan | received: none');
   expect(plan.argv).toContain('--no-orphans');
