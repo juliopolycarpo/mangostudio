@@ -438,34 +438,21 @@ impl Supervisor {
     /// costs only its own descriptor. A batch where nothing answered is still
     /// a failure, carrying the first target's error.
     pub(crate) async fn discover(
-        self: &Arc<Self>,
+        &self,
         params: DiscoverParams,
         cancel: &CancellationToken,
     ) -> Result<DiscoverResult, RemoteError> {
         let deadline = Duration::from_millis(params.timeout_ms);
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, target) in params.target_ids.iter().copied().enumerate() {
-            let this = Arc::clone(self);
-            let cancel = cancel.child_token();
-            probes.spawn(async move {
-                let outcome = this.discover_one(target, deadline, &cancel).await;
-                (index, outcome)
-            });
-        }
-        let mut outcomes: Vec<Option<Result<Descriptor, RemoteError>>> =
-            (0..params.target_ids.len()).map(|_| None).collect();
-        while let Some(joined) = probes.join_next().await {
-            let (index, outcome) = joined.map_err(|error| {
-                RemoteError::new(
-                    codes::INTERNAL,
-                    format!("External-agent discovery task failed: {error}"),
-                )
-            })?;
-            outcomes[index] = Some(outcome);
-        }
+        let outcomes = futures_util::future::join_all(
+            params
+                .target_ids
+                .iter()
+                .map(|target| self.discover_one(*target, deadline, cancel)),
+        )
+        .await;
         let mut first_error = None;
         let mut descriptors = Vec::new();
-        for outcome in outcomes.into_iter().flatten() {
+        for outcome in outcomes {
             match outcome {
                 Ok(descriptor) => descriptors.push(descriptor),
                 Err(error) => {

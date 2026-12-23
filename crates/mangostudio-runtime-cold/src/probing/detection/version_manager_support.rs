@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -101,8 +102,7 @@ async fn read_version(
 /// failed realpath keeps the layout path) is one rule rather than two.
 ///
 /// Each version directory is independent, so this checks all of them
-/// concurrently (`tokio::task::JoinSet`, mirroring the TypeScript
-/// original's `Promise.all`) rather than one round trip at a time — a
+/// concurrently (as the TypeScript original's `Promise.all` did) rather than one round trip at a time — a
 /// machine with eight installed versions pays one wave, not eight.
 ///
 /// # Example
@@ -144,21 +144,15 @@ pub async fn read_managed_versions(
 ) -> Vec<InstalledVersion> {
     let entries = list_optional_directory(fs.as_ref(), versions_root).await;
 
-    let mut workers = tokio::task::JoinSet::new();
-    for entry in entries {
-        let fs = Arc::clone(&fs);
-        let node_binary_path_for = Arc::clone(&node_binary_path_for);
-        workers.spawn(async move {
-            read_version(fs.as_ref(), &entry, node_binary_path_for.as_ref()).await
-        });
-    }
-
-    let mut versions = Vec::new();
-    while let Some(result) = workers.join_next().await {
-        if let Ok(Some(version)) = result {
-            versions.push(version);
-        }
-    }
+    let versions = join_all(
+        entries
+            .iter()
+            .map(|entry| read_version(fs.as_ref(), entry, node_binary_path_for.as_ref())),
+    )
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
     sort_versions_descending(versions)
 }
 

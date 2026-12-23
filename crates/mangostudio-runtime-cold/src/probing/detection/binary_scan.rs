@@ -6,17 +6,12 @@
 //! symlink aliases, and attribute each installation to a version manager or
 //! `bun`/`system` by path pattern.
 //!
-//! # Why concurrency here means real tasks, not cooperative polling
+//! # Concurrency
 //!
-//! The TypeScript original interleaves promises on a single-threaded event
-//! loop — no real parallelism, just bounded fan-out. Rust has no such loop
-//! to interleave `Future`s on without one; matching the bound (`N`
-//! candidates in flight at once) means spawning real
-//! [`tokio::task::JoinSet`] tasks, and a spawned task must own `'static`
-//! data. [`BinaryScanDeps`] is therefore `Send + Sync + 'static` and always
-//! passed in behind an [`std::sync::Arc`] — the same shape this crate's
-//! other ports already use (see the module docs on
-//! [`crate::probing::detection`]).
+//! Candidates are probed as futures polled together on the calling task, at
+//! most `max_concurrency` at once. That is enough because the blocking work
+//! already runs elsewhere: [`BinaryScanDeps`] answers through the blocking
+//! pool or a child process.
 //!
 //! # Deadline clock
 //!
@@ -29,9 +24,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt as _};
 use tokio::time::Instant as TokioInstant;
 
 use super::BoxFuture;
@@ -46,8 +41,7 @@ use super::types::{
 /// All fields are `'static` data or function pointers, so every concrete
 /// definition (see
 /// [`crate::probing::detection::runtime_definitions`]) is a `const`, and
-/// this whole struct is `Copy` — cheap to hand into a spawned task without
-/// an `Arc`.
+/// this whole struct is `Copy`.
 #[derive(Debug, Clone, Copy)]
 pub struct RuntimeDefinition {
     /// Which runtime this definition is about.
@@ -637,68 +631,37 @@ async fn probe_one_candidate(
 }
 
 /// Probes `candidates` with at most `options.max_concurrency` in flight at
-/// once. `results[i]` belongs to `candidates[i]`.
+/// once. The result keeps the order of `candidates`.
+///
+/// Unordered with a sort, not `buffered`: that one counts a finished probe
+/// against the bound until every earlier one is finished, so a slow first
+/// candidate would hold back the rest until the total deadline.
 async fn probe_candidates_bounded(
-    candidates: Arc<Vec<BinaryCandidate>>,
-    definition: RuntimeDefinition,
-    deps: Arc<dyn BinaryScanDeps>,
-    options: Arc<BinaryScanOptions>,
+    candidates: Vec<BinaryCandidate>,
+    definition: &RuntimeDefinition,
+    deps: &dyn BinaryScanDeps,
+    options: &BinaryScanOptions,
     deadline: TokioInstant,
-    platform: String,
-) -> Vec<Option<CandidateProbeResult>> {
-    let len = candidates.len();
-    let results = Arc::new(std::sync::Mutex::new(
-        (0..len)
-            .map(|_| None)
-            .collect::<Vec<Option<CandidateProbeResult>>>(),
-    ));
-    let next_index = Arc::new(AtomicUsize::new(0));
-    let worker_count = len.min(options.max_concurrency.max(1));
-
-    let mut workers = tokio::task::JoinSet::new();
-    for _ in 0..worker_count {
-        let candidates = Arc::clone(&candidates);
-        let deps = Arc::clone(&deps);
-        let options = Arc::clone(&options);
-        let results = Arc::clone(&results);
-        let next_index = Arc::clone(&next_index);
-        let platform = platform.clone();
-        workers.spawn(async move {
-            loop {
-                let index = next_index.fetch_add(1, Ordering::SeqCst);
-                if index >= candidates.len() {
-                    break;
-                }
-                let candidate = candidates[index].clone();
-                let result = probe_one_candidate(
-                    &candidate,
-                    &definition,
-                    deps.as_ref(),
-                    options.as_ref(),
-                    deadline,
-                    &platform,
-                )
-                .await;
-                mangostudio_runtime_core::ports::audit::lock(&results)[index] = Some(result);
-            }
-        });
-    }
-    while workers.join_next().await.is_some() {}
-
-    Arc::try_unwrap(results)
-        .map(|mutex| {
-            mutex
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        })
-        .unwrap_or_default()
+    platform: &str,
+) -> Vec<CandidateProbeResult> {
+    let mut results: Vec<(usize, CandidateProbeResult)> =
+        stream::iter(candidates.into_iter().enumerate())
+            .map(|(index, candidate)| async move {
+                let result =
+                    probe_one_candidate(&candidate, definition, deps, options, deadline, platform)
+                        .await;
+                (index, result)
+            })
+            .buffer_unordered(options.max_concurrency.max(1))
+            .collect()
+            .await;
+    results.sort_unstable_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// Scans for every installation of `definition`, mirroring
 /// `binary-scan.ts`'s `scanRuntime` exactly — same candidate order, same
-/// alias/version-manager attribution, same deadline behavior. See the
-/// module docs for why concurrency is real tasks here rather than
-/// cooperative polling.
+/// alias/version-manager attribution, same deadline behavior.
 pub async fn scan_runtime(
     definition: &RuntimeDefinition,
     deps: Arc<dyn BinaryScanDeps>,
@@ -753,17 +716,13 @@ pub async fn scan_runtime(
             }
         }
     }
-    let candidates = existence_checked;
-
-    let candidates = Arc::new(candidates);
-    let options = Arc::new(options);
     let probe_results = probe_candidates_bounded(
-        candidates,
-        *definition,
-        Arc::clone(&deps),
-        options,
+        existence_checked,
+        definition,
+        deps.as_ref(),
+        &options,
         deadline,
-        path_env.platform.clone(),
+        &path_env.platform,
     )
     .await;
 
@@ -773,7 +732,7 @@ pub async fn scan_runtime(
     // The installation a plain shell lookup would run: the first found on `PATH`.
     let mut path_winner = None;
 
-    for probe_result in probe_results.into_iter().flatten() {
+    for probe_result in probe_results {
         match probe_result {
             CandidateProbeResult::Failure(failure) => failures.push(failure),
             CandidateProbeResult::Installation {
@@ -943,6 +902,8 @@ mod tests {
         responses: HashMap<String, String>,
         /// Paths whose probe never resolves — for deadline tests.
         pending: HashSet<String>,
+        /// Paths whose probe answers only after this many milliseconds.
+        delays_ms: HashMap<String, u64>,
         /// Paths whose `path_exists` call never resolves — for existence-
         /// check deadline tests, mirroring `pending`'s own role for
         /// `probe_version`.
@@ -982,7 +943,11 @@ mod tests {
             mangostudio_runtime_core::ports::audit::lock(&self.timeouts_seen).push(timeout_ms);
             let pending = self.pending.contains(binary);
             let response = self.responses.get(binary).cloned();
+            let delay_ms = self.delays_ms.get(binary).copied();
             Box::pin(async move {
+                if let Some(delay_ms) = delay_ms {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
                 if pending {
                     std::future::pending::<()>().await;
                 }
@@ -1844,6 +1809,46 @@ mod tests {
         assert_eq!(
             probed,
             vec!["/a/bin/node".to_string(), "/b/bin/node".to_string()]
+        );
+    }
+
+    /// A slow first candidate keeps its place in the result, and does not hold
+    /// back the ones after it: with two slots, `/b` and `/c` both finish on the
+    /// second slot while `/a` is still running.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_first_candidate_stays_first_and_holds_nothing_back() {
+        let paths = ["/a/bin/node", "/b/bin/node", "/c/bin/node"];
+        let deps = Arc::new(FakeBinaryScanDeps {
+            path_env: linux_env("/a/bin:/b/bin:/c/bin"),
+            existing: paths.iter().map(|path| path.to_string()).collect(),
+            responses: paths
+                .iter()
+                .map(|path| (path.to_string(), "v22.13.0".to_string()))
+                .collect(),
+            delays_ms: HashMap::from([
+                (paths[0].to_string(), 90),
+                (paths[1].to_string(), 40),
+                (paths[2].to_string(), 40),
+            ]),
+            ..Default::default()
+        });
+        let options = BinaryScanOptions {
+            max_concurrency: 2,
+            total_timeout_ms: 100,
+            probe_timeout_ms: Some(100),
+        };
+
+        let result = scan_runtime(&node_definition(), deps, options).await;
+
+        let found: Vec<&str> = result
+            .installations
+            .iter()
+            .map(|installation| installation.raw_path.as_str())
+            .collect();
+        assert_eq!(
+            found, paths,
+            "expected every candidate in PATH order | received failures: {:?}",
+            result.failures
         );
     }
 }
