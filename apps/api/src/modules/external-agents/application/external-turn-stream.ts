@@ -43,6 +43,7 @@ import {
 } from '../../../lib/environment-unavailable';
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from '../../../lib/hub-connection-limits';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { SSE_RESPONSE_HEADERS, sseEvent } from '../../../lib/sse-stream';
 import type {
   ExternalAgentAttachmentRefusal,
   ExternalAgentAttachmentResolution,
@@ -70,10 +71,6 @@ import {
 import { requiresWorkspaceTrust } from './external-workspace-trust';
 
 const logger = createDiagnosticLogger('external-turn-stream');
-
-function sseEvent(data: object): Uint8Array {
-  return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
-}
 
 export interface StreamExternalTurnInput {
   readonly userId: string;
@@ -654,13 +651,7 @@ function openStream(
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
-  });
+  return new Response(stream, { headers: SSE_RESPONSE_HEADERS });
 }
 
 export const streamExternalTurn = createExternalTurnStream();
