@@ -167,6 +167,14 @@ describe('bun lane coverage', () => {
     expect(existsSync(join(WORKSPACE_ROOT, 'vitest.config.ts'))).toBe(false);
   });
 
+  it('runs in the built-in happy-dom environment, at the API origin', () => {
+    const bunfig = readFileSync(join(WORKSPACE_ROOT, 'bunfig.toml'), 'utf8');
+
+    expect(bunfig).toMatch(/^environment = "happy-dom"$/m);
+    // Bun's own default is `http://localhost:3000/`; `dom-setup.ts` moves it.
+    expect(window.location.href).toBe('http://localhost:3001/');
+  });
+
   it('runs the setup files bunfig.toml preloads, in the documented order', () => {
     const bunfig = readFileSync(join(WORKSPACE_ROOT, 'bunfig.toml'), 'utf8');
     const preload = bunfig.match(/^preload = \[(.+)\]$/m)?.[1] ?? '';
@@ -176,8 +184,8 @@ describe('bun lane coverage', () => {
       './tests/support/setup/dom-setup.ts',
       './tests/support/setup/bun.setup.ts',
     ]);
-    // The registrar must not reach `@testing-library/*`, directly or through an
-    // import, or `screen` initializes before `document` exists.
+    // The window setup must not reach `@testing-library/*`, directly or through an
+    // import, or modules load before the window has the suite's URL.
     const domSetup = readFileSync(join(WORKSPACE_ROOT, files[0]), 'utf8');
     const imported = [...domSetup.matchAll(/^import[^'"]+['"]([^'"]+)['"]/gm)].map(
       (match) => match[1]

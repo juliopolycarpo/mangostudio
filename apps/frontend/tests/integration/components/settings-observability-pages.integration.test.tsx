@@ -5,7 +5,7 @@ import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-age
 import { useI18n } from '../../../src/hooks/use-i18n';
 import { AppContext } from '../../../src/lib/app-context';
 import { LOCALE_STORAGE_KEY } from '../../../src/lib/locale-dictionaries';
-import { act, render, screen } from '../../support/harness/render';
+import { act, render, screen, waitFor } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
@@ -111,15 +111,18 @@ describe('Observability settings pages', () => {
     const englishDate = /Nov \d{1,2}, 2023/;
     const portugueseDate = /\d{1,2} de nov\. de 2023/;
     // Both pages' "Last updated" captions, the probe entry and the discovery time.
-    expect(await screen.findAllByText(englishDate)).toHaveLength(4);
+    // They come from separate requests, and `findAllByText` settles on the first.
+    const expectFourDates = (date: RegExp) =>
+      waitFor(() => expect(screen.getAllByText(date)).toHaveLength(4));
+    await expectFourDates(englishDate);
 
     act(() => screen.getByRole('button', { name: 'Use Portuguese' }).click());
-    expect(await screen.findAllByText(portugueseDate)).toHaveLength(4);
+    await expectFourDates(portugueseDate);
     expect(screen.queryAllByText(englishDate)).toHaveLength(0);
     expect(screen.getByText(/A verificação não confirmou este agente/)).toBeInTheDocument();
 
     act(() => screen.getByRole('button', { name: 'Use English' }).click());
-    expect(await screen.findAllByText(englishDate)).toHaveLength(4);
+    await expectFourDates(englishDate);
     expect(screen.queryAllByText(portugueseDate)).toHaveLength(0);
   });
 

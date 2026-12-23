@@ -12,8 +12,11 @@ coveragePathIgnorePatterns = ["tests/**", "**/*.d.ts", "**/*.config.*"]
 # miss prints nothing at all (oven-sh/bun#17028, still open). The real gate
 # reads the LCOV back: scripts/qa-gate/enforce-coverage-thresholds.ts, chained
 # in `test:coverage`, with the floors in scripts/lib/test-lanes.ts.
-# Two files, in this order, and not one: `GlobalRegistrator.register()` has to
-# run before anything imports `@testing-library/dom`, or `screen` initializes
-# against a `document` that does not exist yet and every query then fails
-# without pointing at the cause.
+# Bun installs happy-dom's globals for each file before the preload runs, so
+# `@testing-library/dom` finds a `document` when `bun.setup.ts` imports it. Use
+# it with `--isolate=modules` only: under `--isolate` React's scheduler can run
+# after its file's window is gone, which Bun reports as unhandled errors.
+environment = "happy-dom"
+# `dom-setup.ts` stays first: it sets the window's URL, which modules that
+# `bun.setup.ts` imports may read while they load.
 preload = ["./tests/support/setup/dom-setup.ts", "./tests/support/setup/bun.setup.ts"]

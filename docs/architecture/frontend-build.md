@@ -623,10 +623,10 @@ module, the same shape `frontend-fallback.ts` uses.
 
 ## Testing
 
-`bun test` with happy-dom, registered through `bunfig.toml`'s `[test] preload`. Registration
-must happen in a preload file that does not import `@testing-library/react`: preloads run in
-order, and a shared file evaluates `@testing-library/dom` before `document` exists, leaving
-`screen` silently broken.
+`bun test` with happy-dom, which Bun installs for each file (`environment` in `bunfig.toml`)
+before the preloads run. The first preload, `dom-setup.ts`, sets the window's URL. It imports
+nothing at run time, because a file's imports load before its body and would see Bun's default
+URL.
 
 Module aliasing (`@/…`, `motion/react`) is resolver-level — `tsconfig.json` `paths` — not
 `mock.module`. A module mock is not undone by `mock.restore()` and leaks across files in the

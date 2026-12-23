@@ -2,8 +2,8 @@
  * The suite-wide `bun test` setup: jest-dom matchers, DOM observer stubs, and
  * per-test cleanup.
  *
- * Loaded as the second `[test] preload` entry, after `dom-setup.ts` has put
- * `document` on `globalThis`. Everything that touches the DOM belongs here,
+ * Loaded as the second `[test] preload` entry, after `dom-setup.ts` has set
+ * the window's URL. Everything that touches the DOM belongs here,
  * not there.
  *
  * The global `@/lib/auth-client` stub is not here either: it is a
@@ -55,7 +55,7 @@ delete (globalThis as { window?: Window }).window?.__MANGO_CONFIG__;
  * The frontend suite never talks to a real server, so `fetch` starts out unable
  * to.
  *
- * happy-dom is registered at `http://localhost:3001/`, which is where the API
+ * happy-dom runs at `http://localhost:3001/`, which is where the API
  * actually listens in dev, so a relative request from a component that no
  * scenario answered resolves to a live address and opens a socket. Those land
  * late — measured: a run of nine files printed `connect ECONNREFUSED

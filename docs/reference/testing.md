@@ -498,9 +498,11 @@ Built-in modules (`node:fs`) are shared between files in this mode and Bun does
 not undo a write to their exports, so substitute them with `mock.module`, or with
 `spyOn` and a restore, never by assignment.
 
-Bun's own `environment = "happy-dom"` is not used in place of the registering
-preload yet. With it the suite is much cheaper again, but tests that settle async
-work with one `flushAsyncRender()` became flaky.
+The DOM is Bun's own `environment = "happy-dom"` (`bunfig.toml`), not a preload
+that registers it. That took the coverage run from 60.0 s to 44.7 s on four
+cores (medians of four alternating pairs, 2026-12-23), with a quarter less CPU
+time. Under it `flushAsyncRender()` waits two timer turns: with one, a React
+Query result could arrive just after the wait ended.
 
 CI runs two numbered shards, the separate frontend job, and one merge job
 (`.github/workflows/test.yml`). Where the sharded run's time went when the
@@ -1739,7 +1741,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   through it. `scripts/qa-gate/enforce-coverage-thresholds.ts` reads the
   emitted LCOV back and compares floors from `scripts/lib/test-lanes.ts`
   against the suite's totals instead, chained after `test:coverage`.
-- **happy-dom is registered at `http://localhost:3001`** — where the API
+- **happy-dom runs at `http://localhost:3001`** — where the API
   really listens in dev — so a relative request a scenario never registered
   opens a real socket instead of failing fast. `bun.setup.ts` installs a
   `fetch` that rejects immediately and names the unanswered request,
