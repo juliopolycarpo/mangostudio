@@ -53,6 +53,34 @@ describe('runtime push scripts', () => {
 });
 
 describe('pushRuntimeBinary', () => {
+  it('names the signal of a push its deadline killed, and calls only an abort a cancel', async () => {
+    const cancel = new AbortController();
+    const push = (runner: RuntimeCommandRunner) =>
+      pushRuntimeBinary({
+        runner,
+        slot: 'remote',
+        version: '1.2.3',
+        bytes: new Uint8Array([1]),
+        signal: cancel.signal,
+      });
+    const killed: RuntimeCommandResult = {
+      stdout: '',
+      stderr: '',
+      exitCode: 1,
+      signal: 'SIGKILL',
+    };
+
+    await expect(push(() => Promise.resolve(killed))).rejects.toThrow(
+      'Could not place the runtime in the remote slot: it was stopped by SIGKILL'
+    );
+    await expect(
+      push(() => {
+        cancel.abort();
+        return Promise.resolve(killed);
+      })
+    ).rejects.toThrow('Runtime push into the remote slot was cancelled.');
+  });
+
   it('pushes bytes, verifies version, and refuses a version mismatch', async () => {
     const calls: Array<{ script: string; options?: RuntimeCommandOptions }> = [];
     const runner: RuntimeCommandRunner = (script, options) => {

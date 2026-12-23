@@ -224,7 +224,8 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
     onStdinProgress: params.onStdinProgress,
     signal: params.signal,
   });
-  if (params.signal?.aborted || result.signal) {
+  // Only the caller's own abort is a cancel; a killed command is described below.
+  if (params.signal?.aborted) {
     throw new RuntimePushError(`Runtime push into the ${params.slot} slot was cancelled.`);
   }
   if (result.exitCode !== 0) {
@@ -238,7 +239,7 @@ export async function pushRuntimeBinary(params: PushRuntimeBinaryParams): Promis
     timeoutMs: params.timeoutMs,
     signal: params.signal,
   });
-  if (params.signal?.aborted || check.signal) {
+  if (params.signal?.aborted) {
     throw new RuntimePushError(`Runtime push into the ${params.slot} slot was cancelled.`);
   }
   if (check.exitCode !== 0) {
