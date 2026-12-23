@@ -387,11 +387,18 @@ fn search_root(pattern: &str, cwd: &Path) -> SearchRoot {
     let mut prefix = PathBuf::new();
     let mut found_wildcard = false;
     for component in path.components() {
-        if component_has_glob(component.as_os_str().to_string_lossy().as_ref()) {
+        let text = component.as_os_str().to_string_lossy();
+        if component_has_glob(&text) {
             found_wildcard = true;
             break;
         }
-        prefix.push(component);
+        // The prefix is opened and shown as a path, so it holds the directory's
+        // real name rather than its spelling in the pattern.
+        if !cfg!(windows) && text.contains('\\') {
+            prefix.push(unescape_glob(&text));
+        } else {
+            prefix.push(component);
+        }
     }
     // A relative negative pattern matches entries outside its positive fixed
     // prefix, so it must retain the caller's original scan root.
@@ -430,6 +437,23 @@ fn component_has_glob(component: &str) -> bool {
         escaped = false;
     }
     false
+}
+
+/// Removes the backslashes that escape characters in a glob component. Windows
+/// has no escapes: a backslash there separates components.
+///
+/// A trailing backslash escapes nothing and is kept.
+fn unescape_glob(component: &str) -> String {
+    let mut literal = String::with_capacity(component.len());
+    let mut characters = component.chars();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            literal.push(characters.next().unwrap_or(character));
+        } else {
+            literal.push(character);
+        }
+    }
+    literal
 }
 
 fn compile_glob(pattern: &str, cwd: &Path) -> Result<PathGlob, RemoteError> {
@@ -1480,6 +1504,88 @@ mod tests {
         let result = grep(grep_parameters, &token()).unwrap();
         assert_eq!(result["matches"].as_array().unwrap().len(), 1);
         assert_eq!(result["matches"][0]["file"], "a*b.txt");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn escaped_glob_metacharacters_in_a_fixed_directory_name_the_real_directory() {
+        let root = scratch_dir("filesystem-search-escaped-prefix");
+        fs::create_dir_all(root.join("a[1]/sub")).unwrap();
+        fs::create_dir(root.join("a1")).unwrap();
+        for file in ["a[1]/b.txt", "a[1]/sub/c.txt", "a1/b.txt"] {
+            fs::write(root.join(file), "needle\n").unwrap();
+        }
+        let absolute = format!(r"{}/a\[1\]/*.txt", root.display());
+        let absolute_match = root.join("a[1]/b.txt").display().to_string();
+
+        // Every expectation is what `new Bun.Glob(pattern).scanSync` returns for this tree.
+        for (pattern, expected) in [
+            (r"a\[1\]/*.txt", vec!["a[1]/b.txt"]),
+            (r"a\[1\]/b.txt", vec!["a[1]/b.txt"]),
+            (r"./a\[1\]/*.txt", vec!["./a[1]/b.txt"]),
+            (r"a\[1\]/**/*.txt", vec!["a[1]/b.txt", "a[1]/sub/c.txt"]),
+            (r"a[1]/*.txt", vec!["a1/b.txt"]),
+            (&absolute, vec![absolute_match.as_str()]),
+        ] {
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut matches: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap())
+                .collect();
+            matches.sort_unstable();
+            assert_eq!(matches, expected, "glob {pattern}");
+
+            let mut grep_parameters = grep_params(&root, "needle");
+            grep_parameters.glob = Some(pattern.to_string());
+            let result = grep(grep_parameters, &token()).unwrap();
+            let mut files: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|found| found["file"].as_str().unwrap())
+                .collect();
+            files.sort_unstable();
+            assert_eq!(files, expected, "grep with glob {pattern}");
+        }
+
+        let mut denied = glob_params(&root, r"a\[1\]/*.txt");
+        denied.path_policy.allowed_roots = vec![root.join("a1"), root.to_path_buf()];
+        denied.path_policy.denied_roots = vec![root.join("a[1]")];
+        assert_eq!(
+            glob(denied, &token()).unwrap_err().details.unwrap()["kind"],
+            "path_access",
+            "expected the policy to see the real directory name"
+        );
+    }
+
+    #[test]
+    fn unescape_glob_keeps_escaped_characters_and_a_trailing_backslash() {
+        for (component, expected) in [
+            ("plain", "plain"),
+            (r"a\[1\]", "a[1]"),
+            (r"\*\?\{\}", "*?{}"),
+            (r"a\\b", r"a\b"),
+            (r"a\", r"a\"),
+        ] {
+            assert_eq!(
+                unescape_glob(component),
+                expected,
+                "component {component:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_separates_components_in_a_windows_glob_prefix() {
+        let root = scratch_dir("filesystem-search-windows-prefix");
+        fs::create_dir_all(root.join("outer").join("inner")).unwrap();
+        fs::write(root.join("outer").join("inner").join("b.txt"), "x").unwrap();
+        let search = search_root(r"outer\inner\*.txt", &root);
+        assert_eq!(search.prefix, Path::new("outer").join("inner"));
+        assert_eq!(search.root, root.join("outer").join("inner"));
     }
 
     #[test]
