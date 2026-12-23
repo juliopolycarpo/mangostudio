@@ -273,10 +273,9 @@ where
         let options = self.options;
         let (sink, stream) = self.stream.split();
         let writer = SocketWriter::spawn(sink, options);
-        let gave_up = writer.gave_up.subscribe();
+        let gave_up = writer.state.gave_up.subscribe();
         let tx = WebSocketTx {
             writer: writer.clone(),
-            options,
             socket: PhantomData,
         };
         let rx = WebSocketRx {
@@ -295,7 +294,6 @@ where
 #[derive(Debug)]
 pub struct WebSocketTx<S> {
     writer: SocketWriter,
-    options: WebSocketOptions,
     /// Ties this half to the socket's own type, which the writer task owns.
     socket: PhantomData<fn() -> S>,
 }
@@ -309,8 +307,9 @@ where
     }
 
     async fn close(self, code: u16, reason: Option<String>) {
+        let send_close_frame = self.writer.state.options.send_close_frame;
         self.writer
-            .close(code, reason.as_deref(), self.options.send_close_frame)
+            .close(code, reason.as_deref(), send_close_frame)
             .await;
     }
 }
@@ -492,11 +491,21 @@ fn peer_closure(frame: Option<&CloseFrame>) -> PortClosure {
 #[derive(Debug, Clone)]
 struct SocketWriter {
     commands: mpsc::UnboundedSender<WriteCommand>,
+    state: Arc<WriterState>,
+    /// Held, never read: dropping the last handle aborts the writer task, so
+    /// one still stuck on a socket that will not take the farewell cannot
+    /// outlive the port.
+    _task: Arc<AbortOnDrop>,
+}
+
+/// What every [`SocketWriter`] handle shares with the writer task.
+#[derive(Debug)]
+struct WriterState {
     /// Bytes handed to the writer task and not yet written.
-    queued_bytes: Arc<AtomicUsize>,
+    queued_bytes: AtomicUsize,
     /// False once anything closed the socket; every later send is reported as
     /// the transport being gone rather than queued behind a dead one.
-    open: Arc<AtomicBool>,
+    open: AtomicBool,
     /// True while the socket has answered `Pending` to a write — it is holding
     /// what it was given rather than taking more.
     ///
@@ -508,17 +517,13 @@ struct SocketWriter {
     /// stalled — a single check made only at the instant of stalling could
     /// not see that growth, since nothing re-polls a write already suspended
     /// on the socket to notice the queue behind it changing shape.
-    paused: Arc<AtomicBool>,
+    paused: AtomicBool,
     /// Flips true the instant `drive` gives up on a queue that outgrew one
     /// frame limit while the socket was not draining, before the write behind
     /// it ever resolves. `WebSocketRx::recv` subscribes to this: a peer that
     /// stopped reading may also never send anything back, so nothing else
     /// would ever wake a `recv` blocked on that same peer.
-    gave_up: Arc<watch::Sender<bool>>,
-    /// Held, never read: dropping the last handle aborts the writer task, so
-    /// one still stuck on a socket that will not take the farewell cannot
-    /// outlive the port.
-    _task: Arc<AbortOnDrop>,
+    gave_up: watch::Sender<bool>,
     options: WebSocketOptions,
 }
 
@@ -555,27 +560,18 @@ impl SocketWriter {
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let (commands, receiver) = mpsc::unbounded_channel();
-        let queued_bytes = Arc::new(AtomicUsize::new(0));
-        let open = Arc::new(AtomicBool::new(true));
-        let paused = Arc::new(AtomicBool::new(false));
-        let gave_up = Arc::new(watch::Sender::new(false));
-        let task = tokio::spawn(drive(
-            sink,
-            receiver,
-            Arc::clone(&queued_bytes),
-            Arc::clone(&open),
-            Arc::clone(&paused),
-            Arc::clone(&gave_up),
+        let state = Arc::new(WriterState {
+            queued_bytes: AtomicUsize::new(0),
+            open: AtomicBool::new(true),
+            paused: AtomicBool::new(false),
+            gave_up: watch::Sender::new(false),
             options,
-        ));
+        });
+        let task = tokio::spawn(drive(sink, receiver, Arc::clone(&state)));
         Self {
             commands,
-            queued_bytes,
-            open,
-            paused,
-            gave_up,
+            state,
             _task: Arc::new(AbortOnDrop(task)),
-            options,
         }
     }
 
@@ -595,13 +591,13 @@ impl SocketWriter {
     /// judges the same rule itself the instant a write answers `Pending`, for
     /// exactly that case.
     async fn send_frame(&self, frame: &Frame) -> SendOutcome {
-        if !self.open.load(Ordering::Acquire) {
+        if !self.state.open.load(Ordering::Acquire) {
             return SendOutcome::Closed;
         }
         let messages = match encode_chunks(
             frame,
-            self.options.max_message_bytes,
-            self.options.max_frame_bytes,
+            self.state.options.max_message_bytes,
+            self.state.options.max_frame_bytes,
         ) {
             Ok(messages) => messages,
             Err(error) => return SendOutcome::Refused(error),
@@ -610,20 +606,21 @@ impl SocketWriter {
         // What was already waiting, this frame excluded. A frame is never
         // measured against the limit by its own size: one of exactly the frame
         // limit is legal, and its chunk headers would push any total over.
-        let waiting = self.queued_bytes.fetch_add(bytes, Ordering::AcqRel);
+        let waiting = self.state.queued_bytes.fetch_add(bytes, Ordering::AcqRel);
         if self
             .commands
             .send(WriteCommand::Chunks { messages, bytes })
             .is_err()
         {
-            self.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
-            self.open.store(false, Ordering::Release);
+            self.state.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
+            self.state.open.store(false, Ordering::Release);
             return SendOutcome::Closed;
         }
         // Both halves of the rule, never the backlog alone: a queue over the
         // limit is only a peer that stopped reading if the socket is also not
         // taking what it is given.
-        if waiting > self.options.max_frame_bytes && self.paused.load(Ordering::Acquire) {
+        if waiting > self.state.options.max_frame_bytes && self.state.paused.load(Ordering::Acquire)
+        {
             self.close(
                 close_codes::PROTOCOL_ERROR,
                 Some(STALLED_QUEUE_REASON),
@@ -642,7 +639,7 @@ impl SocketWriter {
     /// connection that is immediate, and a peer that will not take it must not
     /// hold up a teardown.
     async fn close(&self, code: u16, reason: Option<&str>, send_close_frame: bool) {
-        if !self.open.swap(false, Ordering::AcqRel) {
+        if !self.state.open.swap(false, Ordering::AcqRel) {
             return;
         }
         if send_close_frame {
@@ -667,17 +664,17 @@ impl SocketWriter {
     /// closed it, so a frame queued after this would be reported as sent and
     /// never carried.
     fn mark_closed(&self) {
-        self.open.store(false, Ordering::Release);
+        self.state.open.store(false, Ordering::Release);
     }
 
     /// Queues the farewell of §10, keeping its code even when its reason is
     /// what will not encode.
     fn queue_farewell(&self, code: u16, reason: Option<&str>) {
-        let Some(messages) = farewell_messages(code, reason, self.options) else {
+        let Some(messages) = farewell_messages(code, reason, self.state.options) else {
             return;
         };
         let bytes: usize = messages.iter().map(Vec::len).sum();
-        self.queued_bytes.fetch_add(bytes, Ordering::AcqRel);
+        self.state.queued_bytes.fetch_add(bytes, Ordering::AcqRel);
         let _ = self.commands.send(WriteCommand::Chunks { messages, bytes });
     }
 }
@@ -717,11 +714,7 @@ fn farewell_messages(
 async fn drive<S>(
     mut sink: SplitSink<WebSocketStream<S>, Message>,
     mut commands: mpsc::UnboundedReceiver<WriteCommand>,
-    queued_bytes: Arc<AtomicUsize>,
-    open: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
-    gave_up: Arc<watch::Sender<bool>>,
-    options: WebSocketOptions,
+    state: Arc<WriterState>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -731,7 +724,7 @@ async fn drive<S>(
                 // Released as the writer takes them, not after they are
                 // written: what the counter measures is the queue behind the
                 // socket, and the frame being written is no longer in it.
-                queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
+                state.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
                 // Raised only while the socket itself has answered `Pending` —
                 // it has the bytes and will not take more yet. That is what
                 // "not draining" means to a sender deciding whether a backlog
@@ -755,8 +748,10 @@ async fn drive<S>(
                     poll_fn(|cx| {
                         let polled = write.as_mut().poll(cx);
                         let pending = polled.is_pending();
-                        paused.store(pending, Ordering::Release);
-                        if pending && queued_bytes.load(Ordering::Acquire) > options.max_frame_bytes
+                        state.paused.store(pending, Ordering::Release);
+                        if pending
+                            && state.queued_bytes.load(Ordering::Acquire)
+                                > state.options.max_frame_bytes
                         {
                             give_up = true;
                             // Set the instant the rule fires, not after this
@@ -766,34 +761,30 @@ async fn drive<S>(
                             // and a concurrent `recv` — which this same peer
                             // may also never send anything to unblock — must
                             // not wait on it either.
-                            open.store(false, Ordering::Release);
-                            gave_up.send_replace(true);
+                            state.open.store(false, Ordering::Release);
+                            state.gave_up.send_replace(true);
                         }
                         polled
                     })
                     .await
                 };
                 if !written {
-                    open.store(false, Ordering::Release);
+                    state.open.store(false, Ordering::Release);
                     break;
                 }
                 if give_up {
-                    close_stalled_peer(&mut sink, options).await;
+                    close_stalled_peer(&mut sink, state.options).await;
                     break;
                 }
             }
             WriteCommand::Close { code, reason, done } => {
-                let frame = CloseFrame {
-                    code: CloseCode::from(code),
-                    reason: clamp_close_reason(reason.as_deref().unwrap_or_default()).into(),
-                };
-                let _ = sink.send(Message::Close(Some(frame))).await;
+                send_native_close(&mut sink, code, reason.as_deref().unwrap_or_default()).await;
                 let _ = done.send(());
                 break;
             }
         }
     }
-    release_unwritten(&mut commands, &queued_bytes);
+    release_unwritten(&mut commands, &state.queued_bytes);
     let _ = sink.close().await;
 }
 
@@ -822,9 +813,20 @@ async fn close_stalled_peer<S>(
     {
         let _ = write_chunks(sink, messages).await;
     }
+    send_native_close(sink, close_codes::PROTOCOL_ERROR, STALLED_QUEUE_REASON).await;
+}
+
+/// Sends WebSocket's own close, best effort: the socket is ending either way.
+async fn send_native_close<S>(
+    sink: &mut SplitSink<WebSocketStream<S>, Message>,
+    code: u16,
+    reason: &str,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let frame = CloseFrame {
-        code: CloseCode::from(close_codes::PROTOCOL_ERROR),
-        reason: clamp_close_reason(STALLED_QUEUE_REASON).into(),
+        code: CloseCode::from(code),
+        reason: clamp_close_reason(reason).into(),
     };
     let _ = sink.send(Message::Close(Some(frame))).await;
 }

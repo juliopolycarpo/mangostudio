@@ -56,33 +56,32 @@ struct ContractCore {
     methods: Vec<CompiledMethod>,
 }
 
+/// Which of a method's two schemas to compile or check against.
+#[derive(Clone, Copy)]
+enum MethodSchema {
+    Params,
+    Result,
+}
+
 impl ContractCore {
-    /// The `params` validator of `catalog.methods[index]`, compiled now when
-    /// no request or [`Contract::compile_all`] has yet.
-    fn params_validator(&self, index: usize) -> Result<&Validator, &ValidationError> {
-        self.methods[index]
-            .params
-            .get_or_init(|| {
-                params::compile(
-                    &format!("catalog.methods[{index}].params"),
-                    &self.catalog.methods[index].params,
-                )
-            })
+    /// The validator of one schema of `catalog.methods[index]`, compiled now
+    /// when no request or [`Contract::compile_all`] has yet.
+    fn compiled(&self, index: usize, which: MethodSchema) -> Result<&Validator, &ValidationError> {
+        let declared = &self.catalog.methods[index];
+        let compiled = &self.methods[index];
+        let (slot, field, schema) = match which {
+            MethodSchema::Params => (&compiled.params, "params", &declared.params),
+            MethodSchema::Result => (&compiled.result, "result", &declared.result),
+        };
+        slot.get_or_init(|| params::compile(&format!("catalog.methods[{index}].{field}"), schema))
             .as_ref()
     }
 
-    /// The `result` validator of `catalog.methods[index]`; see
-    /// [`ContractCore::params_validator`].
-    fn result_validator(&self, index: usize) -> Result<&Validator, &ValidationError> {
-        self.methods[index]
-            .result
-            .get_or_init(|| {
-                params::compile(
-                    &format!("catalog.methods[{index}].result"),
-                    &self.catalog.methods[index].result,
-                )
-            })
-            .as_ref()
+    /// [`ContractCore::compiled`] for a request, which gets [`uncompiled`] for
+    /// an answer when the schema is broken.
+    fn validator(&self, index: usize, which: MethodSchema) -> Result<&Validator, RemoteError> {
+        self.compiled(index, which)
+            .map_err(|error| uncompiled(&self.catalog.methods[index].name, error))
     }
 }
 
@@ -283,8 +282,12 @@ impl Contract {
     /// `catalog.methods[3].result`.
     pub fn compile_all(&self) -> Result<(), ValidationError> {
         for index in 0..self.core.methods.len() {
-            self.core.params_validator(index).map_err(Clone::clone)?;
-            self.core.result_validator(index).map_err(Clone::clone)?;
+            self.core
+                .compiled(index, MethodSchema::Params)
+                .map_err(Clone::clone)?;
+            self.core
+                .compiled(index, MethodSchema::Result)
+                .map_err(Clone::clone)?;
         }
         // Event payloads and the capability document are compiled for their
         // validity alone, not kept: nothing validates an outbound event
@@ -365,13 +368,8 @@ impl Contract {
         method: &str,
         params: Value,
     ) -> Result<P, RemoteError> {
-        let index = self
-            .method_index(method)
-            .ok_or_else(|| unsupported(&self.core.catalog.name, method))?;
-        let validator = self
-            .core
-            .params_validator(index)
-            .map_err(|error| uncompiled(method, error))?;
+        let index = self.declared_index(method)?;
+        let validator = self.core.validator(index, MethodSchema::Params)?;
         check_params(method, validator, &params)?;
         decode(method, params)
     }
@@ -612,13 +610,8 @@ impl Contract {
     /// assert!(!error.message.contains("SECRET"));
     /// ```
     pub fn check_result(&self, method: &str, result: &Value) -> Result<(), RemoteError> {
-        let index = self
-            .method_index(method)
-            .ok_or_else(|| unsupported(&self.core.catalog.name, method))?;
-        let validator = self
-            .core
-            .result_validator(index)
-            .map_err(|error| uncompiled(method, error))?;
+        let index = self.declared_index(method)?;
+        let validator = self.core.validator(index, MethodSchema::Result)?;
         check_result(method, validator, result, ReasonStyle::Masked)
     }
 
@@ -659,13 +652,15 @@ impl Contract {
     /// );
     /// ```
     pub fn ensure_result_schema(&self, method: &str) -> Result<(), RemoteError> {
-        let index = self
-            .method_index(method)
-            .ok_or_else(|| unsupported(&self.core.catalog.name, method))?;
-        self.core
-            .result_validator(index)
-            .map(|_| ())
-            .map_err(|error| uncompiled(method, error))
+        let index = self.declared_index(method)?;
+        self.core.validator(index, MethodSchema::Result).map(|_| ())
+    }
+
+    /// [`Contract::method_index`] for a request: `METHOD_UNSUPPORTED` when the
+    /// contract does not declare `method`.
+    fn declared_index(&self, method: &str) -> Result<usize, RemoteError> {
+        self.method_index(method)
+            .ok_or_else(|| unsupported(&self.core.catalog.name, method))
     }
 
     /// The position of `name` in the catalog's methods, which is also the

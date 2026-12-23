@@ -70,28 +70,31 @@ pub fn check_max_frame_bytes(max_frame_bytes: usize) -> usize {
 /// Panics with the option name when either bound is violated.
 #[must_use]
 pub(crate) fn check_announced(name: &str, value: usize, floor: usize, maximum: usize) -> usize {
-    let value = check_at_least(name, value, floor);
-    assert!(
-        value <= maximum,
-        "{name} is {value}; expected at most {maximum}"
-    );
-    value
+    checked_announced(name, value, floor, maximum).unwrap_or_else(|message| panic!("{message}"))
+}
+
+/// [`check_announced`] for a caller that must return a `Result`.
+fn checked_announced(
+    name: &str,
+    value: usize,
+    floor: usize,
+    maximum: usize,
+) -> Result<usize, String> {
+    let value = checked_at_least(name, value, floor)?;
+    if value > maximum {
+        return Err(format!("{name} is {value}; expected at most {maximum}"));
+    }
+    Ok(value)
 }
 
 /// Fallible frame-limit validation for codec entry points.
 pub(crate) fn checked_max_frame_bytes(value: usize) -> Result<usize, String> {
-    let value = checked_at_least(
+    checked_announced(
         "max_frame_bytes",
         value,
         crate::codec::ndjson::MIN_MAX_FRAME_BYTES,
-    )?;
-    let maximum = crate::validate::MAX_ANNOUNCED_FRAME_BYTES as usize;
-    if value > maximum {
-        return Err(format!(
-            "max_frame_bytes is {value}; expected at most {maximum}"
-        ));
-    }
-    Ok(value)
+        crate::validate::MAX_ANNOUNCED_FRAME_BYTES as usize,
+    )
 }
 
 /// [`check_at_least`]'s rule for a caller that must return a `Result`

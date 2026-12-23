@@ -11,11 +11,10 @@ use std::{fs, io};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 
-use crate::close::close_codes;
 use crate::transports::deadline::{ConnectDeadline, ConnectError, connect_within};
-use crate::transports::ndjson::{NdjsonPort, PortCloser};
+use crate::transports::ndjson::NdjsonPort;
 
-use super::{PeerIdentity, PeerUser};
+use super::{IpcCloseOutcome, PeerIdentity, PeerUser};
 
 /// Owner-only, the permission local-socket.md requires of a POSIX socket file.
 const SOCKET_MODE: u32 = 0o600;
@@ -44,163 +43,40 @@ pub(super) fn address_for(name: &str) -> PathBuf {
     directory.join(format!("{name}.sock"))
 }
 
-/// A listener on a local socket, and the address it actually bound.
-///
-/// # Example
-///
-/// ```no_run
-/// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> std::io::Result<()> {
-/// use mango_protocol::transports::ipc::listen_ipc;
-///
-/// let mut listener = listen_ipc("/run/user/1000/mango-hub.sock").await?;
-/// let (_port, _identity) = listener.accept().await?;
-/// listener.close().await;
-/// # Ok(())
-/// # }
-/// ```
+/// The half of an accepted connection that its port writes through.
+pub(super) type ServerWriter = OwnedWriteHalf;
+
+/// The bound socket behind an [`IpcListener`](super::IpcListener).
 #[derive(Debug)]
-pub struct IpcListener {
-    listener: UnixListener,
-    path: PathBuf,
-    /// Historical identity retained for diagnostics/tests only; never cleanup authority.
-    #[cfg(test)]
-    inode: u64,
-    max_frame_bytes: Option<usize>,
-    /// Weak handles to the ports handed out, so shutting down can tell the
-    /// sessions still using them. Holding one never keeps a connection alive.
-    accepted: Vec<PortCloser<OwnedWriteHalf>>,
-}
+pub(super) struct Acceptor(UnixListener);
 
-impl IpcListener {
-    /// The address this listener bound.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # #[tokio::main(flavor = "current_thread")]
-    /// # async fn main() -> std::io::Result<()> {
-    /// use mango_protocol::transports::ipc::listen_ipc;
-    ///
-    /// let listener = listen_ipc("/run/user/1000/mango-hub.sock").await?;
-    /// assert!(listener.path().ends_with("mango-hub.sock"));
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
+impl Acceptor {
+    pub(super) async fn bind(path: &Path) -> io::Result<Self> {
+        // A short staged bind must not hide an undialable public pathname.
+        std::os::unix::net::SocketAddr::from_pathname(path)?;
+        refuse_occupied_socket(path).await?;
+
+        // Creation, publication and handing the listener to the caller share one
+        // poll. Cancellation must not leave a public socket without its listener.
+        stage_and_publish(path).map(Self)
     }
 
-    /// Sets the frame limit every port this listener produces enforces.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `max_frame_bytes` is below
-    /// [`crate::codec::ndjson::MIN_MAX_FRAME_BYTES`] or above
-    /// [`crate::validate::MAX_ANNOUNCED_FRAME_BYTES`], naming the violated bound.
-    ///
-    /// # Example
-    ///
-    /// ```no_run
-    /// # #[tokio::main(flavor = "current_thread")]
-    /// # async fn main() -> std::io::Result<()> {
-    /// use mango_protocol::transports::ipc::listen_ipc;
-    ///
-    /// let listener = listen_ipc("/run/user/1000/mango-hub.sock")
-    ///     .await?
-    ///     .with_max_frame_bytes(1 << 20);
-    /// # let _ = listener;
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn with_max_frame_bytes(mut self, max_frame_bytes: usize) -> Self {
-        self.max_frame_bytes = Some(crate::codec::limits::check_max_frame_bytes(max_frame_bytes));
-        self
+    /// The next connection. Cancel-safe: its one await is the accept itself.
+    pub(super) async fn accept(
+        &mut self,
+    ) -> io::Result<(OwnedReadHalf, OwnedWriteHalf, PeerIdentity)> {
+        let (stream, _address) = self.0.accept().await?;
+        let identity = identity_of(&stream);
+        let (reader, writer) = stream.into_split();
+        Ok((reader, writer, identity))
     }
 
-    /// Waits for the next connection and hands back its port and the identity
-    /// the socket carries. Excess connections are closed while this call
-    /// waits for an available port.
-    ///
-    /// # Errors
-    ///
-    /// Whatever `accept` failed with. Reading the peer's credentials is not
-    /// one of those: a platform that will not answer leaves the identity
-    /// empty rather than refusing a connection that is otherwise fine.
-    pub async fn accept(&mut self) -> io::Result<(IpcServerPort, PeerIdentity)> {
-        loop {
-            let (stream, _address) = self.listener.accept().await?;
-            self.accepted.retain(PortCloser::is_open);
-            if self.accepted.len() >= super::MAX_IPC_CONNECTIONS {
-                drop(stream);
-                tokio::task::yield_now().await;
-                continue;
-            }
-            let identity = identity_of(&stream);
-            let port = self.port(stream);
-            self.accepted.push(port.closer());
-            return Ok((port, identity));
-        }
-    }
-
-    /// Sends release to owned sessions and stops accepting. The public socket path
-    /// is deliberately preserved: stat/unlink cannot prove atomic ownership, and
-    /// inode reuse or a final-window rebind must never authorize successor removal.
-    /// The returned disposition makes externally coordinated cleanup explicit.
-    pub async fn close(self) -> super::IpcCloseOutcome {
-        super::tell_accepted(self.accepted, close_codes::RELEASED, "listener closing").await;
-        drop(self.listener);
+    /// Stops accepting and leaves the socket file where it is.
+    pub(super) fn close(self, path: PathBuf) -> IpcCloseOutcome {
+        drop(self.0);
         // No portable atomic conditional-unlink exists. Inode equality is not ownership.
-        super::IpcCloseOutcome::PathPreserved(self.path)
+        IpcCloseOutcome::PathPreserved(path)
     }
-
-    fn port(&self, stream: UnixStream) -> IpcServerPort {
-        socket_port(stream, self.max_frame_bytes)
-            .with_first_hello_timeout(super::FIRST_HELLO_TIMEOUT)
-    }
-}
-
-/// Listens on a local socket, owner-only from the instant the address exists.
-///
-/// The socket is bound inside an owner-only directory on the same device as `path`,
-/// restricted to `0600` there, and then published at `path`. `bind` takes its
-/// mode from the umask, so binding straight onto the address would publish a
-/// world-connectable socket for as long as a `chmod` takes. Both SDKs stage
-/// the socket inside a directory other users cannot enter, so setting its
-/// permissions does not require changing the process-wide umask.
-///
-/// Existing socket paths are always preserved. A dial result is an observation,
-/// never authority for a later unlink. Refused, connected and inconclusive outcomes
-/// carry distinct diagnostics with the compatible `AddrInUse` error kind.
-///
-/// # Errors
-///
-/// `InvalidInput` for an invalid native socket pathname, before staging;
-/// binding, restricting or no-replace publication errors; `AlreadyExists` for a
-/// non-socket or competing publisher; `AddrInUse` for an existing socket path.
-/// Filesystems that cannot hard-link sockets fail closed rather than rename over
-/// a possibly live endpoint. Externally coordinate old-path cleanup before reuse.
-pub async fn listen_ipc(path: impl AsRef<Path>) -> io::Result<IpcListener> {
-    let path = path.as_ref().to_path_buf();
-    // A short staged bind must not hide an undialable public pathname.
-    std::os::unix::net::SocketAddr::from_pathname(&path)?;
-    refuse_occupied_socket(&path).await?;
-
-    // Creation, publication and handing the listener to the caller share one
-    // poll. Cancellation must not leave a public socket without its listener.
-    let (listener, inode) = stage_and_publish(&path)?;
-    let _ = inode;
-
-    Ok(IpcListener {
-        listener,
-        path,
-        #[cfg(test)]
-        inode,
-        max_frame_bytes: None,
-        accepted: Vec::new(),
-    })
 }
 
 /// Connects to a local socket and returns the port for that connection.
@@ -220,17 +96,8 @@ pub async fn connect_ipc(
         Ok(UnixStream::connect(path).await?)
     })
     .await?;
-    Ok(socket_port(stream, None))
-}
-
-/// One connection, one port: the socket is both the byte source and the sink.
-fn socket_port(stream: UnixStream, max_frame_bytes: Option<usize>) -> IpcPort {
     let (reader, writer) = stream.into_split();
-    let port = NdjsonPort::new(reader, writer);
-    match max_frame_bytes {
-        Some(limit) => port.with_max_frame_bytes(limit),
-        None => port,
-    }
+    Ok(NdjsonPort::new(reader, writer))
 }
 
 /// The credentials the socket carries for the peer that opened it.
@@ -295,7 +162,7 @@ impl Drop for Staging {
 /// Finds short private staging on the destination device, then publishes without replacement.
 /// A valid public path may have too little room left in its parent for our private suffix.
 /// Try same-device ancestors; a mount boundary never justifies replacing rename.
-fn stage_and_publish(path: &Path) -> io::Result<(UnixListener, u64)> {
+fn stage_and_publish(path: &Path) -> io::Result<UnixListener> {
     let parent = path
         .parent()
         .filter(|value| !value.as_os_str().is_empty())
@@ -321,10 +188,8 @@ fn stage_and_publish(path: &Path) -> io::Result<(UnixListener, u64)> {
             }
             match stage(staging) {
                 Ok((listener, staging)) => {
-                    // The staged identity is diagnostic/test data, never unlink authority.
-                    let inode = fs::symlink_metadata(&staging.0.socket)?.ino();
                     publish(&staging.0.socket, path)?;
-                    return Ok((listener, inode));
+                    return Ok(listener);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     last_failure = Some(error);
@@ -477,34 +342,21 @@ async fn probe(path: &Path) -> ProbeVerdict {
     }
 }
 
+/// Addresses for this module's tests and the shared ones in `ipc.rs`.
 #[cfg(test)]
-mod tests {
-    use super::{
-        ConnectDeadline, IpcListener, SOCKET_MODE, STAGING_DIRECTORY_MODE, UnixListener,
-        connect_ipc, listen_ipc, publish, stage, staging_path,
-    };
-    use crate::close::close_codes;
-    use crate::frame::Frame;
-    use crate::port::{Inbound, Port, PortRx, PortTx};
-    use crate::transports::deadline::ConnectError;
-    use std::io;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+pub(super) mod test_address {
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
-    use tokio_util::sync::CancellationToken;
 
     static NEXT_ADDRESS: AtomicU64 = AtomicU64::new(0);
-    const CONCURRENT_FORKING_RETRY: Duration = Duration::from_millis(10);
-    const CONCURRENT_FORKING_WAIT: Duration = Duration::from_secs(2);
 
     /// A socket path in a directory that goes away with the test. The crate
-    /// carries no development dependency for one, and this is the only module
-    /// that needs a scratch directory.
-    struct Address(PathBuf);
+    /// carries no development dependency for one, and these are the only tests
+    /// that need a scratch directory.
+    pub(in super::super) struct Address(pub(super) PathBuf);
 
     impl Address {
-        fn new() -> Self {
+        pub(in super::super) fn new() -> Self {
             let unique = NEXT_ADDRESS.fetch_add(1, Ordering::Relaxed);
             let directory =
                 std::env::temp_dir().join(format!("mango-ipc-{}-{unique}", std::process::id()));
@@ -512,7 +364,7 @@ mod tests {
             Self(directory)
         }
 
-        fn path(&self) -> PathBuf {
+        pub(in super::super) fn path(&self) -> PathBuf {
             self.0.join("mango.sock")
         }
     }
@@ -522,6 +374,29 @@ mod tests {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{IpcListener, listen_ipc};
+    use super::test_address::Address;
+    use super::{
+        ConnectDeadline, SOCKET_MODE, STAGING_DIRECTORY_MODE, connect_ipc, publish, stage,
+        staging_path,
+    };
+    use crate::close::close_codes;
+    use crate::frame::Frame;
+    use crate::port::{Inbound, Port, PortRx, PortTx};
+    use crate::transports::deadline::ConnectError;
+    use std::io;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
+
+    const CONCURRENT_FORKING_RETRY: Duration = Duration::from_millis(10);
+    const CONCURRENT_FORKING_WAIT: Duration = Duration::from_secs(2);
 
     async fn listening(address: &Address) -> IpcListener {
         listen_ipc(address.path())
@@ -590,14 +465,6 @@ mod tests {
             & 0o777;
         assert_eq!(mode, SOCKET_MODE, "expected {SOCKET_MODE:o}, got {mode:o}");
         listener.close().await;
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "max_frame_bytes is 512; expected at least 4096")]
-    async fn with_max_frame_bytes_below_the_floor_panics_naming_both() {
-        let address = Address::new();
-        let listener = listening(&address).await;
-        let _ = listener.with_max_frame_bytes(512);
     }
 
     #[tokio::test]
@@ -1181,126 +1048,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn accept_discards_excess_connections_and_recovers_when_a_port_drops() {
-        let address = Address::new();
-        let path = address.path();
-        let mut listener = listening(&address).await;
-        let mut ports = Vec::new();
-        let mut clients = Vec::new();
-        for _ in 0..super::super::MAX_IPC_CONNECTIONS {
-            clients.push(
-                connect_ipc(&path, &ConnectDeadline::default())
-                    .await
-                    .unwrap(),
-            );
-            ports.push(listener.accept().await.unwrap().0);
-        }
-
-        let overflow = connect_ipc(&path, &ConnectDeadline::default())
-            .await
-            .unwrap();
-        let (_overflow_tx, mut overflow_rx) = overflow.split();
-        let (accepted, next) = tokio::time::timeout(Duration::from_secs(5), async {
-            let accepting = listener.accept();
-            tokio::pin!(accepting);
-            tokio::select! {
-                biased;
-                result = &mut accepting => panic!("accept returned at capacity: {result:?}"),
-                inbound = overflow_rx.recv() => {
-                    assert!(matches!(inbound, Some(Inbound::Closed(_))), "{inbound:?}");
-                }
-            }
-
-            drop(ports.pop().expect("one live accepted port to release"));
-            let next = connect_ipc(&path, &ConnectDeadline::default())
-                .await
-                .unwrap();
-            let (accepted, _) = accepting.await.expect("accept continues after overflow");
-            (accepted, next)
-        })
-        .await
-        .expect("the overflow closes and the same accept returns the next available port");
-        drop((accepted, next, ports, clients));
-        listener.close().await;
-    }
-
-    #[tokio::test]
-    async fn recycled_inode_identity_is_not_cleanup_authority() {
-        let address = Address::new();
-        let successor = listening(&address).await;
-        let scratch = Address::new();
-        let late = IpcListener {
-            listener: UnixListener::bind(scratch.path()).unwrap(),
-            path: address.path(),
-            // Deterministically model inode reuse without depending on the filesystem allocator.
-            inode: successor.inode,
-            max_frame_bytes: None,
-            accepted: Vec::new(),
-        };
-        late.close().await;
-        assert!(
-            address.path().exists(),
-            "a recycled identity cannot authorize unlinking the successor"
-        );
-        successor.close().await;
-    }
-
-    #[tokio::test]
     async fn closing_leaves_a_replacement_address_alone() {
         let address = Address::new();
-        // A's inode has to stay distinct from B's for the rest of this test to
-        // mean anything, and unlinking A's socket frees its inode number for
-        // B's `bind` to be handed straight back — CI has done exactly that. A
-        // hard link elsewhere keeps A's link count above zero past the unlink,
-        // so the number cannot be reused while this test still needs it. The
-        // link lives under its own `Address` so nothing extra sits in the
-        // directory `listen_ipc` stages beside.
-        let pin = Address::new();
-        let a_inode = {
-            let a = listening(&address).await;
-            let inode = a.inode;
-            std::fs::hard_link(address.path(), pin.path()).expect("A's inode to be pinned");
-            // A crash: the file descriptor closes without the unlink `close`
-            // performs, leaving a stale file behind — the same shape
-            // `a_stale_socket_file_is_replaced` relies on.
-            drop(a);
-            inode
-        };
-
+        let replaced = listening(&address).await;
         std::fs::remove_file(address.path())
             .expect("fixture owns all listeners and coordinates replacement");
-        let b = listen_ipc(address.path())
+        let successor = listen_ipc(address.path())
             .await
             .expect("explicitly freed address");
-        assert_ne!(
-            a_inode, b.inode,
-            "B must be a different socket for this test to mean anything"
-        );
 
-        // A's own handle, as it looked right before the crash: what a caller
-        // holding a stale `IpcListener` and calling `close()` late on it is.
-        // The `listener` field itself is irrelevant to what `close` decides —
-        // only `path` and `inode` are — so a throwaway socket fills it.
-        let scratch = Address::new();
-        let throwaway = UnixListener::bind(scratch.path()).expect("a throwaway socket to bind");
-        let late = IpcListener {
-            listener: throwaway,
-            path: address.path(),
-            inode: a_inode,
-            max_frame_bytes: None,
-            accepted: Vec::new(),
-        };
-        late.close().await;
+        // The path now belongs to the successor, whatever the late closer knew.
+        replaced.close().await;
 
-        assert!(
-            address.path().exists(),
-            "expected B's address to survive A's close, received NotFound"
-        );
         connect_ipc(address.path(), &ConnectDeadline::default())
             .await
-            .expect("B still accepts a connection");
-
-        b.close().await;
+            .expect("the successor still accepts a connection");
+        successor.close().await;
     }
 
     #[tokio::test]

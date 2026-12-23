@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 use tokio::sync::{mpsc, watch};
 
-use crate::codec::ndjson::{DEFAULT_MAX_FRAME_BYTES, encode_frame_bytes};
-use crate::error::{CodecErrorKind, RemoteError, codes};
+use crate::codec::ndjson::{DEFAULT_MAX_FRAME_BYTES, measure_frame_bytes};
+use crate::error::{RemoteError, codes};
 use crate::frame::{Event, Frame, PeerInfo};
 use crate::version::ProtocolVersion;
 
@@ -111,17 +111,14 @@ impl Shared {
     /// handshake `hello` included — goes through here first.
     pub(super) fn assert_fits(&self, frame: &Frame, what: &str) -> Result<(), RemoteError> {
         let limit = self.send_limit_bytes();
-        match encode_frame_bytes(frame, limit) {
-            Ok(_) => Ok(()),
-            Err(error) if error.kind == CodecErrorKind::TooLarge => {
-                let bytes = serde_json::to_vec(frame).map_or(limit + 1, |encoded| encoded.len());
-                Err(RemoteError::new(
-                    codes::FRAME_TOO_LARGE,
-                    format!("{what} encodes to {bytes} bytes; the session limit is {limit} bytes."),
-                )
-                .with_detail("bytes", u64::try_from(bytes).unwrap_or(u64::MAX))
-                .with_detail("limit", u64::try_from(limit).unwrap_or(u64::MAX)))
-            }
+        match measure_frame_bytes(frame) {
+            Ok(bytes) if bytes <= limit => Ok(()),
+            Ok(bytes) => Err(RemoteError::new(
+                codes::FRAME_TOO_LARGE,
+                format!("{what} encodes to {bytes} bytes; the session limit is {limit} bytes."),
+            )
+            .with_detail("bytes", u64::try_from(bytes).unwrap_or(u64::MAX))
+            .with_detail("limit", u64::try_from(limit).unwrap_or(u64::MAX))),
             Err(error) => Err(RemoteError::new(
                 codes::INTERNAL,
                 format!("{what} failed to encode: {error}"),
