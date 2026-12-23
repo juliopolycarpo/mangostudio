@@ -95,7 +95,7 @@ const secretService = createProviderSecretService({
             message: 'Anthropic API validation timed out.',
           })
       );
-    } catch (err: unknown) {
+    } catch (err) {
       const sdkErr = narrowSdkError(err);
       if (sdkErr.status === 401 || sdkErr.status === 403) {
         throw new Error('Anthropic rejected the API key. Verify that it is valid and enabled.', {

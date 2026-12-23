@@ -132,7 +132,7 @@ export function useImageGeneration({
           ]
         );
         generatedImageSucceeded = true;
-      } catch (error: unknown) {
+      } catch (error) {
         console.error('[generate]', error);
         const errorText = resolveApiErrorMessage(error, t.errors.imageGenerationFailed);
         updateOptimisticMessage(activeChatId, optimisticAiMsgId, {

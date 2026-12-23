@@ -237,7 +237,7 @@ export async function* streamGeminiAgentTurn(
     const stream = await createGeminiInteractionStream(ai, interactionParams, req.signal);
 
     yield* processGeminiInteractionStream(stream, req);
-  } catch (err: unknown) {
+  } catch (err) {
     // Checked before the cursor heuristics below: a rejected key is the
     // connector's problem and must not be mistaken for an expired interaction.
     const rejection = asCredentialRejection('gemini', err);
@@ -296,7 +296,7 @@ export async function* streamGeminiAgentTurn(
         const retryStream = await createGeminiInteractionStream(ai, retryParams, req.signal);
 
         yield* processGeminiInteractionStream(retryStream, req);
-      } catch (retryErr: unknown) {
+      } catch (retryErr) {
         yield {
           type: 'turn_error',
           error:

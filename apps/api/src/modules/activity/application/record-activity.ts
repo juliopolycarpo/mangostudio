@@ -138,7 +138,7 @@ async function writeActivities(
   try {
     await repository.insertMany(rows);
     inserted = true;
-  } catch (error: unknown) {
+  } catch (error) {
     // Ids and counts only: the payload is user content and stays out of logs.
     logger.error('insert_failed', {
       error,
@@ -163,7 +163,7 @@ async function writeActivities(
   const prunedAt = Math.max(...rows.map((row) => row.createdAt));
   try {
     await repository.prune(userId, prunedAt);
-  } catch (error: unknown) {
+  } catch (error) {
     // Due again: the next write retries instead of waiting out another interval.
     rowsSinceRetention.delete(userId);
     logger.error('prune_failed', { error, userId });

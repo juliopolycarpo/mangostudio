@@ -69,7 +69,7 @@ export async function* streamAgentTurnLoop<TChunk, TAccumulator, TContext>(
     for (const event of options.complete({ accumulator, context })) {
       yield event;
     }
-  } catch (error: unknown) {
+  } catch (error) {
     const events = options.onError?.(error);
     if (!events) throw error;
 

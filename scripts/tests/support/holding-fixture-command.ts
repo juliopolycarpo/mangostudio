@@ -11,6 +11,9 @@ if (process.argv[2] === 'child') {
       detached: process.platform === 'win32',
       stdio: 'ignore',
     });
+    child.on('error', (cause) => {
+      throw new Error(`expected the orphan child to start | received: ${cause.message}`, { cause });
+    });
     child.unref();
     const until = performance.now() + 5_000;
     while (!existsSync(join(process.cwd(), 'ready')) && performance.now() < until)

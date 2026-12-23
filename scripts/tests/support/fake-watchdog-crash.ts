@@ -39,7 +39,11 @@ if (import.meta.main) {
       }
       console.log(`retry observed stopped stray: ${priorPid}`);
     } else {
-      spawn(process.execPath, [import.meta.path, 'stray'], { stdio: 'ignore' }).unref();
+      const child = spawn(process.execPath, [import.meta.path, 'stray'], { stdio: 'ignore' });
+      child.on('error', (cause) => {
+        throw new Error(`expected the stray to start | received: ${cause.message}`, { cause });
+      });
+      child.unref();
       await waitFor(() => readWatchdogStrayPid(directory) !== undefined, 5_000);
       // The old fixture's 500 ms sentinel could fire during this pause.
       await Bun.sleep(750);

@@ -199,7 +199,7 @@ export async function* streamAgentTurnWithResponses(
   const openStream = async (): Promise<AgentTurnStreamOpenResult<ResponseStreamEvent>> => {
     try {
       return { stream: await makeRequest(previousResponseId) };
-    } catch (err: unknown) {
+    } catch (err) {
       if (policy.continuation !== 'previous-response-id') throw err;
 
       const isCursorError =

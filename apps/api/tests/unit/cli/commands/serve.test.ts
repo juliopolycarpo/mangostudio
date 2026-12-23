@@ -239,7 +239,7 @@ describe('runServe (detached)', () => {
   });
 });
 
-describe('runServe under a service unit', () => {
+describe('runServe replacing a running instance', () => {
   it('waits for the instance it replaces instead of refusing', async () => {
     const controller = new FakeProcessController([42]);
     const waited: number[] = [];

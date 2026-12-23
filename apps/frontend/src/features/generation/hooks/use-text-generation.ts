@@ -741,7 +741,7 @@ export function useTextGeneration({
             ),
           });
         }
-      } catch (error: unknown) {
+      } catch (error) {
         streamUpdates.flush();
         streamThrew = true;
         const isAbort = error instanceof Error && error.name === 'AbortError';
