@@ -61,7 +61,7 @@ function main(): void {
   const { flags, values, positional } = parseArgs({ valueFlags: ['--version', '--sums', '--out'] });
   if (flags['--help']) printHelp();
   assertNoUnexpectedArguments(positional);
-  if (!values['--sums']) printHelp();
+  if (!values['--sums']) throw new Error('--sums <SHA256SUMS|assets-dir> is required.');
 
   const version = values['--version'] ?? resolveReleaseVersion();
   const outPath = values['--out'] ?? join('Formula', 'mangostudio.rb');

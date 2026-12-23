@@ -19,15 +19,21 @@ export function findChecksum(manifest: string, assetName: string): string {
   throw new Error(`SHA256SUMS does not contain ${assetName}`);
 }
 
-const printHelp = (): never => {
-  console.log('Usage: bun ./scripts/release/verify-checksum.ts SHA256SUMS asset-file');
-  process.exit(0);
-};
+const USAGE = 'Usage: bun ./scripts/release/verify-checksum.ts SHA256SUMS asset-file';
 
 const main = (): void => {
-  const [manifestPath, assetPath, ...extra] = process.argv.slice(2);
-  if (process.argv.includes('--help')) printHelp();
-  if (!manifestPath || !assetPath || extra.length > 0) printHelp();
+  const args = process.argv.slice(2);
+  if (args.includes('--help')) {
+    console.log(USAGE);
+    return;
+  }
+  const [manifestPath, assetPath, ...extra] = args;
+  // An unset variable or a glob that matched two files must not exit 0: nothing was verified.
+  if (!manifestPath || !assetPath || extra.length > 0) {
+    throw new Error(
+      `expected arguments: one manifest and one asset | received: ${JSON.stringify(args)}\n${USAGE}`
+    );
+  }
 
   const expected = findChecksum(readFileSync(manifestPath, 'utf8'), basename(assetPath));
   const actual = sha256OfFile(assetPath);
