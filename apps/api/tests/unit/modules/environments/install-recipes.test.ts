@@ -459,6 +459,18 @@ describe('install recipes', () => {
     }
   });
 
+  it('updates the Cursor CLI by the probed path, copied as `agent` and not the editor launcher', () => {
+    const recipe = getInstallRecipe('cursor.update');
+    expect(
+      recipe.argv?.(
+        { kind: 'none' },
+        { platform: 'linux', binaryPaths: { cursor: '/home/me/.local/bin/agent' } }
+      )
+    ).toEqual(['/home/me/.local/bin/agent', 'update']);
+    expect(recipe.copyCommand({ kind: 'none' }, 'linux')).toBe('agent update');
+    expect(recipe.binaryName, 'preview name while the CLI is unresolved').toBe('agent');
+  });
+
   describe('antigravity recipes', () => {
     const NONE = { kind: 'none' } as const;
 

@@ -968,7 +968,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
-    ...selfUpdateCommand('cursor', 'update'),
+    ...selfUpdateCommand('cursor', 'update', 'agent'),
   },
   {
     id: 'cursor.uninstall',
