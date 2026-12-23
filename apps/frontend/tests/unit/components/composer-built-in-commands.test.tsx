@@ -5,7 +5,7 @@
  * runs, and that a built-in that cannot run is ordinary text.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { ModelOption } from '@mangostudio/shared/catalog';
 import type { ChatRunnerConfiguration } from '@mangostudio/shared/chat';
@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
 import { render } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const NATIVE: ChatRunnerConfiguration = { kind: 'mangostudio', agentId: 'default' };
 
@@ -43,10 +43,9 @@ const MODELS: ModelOption[] = [
   },
 ];
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 beforeEach(() => {
-  scenario.install();
   scenario.respondWithJson('GET', '/api/library/resources?kind=command', {
     body: { resources: [], unreadableEntries: [] },
   });
@@ -59,10 +58,6 @@ beforeEach(() => {
       },
     },
   });
-});
-
-afterEach(() => {
-  scenario.restore();
 });
 
 /** `chatId` varies per test: prompt history is a module-level store keyed by it. */

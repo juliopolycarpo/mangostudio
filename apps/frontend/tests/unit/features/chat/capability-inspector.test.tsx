@@ -5,7 +5,7 @@
  * derives eligibility on its own.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import type { ChatCapabilitiesResponse } from '@mangostudio/shared/capabilities';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -17,7 +17,7 @@ import { useEffect } from 'react';
 import { useUpdateToolSetting } from '../../../../src/features/settings/tools/hooks/use-tool-settings';
 import { toolSettingsKeys } from '../../../../src/features/settings/tools/queries';
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { LinkStub } from '../../../support/mocks/router';
 
 // `vi.mock(m, async (importOriginal) => ({ ...await importOriginal(), … }))`
@@ -112,7 +112,7 @@ const RESPONSE: ChatCapabilitiesResponse = {
   runtimeHash: 'hash-1',
 };
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function InspectorWithToolSettingMutation() {
   const queryClient = useQueryClient();
@@ -135,14 +135,6 @@ function InspectorWithToolSettingMutation() {
     </>
   );
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('CapabilityInspector', () => {
   it('fetches and renders the projection when opened', async () => {

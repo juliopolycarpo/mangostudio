@@ -6,7 +6,7 @@
  * to go out of reach until a fresh preview arrives.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { RemovalApply, RemovalPreview } from '@mangostudio/shared/library';
@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event';
 import { RemovalWizard } from '../../../../src/features/library/components/RemovalWizard';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const preview: RemovalPreview = {
@@ -48,24 +48,17 @@ const preview: RemovalPreview = {
   staleStagedRemovals: [],
 };
 
-const scenario = createFetchScenario();
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 describe('RemovalWizard after a stale rejection', () => {
   it('puts Remove out of reach until a fresh preview arrives', async () => {
-    // Registered here and not at module level: `restore()` after any earlier
-    // test forgets the answers.
     scenario
       .respondWithJson('GET', '/api/environments', { body: [] })
       .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
       .respondWithJson('POST', '/api/library/removal/apply', {
         status: 409,
         body: { error: 'The library changed since this preview was taken.', code: 'VALIDATION' },
-      })
-      .install();
+      });
     const user = userEvent.setup();
 
     await renderWithRouter(
@@ -112,11 +105,10 @@ const twoMachineRemoval: RemovalApply = {
 
 describe('RemovalWizard with a backup on each of two machines', () => {
   it('reports both restores when they overlap', async () => {
-    const own = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/environments', { body: [] })
       .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
-      .respondWithJson('POST', '/api/library/removal/apply', { body: twoMachineRemoval })
-      .install();
+      .respondWithJson('POST', '/api/library/removal/apply', { body: twoMachineRemoval });
     const undoEndpoint = createFakeUndoEndpoint().install();
     const user = userEvent.setup();
 
@@ -140,20 +132,17 @@ describe('RemovalWizard with a backup on each of two machines', () => {
 
     expect(await within(remote).findByTestId('removal-undo-result')).toBeInTheDocument();
     expect(await within(local).findByTestId('removal-undo-result')).toBeInTheDocument();
-
-    own.restore();
   });
 });
 
 describe('RemovalWizard when the machines cannot be listed', () => {
   it('reports the failure and lets Retry ask again', async () => {
-    const own = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/environments', {
         status: 500,
         body: { error: 'injected environments failure', code: 'INTERNAL' },
       })
-      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
-      .install();
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview });
 
     await renderWithRouter(
       <RemovalWizard
@@ -166,11 +155,9 @@ describe('RemovalWizard when the machines cannot be listed', () => {
     expect(await screen.findByTestId('library-error')).toHaveTextContent(
       en.library.wizard.environmentsError
     );
-    own.respondWithJson('GET', '/api/environments', { body: [] });
+    scenario.respondWithJson('GET', '/api/environments', { body: [] });
     await userEvent.click(screen.getByRole('button', { name: en.library.matrix.retry }));
     expect(await screen.findByTestId('removal-row')).toBeInTheDocument();
-
-    own.restore();
   });
 });
 
@@ -178,11 +165,9 @@ describe('RemovalWizard footer on a later step', () => {
   // The title line has no close button, so every step before the result keeps
   // Cancel in the footer; Back joins it rather than replacing it.
   it('keeps Cancel beside Back', async () => {
-    // Its own scenario: a restored one forgets its answers.
-    const own = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/environments', { body: [] })
-      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
-      .install();
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview });
     const onClose = jest.fn();
     const user = userEvent.setup();
 
@@ -200,8 +185,6 @@ describe('RemovalWizard footer on a later step', () => {
     expect(screen.getByRole('button', { name: en.library.wizard.back })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: en.library.wizard.cancel }));
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    own.restore();
   });
 });
 
@@ -209,10 +192,9 @@ describe('RemovalWizard footer and title', () => {
   // Every other dialog closes with Cancel then its primary; the first step had no
   // Back to offer and only the header X to leave by.
   it('offers Cancel on the first step, and names the resource by its kind', async () => {
-    createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/environments', { body: [] })
-      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
-      .install();
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview });
     const onClose = jest.fn();
     const user = userEvent.setup();
 

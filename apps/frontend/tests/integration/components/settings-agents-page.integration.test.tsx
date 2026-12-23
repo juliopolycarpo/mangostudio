@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 
 import { AgentSettingsPage } from '../../../src/features/settings/agents/components/AgentSettingsPage';
 import { render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const AGENTS_RESPONSE = {
   agents: [
@@ -53,15 +53,7 @@ const TOOLS_RESPONSE = {
 } as const;
 
 describe('AgentSettingsPage integration', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('loads agents through TanStack Query', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });

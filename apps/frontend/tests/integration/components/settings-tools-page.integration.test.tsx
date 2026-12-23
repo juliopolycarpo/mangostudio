@@ -2,7 +2,7 @@
  * Integration tests for tools settings page.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
@@ -13,7 +13,7 @@ import { ToolSettingsPage } from '../../../src/features/settings/tools/component
 import { toolSettingsKeys } from '../../../src/features/settings/tools/queries';
 import { act, fireEvent, render, screen, waitFor } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TOOLS_RESPONSE = {
   tools: [
@@ -70,7 +70,7 @@ function tickSettingsClock(milliseconds: number) {
 }
 
 describe('ToolSettingsPage integration', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
   const scenarioImplementation = fetchScenario.fetchMock.getMockImplementation();
   if (!scenarioImplementation) throw new Error('Expected the fetch scenario implementation');
   const defaultFetch = scenarioImplementation;
@@ -99,15 +99,6 @@ describe('ToolSettingsPage integration', () => {
     fetchScenario.fetchMock.mockImplementation(respondToTimeoutSave);
     return { pending, writes };
   }
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.fetchMock.mockImplementation(defaultFetch);
-    fetchScenario.restore();
-  });
 
   for (const status of [200, 500]) {
     it(`keeps a new numeric draft when an older save settles with ${status}`, async () => {

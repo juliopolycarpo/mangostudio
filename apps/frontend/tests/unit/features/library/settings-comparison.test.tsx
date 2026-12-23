@@ -7,7 +7,7 @@
  * in a bordered card, about six times over.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { ConceptComparison } from '@mangostudio/shared/library';
@@ -15,7 +15,7 @@ import type { ConceptComparison } from '@mangostudio/shared/library';
 import { SettingsComparison } from '../../../../src/features/library/components/SettingsComparison';
 import { screen, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const COMPARISON: ConceptComparison[] = [
   {
@@ -42,21 +42,16 @@ const COMPARISON: ConceptComparison[] = [
   },
 ] as ConceptComparison[];
 
-/** Restoring a scenario forgets its answers, so each test registers its own. */
-let scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
+/** The scenario forgets its answers after each test, so each test registers its own. */
 function installScenario() {
-  scenario = createFetchScenario()
+  scenario
     .respondWithJson('GET', '/api/environments', { body: [] })
     .respondWithJson('GET', '/api/library/settings/compare', { body: COMPARISON })
     .respondWithJson('GET', '/api/library/settings', { body: [] })
-    .respondWithJson('GET', '/api/library/locations', { body: [] })
-    .install();
+    .respondWithJson('GET', '/api/library/locations', { body: [] });
 }
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('SettingsComparison', () => {
   it('gives the agents that have something one card each, and the rest one line', async () => {

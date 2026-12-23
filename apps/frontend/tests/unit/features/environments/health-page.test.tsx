@@ -4,7 +4,7 @@
  * the tab that can do something about it.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -12,10 +12,10 @@ import { en } from '@mangostudio/shared/i18n';
 import { HealthPage } from '../../../../src/features/environments/components/HealthPage';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { agentCliStatus, runtimeStatus, versionManagerStatus } from './fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments;
 
 const LOCAL: Environment = {
@@ -69,17 +69,8 @@ function installHealthScenario() {
           ],
         }),
       ],
-    })
-    .install();
+    });
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('HealthPage', () => {
   it('puts what blocks something apart from what is only worth knowing', async () => {
@@ -145,8 +136,7 @@ describe('HealthPage', () => {
             ],
           }),
         ],
-      })
-      .install();
+      });
 
     await renderWithRouter(<HealthPage />);
 
@@ -174,8 +164,7 @@ describe('HealthPage', () => {
           }),
         ],
       })
-      .respondWithJson('GET', '/api/environments/agents', { body: [] })
-      .install();
+      .respondWithJson('GET', '/api/environments/agents', { body: [] });
 
     await renderWithRouter(<HealthPage />);
 
@@ -226,8 +215,7 @@ describe('HealthPage', () => {
       .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
       .respondWithJson('GET', '/api/environments/runtimes', { body: [runtimeStatus()] })
       .respondWithJson('GET', '/api/environments/version-managers', { body: [] })
-      .respondWithJson('GET', '/api/environments/agents', { body: [] })
-      .install();
+      .respondWithJson('GET', '/api/environments/agents', { body: [] });
 
     await renderWithRouter(<HealthPage />);
 

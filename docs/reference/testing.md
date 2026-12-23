@@ -1871,19 +1871,21 @@ describe('validateGeminiApiKey', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/secrets/gemini', {
+    body: { configured: false, source: 'none' },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` installs the scenario before each test of the scope that calls it and restores it afterwards, which also drops the test's responses. Register responses in the test or in a `beforeEach`, never at module level. Use `createFetchScenario()` directly only when a test needs `fetch` untouched until a given moment.
 
 ## Support Rules
 

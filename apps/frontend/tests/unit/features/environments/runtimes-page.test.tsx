@@ -3,17 +3,17 @@
  * card, not just nvm — an fnm status has to render exactly like an nvm one.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 
 import { RuntimesPage } from '../../../../src/features/environments/components/RuntimesPage';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { installRecipe, runtimeStatus, versionManagerStatus } from './fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 const LOCAL_ENVIRONMENT: Environment = {
   id: 'local',
@@ -73,17 +73,8 @@ function installRuntimesScenario(versionManagers = VERSION_MANAGERS) {
     .respondWithJson('GET', '/api/environments', { body: [LOCAL_ENVIRONMENT] })
     .respondWithJson('GET', '/api/environments/runtimes', { body: RUNTIMES })
     .respondWithJson('GET', '/api/environments/version-managers', { body: versionManagers })
-    .respondWithJson('GET', '/api/environments/install/recipes', { body: RECIPES })
-    .install();
+    .respondWithJson('GET', '/api/environments/install/recipes', { body: RECIPES });
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('RuntimesPage', () => {
   it('folds every version manager into the Node card, not only nvm', async () => {

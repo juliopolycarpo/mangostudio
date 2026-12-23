@@ -26,7 +26,7 @@ import {
   refreshAppSettingsAfterConflict,
 } from '../../../../src/features/settings/app/queries';
 import { ApiError } from '../../../../src/lib/utils';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const PENDING_ANSWER: AppSettingsResponse = {
   ...DEFAULT_APP_SETTINGS,
@@ -58,16 +58,14 @@ describe('libraryLocationDefaultsPending', () => {
 });
 
 describe('appSettingsForLocationWrite', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
   let queryClient: QueryClient;
 
   beforeEach(() => {
-    fetchScenario.install();
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     queryClient.clear();
   });
 

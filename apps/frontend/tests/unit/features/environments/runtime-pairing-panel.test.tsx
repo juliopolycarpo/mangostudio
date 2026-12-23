@@ -4,7 +4,7 @@
  * presentation detail.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -12,9 +12,9 @@ import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.pairing;
 const addLabels = en.environments.entities.add;
 
@@ -76,12 +76,7 @@ beforeEach(() => {
     .respondWithJson('POST', '/api/environments/workshop/pairing', {
       body: { environmentId: 'workshop', createdAt: 1, lastSeenAt: null, token: TOKEN },
       status: 201,
-    })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    });
 });
 
 describe('RuntimePairingPanel', () => {

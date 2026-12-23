@@ -8,7 +8,7 @@
  * a row wearing the wrong verb is a delete button reading "put the copies back".
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type {
@@ -21,7 +21,7 @@ import { userEvent } from '@testing-library/user-event';
 import { BackupList } from '../../../../src/features/library/components/BackupList';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { createFakePurgeEndpoint } from './fake-purge-endpoint';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
@@ -72,11 +72,7 @@ const undone: PropagationUndo = {
   skipped: [],
 };
 
-const scenario = createFetchScenario();
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 async function renderList(
   sets: PropagationBackupSet[] = [set()],
@@ -95,8 +91,7 @@ async function renderList(
       'DELETE',
       `/api/library/propagate/backups/${REMOVAL_ID}`,
       responses.purge ?? { body: undefined, status: 204 }
-    )
-    .install();
+    );
 
   await renderWithRouter(<BackupList />);
   if (sets.length > 0) await screen.findAllByTestId('backup-row');

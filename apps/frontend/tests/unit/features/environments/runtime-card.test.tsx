@@ -3,7 +3,7 @@
  * finding names both paths and both PATH positions.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -11,7 +11,7 @@ import userEvent from '@testing-library/user-event';
 
 import { RuntimeCard } from '../../../../src/features/environments/components/RuntimeCard';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { installation, installRecipe, runtimeStatus } from './fixtures';
 
 describe('RuntimeCard', () => {
@@ -369,11 +369,7 @@ describe('RuntimeCard', () => {
   });
 
   describe('toolchain pin', () => {
-    const scenario = createFetchScenario();
-
-    afterEach(() => {
-      scenario.restore();
-    });
+    const scenario = installFetchScenario();
 
     function nodeWithTwoInstallations() {
       return runtimeStatus({
@@ -413,7 +409,6 @@ describe('RuntimeCard', () => {
 
     function installEnvironmentsScenario(toolchain?: Environment['toolchain']) {
       scenario.respondWithJson('GET', '/api/environments', { body: [localEnvironment(toolchain)] });
-      scenario.install();
     }
 
     function putCalls(): RequestInit[] {

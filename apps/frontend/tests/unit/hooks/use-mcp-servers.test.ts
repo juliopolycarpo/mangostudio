@@ -4,7 +4,7 @@
  * and the shared tool-settings listing.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { McpServer } from '@mangostudio/shared/mcp';
@@ -20,7 +20,7 @@ import {
 } from '../../../src/features/settings/mcp/hooks/use-mcp-servers';
 import { mcpServerKeys } from '../../../src/features/settings/mcp/queries';
 import { act, flushAsyncRender, renderHook, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const SERVER: McpServer = {
   id: 'srv-1',
@@ -46,15 +46,7 @@ const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({
 }).queryKey;
 
 describe('MCP server hooks', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('useMcpServers returns the fetched server list', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', {

@@ -10,7 +10,7 @@
  * that clobbered a sibling's enablement would still "succeed".
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import {
   type AppSettings,
@@ -25,7 +25,7 @@ import userEvent from '@testing-library/user-event';
 import { LocationSettings } from '../../../../src/features/library/components/LocationSettings';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { location } from './fixtures';
 
 const l = en.library.locationSettings;
@@ -68,18 +68,13 @@ function settingsWithHome(home: Record<string, boolean>): AppSettings {
 }
 
 describe('LocationSettings', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
-    fetchScenario.install();
     // useEnvironmentScope() reads the environment list even though this page
     // never scopes to a remote machine in these tests; an empty roster keeps
     // it on the local default without a picker.
     fetchScenario.respondWithJson('GET', '/api/environments', { body: [] });
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it("groups rows by kind and shows each row's resolved path", async () => {

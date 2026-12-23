@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { Message } from '@mangostudio/shared/chat';
 import type { MessagePart } from '@mangostudio/shared/types';
@@ -8,7 +8,7 @@ import {
   DEFAULT_CONTEXT_SETTINGS,
 } from '../../../src/hooks/use-global-settings';
 import { fireEvent, render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 // Held as its own handle rather than reached back through the module namespace:
 // `bun test` has no `jest.mocked`.
@@ -146,8 +146,6 @@ describe('interactive chat flow integration', () => {
   });
 });
 
-const fetchScenario = createFetchScenario();
-
 type GenerationOptions = Parameters<typeof useTextGeneration>[0];
 
 function TodoStreamHarness({ chatId }: { chatId: string }) {
@@ -188,8 +186,9 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
 }
 
 describe('todo stream and reload integration', () => {
+  const fetchScenario = installFetchScenario();
+
   beforeEach(() => {
-    fetchScenario.install();
     respondStreamMock.mockReset();
     // The handle the factory was given, not `jest.mocked(respondTextStream)`:
     // that helper does not exist under `bun test`.
@@ -215,10 +214,6 @@ describe('todo stream and reload integration', () => {
         return Promise.resolve();
       }
     );
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it('updates the mounted todo query from SSE and reloads persisted state on chat switch', async () => {

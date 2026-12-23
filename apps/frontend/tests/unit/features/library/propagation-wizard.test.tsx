@@ -10,7 +10,7 @@
  * is a screen to click through for nothing.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { PropagationApply } from '@mangostudio/shared/library';
@@ -20,22 +20,18 @@ import userEvent from '@testing-library/user-event';
 import { PropagationWizard } from '../../../../src/features/library/components/PropagationWizard';
 import { act, flushAsyncRender, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 import { location, preview, previewEntry, sourceGroup } from './fixtures';
 
-const scenario = createFetchScenario().respondWithJson('GET', '/api/library/locations', {
-  body: [],
-});
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 describe('PropagationWizard without candidate destinations', () => {
-  it('explains the empty destination list instead of reporting a failed preview', async () => {
-    scenario.install();
+  beforeEach(() => {
+    scenario.respondWithJson('GET', '/api/library/locations', { body: [] });
+  });
 
+  it('explains the empty destination list instead of reporting a failed preview', async () => {
     await renderWithRouter(
       <PropagationWizard resourceKeys={['skill:gh']} locationIds={[]} onClose={() => undefined} />
     );
@@ -53,8 +49,6 @@ describe('PropagationWizard without candidate destinations', () => {
   });
 
   it('never asks the API to preview an empty target list', async () => {
-    scenario.install();
-
     await renderWithRouter(
       <PropagationWizard resourceKeys={['skill:gh']} locationIds={[]} onClose={() => undefined} />
     );
@@ -88,8 +82,9 @@ const divergent = preview([
   }),
 ]);
 
-function scenarioFor(answer: ReturnType<typeof preview>) {
-  return createFetchScenario()
+/** Registers a one-destination library whose preview is `answer`. */
+function respondWithPreview(answer: ReturnType<typeof preview>) {
+  return scenario
     .respondWithJson('GET', '/api/environments', { body: [] })
     .respondWithJson('GET', '/api/library/locations', { body: [location()] })
     .respondWithJson('POST', '/api/library/propagate/preview', { body: answer });
@@ -99,8 +94,7 @@ describe('PropagationWizard steps', () => {
   it.each([false, true])(
     'requires a fresh decision after an incomplete reconnect refresh (retry fails: %s)',
     async (retryFails) => {
-      const own = scenarioFor(divergent);
-      own.install();
+      respondWithPreview(divergent);
       const onlineBefore = onlineManager.isOnline();
       try {
         await renderWithRouter(
@@ -118,7 +112,7 @@ describe('PropagationWizard steps', () => {
           previewToken: 'incomplete',
           entries: divergent.entries.map((entry) => ({ ...entry, sourceScanIncomplete: true })),
         };
-        own.respondWithJson('POST', '/api/library/propagate/preview', { body: incomplete });
+        scenario.respondWithJson('POST', '/api/library/propagate/preview', { body: incomplete });
         act(() => {
           onlineManager.setOnline(false);
           onlineManager.setOnline(true);
@@ -132,7 +126,7 @@ describe('PropagationWizard steps', () => {
 
         const user = userEvent.setup();
         if (retryFails) {
-          own.respondWithJson('POST', '/api/library/propagate/preview', {
+          scenario.respondWithJson('POST', '/api/library/propagate/preview', {
             status: 500,
             body: { error: 'injected preview failure', code: 'INTERNAL' },
           });
@@ -141,7 +135,7 @@ describe('PropagationWizard steps', () => {
         expect(screen.queryByTestId('stale-preview')).not.toBeInTheDocument();
         if (retryFails) {
           expect(await screen.findByTestId('library-error')).toBeInTheDocument();
-          own.respondWithJson('POST', '/api/library/propagate/preview', { body: incomplete });
+          scenario.respondWithJson('POST', '/api/library/propagate/preview', { body: incomplete });
           act(() => {
             onlineManager.setOnline(false);
             onlineManager.setOnline(true);
@@ -152,14 +146,12 @@ describe('PropagationWizard steps', () => {
         expect(screen.getByTestId('continue-button')).toBeEnabled();
       } finally {
         onlineManager.setOnline(onlineBefore);
-        own.restore();
       }
     }
   );
 
   it('opens on the destinations when every resource has one readable version', async () => {
-    const own = scenarioFor(preview());
-    own.install();
+    respondWithPreview(preview());
     const onClose = jest.fn();
 
     await renderWithRouter(
@@ -188,13 +180,10 @@ describe('PropagationWizard steps', () => {
     expect(screen.queryByRole('button', { name: en.library.wizard.back })).not.toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: en.library.wizard.cancel }));
     expect(onClose).toHaveBeenCalledTimes(1);
-
-    own.restore();
   });
 
   it('keeps the conflict step as the first one when a resource diverges', async () => {
-    const own = scenarioFor(divergent);
-    own.install();
+    respondWithPreview(divergent);
 
     await renderWithRouter(
       <PropagationWizard
@@ -212,8 +201,6 @@ describe('PropagationWizard steps', () => {
     expect(steps[0]).toHaveTextContent(en.library.wizard.stepConflict);
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
     expect(screen.getByTestId('continue-button')).toBeDisabled();
-
-    own.restore();
   });
 });
 
@@ -245,10 +232,9 @@ async function applyToResult(user: ReturnType<typeof userEvent.setup>): Promise<
 
 describe('PropagationWizard result', () => {
   it('keeps the backups in reach when the preview after the apply fails', async () => {
-    const own = scenarioFor(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
+    respondWithPreview(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
       body: twoMachineApply,
     });
-    own.install();
     // The apply invalidates the preview; only that second read fails.
     let previewReads = 0;
     const scenarioFetch = globalThis.fetch;
@@ -271,15 +257,12 @@ describe('PropagationWizard result', () => {
 
     expect(screen.queryByTestId('library-error')).not.toBeInTheDocument();
     expect(screen.getAllByTestId('backup-handle')).toHaveLength(2);
-
-    own.restore();
   });
 
   it("keeps one machine's undo confirmed when another machine's undo fails", async () => {
-    const own = scenarioFor(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
+    respondWithPreview(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
       body: twoMachineApply,
     });
-    own.install();
     const undoEndpoint = createFakeUndoEndpoint().install();
     const user = userEvent.setup();
 
@@ -297,18 +280,15 @@ describe('PropagationWizard result', () => {
 
     expect(within(local).getByTestId('undo-result')).toBeInTheDocument();
     expect(within(local).queryByText(en.library.result.undoError)).not.toBeInTheDocument();
-
-    own.restore();
   });
 });
 
 describe('PropagationWizard when the machines cannot be listed', () => {
   it('reports the failure and lets Retry ask again', async () => {
-    const own = scenarioFor(preview()).respondWithJson('GET', '/api/environments', {
+    respondWithPreview(preview()).respondWithJson('GET', '/api/environments', {
       status: 500,
       body: { error: 'injected environments failure', code: 'INTERNAL' },
     });
-    own.install();
 
     await renderWithRouter(
       <PropagationWizard
@@ -321,10 +301,8 @@ describe('PropagationWizard when the machines cannot be listed', () => {
     expect(await screen.findByTestId('library-error')).toHaveTextContent(
       en.library.wizard.environmentsError
     );
-    own.respondWithJson('GET', '/api/environments', { body: [] });
+    scenario.respondWithJson('GET', '/api/environments', { body: [] });
     await userEvent.click(screen.getByRole('button', { name: en.library.matrix.retry }));
     expect(await screen.findByTestId('destination-step')).toBeInTheDocument();
-
-    own.restore();
   });
 });

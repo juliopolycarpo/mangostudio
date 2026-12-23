@@ -3,7 +3,7 @@
  * terminal reason, a running call's clock, and the time limit it is held to.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { en, ptBR } from '@mangostudio/shared/i18n';
 import {
@@ -18,7 +18,7 @@ import { formatMessage } from '@/lib/i18n-format';
 
 import { render } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const EPOCH_MS = 1_800_000_000_000;
 
@@ -236,11 +236,7 @@ describe('a running tool card’s clock', () => {
 });
 
 describe('a running tool card’s time limit', () => {
-  const scenario = createFetchScenario();
-
-  afterEach(() => {
-    scenario.restore();
-  });
+  const scenario = installFetchScenario();
 
   /** The tool settings list, which the card used to read the limit from. */
   function toolSettingsRequests() {
@@ -251,7 +247,6 @@ describe('a running tool card’s time limit', () => {
   }
 
   it('shows the clock against the limit the call started under, for a built-in tool', () => {
-    scenario.install();
     render(
       <ToolCallBlock
         name="bash"
@@ -268,7 +263,6 @@ describe('a running tool card’s time limit', () => {
   });
 
   it('shows the same for an MCP call, whose limit is the server’s, not a tool setting', () => {
-    scenario.install();
     render(
       <ToolCallBlock
         name="mcp__files__scan"
@@ -286,7 +280,6 @@ describe('a running tool card’s time limit', () => {
   });
 
   it('shows the bare clock when the snapshot carries no limit', () => {
-    scenario.install();
     render(
       <ToolCallBlock
         name="bash"
@@ -300,7 +293,6 @@ describe('a running tool card’s time limit', () => {
   });
 
   it('never asks the tool settings for a limit: the snapshot is the record', async () => {
-    scenario.install();
     render(
       <ToolCallBlock
         name="bash"

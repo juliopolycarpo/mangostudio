@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock } from 'bun:test';
 
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
@@ -6,7 +6,7 @@ import { useI18n } from '../../../src/hooks/use-i18n';
 import { AppContext } from '../../../src/lib/app-context';
 import { LOCALE_STORAGE_KEY } from '../../../src/lib/locale-dictionaries';
 import { act, render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 /**
@@ -30,7 +30,7 @@ void mock.module(
 const { LogsSettingsPage, MetricsSettingsPage } =
   await import('../../../src/features/settings/observability');
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
 /**
  * Switches the real app dictionary while Settings stays mounted.
@@ -51,12 +51,7 @@ function LocaleSwitch() {
 }
 
 describe('Observability settings pages', () => {
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
   afterEach(() => {
-    fetchScenario.restore();
     localStorage.removeItem(LOCALE_STORAGE_KEY);
   });
 

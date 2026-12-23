@@ -6,7 +6,7 @@
  * draft until you found its button again.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import type { ModelOption } from '@mangostudio/shared/catalog';
 import { fireEvent, screen } from '@testing-library/react';
@@ -19,14 +19,9 @@ import { McpComposerMenu } from '../../../../src/features/chat/components/McpCom
 import { PermissionSelector } from '../../../../src/features/chat/components/PermissionSelector';
 import { EMPTY_MODEL_CATALOG } from '../../../../src/utils/model-utils';
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-let scenario: ReturnType<typeof createFetchScenario> | undefined;
-
-afterEach(() => {
-  scenario?.restore();
-  scenario = undefined;
-});
+const scenario = installFetchScenario();
 
 const MODELS: ModelOption[] = [
   {
@@ -106,9 +101,7 @@ const CASES: readonly Case[] = [
   {
     name: 'the MCP menu',
     mount: () => {
-      scenario = createFetchScenario()
-        .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } })
-        .install();
+      scenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
       render(
         <McpComposerMenu chatId="chat-1" onInsertPrompt={jest.fn()} onAttachments={jest.fn()} />
       );

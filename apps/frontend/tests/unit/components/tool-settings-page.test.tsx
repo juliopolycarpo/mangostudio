@@ -2,14 +2,14 @@
  * Unit tests for ToolSettingsPage component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 
 import { ToolSettingsPage } from '../../../src/features/settings/tools/components/ToolSettingsPage';
 import { act, fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TOOLS_RESPONSE = {
   tools: [
@@ -55,16 +55,8 @@ const TOOLS_RESPONSE = {
 };
 
 describe('ToolSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
   const setMaxToolIterations = jest.fn();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
 
   it('shows loading state', () => {
     render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);

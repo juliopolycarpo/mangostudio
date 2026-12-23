@@ -4,7 +4,7 @@
  * user — accepting a host key — is handed back as a command they can run.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -12,9 +12,9 @@ import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.ssh;
 const fieldLabels = en.environments.entities.add;
 
@@ -62,8 +62,7 @@ function mount(environment: Environment): void {
         actions: ['install', 'reinstall', 'upgrade', 'setup'],
       },
     })
-    .respondWithJson('PUT', '/api/environments/build-01', { body: environment })
-    .install();
+    .respondWithJson('PUT', '/api/environments/build-01', { body: environment });
   render(<EnvironmentEntitiesOverview />);
 }
 
@@ -77,10 +76,6 @@ function savedBody(): Record<string, unknown> {
     unknown
   >;
 }
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('SshPanel', () => {
   it('prints the reachability check for the configured destination', async () => {

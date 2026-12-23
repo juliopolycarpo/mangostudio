@@ -16,12 +16,9 @@ import {
   advanceTimersByTimeAsync,
   useFakeTimers as installFakeTimers,
 } from '../../../support/harness/timers';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
-const scenarioFetch = scenario.fetchMock.getMockImplementation();
-if (!scenarioFetch)
-  throw new Error('expected the named fetch scenario implementation | received undefined');
+const scenario = installFetchScenario();
 const gates: GatedMachineStatusFetch[] = [];
 
 /** A service-managed hub, which is the shape an uninstall takes away. */
@@ -53,15 +50,14 @@ const STATUS = {
 
 afterEach(() => {
   for (const gate of gates.splice(0)) gate.release(503, { error: 'gone' });
-  scenario.fetchMock.mockImplementation(scenarioFetch);
-  scenario.restore();
 });
 
 describe('useMachineStatus', () => {
   it('stops waiting for a successor once the window closes', async () => {
-    scenario
-      .respondWithJson('GET', '/api/machine/status', { status: 503, body: { error: 'gone' } })
-      .install();
+    scenario.respondWithJson('GET', '/api/machine/status', {
+      status: 503,
+      body: { error: 'gone' },
+    });
     const { result } = renderHook(() => useMachineStatus({ windowMs: 40 }));
     await waitFor(() => expect(result.current.error).toBeTruthy());
 
@@ -74,7 +70,7 @@ describe('useMachineStatus', () => {
   });
 
   it('drops the status it was showing when the server never comes back', async () => {
-    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS }).install();
+    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS });
     const { result } = renderHook(() => useMachineStatus({ windowMs: 40 }));
     await waitFor(() => expect(result.current.data).toBeTruthy());
 
@@ -97,7 +93,7 @@ describe('useMachineStatus', () => {
   });
 
   it('drops it even when the dying process answered once more first', async () => {
-    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS }).install();
+    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS });
     const { result } = renderHook(() => useMachineStatus({ windowMs: 400 }));
     await waitFor(() => expect(result.current.data).toBeTruthy());
 
@@ -127,7 +123,7 @@ describe('useMachineStatus', () => {
   });
 
   it('keeps the document when the hub is still answering on the same pid', async () => {
-    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS }).install();
+    scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS });
     const { result } = renderHook(() => useMachineStatus({ windowMs: 40 }));
     await waitFor(() => expect(result.current.data).toBeTruthy());
 
@@ -174,7 +170,7 @@ class GatedMachineStatusFetch {
 
 /** Open one action window with a pending owned request. Usage: await startGatedAction(). */
 async function startGatedAction() {
-  scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS }).install();
+  scenario.respondWithJson('GET', '/api/machine/status', { body: STATUS });
   const rendered = renderHook(() => ({
     ...useMachineStatus({ windowMs: 40 }),
     queryClient: useQueryClient(),

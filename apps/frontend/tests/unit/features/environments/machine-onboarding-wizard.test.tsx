@@ -9,7 +9,7 @@
  * taken on somebody's behalf.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -17,9 +17,9 @@ import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const add = en.environments.entities.add;
 const labels = en.environments.onboarding;
 
@@ -80,12 +80,7 @@ beforeEach(() => {
   scenario
     .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
     .respondWithJson('GET', '/api/environments/wsl', { body: NO_WSL })
-    .respondWithJson('GET', '/api/environments/containers', { body: NO_CONTAINERS })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    .respondWithJson('GET', '/api/environments/containers', { body: NO_CONTAINERS });
 });
 
 describe('MachineOnboardingWizard', () => {

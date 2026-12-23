@@ -381,19 +381,21 @@ describe('validateGeminiApiKey', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/secrets/gemini', {
+    body: { configured: false, source: 'none' },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` instala o cenário antes de cada teste do escopo que o chama e o restaura depois, o que também descarta as respostas do teste. Registre as respostas no teste ou em um `beforeEach`, nunca no nível do módulo. Use `createFetchScenario()` diretamente só quando um teste precisa do `fetch` intacto até um dado momento.
 
 ## Regras De Suporte
 

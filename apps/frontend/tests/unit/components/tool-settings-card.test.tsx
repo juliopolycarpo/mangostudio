@@ -5,14 +5,14 @@
  * not ask for.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { ToolSettingsDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { ToolSettingsRow } from '../../../src/features/settings/tools/components/ToolSettingsRow';
 import { act, fireEvent, render, screen } from '../../support/harness/render';
 import { advanceTimersByTimeAsync, useFakeTimers } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TOOL_PATH = '/api/settings/tools/get_current_datetime';
 
@@ -40,7 +40,7 @@ function withTimezone(timezone: string): ToolSettingsDescriptor {
 }
 
 describe('ToolSettingsRow', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   function countToolWrites(): number {
     return fetchScenario.fetchMock.mock.calls.filter((call) => {
@@ -50,14 +50,6 @@ describe('ToolSettingsRow', () => {
       return method === 'PUT' && new URL(url, 'http://localhost').pathname === TOOL_PATH;
     }).length;
   }
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
 
   it('saves a numeric draft only after blur even when typing pauses beyond autosave', async () => {
     const descriptor: ToolSettingsDescriptor = {

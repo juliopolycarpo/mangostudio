@@ -2,7 +2,7 @@
  * Runtime lifecycle panel: health summary, WSL actions, and copyable commands.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment, RuntimeLifecycleView } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -11,9 +11,9 @@ import userEvent from '@testing-library/user-event';
 import { RuntimeLifecyclePanel } from '../../../../src/features/environments/components/RuntimeLifecyclePanel';
 import { formatMessage } from '../../../../src/lib/i18n-format';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.runtime;
 
 const WSL: Environment = {
@@ -37,15 +37,9 @@ const VIEW: RuntimeLifecycleView = {
   actions: ['install', 'reinstall', 'upgrade'],
 };
 
-afterEach(() => {
-  scenario.restore();
-});
-
 describe('RuntimeLifecyclePanel', () => {
   it('renders WSL install actions from the hub view', async () => {
-    scenario
-      .respondWithJson('GET', '/api/environments/ubuntu-box/runtime', { body: VIEW })
-      .install();
+    scenario.respondWithJson('GET', '/api/environments/ubuntu-box/runtime', { body: VIEW });
     render(<RuntimeLifecyclePanel environment={WSL} />);
 
     await screen.findByTestId('runtime-lifecycle-panel');
@@ -63,23 +57,21 @@ describe('RuntimeLifecyclePanel', () => {
       transportKind: 'websocket',
       config: {},
     };
-    scenario
-      .respondWithJson('GET', '/api/environments/dial-in/runtime', {
-        body: {
-          health: null,
-          readAt: null,
-          stale: true,
-          slotBytes: null,
-          actions: [],
-          manualCommands: {
-            platformId: 'linux-x64',
-            platformAssumed: false,
-            install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
-            setup: './mangostudio-runtime setup --slot remote --profile full --yes',
-          },
-        } satisfies RuntimeLifecycleView,
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/environments/dial-in/runtime', {
+      body: {
+        health: null,
+        readAt: null,
+        stale: true,
+        slotBytes: null,
+        actions: [],
+        manualCommands: {
+          platformId: 'linux-x64',
+          platformAssumed: false,
+          install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
+          setup: './mangostudio-runtime setup --slot remote --profile full --yes',
+        },
+      } satisfies RuntimeLifecycleView,
+    });
     render(<RuntimeLifecyclePanel environment={websocket} />);
 
     await waitFor(() => {
@@ -103,18 +95,15 @@ describe('RuntimeLifecyclePanel', () => {
         config: {},
         status: { state: 'connected' },
       };
-      scenario
-        .respondWithJson('GET', `/api/environments/${id}/runtime`, {
-          body: { ...VIEW, actions: ['upgrade'] } satisfies RuntimeLifecycleView,
-        })
-        .install();
+      scenario.respondWithJson('GET', `/api/environments/${id}/runtime`, {
+        body: { ...VIEW, actions: ['upgrade'] } satisfies RuntimeLifecycleView,
+      });
       const rendered = render(<RuntimeLifecyclePanel environment={environment} />);
 
       expect(
         await screen.findByRole('button', { name: labels.actions.upgrade })
       ).toBeInTheDocument();
       rendered.unmount();
-      scenario.restore();
     }
   });
 
@@ -128,23 +117,21 @@ describe('RuntimeLifecyclePanel', () => {
       transportKind: 'websocket',
       config: {},
     };
-    scenario
-      .respondWithJson('GET', '/api/environments/never-paired/runtime', {
-        body: {
-          health: null,
-          readAt: null,
-          stale: true,
-          slotBytes: null,
-          actions: [],
-          manualCommands: {
-            platformId: 'linux-x64',
-            platformAssumed: true,
-            install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
-            verify: 'sha256sum -c -',
-          },
-        } satisfies RuntimeLifecycleView,
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/environments/never-paired/runtime', {
+      body: {
+        health: null,
+        readAt: null,
+        stale: true,
+        slotBytes: null,
+        actions: [],
+        manualCommands: {
+          platformId: 'linux-x64',
+          platformAssumed: true,
+          install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
+          verify: 'sha256sum -c -',
+        },
+      } satisfies RuntimeLifecycleView,
+    });
     render(<RuntimeLifecyclePanel environment={websocket} />);
 
     const note = await screen.findByTestId('manual-platform');
@@ -160,11 +147,9 @@ describe('RuntimeLifecyclePanel', () => {
   // machine defeats. The card is where an operator finds out.
   it('warns when a connected runtime does not enforce path containment', async () => {
     const connected: Environment = { ...WSL, id: 'legacy-peer', status: { state: 'connected' } };
-    scenario
-      .respondWithJson('GET', '/api/environments/legacy-peer/runtime', {
-        body: { ...VIEW, enforcesPathPolicy: false } satisfies RuntimeLifecycleView,
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/environments/legacy-peer/runtime', {
+      body: { ...VIEW, enforcesPathPolicy: false } satisfies RuntimeLifecycleView,
+    });
     render(<RuntimeLifecyclePanel environment={connected} />);
 
     expect(await screen.findByTestId('runtime-unenforced-containment')).toHaveTextContent(
@@ -183,18 +168,16 @@ describe('RuntimeLifecyclePanel', () => {
       config: {},
       status: { state: 'connected' },
     };
-    scenario
-      .respondWithJson('GET', '/api/environments/legacy-stdio/runtime', {
-        body: {
-          health: null,
-          readAt: null,
-          stale: false,
-          slotBytes: null,
-          actions: [],
-          enforcesPathPolicy: false,
-        } satisfies RuntimeLifecycleView,
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/environments/legacy-stdio/runtime', {
+      body: {
+        health: null,
+        readAt: null,
+        stale: false,
+        slotBytes: null,
+        actions: [],
+        enforcesPathPolicy: false,
+      } satisfies RuntimeLifecycleView,
+    });
     render(<RuntimeLifecyclePanel environment={stdio} />);
 
     expect(await screen.findByTestId('runtime-unenforced-containment')).toHaveTextContent(
@@ -207,14 +190,12 @@ describe('RuntimeLifecyclePanel', () => {
     ['a peer that has not connected to answer', undefined],
   ])('stays silent about containment for %s', async (_case, enforcesPathPolicy) => {
     const environment: Environment = { ...WSL, id: `quiet-${String(enforcesPathPolicy)}` };
-    scenario
-      .respondWithJson('GET', `/api/environments/${environment.id}/runtime`, {
-        body: {
-          ...VIEW,
-          ...(enforcesPathPolicy === undefined ? {} : { enforcesPathPolicy }),
-        } satisfies RuntimeLifecycleView,
-      })
-      .install();
+    scenario.respondWithJson('GET', `/api/environments/${environment.id}/runtime`, {
+      body: {
+        ...VIEW,
+        ...(enforcesPathPolicy === undefined ? {} : { enforcesPathPolicy }),
+      } satisfies RuntimeLifecycleView,
+    });
     render(<RuntimeLifecyclePanel environment={environment} />);
 
     await screen.findByTestId('runtime-lifecycle-panel');
@@ -280,11 +261,9 @@ describe('RuntimeLifecyclePanel', () => {
 
     it('says so when the machine already runs the offered build', async () => {
       const environment: Environment = { ...WSL, id: 'offer-matching' };
-      scenario
-        .respondWithJson('GET', '/api/environments/offer-matching/runtime', {
-          body: viewWith('9.9.9'),
-        })
-        .install();
+      scenario.respondWithJson('GET', '/api/environments/offer-matching/runtime', {
+        body: viewWith('9.9.9'),
+      });
       render(<RuntimeLifecyclePanel environment={environment} />);
 
       expect(await screen.findByTestId('runtime-offer-matched')).toHaveTextContent(
@@ -307,11 +286,9 @@ describe('RuntimeLifecyclePanel', () => {
           ...WSL,
           id: `offer-${installed ?? 'none'}-${String(stale)}`,
         };
-        scenario
-          .respondWithJson('GET', `/api/environments/${environment.id}/runtime`, {
-            body: { ...viewWith(installed, { runtimeVersion }), stale },
-          })
-          .install();
+        scenario.respondWithJson('GET', `/api/environments/${environment.id}/runtime`, {
+          body: { ...viewWith(installed, { runtimeVersion }), stale },
+        });
         render(<RuntimeLifecyclePanel environment={environment} />);
 
         expect(await screen.findByTestId('runtime-offer')).toHaveTextContent(
@@ -341,11 +318,9 @@ describe('RuntimeLifecyclePanel', () => {
         },
         methods: ['runtime.discover', 'runtime.health', 'shell.run'],
       };
-      scenario
-        .respondWithJson('GET', '/api/environments/discovered/runtime', {
-          body: { ...viewWith('9.9.9'), implementation: implemented },
-        })
-        .install();
+      scenario.respondWithJson('GET', '/api/environments/discovered/runtime', {
+        body: { ...viewWith('9.9.9'), implementation: implemented },
+      });
       render(<RuntimeLifecyclePanel environment={environment} />);
 
       expect(
@@ -365,8 +340,7 @@ describe('RuntimeLifecyclePanel', () => {
       .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/setup', {
         status: 502,
         body: { error: 'The machine did not answer.', code: 'UPSTREAM' },
-      })
-      .install();
+      });
     const user = userEvent.setup();
     render(<RuntimeLifecyclePanel environment={WSL} />);
 
@@ -394,8 +368,7 @@ describe('RuntimeLifecyclePanel', () => {
       .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/runs/run-1/cancel', {
         status: 502,
         body: { error: 'The install could not be stopped.', code: 'UPSTREAM' },
-      })
-      .install();
+      });
     // The log stream stays open: the run has not finished.
     const scenarioFetch = globalThis.fetch;
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

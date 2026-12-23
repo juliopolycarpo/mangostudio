@@ -8,7 +8,7 @@
  * stops at.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
@@ -17,7 +17,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 void mock.module('@/lib/realtime/realtime-client', () => ({
   bindRealtimeClientToUser: jest.fn(),
@@ -27,12 +27,12 @@ void mock.module('@/lib/realtime/realtime-client', () => ({
 
 const { OnboardingWizard } = await import('@/features/onboarding/OnboardingWizard');
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 /**
  * The scenario's own responder, taken before any test swaps it. A test that
- * needs a request left hanging replaces the implementation on a mock the whole
- * file shares, so `afterEach` has to be able to put this one back.
+ * leaves one request hanging replaces the implementation and hands every other
+ * request to this one.
  */
 const respondFromScenario = scenario.fetchMock.getMockImplementation();
 
@@ -123,12 +123,6 @@ beforeEach(() => {
   scenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
   scenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
   emptyMachine();
-  scenario.install();
-});
-
-afterEach(() => {
-  if (respondFromScenario) scenario.fetchMock.mockImplementation(respondFromScenario);
-  scenario.restore();
 });
 
 describe('OnboardingWizard', () => {

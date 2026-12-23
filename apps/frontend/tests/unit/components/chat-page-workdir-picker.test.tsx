@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from '
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import { screen } from '@testing-library/react';
 
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { setTestSession } from '../../support/setup/auth-client-stub';
 
 const actualQueries = await import('../../../src/features/chat/queries');
@@ -78,12 +78,11 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
 }
 
 describe('ChatPage folder picker', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     window.localStorage.setItem('mangostudio:locale', 'en');
     setTestSession({ user: { id: 'user-1', name: 'Taylor Tester' } });
-    fetchScenario.install();
     fetchScenario.respondWithJson('GET', '/api/workspace/fs?chatId=chat-1', { body: FS_LISTING });
     fetchScenario.respondWithJson('GET', '/api/workspace/fs?path=%2Fsrv%2Fprojects&chatId=chat-1', {
       body: FS_LISTING,
@@ -91,7 +90,6 @@ describe('ChatPage folder picker', () => {
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     window.localStorage.clear();
     jest.restoreAllMocks();
   });

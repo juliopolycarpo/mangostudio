@@ -4,7 +4,7 @@
  * projections stale immediately.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import {
   DEFAULT_APP_SETTINGS,
@@ -27,7 +27,7 @@ import { useUpdateToolSetting } from '../../../../src/features/settings/tools/ho
 import { toolSettingsKeys } from '../../../../src/features/settings/tools/queries';
 import { useGlobalSettings } from '../../../../src/hooks/use-global-settings';
 import { act, flushAsyncRender, renderHook, waitFor } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({
   chatId: 'chat-1',
@@ -63,15 +63,7 @@ async function seedSourceThenProjection(
 }
 
 describe('capability cache invalidation', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('invalidates cached projections after a tool setting update', async () => {
     fetchScenario.respondWithJson('PUT', '/api/settings/tools/read_file', {

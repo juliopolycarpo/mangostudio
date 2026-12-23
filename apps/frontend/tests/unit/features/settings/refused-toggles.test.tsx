@@ -3,7 +3,7 @@
  * it, that looks like a click that missed, so each of these has to say so.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { McpServer } from '@mangostudio/shared/mcp';
@@ -17,9 +17,9 @@ import { SkillRow } from '../../../../src/features/settings/skills/components/Sk
 import { SkillSourceToggles } from '../../../../src/features/settings/skills/components/SkillSourceToggles';
 import { ToolSettingsRow } from '../../../../src/features/settings/tools/components/ToolSettingsRow';
 import { fireEvent, render, screen } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 const SERVER: McpServer = {
   id: 'server-1',
@@ -72,12 +72,7 @@ beforeEach(() => {
   scenario
     .respondWithJson('GET', '/api/environments', { body: [] })
     .respondWithJson('GET', '/api/tool-identities', { body: { identities: {} } })
-    .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    .respondWithJson('GET', '/api/settings/tools', { body: { tools: [] } });
 });
 
 describe('a refused settings toggle', () => {

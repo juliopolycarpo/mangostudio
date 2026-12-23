@@ -21,18 +21,16 @@ import {
  */
 const settlePendingBrowse = flushAsyncRender;
 
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 describe('WorkdirPickerDialog', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     window.localStorage.setItem('mangostudio:locale', 'en');
-    fetchScenario.install();
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     window.localStorage.clear();
   });
 

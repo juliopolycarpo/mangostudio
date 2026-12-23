@@ -8,7 +8,7 @@
  * installed" belongs only to a supervisor that answered.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
@@ -16,9 +16,9 @@ import { screen, waitFor } from '@testing-library/react';
 import { ServiceStep } from '@/features/onboarding/steps/ServiceStep';
 
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 const SESSION_BUS_ERROR = 'Failed to connect to bus: No medium found';
 
@@ -57,11 +57,7 @@ function respondWith(service: ServiceOverrides, installService: InstallOverrides
   scenario.respondWithJson('GET', '/api/machine/status', {
     body: machineStatus(service, installService),
   });
-  scenario.install();
 }
-
-beforeEach(() => scenario.restore());
-afterEach(() => scenario.restore());
 
 describe('ServiceStep', () => {
   it('says the supervisor could not be asked, with its error, instead of "Not installed"', async () => {

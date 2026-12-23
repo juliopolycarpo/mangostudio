@@ -1,14 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LibraryDivergenceCard } from '../../../../src/features/home/widgets/LibraryDivergenceCard';
 import { screen } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { fullCoverage, instance, resource } from '../library/fixtures';
 
-const scenario = createFetchScenario();
-
-afterEach(() => scenario.restore());
+const scenario = installFetchScenario();
 
 describe('LibraryDivergenceCard', () => {
   it('describes conflicting copies inside one target during an incomplete scan', async () => {
@@ -28,11 +26,9 @@ describe('LibraryDivergenceCard', () => {
       }),
       divergence: 'divergent',
     });
-    scenario
-      .respondWithJson('GET', '/api/library/resources?kind=skill', {
-        body: { resources: [skill], unreadableEntries: [] },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/library/resources?kind=skill', {
+      body: { resources: [skill], unreadableEntries: [] },
+    });
 
     await renderWithRouter(<LibraryDivergenceCard environmentId={null} kind="skill" />);
 

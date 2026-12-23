@@ -5,7 +5,7 @@
  * than present and empty, which the launcher would try to spawn.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -13,9 +13,9 @@ import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.add;
 
 const NO_WSL = { available: false, distributions: [], reason: 'not-windows' as const };
@@ -88,12 +88,7 @@ beforeEach(() => {
   scenario
     .respondWithJson('GET', '/api/environments', { body: [LOCAL] })
     .respondWithJson('POST', '/api/environments', { body: CREATED, status: 201 })
-    .respondWithJson('GET', '/api/environments/wsl', { body: NO_WSL })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    .respondWithJson('GET', '/api/environments/wsl', { body: NO_WSL });
 });
 
 describe('AddEnvironmentDialog', () => {

@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
 import { fireEvent, render, screen, within } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 void mock.module('@tanstack/react-router', await routerWithLinkStub());
@@ -26,10 +26,7 @@ const UNDETERMINED: ExternalAgentDescriptor = {
 };
 
 describe('discovery uncertainty outside the runner selector', () => {
-  const scenario = createFetchScenario();
-
-  beforeEach(() => scenario.install());
-  afterEach(() => scenario.restore());
+  const scenario = installFetchScenario();
 
   it('shows an uncertain home target without creating an empty version label', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {

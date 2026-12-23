@@ -3,7 +3,7 @@
  * own prompt keeps the "Default text system prompt" setting out of its chats.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { BUILT_IN_DEFAULT_AGENT } from '@mangostudio/shared/agents';
 import { useQuery } from '@tanstack/react-query';
@@ -15,12 +15,12 @@ import { AppContext } from '../../../src/lib/app-context';
 import { Route } from '../../../src/routes/_authenticated/settings/prompts.lazy';
 import { screen } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const PromptSettingsPage = Route.options.component as ComponentType;
 const NOTICE = 'The Default agent has a system prompt of its own';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
 /** Only the settings the page reads; a fuller app would assert a shape it does not use. */
 const app = {
@@ -51,14 +51,6 @@ async function renderPage(defaultAgentPrompt: string): Promise<void> {
 }
 
 describe('prompt settings route', () => {
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
-
   it('says why the text prompt is not used, and links to the agent', async () => {
     await renderPage('Own prompt');
 
