@@ -29,12 +29,24 @@ export async function generateChatCompletionText(
   return { text };
 }
 
+/**
+ * Streams one chat reply. OpenAI's own reasoning models reject `max_tokens`, and
+ * many compatible servers do not know `max_completion_tokens`, so the caller
+ * names the field that carries the user's output limit.
+ */
 export async function* streamChatCompletionText(
   client: OpenAI,
-  req: TextGenerationRequest
+  req: TextGenerationRequest,
+  outputLimitField: 'max_tokens' | 'max_completion_tokens'
 ): AsyncIterable<StreamingChunk> {
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
   const stream = await client.chat.completions.create(
-    { model: req.modelName, messages: buildChatMessages(req), stream: true },
+    {
+      model: req.modelName,
+      messages: buildChatMessages(req),
+      stream: true,
+      ...(maxOutputTokens ? { [outputLimitField]: maxOutputTokens } : {}),
+    },
     { signal: req.signal }
   );
 

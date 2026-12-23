@@ -166,9 +166,9 @@ describe('Chat Completions terminal failure wire events', () => {
         { type: 'error', content: message, done: true },
       ]);
       const compatible: StreamingChunk[] = [];
-      await expect(collectText(streamChatCompletionText(client, req), compatible)).rejects.toThrow(
-        message
-      );
+      await expect(
+        collectText(streamChatCompletionText(client, req, 'max_tokens'), compatible)
+      ).rejects.toThrow(message);
       expect(compatible).toEqual([{ type: 'text', text: 'Partial', done: false }]);
     }
   );

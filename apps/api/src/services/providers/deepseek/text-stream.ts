@@ -33,11 +33,13 @@ export async function* streamDeepSeekText(
   const timeoutMs = options.timeoutMs ?? req.timeoutMs ?? TEXT_GENERATION_TIMEOUT_MS;
   const deadline = AbortSignal.timeout(timeoutMs);
   const signal = req.signal ? AbortSignal.any([req.signal, deadline]) : deadline;
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
   const body = {
     model: req.modelName,
     messages: buildDeepSeekChatMessages(req),
     stream: true,
     stream_options: { include_usage: true },
+    ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
     ...buildDeepSeekThinkingParams(req.generationConfig),
   };
 
@@ -75,8 +77,13 @@ export async function generateDeepSeekText(
   req: TextGenerationRequest,
   options: DeepSeekTextOptions = {}
 ): Promise<TextGenerationResult> {
+  // `generateText` calls ignore the limit, see GenerationConfig.maxOutputTokens.
+  const generationConfig = req.generationConfig && {
+    ...req.generationConfig,
+    maxOutputTokens: undefined,
+  };
   let text = '';
-  for await (const chunk of streamDeepSeekText(client, req, options)) {
+  for await (const chunk of streamDeepSeekText(client, { ...req, generationConfig }, options)) {
     if (chunk.type === 'error') throw new Error(chunk.content);
     if (chunk.type === 'text') text += chunk.text ?? '';
   }

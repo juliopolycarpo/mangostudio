@@ -63,7 +63,7 @@ const openAIProvider: AIProvider = {
     if (isReasoningModel(req.modelName) && req.generationConfig?.thinkingEnabled) {
       yield* streamWithResponsesAPI(client, req);
     } else {
-      yield* streamChatCompletionText(client, req);
+      yield* streamChatCompletionText(client, req, 'max_completion_tokens');
     }
   },
 

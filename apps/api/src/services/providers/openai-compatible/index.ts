@@ -177,7 +177,7 @@ const openAICompatibleProvider: AIProvider = {
 
   async *generateTextStream(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
-    yield* streamChatCompletionText(client, req);
+    yield* streamChatCompletionText(client, req, 'max_tokens');
   },
 
   generateImage(req: ImageGenerationRequest): Promise<ImageGenerationResult> {
