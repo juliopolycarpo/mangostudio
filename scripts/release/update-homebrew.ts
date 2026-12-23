@@ -2,14 +2,11 @@
 // Render the Homebrew formula for one release: fill the formula template with
 // the version and the per-platform archive checksums from SHA256SUMS.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
-import { normalizeVersion, resolveReleaseVersion } from '../lib/release-version';
-import { assertNoUnexpectedArguments, error, parseArgs, success } from '../lib/runner';
 import {
   renderDistManifest,
-  resolveManifestPath,
+  runManifestCommand,
   type ShaPlaceholderMap,
 } from './template-renderer';
 
@@ -44,43 +41,13 @@ export function renderHomebrewFormula(input: RenderHomebrewFormulaInput): string
   return renderDistManifest({ ...input, shaPlaceholders: HOMEBREW_SHA_PLACEHOLDERS });
 }
 
-const printHelp = (): never => {
-  console.log(`Usage: bun ./scripts/release/update-homebrew.ts --sums <SHA256SUMS|assets-dir> [options]
-
-Renders Formula/mangostudio.rb for the Homebrew tap from the release checksums.
-
-Flags:
-  --sums <path>     SHA256SUMS file or the release-assets directory containing it (required)
-  --version <semver> Release version (default: VERSION env or root package.json)
-  --out <path>      Output formula path (default: Formula/mangostudio.rb)
-  --help            Show this help message`);
-  process.exit(0);
-};
-
-function main(): void {
-  const { flags, values, positional } = parseArgs({ valueFlags: ['--version', '--sums', '--out'] });
-  if (flags['--help']) printHelp();
-  assertNoUnexpectedArguments(positional);
-  if (!values['--sums']) throw new Error('--sums <SHA256SUMS|assets-dir> is required.');
-
-  const version = values['--version'] ?? resolveReleaseVersion();
-  const outPath = values['--out'] ?? join('Formula', 'mangostudio.rb');
-  const rendered = renderHomebrewFormula({
-    version,
-    manifest: readFileSync(resolveManifestPath(values['--sums']), 'utf8'),
-    template: readFileSync(HOMEBREW_FORMULA_TEMPLATE_PATH, 'utf8'),
-  });
-
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, rendered);
-  success(`Homebrew formula for v${normalizeVersion(version)} written to ${outPath}`);
-}
-
 if (import.meta.main) {
-  try {
-    main();
-  } catch (caught) {
-    error(caught instanceof Error ? caught.message : String(caught));
-    process.exit(1);
-  }
+  runManifestCommand({
+    script: 'update-homebrew.ts',
+    label: 'Homebrew formula',
+    destination: 'the Homebrew tap',
+    templatePath: HOMEBREW_FORMULA_TEMPLATE_PATH,
+    shaPlaceholders: HOMEBREW_SHA_PLACEHOLDERS,
+    defaultOut: join('Formula', 'mangostudio.rb'),
+  });
 }

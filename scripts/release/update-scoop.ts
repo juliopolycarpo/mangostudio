@@ -2,14 +2,11 @@
 // Render the Scoop manifest for one release: fill the manifest template with the
 // version and the per-architecture Windows archive checksums from SHA256SUMS.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
-import { normalizeVersion, resolveReleaseVersion } from '../lib/release-version';
-import { assertNoUnexpectedArguments, error, parseArgs, success } from '../lib/runner';
 import {
   renderDistManifest,
-  resolveManifestPath,
+  runManifestCommand,
   type ShaPlaceholderMap,
 } from './template-renderer';
 
@@ -44,43 +41,13 @@ export function renderScoopManifest(input: RenderScoopManifestInput): string {
   return renderDistManifest({ ...input, shaPlaceholders: SCOOP_SHA_PLACEHOLDERS });
 }
 
-const printHelp = (): never => {
-  console.log(`Usage: bun ./scripts/release/update-scoop.ts --sums <SHA256SUMS|assets-dir> [options]
-
-Renders bucket/mangostudio.json for the Scoop bucket from the release checksums.
-
-Flags:
-  --sums <path>     SHA256SUMS file or the release-assets directory containing it (required)
-  --version <semver> Release version (default: VERSION env or root package.json)
-  --out <path>      Output manifest path (default: bucket/mangostudio.json)
-  --help            Show this help message`);
-  process.exit(0);
-};
-
-function main(): void {
-  const { flags, values, positional } = parseArgs({ valueFlags: ['--version', '--sums', '--out'] });
-  if (flags['--help']) printHelp();
-  assertNoUnexpectedArguments(positional);
-  if (!values['--sums']) throw new Error('--sums <SHA256SUMS|assets-dir> is required.');
-
-  const version = values['--version'] ?? resolveReleaseVersion();
-  const outPath = values['--out'] ?? join('bucket', 'mangostudio.json');
-  const rendered = renderScoopManifest({
-    version,
-    manifest: readFileSync(resolveManifestPath(values['--sums']), 'utf8'),
-    template: readFileSync(SCOOP_MANIFEST_TEMPLATE_PATH, 'utf8'),
-  });
-
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, rendered);
-  success(`Scoop manifest for v${normalizeVersion(version)} written to ${outPath}`);
-}
-
 if (import.meta.main) {
-  try {
-    main();
-  } catch (caught) {
-    error(caught instanceof Error ? caught.message : String(caught));
-    process.exit(1);
-  }
+  runManifestCommand({
+    script: 'update-scoop.ts',
+    label: 'Scoop manifest',
+    destination: 'the Scoop bucket',
+    templatePath: SCOOP_MANIFEST_TEMPLATE_PATH,
+    shaPlaceholders: SCOOP_SHA_PLACEHOLDERS,
+    defaultOut: join('bucket', 'mangostudio.json'),
+  });
 }
