@@ -518,8 +518,14 @@ pub fn spawn_port(options: SpawnOptions) -> Result<(SpawnPort, LaunchedPeer), Sp
             let _ = exit_tx.send(Some(ExitStatus::default()));
             // One terminator for the launch, not one each: the port and the
             // peer run the same sequence, and for a child that never started
-            // that sequence is "nothing to escalate against".
-            let terminator = Arc::new(Terminator::unspawned());
+            // it settles at once on the exit just published.
+            let terminator = Arc::new(Terminator::new(
+                kill_tx.clone(),
+                exit_rx.clone(),
+                options.terminate_grace,
+                options.kill_grace,
+                options.exit_grace,
+            ));
             let peer = LaunchedPeer {
                 pid: None,
                 exit: exit_rx,
@@ -659,18 +665,9 @@ async fn reap(
                 let _ = exit.send(Some(status.map_or_else(|_| ExitStatus::default(), exit_status)));
                 return;
             }
-            request = kill.recv() => match request {
-                Some(request) => deliver(&mut child, pid, request),
-                // Nothing can ask for a signal any more; the child is still
-                // this task's to reap.
-                None => {
-                    let status = child.wait().await;
-                    let _ = exit.send(Some(
-                        status.map_or_else(|_| ExitStatus::default(), exit_status),
-                    ));
-                    return;
-                }
-            },
+            // A closed channel disables this arm: nothing can ask for a signal
+            // any more, and the child is still this task's to reap.
+            Some(request) = kill.recv() => deliver(&mut child, pid, request),
         }
     }
 }
@@ -758,8 +755,8 @@ impl Drop for EscalationCompletion {
 /// Runs the termination sequence once, however many callers ask for it.
 #[derive(Debug)]
 struct Terminator {
-    kill: Option<mpsc::UnboundedSender<KillRequest>>,
-    exit: Option<watch::Receiver<Option<ExitStatus>>>,
+    kill: mpsc::UnboundedSender<KillRequest>,
+    exit: watch::Receiver<Option<ExitStatus>>,
     terminate_grace: Duration,
     kill_grace: Duration,
     exit_grace: Duration,
@@ -779,29 +776,12 @@ impl Terminator {
     ) -> Self {
         let (outcome, _) = watch::channel(TerminationOutcome::Pending);
         Self {
-            kill: Some(kill),
-            exit: Some(exit),
+            kill,
+            exit,
             terminate_grace,
             kill_grace,
             exit_grace,
             started: Mutex::new(false),
-            outcome,
-        }
-    }
-
-    /// A terminator for a child that never started: there is nothing to
-    /// escalate against, so the outcome is already known — the same
-    /// `ExitStatus::default()` sentinel the launch path put on the exit
-    /// watch, not a grace that ran out.
-    fn unspawned() -> Self {
-        let (outcome, _) = watch::channel(TerminationOutcome::Exited(ExitStatus::default()));
-        Self {
-            kill: None,
-            exit: None,
-            terminate_grace: Duration::ZERO,
-            kill_grace: Duration::ZERO,
-            exit_grace: Duration::ZERO,
-            started: Mutex::new(true),
             outcome,
         }
     }
@@ -845,28 +825,23 @@ impl Terminator {
     /// step 4's "a launcher that gives up": this reports that the child had
     /// not exited, and never invents an exit status for it.
     async fn escalate(&self) -> Option<ExitStatus> {
-        let (Some(kill), Some(exit)) = (self.kill.as_ref(), self.exit.as_ref()) else {
-            return Some(ExitStatus::default());
-        };
-        let mut exit = exit.clone();
+        let mut exit = self.exit.clone();
         // Step 1 already happened: whoever closed the port ended the child's
         // stdin, and a conforming peer treats that as the session ending.
         if let Some(status) = settled_within(&mut exit, self.terminate_grace).await {
             return Some(status);
         }
-        let _ = kill.send(KillRequest::Terminate);
+        let _ = self.kill.send(KillRequest::Terminate);
         if let Some(status) = settled_within(&mut exit, self.kill_grace).await {
             return Some(status);
         }
-        let _ = kill.send(KillRequest::Kill);
+        let _ = self.kill.send(KillRequest::Kill);
         settled_within(&mut exit, self.exit_grace).await
     }
 
     /// Waits for the escalation this terminator ran to settle, and reads what
-    /// it found. Safe to call before, during or after `start`: an unspawned
-    /// terminator already knows its answer, and a live one blocks until its
-    /// own background escalation records one — never running a second
-    /// escalation of its own.
+    /// it found. Blocks until `start`'s background escalation records an
+    /// answer, never running a second escalation of its own.
     async fn outcome(&self) -> Option<ExitStatus> {
         let mut outcome = self.outcome.subscribe();
         let settled = outcome
@@ -1583,7 +1558,7 @@ mod tests {
             exit: child.exit.subscribe(),
             tail: Arc::new(Mutex::new(BoundedTail::new(0))),
             spawn_error: None,
-            kill: child.terminator.kill.as_ref().expect("live child").clone(),
+            kill: child.terminator.kill.clone(),
             terminator: Arc::clone(&child.terminator),
         };
         {
@@ -1640,7 +1615,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn termination_already_exited_and_unspawned_need_no_signals() {
+    async fn termination_of_an_already_exited_child_needs_no_signals() {
         let mut child = StalledChild::new();
         let status = ExitStatus {
             code: Some(7),
@@ -1655,10 +1630,6 @@ mod tests {
         .expect("settled exit");
         assert_eq!((first, second), (Some(status), Some(status)));
         assert!(child.signals.try_recv().is_err());
-        assert_eq!(
-            Terminator::unspawned().outcome().await,
-            Some(ExitStatus::default())
-        );
     }
 
     #[tokio::test]
@@ -1812,6 +1783,7 @@ mod tests {
             !why.stderr_line.is_empty(),
             "the launcher's own observation is in the tail"
         );
+        assert_eq!(peer.terminate().await, Some(ExitStatus::default()));
     }
 
     #[cfg(unix)]
