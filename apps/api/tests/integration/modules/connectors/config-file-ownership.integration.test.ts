@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { sql } from 'kysely';
+
 import { getDb } from '../../../../src/db/database';
 import { getConfig } from '../../../../src/lib/config';
 import { readTomlStringSections } from '../../../../src/lib/toml';
@@ -107,5 +109,31 @@ describe('config-file connector ownership', () => {
     });
 
     expect(storedKey()).toBe('sk-live-by-hand');
+  });
+
+  it('takes the key out again when its row cannot be saved, so a retry works', async () => {
+    const owner = await insertTestUser();
+    const otherUser = await insertTestUser();
+    const trigger = sql.id('refuse_owned_config_key');
+    await sql`create temp trigger ${trigger} before insert on main.secret_metadata
+      when new.name = ${sql.lit(CONNECTOR_NAME)}
+      begin select raise(abort, 'row refused'); end`.execute(getDb());
+
+    await withFetch(makeOpenAISuccessFetch(globalThis.fetch), async () => {
+      try {
+        await expect(addOwnedKey(owner.id, 'sk-live-first-key')).rejects.toThrow('row refused');
+      } finally {
+        await sql`drop trigger ${trigger}`.execute(getDb());
+      }
+      expect(storedKey()).toBeUndefined();
+
+      // Left in the file, the key would become a connector every user shares.
+      const { connectors } = await listConnectors(otherUser.id);
+      expect(connectors.map(({ name }) => name)).not.toContain(CONNECTOR_NAME);
+
+      await addOwnedKey(owner.id, 'sk-live-second-key');
+    });
+
+    expect(storedKey()).toBe('sk-live-second-key');
   });
 });

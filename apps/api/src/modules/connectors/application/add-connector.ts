@@ -18,7 +18,11 @@ import {
   upsertSecretMetadata,
 } from '../infrastructure/connector-repository';
 import { validateProviderKey } from '../infrastructure/provider-validation';
-import { isConfigFileKeyNameTaken, persistSecret } from '../infrastructure/secret-persistence';
+import {
+  isConfigFileKeyNameTaken,
+  persistSecret,
+  removeSecret,
+} from '../infrastructure/secret-persistence';
 
 export class ConnectorValidationError extends Error {
   constructor(
@@ -88,21 +92,28 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
 
     await persistSecret(id, body.name, provider, body.source, apiKey);
 
-    await upsertSecretMetadata({
-      id,
-      name: body.name,
-      provider,
-      configured: true,
-      source: body.source,
-      maskedSuffix: maskSecret(apiKey),
-      updatedAt: timestamp,
-      lastValidatedAt: timestamp,
-      enabledModels: [],
-      userId,
-      baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
-      organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
-      projectId: provider === 'openai' ? (body.projectId ?? null) : null,
-    });
+    try {
+      await upsertSecretMetadata({
+        id,
+        name: body.name,
+        provider,
+        configured: true,
+        source: body.source,
+        maskedSuffix: maskSecret(apiKey),
+        updatedAt: timestamp,
+        lastValidatedAt: timestamp,
+        enabledModels: [],
+        userId,
+        baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
+        organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
+        projectId: provider === 'openai' ? (body.projectId ?? null) : null,
+      });
+    } catch (error) {
+      // Without its row the name would stay taken, and the next sync would turn
+      // the key into a connector shared by every user.
+      if (body.source === 'config-file') await removeSecret(id, body.name, provider, body.source);
+      throw error;
+    }
   };
   await (body.source === 'config-file' ? runExclusiveConfigFileWork(provider, store) : store());
 
