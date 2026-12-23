@@ -249,4 +249,4 @@ Provider and tool settings were always database-backed from their introduction (
 4. Update the application service normalization to handle partial data.
 5. Add the API route if needed.
 6. Add the frontend hook and UI component.
-7. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `stream-text-turn.ts` reads from `getAppSettings()` / `getEnabledToolRuntime()`).
+7. If the setting affects behavior at generation time, wire it into the appropriate service (e.g., `resolve-turn-context.ts`, which every text turn goes through).

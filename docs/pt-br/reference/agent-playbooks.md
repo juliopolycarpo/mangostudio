@@ -189,7 +189,7 @@ Abra estes arquivos primeiro:
 - `apps/api/src/modules/prompt-rules/application/rule-file-resolver.ts`
 - `apps/api/src/modules/prompt-rules/http/rule-file-routes.ts`
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
-- `apps/frontend/src/components/settings/RuleFileCard.tsx`
+- `apps/frontend/src/components/settings/RuleFileRows.tsx`
 
 ## Settings (App, Provider, Tool)
 

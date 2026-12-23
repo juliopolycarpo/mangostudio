@@ -742,7 +742,7 @@ Open these first:
 - `apps/api/src/modules/prompt-rules/application/rule-file-resolver.ts`
 - `apps/api/src/modules/prompt-rules/http/rule-file-routes.ts`
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
-- `apps/frontend/src/components/settings/RuleFileCard.tsx`
+- `apps/frontend/src/components/settings/RuleFileRows.tsx`
 
 Text turns compose the rules in `apps/api/src/modules/generation/application/resolve-turn-context.ts`
 (`composeTextTurnRules`), images in `generate-image.ts` (`composePrompt`). What a rule does to provider

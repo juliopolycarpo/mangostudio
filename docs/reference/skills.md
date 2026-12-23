@@ -94,7 +94,7 @@ skill with its source, validity, and shadow state, and lets each user:
 - toggle the `agents` and `claude` source directories on or off, and
 - enable or disable individual skills.
 
-Both are per-user and persisted (`skill_settings` and app settings). Discovery memoizes the
+Both are per-user and persisted (`user_skill_settings` and app settings). Discovery memoizes the
 filesystem scan for a short interval, but user toggles are read fresh on every turn, so a
 change takes effect on the next turn.
 
