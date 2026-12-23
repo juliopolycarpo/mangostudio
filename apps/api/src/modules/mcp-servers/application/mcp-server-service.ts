@@ -23,6 +23,7 @@ import {
   parseJsonStringRecord,
   toMcpRuntimeConfig,
 } from '../../../services/mcp/runtime-config';
+import { withPromiseTimeout } from '../../../services/providers/core/probe-timeout';
 import { generateId } from '../../../utils/id';
 import { environmentRepository } from '../../environments/infrastructure/environment-repository';
 import { assertTransportInvariants, McpServerError } from '../domain/mcp-server';
@@ -163,11 +164,12 @@ export async function testMcpServer(
   const config = toMcpRuntimeConfig(row);
 
   try {
-    const tools = await withHardTimeout(
-      (async () => {
+    const tools = await withPromiseTimeout(
+      async () => {
         const handle = await getMcpClient(userId, config);
         return handle.listTools({ timeoutMs: TEST_MCP_SERVER_TIMEOUT_MS });
-      })(),
+      },
+      `MCP server did not respond within ${TEST_MCP_SERVER_TIMEOUT_MS / 1000}s.`,
       TEST_MCP_SERVER_TIMEOUT_MS
     );
     return { ok: true, status: 'connected', tools };
@@ -254,19 +256,4 @@ async function requireOwnedEnvironment(
     );
   }
   return environment.id;
-}
-
-async function withHardTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`MCP server did not respond within ${ms / 1000}s.`)),
-      ms
-    );
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

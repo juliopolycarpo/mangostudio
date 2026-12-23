@@ -84,13 +84,11 @@ Provider-side compaction is enabled by default and can be disabled per-request v
 
 `context-policy.ts` provides:
 
-| Function                           | Purpose                                                      |
-| ---------------------------------- | ------------------------------------------------------------ |
-| `getModelContextLimit(modelName)`  | Returns the model's max input tokens from the curated lookup |
-| `computeContextSnapshot(...)`      | Estimates token usage and continuation mode                  |
-| `getContextSeverity(ratio)`        | Maps ratio to severity band                                  |
-| `recommendContextAction(snapshot)` | Suggests compaction action                                   |
-| `estimateTokenCount(text)`         | Rough char-to-token conversion                               |
+| Function                          | Purpose                                                      |
+| --------------------------------- | ------------------------------------------------------------ |
+| `getModelContextLimit(modelName)` | Returns the model's max input tokens from the curated lookup |
+| `computeContextSnapshot(...)`     | Estimates token usage and continuation mode                  |
+| `getContextSeverity(ratio)`       | Maps ratio to severity band                                  |
 
 ### Model Context Limits
 
@@ -114,4 +112,4 @@ Users can configure compaction behavior in Settings → Context:
 | `preferredSummaryModel`     | `current_model` | Summary model selection                                                     |
 | `providerCompactionEnabled` | `true`          | Provider compaction preference                                              |
 
-Canonical fields: `ContextSettingsSchema` in `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` in `apps/shared/src/app-settings/defaults.ts`. `recommendContextAction(snapshot)` uses fixed 0.92/0.97 policy boundaries, not this settings object.
+Canonical fields: `ContextSettingsSchema` in `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` in `apps/shared/src/app-settings/defaults.ts`.

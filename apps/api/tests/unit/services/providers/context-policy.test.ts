@@ -4,31 +4,11 @@ import {
   buildPersistedContextSnapshot,
   computeContextSnapshot,
   type ContextSnapshot,
-  estimateTokenCount,
   getContextSeverity,
   getModelContextLimit,
   parsePersistedContextSnapshot,
-  recommendContextAction,
 } from '../../../../src/services/providers/core/context-policy';
 import type { ChatTurnContext } from '../../../../src/services/providers/types';
-
-describe('estimateTokenCount', () => {
-  it('returns 0 for empty string', () => {
-    expect(estimateTokenCount('')).toBe(0);
-  });
-
-  it('estimates ~4 chars per token', () => {
-    expect(estimateTokenCount('abcd')).toBe(1);
-    expect(estimateTokenCount('abcde')).toBe(2);
-  });
-
-  it('returns reasonable value for a typical prompt', () => {
-    const text = 'Hello, how are you today?'; // 25 chars → ~7 tokens
-    const estimate = estimateTokenCount(text);
-    expect(estimate).toBeGreaterThan(0);
-    expect(estimate).toBeLessThan(text.length);
-  });
-});
 
 describe('getModelContextLimit', () => {
   it('returns 128k for gpt-4o models (curated exact limit, not 1M from legacy prefix)', () => {
@@ -321,39 +301,6 @@ describe('computeContextSnapshot', () => {
     });
     expect(snapshot.estimatedInputTokens).toBe(10_000);
     expect(snapshot.providerReportedInputTokens).toBe(10_000);
-  });
-});
-
-describe('recommendContextAction', () => {
-  const makeSnapshot = (
-    ratio: number,
-    mode: 'stateful' | 'replay' = 'stateful'
-  ): ContextSnapshot => ({
-    estimatedInputTokens: Math.round(ratio * 1_000_000),
-    contextLimit: 1_000_000,
-    estimatedUsageRatio: ratio,
-    mode,
-  });
-
-  it('returns continue_stateful below 92% when stateful', () => {
-    expect(recommendContextAction(makeSnapshot(0.5))).toBe('continue_stateful');
-    expect(recommendContextAction(makeSnapshot(0.69))).toBe('continue_stateful');
-    expect(recommendContextAction(makeSnapshot(0.91))).toBe('continue_stateful');
-  });
-
-  it('returns continue_replay below 92% when replay mode', () => {
-    expect(recommendContextAction(makeSnapshot(0.5, 'replay'))).toBe('continue_replay');
-    expect(recommendContextAction(makeSnapshot(0.91, 'replay'))).toBe('continue_replay');
-  });
-
-  it('returns compact_then_continue between 92% and 96%', () => {
-    expect(recommendContextAction(makeSnapshot(0.92))).toBe('compact_then_continue');
-    expect(recommendContextAction(makeSnapshot(0.96))).toBe('compact_then_continue');
-  });
-
-  it('returns hard_stop at 97% and above', () => {
-    expect(recommendContextAction(makeSnapshot(0.97))).toBe('hard_stop');
-    expect(recommendContextAction(makeSnapshot(1.0))).toBe('hard_stop');
   });
 });
 

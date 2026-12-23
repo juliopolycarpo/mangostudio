@@ -28,8 +28,6 @@ function createMetadataHarness(initial: SecretMetadataRow[] = []) {
 
   return {
     listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    getMetadataById: (id: string, _userId: string) =>
-      Promise.resolve(rows.find((r) => r.id === id) ?? null),
     upsertMetadata: (input: SecretMetadataInput) => {
       const idx = rows.findIndex((r) => r.id === input.id);
       const row: SecretMetadataRow = {
@@ -160,7 +158,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         secretStore,
         tomlFilePath: NO_TOML,
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -183,7 +180,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -209,7 +205,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -256,7 +251,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         secretStore,
         tomlFilePath: NO_TOML,
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }

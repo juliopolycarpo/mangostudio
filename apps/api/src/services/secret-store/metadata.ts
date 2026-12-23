@@ -96,41 +96,24 @@ export async function getSecretMetadataById(
  * @param input - Metadata payload to persist.
  */
 export async function upsertSecretMetadata(input: SecretMetadataInput): Promise<void> {
-  const db = getDb();
-  await db
+  const mutableColumns = {
+    name: input.name,
+    configured: input.configured ? 1 : 0,
+    source: input.source,
+    maskedSuffix: input.maskedSuffix ?? null,
+    updatedAt: input.updatedAt,
+    lastValidatedAt: input.lastValidatedAt ?? null,
+    lastValidationError: input.lastValidationError ?? null,
+    enabledModels: JSON.stringify(input.enabledModels),
+    userId: input.userId,
+    baseUrl: input.baseUrl ?? null,
+    organizationId: input.organizationId ?? null,
+    projectId: input.projectId ?? null,
+  };
+  await getDb()
     .insertInto('secret_metadata')
-    .values({
-      id: input.id,
-      name: input.name,
-      provider: input.provider,
-      configured: input.configured ? 1 : 0,
-      source: input.source,
-      maskedSuffix: input.maskedSuffix ?? null,
-      updatedAt: input.updatedAt,
-      lastValidatedAt: input.lastValidatedAt ?? null,
-      lastValidationError: input.lastValidationError ?? null,
-      enabledModels: JSON.stringify(input.enabledModels),
-      userId: input.userId,
-      baseUrl: input.baseUrl ?? null,
-      organizationId: input.organizationId ?? null,
-      projectId: input.projectId ?? null,
-    })
-    .onConflict((oc) =>
-      oc.column('id').doUpdateSet({
-        name: input.name,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-        organizationId: input.organizationId ?? null,
-        projectId: input.projectId ?? null,
-      })
-    )
+    .values({ id: input.id, provider: input.provider, ...mutableColumns })
+    .onConflict((oc) => oc.column('id').doUpdateSet(mutableColumns))
     .execute();
 }
 

@@ -102,27 +102,6 @@ function isContextSeverity(value: unknown): value is ContextSeverity {
 }
 
 /** Policy action recommended by the context engine. */
-export type ContextAction =
-  | 'continue_stateful'
-  | 'continue_replay'
-  | 'compact_then_continue'
-  | 'summarize_then_continue'
-  | 'hard_stop';
-
-/**
- * Rough token estimate. ~4 chars per token for English.
- * Providers report exact counts after the call; this is a pre-call estimate.
- *
- * Known limitations:
- *   - Undercounts CJK (Chinese/Japanese/Korean) text, where 1 character ≈ 1-2 tokens.
- *   - Overcounts for code, where tokens often map to whole keywords or symbols.
- *   - Does not account for special tokens (BOS, EOS, role separators).
- * For accuracy, use tiktoken or a provider-specific tokenizer.
- */
-export function estimateTokenCount(text: string): number {
-  return Math.ceil(text.length / 4);
-}
-
 /**
  * Curated per-model context input token limits.
  * Keys are lowercase exact model IDs. Tier-1 in the three-tier lookup.
@@ -353,25 +332,4 @@ export function computeContextSnapshot(params: {
     estimatedUsageRatio: Math.min(ratio, 1),
     mode: params.mode,
   };
-}
-
-/**
- * Recommend an action based on context pressure.
- *
- * Thresholds (product defaults):
- *   0-69%   → normal (continue as-is)
- *   70-84%  → informational (continue, maybe log)
- *   85-91%  → warning (continue but warn user)
- *   92-96%  → degradation risk (consider compaction)
- *   97%+    → hard protection (stop or compact)
- */
-export function recommendContextAction(snapshot: ContextSnapshot): ContextAction {
-  const ratio = snapshot.estimatedUsageRatio;
-  if (ratio < 0.92) {
-    return snapshot.mode === 'stateful' ? 'continue_stateful' : 'continue_replay';
-  }
-  if (ratio < 0.97) {
-    return 'compact_then_continue';
-  }
-  return 'hard_stop';
 }

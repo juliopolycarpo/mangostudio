@@ -12,6 +12,7 @@ import {
   setProviderSecretSyncTtlForTest,
 } from '../../../../src/services/providers/core/secret-service';
 import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
+import { maskSecret } from '../../../../src/utils/secrets';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -20,8 +21,6 @@ function createMetadataHarness(initial: SecretMetadataRow[] = []) {
 
   return {
     listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    getMetadataById: (id: string, _userId: string) =>
-      Promise.resolve(rows.find((row) => row.id === id) ?? null),
     upsertMetadata: (input: SecretMetadataInput) => {
       const nextRow: SecretMetadataRow = {
         id: input.id,
@@ -112,9 +111,10 @@ describe('createProviderSecretService config path resolution', () => {
     setActiveConfigFilePath(savedConfigFilePath);
   });
 
-  it('reads getConfig().configFilePath at use time, not at construction time', () => {
-    const pathA = writeTempToml('[openai_api_keys]\na = "sk-live-aaaa"\n');
-    const pathB = writeTempToml('[openai_api_keys]\nb = "sk-live-bbbb"\n');
+  it('reads getConfig().configFilePath at use time, not at construction time', async () => {
+    const pathA = writeTempToml('[openai_api_keys]\ndefault = "sk-live-aaaa"\n');
+    const pathB = writeTempToml('[openai_api_keys]\ndefault = "sk-live-bbbb"\n');
+    const connector = { name: 'default', source: 'config-file' } as SecretMetadataRow;
 
     setActiveConfigFilePath(pathA);
 
@@ -125,13 +125,13 @@ describe('createProviderSecretService config path resolution', () => {
       validateFn: () => Promise.resolve(),
     });
 
-    expect(service.tomlFilePath).toBe(pathA);
+    expect(await service.resolveSecretValue(connector)).toBe('sk-live-aaaa');
 
     // Regression: a config switch after construction must be reflected. A path
     // captured at construction (the previous bug) would freeze on pathA and let
     // the developer's real ~/.mango/config.toml leak into the in-memory test DB.
     setActiveConfigFilePath(pathB);
-    expect(service.tomlFilePath).toBe(pathB);
+    expect(await service.resolveSecretValue(connector)).toBe('sk-live-bbbb');
   });
 });
 
@@ -155,7 +155,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           secretStore: new InMemorySecretStore(),
           tomlFilePath: tomlPath,
           listMetadata: metadata.listMetadata,
-          getMetadataById: metadata.getMetadataById,
           upsertMetadata: metadata.upsertMetadata,
           deleteMetadata: metadata.deleteMetadata,
         }
@@ -171,7 +170,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
 
       const secondRow = metadata.getRows()[0];
       if (!secondRow) throw new Error('Expected the refreshed config connector to remain.');
-      expect(secondRow.maskedSuffix).toBe(service.maskSecret('sk-live-second-value-2222') ?? null);
+      expect(secondRow.maskedSuffix).toBe(maskSecret('sk-live-second-value-2222') ?? null);
       expect(await service.resolveSecretValue(secondRow)).toBe('sk-live-second-value-2222');
     } finally {
       setProviderSecretSyncTtlForTest(0);
@@ -200,7 +199,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: writeTempToml('[openai_api_keys]\nshared = "sk-live-shared-value-1111"\n'),
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -233,7 +231,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_api_keys]\nopenai-for-list = "sk-list-test-key-aaaa"\n'
         ),
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -268,7 +265,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_api_keys]\nreal-openai = "sk-live-updated-value-9876"\n'
         ),
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -311,7 +307,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_compatible_api_keys]\nopenrouter-key = "sk-live-compat-value-1234"\n'
         ),
         listMetadata: metadata.listMetadata,
-        getMetadataById: metadata.getMetadataById,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }

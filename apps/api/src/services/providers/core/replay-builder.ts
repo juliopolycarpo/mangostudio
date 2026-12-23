@@ -21,6 +21,19 @@ import type OpenAI from 'openai';
 
 import type { ChatTurnContext } from '../types';
 
+/** An AI turn's text, calls and results; the other part types are not replayed. */
+function splitTurnParts(parts: readonly MessagePart[]) {
+  const partsOf = <T extends MessagePart['type']>(type: T) =>
+    parts.filter((part): part is Extract<MessagePart, { type: T }> => part.type === type);
+  return {
+    text: partsOf('text')
+      .map((part) => part.text)
+      .join(''),
+    toolCallParts: partsOf('tool_call'),
+    toolResultParts: partsOf('tool_result'),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI Responses API replay
 // ---------------------------------------------------------------------------
@@ -58,19 +71,9 @@ export function buildOpenAIResponsesReplay(
     }
 
     // AI turn: reconstruct from parts
-    const textParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'
-    );
-    const toolCallParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_call' }> => p.type === 'tool_call'
-    );
-    const toolResultParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_result' }> => p.type === 'tool_result'
-    );
-
-    const textContent = textParts.map((p) => p.text).join('');
-    if (textContent) {
-      items.push({ role: 'assistant', content: textContent });
+    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
+    if (text) {
+      items.push({ role: 'assistant', content: text });
     }
 
     for (const part of toolCallParts) {
@@ -149,19 +152,9 @@ export function buildGeminiInteractionsReplay(
     }
 
     // AI turn: reconstruct from parts
-    const textParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'
-    );
-    const toolCallParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_call' }> => p.type === 'tool_call'
-    );
-    const toolResultParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_result' }> => p.type === 'tool_result'
-    );
-
-    const textContent = textParts.map((p) => p.text).join('');
-    if (textContent) {
-      steps.push(geminiTextStep('model_output', textContent));
+    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
+    if (text) {
+      steps.push(geminiTextStep('model_output', text));
     }
 
     for (const toolCall of toolCallParts) {
@@ -223,17 +216,8 @@ export function buildChatCompletionsReplay(
     }
 
     // AI turn: reconstruct structured assistant message
-    const textParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'text' }> => p.type === 'text'
-    );
-    const toolCallParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_call' }> => p.type === 'tool_call'
-    );
-    const toolResultParts = turn.parts.filter(
-      (p): p is Extract<MessagePart, { type: 'tool_result' }> => p.type === 'tool_result'
-    );
-
-    const textContent = textParts.map((p) => p.text).join('') || null;
+    const { text, toolCallParts, toolResultParts } = splitTurnParts(turn.parts);
+    const textContent = text || null;
 
     if (toolCallParts.length > 0) {
       messages.push({

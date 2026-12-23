@@ -395,7 +395,6 @@ export function createUnifiedModelCatalogService(
 
 const unifiedCatalogService = createUnifiedModelCatalogService();
 
-export const refreshUnifiedCatalog = unifiedCatalogService.refresh.bind(unifiedCatalogService);
 export const getUnifiedModelCatalog =
   unifiedCatalogService.getUnifiedModelCatalog.bind(unifiedCatalogService);
 export const getCachedModelMetadata =
