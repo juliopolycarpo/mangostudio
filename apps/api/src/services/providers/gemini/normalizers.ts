@@ -158,7 +158,10 @@ export function assertGeminiResponse(response: GeminiResponseOutcome): void {
 
   const finishReason = formatGeminiFinishReason(response.candidates?.[0]?.finishReason);
   if (finishReason && finishReason !== 'STOP') {
-    throw new Error(`Generation stopped: ${finishReason}`);
+    // Gemini spells the reasons other vendors share in capitals, such as `MAX_TOKENS`.
+    throw new Error(
+      describeCutShortReply(finishReason.toLowerCase()) ?? `Generation stopped: ${finishReason}`
+    );
   }
 }
 

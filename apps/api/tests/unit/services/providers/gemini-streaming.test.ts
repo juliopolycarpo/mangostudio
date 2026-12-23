@@ -107,6 +107,23 @@ describe('generateGeminiTextStream', () => {
     );
   });
 
+  it('sends the text that arrives together with the reason the reply was cut short', async () => {
+    const client = createFakeGeminiTextClient(() =>
+      yieldChunks({
+        candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'the end' }] } }],
+      })
+    );
+    const received: string[] = [];
+    const readAll = async () => {
+      for await (const chunk of generateGeminiTextStream(client, BASE_REQUEST)) {
+        received.push(chunk.text ?? '');
+      }
+    };
+
+    await expect(readAll()).rejects.toThrow('The reply was cut short at a token limit.');
+    expect(received).toEqual(['the end']);
+  });
+
   it('throws when no modelName is provided', async () => {
     const client = createFakeGeminiTextClient(() => mockStream());
 

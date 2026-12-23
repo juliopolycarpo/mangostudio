@@ -114,7 +114,6 @@ export async function* generateGeminiTextStream(
 
     for await (const chunk of stream) {
       if (req.signal?.aborted) return;
-      assertGeminiResponse(chunk);
 
       const parts = chunk.candidates?.[0]?.content?.parts;
       if (parts) {
@@ -125,6 +124,8 @@ export async function* generateGeminiTextStream(
       } else if (chunk.text) {
         yield { type: 'text', text: chunk.text, done: false };
       }
+      // After the text: the chunk that says why the reply stopped can also hold its end.
+      assertGeminiResponse(chunk);
     }
   } catch (error) {
     // The SDK reports the caller's own abort as an error; it is not a failure.
