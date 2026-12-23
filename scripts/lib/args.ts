@@ -89,40 +89,19 @@ export function parseArgs(
   const namesLane = [...selectionFlags].some((flag) => flags[flag]);
 
   // Default: --all (all workspaces + root)
-  if (workspaces.length === 0 && !includeRoot && !allExplicit && !namesLane) {
-    return {
-      workspaces: [...ALL_WORKSPACE_NAMES],
-      explicitWorkspaces: workspaces,
-      includeRoot: true,
-      explicitRoot: includeRoot,
-      flags,
-      values,
-      positional,
-      usedDefaultSelection: true,
-    };
-  }
-  if (allExplicit) {
-    return {
-      workspaces: [...ALL_WORKSPACE_NAMES],
-      explicitWorkspaces: workspaces,
-      includeRoot: true,
-      explicitRoot: includeRoot,
-      flags,
-      values,
-      positional,
-      usedDefaultSelection: false,
-    };
-  }
+  const usedDefaultSelection =
+    workspaces.length === 0 && !includeRoot && !allExplicit && !namesLane;
+  const all = allExplicit || usedDefaultSelection;
 
   return {
-    workspaces,
+    workspaces: all ? [...ALL_WORKSPACE_NAMES] : workspaces,
     explicitWorkspaces: workspaces,
-    includeRoot,
+    includeRoot: all || includeRoot,
     explicitRoot: includeRoot,
     flags,
     values,
     positional,
-    usedDefaultSelection: false,
+    usedDefaultSelection,
   };
 }
 
