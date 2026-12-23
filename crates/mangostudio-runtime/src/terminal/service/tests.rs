@@ -1494,6 +1494,80 @@ async fn disconnected_watcher_keeps_retrying_after_transport_drops_the_service()
     .expect("cleanup releases the disconnected service after settlement");
 }
 
+/// The watcher outlives every terminal it was started for, so an idle one must
+/// not keep reading `runtime.json` until the connection ends.
+#[tokio::test]
+async fn the_watcher_reads_consent_only_while_a_terminal_exists() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut service = service_with_live_entry(Arc::new(Mutex::new(0)));
+    service.shell_read = {
+        let reads = Arc::clone(&reads);
+        Arc::new(move || {
+            reads.fetch_add(1, Ordering::SeqCst);
+            true
+        })
+    };
+    let service = Arc::new(service);
+    let options = |role: &str| {
+        SessionOptions::new(PeerInfo {
+            name: "terminal-idle-test".into(),
+            version: "0.1.0".into(),
+            role: role.into(),
+        })
+    };
+    let (runtime_port, hub_port) = port_pair();
+    let (runtime, _runtime_driver) = Session::spawn(runtime_port, options("runtime"));
+    let (_hub, _hub_driver) = Session::spawn(hub_port, options("hub"));
+    runtime
+        .ready()
+        .await
+        .expect("terminal watcher test handshake");
+    let reads_past = |count| {
+        let reads = &reads;
+        async move {
+            while reads.load(Ordering::SeqCst) <= count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    };
+
+    service.start_watcher(runtime);
+    tokio::time::timeout(Duration::from_secs(5), reads_past(0))
+        .await
+        .expect("expected the watcher to read consent for a live terminal");
+
+    service
+        .close(SessionParams {
+            session_id: "one".into(),
+        })
+        .await
+        .expect("the live terminal closes");
+    // Joins a read the watcher already started, so none is left uncounted.
+    service.fresh_shell_consent().await;
+    let settled = reads.load(Ordering::SeqCst);
+    tokio::time::sleep(super::CONSENT_POLL * 5).await;
+    let idle = reads.load(Ordering::SeqCst) - settled;
+    assert_eq!(
+        idle, 0,
+        "expected consent reads over five polls with no terminal: 0 | received: {idle}"
+    );
+
+    let handle = Arc::new(FakePtyHandle {
+        closes: Arc::new(Mutex::new(0)),
+    });
+    service
+        .sessions
+        .lock()
+        .unwrap()
+        .insert("two".into(), Slot::Live(fake_entry("two", handle)));
+    tokio::time::timeout(Duration::from_secs(5), reads_past(settled))
+        .await
+        .expect("expected the watcher to read consent again for a new terminal");
+}
+
 struct GatedHandoffPtySpawner {
     state: Arc<Mutex<RecordingPtyState>>,
     released_child: bool,

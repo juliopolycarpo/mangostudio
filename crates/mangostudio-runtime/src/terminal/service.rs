@@ -712,6 +712,15 @@ impl Service {
         }
     }
 
+    /// Whether any terminal is opening, live or still being cleaned up.
+    fn has_sessions(&self) -> bool {
+        !self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_empty()
+    }
+
     fn start_watcher(self: &Arc<Self>, session: Session) {
         if self.watcher_started.swap(true, Ordering::AcqRel) {
             return;
@@ -754,14 +763,18 @@ async fn watch_consent(service: Weak<Service>, session: Session) {
             }
             _ = ticks.tick() => {
                 if let Some(service) = &disconnected {
-                    if service.sessions.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
+                    if !service.has_sessions() {
                         return;
                     }
                     service.schedule_closes(&mut closes);
                 } else {
                     let Some(service) = service.upgrade() else { return; };
                     service.schedule_closes(&mut closes);
-                    service.poll_consent(&mut closes).await;
+                    // With nothing to revoke there is nothing to read for; the next
+                    // `terminal.open` does its own fresh read before launching.
+                    if service.has_sessions() {
+                        service.poll_consent(&mut closes).await;
+                    }
                 }
             }
             _ = closes.join_next(), if !closes.is_empty() => {}
