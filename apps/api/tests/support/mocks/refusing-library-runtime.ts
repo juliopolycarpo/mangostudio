@@ -7,10 +7,9 @@
  */
 
 import type { PropagationApply, RemovalApply } from '@mangostudio/shared/library';
-import type {
-  RuntimeLibraryApplyParams,
-  RuntimeLibraryRemoveParams,
-} from '@mangostudio/shared/runtime-contract';
+
+import type { LibraryApplyBatch } from '../../../src/modules/library/application/propagation-apply';
+import type { LibraryRemoveBatch } from '../../../src/modules/library/application/removal-apply';
 
 function destinations(params: {
   readonly environmentId?: string;
@@ -29,7 +28,7 @@ function destinations(params: {
  *   applyLibraryPropagation(userId, request, { runtimeApply: refuseLibraryApply })
  * ).rejects.toMatchObject({ status: 422 });
  */
-export function refuseLibraryApply(params: RuntimeLibraryApplyParams): Promise<PropagationApply> {
+export function refuseLibraryApply(params: LibraryApplyBatch): Promise<PropagationApply> {
   return Promise.reject(
     new Error(
       `expected no write to reach the runtime | received library.apply for ${destinations(params)}`
@@ -45,7 +44,7 @@ export function refuseLibraryApply(params: RuntimeLibraryApplyParams): Promise<P
  *   applyLibraryRemoval(userId, request, { runtimeRemove: refuseLibraryRemove })
  * ).rejects.toBeInstanceOf(LibraryRequestError);
  */
-export function refuseLibraryRemove(params: RuntimeLibraryRemoveParams): Promise<RemovalApply> {
+export function refuseLibraryRemove(params: LibraryRemoveBatch): Promise<RemovalApply> {
   return Promise.reject(
     new Error(
       `expected no write to reach the runtime | received library.remove for ${destinations(params)}`

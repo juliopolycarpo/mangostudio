@@ -19,13 +19,13 @@ import type {
 } from '@mangostudio/shared/library';
 import { directoryHashDomainVersion, enabledLibraryLocations } from '@mangostudio/shared/library';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
-import type { RuntimeLibraryApplyParams } from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../../src/db/database';
 import { listDivergenceAcks } from '../../../src/modules/library/application/conflict-resolution';
 import { discoverLibraryResources } from '../../../src/modules/library/application/library-discovery';
 import {
   applyLibraryPropagation,
+  type LibraryApplyBatch,
   type PropagationApplyDeps,
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
@@ -268,7 +268,7 @@ describe('propagation apply — file-backed resources', () => {
     mkdirSync(join(home, '.codex'), { recursive: true });
 
     const { taken, request, entry } = await previewInstruction();
-    let sent: RuntimeLibraryApplyParams | undefined;
+    let sent: LibraryApplyBatch | undefined;
     await applyLibraryPropagation(
       userId(),
       toRequest(taken, request, [adoptAll(entry, winnerFrom(entry, 'claude-instructions'))]),
@@ -613,7 +613,7 @@ describe('propagation apply — decisions', () => {
     if (!gh || !other)
       throw new Error(`Expected two preview entries, received ${taken.entries.length}.`);
 
-    const writes: RuntimeLibraryApplyParams[] = [];
+    const writes: LibraryApplyBatch[] = [];
     const acknowledged: unknown[] = [];
     const failure = applyLibraryPropagation(
       userId(),
@@ -692,7 +692,7 @@ describe('propagation apply — decisions', () => {
     if (!gh || !other)
       throw new Error(`Expected two preview entries, received ${taken.entries.length}.`);
 
-    const writes: RuntimeLibraryApplyParams[] = [];
+    const writes: LibraryApplyBatch[] = [];
     const failure = applyLibraryPropagation(
       userId(),
       toRequest(taken, request, [
