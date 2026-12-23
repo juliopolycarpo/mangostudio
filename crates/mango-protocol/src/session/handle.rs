@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{RemoteError, codes};
@@ -171,18 +171,7 @@ impl Session {
     /// complete (a timeout, a duplicate hello, a version mismatch, or the
     /// port going away first).
     pub async fn ready(&self) -> Result<RemotePeer, RemoteError> {
-        let mut receiver = self.shared.ready.subscribe();
-        loop {
-            let current = receiver.borrow().clone();
-            if let Some(outcome) = current {
-                return outcome;
-            }
-            if receiver.changed().await.is_err() {
-                // The sender lives in `Shared`, reachable through this very
-                // `self`, so it cannot have dropped already.
-                std::future::pending::<()>().await;
-            }
-        }
+        published(&self.shared.ready).await
     }
 
     /// Where the session is in its lifecycle.
@@ -232,17 +221,7 @@ impl Session {
     /// with [`crate::close::close_codes::RELEASED`]; the port is dropped, and the
     /// peer is not told why.
     pub async fn closed(&self) -> SessionClosure {
-        let mut receiver = self.shared.closure.subscribe();
-        loop {
-            let current = receiver.borrow().clone();
-            if let Some(closure) = current {
-                return closure;
-            }
-            if receiver.changed().await.is_err() {
-                // As with `ready()`: this very call keeps the sender alive.
-                std::future::pending::<()>().await;
-            }
-        }
+        published(&self.shared.closure).await
     }
 
     /// The frame ceiling this side may send: the lower of both announced
@@ -556,6 +535,18 @@ impl Session {
             receiver: self.shared.subscribe_pongs(),
         }
     }
+}
+
+/// Waits until `slot` holds a value. The borrowed sender cannot drop during the
+/// wait, and [`super::teardown::DriverGone`] fills every slot a driver leaves
+/// empty.
+async fn published<T: Clone>(slot: &watch::Sender<Option<T>>) -> T {
+    let mut receiver = slot.subscribe();
+    let value = receiver.wait_for(Option::is_some).await;
+    value
+        .ok()
+        .and_then(|value| value.clone())
+        .expect("a borrowed watch sender keeps its channel open")
 }
 
 /// Waits for `cancel` to fire, or never resolves if there is none.
