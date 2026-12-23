@@ -724,8 +724,15 @@ so the fake provider listens on a global IPv6 address of the host. Compare revis
 `--hub-dir` at each checkout; with a 1-minute load average above about 6, trust the byte and commit
 counts over CPU.
 
+Its `external-*` scenarios replay an external agent's turn through the checkout's transcript writer
+in a fresh child (`external-turn-replay.ts`), with no hub, provider or runtime: 40, 150 and 230 tool
+activities, the last just under the 2 MiB payload limit, and 150 from a vendor that withholds its
+reasoning. They report the bytes written (`wchar`, exact) and how long checkpoints blocked the event
+loop, in total and at worst. `--counts` and `--hub-binary` do not apply to them.
+
 ```bash
 bun run scripts/bench/checkpoint-writes.ts --runs 3 --counts
+bun run scripts/bench/checkpoint-writes.ts --scenario external-tools-150,external-withheld-150
 bun run scripts/bench/checkpoint-writes.ts --hub-dir ../base-checkout --scenario tools-20x65k --json
 ```
 

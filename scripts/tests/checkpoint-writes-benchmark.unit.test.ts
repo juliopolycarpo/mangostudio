@@ -1,20 +1,35 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import {
+  EXTERNAL_TEXT_LIMITS,
+  EXTERNAL_TURN_MAX_EVENTS,
+  EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
+} from '@mangostudio/shared/external-agents';
 
 import {
   countSqliteWrites,
   decodeScenarioPrompt,
   encodeScenarioPrompt,
+  EXTERNAL_SCENARIOS,
+  type ExternalReplayMeasure,
   type FakeProvider,
   fillerText,
+  formatExternalRow,
   formatSummaryRow,
   parseProcIo,
   pickGlobalIpv6,
   providerFrames,
+  runExternalScenario,
   SCENARIOS,
   startFakeProvider,
+  summarizeExternalRuns,
   summarizeScenario,
   summarizeTimedAndTracedRuns,
 } from '../bench/checkpoint-writes';
+import { externalTurnEvents } from '../bench/external-turn-replay';
 
 const DATABASE = '/home/bench/hub/database.sqlite';
 
@@ -347,5 +362,79 @@ describe('summarizeScenario', () => {
       expect(summary.perTurn.wallMs).toMatchObject({ n: 2, min: 10, max: 30 });
       expect(summary.counts?.commits.median).toBe(10);
     });
+  });
+});
+
+describe('external turn scenarios', () => {
+  it('stay inside the budgets that would end a real turn early', () => {
+    for (const { name, shape } of EXTERNAL_SCENARIOS) {
+      const events = [...externalTurnEvents(shape)].map(({ event }) => event);
+      const payloadBytes = events.reduce(
+        (total, event) => total + Buffer.byteLength(JSON.stringify(event)),
+        0
+      );
+      expect({ name, withinEvents: events.length <= EXTERNAL_TURN_MAX_EVENTS }).toEqual({
+        name,
+        withinEvents: true,
+      });
+      expect({ name, withinBytes: payloadBytes <= EXTERNAL_TURN_PAYLOAD_MAX_BYTES }).toEqual({
+        name,
+        withinBytes: true,
+      });
+      expect(Math.max(shape.inputChars, shape.resultChars)).toBeLessThanOrEqual(
+        EXTERNAL_TEXT_LIMITS.detail
+      );
+    }
+  });
+
+  // The replay reads /proc/self/io.
+  it.skipIf(process.platform !== 'linux')(
+    'replays a turn against a database of its own, checks the reload and leaves nothing behind',
+    async () => {
+      const homeParent = mkdtempSync(join(tmpdir(), 'external-replay-'));
+      try {
+        const measure = await runExternalScenario(
+          {
+            name: 'small',
+            shape: {
+              activities: 2,
+              reasoningChars: 0,
+              proseChars: 80,
+              inputChars: 40,
+              resultChars: 40,
+            },
+          },
+          { hubDir: resolve(import.meta.dir, '../..'), homeParent }
+        );
+
+        // Per activity: a reasoning phase opened and closed, two deltas, a start and a result.
+        expect(measure.events).toBe(12);
+        expect(measure.wcharBytes).toBeGreaterThan(measure.transcriptBytes);
+        expect(readdirSync(homeParent)).toEqual([]);
+      } finally {
+        rmSync(homeParent, { recursive: true, force: true });
+      }
+    },
+    60_000
+  );
+
+  it('formats one row per scenario from the runs of its replay', () => {
+    const MIB = 1024 * 1024;
+    const run = (blockedMs: number): ExternalReplayMeasure => ({
+      wallMs: 50,
+      cpuMs: 40,
+      wcharBytes: 2 * MIB,
+      writeBytes: 3 * MIB,
+      peakRssKb: 100 * 1024,
+      blockedMs,
+      maxBlockMs: 4,
+      events: 12,
+      payloadBytes: MIB,
+      transcriptBytes: MIB / 2,
+    });
+
+    expect(formatExternalRow(summarizeExternalRuns('external', [run(10), run(30)]))).toBe(
+      'external | 2 | 12 | 1.00 | 0.50 | 20 (10-30) | 4.0 (4.0-4.0) | 40 (40-40) | 2.00 (2.00-2.00) | 3.00 (3.00-3.00) | 100 (100-100)'
+    );
   });
 });
