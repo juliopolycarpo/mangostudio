@@ -209,6 +209,22 @@ fn shell_prestart_admission_cancellation_preserves_cli_failure_shapes() {
     }
 }
 
+#[test]
+fn a_refusal_reports_no_exit_output_or_argv() {
+    let error = refusal("git.exec", "Command preparation timed out.");
+    assert_eq!(error.code, codes::INTERNAL);
+    assert_eq!(
+        Value::Object(error.details.unwrap()),
+        json!({
+            "kind": "git_execution",
+            "exitCode": null,
+            "stdout": "",
+            "stderr": "Command preparation timed out.",
+            "args": [],
+        })
+    );
+}
+
 /// Failed launches remain failures even though cancellation has its own code.
 #[test]
 fn shell_prestart_non_cancellation_refusals_remain_ordinary_errors() {

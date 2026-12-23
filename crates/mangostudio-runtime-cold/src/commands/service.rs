@@ -107,7 +107,7 @@ impl Service {
         let prepared = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(execution_error(method, "Command aborted before launch.", None, "", &[], true)),
-            result = tokio::time::timeout(Duration::from_secs(15), preparation) => result.map_err(|_| execution_error(method, "Command preparation timed out.", None, "", &[], false))??,
+            result = tokio::time::timeout(Duration::from_secs(15), preparation) => result.map_err(|_| refusal(method, "Command preparation timed out."))??,
         };
         let check = Arc::new(FreshLaunch {
             consent: Arc::clone(&self.consent),
@@ -159,13 +159,9 @@ impl LaunchCheck for FreshLaunch {
         if let Some(cwd) = &self.cwd {
             let valid = std::fs::metadata(cwd).is_ok_and(|metadata| metadata.is_dir());
             if !valid {
-                return Err(execution_error(
+                return Err(refusal(
                     self.method,
                     &format!("Invalid cwd {:?}; expected an existing directory.", cwd),
-                    None,
-                    "",
-                    &[],
-                    false,
                 ));
             }
         }
@@ -284,16 +280,12 @@ fn prepare_shell(
             mangostudio_runtime_core::executable_path::which_in(name, OsStr::new(path))
         })
         .ok_or_else(|| {
-            execution_error(
+            refusal(
                 "shell.run",
                 &format!(
                     "The {:?} shell is not available on this system.",
                     params.kind
                 ),
-                None,
-                "",
-                &[],
-                false,
             )
         })?;
     let args = if params.kind == "powershell" {
@@ -341,16 +333,9 @@ fn shell_cwd(cwd: Option<&str>, home: &str) -> Result<Option<PathBuf>, RemoteErr
     } else {
         PathBuf::from(cwd)
     };
-    std::path::absolute(path).map(Some).map_err(|error| {
-        execution_error(
-            "shell.run",
-            &format!("Cannot resolve cwd: {error}"),
-            None,
-            "",
-            &[],
-            false,
-        )
-    })
+    std::path::absolute(path)
+        .map(Some)
+        .map_err(|error| refusal("shell.run", &format!("Cannot resolve cwd: {error}")))
 }
 
 fn duration(milliseconds: f64) -> Result<Duration, RemoteError> {
@@ -426,50 +411,25 @@ fn execution_error(
     }
 }
 
+/// An [`execution_error`] for a command that never ran: no exit, output or argv to report.
+fn refusal(method: &str, message: &str) -> RemoteError {
+    execution_error(method, message, None, "", &[], false)
+}
+
 fn start_error(method: &str, args: &[String], error: ProcessStartError) -> RemoteError {
-    match error {
-        ProcessStartError::LimitExceeded => execution_error(
-            method,
-            "Process admission limit exceeded.",
-            None,
-            "",
-            args,
-            false,
-        ),
-        ProcessStartError::LaunchDenied(error) => error,
-        ProcessStartError::CancelledBeforeStart => execution_error(
-            method,
-            "Command aborted before launch.",
-            None,
-            "",
-            args,
-            true,
-        ),
-        ProcessStartError::TimedOutBeforeStart => execution_error(
-            method,
-            "Command timed out before launch.",
-            None,
-            "",
-            args,
-            false,
-        ),
-        ProcessStartError::SpawnFailed(error) => execution_error(
-            method,
-            &format!("Cannot start command: {error}"),
-            None,
-            "",
-            args,
-            false,
-        ),
-        ProcessStartError::SupervisorUnavailable => execution_error(
-            method,
-            "Process supervisor unavailable.",
-            None,
-            "",
-            args,
-            false,
-        ),
-    }
+    let (message, aborted): (String, bool) = match error {
+        ProcessStartError::LaunchDenied(error) => return error,
+        ProcessStartError::LimitExceeded => ("Process admission limit exceeded.".into(), false),
+        ProcessStartError::CancelledBeforeStart => ("Command aborted before launch.".into(), true),
+        ProcessStartError::TimedOutBeforeStart => {
+            ("Command timed out before launch.".into(), false)
+        }
+        ProcessStartError::SpawnFailed(error) => (format!("Cannot start command: {error}"), false),
+        ProcessStartError::SupervisorUnavailable => {
+            ("Process supervisor unavailable.".into(), false)
+        }
+    };
+    execution_error(method, &message, None, "", args, aborted)
 }
 
 fn shell_exit(terminal: &ProcessTerminal, windows: bool) -> (Option<i32>, Option<&'static str>) {
