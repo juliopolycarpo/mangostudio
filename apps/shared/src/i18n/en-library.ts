@@ -262,6 +262,7 @@ export const messages: FeatureMessages<'library'> = {
       'user-skipped': 'Not selected',
       'already-in-sync': 'Already in sync',
       'divergence-acknowledged': 'Divergence kept on purpose',
+      'not-attempted': 'An earlier failure stopped the copy, so this one was not made',
     },
     failureReason: {
       'guard-rejected': 'A safety check refused the write.',
