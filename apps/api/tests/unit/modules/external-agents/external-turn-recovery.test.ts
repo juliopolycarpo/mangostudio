@@ -102,6 +102,17 @@ beforeEach(async () => {
 });
 
 describe('external turn recovery', () => {
+  it('reconciles the other turns when one row holds a damaged element', async () => {
+    const damagedId = await insertGeneratingMessage([null] as unknown as MessagePart[]);
+    const healthyId = await insertGeneratingMessage([{ ...ACTIVE_TURN_PART }]);
+
+    expect(await reconcileExternalTurns({ reason: 'hub-restarted', chatId }, getDb())).toBe(1);
+
+    expect((await readParts(healthyId)).generating).toBe(false);
+    // Not recognisable as an external turn, so the generic sweep settles it.
+    expect((await readParts(damagedId)).generating).toBe(true);
+  });
+
   it('terminates an orphaned external turn and records why', async () => {
     const messageId = await insertGeneratingMessage([
       { ...ACTIVE_TURN_PART },

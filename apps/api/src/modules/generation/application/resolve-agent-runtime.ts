@@ -24,12 +24,6 @@ import {
   type ToolCapabilityCandidate,
 } from './resolve-capability-candidates';
 
-interface AgentRuntimeSourceMetadata {
-  readonly agentId: AgentId;
-  readonly source: AgentProfile['source'];
-  readonly kind: AgentProfile['kind'];
-}
-
 export interface ResolvedAgentRuntime {
   readonly profile: AgentProfile;
   readonly effectiveSystemPrompt: string | undefined;
@@ -37,7 +31,6 @@ export interface ResolvedAgentRuntime {
   readonly allowedToolNames: ReadonlySet<string>;
   readonly toolSettingsByName: ReadonlyMap<string, EffectiveToolSettings>;
   readonly runtimeSettings: ProviderRuntimeSettings;
-  readonly sourceMetadata: AgentRuntimeSourceMetadata;
   readonly runtimeHash: string;
   /** Every considered tool with its rejection reason — the inspector's input. */
   readonly toolCandidates: ReadonlyArray<ToolCapabilityCandidate>;
@@ -98,11 +91,6 @@ export async function resolveAgentRuntime(
     allowedToolNames,
     toolSettingsByName: toolSettings,
     runtimeSettings,
-    sourceMetadata: {
-      agentId: profile.id,
-      source: profile.source,
-      kind: profile.kind,
-    },
     runtimeHash,
     toolCandidates,
     mcpServerSnapshots,

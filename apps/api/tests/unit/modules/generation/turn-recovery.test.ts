@@ -782,6 +782,35 @@ describe('interrupted turn recovery', () => {
     expect(row.parts).toBeNull();
   });
 
+  it('settles a row whose stored parts hold a damaged element, and keeps the cell', async () => {
+    const { chat } = await createOwnedChat();
+    const damagedId = crypto.randomUUID();
+    await insertMessage(
+      {
+        id: damagedId,
+        chatId: chat.id,
+        role: 'ai',
+        text: 'partial',
+        timestamp: Date.now(),
+        isGenerating: true,
+        interactionMode: 'chat',
+        parts: '[null]',
+      },
+      getDb()
+    );
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+
+    const row = await getDb()
+      .selectFrom('messages')
+      .select(['isGenerating', 'parts'])
+      .where('id', '=', damagedId)
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ isGenerating: 0, parts: '[null]' });
+  });
+
   it('admits an external turn to the stop button, and nothing without a record', async () => {
     const { user, chat } = await createOwnedChat();
     const externalId = crypto.randomUUID();

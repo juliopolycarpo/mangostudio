@@ -9,10 +9,7 @@ import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type { AIProvider, ToolDefinition } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
@@ -60,7 +57,6 @@ export interface TurnContext {
   chatId: string;
   userId: string;
   environmentId: string;
-  prompt: string;
   attachmentIds: string[];
   workdir: string | undefined;
   workdirPolicy: WorkdirPolicy | undefined;
@@ -70,7 +66,6 @@ export interface TurnContext {
   multiAgentSettings: MultiAgentSettings;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
-  delegateToolAvailable: boolean;
   effectiveSystemPrompt: string | undefined;
   /**
    * The system prompt before the per-turn todo section is appended. Used for
@@ -106,17 +101,12 @@ export async function resolveTurnContext(
       type: 'text',
     }));
 
-  const { modelId, providerType } = resolvedModel;
-
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const {
     workdir,
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   } = await resolveTurnToolRuntime(
@@ -165,7 +155,6 @@ export async function resolveTurnContext(
     chatId: input.chatId,
     userId: input.userId,
     environmentId: chat.environmentId,
-    prompt: input.prompt,
     attachmentIds,
     workdir,
     workdirPolicy,
@@ -175,7 +164,6 @@ export async function resolveTurnContext(
     multiAgentSettings,
     toolDefinitions,
     allowedToolNames,
-    delegateToolAvailable,
     effectiveSystemPrompt,
     continuationSystemPrompt,
   };
@@ -195,7 +183,6 @@ export interface TurnToolRuntime {
   workdirPolicy: WorkdirPolicy | undefined;
   agentRuntime: ResolvedAgentRuntime;
   multiAgentSettings: MultiAgentSettings;
-  delegateToolAvailable: boolean;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
 }
@@ -255,7 +242,6 @@ export async function resolveTurnToolRuntime(
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   };

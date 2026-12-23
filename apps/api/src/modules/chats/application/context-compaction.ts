@@ -1,8 +1,4 @@
-import type {
-  ChatRunnerConfiguration,
-  ContextCompactionResponse,
-  ContextInfo,
-} from '@mangostudio/shared/chat';
+import type { ContextCompactionResponse, ContextInfo } from '@mangostudio/shared/chat';
 import type { MessagePart, ProviderType } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
@@ -12,10 +8,7 @@ import {
   computeContextSnapshot,
 } from '../../../services/providers/core/context-policy';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveModel } from '../../generation/application/resolve-model';
 import {
@@ -24,7 +17,12 @@ import {
 } from '../../generation/infrastructure/conversation-persistence';
 import { loadHistory } from '../../messages/infrastructure/message-repository';
 import { ChatNotFoundError } from '../domain/chat-ownership';
-import { createChat, getById, updateChat } from '../infrastructure/chat-repository';
+import {
+  type ChatRecord,
+  createChat,
+  getById,
+  updateChat,
+} from '../infrastructure/chat-repository';
 
 const SUMMARY_SYSTEM_PROMPT =
   'Summarize the conversation for context compaction. Keep facts, goals, constraints, decisions, and open questions. Be concise and faithful. Do not mention the act of summarizing.';
@@ -49,7 +47,7 @@ export class ExternalChatCompactionUnsupportedError extends Error {
   }
 }
 
-function assertCompactable(chat: OwnedChat): void {
+function assertCompactable(chat: ChatRecord): void {
   if (chat.runner.kind === 'external') throw new ExternalChatCompactionUnsupportedError(chat.id);
 }
 
@@ -59,18 +57,6 @@ export interface CompactChatInput {
   model?: string;
   /** Aborts the vendor call, e.g. when the HTTP client disconnects. */
   signal?: AbortSignal;
-}
-
-interface OwnedChat {
-  id: string;
-  title: string;
-  model: string | null;
-  textModel: string | null;
-  imageModel: string | null;
-  environmentId: string;
-  runner: ChatRunnerConfiguration;
-  workdir: string | null;
-  restrictToolsToWorkdir: boolean | null;
 }
 
 function buildSummaryParts(
@@ -97,21 +83,10 @@ async function loadOwnedChat(
   chatId: string,
   userId: string,
   db: Kysely<Database>
-): Promise<OwnedChat> {
+): Promise<ChatRecord> {
   const chat = await getById(chatId, db);
   if (chat?.userId !== userId) throw new ChatNotFoundError(chatId);
-
-  return {
-    id: chat.id,
-    title: chat.title,
-    model: chat.model,
-    textModel: chat.textModel,
-    imageModel: chat.imageModel,
-    environmentId: chat.environmentId,
-    runner: chat.runner,
-    workdir: chat.workdir,
-    restrictToolsToWorkdir: chat.restrictToolsToWorkdir,
-  };
+  return chat;
 }
 
 function formatSummaryPrompt(history: Awaited<ReturnType<typeof loadHistory>>): string {
@@ -132,9 +107,10 @@ async function generateSummary(params: {
   const history = await loadHistory(params.chatId, {}, params.db);
   if (history.length === 0) throw new EmptyChatCompactionError(params.chatId);
 
-  const provider = params.providerType
-    ? getProvider(params.providerType)
-    : await getProviderForModel(params.modelName, params.userId);
+  const provider = await getProviderForResolvedModel(
+    { modelId: params.modelName, providerType: params.providerType },
+    params.userId
+  );
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
   const result = await generateTextWithIdleDeadline(provider, {

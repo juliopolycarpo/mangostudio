@@ -9,11 +9,8 @@ import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
 import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
-import {
-  getProvider as getRegisteredProvider,
-  getProviderForModel,
-  resolveProviderTypeForModel,
-} from '../../../services/providers/core/provider-registry';
+import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type {
   AgentTurnRequest,
   AIProvider,
@@ -104,9 +101,7 @@ export async function prepareSubagentTurn(
       throw new SubagentModelUnavailableError(input.targetProfile.id, resolvedModel.modelId);
     }
   }
-  const provider = resolvedModel.providerType
-    ? getRegisteredProvider(resolvedModel.providerType)
-    : await getProviderForModel(resolvedModel.modelId, input.userId);
+  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, input.environmentId),
     resolveEnvironmentDisplayName(input.userId, input.environmentId),
@@ -116,7 +111,6 @@ export async function prepareSubagentTurn(
     userId: input.userId,
     agentId: input.targetProfile.id,
     provider: provider.providerType,
-    requestRuntimeSettings: getSubagentRuntimeSettings(input.targetProfile),
     profile: input.targetProfile,
     runtimeManifest: runtimeClient.manifest,
     environmentId: input.environmentId,
@@ -563,16 +557,6 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
   if (request.context) sections.push(`Context:\n${request.context}`);
   if (request.expectedOutput) sections.push(`Expected output:\n${request.expectedOutput}`);
   return sections.join('\n\n');
-}
-
-function getSubagentRuntimeSettings(profile: AgentProfile): Partial<ProviderRuntimeSettings> {
-  return {
-    ...(profile.thinkingEnabled !== undefined ? { thinkingEnabled: profile.thinkingEnabled } : {}),
-    ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
-    ...(profile.maxToolIterations !== undefined
-      ? { maxToolIterations: profile.maxToolIterations }
-      : {}),
-  };
 }
 
 async function generatePlainSubagentText(input: {

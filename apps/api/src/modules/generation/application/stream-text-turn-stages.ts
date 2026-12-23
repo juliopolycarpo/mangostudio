@@ -290,7 +290,7 @@ export async function prepareStreamTextTurn(
       // Durable state only: turn-local state must never reach the message row,
       // and every finalizer persists the same narrow value.
       providerState: session.executionState.durableProviderState,
-      generationTime: `${((Date.now() - session.startTime) / 1000).toFixed(1)}s`,
+      generationTime: turnGenerationTime(session),
     }),
   });
   return session;
@@ -876,10 +876,11 @@ export async function* runSingleShotTextGeneration(
 }
 
 /**
- * Clear stale chat-level provider state when no durable cursor was produced.
+ * Forgets the chat's provider state when this turn produced no durable cursor,
+ * so the next turn does not continue from one that is out of date.
  */
-export async function clearStaleProviderState(session: StreamTextTurnSession): Promise<void> {
-  if (session.signal?.aborted || session.executionState.durableProviderState) return;
+async function clearProviderState(session: StreamTextTurnSession, reason: string): Promise<void> {
+  if (session.executionState.durableProviderState) return;
 
   await session.db
     .updateTable('chats')
@@ -887,12 +888,48 @@ export async function clearStaleProviderState(session: StreamTextTurnSession): P
     .where('id', '=', session.chatId)
     .execute()
     .catch((err) => {
-      logStateCleared({
-        chatId: session.chatId,
-        reason: 'no_durable_state',
-        error: String(err),
-      });
+      logStateCleared({ chatId: session.chatId, reason, error: String(err) });
     });
+}
+
+/**
+ * Clear stale chat-level provider state when no durable cursor was produced.
+ */
+export async function clearStaleProviderState(session: StreamTextTurnSession): Promise<void> {
+  if (session.signal?.aborted) return;
+  await clearProviderState(session, 'no_durable_state');
+}
+
+/** Time since the turn started, as the message row stores it. */
+function turnGenerationTime(session: StreamTextTurnSession): string {
+  return `${((Date.now() - session.startTime) / 1000).toFixed(1)}s`;
+}
+
+/**
+ * Writes the turn's final state to the assistant message. Resolves to `false`
+ * when another terminal writer got there first.
+ *
+ * It stores `allParts` as they are, so the caller goes first and in this order:
+ * reconcile (when the turn was cut short), `prepareFinal`, then seal.
+ */
+function settleAssistantMessage(
+  session: StreamTextTurnSession,
+  { text, generationTime }: { text: string; generationTime: string }
+): Promise<boolean> {
+  return finalizeCheckpointedAiResponse(
+    {
+      id: session.aiMsgId,
+      userId: session.userId,
+      chatId: session.chatId,
+      text,
+      parts: mergeMessageParts(session.allParts),
+      providerState: session.executionState.durableProviderState,
+      generationTime,
+      modelName: session.resolvedModel.modelId,
+      generatedImages: session.generatedImageArtifacts,
+    },
+    session.db
+  );
 }
 
 /**
@@ -901,19 +938,9 @@ export async function clearStaleProviderState(session: StreamTextTurnSession): P
 export async function* finalizeSuccessfulTurn(
   session: StreamTextTurnSession
 ): AsyncGenerator<StreamEvent> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
-  const { modelId } = resolvedModel;
+  const { db, aiMsgId, userId, chatId } = session;
 
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   const aiTimestamp = Date.now();
 
   for (const part of session.allParts) {
@@ -925,22 +952,11 @@ export async function* finalizeSuccessfulTurn(
   yield* finalizeDanglingToolExecutions(session.allParts);
   await session.checkpointWriter.prepareFinal('completed');
   sealUnresolvedToolCalls(session.allParts);
-  const finalParts = mergeMessageParts(session.allParts);
 
-  const finalized = await finalizeCheckpointedAiResponse(
-    {
-      id: aiMsgId,
-      userId,
-      chatId,
-      text: session.fullText,
-      parts: finalParts,
-      providerState: executionState.durableProviderState,
-      generationTime,
-      modelName: modelId,
-      generatedImages: generatedImageArtifacts,
-    },
-    db
-  );
+  const finalized = await settleAssistantMessage(session, {
+    text: session.fullText,
+    generationTime,
+  });
   if (!finalized) return;
 
   // `updateChatAfterTurn` sends the list frame; the feed row below is a separate
@@ -960,18 +976,7 @@ export async function* finalizeToolLoopExhausted(
   session: StreamTextTurnSession,
   pendingCallCount: number
 ): AsyncGenerator<StreamEvent> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    agentRuntime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
-  const { modelId } = resolvedModel;
+  const { db, userId, chatId, agentRuntime } = session;
   const maxIter = agentRuntime.runtimeSettings.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT;
 
   const detail = `Reached ${maxIter} iterations with ${pendingCallCount} pending tool calls`;
@@ -979,22 +984,9 @@ export async function* finalizeToolLoopExhausted(
   yield { type: 'system_event', event: 'tool_loop_exhausted', detail };
   yield { type: 'error', error: TOOL_LOOP_EXHAUSTED_MESSAGE };
 
-  if (!executionState.durableProviderState) {
-    await db
-      .updateTable('chats')
-      .set({ lastProviderState: null })
-      .where('id', '=', chatId)
-      .execute()
-      .catch((err) => {
-        logStateCleared({
-          chatId,
-          reason: 'loop_exhausted',
-          error: String(err),
-        });
-      });
-  }
+  await clearProviderState(session, 'loop_exhausted');
 
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   reconcileInterruptedMessageParts(session.allParts);
   session.allParts.push({ type: 'error', text: TOOL_LOOP_EXHAUSTED_MESSAGE });
   // The failure text is a placeholder for the row, never durable assistant
@@ -1002,23 +994,12 @@ export async function* finalizeToolLoopExhausted(
   // as authoritative content the model believes it produced.
   await session.checkpointWriter.prepareFinal('interrupted', 'tool_loop_exhausted');
   sealUnresolvedToolCalls(session.allParts);
-  const errorParts = mergeMessageParts(session.allParts);
 
   try {
-    const finalized = await finalizeCheckpointedAiResponse(
-      {
-        id: aiMsgId,
-        userId,
-        chatId,
-        text: session.fullText || TOOL_LOOP_EXHAUSTED_MESSAGE,
-        parts: errorParts,
-        providerState: executionState.durableProviderState,
-        generationTime,
-        modelName: modelId,
-        generatedImages: generatedImageArtifacts,
-      },
-      db
-    );
+    const finalized = await settleAssistantMessage(session, {
+      text: session.fullText || TOOL_LOOP_EXHAUSTED_MESSAGE,
+      generationTime,
+    });
     if (!finalized) return;
     await updateChatAfterTurn(chatId, userId, Date.now(), db);
   } catch {
@@ -1033,17 +1014,7 @@ export async function* finalizeTurnError(
   session: StreamTextTurnSession,
   error: unknown
 ): AsyncGenerator<StreamEvent> {
-  const {
-    signal,
-    chatId,
-    db,
-    executionState,
-    aiMsgId,
-    userId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-  } = session;
+  const { signal, chatId, db, userId } = session;
 
   if (signal?.aborted) {
     await finalizeInterruptedTurn(session, getAbortInterruptionReason(signal));
@@ -1053,44 +1024,20 @@ export async function* finalizeTurnError(
   const { rawMessage, message, code } = describeTurnFailure(error);
   streamTextTurnLogger.error('turn_failed', { chatId, message: rawMessage });
 
-  if (!executionState.durableProviderState) {
-    await db
-      .updateTable('chats')
-      .set({ lastProviderState: null })
-      .where('id', '=', chatId)
-      .execute()
-      .catch((err) => {
-        logStateCleared({
-          chatId,
-          reason: 'turn_error',
-          error: String(err),
-        });
-      });
-  }
+  await clearProviderState(session, 'turn_error');
 
   try {
-    const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+    const generationTime = turnGenerationTime(session);
     reconcileInterruptedMessageParts(session.allParts);
     session.allParts.push({ type: 'error', text: message });
     // See finalizeToolLoopExhausted: the error text must not reach `fullText`,
     // which the checkpoint republishes as durable assistant output on resume.
     await session.checkpointWriter.prepareFinal('interrupted', 'provider_error');
     sealUnresolvedToolCalls(session.allParts);
-    const errorParts = mergeMessageParts(session.allParts);
-    const finalized = await finalizeCheckpointedAiResponse(
-      {
-        id: aiMsgId,
-        userId,
-        chatId,
-        text: session.fullText || message,
-        parts: errorParts,
-        providerState: executionState.durableProviderState,
-        generationTime,
-        modelName: resolvedModel.modelId,
-        generatedImages: generatedImageArtifacts,
-      },
-      db
-    );
+    const finalized = await settleAssistantMessage(session, {
+      text: session.fullText || message,
+      generationTime,
+    });
     if (finalized) {
       await updateChatAfterTurn(chatId, userId, Date.now(), db);
     }
@@ -1105,34 +1052,15 @@ export async function finalizeInterruptedTurn(
   session: StreamTextTurnSession,
   reasonCode: 'client_disconnect' | 'user_cancelled' | 'unknown'
 ): Promise<void> {
-  const {
-    db,
-    aiMsgId,
-    userId,
-    chatId,
-    startTime,
-    resolvedModel,
-    generatedImageArtifacts,
-    executionState,
-  } = session;
+  const { db, userId, chatId } = session;
   reconcileInterruptedMessageParts(session.allParts);
-  const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
+  const generationTime = turnGenerationTime(session);
   await session.checkpointWriter.prepareFinal('interrupted', reasonCode);
   sealUnresolvedToolCalls(session.allParts);
-  const finalized = await finalizeCheckpointedAiResponse(
-    {
-      id: aiMsgId,
-      userId,
-      chatId,
-      text: session.fullText,
-      parts: mergeMessageParts(session.allParts),
-      providerState: executionState.durableProviderState,
-      generationTime,
-      modelName: resolvedModel.modelId,
-      generatedImages: generatedImageArtifacts,
-    },
-    db
-  );
+  const finalized = await settleAssistantMessage(session, {
+    text: session.fullText,
+    generationTime,
+  });
   if (!finalized) return;
   if (reasonCode === 'user_cancelled') session.input.onUserCancelled?.();
   await updateChatAfterTurn(chatId, userId, Date.now(), db, {

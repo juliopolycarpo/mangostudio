@@ -4,7 +4,7 @@
  * and the connector to fix, whichever provider it runs on. Before this the parent
  * received the provider's own text under the generic FAILED code.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { BUILT_IN_DEFAULT_AGENT } from '@mangostudio/shared/agents';
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
@@ -12,8 +12,6 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import { getDb } from '../../../../src/db/database';
 import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
-import { ensureDelegationResult } from '../../../../src/modules/generation/application/delegation-retry';
-import { clearSubagentCache } from '../../../../src/modules/generation/application/subagent-response-cache';
 import {
   runSubagentTurn,
   type SubagentRuntimeInput,
@@ -30,6 +28,7 @@ import {
   KeyRejectingProviderFake,
   UPSTREAM_REJECTION_TEXT,
 } from '../../../support/providers/key-rejecting-providers';
+import { runDelegationCall } from '../../../support/run-delegation-call';
 
 const USER_ID = 'user-subagent-credential-rejected';
 const PARENT_MODEL = 'parent-chat-model';
@@ -96,10 +95,6 @@ beforeAll(async () => {
   });
 });
 
-beforeEach(() => {
-  clearSubagentCache();
-});
-
 afterEach(async () => {
   for (const original of replacedProviders.values()) registerProvider(original);
   replacedProviders.clear();
@@ -150,19 +145,16 @@ describe.each(KEY_REJECTING_PROVIDER_TYPES)(
       const fake = new KeyRejectingProviderFake(providerType, 401);
       installProvider(fake);
       await connectPinnedModel();
-      let attempts = 0;
 
-      const delivered = await ensureDelegationResult('call-credential', delegationInput().request, {
-        timeoutMs: SETTINGS.timeoutMs,
-        executeDelegation: () => {
-          attempts += 1;
-          return runSubagentTurn(delegationInput());
-        },
+      const { execution, subagentCallCount } = await runDelegationCall(delegationInput());
+
+      expect(subagentCallCount, `(${providerType} delegation attempts): expected 1`).toBe(1);
+      expect(fake.requestCount, `(${providerType} provider requests): expected 1`).toBe(1);
+      expect(execution.isError).toBe(true);
+      expect(execution.result).toMatchObject({
+        status: 'failed',
+        error: expect.stringContaining(`"${PINNED_CONNECTOR_NAME}"`),
       });
-
-      expect(attempts, `(${providerType} delegation attempts): expected 1`).toBe(1);
-      expect(delivered.status).toBe('failed');
-      expect(delivered.error?.code).toBe(CREDENTIAL_REJECTED_CODE);
     });
   }
 );

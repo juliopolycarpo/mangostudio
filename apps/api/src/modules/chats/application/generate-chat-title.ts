@@ -6,10 +6,7 @@ import {
 
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { resolveModel } from '../../generation/application/resolve-model';
 
 const CHAT_TITLE_SYSTEM_PROMPT =
@@ -41,9 +38,7 @@ export async function generateChatTitleUseCase(
     userId: input.userId,
     type: 'text',
   });
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
   await warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,

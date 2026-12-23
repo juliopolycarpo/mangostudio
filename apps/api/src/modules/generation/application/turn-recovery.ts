@@ -21,6 +21,7 @@ import {
   foldCheckpointDeltasIntoRows,
   withCheckpointSnapshot,
 } from '../../messages/infrastructure/message-checkpoint-deltas';
+import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { insertMessage } from '../../messages/infrastructure/message-repository';
 import { IMAGE_ABANDONED_ERROR, IMAGE_ABANDONED_ERROR_CODE } from './image-interruption';
 import type { ResolvedModel } from './resolve-model';
@@ -246,7 +247,7 @@ export async function assertTurnCanCancel(
 ): Promise<{ readonly kind: 'checkpointed' | 'external' }> {
   const message = await getOwnedRecoveryMessage(input.chatId, input.messageId, input.userId, db);
   if (!message) throw new TurnRecoveryNotFoundError();
-  const parts = parseMessageParts(message.parts);
+  const parts = messagePartsOrEmpty(message.parts);
 
   const externalTurn = parts.find(isExternalTurnPart);
   if (externalTurn) {
@@ -322,7 +323,7 @@ async function interruptCheckpointedMessageIn(
   const [row] = await foldCheckpointDeltasIntoRows([stored], db);
   if (!row) return false;
 
-  const parsed = parseMessageParts(row.parts);
+  const parsed = messagePartsOrEmpty(row.parts);
   const checkpoint = parsed.find(isTurnCheckpointPart);
   if (
     input.checkpointedBefore !== undefined &&
@@ -664,20 +665,10 @@ function readRecoveryMessage(message: OwnedRecoveryMessage): {
   checkpoint: TurnCheckpointPart;
   parts: MessagePart[];
 } {
-  const parts = parseMessageParts(message.parts);
+  const parts = messagePartsOrEmpty(message.parts);
   const checkpoint = parts.find(isTurnCheckpointPart);
   if (!checkpoint) throw new TurnRecoveryNotFoundError();
   return { checkpoint, parts };
-}
-
-function parseMessageParts(raw: string | null): MessagePart[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MessagePart[]) : [];
-  } catch {
-    return [];
-  }
 }
 
 function getOwnedRecoveryMessage(
