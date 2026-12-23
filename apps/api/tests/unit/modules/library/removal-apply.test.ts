@@ -9,11 +9,11 @@ import type {
   RemovalPreview,
   RemovalPreviewEntry,
 } from '@mangostudio/shared/library';
+import { hashResourceAt } from '@mangostudio/shared/library/machine';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
 import { applyLibraryRemoval } from '../../../../src/modules/library/application/removal-apply';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
-import { hashResourceAt } from '../../../../src/modules/library/infrastructure/instance-reader';
 import { refuseLibraryRemove } from '../../../support/mocks/refusing-library-runtime';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS, withLibraryLocations } from '@mangostudio/shared/app-settings';
 import { enabledLibraryLocations } from '@mangostudio/shared/library';
+import { MAX_LIBRARY_FILE_BYTES } from '@mangostudio/shared/library/machine';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 
 import { getDb } from '../../../../src/db/database';
@@ -12,7 +13,6 @@ import {
   discoverLibraryResources,
   resetLibraryDiscoveryCache,
 } from '../../../../src/modules/library/application/library-discovery';
-import { MAX_LIBRARY_FILE_BYTES } from '../../../../src/modules/library/infrastructure/instance-reader';
 import { LibraryCache } from '../../../../src/modules/library/infrastructure/library-cache';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 

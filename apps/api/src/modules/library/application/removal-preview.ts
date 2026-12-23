@@ -34,10 +34,10 @@ import {
   DIRECTORY_HASHED_RESOURCE_KINDS,
   type LocationDefinition,
 } from '@mangostudio/shared/library/host';
+import { findStagedRemovalsForLocations } from '@mangostudio/shared/library/machine';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
-import { findStagedRemovalsForLocations } from '../infrastructure/tree-removal';
 import {
   enabledHomeLocationIds,
   parseRequestedEnvironments,

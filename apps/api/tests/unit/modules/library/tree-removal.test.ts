@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
-import type { PathEnv } from '@mangostudio/shared/runtime-env';
-
 import {
   findStagedRemovalLeftovers,
   findStagedRemovalsForLocations,
   stagedRemovalDirectory,
   stageResourceRemoval,
-} from '../../../../src/modules/library/infrastructure/tree-removal';
+} from '@mangostudio/shared/library/machine';
+import type { PathEnv } from '@mangostudio/shared/runtime-env';
+
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 let root: string;

@@ -33,6 +33,7 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation, type LocationDefinition } from '@mangostudio/shared/library/host';
+import { type BackupStoreDeps, readResourceFile } from '@mangostudio/shared/library/machine';
 import {
   LIBRARY_BACKUP_MISSING_KIND,
   type RuntimeLibraryApplyParams,
@@ -46,8 +47,7 @@ import { recordActivities } from '../../activity/application/record-activity';
 import { summarizeAppliedResources } from '../domain/applied-resource-summary';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { backupPolicyFor } from '../infrastructure/backup-roots';
-import { type BackupStoreDeps, defaultBackupStoreDeps } from '../infrastructure/backup-store';
-import { readResourceFile } from '../infrastructure/instance-reader';
+import { defaultBackupStoreDeps } from '../infrastructure/backup-store';
 import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/location-probe';
 import { defaultAdapterRegistry } from './adapters/registry';
 import type { AdaptInput, AdaptResult, AdaptSuccess } from './adapters/types';

@@ -23,6 +23,7 @@ import {
   PropagationUndoRequestSchema,
   PropagationUndoSchema,
 } from '@mangostudio/shared/library';
+import { assertBackupId } from '@mangostudio/shared/library/machine';
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -37,7 +38,6 @@ import {
 import { applyLibraryPropagation, undoLibraryPropagation } from '../application/propagation-apply';
 import { previewLibraryPropagation } from '../application/propagation-preview';
 import { LibraryRequestError } from '../domain/library-request-error';
-import { assertBackupId } from '../infrastructure/backup-store';
 import { handleLibraryError } from './library-error';
 
 export interface PropagationRouteService {

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { getLibraryLocation, type LocationDefinition } from '@mangostudio/shared/library/host';
-
 import {
   type LibraryInstanceReaderFs,
   readLocationInstances,
-} from '../../../../src/modules/library/infrastructure/instance-reader';
+} from '@mangostudio/shared/library/machine';
+
 import { LibraryCache } from '../../../../src/modules/library/infrastructure/library-cache';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
