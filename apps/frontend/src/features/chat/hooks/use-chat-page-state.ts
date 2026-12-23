@@ -256,65 +256,41 @@ export function useChatContextControls({
       ? t.chat.context.danger
       : t.chat.context.warning;
 
-  useEffect(() => {
-    if (!hasContextWarning || !warningKey || isContextActionPending) return;
-    if (handledAutoWarningKeyRef.current === warningKey) return;
-
-    const runAutoAction = async () => {
-      try {
-        if (contextSettings.compactionBehavior === 'auto_compact_current_chat') {
-          await onCompactCurrentChat();
-          toast(t.chat.context.compactedSuccess, 'success');
-        }
-        if (contextSettings.compactionBehavior === 'continue_with_summary_new_chat') {
-          await onStartSummarizedChat();
-          toast(t.chat.context.summarizedChatSuccess, 'success');
-        }
-      } catch {
-        const message =
-          contextSettings.compactionBehavior === 'continue_with_summary_new_chat'
-            ? t.chat.context.summarizedChatFailed
-            : t.chat.context.compactFailed;
-        toast(message, 'error');
-      }
-    };
-
-    if (isAutoBehavior) {
-      handledAutoWarningKeyRef.current = warningKey;
-      void runAutoAction();
-    }
-  }, [
-    contextSettings.compactionBehavior,
-    isAutoBehavior,
-    hasContextWarning,
-    isContextActionPending,
-    onCompactCurrentChat,
-    onStartSummarizedChat,
-    t.chat.context.compactFailed,
-    t.chat.context.compactedSuccess,
-    t.chat.context.summarizedChatFailed,
-    t.chat.context.summarizedChatSuccess,
-    toast,
-    warningKey,
-  ]);
-
-  const handleCompactClick = async () => {
+  const handleCompactClick = useCallback(async () => {
     try {
       await onCompactCurrentChat();
       toast(t.chat.context.compactedSuccess, 'success');
     } catch {
       toast(t.chat.context.compactFailed, 'error');
     }
-  };
+  }, [onCompactCurrentChat, t, toast]);
 
-  const handleSummarizedChatClick = async () => {
+  const handleSummarizedChatClick = useCallback(async () => {
     try {
       await onStartSummarizedChat();
       toast(t.chat.context.summarizedChatSuccess, 'success');
     } catch {
       toast(t.chat.context.summarizedChatFailed, 'error');
     }
-  };
+  }, [onStartSummarizedChat, t, toast]);
+
+  useEffect(() => {
+    if (!isAutoBehavior || !hasContextWarning || !warningKey || isContextActionPending) return;
+    if (handledAutoWarningKeyRef.current === warningKey) return;
+
+    handledAutoWarningKeyRef.current = warningKey;
+    void (contextSettings.compactionBehavior === 'auto_compact_current_chat'
+      ? handleCompactClick()
+      : handleSummarizedChatClick());
+  }, [
+    contextSettings.compactionBehavior,
+    isAutoBehavior,
+    hasContextWarning,
+    isContextActionPending,
+    handleCompactClick,
+    handleSummarizedChatClick,
+    warningKey,
+  ]);
 
   return {
     requiresDecision,

@@ -5,6 +5,7 @@ import {
   type ExternalAgentDescriptor,
   NO_EXTERNAL_AGENT_CAPABILITIES,
 } from '@mangostudio/shared/external-agents';
+import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -193,6 +194,21 @@ describe('ChatPage before the model catalog answers', () => {
     rerender(<ChatPage {...props} isModelResolving={false} />);
 
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
+  it('starts one summarized chat when the settings ask for a new chat', async () => {
+    const { props, rerender } = renderChatPage({
+      contextSettings: {
+        ...DEFAULT_CONTEXT_SETTINGS,
+        compactionBehavior: 'continue_with_summary_new_chat',
+      },
+    });
+
+    expect(await screen.findByText(en.chat.context.summarizedChatSuccess)).toBeInTheDocument();
+    rerender(<ChatPage {...props} onStartSummarizedChat={props.onStartSummarizedChat} />);
+
+    expect(props.onStartSummarizedChat).toHaveBeenCalledTimes(1);
+    expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
   });
 
   it('holds an automatic compaction until the model resolves, then runs it', async () => {
