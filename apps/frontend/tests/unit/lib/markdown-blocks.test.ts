@@ -562,12 +562,20 @@ describe('BlockDomMirror', () => {
     expect(container.innerHTML).toBe('<p>a</p><p>b</p><p>c</p>');
   });
 
-  it('matches a from-scratch render through a whole stream', () => {
+  // Every step renders the prefix from scratch, so the cost grows with the square of the
+  // document: only the short documents stream in small chunks.
+  it.each([
+    ...Object.entries(CRAFTED_DOCUMENTS).map(([name, text]) => ({ name, text, maxChunk: 40 })),
+    {
+      name: 'all documents joined',
+      text: Object.values(CRAFTED_DOCUMENTS).join('\n'),
+      maxChunk: 160,
+    },
+  ])('matches a from-scratch render through a whole stream: $name', ({ text, maxChunk }) => {
     const parser = newParser();
     const engine = new IncrementalMarkdown(parser);
     const { mirror, container } = mirrorOf();
-    const text = Object.values(CRAFTED_DOCUMENTS).join('\n');
-    for (const end of chunkEnds(text.length, 40, createSeededRandom(5))) {
+    for (const end of chunkEnds(text.length, maxChunk, createSeededRandom(5))) {
       mirror.sync(engine.blocks(text.slice(0, end)));
       const scratch = document.createElement('div');
       scratch.innerHTML = parser.parse(text.slice(0, end), { async: false });
