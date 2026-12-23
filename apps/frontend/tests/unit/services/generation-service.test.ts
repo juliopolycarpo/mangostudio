@@ -276,7 +276,7 @@ describe('respondTextStream', () => {
     const { chunks, onChunk } = collectChunks();
 
     await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow(
-      `record length ${SSE_FRAME_MAX_CHARS + 6} exceeds the cap`
+      `SSE line of ${SSE_FRAME_MAX_CHARS + 6} characters exceeds the ${SSE_FRAME_MAX_CHARS}-character limit`
     );
     expect(chunks).toEqual([]);
   });
@@ -293,9 +293,38 @@ describe('respondTextStream', () => {
     const { chunks, onChunk } = collectChunks();
 
     await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow(
-      `record length ${SSE_FRAME_MAX_CHARS + 6} exceeds the cap`
+      `SSE line of ${SSE_FRAME_MAX_CHARS + 6} characters exceeds the ${SSE_FRAME_MAX_CHARS}-character limit`
     );
     expect(chunks.map((chunk) => chunk.type)).toEqual(['error']);
+  });
+
+  it.each([
+    {
+      name: 'a line outgrows the limit',
+      piece: `data: ${'a'.repeat(SSE_FRAME_MAX_CHARS)}\n`,
+      onChunk: () => undefined,
+    },
+    {
+      name: 'onChunk throws',
+      piece: 'data: {"type":"text","text":"hi","done":false}\n',
+      onChunk: () => {
+        throw new Error('render failed');
+      },
+    },
+  ])('cancels the response body when $name', async ({ piece, onChunk }) => {
+    const cancelBody = jest.fn();
+    fetchMock.mockResolvedValue(
+      new Response(
+        // Stays open after its piece, as a turn that is still running does.
+        new ReadableStream<Uint8Array>({
+          start: (controller) => controller.enqueue(new TextEncoder().encode(piece)),
+          cancel: cancelBody,
+        })
+      )
+    );
+
+    await expect(respondTextStream(makeRequest(), onChunk)).rejects.toThrow();
+    expect(cancelBody).toHaveBeenCalledTimes(1);
   });
 
   it('forwards error events through onChunk instead of throwing', async () => {
