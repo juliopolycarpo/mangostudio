@@ -5,8 +5,7 @@
  * differs is who dials whom afterwards. That is worth asking once, in these
  * words, rather than leaving somebody to infer it from a transport name.
  *
- * The environment row is created here, and it is the flow's only anchor:
- * everything after this point is resumable from it, and abandoning the flow
+ * The environment row is created here, so abandoning the flow after this point
  * leaves a normal environment card rather than something stranded.
  */
 
@@ -23,30 +22,22 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
+import {
+  ENVIRONMENT_ID_MAX_LENGTH,
+  ENVIRONMENT_NAME_MAX_LENGTH,
+  isEnvironmentIdMalformed,
+  suggestEnvironmentId,
+} from '../environment-id';
 import { useCreateEnvironmentMutation, useRuntimePairingQuery } from '../queries';
 import type { SshFormFields } from '../ssh-form';
 import { sshFormToConfig } from '../ssh-form';
 import { StepActions } from './StepActions';
 import type { OnboardingEndState } from './steps';
 
-/** Mirrors `EnvironmentIdSchema`; the server is still the authority. */
-const ENVIRONMENT_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const ENVIRONMENT_ID_MAX_LENGTH = 63;
-const ENVIRONMENT_NAME_MAX_LENGTH = 80;
-
-function suggestId(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, ENVIRONMENT_ID_MAX_LENGTH)
-    .replace(/-+$/, '');
-}
-
 interface EndStateStepProps {
   readonly ssh: SshFormFields;
   readonly endState: OnboardingEndState;
-  /** Set when the row already exists, either from a retry or from a resume. */
+  /** Set once this step has created the row. */
   readonly existing: Environment | undefined;
   readonly onEndState: (endState: OnboardingEndState) => void;
   readonly onCreated: (environmentId: string) => void;
@@ -75,8 +66,8 @@ export function EndStateStep({
   const [error, setError] = useState<string | null>(null);
 
   const trimmedName = name.trim();
-  const effectiveId = existing?.id ?? (idEdited ? id.trim() : suggestId(trimmedName));
-  const idInvalid = effectiveId.length > 0 && !ENVIRONMENT_ID_PATTERN.test(effectiveId);
+  const effectiveId = existing?.id ?? (idEdited ? id.trim() : suggestEnvironmentId(trimmedName));
+  const idInvalid = isEnvironmentIdMalformed(effectiveId);
 
   // Asking the hub for its own dial address needs a pairable row, so the gate
   // can only answer once one exists. That is why this reads the pairing status

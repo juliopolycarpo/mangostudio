@@ -9,12 +9,12 @@ import { useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -105,26 +105,9 @@ export function ExternalApiSettingsPage({
         }
       >
         {isLoading ? (
-          <div
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-            role="status"
-            className="space-y-2"
-          >
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <span className="sr-only">{t.common.loading}</span>
-          </div>
+          <SettingsLoading count={2} />
         ) : error ? (
-          <Callout
-            tone="danger"
-            action={
-              <Button variant="secondary" size="sm" onClick={() => void refetch()}>
-                {t.common.retry}
-              </Button>
-            }
-          >
-            {s.loadError}
-          </Callout>
+          <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
         ) : keys.length === 0 ? (
           <EmptyState icon={<KeyRound size={ICON_LG} />} title={s.empty} />
         ) : (

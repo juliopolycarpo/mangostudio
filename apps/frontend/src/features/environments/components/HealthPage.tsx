@@ -33,8 +33,8 @@ import { environmentScopeSearch, useEnvironmentScope } from '../use-environment-
 import { CapabilityDiff } from './CapabilityDiff';
 import { EnvironmentPageState } from './EnvironmentPageState';
 import { EnvironmentScopeHeader } from './EnvironmentScopeHeader';
-import { EnvironmentScopeNotice } from './EnvironmentScopeNotice';
 import { FindingIcon } from './FindingList';
+import { ScopedEnvironmentPage } from './ScopedEnvironmentPage';
 import { TOOL_CARD_SURFACE } from './ToolCard';
 
 export function HealthPage() {
@@ -83,41 +83,14 @@ export function HealthPage() {
     );
   }
 
-  if (scope.environment && !scope.permitsProbing) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentScopeNotice environment={scope.environment} reason="not-permitted" />
-      </div>
-    );
-  }
-
-  if (isPending && entries.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        <EnvironmentPageState variant="loading" />
-      </div>
-    );
-  }
-
-  if (error && entries.length === 0) {
-    return (
-      <div className="space-y-4">
-        {header}
-        {scope.environment && !scope.isConnected ? (
-          <EnvironmentScopeNotice environment={scope.environment} reason="disconnected" />
-        ) : (
-          <EnvironmentPageState variant="error" onRetry={refetch} />
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      {header}
-
+    <ScopedEnvironmentPage
+      scope={scope}
+      header={header}
+      loading={isPending && entries.length === 0}
+      failed={Boolean(error) && entries.length === 0}
+      onRetry={refetch}
+    >
       {entries.length === 0 ? (
         <EnvironmentPageState variant="empty" title={e.health.empty} hint={e.health.emptyHint} />
       ) : (
@@ -138,7 +111,7 @@ export function HealthPage() {
           <HealthGroups entries={entries} environmentId={scope.environmentId} complete={!error} />
         </>
       )}
-    </div>
+    </ScopedEnvironmentPage>
   );
 }
 

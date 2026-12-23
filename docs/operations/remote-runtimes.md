@@ -42,8 +42,8 @@ you chose. The paired end state does four things over one ssh channel:
    [No session bus](#no-session-bus-ssh-one-liners)).
 
 Your ssh credentials are used for that run and are not stored: after it, the
-machine reaches MangoStudio rather than the other way round. That is also why
-re-entering the flow for a half-onboarded paired machine asks for them again.
+machine reaches MangoStudio rather than the other way round. If you leave the
+flow early, finish the machine from its environment card.
 
 ### When step 4 does not work
 

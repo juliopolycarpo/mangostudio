@@ -9,9 +9,8 @@ import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
-import { Button } from '@/components/ui/Button';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Callout } from '@/components/ui/Callout';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
@@ -65,33 +64,10 @@ export function ProviderSettingsPage() {
   const { descriptor, isLoading, error, refetch } = useProviderSettings(provider);
   const s = t.settings.providers;
 
-  if (isLoading) {
-    return (
-      <div
-        // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-        role="status"
-        className="space-y-3"
-      >
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-40 w-full rounded-md" />
-        <span className="sr-only">{t.common.loading}</span>
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsLoading shape="card" />;
 
   if (error || !descriptor) {
-    return (
-      <Callout
-        tone="danger"
-        action={
-          <Button variant="secondary" size="sm" onClick={() => void refetch()}>
-            {t.common.retry}
-          </Button>
-        }
-      >
-        {s.loadError}
-      </Callout>
-    );
+    return <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />;
   }
 
   const providerName = t.providers[descriptor.provider] ?? descriptor.displayName;

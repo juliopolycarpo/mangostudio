@@ -16,7 +16,7 @@ import { createFetchScenario } from '../../../support/mocks/create-fetch-scenari
 
 const scenario = createFetchScenario();
 const labels = en.environments.entities.ssh;
-const optional = en.environments.entities.add.optional;
+const fieldLabels = en.environments.entities.add;
 
 const LOCAL: Environment = {
   id: 'local',
@@ -130,7 +130,9 @@ describe('SshPanel', () => {
     const panel = await screen.findByTestId('ssh-panel');
 
     await user.type(
-      within(panel).getByRole('textbox', { name: `${labels.runtimePathLabel} · ${optional}` }),
+      within(panel).getByRole('textbox', {
+        name: `${fieldLabels.sshRuntimePathLabel} · ${fieldLabels.optional}`,
+      }),
       '/opt/mango/mangostudio-runtime'
     );
     await user.click(within(panel).getByRole('button', { name: labels.save }));
@@ -150,12 +152,28 @@ describe('SshPanel', () => {
     mount(sshEnvironment());
     const panel = await screen.findByTestId('ssh-panel');
 
-    const host = within(panel).getByRole('textbox', { name: labels.hostLabel });
+    const host = within(panel).getByRole('textbox', { name: fieldLabels.sshHostLabel });
     await user.clear(host);
     await user.type(host, '-oProxyCommand=id');
 
     expect(within(panel).getByText(labels.hostInvalid)).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: labels.save })).toBeDisabled();
+  });
+
+  it('flags every refused field, not only the first one', async () => {
+    const user = userEvent.setup();
+    mount(sshEnvironment());
+    const panel = await screen.findByTestId('ssh-panel');
+    const optionalField = (label: string) =>
+      within(panel).getByRole('textbox', { name: `${label} · ${fieldLabels.optional}` });
+
+    await user.clear(within(panel).getByRole('textbox', { name: fieldLabels.sshHostLabel }));
+    await user.type(optionalField(fieldLabels.sshPortLabel), '99999');
+    await user.type(optionalField(fieldLabels.sshIdentityFileLabel), '-oProxyCommand=id');
+
+    expect(within(panel).getByText(labels.hostInvalid)).toBeInTheDocument();
+    expect(within(panel).getByText(fieldLabels.sshPortInvalid)).toBeInTheDocument();
+    expect(within(panel).getByText(fieldLabels.sshDashInvalid)).toBeInTheDocument();
   });
 
   it('keeps Save inert until something actually changed', async () => {

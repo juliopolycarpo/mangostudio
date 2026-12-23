@@ -24,10 +24,9 @@ import { useState } from 'react';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
-import { SettingsLoadError } from '@/components/settings/SettingsStates';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useExternalDisclosures } from '@/features/external-agents/useExternalDisclosures';
@@ -66,13 +65,8 @@ export function ExternalAgentSettingsPage() {
           consents are gone every time the page opens.
         */}
         {disclosures.isLoading ? (
-          <div
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-            role="status"
-            className="px-4 py-3"
-          >
-            <Skeleton className="h-8 w-full" />
-            <span className="sr-only">{t.common.loading}</span>
+          <div className="px-4 py-3">
+            <SettingsLoading count={1} />
           </div>
         ) : disclosures.isError && disclosures.records.length === 0 ? (
           <div className="p-4">
@@ -131,13 +125,8 @@ function WorkspaceTrustSection({ locale }: { readonly locale: string }) {
       description={trust.grants.length > 0 ? labels.manageHint : labels.manageDescription}
     >
       {trust.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="px-4 py-3"
-        >
-          <Skeleton className="h-8 w-full" />
-          <span className="sr-only">{t.common.loading}</span>
+        <div className="px-4 py-3">
+          <SettingsLoading count={1} />
         </div>
       ) : trust.isError && trust.grants.length === 0 ? (
         <div className="p-4">

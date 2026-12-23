@@ -3,7 +3,7 @@
  *
  * Every step calls something an earlier surface already ships — the push, the
  * consent dialog, probing, the propagation wizard — so what lives here is
- * sequencing, resume and copy, not a second implementation of any of them. A
+ * sequencing and copy, not a second implementation of any of them. A
  * step that needed its own primitive would belong on the card instead.
  *
  * The flow can be left at any point: the environment row is created at the end
@@ -25,7 +25,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
-import { useEnvironmentEntitiesQuery, useRuntimeLifecycleQuery } from '../queries';
+import { useEnvironmentEntitiesQuery } from '../queries';
 import type { SshFormFields } from '../ssh-form';
 import { emptySshForm } from '../ssh-form';
 import { EndStateStep } from './EndStateStep';
@@ -33,57 +33,28 @@ import { LibraryStep } from './LibraryStep';
 import { PermissionsStep } from './PermissionsStep';
 import { ProvisionStep } from './ProvisionStep';
 import { ReachStep } from './ReachStep';
-import {
-  deriveOnboardingStep,
-  endStateOf,
-  type OnboardingEndState,
-  type OnboardingStepId,
-  onboardingSteps,
-} from './steps';
+import { type OnboardingEndState, type OnboardingStepId, onboardingSteps } from './steps';
 import { SummaryStep } from './SummaryStep';
 import { ToolsStep } from './ToolsStep';
 
 interface MachineOnboardingWizardProps {
-  /** Set when the flow is re-entered for a machine it already created. */
-  readonly environmentId?: string;
   readonly onClose: () => void;
 }
 
-export function MachineOnboardingWizard({ environmentId, onClose }: MachineOnboardingWizardProps) {
+export function MachineOnboardingWizard({ onClose }: MachineOnboardingWizardProps) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.onboarding;
 
   const environments = useEnvironmentEntitiesQuery();
-  const [createdId, setCreatedId] = useState<string | null>(environmentId ?? null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const environment = (environments.data ?? []).find((entry) => entry.id === createdId);
 
   const [ssh, setSsh] = useState<SshFormFields>(emptySshForm());
-  const [endState, setEndState] = useState<OnboardingEndState>(
-    environment ? endStateOf(environment.transportKind) : 'ssh'
-  );
+  const [endState, setEndState] = useState<OnboardingEndState>('ssh');
   const [consent, setConsent] = useState<RuntimeSetupBody | null>(null);
   const [step, setStep] = useState<OnboardingStepId>('reach');
-  const [resumed, setResumed] = useState(!environmentId);
 
-  const lifecycle = useRuntimeLifecycleQuery(createdId ?? '', Boolean(createdId));
   const steps = onboardingSteps(endState);
-
-  // Resume lands on the first unfinished step exactly once, and only for a flow
-  // re-entered against an existing row: after that the user is driving, and
-  // rewriting their position when a poll lands would fight them for the wizard.
-  if (!resumed && environment && (lifecycle.data || environment.transportKind === 'websocket')) {
-    setResumed(true);
-    setEndState(endStateOf(environment.transportKind));
-    setStep(
-      deriveOnboardingStep({
-        transportKind: environment.transportKind,
-        connected: environment.status.state === 'connected',
-        health: lifecycle.data?.health ?? null,
-        probed: Boolean(environment.status.manifest),
-      })
-    );
-  }
-
   const index = Math.max(0, steps.indexOf(step));
   const goTo = (next: OnboardingStepId) => setStep(next);
   const advance = () => {

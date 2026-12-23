@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
 
 import { act, renderHook } from '../../support/harness/render';
@@ -16,19 +15,6 @@ void mock.module('../../../src/features/settings/connectors/api', () => ({
 // has to come in afterwards or it binds the real connectors api.
 const { useModelSelection } =
   await import('../../../src/features/settings/connectors/hooks/use-model-selection');
-
-function makeCatalog(overrides: Partial<ModelCatalogResponse> = {}): ModelCatalogResponse {
-  return {
-    configured: true,
-    status: 'ready',
-    allModels: [],
-    textModels: [],
-    imageModels: [],
-    discoveredTextModels: [],
-    discoveredImageModels: [],
-    ...overrides,
-  };
-}
 
 function makeConnector(overrides: Partial<Connector> = {}): Connector {
   return {
@@ -57,18 +43,14 @@ describe('useModelSelection', () => {
   });
 
   it('starts with no selected connector and empty search query', () => {
-    const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), jest.fn(), jest.fn(), jest.fn())
-    );
+    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
 
     expect(result.current.selectedConnector).toBeNull();
     expect(result.current.modelSearchQuery).toBe('');
   });
 
   it('opens modal for a connector and clears search', () => {
-    const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), jest.fn(), jest.fn(), jest.fn())
-    );
+    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
 
     act(() => {
       result.current.openModals(makeConnector({ name: 'Test' }));
@@ -79,9 +61,7 @@ describe('useModelSelection', () => {
   });
 
   it('closes modal and clears selected connector', () => {
-    const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), jest.fn(), jest.fn(), jest.fn())
-    );
+    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
 
     act(() => {
       result.current.openModals(makeConnector());
@@ -93,31 +73,6 @@ describe('useModelSelection', () => {
     expect(result.current.selectedConnector).toBeNull();
   });
 
-  it('getDiscoveredModels filters by connector provider', () => {
-    const catalog = makeCatalog({
-      discoveredTextModels: [
-        { modelId: 'gpt-4', provider: 'openai' },
-        { modelId: 'gpt-3', provider: 'openai' },
-        { modelId: 'claude', provider: 'anthropic' },
-        { modelId: 'generic' },
-      ] as ModelCatalogResponse['discoveredTextModels'],
-      discoveredImageModels: [
-        { modelId: 'dall-e', provider: 'openai' },
-        { modelId: 'sd', provider: 'stability' },
-      ] as ModelCatalogResponse['discoveredImageModels'],
-    });
-
-    const { result } = renderHook(() =>
-      useModelSelection(catalog, jest.fn(), jest.fn(), jest.fn())
-    );
-    const models = result.current.getDiscoveredModels(makeConnector({ provider: 'openai' }));
-
-    expect(models.textModels).toHaveLength(3);
-    expect(models.textModels.map((m) => m.modelId)).toEqual(['gpt-4', 'gpt-3', 'generic']);
-    expect(models.imageModels).toHaveLength(1);
-    expect(models.imageModels[0]?.modelId).toBe('dall-e');
-  });
-
   it('toggles a model on and persists', async () => {
     const reloadConnectors = jest.fn().mockResolvedValue(undefined);
     const reloadModelCatalog = jest.fn().mockResolvedValue(undefined);
@@ -125,7 +80,7 @@ describe('useModelSelection', () => {
     const connector = makeConnector({ id: 'c1', enabledModels: [] });
 
     const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), reloadConnectors, reloadModelCatalog, onToggleError)
+      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
     );
 
     act(() => {
@@ -149,7 +104,7 @@ describe('useModelSelection', () => {
     const connector = makeConnector({ id: 'c1', enabledModels: ['m1', 'm2'] });
 
     const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), reloadConnectors, reloadModelCatalog, jest.fn())
+      useModelSelection(reloadConnectors, reloadModelCatalog, jest.fn())
     );
 
     act(() => {
@@ -165,9 +120,7 @@ describe('useModelSelection', () => {
   });
 
   it('does nothing when toggling without a selected connector', async () => {
-    const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), jest.fn(), jest.fn(), jest.fn())
-    );
+    const { result } = renderHook(() => useModelSelection(jest.fn(), jest.fn(), jest.fn()));
 
     await act(async () => {
       await result.current.handleToggleModel('m1', true);
@@ -184,7 +137,7 @@ describe('useModelSelection', () => {
     mockUpdateConnectorModels.mockRejectedValue(failure);
 
     const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), reloadConnectors, reloadModelCatalog, onToggleError)
+      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
     );
 
     act(() => {
@@ -209,7 +162,7 @@ describe('useModelSelection', () => {
     mockUpdateConnectorModels.mockResolvedValue(undefined);
 
     const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), reloadConnectors, reloadModelCatalog, onToggleError)
+      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
     );
 
     act(() => {
@@ -239,7 +192,7 @@ describe('useModelSelection', () => {
       .mockResolvedValueOnce(undefined);
 
     const { result } = renderHook(() =>
-      useModelSelection(makeCatalog(), reloadConnectors, reloadModelCatalog, onToggleError)
+      useModelSelection(reloadConnectors, reloadModelCatalog, onToggleError)
     );
 
     act(() => {
