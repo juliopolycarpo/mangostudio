@@ -178,33 +178,20 @@ fn decide_and_record(
     }
     let stored = state.stored.as_ref();
 
-    if let Some(raw_state) = stored_setup_state(stored) {
-        let granted = raw_state == "configured";
-        let allow = if granted {
-            resolve_allow(slot, stored)
-        } else {
-            consent_preset(ManifestProfile::None)
-        };
-        return InvocationConsent {
-            granted,
-            recorded: false,
-            replaced_unusable: None,
-            reason: None,
-            allow,
-        };
+    if stored_setup_state(stored).is_none()
+        && default_setup_state_for_slot(slot) == DefaultSetupState::Pending
+    {
+        return record_launch_grant(slot, mango_home, runtime_version, wall_clock);
     }
-
-    match default_setup_state_for_slot(slot) {
-        DefaultSetupState::Configured => InvocationConsent {
-            granted: true,
-            recorded: false,
-            replaced_unusable: None,
-            reason: None,
-            allow: resolve_allow(slot, stored),
-        },
-        DefaultSetupState::Pending => {
-            record_launch_grant(slot, mango_home, runtime_version, wall_clock)
-        }
+    if !resolved_setup_is_configured(slot, stored) {
+        return refused(None);
+    }
+    InvocationConsent {
+        granted: true,
+        recorded: false,
+        replaced_unusable: None,
+        reason: None,
+        allow: resolve_allow(slot, stored),
     }
 }
 
