@@ -56,7 +56,9 @@ class NativeServeStartupFixture {
 }
 
 const native = new NativeServeStartupFixture();
-beforeAll(() => native.compile());
+// Compiling writes a whole Bun executable, which can pass the lane's 15 s on a
+// loaded Windows runner.
+beforeAll(() => native.compile(), 60_000);
 afterAll(async () => {
   await removeFixtureDir({ role: 'rust-serve-runtime', path: native.directory });
 });
