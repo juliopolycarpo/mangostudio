@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -11,6 +10,7 @@ import {
   runtimeBinaryName,
 } from './release-targets';
 import { runtimeHeaderProblems } from './runtime-build';
+import { sha256OfBytes, sha256OfFile } from './script-guards';
 
 export interface HubCompileRecord {
   readonly schemaVersion: 1;
@@ -165,8 +165,8 @@ function compiledHubRecord(
     ...options,
     compilerVersion: Bun.version,
     compilerRevision: Bun.revision,
-    compilerSha256: createHash('sha256').update(readFileSync(process.execPath)).digest('hex'),
-    hubSha256: createHash('sha256').update(hub).digest('hex'),
+    compilerSha256: sha256OfFile(process.execPath),
+    hubSha256: sha256OfBytes(hub),
     hubSize: hub.length,
   });
   return { record, target };
@@ -198,7 +198,7 @@ export function writeHubBuildRecord(rootDir: string, options: HubBuildStamp): Hu
   );
   const record = parseHubBuildRecord({
     ...compile,
-    runtimeSha256: createHash('sha256').update(runtime).digest('hex'),
+    runtimeSha256: sha256OfBytes(runtime),
     runtimeSize: runtime.length,
   });
   persistHubRecord(join(rootDir, '.mango/hub-builds'), record);
@@ -213,7 +213,7 @@ function verifyBinaryRecord(
   expectedSha: string
 ): void {
   const bytes = readFileSync(join(rootDir, '.mango/out', target.arch, name));
-  const sha = createHash('sha256').update(bytes).digest('hex');
+  const sha = sha256OfBytes(bytes);
   if (bytes.length !== expectedSize || sha !== expectedSha) {
     throw new Error(
       `expected ${target.arch}/${name}: ${expectedSize} bytes SHA256 ${expectedSha} | received: ${bytes.length} bytes SHA256 ${sha}`

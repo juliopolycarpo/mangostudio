@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 
@@ -10,7 +9,7 @@ import {
   releaseArchiveFileName,
   type ReleasePlatformId,
 } from './release-targets';
-import { isJsonRecord, toPosixPath } from './script-guards';
+import { isJsonRecord, sha256OfBytes, toPosixPath } from './script-guards';
 
 /**
  * Version 2 added bunRevision and bunCompileRevision; version 3 replaced the
@@ -375,7 +374,7 @@ function collectFiles(rootDir: string, relativeRoot: string): DistributionFile[]
         files.push({
           path: toPosixPath(relative(rootDir, path)),
           size: contents.byteLength,
-          sha256: createHash('sha256').update(contents).digest('hex'),
+          sha256: sha256OfBytes(contents),
         });
       } else {
         throw new Error(`Distribution contains unsupported filesystem entry: ${path}`);
@@ -435,7 +434,7 @@ function validateFile(rootDir: string, file: DistributionFile): void {
       `Distribution size mismatch for ${file.path}: expected ${file.size}, got ${contents.byteLength}`
     );
   }
-  const actual = createHash('sha256').update(contents).digest('hex');
+  const actual = sha256OfBytes(contents);
   if (actual !== file.sha256) {
     throw new Error(
       `Distribution SHA-256 mismatch for ${file.path}: expected ${file.sha256}, got ${actual}`
