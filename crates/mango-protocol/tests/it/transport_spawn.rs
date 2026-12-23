@@ -178,6 +178,67 @@ async fn a_child_that_stopped_reading_is_escalated_when_the_session_closes() {
     assert_eq!(status.signal, Some(15), "expected SIGTERM: {status}");
 }
 
+/// The peer's own `close` ends the session without `PortTx::close`, so the
+/// launcher learns of it only from the port being dropped.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_child_that_says_close_and_then_hangs_is_escalated() {
+    use mango_protocol::Frame;
+    use mango_protocol::frame::Close;
+
+    let farewell = serde_json::to_string(&Frame::Close(Close {
+        code: close_codes::RELEASED,
+        reason: Some("leaving".into()),
+    }))
+    .expect("the close encodes");
+    let options = SpawnOptions::new([
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "printf '%s\\n' \"$1\"; exec sleep 600".to_owned(),
+        "sh".to_owned(),
+        farewell,
+    ]);
+    let (port, launched) = spawn_port(SpawnOptions {
+        terminate_grace: Duration::from_millis(200),
+        ..options
+    })
+    .expect("the argv names a command");
+
+    let (_session, driver) = Session::spawn(port, conformance_options(conformance_a()));
+    let closure = tokio::time::timeout(Duration::from_secs(20), driver)
+        .await
+        .expect("the child's close ends the session")
+        .expect("the driver did not panic");
+    assert_eq!(closure.reason.as_deref(), Some("leaving"));
+
+    // `exited`, not `terminate`: nobody asks for the escalation here.
+    let exit = tokio::time::timeout(Duration::from_secs(10), launched.exited()).await;
+    if exit.is_err() {
+        launched.kill();
+    }
+    let status = exit.expect("expected the hung child to be escalated | received: still running");
+    assert_eq!(status.signal, Some(15), "expected SIGTERM: {status}");
+}
+
+/// Dropping the port ends the session as surely as closing it does.
+#[cfg(unix)]
+#[tokio::test]
+async fn dropping_the_port_escalates_a_child_that_stays() {
+    let (port, launched) = spawn_port(SpawnOptions {
+        terminate_grace: Duration::from_millis(200),
+        ..SpawnOptions::new(["/bin/sh", "-c", "exec sleep 600"])
+    })
+    .expect("the argv names a command");
+    drop(port);
+
+    let exit = tokio::time::timeout(Duration::from_secs(10), launched.exited()).await;
+    if exit.is_err() {
+        launched.kill();
+    }
+    let status = exit.expect("expected the child to be escalated | received: still running");
+    assert_eq!(status.signal, Some(15), "expected SIGTERM: {status}");
+}
+
 #[tokio::test]
 async fn a_command_that_does_not_exist_names_what_the_launcher_observed() {
     let (port, launched) = spawn_port(SpawnOptions::new([
