@@ -164,7 +164,7 @@ pub(super) fn open_existing_file(
     policy: &CompiledPolicy,
     path: &Path,
 ) -> Result<File, RemoteError> {
-    open_existing_file_with_hook(policy, path, &NoopOpenHook)
+    open_existing_file_with_hook(policy, path, || {})
 }
 
 /// Opens a directory once and returns a relative directory capability only
@@ -180,7 +180,7 @@ pub(super) fn open_directory(
     policy: &CompiledPolicy,
     path: &Path,
 ) -> Result<BoundDir, RemoteError> {
-    open_directory_with_hook(policy, path, &NoopOpenHook)
+    open_directory_with_hook(policy, path, || {})
 }
 
 /// Opens and checks an optional directory, returning `None` when the target or
@@ -227,7 +227,7 @@ pub(super) fn verified_parent(
     path: &Path,
     create_missing: bool,
 ) -> Result<VerifiedParent, RemoteError> {
-    verified_parent_with_hook(policy, path, create_missing, &NoopOpenHook)
+    verified_parent_with_hook(policy, path, create_missing, || {})
 }
 
 /// Returns a checked parent capability when every parent component currently
@@ -252,23 +252,15 @@ pub(super) fn verified_parent_if_present(
     bind_verified_parent(policy, path, opened, &missing, leaf, false)
 }
 
-trait OpenHook {
-    fn after_resolution(&self);
-}
-
-struct NoopOpenHook;
-
-impl OpenHook for NoopOpenHook {
-    fn after_resolution(&self) {}
-}
-
+/// [`open_existing_file`], with a step between the policy check and the open
+/// so a test can swap the path there.
 fn open_existing_file_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<File, RemoteError> {
     policy.check(path)?;
-    hook.after_resolution();
+    after_resolution();
     let file = open_read(path).map_err(|error| open_error(path, error))?;
     check_file_handle(policy, path, &file)?;
     Ok(file)
@@ -277,10 +269,10 @@ fn open_existing_file_with_hook(
 fn open_directory_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<BoundDir, RemoteError> {
     policy.check(path)?;
-    hook.after_resolution();
+    after_resolution();
     let dir = Dir::open_ambient_dir(path, ambient_authority())
         .map_err(|error| open_error(path, error))?;
     bind_opened_directory(policy, path, dir)
@@ -290,12 +282,12 @@ fn verified_parent_with_hook(
     policy: &CompiledPolicy,
     path: &Path,
     create_missing: bool,
-    hook: &dyn OpenHook,
+    after_resolution: impl FnOnce(),
 ) -> Result<VerifiedParent, RemoteError> {
     policy.check(path)?;
     let target = absolute_normalized(path)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
-    hook.after_resolution();
+    after_resolution();
 
     let opened = Dir::open_ambient_dir(&ancestor, ambient_authority())
         .map_err(|error| open_error(&ancestor, error))?;
@@ -782,20 +774,6 @@ mod tests {
     use crate::test_support::scratch_dir;
 
     #[cfg(unix)]
-    struct SwapAncestor {
-        link: PathBuf,
-        replacement: PathBuf,
-    }
-
-    #[cfg(unix)]
-    impl OpenHook for SwapAncestor {
-        fn after_resolution(&self) {
-            std::fs::remove_file(&self.link).unwrap();
-            std::os::unix::fs::symlink(&self.replacement, &self.link).unwrap();
-        }
-    }
-
-    #[cfg(unix)]
     struct RenameAfterBind {
         from: PathBuf,
         to: PathBuf,
@@ -816,7 +794,7 @@ mod tests {
         CompiledPolicy,
         PathBuf,
         PathBuf,
-        SwapAncestor,
+        impl FnOnce(),
     ) {
         let scratch = scratch_dir(name);
         let root = scratch.join("root");
@@ -835,20 +813,21 @@ mod tests {
         .compile()
         .unwrap();
         let requested = link.join("secret.txt");
-        let hook = SwapAncestor {
-            link,
-            replacement: outside.clone(),
+        let replacement = outside.clone();
+        let swap_ancestor = move || {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&replacement, &link).unwrap();
         };
-        (scratch, policy, requested, outside, hook)
+        (scratch, policy, requested, outside, swap_ancestor)
     }
 
     #[cfg(unix)]
     #[test]
     fn rejects_file_open_when_a_checked_ancestor_swaps_outside() {
-        let (_scratch, policy, requested, _outside, hook) =
+        let (_scratch, policy, requested, _outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-file-swap");
 
-        let error = open_existing_file_with_hook(&policy, &requested, &hook).unwrap_err();
+        let error = open_existing_file_with_hook(&policy, &requested, swap_ancestor).unwrap_err();
 
         assert_eq!(error.details.unwrap()["kind"], "path_access");
     }
@@ -856,11 +835,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn rejects_directory_open_when_a_checked_ancestor_swaps_outside() {
-        let (_scratch, policy, requested, _outside, hook) =
+        let (_scratch, policy, requested, _outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-directory-swap");
         let directory = requested.parent().unwrap();
 
-        let error = match open_directory_with_hook(&policy, directory, &hook) {
+        let error = match open_directory_with_hook(&policy, directory, swap_ancestor) {
             Ok(_) => panic!("the swapped directory must be rejected"),
             Err(error) => error,
         };
@@ -871,11 +850,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn refuses_to_create_below_an_ancestor_that_swaps_outside() {
-        let (_scratch, policy, requested, outside, hook) =
+        let (_scratch, policy, requested, outside, swap_ancestor) =
             swapped_policy_fixture("filesystem-capability-parent-swap");
         let missing = requested.parent().unwrap().join("new/note.txt");
 
-        let error = match verified_parent_with_hook(&policy, &missing, true, &hook) {
+        let error = match verified_parent_with_hook(&policy, &missing, true, swap_ancestor) {
             Ok(_) => panic!("the swapped parent must be rejected"),
             Err(error) => error,
         };

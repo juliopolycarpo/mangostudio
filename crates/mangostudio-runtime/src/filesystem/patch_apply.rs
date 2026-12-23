@@ -79,16 +79,6 @@ enum PlannedOperation {
     },
 }
 
-trait CommitHook {
-    fn after_final_policy_check(&self);
-}
-
-struct NoopCommitHook;
-
-impl CommitHook for NoopCommitHook {
-    fn after_final_policy_check(&self) {}
-}
-
 /// Plans, revalidates, and commits a multi-file patch under every Mango path lock.
 ///
 /// The lock set serializes Mango mutations only. The tool contract requires the
@@ -262,23 +252,18 @@ fn commit_revalidated(
     revalidated_mtimes: &[Option<f64>],
     cancel: &CancellationToken,
 ) -> Result<Value, RemoteError> {
-    commit_revalidated_with_hook(
-        service,
-        params,
-        planned,
-        revalidated_mtimes,
-        cancel,
-        &NoopCommitHook,
-    )
+    commit_revalidated_with_hook(service, params, planned, revalidated_mtimes, cancel, || {})
 }
 
+/// [`commit_revalidated`], with a step between the last policy check and the
+/// first write so a test can swap a path there.
 fn commit_revalidated_with_hook(
     service: &Service,
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
     revalidated_mtimes: &[Option<f64>],
     cancel: &CancellationToken,
-    hook: &dyn CommitHook,
+    after_final_policy_check: impl FnOnce(),
 ) -> Result<Value, RemoteError> {
     let paths: Vec<_> = planned.iter().flat_map(operation_paths).collect();
     let borrowed_paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
@@ -288,7 +273,7 @@ fn commit_revalidated_with_hook(
         &borrowed_paths,
         cancel,
     )?;
-    hook.after_final_policy_check();
+    after_final_policy_check();
 
     let mut writes = vec![None; planned.len()];
     let mut move_hashes = vec![None; planned.len()];
@@ -920,20 +905,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    struct SwapAfterFinalPolicyCheck {
-        link: PathBuf,
-        replacement: PathBuf,
-    }
-
-    #[cfg(unix)]
-    impl CommitHook for SwapAfterFinalPolicyCheck {
-        fn after_final_policy_check(&self) {
-            fs::remove_file(&self.link).unwrap();
-            std::os::unix::fs::symlink(&self.replacement, &self.link).unwrap();
-        }
-    }
-
     #[tokio::test]
     async fn commits_add_update_delete_and_move_then_records_snapshots() {
         let (home, service) = fixture();
@@ -1494,9 +1465,9 @@ mod tests {
         let cancel = CancellationToken::new();
         let planned = plan_operations(&service, &parameters, &cancel).unwrap();
         let revalidated = revalidate_operations(&service, &parameters, &planned, &cancel).unwrap();
-        let hook = SwapAfterFinalPolicyCheck {
-            link: link.clone(),
-            replacement: outside.clone(),
+        let swap_link = || {
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
         };
 
         let error = commit_revalidated_with_hook(
@@ -1505,7 +1476,7 @@ mod tests {
             &planned,
             &revalidated,
             &cancel,
-            &hook,
+            swap_link,
         )
         .unwrap_err();
 
