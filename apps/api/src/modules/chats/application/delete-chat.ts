@@ -3,6 +3,8 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
+import { releaseAttachmentFiles } from '../../attachments/application/attachment-storage';
+import { listChatAttachmentPaths } from '../../attachments/infrastructure/attachment-repository';
 import { externalSessionManager } from '../../external-agents/application/external-session-manager';
 import {
   listChatCheckpointBlobKeys,
@@ -42,6 +44,7 @@ export async function deleteChatUseCase(
   const imageFilenames = owned
     ? await listChatGeneratedImageFilenames(db, input.chatId)
     : new Set<string>();
+  const attachmentPaths = owned ? await listChatAttachmentPaths(db, input.chatId) : [];
   if (owned) {
     // Not awaited: the live turn is told and the session unregistered
     // synchronously, and only the vendor's own close call is left in flight.
@@ -68,4 +71,5 @@ export async function deleteChatUseCase(
       error: error instanceof Error ? error.message : String(error),
     });
   });
+  await releaseAttachmentFiles(attachmentPaths);
 }
