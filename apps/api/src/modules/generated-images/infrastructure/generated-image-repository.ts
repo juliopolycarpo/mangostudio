@@ -3,6 +3,7 @@ import type { GalleryItem } from '@mangostudio/shared/types';
 import { type Kysely, sql } from 'kysely';
 
 import type { Database, GeneratedImageSelect } from '../../../db/types';
+import { safeJsonParse } from '../../../lib/safe-parse';
 import {
   type GalleryCursor,
   type GalleryEntry,
@@ -33,19 +34,6 @@ function serializeMetadata(metadata: Record<string, unknown> | null | undefined)
   return metadata ? JSON.stringify(metadata) : null;
 }
 
-function parseMetadata(raw: string | null): Record<string, unknown> | undefined {
-  if (!raw) return undefined;
-
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function mapGeneratedImage(row: GeneratedImageSelect): GeneratedImageArtifact {
   return {
     id: row.id,
@@ -57,7 +45,7 @@ function mapGeneratedImage(row: GeneratedImageSelect): GeneratedImageArtifact {
     toolCallId: row.toolCallId ?? undefined,
     modelName: row.modelName ?? undefined,
     generationTime: row.generationTime ?? undefined,
-    metadata: parseMetadata(row.metadataJson),
+    metadata: safeJsonParse(row.metadataJson) ?? undefined,
   };
 }
 

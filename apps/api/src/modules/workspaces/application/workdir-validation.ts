@@ -8,6 +8,7 @@ import { WorkspacePathError } from '@mangostudio/shared/runtime-contract';
 import type { WorkdirValidationReason } from '@mangostudio/shared/workspaces';
 
 import { getRuntimeClient } from '../../../services/runtime-client';
+import { detailString } from '../../../services/runtime-client/remote-error-details';
 
 export class WorkdirValidationError extends Error {
   readonly code = 'VALIDATION';
@@ -59,9 +60,4 @@ function mapValidateFailure(error: unknown): Error {
   if (error instanceof WorkspacePathError) return error;
   if (error instanceof Error) return error;
   return new Error(String(error));
-}
-
-function detailString(error: RemoteError, key: string): string | undefined {
-  const value = error.details?.[key];
-  return typeof value === 'string' ? value : undefined;
 }
