@@ -180,6 +180,10 @@ impl PtySpawner for RecordingPtySpawner {
     }
 }
 
+/// A session that stays open and never carries a frame.
+///
+/// Dropping the driver would close it, and the consent watcher answers that by
+/// closing the terminals. So the driver is leaked, for the length of one test.
 fn fake_session() -> Session {
     let (port, _peer) = port_pair();
     let options = SessionOptions::new(PeerInfo {
@@ -187,7 +191,9 @@ fn fake_session() -> Session {
         version: "0.1.0".into(),
         role: "runtime".into(),
     });
-    Session::open(port, options).0
+    let (session, driver) = Session::open(port, options);
+    std::mem::forget(driver);
+    session
 }
 
 fn prepared_service() -> (ScratchDir, Arc<Service>, Arc<Mutex<RecordingPtyState>>) {
