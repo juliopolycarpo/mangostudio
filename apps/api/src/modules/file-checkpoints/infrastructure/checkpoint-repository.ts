@@ -147,41 +147,30 @@ export async function releaseCheckpointBlobs(
   }
 }
 
+/**
+ * Drops a chat's oldest checkpointed messages until it is within the message
+ * and byte limits. It checks the size of every blob the chat has, so call it
+ * once after a batch of rows, not after each one.
+ */
 export async function enforceChatRetention(db: Kysely<Database>, chatId: string): Promise<void> {
   // Every message, reverted or not: reverted rows still pin blobs on disk, so
   // leaving them out would make the byte budget unreclaimable.
-  const rows = await db
+  const messages = await db
     .selectFrom('file_checkpoints')
-    .select(['messageId', 'createdAt'])
+    .select('messageId')
     .where('chatId', '=', chatId)
+    .groupBy('messageId')
+    .orderBy((eb) => eb.fn.min('createdAt'))
+    .orderBy((eb) => eb.fn.min('id'))
     .execute();
+  const excess = Math.max(0, messages.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);
 
-  const earliestByMessage = new Map<string, number>();
-  for (const row of rows) {
-    const prev = earliestByMessage.get(row.messageId);
-    if (prev === undefined || row.createdAt < prev) {
-      earliestByMessage.set(row.messageId, row.createdAt);
-    }
-  }
-
-  const messagesByAge = [...earliestByMessage.entries()]
-    .sort((left, right) => left[1] - right[1])
-    .map(([messageId]) => messageId);
-
-  if (messagesByAge.length > MAX_CHECKPOINT_MESSAGES_PER_CHAT) {
-    const toDrop = messagesByAge.slice(0, messagesByAge.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);
-    for (const messageId of toDrop) {
-      await deleteMessageCheckpoints(db, chatId, messageId);
-    }
-  }
-
-  let totalBytes = await sumChatBlobBytes(db, chatId);
-  if (totalBytes <= MAX_CHECKPOINT_BYTES_PER_CHAT) return;
-
-  for (const messageId of messagesByAge) {
-    if (totalBytes <= MAX_CHECKPOINT_BYTES_PER_CHAT) break;
+  for (const { messageId } of messages.slice(0, excess)) {
     await deleteMessageCheckpoints(db, chatId, messageId);
-    totalBytes = await sumChatBlobBytes(db, chatId);
+  }
+  for (const { messageId } of messages.slice(excess)) {
+    if ((await sumChatBlobBytes(db, chatId)) <= MAX_CHECKPOINT_BYTES_PER_CHAT) break;
+    await deleteMessageCheckpoints(db, chatId, messageId);
   }
 }
 
