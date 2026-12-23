@@ -213,6 +213,9 @@ session.onClose(({ code, reason, fatal }) => {
 await session.close(4000, 'released');
 ```
 
+The codec writes a lone surrogate in any string, such as a message cut in the middle of an emoji,
+as U+FFFD: a Rust peer cannot decode one and would close the session with `4400`.
+
 Use the contract helper for typed calls; the raw API is for tooling and for the reserved
 `rpc.*` space, of which the protocol defines one method:
 

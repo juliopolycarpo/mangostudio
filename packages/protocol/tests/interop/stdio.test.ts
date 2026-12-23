@@ -44,6 +44,19 @@ describeInterop('interop: stdio (TypeScript launches, Rust serves)', () => {
     expect(status?.signal).toBeNull();
   }, 60_000);
 
+  it('keeps the session open when a string holds a lone surrogate', async () => {
+    const peer = spawnPort({ argv: [await peerBinary(), '--stdio'] });
+    const session = new Session(peer.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });
+    try {
+      expect(await session.request('test.echo', { text: 'cut \ud83e' })).toEqual({
+        text: 'cut \ufffd',
+      });
+    } finally {
+      session.closeNow(CLOSE_CODES.RELEASED, 'interop done');
+      await peer.terminate();
+    }
+  }, 60_000);
+
   it('serves a session that pinned itself to the minor before this one', async () => {
     // The plain 1.0 half of the negotiation, against a peer built from this
     // branch: the wire minor moved, so a peer that never learned about it has

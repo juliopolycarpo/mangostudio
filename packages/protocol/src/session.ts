@@ -286,7 +286,8 @@ export class Session {
       MIN_OPEN_STREAM_KEYS
     );
     this.#handlerGraceMs = options.handlerGraceMs ?? DEFAULT_HANDLER_GRACE_MS;
-    this.#requestIdPrefix = options.requestIdPrefix ?? 'r';
+    // The codec replaces lone surrogates, and the answer has to match the id kept here.
+    this.#requestIdPrefix = (options.requestIdPrefix ?? 'r').replace(/\p{Surrogate}/gu, '\ufffd');
     for (const [method, handler] of Object.entries(options.handlers ?? {})) {
       this.#handlers.set(method, handler);
     }

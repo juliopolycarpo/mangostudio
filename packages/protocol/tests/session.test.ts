@@ -5,7 +5,9 @@ import { CodecError, RemoteError, RESERVED_ERROR_CODES } from '../src/errors';
 import type { Port, PortClosure } from '../src/port';
 import type { Frame, HelloFrame } from '../src/schemas/frames';
 import { isSessionClosedRequestError, Session, type SessionOptions } from '../src/session';
+import { rejectionOf } from '../src/testing/rejection';
 import { createInProcessPortPair } from '../src/transports/in-process';
+import { createNdjsonPort, type NdjsonPortHandle } from '../src/transports/ndjson-port';
 import { PROTOCOL_MINOR } from '../src/version';
 
 const HUB: SessionOptions['peer'] = { name: 'hub', version: '1.0.0', role: 'hub' };
@@ -113,6 +115,20 @@ function pair(options: Partial<SessionOptions> = {}) {
     handlers: { 'test.echo': (params) => params },
   });
   return { ports, hub, runtime };
+}
+
+/** Two NDJSON ports wired back to back, so each side reads the bytes the other wrote. */
+function createBytePortPair(): { readonly a: Port; readonly b: Port } {
+  const portWritingTo = (far: () => NdjsonPortHandle): NdjsonPortHandle =>
+    createNdjsonPort({
+      sink: {
+        write: (bytes) => queueMicrotask(() => far().feed(bytes)),
+        end: () => queueMicrotask(() => far().eof()),
+      },
+    });
+  const a: NdjsonPortHandle = portWritingTo(() => b);
+  const b: NdjsonPortHandle = portWritingTo(() => a);
+  return { a: a.port, b: b.port };
 }
 
 function tick(ms = 5): Promise<void> {
@@ -635,6 +651,46 @@ describe('Session requests', () => {
     }
   });
 
+  describe('a result JSON drops, over a byte stream', () => {
+    const results: [string, unknown][] = [
+      ['a function', () => 1],
+      ['a symbol', Symbol('token')],
+      ['an object whose toJSON returns nothing', { toJSON: () => undefined }],
+    ];
+
+    for (const [name, result] of results) {
+      it(`is answered with INTERNAL and keeps the session open: ${name}`, async () => {
+        const ports = createBytePortPair();
+        const responder = new Session(ports.b, {
+          peer: RUNTIME,
+          livenessIntervalMs: false,
+          handlers: { 'test.dropped': () => result, 'test.echo': (params) => params },
+        });
+        const requester = new Session(ports.a, { peer: HUB, livenessIntervalMs: false });
+        expect(await rejectionOf(requester.request('test.dropped', {}))).toMatchObject({
+          code: RESERVED_ERROR_CODES.INTERNAL,
+          message: expect.stringMatching(/res\.result is .*expected a JSON value/),
+        });
+        expect(await requester.request('test.echo', 'still open')).toBe('still open');
+        requester.closeNow();
+        responder.closeNow();
+      });
+    }
+
+    it('is null when the handler returns undefined', async () => {
+      const ports = createBytePortPair();
+      const responder = new Session(ports.b, {
+        peer: RUNTIME,
+        livenessIntervalMs: false,
+        handlers: { 'test.void': () => undefined },
+      });
+      const requester = new Session(ports.a, { peer: HUB, livenessIntervalMs: false });
+      expect(await requester.request('test.void', {})).toBeNull();
+      requester.closeNow();
+      responder.closeNow();
+    });
+  });
+
   it('answers a duplicate in-flight id with INVALID_REQUEST and keeps the first running', async () => {
     const ports = createInProcessPortPair();
     const recorder = new FrameRecorder(ports.b);
@@ -660,6 +716,17 @@ describe('Session requests', () => {
     const answered = await recorder.until((frame) => frame.type === 'res');
     expect(answered).toMatchObject({ id: 'dup', result: 'done' });
     session.closeNow();
+  });
+
+  it('settles a request whose id prefix holds a lone surrogate', async () => {
+    const { hub, runtime } = pair({ requestIdPrefix: 'cut\ud83e' });
+    const answer = await Promise.race([
+      hub.request('test.echo', 'answered'),
+      tick(1000).then(() => 'no answer'),
+    ]);
+    expect(answer).toBe('answered');
+    hub.closeNow();
+    runtime.closeNow();
   });
 
   it('ignores a response for an unknown id', async () => {

@@ -160,27 +160,42 @@ impl<Tx: PortTx, Rx: PortRx> SessionDriver<Tx, Rx> {
         // valid and within the ceiling, and a port that trusts that promise —
         // a clone-mode `MemoryPort`, say — would otherwise put an invalid
         // `PeerInfo`, or an oversized capability object, straight on the wire.
+        let mut held = Vec::new();
         let failure = match self.shared.assert_fits(&hello, "The hello") {
             Err(error) => Some(on_refused_hello(&self.shared, error)),
-            Ok(()) => tokio::select! {
-                biased;
-                // The transport can also go away between construction and the
-                // first send: a peer that refuses the credential closes the
-                // socket the moment it opens.
-                outcome = self.tx.send(hello) => {
-                    refused_hello(outcome).map(|error| on_refused_hello(&self.shared, error))
+            Ok(()) => {
+                let send = self.tx.send(hello);
+                tokio::pin!(send);
+                tokio::select! {
+                    biased;
+                    // The transport can also go away between construction and
+                    // the first send: a peer that refuses the credential
+                    // closes the socket the moment it opens.
+                    outcome = &mut send => {
+                        refused_hello(outcome).map(|error| on_refused_hello(&self.shared, error))
+                    }
+                    () = &mut handshake_deadline => Some(on_handshake_timeout(
+                        &self.shared,
+                        self.handshake_timeout,
+                        "accept this side's hello",
+                    )),
+                    reason = close_requested(&mut self.commands, &mut held) => {
+                        // The hello gets the grace every other queued frame
+                        // gets on a close, and is dropped after it.
+                        let _ = tokio::time::timeout(CLOSE_FLUSH_GRACE, &mut send).await;
+                        Some(reason)
+                    }
                 }
-                () = &mut handshake_deadline => Some(on_handshake_timeout(
-                    &self.shared,
-                    self.handshake_timeout,
-                    "accept this side's hello",
-                )),
-            },
+            }
         };
         let (writer, mut send_failed) = Writer::spawn(self.tx);
         if let Some(reason) = failure {
             return teardown::teardown(self.shared, self.pending, self.tracking, reason, writer)
                 .await;
+        }
+        for command in held {
+            // Never a teardown: `close_requested` holds back everything else.
+            let _ = on_command(command, &mut self.pending, &writer);
         }
 
         // self.tx has been moved into the writer, so the rest of this loop
@@ -481,6 +496,21 @@ fn on_command<Tx: PortTx>(
     }
 }
 
+/// Waits for a close while the hello is still being sent, keeping every other
+/// command in `held`: nothing may overtake the hello (§5.1).
+async fn close_requested(
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    held: &mut Vec<Command>,
+) -> Teardown {
+    while let Some(command) = commands.recv().await {
+        match command {
+            Command::Close { code, reason } => return Teardown::Local { code, reason },
+            other => held.push(other),
+        }
+    }
+    std::future::pending().await
+}
+
 /// Hands `handle` every command already queued in `commands` when this is
 /// called, in order, and none sent after: the count is taken up front, so a
 /// sender that keeps the channel busy — a flood of emits from another task,
@@ -553,6 +583,29 @@ fn on_handshake_timeout(shared: &Shared, handshake_timeout: Duration, missed: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn close_requested_returns_the_close_and_holds_back_the_rest() {
+        let (sender, mut commands) = mpsc::unbounded_channel();
+        let close = Command::Close {
+            code: close_codes::RELEASED,
+            reason: Some("bye".into()),
+        };
+        for command in [Command::Send(Frame::Ping), close] {
+            assert!(sender.send(command).is_ok(), "the receiver is alive");
+        }
+        let mut held = Vec::new();
+        let reason = close_requested(&mut commands, &mut held).await;
+        assert!(
+            matches!(&reason, Teardown::Local { code: close_codes::RELEASED, reason: Some(text) } if text == "bye"),
+            "expected the close that was asked for"
+        );
+        assert!(
+            matches!(held.as_slice(), [Command::Send(Frame::Ping)]),
+            "expected the ping to be held back; received {} commands",
+            held.len()
+        );
+    }
 
     #[test]
     fn drain_queued_hands_over_the_backlog_in_order_and_stops_there() {

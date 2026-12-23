@@ -66,11 +66,81 @@ function reasonOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'unknown cause';
 }
 
+/** The required member of a frame whose value the application chooses freely. */
+function applicationMember(frame: Frame): readonly [name: string, value: unknown] | undefined {
+  switch (frame.type) {
+    case 'req':
+      return ['params', frame.params];
+    case 'res':
+      return ['result', frame.result];
+    case 'evt':
+      return ['payload', frame.payload];
+    default:
+      return undefined;
+  }
+}
+
+/** True when `JSON.stringify` leaves the member out instead of writing a value for it. */
+function isDroppedByJson(name: string, value: unknown): boolean {
+  switch (typeof value) {
+    case 'undefined':
+    case 'symbol':
+      return true;
+    case 'object':
+    case 'function': {
+      if (value === null) return false;
+      // A plain object is always written; only these are worth encoding twice.
+      const mayVanish = typeof value === 'function' || 'toJSON' in value;
+      return mayVanish && JSON.stringify({ [name]: value }) === '{}';
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Refuses a frame JSON would write without a member the schema requires. The
+ * schema check cannot see it: the member is there until it is encoded, and the
+ * peer would close the session over the frame that arrived.
+ */
+function assertNothingDropped(frame: Frame): void {
+  const member = applicationMember(frame);
+  if (member === undefined || !isDroppedByJson(...member)) return;
+  const [name, value] = member;
+  throw new CodecError(
+    'schema',
+    `${frame.type}.${name} is of type ${typeof value} and has no JSON encoding; expected a JSON value`,
+    { frameType: frame.type }
+  );
+}
+
+/**
+ * One JSON escape: a lone surrogate's, which is captured, or any other. Taking
+ * the others too keeps the second half of an escaped backslash from being read
+ * as the start of a `\u` that is plain text.
+ */
+const JSON_ESCAPE = /\\(?:(ud[89a-f][0-9a-f]{2})|[^])/g;
+
+/**
+ * Replaces lone surrogates in JSON text with U+FFFD. A frame is UTF-8 (§3),
+ * which cannot carry one, and a peer whose strings are UTF-8 refuses the escape
+ * `JSON.stringify` writes for it, which closes the session. A whole pair is
+ * never escaped, so every such escape left in the text is a lone one.
+ */
+function replaceLoneSurrogates(json: string): string {
+  if (!json.includes('\\ud')) return json;
+  return json.replace(JSON_ESCAPE, (escape: string, surrogate: string | undefined) =>
+    surrogate === undefined ? escape : '\ufffd'
+  );
+}
+
 /** Compact JSON, or a `schema` refusal when the frame holds a value JSON cannot carry. */
 function serialise(frame: Frame): string {
   try {
-    return JSON.stringify(frame);
+    assertNothingDropped(frame);
+    return replaceLoneSurrogates(JSON.stringify(frame));
   } catch (cause) {
+    if (cause instanceof CodecError) throw cause;
     throw new CodecError(
       'schema',
       `frame is not JSON-serialisable: ${reasonOf(cause)}; expected a frame of plain JSON values`

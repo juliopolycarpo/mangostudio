@@ -856,6 +856,32 @@ impl Terminator {
     }
 }
 
+/// Starts the termination sequence once the last part of the port is dropped.
+///
+/// A session ended by the peer's own `close`, or whose driver was aborted,
+/// never reaches [`PortTx::close`], and a child that keeps its stdout open
+/// never gives the receive half a closure either.
+#[derive(Debug)]
+struct PortLease {
+    terminator: Arc<Terminator>,
+}
+
+impl PortLease {
+    fn new(terminator: Arc<Terminator>) -> Arc<Self> {
+        Arc::new(Self { terminator })
+    }
+}
+
+impl Drop for PortLease {
+    fn drop(&mut self) {
+        // `start` runs once, and without a runtime it would only record that it
+        // gave up. Leave it to a later `terminate`, which can still run it.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.terminator.start();
+        }
+    }
+}
+
 /// The exit status if it lands inside `grace`; `None` when the grace ran out
 /// or the watch's sender is gone — both read the same to a caller waiting for
 /// an exit that is not coming.
@@ -1109,11 +1135,14 @@ pub fn last_non_empty_line(text: &str) -> Option<String> {
 ///
 /// Closing it starts that sequence, and so does the port closing on its own:
 /// a refused line or a stdout the child ended means the session is over either
-/// way, and the child has to follow.
+/// way, and the child has to follow. Dropping it, or both of its halves, does
+/// the same.
 #[derive(Debug)]
 pub struct SpawnPort {
     kind: PortKind,
-    terminator: Arc<Terminator>,
+    /// Declared last, here and in both halves, so the child's stdin is already
+    /// closed when the sequence starts.
+    lease: Arc<PortLease>,
 }
 
 #[derive(Debug)]
@@ -1129,7 +1158,7 @@ impl SpawnPort {
     fn live(port: NdjsonPort<ChildStdout, ChildStdin>, terminator: Arc<Terminator>) -> Self {
         Self {
             kind: PortKind::Live(Box::new(port)),
-            terminator,
+            lease: PortLease::new(terminator),
         }
     }
 
@@ -1140,7 +1169,7 @@ impl SpawnPort {
             } else {
                 why
             }),
-            terminator,
+            lease: PortLease::new(terminator),
         }
     }
 }
@@ -1163,24 +1192,24 @@ impl Port for SpawnPort {
                 (
                     SpawnPortTx {
                         inner: Some(tx),
-                        terminator: Arc::clone(&self.terminator),
+                        lease: Arc::clone(&self.lease),
                     },
                     SpawnPortRx {
                         inner: Some(rx),
                         closure: None,
-                        terminator: self.terminator,
+                        lease: self.lease,
                     },
                 )
             }
             PortKind::Unspawned(why) => (
                 SpawnPortTx {
                     inner: None,
-                    terminator: Arc::clone(&self.terminator),
+                    lease: Arc::clone(&self.lease),
                 },
                 SpawnPortRx {
                     inner: None,
                     closure: Some(why),
-                    terminator: self.terminator,
+                    lease: self.lease,
                 },
             ),
         }
@@ -1191,7 +1220,7 @@ impl Port for SpawnPort {
 #[derive(Debug)]
 pub struct SpawnPortTx {
     inner: Option<NdjsonTx<ChildStdin>>,
-    terminator: Arc<Terminator>,
+    lease: Arc<PortLease>,
 }
 
 impl PortTx for SpawnPortTx {
@@ -1208,7 +1237,7 @@ impl PortTx for SpawnPortTx {
             // termination sequence.
             inner.close(code, reason).await;
         }
-        self.terminator.start();
+        self.lease.terminator.start();
     }
 }
 
@@ -1218,7 +1247,7 @@ pub struct SpawnPortRx {
     inner: Option<NdjsonRx<ChildStdout, ChildStdin>>,
     /// Why a child that never started has nothing to deliver; taken once.
     closure: Option<String>,
-    terminator: Arc<Terminator>,
+    lease: Arc<PortLease>,
 }
 
 impl PortRx for SpawnPortRx {
@@ -1235,7 +1264,7 @@ impl PortRx for SpawnPortRx {
         if matches!(item, Some(Inbound::Closed(_))) {
             // The child ended its stdout, or said something nobody could
             // read. Either way the session is over and the child follows.
-            self.terminator.start();
+            self.lease.terminator.start();
         }
         item
     }
@@ -1612,6 +1641,20 @@ mod tests {
         tokio::time::advance(Duration::from_millis(1)).await;
         tokio::task::yield_now().await;
         child.incomplete().await;
+    }
+
+    #[test]
+    fn a_port_dropped_without_a_runtime_leaves_the_sequence_to_terminate() {
+        let mut child = StalledChild::new();
+        drop(super::PortLease::new(Arc::clone(&child.terminator)));
+        observer_runtime().block_on(async {
+            child.terminator.start();
+            let signal = tokio::time::timeout(Duration::from_secs(1), child.signals.recv()).await;
+            assert!(
+                matches!(signal, Ok(Some(super::KillRequest::Terminate))),
+                "expected a later start to signal the child | received: {signal:?}"
+            );
+        });
     }
 
     #[tokio::test]
