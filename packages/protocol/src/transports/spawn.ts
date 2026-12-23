@@ -294,6 +294,13 @@ export function spawnPort(options: SpawnOptions, spawnChild: SpawnChild = spawn)
   // refused line or a stdout the child closed ends the session, and a child
   // that then ignores the end of its stdin must still be escalated.
   handle.port.onClosed(() => void terminate());
+  // A `close` frame ends the session, which then lets go of the port, so a child
+  // that hangs after it would never be escalated. Treat it as the end of the
+  // child's stdout, once every listener has seen the frame and the reads
+  // already queued behind it are delivered.
+  handle.port.onFrame((frame) => {
+    if (frame.type === 'close') void handle.drained().then(() => handle.eof());
+  });
 
   return {
     port: launcherPort(handle, terminate),

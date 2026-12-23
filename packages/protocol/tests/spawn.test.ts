@@ -467,6 +467,52 @@ describe('spawn launcher', () => {
     expect(outcome).toMatchObject({ exited: true });
   });
 
+  it('terminates a child that sends close and then hangs', async () => {
+    const peer = spawnPort({
+      argv: [
+        BUN,
+        '-e',
+        'process.stdout.write(process.argv[1] + "\\n"); process.on("SIGTERM", () => undefined); setInterval(() => undefined, 1000)',
+        '{"type":"close","code":4000,"reason":"leaving"}',
+      ],
+      terminateGraceMs: 100,
+      killGraceMs: 250,
+    });
+    try {
+      const session = new Session(peer.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });
+      const closure = await new Promise((resolve) => session.onClose(resolve));
+      expect(closure).toMatchObject({ code: CLOSE_CODES.RELEASED, reason: 'leaving' });
+
+      // `exited`, not `terminate`: nobody asks for the escalation here.
+      const outcome = await Promise.race([
+        peer.exited.then(() => 'exited'),
+        Bun.sleep(5_000).then(() => 'still running after 5000 ms'),
+      ]);
+      expect(outcome).toBe('exited');
+    } finally {
+      await peer.terminate();
+    }
+  }, 20_000);
+
+  it('delivers the reads queued behind a close frame before it closes the port', async () => {
+    const recording = new RecordingSpawn();
+    const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
+    const order: string[] = [];
+    peer.port.onFrame((frame) => order.push(frame.type));
+    peer.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+
+    recording.child.stdout.emit('data', Buffer.from('{"type":"close","code":4000}\n'));
+    recording.child.stdout.emit('data', Buffer.from('{"type":"ping"}\n'));
+    await waitFor(() => order.some((entry) => entry.startsWith('closure')), 1000);
+
+    expect(order).toEqual(['close', 'ping', 'closure:closed']);
+    expect(recording.child.stdin.writableEnded).toBe(true);
+    // The launcher ends stdin without a farewell: the peer has already said its own.
+    expect(recording.child.stdin.read()).toBeNull();
+    recording.child.emit('exit', 0, null);
+    await peer.terminate();
+  });
+
   it('resolves exited once, however often terminate is called', async () => {
     const peer = spawnPort({ argv: [BUN, ECHO_CHILD] });
     const session = new Session(peer.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });
