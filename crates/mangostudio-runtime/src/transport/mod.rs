@@ -279,11 +279,12 @@ pub(crate) fn build_host_with_restart(
         Arc::new(SystemClock),
         exclusivity.clone(),
     );
+    let source = ConsentSource::new(slot, mango_home.to_path_buf());
     let external_agents = crate::external_agents::service::production_supervisor(
         slot,
         mango_home,
         runtime_version,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
+        source.clone(),
     );
     let registry = crate::health::register(
         registry,
@@ -294,25 +295,12 @@ pub(crate) fn build_host_with_restart(
     );
     let registry = crate::workspace_methods::register(registry);
     let registry = crate::probing::register(registry);
-    let source = ConsentSource::new(slot, mango_home.to_path_buf());
-    let registry = crate::mcp::register(
-        registry,
-        runtime_version,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
-    );
-    let registry =
-        crate::filesystem::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::commands::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::terminal::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry =
-        crate::library::register(registry, ConsentSource::new(slot, mango_home.to_path_buf()));
-    let registry = crate::install::register(
-        registry,
-        ConsentSource::new(slot, mango_home.to_path_buf()),
-        mango_home,
-    );
+    let registry = crate::mcp::register(registry, runtime_version, source.clone());
+    let registry = crate::filesystem::register(registry, source.clone());
+    let registry = crate::commands::register(registry, source.clone());
+    let registry = crate::terminal::register(registry, source.clone());
+    let registry = crate::library::register(registry, source.clone());
+    let registry = crate::install::register(registry, source.clone(), mango_home);
     let registry = crate::external_agents::service::register(registry, external_agents);
     let registry = crate::update::register(registry, &update, exclusivity);
     // Last: its answer is the finished registry.

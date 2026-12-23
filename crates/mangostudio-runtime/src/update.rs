@@ -558,7 +558,8 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
             ),
         ));
     }
-    let bytes = STANDARD.decode(encoded).map_err(|_| {
+    // `STANDARD` refuses missing padding and stray trailing bits, so what decodes is canonical.
+    STANDARD.decode(encoded).map_err(|_| {
         refusal(
             "invalid_base64",
             format!(
@@ -566,17 +567,7 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
                 encoded.len()
             ),
         )
-    })?;
-    if STANDARD.encode(&bytes) != encoded {
-        return Err(refusal(
-            "invalid_base64",
-            format!(
-                "Runtime update chunk of {} encoded bytes is not canonical base64.",
-                encoded.len()
-            ),
-        ));
-    }
-    Ok(bytes)
+    })
 }
 
 fn session_id() -> io::Result<String> {

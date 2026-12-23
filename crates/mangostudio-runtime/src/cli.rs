@@ -9,7 +9,7 @@
 //! before a Tokio runtime is ever built — never inside one, which is what
 //! keeps every `std::fs` call in this module off a Tokio executor thread
 //! without a single `spawn_blocking`. Only the transport itself
-//! ([`crate::transport::stdio::run`], [`crate::transport::serve::run`],
+//! (`crate::transport::stdio::run`, [`crate::transport::serve::run`],
 //! [`crate::transport::connect::run`]) runs inside the runtime this module
 //! builds for it.
 
@@ -512,14 +512,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
         if let Some(error) = state.error.as_ref() {
             return report_error(args.json, &error.to_string());
         }
-        let pending_without_answer = state
-            .stored
-            .as_ref()
-            .and_then(|value| value.pointer("/setup/state"))
-            .and_then(serde_json::Value::as_str)
-            != Some("configured")
-            && state.stored.is_none();
-        if pending_without_answer {
+        if state.stored.is_none() {
             return report_error(
                 args.json,
                 "Nothing to answer with: pass --profile full|readonly|none before toggling audit, or set MANGOSTUDIO_RUNTIME_SETUP.",
@@ -741,9 +734,7 @@ fn run_stdio(env: &impl EnvSource, version: &str) -> i32 {
         eprintln!("mangostudio-runtime: could not install signal handlers.");
         return 1;
     };
-    let result = runtime.block_on(crate::transport::stdio::run_with_signals(
-        version, &home, signals,
-    ));
+    let result = runtime.block_on(crate::transport::stdio::run(version, &home, signals));
     shut_down(runtime);
     match result {
         Ok(code) => code,

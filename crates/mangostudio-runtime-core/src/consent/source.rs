@@ -37,6 +37,7 @@ use crate::runtime_home::{RuntimeSlot, read_runtime_slot_config};
 /// // No file on disk yet: `host` starts fully consented.
 /// assert!(source.refresh().shell);
 /// ```
+#[derive(Debug, Clone)]
 pub struct ConsentSource {
     slot: RuntimeSlot,
     mango_home: PathBuf,
