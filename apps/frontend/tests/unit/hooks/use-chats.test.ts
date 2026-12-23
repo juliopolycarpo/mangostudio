@@ -146,6 +146,41 @@ describe('useChats', () => {
       expect(result.current.currentChat).toEqual(CHAT_A);
     });
 
+    it('keeps the auto-selected chat open when another chat moves to the top', () => {
+      const listing = (data: Chat[]) =>
+        mockChatsQueryResult.mockReturnValue({
+          data,
+          isLoading: false,
+          error: null,
+          refetch: mockLoadChats,
+        });
+      listing([CHAT_A, CHAT_B]);
+      const { result, rerender } = renderHook(() => useChats());
+
+      listing([CHAT_B, CHAT_A]);
+      rerender();
+
+      expect(result.current.currentChatId).toBe(CHAT_A.id);
+      expect(result.current.currentChat).toEqual(CHAT_A);
+    });
+
+    it('auto-selects the next chat when the auto-selected one leaves the list', () => {
+      const listing = (data: Chat[]) =>
+        mockChatsQueryResult.mockReturnValue({
+          data,
+          isLoading: false,
+          error: null,
+          refetch: mockLoadChats,
+        });
+      listing([CHAT_A, CHAT_B]);
+      const { result, rerender } = renderHook(() => useChats());
+
+      listing([CHAT_B]);
+      rerender();
+
+      expect(result.current.currentChatId).toBe(CHAT_B.id);
+    });
+
     it('selectChat changes the active chat', () => {
       mockChatsQueryResult.mockReturnValue({
         data: [CHAT_A, CHAT_B],

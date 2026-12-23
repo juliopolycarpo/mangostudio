@@ -33,6 +33,7 @@ import type { MessagePart, ReasoningEffort } from '@mangostudio/shared/types';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
 import { invalidateChatFileCheckpoints } from '@/features/chat/hooks/use-chat-file-checkpoints';
 import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
 import { setChatTodos } from '@/features/chat/hooks/use-chat-todos';
@@ -327,12 +328,18 @@ export function useTextGeneration({
 }: UseTextGenerationOptions) {
   const queryClient = useQueryClient();
   const { t } = useI18n();
+  const { toast } = useToast();
   const pendingSubagentName = t.chat.feed.subagentPendingName;
   const stream = useChatStream({ currentChatId });
   const { appendOptimisticMessages, updateOptimisticMessage } = optimistic;
   const activeTurnRef = useRef<{ readonly chatId: string; readonly messageId: string } | null>(
     null
   );
+  /**
+   * A chat is being created for a turn that has no abort controller yet, so the
+   * controller cannot tell a second send that one is already on its way.
+   */
+  const creatingChatRef = useRef(false);
   /** The turn a stop has already been handed to the server for — see `handleStop`. */
   const stopRequestedRef = useRef<string | null>(null);
   /**
@@ -467,11 +474,12 @@ export function useTextGeneration({
 
   const runTurn = useCallback(
     async ({ prompt, toolIntent, attachmentIds, recovery, review }: RunTurnOptions) => {
-      if (stream.abortControllerRef.current) return;
+      if (stream.abortControllerRef.current || creatingChatRef.current) return;
       // Before anything is created or shown: the composer already refuses this,
       // and this is the backstop for any other way a turn can be started.
       if (isModelResolving && !getExternalRunnerTargetId?.()) return;
       setModelUnavailable(null);
+      stream.clearFallbackNotice();
       stream.setIsGenerating(true);
 
       let activeChatId = chats.currentChatId;
@@ -483,12 +491,26 @@ export function useTextGeneration({
       let activeEnvironmentId = chats.currentChat?.environmentId ?? null;
       let boundAgentSelection: { agentId: string; agentName?: string } | null = null;
       if (!activeChatId) {
-        const newChat = await chats.createChat();
-        activeChatId = newChat.id;
-        activeChatTitle = newChat.title;
-        activeEnvironmentId = newChat.environmentId ?? null;
-        createdChatDuringRequest = true;
-        boundAgentSelection = (await onChatCreated?.(newChat.id)) ?? null;
+        creatingChatRef.current = true;
+        try {
+          const newChat = await chats.createChat();
+          activeChatId = newChat.id;
+          activeChatTitle = newChat.title;
+          activeEnvironmentId = newChat.environmentId ?? null;
+          createdChatDuringRequest = true;
+          boundAgentSelection = (await onChatCreated?.(newChat.id)) ?? null;
+        } catch (error) {
+          console.error('[respond] Failed to start a chat for this message', error);
+          stream.setIsGenerating(false);
+          // The composer cleared on submit and nothing was sent. The text goes
+          // back to whichever chat is open now: the new one when only its setup
+          // failed, none when it was never created.
+          if (getComposerDraft(activeChatId) === '') setComposerDraft(activeChatId, prompt);
+          toast(resolveApiErrorMessage(error, t.chat.newChatFailed), 'error');
+          return;
+        } finally {
+          creatingChatRef.current = false;
+        }
       }
 
       const model = getActiveModel();
@@ -624,7 +646,7 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'context_info') {
-              stream.updateContextInfo(activeChatId, {
+              stream.seedContextInfo(activeChatId, {
                 estimatedInputTokens: chunk.estimatedInputTokens,
                 contextLimit: chunk.contextLimit,
                 estimatedUsageRatio: chunk.estimatedUsageRatio,
@@ -638,7 +660,11 @@ export function useTextGeneration({
             }
 
             if (chunk.type === 'fallback_notice') {
-              stream.setFallbackNotice({ from: chunk.from, to: chunk.to, reason: chunk.reason });
+              stream.setFallbackNotice(activeChatId, {
+                from: chunk.from,
+                to: chunk.to,
+                reason: chunk.reason,
+              });
             }
 
             if (chunk.type === 'todo_update') {
@@ -887,6 +913,7 @@ export function useTextGeneration({
       stream,
       pendingSubagentName,
       reconcilePendingTranscripts,
+      toast,
     ]
   );
 

@@ -15,12 +15,18 @@ import { formatMessage } from '@/lib/i18n-format';
 import { uploadChatAttachment } from '@/services/attachment-service';
 
 export interface ComposerAttachmentUploads {
-  /** Names currently in flight, so the composer can say what it is waiting on. */
+  /** The open chat's names currently in flight, so the composer can say what it is waiting on. */
   readonly uploading: readonly string[];
+  /** The open chat's last failure; one from another chat waits there. */
   readonly error: string | null;
   readonly clearError: () => void;
   /** Uploads every file and hands the finished attachments to the caller. */
   readonly upload: (files: readonly File[]) => void;
+}
+
+interface ChatUpload {
+  readonly chatId: string;
+  readonly name: string;
 }
 
 export function useComposerAttachments(
@@ -29,8 +35,12 @@ export function useComposerAttachments(
 ): ComposerAttachmentUploads {
   const { t } = useI18n();
   const labels = t.chat.input;
-  const [uploading, setUploading] = useState<readonly string[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  // Both name the chat they belong to: an upload outlives a chat switch.
+  const [inFlight, setInFlight] = useState<readonly ChatUpload[]>([]);
+  const [failure, setFailure] = useState<{
+    readonly chatId: string | null;
+    readonly message: string;
+  } | null>(null);
   // Read at call time so an upload started before a re-render still reports
   // into the current list rather than a captured one.
   const onUploadedRef = useRef(onUploaded);
@@ -40,12 +50,13 @@ export function useComposerAttachments(
     (files: readonly File[]) => {
       if (files.length === 0) return;
       if (!chatId) {
-        setError(labels.attachNeedsChat);
+        setFailure({ chatId, message: labels.attachNeedsChat });
         return;
       }
-      setError(null);
+      setFailure(null);
       const names = files.map((file) => file.name);
-      setUploading((current) => [...current, ...names]);
+      const started = names.map((name): ChatUpload => ({ chatId, name }));
+      setInFlight((current) => [...current, ...started]);
 
       void Promise.allSettled(
         files.map(async (file) => {
@@ -57,25 +68,31 @@ export function useComposerAttachments(
           return file.name;
         })
       ).then((results) => {
-        setUploading((current) => current.filter((name) => !names.includes(name)));
+        setInFlight((current) => current.filter((entry) => !started.includes(entry)));
         const failed = names.filter((_, index) => results[index]?.status === 'rejected');
         // One message names one file; several name the count through the same
         // template, because listing five rejected filenames in a composer hint
         // is not something anyone reads.
         if (failed.length > 0) {
-          setError(
-            formatMessage(labels.attachFailed, {
+          setFailure({
+            chatId,
+            message: formatMessage(labels.attachFailed, {
               name: failed.length === 1 ? failed[0] : failed.join(', '),
-            })
-          );
+            }),
+          });
         }
       });
     },
     [chatId, labels.attachFailed, labels.attachNeedsChat]
   );
 
-  const clearError = useCallback(() => setError(null), []);
-  return { uploading, error, clearError, upload };
+  const clearError = useCallback(() => setFailure(null), []);
+  return {
+    uploading: inFlight.filter((entry) => entry.chatId === chatId).map((entry) => entry.name),
+    error: failure !== null && failure.chatId === chatId ? failure.message : null,
+    clearError,
+    upload,
+  };
 }
 
 /**

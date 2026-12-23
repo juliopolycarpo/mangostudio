@@ -48,8 +48,15 @@ export function useChats() {
     fetchNextPage: fetchNextPage ?? (() => Promise.resolve()),
   });
 
-  // Derive effective chat ID: explicit selection takes precedence, otherwise auto-select first.
-  const effectiveChatId = currentChatId ?? (chats.length > 0 ? chats[0].id : null);
+  // With no explicit selection the newest chat opens, and stays open while it is
+  // listed: the list reorders whenever a turn lands anywhere on the account, and
+  // following its head would move the user to another chat mid-sentence.
+  const [autoSelectedChatId, setAutoSelectedChatId] = useState<string | null>(null);
+  if (currentChatId === null && !chats.some((chat) => chat.id === autoSelectedChatId)) {
+    const newestChatId = chats.length > 0 ? chats[0].id : null;
+    if (newestChatId !== autoSelectedChatId) setAutoSelectedChatId(newestChatId);
+  }
+  const effectiveChatId = currentChatId ?? autoSelectedChatId;
 
   const loadChats = useCallback(async () => {
     await refetch();
