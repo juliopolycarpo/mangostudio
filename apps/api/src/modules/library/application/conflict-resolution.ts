@@ -21,17 +21,14 @@ import {
 } from '@mangostudio/shared/library';
 
 import { getDb } from '../../../db/database';
-import {
-  assertRequestedProfileId,
-  ProfileMismatchError,
-  resolveActiveProfileId,
-} from '../../../lib/profile-context';
+import { resolveActiveProfileId } from '../../../lib/profile-context';
 import { LibraryRequestError } from '../domain/library-request-error';
 import {
   createDivergenceAckRepository,
   type DivergenceAckRepository,
 } from '../infrastructure/divergence-ack-repository';
 import { discoverLibraryResources } from './library-discovery';
+import { requireActiveProfileId } from './preview-request';
 
 export interface DivergenceAckDeps {
   repository: DivergenceAckRepository;
@@ -53,17 +50,6 @@ function resolveDeps(overrides: Partial<DivergenceAckDeps>): DivergenceAckDeps {
         })),
     now: overrides.now ?? Date.now,
   };
-}
-
-function activeProfileId(userId: string, requested?: string) {
-  try {
-    return assertRequestedProfileId(requested, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
 }
 
 /** Stable digest of an accepted divergence, independent of hash order. */
@@ -138,7 +124,7 @@ export async function acknowledgeDivergence(
   overrides: Partial<DivergenceAckDeps> = {}
 ): Promise<LibraryDivergenceAck> {
   const deps = resolveDeps(overrides);
-  const profileId = activeProfileId(userId, request.profileId);
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const ref = parseResourceKey(request.resourceKey);
   if (!ref) {
     throw new LibraryRequestError(422, `Invalid library resource key: "${request.resourceKey}".`);
@@ -233,7 +219,7 @@ export async function recordDivergenceAck(
   overrides: Partial<DivergenceAckDeps> = {}
 ): Promise<LibraryDivergenceAck> {
   const deps = resolveDeps(overrides);
-  const profileId = activeProfileId(userId, request.profileId);
+  const profileId = requireActiveProfileId(userId, request.profileId);
   if (!parseResourceKey(request.resourceKey)) {
     throw new LibraryRequestError(422, `Invalid library resource key: "${request.resourceKey}".`);
   }

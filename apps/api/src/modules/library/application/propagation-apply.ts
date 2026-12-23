@@ -40,7 +40,6 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { recordActivities } from '../../activity/application/record-activity';
@@ -56,6 +55,7 @@ import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import { requireActiveProfileId } from './preview-request';
 import { previewLibraryPropagation } from './propagation-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
@@ -176,14 +176,7 @@ async function runApply(
   request: PropagationApplyRequest,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
   const preview = await deps.preview(userId, request.request);
   // Both must match: the token pins which preview this answers, the state hash
   // pins the bytes it described. A file edited in another window between the

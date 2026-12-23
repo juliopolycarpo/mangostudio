@@ -17,19 +17,15 @@
  * have it.
  */
 
-import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   type AdapterStrategy,
   DEFAULT_DIRECTORY_HASH_DOMAIN_VERSION,
-  enabledLibraryLocations,
   type LibraryInstance,
   type LibraryLocationId,
   type LibraryLocationStatus,
   type LibraryResource,
   type LibraryResourceRef,
   type LibraryScanResult,
-  parseResourceKey,
   type PropagationBlockedReason,
   type PropagationDestination,
   type PropagationOutcome,
@@ -48,9 +44,7 @@ import {
 } from '@mangostudio/shared/library/host';
 
 import { getDb } from '../../../db/database';
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
 import { getRuntimeClient } from '../../../services/runtime-client';
-import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import {
   type AdapterCatalog,
   defaultAdapterCatalog,
@@ -64,7 +58,15 @@ import {
   findUnverifiedLibraryCopy,
 } from './conflict-resolution';
 import { environmentLibraryService } from './environment-library-service';
-import { compareText, hashJson, hashLibraryState, type LibraryStateSlice } from './preview-state';
+import {
+  enabledHomeLocationIds,
+  parseRequestedEnvironments,
+  parseRequestedLocations,
+  parseRequestedResources,
+  requireActiveProfileId,
+  stateSlicesFor,
+} from './preview-request';
+import { compareText, hashJson, hashLibraryState } from './preview-state';
 
 /**
  * Everything one machine contributes: what it holds, and what its locations look
@@ -191,11 +193,7 @@ const defaultPropagationPreviewDeps: PropagationPreviewDeps = {
   agentAvailable: isAgentStrategyAvailable,
   acknowledgedKeys: (userId, resources, options) =>
     acknowledgedResourceKeys(userId, resources, {}, options),
-  enabledLocationIds: async (userId) =>
-    // Every propagation destination is home-scoped: v1 defines no workspace
-    // location, and writing into a repository is a consent question this seam
-    // deliberately does not answer.
-    enabledLibraryLocations(libraryLocationsFor(await getAppSettings(getDb(), userId)), 'home'),
+  enabledLocationIds: enabledHomeLocationIds,
 };
 
 export async function previewLibraryPropagation(
@@ -204,15 +202,7 @@ export async function previewLibraryPropagation(
   overrides: Partial<PropagationPreviewDeps> = {}
 ): Promise<PropagationPreview> {
   const deps = { ...defaultPropagationPreviewDeps, ...overrides };
-  let profileId: string;
-  try {
-    profileId = assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const refs = parseRequestedResources(request.resourceKeys);
   const locations = parseRequestedLocations(request.targetLocationIds);
   const environmentIds = parseRequestedEnvironments(request.environmentIds);
@@ -259,21 +249,7 @@ export async function previewLibraryPropagation(
       agentAvailable
     )
   );
-  const stateHash = hashLibraryState(
-    snapshots.map((snapshot): LibraryStateSlice => ({
-      environmentId: snapshot.environmentId,
-      resources: snapshot.resources,
-      // Only the locations this preview looked at: hashing every location a
-      // machine reports would make an unrelated directory appearing elsewhere
-      // invalidate a preview that never mentioned it.
-      statuses: new Map(
-        locations.flatMap((location) => {
-          const status = snapshot.statuses.get(location.id);
-          return status ? [[location.id, status] as const] : [];
-        })
-      ),
-    }))
-  );
+  const stateHash = hashLibraryState(stateSlicesFor(snapshots, locations));
 
   return {
     previewToken: hashJson({
@@ -328,37 +304,6 @@ export function assertResourcesObserved(
     }
     throw new LibraryRequestError(404, `Library resource "${key}" was not found.`);
   }
-}
-
-/** Deduplicates while preserving request order, so the response is predictable. */
-function parseRequestedResources(keys: readonly string[]): Map<string, LibraryResourceRef> {
-  const refs = new Map<string, LibraryResourceRef>();
-  for (const key of keys) {
-    const ref = parseResourceKey(key);
-    if (!ref) throw new LibraryRequestError(422, `Invalid library resource key: "${key}".`);
-    refs.set(key, ref);
-  }
-  return refs;
-}
-
-function parseRequestedLocations(ids: readonly LibraryLocationId[]): LocationDefinition[] {
-  const locations = new Map<LibraryLocationId, LocationDefinition>();
-  for (const id of ids) {
-    const location = getLibraryLocation(id);
-    if (!location) throw new LibraryRequestError(422, `Unknown library location: "${id}".`);
-    locations.set(id, location);
-  }
-  return [...locations.values()];
-}
-
-/**
- * Machines in scope, deduplicated, order preserved. Omitting the field means
- * Local alone — the only thing a client written before machines were selectable
- * could have meant.
- */
-function parseRequestedEnvironments(ids: readonly string[] | undefined): string[] {
-  if (!ids || ids.length === 0) return [LOCAL_ENVIRONMENT_ID];
-  return [...new Set(ids)];
 }
 
 function buildPreviewEntry(

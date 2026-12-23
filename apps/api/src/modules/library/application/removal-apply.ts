@@ -25,7 +25,6 @@ import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibraryRemoveParams } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
@@ -34,6 +33,7 @@ import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/loc
 import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import { requireActiveProfileId } from './preview-request';
 import { compareText } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
@@ -94,14 +94,7 @@ async function runRemoval(
   request: RemovalApplyRequest,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
 
   const preview = await deps.preview(userId, request.request);
   // The state hash matters more here than it does in propagation. Between

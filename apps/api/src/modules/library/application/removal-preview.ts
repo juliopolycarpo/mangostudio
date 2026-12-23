@@ -15,16 +15,13 @@
  * not disappearing, or — far worse — fail to demand one for a resource that is.
  */
 
-import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
-  enabledLibraryLocations,
   type LibraryInstance,
   type LibraryLocationId,
   type LibraryLocationStatus,
   type LibraryResourceRef,
   type LibraryStagedRemoval,
-  parseResourceKey,
   type PropagationBlockedReason,
   type RemovalBlockedReason,
   type RemovalLocation,
@@ -35,17 +32,20 @@ import {
 } from '@mangostudio/shared/library';
 import {
   DIRECTORY_HASHED_RESOURCE_KINDS,
-  getLibraryLocation,
   type LocationDefinition,
 } from '@mangostudio/shared/library/host';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { getDb } from '../../../db/database';
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
-import { getAppSettings } from '../../app-settings/application/app-settings-service';
-import { LibraryRequestError } from '../domain/library-request-error';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
 import { findStagedRemovalsForLocations } from '../infrastructure/tree-removal';
+import {
+  enabledHomeLocationIds,
+  parseRequestedEnvironments,
+  parseRequestedLocations,
+  parseRequestedResources,
+  requireActiveProfileId,
+  stateSlicesFor,
+} from './preview-request';
 import { compareText, hashJson, hashLibraryState } from './preview-state';
 import {
   assertResourcesObserved,
@@ -80,8 +80,7 @@ export interface RemovalPreviewDeps {
 
 const defaultRemovalPreviewDeps: RemovalPreviewDeps = {
   snapshot: readEnvironmentSnapshot,
-  enabledLocationIds: async (userId) =>
-    enabledLibraryLocations(libraryLocationsFor(await getAppSettings(getDb(), userId)), 'home'),
+  enabledLocationIds: enabledHomeLocationIds,
   pathEnv: () => createLibraryPathEnv(),
   staleStagedRemovals: async (environmentId, locations, env) =>
     environmentId === LOCAL_ENVIRONMENT_ID
@@ -95,22 +94,10 @@ export async function previewLibraryRemoval(
   overrides: Partial<RemovalPreviewDeps> = {}
 ): Promise<RemovalPreview> {
   const deps = { ...defaultRemovalPreviewDeps, ...overrides };
-  let profileId: string;
-  try {
-    profileId = assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
-
+  const profileId = requireActiveProfileId(userId, request.profileId);
   const refs = parseRequestedResources(request.resourceKeys);
   const locations = parseRequestedLocations(request.locationIds);
-  const environmentIds =
-    request.environmentIds && request.environmentIds.length > 0
-      ? [...new Set(request.environmentIds)]
-      : [LOCAL_ENVIRONMENT_ID];
+  const environmentIds = parseRequestedEnvironments(request.environmentIds);
 
   // The scanner skips disabled locations, so their copies never appear in
   // `discovered`. Reading one as `absent` is the reading under which a removal
@@ -146,18 +133,7 @@ export async function previewLibraryRemoval(
   const entries = requested.map((key) =>
     buildRemovalEntry(key, refs.get(key) as LibraryResourceRef, snapshots, locations, enabled)
   );
-  const stateHash = hashLibraryState(
-    snapshots.map((snapshot) => ({
-      environmentId: snapshot.environmentId,
-      resources: snapshot.resources,
-      statuses: new Map(
-        locations.flatMap((location) => {
-          const status = snapshot.statuses.get(location.id);
-          return status ? [[location.id, status] as const] : [];
-        })
-      ),
-    }))
-  );
+  const stateHash = hashLibraryState(stateSlicesFor(snapshots, locations));
 
   return {
     previewToken: hashJson({
@@ -176,27 +152,6 @@ export async function previewLibraryRemoval(
     entries,
     staleStagedRemovals: [...leftovers],
   };
-}
-
-/** Deduplicates while preserving request order, so the response is predictable. */
-function parseRequestedResources(keys: readonly string[]): Map<string, LibraryResourceRef> {
-  const refs = new Map<string, LibraryResourceRef>();
-  for (const key of keys) {
-    const ref = parseResourceKey(key);
-    if (!ref) throw new LibraryRequestError(422, `Invalid library resource key: "${key}".`);
-    refs.set(key, ref);
-  }
-  return refs;
-}
-
-function parseRequestedLocations(ids: readonly LibraryLocationId[]): LocationDefinition[] {
-  const locations = new Map<LibraryLocationId, LocationDefinition>();
-  for (const id of ids) {
-    const location = getLibraryLocation(id);
-    if (!location) throw new LibraryRequestError(422, `Unknown library location: "${id}".`);
-    locations.set(id, location);
-  }
-  return [...locations.values()];
 }
 
 interface ClassifiedRemoval {
