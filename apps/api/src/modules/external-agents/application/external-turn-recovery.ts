@@ -24,6 +24,7 @@ import type { ExternalTurnPart, MessagePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database, ExternalTurnAttemptSelect } from '../../../db/types';
+import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { endLeavesConversationUnresumable } from '../domain/external-resume-policy';
 import { setContinuationUnresumable } from '../infrastructure/external-session-continuation-repository';
 import {
@@ -60,7 +61,7 @@ export async function reconcileExternalTurns(
 
   for (const row of rows) {
     if (input.isActive?.(row.id)) continue;
-    const parts = parseParts(row.parts);
+    const parts = messagePartsOrEmpty(row.parts);
     const turnPart = parts.find(isExternalTurnPart);
     // Not an external turn: the generic sweep owns it, and clearing it here
     // would take away the reason it records.
@@ -129,7 +130,7 @@ export async function sealOrphanedExternalTurnAttempts(
     .execute();
   const at = now();
   for (const row of rows) {
-    const recorded = parseParts(row.parts).find(isExternalTurnPart)?.terminalReason;
+    const recorded = messagePartsOrEmpty(row.parts).find(isExternalTurnPart)?.terminalReason;
     await sealAttemptsForMessage(row.messageId, recorded ?? 'hub-restarted', at, db);
   }
   return rows.length;
@@ -167,15 +168,5 @@ function sealPendingApprovals(parts: MessagePart[], at: number): void {
     if (part.type !== 'external_approval' || part.decisionSource !== undefined) continue;
     part.decisionSource = 'expired';
     part.resolvedAt = at;
-  }
-}
-
-function parseParts(raw: string | null): MessagePart[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MessagePart[]) : [];
-  } catch {
-    return [];
   }
 }

@@ -27,6 +27,7 @@ import { generateId } from '../../../utils/id';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import { getOwnedChat, type OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
+import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { finalizeCheckpointedAiResponse } from '../infrastructure/conversation-persistence';
 import { ActiveTurnConflictError, findActiveTurnByChat } from './active-turn-registry';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
@@ -142,7 +143,7 @@ export async function reserveToolCallRetry(
   // Also covers this message still generating: its row is one of the chat's.
   await assertNoRunningTurn(input.chatId, db);
 
-  const parts = parseParts(message.parts);
+  const parts = messagePartsOrEmpty(message.parts);
   const original = parts.find(
     (part): part is Extract<MessagePart, { type: 'tool_call' }> =>
       part.type === 'tool_call' && part.toolCallId === input.callId
@@ -308,16 +309,6 @@ async function resolveRuntime(
       throw new ToolCallRetryNotFoundError('Agent not found');
     }
     throw error;
-  }
-}
-
-function parseParts(raw: string | null): MessagePart[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as MessagePart[]) : [];
-  } catch {
-    return [];
   }
 }
 
