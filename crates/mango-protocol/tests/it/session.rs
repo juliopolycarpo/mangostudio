@@ -636,6 +636,84 @@ async fn maps_a_handler_that_throws_remote_error_error_and_abort_error_onto_the_
     assert_eq!(cancelled.code, "CANCELLED");
 }
 
+/// Asks `method` of a peer that answers with the error under test, over a
+/// port that refuses an unencodable frame, then proves the session survived.
+async fn error_answered_with(
+    announced_limit: Option<usize>,
+    register: impl FnOnce(SessionOptions) -> SessionOptions,
+) -> RemoteError {
+    let (a, b) = port_pair_with(MemoryPortOptions {
+        max_frame_bytes: None,
+        validate_frames: true,
+    });
+    let mut options_a = SessionOptions::new(peer("a"));
+    options_a.max_frame_bytes = announced_limit;
+    let options_b = register(SessionOptions::new(peer("b")))
+        .handle("test.echo", |params, _context| async move { Ok(params) });
+    let (session_a, _driver_a) = Session::spawn(a, options_a);
+    let (_session_b, _driver_b) = Session::spawn(b, options_b);
+
+    let error = within(
+        "the refused request",
+        session_a.request("test.fail", Value::Null),
+    )
+    .await
+    .expect_err("the handler fails");
+    let echoed = within(
+        "a request after the refused answer",
+        session_a.request("test.echo", Value::from(1)),
+    )
+    .await;
+    assert_eq!(
+        echoed,
+        Ok(Value::from(1)),
+        "expected the session to outlive an error answer it could not encode"
+    );
+    error
+}
+
+#[tokio::test]
+async fn an_error_answer_past_the_peers_limit_becomes_frame_too_large() {
+    let error = error_answered_with(Some(4096), |options| {
+        options.handle("test.fail", |_params, _context| async move {
+            Err(RemoteError::new(codes::INVALID_PARAMS, "x".repeat(5000)))
+        })
+    })
+    .await;
+    assert_eq!(error.code, codes::FRAME_TOO_LARGE);
+    let details = error.details.expect("the refusal names the limit");
+    assert_eq!(details["limit"], Value::from(4096));
+}
+
+#[tokio::test]
+async fn an_error_answer_the_schema_refuses_becomes_internal() {
+    for (code, message, field) in [
+        ("NOPE", "", "err.error.message"),
+        ("not-a-code", "why", "err.error.code"),
+    ] {
+        let error = error_answered_with(None, |options| {
+            options.handle("test.fail", move |_params, _context| async move {
+                Err(RemoteError::new(code, message))
+            })
+        })
+        .await;
+        assert_eq!(error.code, codes::INTERNAL, "{code}: {error}");
+        assert!(
+            error.message.contains(field),
+            "expected the message to name {field}; received {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_handler_that_panics_without_a_message_is_answered_with_internal() {
+    let error = error_answered_with(None, |options| {
+        options.handle("test.fail", |_params, _context| async move { panic!("") })
+    })
+    .await;
+    assert_eq!(error.code, codes::INTERNAL);
+}
+
 #[tokio::test]
 async fn answers_a_duplicate_in_flight_id_with_invalid_request_and_keeps_the_first_running() {
     let (a, b) = port_pair();
