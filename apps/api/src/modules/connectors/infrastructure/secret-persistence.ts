@@ -9,9 +9,12 @@ import { readUtf8FileOrNull, SECRET_FILE_MODE, writeFileAtomic } from '../../../
 import {
   deleteTomlSectionValue,
   readTomlDocument,
+  readTomlStringSections,
   setTomlSectionValue,
   stringifyTomlDocument,
 } from '../../../lib/toml';
+import { isPlaceholderConfigSecretValue } from '../../../services/providers/core/secret-service';
+import { listConfigFileSecretNames } from '../../../services/secret-store/metadata';
 import { bunSecretStore } from '../../../services/secret-store/store';
 import { PROVIDER_SECRET_CONFIG } from '../domain/connector';
 
@@ -54,6 +57,23 @@ export async function persistSecret(
       break;
     }
   }
+}
+
+/**
+ * Whether a provider's config-file key name is in use: by a connector of any
+ * user, or by a key written into the file by hand. A placeholder is not a key.
+ */
+// Usage: if (await isConfigFileKeyNameTaken('openai', 'work')) refuse();
+export async function isConfigFileKeyNameTaken(
+  provider: ProviderType,
+  name: string
+): Promise<boolean> {
+  if ((await listConfigFileSecretNames(provider)).includes(name)) return true;
+  const sections = readTomlStringSections(getConfig().configFilePath);
+  const keys = new Map(
+    Object.entries(sections[PROVIDER_SECRET_CONFIG[provider].tomlSection] ?? {})
+  );
+  return !isPlaceholderConfigSecretValue(keys.get(name) ?? '');
 }
 
 /** Removes an API key from the storage backend. */

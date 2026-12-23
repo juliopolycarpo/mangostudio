@@ -18,7 +18,7 @@ import {
   upsertSecretMetadata,
 } from '../infrastructure/connector-repository';
 import { validateProviderKey } from '../infrastructure/provider-validation';
-import { persistSecret } from '../infrastructure/secret-persistence';
+import { isConfigFileKeyNameTaken, persistSecret } from '../infrastructure/secret-persistence';
 
 export class ConnectorValidationError extends Error {
   constructor(
@@ -77,6 +77,15 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
   const timestamp = Date.now();
 
   const store = async () => {
+    // One config file serves every user, so writing a used name replaces its key.
+    if (body.source === 'config-file' && (await isConfigFileKeyNameTaken(provider, body.name))) {
+      throw new ConnectorValidationError(
+        `The config file already has a key named "${body.name}" for ${provider}. Choose another name.`,
+        ERROR_CODES.CONFLICT,
+        409
+      );
+    }
+
     await persistSecret(id, body.name, provider, body.source, apiKey);
 
     await upsertSecretMetadata({
