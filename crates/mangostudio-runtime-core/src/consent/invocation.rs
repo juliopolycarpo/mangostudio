@@ -209,7 +209,7 @@ fn decide_and_record(
 }
 
 /// The "invocation is consent" branch: writes a `full` grant, attributed to
-/// [`SetupAuthority::Launch`], and reports it as granted and recorded.
+/// [`SetupAuthority::Launch`], and reports it as granted.
 ///
 /// Also records `version` and `source` at the document's top level,
 /// matching `consentByInvocation`'s own `mergeRuntimeSlotConfig` call in
@@ -219,8 +219,8 @@ fn decide_and_record(
 ///
 /// A write failure here still lets this launch serve with `full` for its
 /// own lifetime rather than refusing an invocation over a disk error on the
-/// record-keeping alone — matching `runtime-home.ts`, which does not
-/// surface `mergeRuntimeSlotConfig`'s own failure to the caller either.
+/// record-keeping alone. `recorded` is then `false`, so the caller does not
+/// claim a grant that is not on disk.
 fn record_launch_grant(
     slot: RuntimeSlot,
     mango_home: &Path,
@@ -255,19 +255,17 @@ fn record_launch_grant(
             )),
         ),
     ];
-    let replaced_unusable = merge_write(
+    let written = merge_write(
         &path,
         RuntimeHomeDocument::SlotConfig,
         &fixed,
         &update,
         None,
-    )
-    .ok()
-    .and_then(|outcome| outcome.replaced_unusable);
+    );
     InvocationConsent {
         granted: true,
-        recorded: true,
-        replaced_unusable,
+        recorded: written.is_ok(),
+        replaced_unusable: written.ok().and_then(|outcome| outcome.replaced_unusable),
         reason: None,
         allow,
     }
@@ -353,7 +351,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{consent_by_invocation, stdio_consent};
+    use super::{consent_by_invocation, record_launch_grant, stdio_consent};
     use crate::ports::wall_clock::{FixedWallClock, SystemWallClock};
     use crate::runtime_home::{RuntimeSlot, read_runtime_slot_config, write_runtime_slot_config};
     use crate::test_support::scratch_dir as scratch_home;
@@ -379,6 +377,24 @@ mod tests {
     /// all, leaving this the one grant path in the crate with no
     /// provenance for what it wrote — the same gap `runtime-home.ts`'s own
     /// `mergeRuntimeSlotConfig` call closes with `version`/`source` fields.
+    #[test]
+    fn a_launch_grant_that_cannot_be_written_serves_but_is_not_recorded() {
+        let home = scratch_home("grant-write-fails");
+        // A file where the slot's parent directory goes, so the write cannot land.
+        std::fs::write(home.join("runtime"), b"").unwrap();
+
+        let consent = record_launch_grant(RuntimeSlot::Remote, &home, "0.0.0", &SystemWallClock);
+
+        assert!(
+            consent.granted && consent.allow.shell,
+            "(launch grant): expected the launch to serve with full | received: {consent:?}"
+        );
+        assert!(
+            !consent.recorded,
+            "(launch grant): expected recorded: false after a failed write | received: true"
+        );
+    }
+
     #[test]
     fn the_launch_grant_records_its_own_version_and_source() {
         let home = scratch_home("remote-fresh-provenance");

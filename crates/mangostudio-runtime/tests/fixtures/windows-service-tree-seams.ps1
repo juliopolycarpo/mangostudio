@@ -54,31 +54,48 @@ function Use-ServiceTestLateChild {
   }
 }
 
-# Makes `Stop-Process` an asynchronous request: the kill lands `$DelayMs` after the first request
-# for that id, and only when the next `Get-CimInstance` call comes in. A negative delay never
-# lands it. Requests are recorded in `$global:ServiceTestKill.requested` (id -> first request time)
-# whatever the delay. Use `Complete-ServiceTestKills` to end what a never-landing kill left.
-# Usage: Use-ServiceTestDelayedKill 1000
+# Makes `Stop-Process` an asynchronous request: the kills land just before the `$LandsOnCheck`th
+# process snapshot that follows the first request, and 0 never lands them. Requests are recorded
+# in `$global:ServiceTestKill.requested` (id -> first request time) either way. Use
+# `Complete-ServiceTestKills` to end what a never-landing kill left.
+# With `$CheckMs`, the script's own clock (`Get-Date`) stands still except for that many
+# milliseconds per snapshot after the first request, so a slow poll on a loaded host cannot spend
+# the grace: only the number of checks counts. Code that waits on `Get-Date` without taking
+# snapshots would never end, so call `Restore-ServiceTestClock` right after the termination.
+# Usage: Use-ServiceTestDelayedKill 2 500
 function Use-ServiceTestDelayedKill {
-  param([int]$DelayMs)
-  $global:ServiceTestKill = @{ delayMs = $DelayMs; requested = @{}; landed = @{} }
+  param([int]$LandsOnCheck, [int]$CheckMs = 0)
+  $global:ServiceTestKill = @{ landsOn = $LandsOnCheck; checkMs = $CheckMs; checks = 0; requested = @{}; now = (Microsoft.PowerShell.Utility\Get-Date) }
   function global:Stop-Process {
     [CmdletBinding()]
     param([uint32]$Id, [switch]$Force)
     $state = $global:ServiceTestKill
     if (-not $state.requested.ContainsKey([uint32]$Id)) { $state.requested[[uint32]$Id] = Get-Date }
   }
+  if ($CheckMs -gt 0) {
+    function global:Get-Date { $global:ServiceTestKill.now }
+  }
   function global:Get-CimInstance {
     $state = $global:ServiceTestKill
-    foreach ($id in @($state.requested.Keys)) {
-      if ($state.landed.ContainsKey($id) -or ($state.delayMs -lt 0)) { continue }
-      if ((Get-Date) -ge $state.requested[$id].AddMilliseconds($state.delayMs)) {
-        $state.landed[$id] = $true
-        Microsoft.PowerShell.Management\Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    $isTreeSnapshot = ($args -contains 'Win32_Process') -and ($args -notcontains '-Filter')
+    if ($isTreeSnapshot -and ($state.requested.Count -gt 0)) {
+      $state.checks++
+      $state.now = $state.now.AddMilliseconds($state.checkMs)
+      if ($state.checks -eq $state.landsOn) {
+        $ids = @($state.requested.Keys)
+        Microsoft.PowerShell.Management\Stop-Process -Id $ids -Force -ErrorAction SilentlyContinue
+        # Landed means gone: the real cmdlet returns before the process has exited.
+        Microsoft.PowerShell.Management\Wait-Process -Id $ids -Timeout 20 -ErrorAction SilentlyContinue
       }
     }
     CimCmdlets\Get-CimInstance @args
   }
+}
+
+# Gives the script the real clock back after `Use-ServiceTestDelayedKill` with `$CheckMs`.
+# Usage: Restore-ServiceTestClock
+function Restore-ServiceTestClock {
+  Remove-Item -Path Function:\Get-Date -ErrorAction SilentlyContinue
 }
 
 # Makes `Stop-Process` kill nothing real: a requested id only drops out of what `Get-CimInstance`

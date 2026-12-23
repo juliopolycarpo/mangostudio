@@ -140,6 +140,14 @@ struct Pending {
     answer: oneshot::Sender<ElicitationAnswer>,
 }
 
+/// Why [`Service::register`] refused a session that had just opened.
+enum RegisterRefusal {
+    /// The hub session is gone; its teardown has already drained, or is about to drain.
+    TornDown,
+    /// The server ended the session before it was registered.
+    Lost,
+}
+
 struct Service {
     connector: Arc<dyn McpConnector>,
     consent: Arc<dyn McpConsent>,
@@ -154,7 +162,9 @@ struct Service {
     pending: Mutex<HashMap<String, Pending>>,
     next_entry: AtomicU64,
     events: Mutex<Option<Arc<dyn McpEvents>>>,
-    /// Set once the hub session is gone: nothing new may be registered after teardown.
+    /// Set once the hub session is gone: nothing new may be registered after teardown. Stored
+    /// before [`Service::close_all`] drains `sessions` and read by [`Service::register`] under
+    /// that lock, so a finishing connect is either drained or refused.
     closed: AtomicBool,
     watcher_started: AtomicBool,
     consent_poll: Duration,
@@ -207,6 +217,22 @@ impl Service {
             .ok_or_else(|| missing(server_id))
     }
 
+    /// Registers a session that just opened, unless teardown ran or the session already ended.
+    ///
+    /// Both checks share the insert's critical section. `closed` and `lost` are each set before
+    /// their setter takes the `sessions` lock, so whichever side runs second sees the other.
+    fn register(&self, entry: Arc<Entry>, lost: &AtomicBool) -> Result<(), RegisterRefusal> {
+        let mut sessions = self.sessions();
+        if self.closed.load(Ordering::Acquire) {
+            return Err(RegisterRefusal::TornDown);
+        }
+        if lost.load(Ordering::Acquire) {
+            return Err(RegisterRefusal::Lost);
+        }
+        sessions.insert(entry.config.id.clone(), entry);
+        Ok(())
+    }
+
     /// Whether `entry` is still the session registered under `server_id`.
     fn is_current(&self, server_id: &str, entry: u64) -> bool {
         self.sessions()
@@ -239,12 +265,20 @@ impl Service {
     }
 
     /// Hooks bound to one session: a superseded session's callbacks find it no longer current
-    /// and do nothing, so its teardown can never drop or notify for its replacement.
-    fn hooks(self: &Arc<Self>, config: &McpConfig, entry: u64) -> SessionHooks {
+    /// and do nothing, so its teardown can never drop or notify for its replacement. `lost` is
+    /// set when the session ends on its own, for a connect that has not registered it yet.
+    fn hooks(
+        self: &Arc<Self>,
+        config: &McpConfig,
+        entry: u64,
+        lost: &Arc<AtomicBool>,
+    ) -> SessionHooks {
         let closed = {
             let service = Arc::downgrade(self);
             let server_id = config.id.clone();
+            let lost = Arc::clone(lost);
             Arc::new(move || {
+                lost.store(true, Ordering::Release);
                 if let Some(service) = service.upgrade() {
                     service.session_lost(&server_id, entry);
                 }
@@ -449,17 +483,18 @@ impl Service {
             return Err(cancelled("mcp.connect"));
         }
         let entry_id = self.next_entry.fetch_add(1, Ordering::Relaxed);
+        let lost = Arc::new(AtomicBool::new(false));
         let context = ConnectContext {
             launch_check: Arc::new(FreshMcpLaunch(Arc::clone(&self.consent))),
             cancel: cancel.clone(),
-            hooks: self.hooks(&config, entry_id),
+            hooks: self.hooks(&config, entry_id, &lost),
         };
         let client = self
             .connector
             .connect(&config, &params.secrets, context)
             .await
             .map_err(|failure| self.remote("mcp.connect", &config, failure))?;
-        if cancel.is_cancelled() || self.closed.load(Ordering::Acquire) {
+        if cancel.is_cancelled() {
             let _ = client.close().await;
             return Err(cancelled("mcp.connect"));
         }
@@ -470,7 +505,21 @@ impl Service {
             client,
             timeout,
         });
-        self.sessions().insert(config.id, entry);
+        if let Err(refusal) = self.register(Arc::clone(&entry), &lost) {
+            let _ = entry.client.close().await;
+            return Err(match refusal {
+                RegisterRefusal::TornDown => cancelled("mcp.connect"),
+                RegisterRefusal::Lost => self.remote(
+                    "mcp.connect",
+                    &config,
+                    McpFailure::connection(format!(
+                        "Failed to connect to MCP server \"{}\": the server ended the session \
+                         before it was ready",
+                        config.slug
+                    )),
+                ),
+            });
+        }
         Ok(json!({ "capabilities": {
             "tools": capabilities.tools,
             "resources": capabilities.resources,
@@ -885,7 +934,10 @@ fn register_with_connector(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::OnceLock;
     use std::sync::atomic::AtomicUsize;
+
+    use futures_util::FutureExt as _;
 
     use super::*;
     use crate::mcp::client::ClientFuture;
@@ -907,10 +959,19 @@ mod tests {
         timeouts: Arc<Mutex<Vec<Duration>>>,
         gate: Option<Arc<tokio::sync::Semaphore>>,
         closed: CancellationToken,
+        teardown_on_capabilities: Arc<OnceLock<Weak<Service>>>,
     }
 
     impl McpClient for FakeClient {
         fn capabilities(&self) -> ServerCapabilities {
+            if let Some(service) = self.teardown_on_capabilities.get().and_then(Weak::upgrade) {
+                // The hub session ends here: the open succeeded, the session is not registered.
+                service.closed.store(true, Ordering::Release);
+                service
+                    .close_all(false)
+                    .now_or_never()
+                    .expect("expected a teardown with no registered session to finish at once");
+            }
             ServerCapabilities {
                 tools: true,
                 resources: true,
@@ -1032,6 +1093,10 @@ mod tests {
         timeouts: Arc<Mutex<Vec<Duration>>>,
         gate: Option<Arc<tokio::sync::Semaphore>>,
         cancel_during_connect: bool,
+        /// The server drops the session after the open succeeds, before `connect` returns it.
+        lose_during_connect: bool,
+        /// The service whose hub session ends when its connect reads a client's capabilities.
+        teardown_on_capabilities: Arc<OnceLock<Weak<Service>>>,
         fail: Option<McpFailure>,
         hooks: Arc<Mutex<Vec<SessionHooks>>>,
     }
@@ -1057,6 +1122,9 @@ mod tests {
                 if self.cancel_during_connect {
                     context.cancel.cancel();
                 }
+                if self.lose_during_connect {
+                    (context.hooks.closed)();
+                }
                 self.hooks.lock().unwrap().push(context.hooks.clone());
                 Ok(Arc::new(FakeClient {
                     generation,
@@ -1067,6 +1135,7 @@ mod tests {
                     timeouts: Arc::clone(&self.timeouts),
                     gate: self.gate.clone(),
                     closed: CancellationToken::new(),
+                    teardown_on_capabilities: Arc::clone(&self.teardown_on_capabilities),
                 }) as Arc<dyn McpClient>)
             })
         }
@@ -1435,6 +1504,74 @@ mod tests {
             "expected no registration after teardown"
         );
         assert!(service.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_teardown_between_open_and_registration_closes_the_new_session() {
+        let connector = FakeConnector::default();
+        let closes = Arc::clone(&connector.closes);
+        let teardown = Arc::clone(&connector.teardown_on_capabilities);
+        let service = service(connector);
+        teardown
+            .set(Arc::downgrade(&service))
+            .expect("expected the teardown to be armed once");
+
+        let outcome = service
+            .connect(params("server-1"), &CancellationToken::new())
+            .await;
+
+        assert!(
+            service.sessions().is_empty(),
+            "expected no session registered after teardown | received {:?}",
+            service.sessions().keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            closes.load(Ordering::SeqCst),
+            1,
+            "expected the unregistered session closed once"
+        );
+        assert_eq!(
+            outcome.expect_err("expected the connect refused").code,
+            codes::CANCELLED
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_lost_before_registration_fails_its_connect() {
+        let connector = FakeConnector {
+            lose_during_connect: true,
+            ..FakeConnector::default()
+        };
+        let closes = Arc::clone(&connector.closes);
+        let events = Arc::new(RecordingEvents::new(true));
+        let service = service_with(connector, Arc::clone(&events));
+
+        let outcome = service
+            .connect(params("server-1"), &CancellationToken::new())
+            .await;
+
+        assert!(
+            service.sessions().is_empty(),
+            "expected no dead session registered | received {:?}",
+            service.sessions().keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            closes.load(Ordering::SeqCst),
+            1,
+            "expected the lost session closed once"
+        );
+        let error = outcome.expect_err("expected the connect to report the lost session");
+        assert_eq!(detail(&error, "kind"), Some(&json!("mcp_connection")));
+        assert_eq!(
+            error.message,
+            "Failed to connect to MCP server \"local\": the server ended the session before it \
+             was ready"
+        );
+        assert_eq!(
+            events.published(SESSION_TOPIC),
+            Vec::<Value>::new(),
+            "expected no closed event for a session the hub never saw open"
+        );
     }
 
     fn call(server_id: &str, tool: &str) -> CallToolParams {
