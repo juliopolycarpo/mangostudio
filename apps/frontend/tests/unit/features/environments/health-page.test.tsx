@@ -234,4 +234,21 @@ describe('HealthPage', () => {
     expect(await screen.findByText(labels.health.empty)).toBeInTheDocument();
     expect(screen.queryByTestId('health-list')).toBeNull();
   });
+
+  it('says findings may be missing when one of its sources fails', async () => {
+    installHealthScenario();
+    scenario.respondWithJson('GET', '/api/environments/runtimes', {
+      status: 500,
+      body: { error: 'injected failure', code: 'INTERNAL' },
+    });
+
+    await renderWithRouter(<HealthPage />);
+
+    expect(await screen.findByTestId('health-incomplete')).toHaveTextContent(
+      labels.health.incomplete
+    );
+    // The source that failed is the one that would have named the missing Git.
+    expect(screen.queryByTestId('health-nothing-needs-action')).toBeNull();
+    expect(screen.getByTestId('health-list')).toBeInTheDocument();
+  });
 });

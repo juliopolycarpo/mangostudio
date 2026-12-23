@@ -103,6 +103,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const [name, setName] = useState(environment.name);
   const [actionError, setActionError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [removeRuntime, setRemoveRuntime] = useState(false);
   const removableRuntime =
     environment.transportKind === 'wsl' || environment.transportKind === 'ssh';
@@ -149,12 +150,12 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   };
 
   const removeEnvironment = async () => {
-    setActionError(null);
+    setRemoveError(null);
     try {
       await remove.mutateAsync({ id: environment.id, removeRuntime });
       setRemoving(false);
     } catch (error) {
-      setActionError(resolveApiErrorMessage(error, labels.removeFailed));
+      setRemoveError(resolveApiErrorMessage(error, labels.removeFailed));
     }
   };
 
@@ -322,6 +323,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
               size="sm"
               onClick={() => {
                 setRemoveRuntime(false);
+                setRemoveError(null);
                 setRemoving(true);
               }}
               disabled={busy}
@@ -358,6 +360,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
                 })}
               </span>
             </label>
+          ) : null}
+          {removeError ? (
+            <Callout tone="danger" role="alert">
+              {removeError}
+            </Callout>
           ) : null}
         </ConfirmDialog>
       ) : null}

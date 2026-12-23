@@ -10,8 +10,10 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { StatusNote } from '@/components/settings/StatusNote';
 import { Badge } from '@/components/ui/Badge';
+import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useUpdateSkillSetting } from '../hooks/use-skill-settings';
 
@@ -21,6 +23,7 @@ interface SkillRowProps {
 
 export function SkillRow({ descriptor }: SkillRowProps) {
   const { t } = useI18n('settings');
+  const { toast } = useToast();
   const s = t.settings.skills;
   const { mutateAsync } = useUpdateSkillSetting();
   const unavailableHintId = useId();
@@ -47,11 +50,12 @@ export function SkillRow({ descriptor }: SkillRowProps) {
       const nextDescriptor = await mutateAsync({ skillKey: descriptor.key, enabled: newEnabled });
       if (!isMountedRef.current) return;
       setEnabled(nextDescriptor.enabled);
-    } catch {
+    } catch (error) {
       if (!isMountedRef.current) return;
       setEnabled(descriptor.enabled);
+      toast(resolveApiErrorMessage(error, s.saveError), 'error');
     }
-  }, [enabled, mutateAsync, descriptor.key, descriptor.enabled]);
+  }, [enabled, mutateAsync, descriptor.key, descriptor.enabled, toast, s.saveError]);
 
   return (
     <SettingsRow

@@ -42,8 +42,8 @@ export function OverviewPage() {
       <EnvironmentScopeHeader description={t.environments.overview.description} />
 
       <SetupChecklist
-        runtimes={runtimes.data ?? []}
-        agents={agents.data ?? []}
+        runtimes={runtimes.data}
+        agents={agents.data}
         recipes={recipes.data ?? []}
         machine={machine.data}
       />

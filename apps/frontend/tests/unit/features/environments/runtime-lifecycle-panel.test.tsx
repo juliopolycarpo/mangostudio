@@ -6,10 +6,11 @@ import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { Environment, RuntimeLifecycleView } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
+import userEvent from '@testing-library/user-event';
 
 import { RuntimeLifecyclePanel } from '../../../../src/features/environments/components/RuntimeLifecyclePanel';
 import { formatMessage } from '../../../../src/lib/i18n-format';
-import { render, screen, waitFor } from '../../../support/harness/render';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const scenario = createFetchScenario();
@@ -354,5 +355,64 @@ describe('RuntimeLifecyclePanel', () => {
         )
       ).toBeInTheDocument();
     });
+  });
+
+  it('shows a refused consent inside the dialog that asked for it', async () => {
+    scenario
+      .respondWithJson('GET', '/api/environments/ubuntu-box/runtime', {
+        body: { ...VIEW, actions: ['setup'] },
+      })
+      .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/setup', {
+        status: 502,
+        body: { error: 'The machine did not answer.', code: 'UPSTREAM' },
+      })
+      .install();
+    const user = userEvent.setup();
+    render(<RuntimeLifecyclePanel environment={WSL} />);
+
+    await user.click(await screen.findByRole('button', { name: labels.actions.setup }));
+    const dialog = await screen.findByTestId('runtime-consent-dialog');
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: formatMessage(labels.consent.confirm, { name: WSL.name }),
+      })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The machine did not answer.'
+    );
+  });
+
+  // The hub refuses a second run while one is active, so a console that closed
+  // on a failed cancel would hide an install that is still going.
+  it('keeps the console open and says so when a cancel fails', async () => {
+    scenario
+      .respondWithJson('GET', '/api/environments/ubuntu-box/runtime', { body: VIEW })
+      .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/install', {
+        body: { runId: 'run-1' },
+      })
+      .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/runs/run-1/cancel', {
+        status: 502,
+        body: { error: 'The install could not be stopped.', code: 'UPSTREAM' },
+      })
+      .install();
+    // The log stream stays open: the run has not finished.
+    const scenarioFetch = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith('/runs/run-1/log')) return scenarioFetch(input, init);
+      return Promise.resolve(
+        new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } })
+      );
+    }) as typeof fetch;
+    const user = userEvent.setup();
+    render(<RuntimeLifecyclePanel environment={WSL} />);
+
+    await user.click(await screen.findByRole('button', { name: labels.actions.install }));
+    const cancel = await screen.findByRole('button', { name: en.environments.install.cancelRun });
+    await user.click(cancel);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The install could not be stopped.');
+    expect(cancel).toBeInTheDocument();
   });
 });

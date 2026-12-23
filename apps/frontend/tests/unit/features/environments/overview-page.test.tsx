@@ -841,4 +841,52 @@ describe('OverviewPage', () => {
     expect(screen.getAllByTestId('overview-agent-card')).toHaveLength(2);
     expect(screen.getByTestId('health-rollup')).toBeInTheDocument();
   });
+
+  it('does not list tools as missing when the checks for them failed', async () => {
+    installOverviewScenario();
+    const refused = { status: 500, body: { error: 'injected failure', code: 'INTERNAL' } };
+    scenario
+      .respondWithJson('GET', '/api/environments/runtimes', refused)
+      .respondWithJson('GET', '/api/environments/agents', refused);
+
+    await renderWithRouter(<OverviewPage />);
+
+    // The one check that did answer proves the page has settled.
+    await waitFor(() => {
+      const statuses = Object.fromEntries(
+        screen
+          .getAllByTestId('setup-row')
+          .map((row) => [row.dataset.setupRow, row.dataset.setupStatus])
+      );
+      expect(statuses).toEqual({
+        git: 'unknown',
+        node: 'unknown',
+        bun: 'unknown',
+        agent: 'unknown',
+        'hub-service': 'done',
+      });
+    });
+  });
+
+  it('shows why a machine was not removed inside the dialog that asked', async () => {
+    installOverviewScenario();
+    scenario.respondWithJson('DELETE', '/api/environments/remote-dev', {
+      status: 409,
+      body: { error: 'Two chats still use this machine.', code: 'CONFLICT' },
+    });
+    const user = userEvent.setup();
+    await renderWithRouter(<OverviewPage />);
+    const card = (await screen.findAllByTestId('environment-entity-card')).find(
+      (candidate) => candidate.dataset.environmentId === 'remote-dev'
+    );
+    if (!card) throw new Error('No card rendered for the remote machine.');
+
+    await user.click(within(card).getByRole('button', { name: en.environments.entities.remove }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: en.environments.entities.remove }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Two chats still use this machine.'
+    );
+  });
 });

@@ -4,6 +4,8 @@ import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
 import { useState } from 'react';
 
+import { SettingsPage } from '@/components/settings/SettingsPage';
+import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
@@ -29,7 +31,7 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
   const { toast } = useToast();
   const s = t.settings.connectors;
 
-  const { connectors, reload: reloadConnectors } = useConnectors();
+  const { connectors, status, reload: reloadConnectors } = useConnectors();
   const usageAlerts = useChatGptUsageAlerts(connectors);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [connectorToDelete, setConnectorToDelete] = useState<Connector | null>(null);
@@ -79,6 +81,18 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
       setIsDeleting(false);
     }
   };
+
+  if (status !== 'ready') {
+    return (
+      <SettingsPage title={s.title} description={s.description}>
+        {status === 'loading' ? (
+          <SettingsLoading shape="card" />
+        ) : (
+          <SettingsLoadError message={s.loadError} onRetry={() => void reloadConnectors()} />
+        )}
+      </SettingsPage>
+    );
+  }
 
   return (
     <>

@@ -20,6 +20,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { MenuItem } from '@/components/ui/Menu';
 import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
+import { useToast } from '@/components/ui/Toast';
 import { Toggle } from '@/components/ui/Toggle';
 import { ToolAvatar } from '@/components/ui/ToolAvatar';
 import { ToolIdentityMenu } from '@/features/environments/identity/ToolIdentityMenu';
@@ -63,6 +64,7 @@ const STATUS_PRESENTATION: Record<McpServerStatus, StatusPresentation> = {
 
 export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) {
   const { t } = useI18n('settings');
+  const { toast } = useToast();
   const s = t.settings.mcp;
 
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -96,7 +98,10 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
   };
 
   const handleToggleEnabled = (enabled: boolean) => {
-    updateMutation.mutate({ id: server.id, body: { enabled } });
+    updateMutation.mutate(
+      { id: server.id, body: { enabled } },
+      { onError: (error) => toast(resolveApiErrorMessage(error, s.failedToUpdate), 'error') }
+    );
   };
 
   // One line for whichever answer the last test produced; a new test clears both.

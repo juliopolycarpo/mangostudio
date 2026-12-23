@@ -230,6 +230,7 @@ export const messages: Pick<Messages, 'settings'> = {
       addButton: 'Add connector',
       emptyTitle: 'No connectors found',
       emptyDescription: 'Add your first API key to start generating.',
+      loadError: 'Failed to load connectors',
       deleteTitle: 'Delete this connector?',
       deleteConfirm: 'This removes the connector and its stored credentials.',
       addModalTitle: 'Add connector',
@@ -446,6 +447,7 @@ export const messages: Pick<Messages, 'settings'> = {
       saving: 'Saving…',
       saved: 'Settings saved',
       loadError: 'Failed to load tools',
+      saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
       maxToolIterationsLabel: 'Max tool iterations',
       maxToolIterationsDescription:
@@ -784,6 +786,7 @@ export const messages: Pick<Messages, 'settings'> = {
       shadowedNotice:
         'Skills marked “Shadowed” share a name with a skill from a higher-priority source, so those copies are inactive.',
       loadError: 'Failed to load skills',
+      saveError: 'Failed to save the skill setting',
       noSkills: 'No skills installed.',
     },
     metrics: {
@@ -834,6 +837,7 @@ export const messages: Pick<Messages, 'settings'> = {
         description:
           'How each agent in the selected environment was last described \u2014 probed now, or remembered from an earlier probe.',
         empty: 'No external agents were described for this environment.',
+        loadFailed: 'This environment could not be checked for external agents.',
         live: 'Probed',
         cached: 'From cache',
         notReported: 'No data',

@@ -18,6 +18,7 @@ import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agent
 
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError } from '@/components/settings/SettingsStates';
 import { Badge } from '@/components/ui/Badge';
 import {
   externalAgentSelectable,
@@ -47,6 +48,10 @@ export function ExternalAgentDiscoveryLog() {
         // one: claiming it before discovery answers would read as a machine
         // with nothing installed.
         <p className="px-4 py-3 text-sm text-fg-muted">{t.common.loading}</p>
+      ) : external.isError && external.agents.length === 0 ? (
+        <div className="p-4">
+          <SettingsLoadError message={labels.loadFailed} onRetry={external.retry} />
+        </div>
       ) : external.agents.length === 0 ? (
         <p className="px-4 py-3 text-sm text-fg-muted">{labels.empty}</p>
       ) : (

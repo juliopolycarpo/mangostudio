@@ -802,6 +802,7 @@ export const messages = {
       addButton: 'Adicionar conector',
       emptyTitle: 'Nenhum conector encontrado',
       emptyDescription: 'Adicione sua primeira chave de API para começar a gerar.',
+      loadError: 'Falha ao carregar conectores',
       deleteTitle: 'Excluir este conector?',
       deleteConfirm: 'Isso remove o conector e suas credenciais armazenadas.',
       addModalTitle: 'Adicionar conector',
@@ -1021,6 +1022,7 @@ export const messages = {
       saving: 'Salvando…',
       saved: 'Configurações salvas',
       loadError: 'Falha ao carregar ferramentas',
+      saveError: 'Falha ao salvar as configurações da ferramenta',
       noTools: 'Nenhuma ferramenta disponível.',
       maxToolIterationsLabel: 'Iterações máximas de ferramentas',
       maxToolIterationsDescription:
@@ -1371,6 +1373,7 @@ export const messages = {
       shadowedNotice:
         'As skills marcadas como “Sombreada” têm o mesmo nome de uma skill de uma fonte de maior prioridade, então essas cópias estão inativas.',
       loadError: 'Falha ao carregar skills',
+      saveError: 'Falha ao salvar a configuração da skill',
       noSkills: 'Nenhuma skill instalada.',
     },
     metrics: {
@@ -1421,6 +1424,7 @@ export const messages = {
         description:
           'Como cada agente do ambiente selecionado foi descrito pela \u00faltima vez \u2014 consultado agora ou lembrado de uma consulta anterior.',
         empty: 'Nenhum agente externo foi descrito para este ambiente.',
+        loadFailed: 'Não foi possível verificar os agentes externos deste ambiente.',
         live: 'Consultado',
         cached: 'Do cache',
         notReported: 'Sem dados',
@@ -2308,6 +2312,7 @@ export const messages = {
       scanLocation: 'Varrer {location}',
       alwaysOn: 'Sempre varrido',
       alwaysOnHint: 'Este diretório é do MangoStudio e ele não pode ficar cego a ele.',
+      saveError: 'Não foi possível salvar a configuração de leitura.',
       entries: '{count} entradas',
       missing: 'ainda não existe',
       readOnly: 'somente leitura',
@@ -3306,6 +3311,8 @@ export const messages = {
           done: 'Concluído',
           todo: 'Pendente',
           optional: 'Opcional',
+          /** A verificação da linha ainda está em andamento ou falhou. */
+          unknown: 'Não verificado',
         },
         git: {
           label: 'Git',
@@ -3894,6 +3901,7 @@ export const messages = {
       description: 'Tudo que está errado ou vale saber, com o que precisa de ação primeiro.',
       empty: 'Nada precisa de atenção.',
       emptyHint: 'Todos os runtimes, gerenciadores de versão e CLIs de agente estão saudáveis.',
+      incomplete: 'Algumas verificações falharam, então esta lista pode estar incompleta.',
       scope: {
         runtime: 'Runtime',
         'version-manager': 'Gerenciador de versões',
@@ -4123,6 +4131,7 @@ export const messages = {
       manageDescription:
         'A CLI de um agente de terceiros mostra um aviso antes de receber uma conversa pela primeira vez. Os avisos que você aceitou aparecem aqui.',
       manageEmpty: 'Nenhum agente externo aceito ainda',
+      manageLoadFailed: 'Não foi possível carregar os avisos aceitos.',
       manageEmptyHint:
         'Um aviso é registrado na primeira vez que você usa o Claude Code, o Codex, o Cursor ou o Antigravity CLI no MangoStudio.',
       acknowledgedAt: 'Aceito em {date}',
@@ -4261,6 +4270,7 @@ export const messages = {
       manageDescription:
         'Pastas em que voc\u00ea permitiu que um agente carregue as regras e os servidores MCP do pr\u00f3prio reposit\u00f3rio.',
       manageEmpty: 'Nenhuma pasta confi\u00e1vel ainda',
+      manageLoadFailed: 'Não foi possível carregar as pastas confiáveis.',
       manageEmptyHint:
         'Uma pasta \u00e9 registrada quando voc\u00ea escolhe confiar nela antes de um agente rodar ali pela primeira vez.',
       manageHint:

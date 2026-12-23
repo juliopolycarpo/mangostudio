@@ -924,6 +924,7 @@ export const messages: CoreMessages = {
       scanLocation: 'Scan {location}',
       alwaysOn: 'Always scanned',
       alwaysOnHint: 'MangoStudio owns this directory and cannot be blind to it.',
+      saveError: 'The scan setting could not be saved.',
       entries: '{count} entries',
       missing: 'does not exist yet',
       readOnly: 'read-only',
@@ -1476,6 +1477,7 @@ export const messages: CoreMessages = {
       manageDescription:
         'A third-party agent CLI shows a notice before it first receives a conversation. The ones you accepted are listed here.',
       manageEmpty: 'No external agents acknowledged yet',
+      manageLoadFailed: 'Your acknowledgements could not be loaded.',
       manageEmptyHint:
         'A notice is recorded the first time you run Claude Code, Codex, Cursor or the Antigravity CLI from MangoStudio.',
       acknowledgedAt: 'Acknowledged {date}',
@@ -1616,6 +1618,7 @@ export const messages: CoreMessages = {
       manageDescription:
         'Folders where you let an agent load the repository’s own rules and MCP servers.',
       manageEmpty: 'No trusted folders yet',
+      manageLoadFailed: 'The trusted folders could not be loaded.',
       manageEmptyHint:
         'A folder is recorded when you choose to trust it before an agent first runs there.',
       manageHint:

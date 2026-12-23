@@ -12,8 +12,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SettingsRow } from '@/components/settings/SettingsRow';
+import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useUpdateToolSetting } from '../hooks/use-tool-settings';
 import { toolSettingsKeys } from '../queries';
@@ -59,6 +61,7 @@ function getTranslatedToolText(descriptor: ToolSettingsDescriptor, t: LoadedMess
 export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
   const { t } = useI18n('settings');
   const s = t.settings.tools;
+  const { toast } = useToast();
   const queryClient = useQueryClient();
   const { mutateAsync, isPending: isMutationPending } = useUpdateToolSetting();
   const translated = getTranslatedToolText(descriptor, t);
@@ -125,11 +128,12 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       });
       if (!isMountedRef.current) return;
       setEnabled(typeof nextDescriptor.enabled === 'boolean' ? nextDescriptor.enabled : newEnabled);
-    } catch {
+    } catch (error) {
       if (!isMountedRef.current) return;
       setEnabled(descriptor.enabled);
+      toast(resolveApiErrorMessage(error, s.saveError), 'error');
     }
-  }, [enabled, mutateAsync, descriptor.name, descriptor.enabled]);
+  }, [enabled, mutateAsync, descriptor.name, descriptor.enabled, toast, s.saveError]);
 
   const handleParamChange = useCallback((name: string, value: unknown) => {
     const saving = activeParameterSaveRef.current !== null;
@@ -169,8 +173,9 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
             : current.value,
         saved,
       }));
-    } catch {
+    } catch (error) {
       if (!isMountedRef.current) return;
+      toast(resolveApiErrorMessage(error, s.saveError), 'error');
       setParameterState((current) =>
         current.value === requestedParams || areToolParametersEqual(current.value, current.saved)
           ? { ...current, value: current.saved }
@@ -180,7 +185,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       activeParameterSaveRef.current = null;
       if (isMountedRef.current) setParameterSavePending(false);
     }
-  }, [mutateAsync, descriptor.name, params, queryClient]);
+  }, [mutateAsync, descriptor.name, params, queryClient, toast, s.saveError]);
 
   const hasParameters = descriptor.parameterDescriptors.length > 0;
   const hasUnsavedParams = useMemo(

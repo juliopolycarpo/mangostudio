@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event';
 
 import { PermissionsStep } from '../../../../src/features/environments/onboarding/PermissionsStep';
 import { ToolsStep } from '../../../../src/features/environments/onboarding/ToolsStep';
-import { render, screen, waitFor } from '../../../support/harness/render';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const scenario = createFetchScenario();
@@ -104,6 +104,38 @@ describe('PermissionsStep', () => {
     // There is no channel to that machine at this point in the paired flow;
     // the answer travels with the bootstrap run in the next step.
     expect(postCount('/runtime/setup')).toBe(0);
+  });
+
+  it('shows a refused setup inside the dialog', async () => {
+    scenario.respondWithJson('POST', '/api/environments/vps/runtime/setup', {
+      status: 502,
+      body: { error: 'The machine did not answer.', code: 'UPSTREAM' },
+    });
+    const onConsent = jest.fn();
+    const user = userEvent.setup();
+    render(
+      <PermissionsStep
+        host="vps.example.test"
+        consent={null}
+        environment={{ ...PAIRED, transportKind: 'ssh' }}
+        endState="ssh"
+        onConsent={onConsent}
+        onContinue={() => undefined}
+      />
+    );
+
+    await user.click(screen.getByTestId('onboarding-open-consent'));
+    const dialog = await screen.findByTestId('runtime-consent-dialog');
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: consentLabels.confirm.replace('{name}', 'vps.example.test'),
+      })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The machine did not answer.'
+    );
+    expect(onConsent).not.toHaveBeenCalled();
   });
 
   it('cannot continue before an answer exists', () => {

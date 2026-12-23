@@ -38,6 +38,8 @@ interface RuntimeConsentDialogProps {
   readonly initialProfile: RuntimeConsentProfile;
   readonly initialAllow?: RuntimeCapabilityAllow;
   readonly isPending?: boolean;
+  /** Why the last confirm failed. The dialog stays open, so it is said here. */
+  readonly error?: string | null;
   readonly onConfirm: (input: RuntimeSetupBody) => void;
   readonly onCancel: () => void;
 }
@@ -47,6 +49,7 @@ export function RuntimeConsentDialog({
   initialProfile,
   initialAllow,
   isPending = false,
+  error = null,
   onConfirm,
   onCancel,
 }: RuntimeConsentDialogProps) {
@@ -124,6 +127,12 @@ export function RuntimeConsentDialog({
       ) : null}
 
       <Callout tone="warning">{t.environments.entities.permissions.allowShellHonesty}</Callout>
+
+      {error ? (
+        <Callout tone="danger" role="alert">
+          {error}
+        </Callout>
+      ) : null}
     </Dialog>
   );
 }
