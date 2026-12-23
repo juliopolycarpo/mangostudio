@@ -760,26 +760,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::consent::source::ConsentSource;
     use crate::filesystem::io::sha256_hex as hash_bytes;
-    use crate::filesystem::service::{NativeMoveIo, NativeWriteIo, State, WriteIo};
+    use crate::filesystem::service::{NativeMoveIo, NativeWriteIo, WriteIo, test_service};
     use crate::filesystem::stage::{SNAPSHOT_DEFAULT_MAX_BYTES, SNAPSHOT_HARD_MAX_BYTES};
     use crate::runtime_home::{RuntimeSlot, write_runtime_slot_config};
-    use crate::test_support::{ScratchDir, scratch_dir};
+    use crate::test_support::ScratchDir;
+    #[cfg(unix)]
+    use crate::test_support::scratch_dir;
 
     fn fixture() -> (ScratchDir, Arc<Service>) {
         fixture_with_write_io(Arc::new(NativeWriteIo))
     }
 
     fn fixture_with_write_io(write_io: Arc<dyn WriteIo>) -> (ScratchDir, Arc<Service>) {
-        let home = scratch_dir("filesystem-snapshot");
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io: Arc::new(NativeMoveIo),
-            write_io,
-        });
-        (home, service)
+        test_service("filesystem-snapshot", Arc::new(NativeMoveIo), write_io)
     }
 
     struct CancellingLastHash {
@@ -2030,16 +2024,12 @@ mod tests {
         std::fs::create_dir(&parent).unwrap();
         let path = parent.join("file");
         std::fs::write(&path, b"after").unwrap();
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io: Arc::new(NativeMoveIo),
-            write_io: Arc::new(ParentSwappingWriteIo {
-                parent,
-                outside: outside.to_path_buf(),
-                swapped: AtomicBool::new(false),
-            }),
-        });
+        let write_io = ParentSwappingWriteIo {
+            parent,
+            outside: outside.to_path_buf(),
+            swapped: AtomicBool::new(false),
+        };
+        let (_runtime_home, service) = fixture_with_write_io(Arc::new(write_io));
         let error = revert(
             &service,
             SnapshotRevertParams {

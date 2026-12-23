@@ -1301,6 +1301,24 @@ pub(crate) fn register(registry: Registry, consent: ConsentSource) -> Registry {
         })
 }
 
+/// A service over a fresh scratch home, for the tests of every module that
+/// implements a method on [`Service`]. Keep the returned directory alive.
+#[cfg(test)]
+pub(super) fn test_service(
+    name: &str,
+    move_io: Arc<dyn MoveIo>,
+    write_io: Arc<dyn WriteIo>,
+) -> (crate::test_support::ScratchDir, Arc<Service>) {
+    let home = crate::test_support::scratch_dir(name);
+    let service = Arc::new(Service {
+        state: Arc::new(State::default()),
+        consent: ConsentSource::new(crate::runtime_home::RuntimeSlot::Host, home.to_path_buf()),
+        move_io,
+        write_io,
+    });
+    (home, service)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1324,14 +1342,7 @@ mod tests {
         move_io: Arc<dyn MoveIo>,
         write_io: Arc<dyn WriteIo>,
     ) -> (ScratchDir, Arc<Service>) {
-        let home = scratch_dir("filesystem-service");
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io,
-            write_io,
-        });
-        (home, service)
+        test_service("filesystem-service", move_io, write_io)
     }
 
     struct ReplacingMoveIo {

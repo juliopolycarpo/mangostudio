@@ -842,26 +842,22 @@ mod tests {
 
     use super::*;
     use crate::{
-        consent::source::ConsentSource,
         filesystem::{
             freshness::{ObservedLineRange, ReadObservation},
             policy::PathPolicy,
-            service::{NativeMoveIo, NativeWriteIo, State},
+            service::{NativeMoveIo, NativeWriteIo, test_service},
         },
         runtime_home::RuntimeSlot,
-        test_support::{ScratchDir, scratch_dir},
+        test_support::ScratchDir,
     };
     use mangostudio_runtime_core::assert_wire_eq;
 
     fn fixture() -> (ScratchDir, Arc<Service>) {
-        let home = scratch_dir("patch-apply");
-        let service = Arc::new(Service {
-            state: Arc::new(State::default()),
-            consent: ConsentSource::new(RuntimeSlot::Host, home.to_path_buf()),
-            move_io: Arc::new(NativeMoveIo),
-            write_io: Arc::new(NativeWriteIo),
-        });
-        (home, service)
+        test_service(
+            "patch-apply",
+            Arc::new(NativeMoveIo),
+            Arc::new(NativeWriteIo),
+        )
     }
 
     fn params(value: Value) -> ApplyPatchParams {
