@@ -2,11 +2,9 @@
  * Puts a matching Linux runtime inside a WSL distribution.
  *
  * The hub and the runtime ship from one release and the handshake refuses a
- * mismatched pair, so this is version-pinned by construction: it fetches the
- * raw runtime asset for the hub's own version (falling back to the platform
- * archive for older releases), verifies it against that release's
- * `SHA256SUMS`, and caches it under `~/.mango/runtime-cache/<version>/` so a
- * second distribution — or a re-provision after the hub updates — costs one
+ * mismatched pair, so this is version-pinned by construction: it installs the
+ * hub's own version, which {@link loadRuntimeReleaseBytes} verifies and caches
+ * under `~/.mango/runtime-cache/<version>/`, so a second distribution costs one
  * spawn instead of another download.
  *
  * The bytes never touch the distribution's filesystem as an archive: they are
@@ -21,7 +19,6 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,12 +27,7 @@ import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 import { getHomeMangoDir, getVersion, isDevelopmentVersion } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { getRuntimeBaseDir } from '../../../lib/runtime-paths';
-import {
-  isUnreachableFailure,
-  safeFetchBytes,
-  type SafeFetchDeps,
-  SafeFetchError,
-} from '../../../lib/safe-fetch';
+import type { SafeFetchDeps } from '../../../lib/safe-fetch';
 import {
   pushRuntimeBinary,
   type RuntimeCommandOptions,
@@ -45,32 +37,27 @@ import {
   runtimeSlotBytesScript,
 } from '../domain/runtime-push';
 import {
-  pruneRuntimeCache,
-  readOfflineCacheEntry,
-  rememberReleaseChecksums,
+  type LoadedRuntimeAsset,
+  loadRuntimeReleaseBytes,
+  readRuntimeCacheFile,
   RUNTIME_CACHE_DIR_NAME,
+  RuntimeAssetLoadError,
+  RuntimeAssetMissingError,
   type RuntimeCacheFs,
-  runtimeDigestSidecarPath,
-  type VerifiedAsset,
+  writeRuntimeCacheFile,
 } from '../domain/runtime-release-fetch';
-import {
-  resolveRuntimeRelease,
-  type RuntimeReleaseResolution,
-} from '../domain/runtime-release-resolution';
+import { resolveRuntimeRelease } from '../domain/runtime-release-resolution';
 import {
   CONFIG_LOCK_BUSY_EXIT,
   DISTRO_RUNTIME_PATH,
   distroRuntimeConfigAfterInstall,
   type DistroSlotProbe,
-  findReleaseChecksum,
   LEGACY_DISTRO_RUNTIME_PATH,
   type LinuxPlatformId,
   localRuntimeBuildCommand,
   localRuntimeBuildPath,
   parseDistroSlotProbe,
   PROBE_SLOT_SCRIPT,
-  prunedCanaryHint,
-  releaseArchiveName,
   releaseAssetUrl,
   REMOVE_LEGACY_RUNTIME_SCRIPT,
   resolveLinuxPlatformId,
@@ -78,19 +65,13 @@ import {
   VERSION_SCRIPT,
   WRITE_CONFIG_SCRIPT,
 } from '../domain/wsl-runtime-release';
+import { runPipedCommand } from './piped-command';
 import { resolveWslExecutable } from './wsl-executable';
 
-/** Platform archives / raw binaries are tens of megabytes; the cap is generous but finite. */
-const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
-const MAX_CHECKSUMS_BYTES = 64 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 300_000;
-const MAX_REDIRECTS = 5;
 /** Booting a stopped distribution is part of the first command's cost. */
 const DISTRO_COMMAND_TIMEOUT_MS = 120_000;
 /** A ~95 MB push to a cold distro needs more than the default probe timeout. */
 const DISTRO_INSTALL_TIMEOUT_MS = 600_000;
-const MAX_DISTRO_OUTPUT_BYTES = 64 * 1024;
-const STDIN_CHUNK_BYTES = 64 * 1024;
 
 const logger = createDiagnosticLogger('wsl-provisioner');
 
@@ -116,23 +97,6 @@ export class WslDevBuildError extends WslProvisioningError {
   }
 }
 
-/**
- * Failing to *reach* the release, as opposed to reaching one that has nothing
- * to offer. Only this one has an offline answer worth printing.
- *
- * `unreachable` narrows it once more: a host that never got an answer may fall
- * back to bytes it verified earlier, while one that was refused or handed
- * something unreadable got an answer and has to report it.
- */
-class WslDownloadError extends WslProvisioningError {
-  readonly unreachable: boolean;
-
-  constructor(message: string, options: { readonly unreachable?: boolean } = {}) {
-    super(message);
-    this.unreachable = options.unreachable ?? false;
-  }
-}
-
 export type DistroCommandResult = RuntimeCommandResult;
 
 export interface WslProvisionerDeps extends SafeFetchDeps {
@@ -146,7 +110,7 @@ export interface WslProvisionerDeps extends SafeFetchDeps {
     script: string,
     options?: RuntimeCommandOptions
   ): Promise<DistroCommandResult>;
-  /** Reads a file the hub only hopes is there, hence the null rather than a throw. */
+  /** Null when the file cannot be read; see {@link readRuntimeCacheFile}. */
   readBytes(path: string): Promise<Uint8Array | null>;
   writeCache(path: string, bytes: Uint8Array): Promise<void>;
   cacheDir(version: string): string;
@@ -202,7 +166,7 @@ export function createWslProvisioner(overrides: Partial<WslProvisionerDeps> = {}
     async ensure(distro, options = {}) {
       const signal = options.signal;
       if (signal?.aborted) {
-        throw new WslProvisioningError(`Runtime provision for "${distro}" was cancelled.`);
+        throw cancelledError(distro);
       }
       const version = deps.version();
       const probeResult = await deps.runInDistro(distro, PROBE_SLOT_SCRIPT, { signal });
@@ -232,22 +196,26 @@ export function createWslProvisioner(overrides: Partial<WslProvisionerDeps> = {}
         return;
 
       const platformId = resolvePlatformId(slot, distro);
-      const source = await loadSource(deps, distro, version, platformId);
+      const source = await loadSource(deps, distro, version, platformId, signal);
       if (source.offlineCache) options.onOfflineCache?.();
       if (signal?.aborted) {
-        throw new WslProvisioningError(`Runtime provision for "${distro}" was cancelled.`);
+        throw cancelledError(distro);
       }
-      const digest = `sha256:${source.digest}`;
 
       // A checkout rebuilds under the same `dev` name, so nothing but the
       // digest can tell one build from another — and that is the hole this
       // closes: a rebuilt runtime used to stay on the hub forever, because the
       // distribution's copy also called itself `dev`.
-      if (!options.force && recorded && slot.config?.digest === digest && (await stillRuns()))
+      if (
+        !options.force &&
+        recorded &&
+        slot.config?.digest === source.digest &&
+        (await stillRuns())
+      )
         return;
 
       await install(deps, distro, version, platformId, source, signal, options.onTransferProgress);
-      await recordInstall(deps, distro, version, slot, digest);
+      await recordInstall(deps, distro, version, slot, source.digest);
       // First provision only: an upgrade replaces bytes, never the answer
       // somebody gave about what a hub may do inside this distribution. A
       // config that could not be read is neither case — `recordInstall` left
@@ -271,6 +239,10 @@ export function createWslProvisioner(overrides: Partial<WslProvisionerDeps> = {}
       return Number.isFinite(parsed) ? parsed : null;
     },
   };
+}
+
+function cancelledError(distro: string): WslProvisioningError {
+  return new WslProvisioningError(`Runtime provision for "${distro}" was cancelled.`);
 }
 
 function resolvePlatformId(
@@ -297,31 +269,40 @@ async function loadSource(
   deps: WslProvisionerDeps,
   distro: string,
   version: string,
-  platformId: LinuxPlatformId
+  platformId: LinuxPlatformId,
+  signal: AbortSignal | undefined
 ): Promise<RuntimeSource> {
   if (!isDevelopmentVersion(version)) {
-    return await loadRelease(deps, distro, version, platformId);
+    try {
+      return await loadRuntimeReleaseBytes(platformId, {
+        version,
+        fetch: deps.fetch,
+        resolveHostname: deps.resolveHostname,
+        cacheDir: deps.cacheDir,
+        readBytes: deps.readBytes,
+        writeCache: deps.writeCache,
+        cacheFs: deps.cacheFs,
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted) throw cancelledError(distro);
+      throw withManualInstallHint(error, deps, distro, version, platformId);
+    }
   }
   // The one source nothing else has hashed: a checkout's own build answers to
   // no release, so its digest is derived here rather than carried out of a
   // verification.
   const bytes = await loadLocalBuild(deps, distro, platformId);
-  return { fromArchive: false, bytes, digest: sha256(bytes), offlineCache: false };
+  const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+  return { fromArchive: false, bytes, digest, offlineCache: false };
 }
 
-/** Bytes to install plus what is known about where they came from. */
-interface RuntimeSource {
-  readonly fromArchive: boolean;
-  readonly bytes: Uint8Array;
-  /** Lowercase hex of `bytes`, from whatever already verified them. */
-  readonly digest: string;
-  /**
-   * Whether the bytes came from the cache without the release confirming them
-   * this time — see {@link readOfflineCacheEntry}. A checkout's own build is
-   * never this: nothing verified it in the first place, and nothing claims to.
-   */
-  readonly offlineCache: boolean;
-}
+/**
+ * Bytes to install plus what is known about where they came from. A checkout's
+ * own build is never `offlineCache`: nothing verified it in the first place, and
+ * nothing claims to.
+ */
+type RuntimeSource = Pick<LoadedRuntimeAsset, 'fromArchive' | 'bytes' | 'digest' | 'offlineCache'>;
 
 /**
  * Whether the installed binary runs and says what the config claims.
@@ -502,80 +483,6 @@ async function removeLegacyRuntime(deps: WslProvisionerDeps, distro: string): Pr
 }
 
 /**
- * Prefers the raw runtime asset; falls back to the platform archive when the
- * raw asset is missing from SHA256SUMS or 404s (older releases), and when the
- * release cannot be reached at all but a verified archive is already cached.
- *
- * Names and tag both come from the channel resolver rather than spliced here,
- * so one module owns what a version implies about a tag and a filename.
- */
-async function loadRelease(
-  deps: WslProvisionerDeps,
-  distro: string,
-  version: string,
-  platformId: LinuxPlatformId
-): Promise<RuntimeSource> {
-  const release = resolveRuntimeRelease(version, platformId);
-  const rawName = release.runtimeAssetName;
-  const archiveName = releaseArchiveName(release.assetVersion, platformId);
-
-  let rawFailure: unknown;
-  try {
-    const raw = await loadAsset(deps, version, release, rawName);
-    return {
-      fromArchive: false,
-      bytes: raw.bytes,
-      digest: raw.digest,
-      offlineCache: raw.offlineCache,
-    };
-  } catch (error) {
-    // Same split the shared loader makes: a 404 or unpublished raw asset is
-    // the older-release archive fallback, and an unreachable raw load is that
-    // fallback with the network gone. Anything else is a real failure of the
-    // asset this hub normally wants, and the hint still names it.
-    const tryArchive =
-      error instanceof WslAssetMissingError ||
-      (error instanceof WslDownloadError && error.unreachable);
-    if (!tryArchive) {
-      if (error instanceof WslDownloadError) {
-        throw new WslProvisioningError(
-          `${error.message} ${manualInstallHint(deps, distro, version, release, rawName)}`
-        );
-      }
-      throw error;
-    }
-    rawFailure = error;
-  }
-
-  try {
-    const archive = await loadAsset(deps, version, release, archiveName);
-    return {
-      fromArchive: true,
-      bytes: archive.bytes,
-      digest: archive.digest,
-      offlineCache: archive.offlineCache,
-    };
-  } catch (error) {
-    // Unreachable raw with no archive cache: keep the original hint, which
-    // names the asset this hub normally wants. A missing raw asset still
-    // reports the archive, because that is the only file the release had.
-    if (rawFailure instanceof WslDownloadError && rawFailure.unreachable) {
-      throw new WslProvisioningError(
-        `${rawFailure.message} ${manualInstallHint(deps, distro, version, release, rawName)}`
-      );
-    }
-    if (error instanceof WslDownloadError || error instanceof WslAssetMissingError) {
-      throw new WslProvisioningError(
-        `${error.message} ${manualInstallHint(deps, distro, version, release, archiveName)}`
-      );
-    }
-    throw error;
-  }
-}
-
-class WslAssetMissingError extends WslProvisioningError {}
-
-/**
  * The runtime a source checkout provides for itself. Compiling it is left to
  * the developer rather than done here: it is a one-line `bun build` they can
  * see the output of, and it is the same command whether or not WSL is involved.
@@ -602,177 +509,36 @@ async function loadLocalBuild(
 }
 
 /**
- * The two ways out when the release cannot be reached: drop the archive where
- * the cache would have put it and reconnect, or place the binary in the
- * distribution directly. Both are named because a hub behind a proxy, on an air
- * gap, or on a release whose assets were pulled has no other move.
+ * Adds what somebody at this host can still do about a failed load.
+ *
+ * A download that failed leaves two ways out: drop the asset where the cache
+ * would have put it and reconnect, or place the binary in the distribution
+ * directly. Both are named because a hub behind a proxy or on an air gap has no
+ * other move. A release that does not publish the runtime has nothing to
+ * download, so only the second one is offered.
  */
-function manualInstallHint(
+function withManualInstallHint(
+  error: unknown,
   deps: WslProvisionerDeps,
   distro: string,
   version: string,
-  release: RuntimeReleaseResolution,
-  assetName: string
-): string {
-  return (
-    `Either download ${releaseAssetUrl(release.tagVersion, assetName)} to ` +
-    `${join(deps.cacheDir(version), assetName)} on this host and connect again, ` +
-    `or put the ${version} runtime at ${DISTRO_RUNTIME_PATH} inside "${distro}" yourself.`
+  platformId: LinuxPlatformId
+): unknown {
+  if (!(error instanceof RuntimeAssetLoadError)) return error;
+  if (error instanceof RuntimeAssetMissingError) {
+    return new RuntimeAssetMissingError(
+      `${error.message} Update MangoStudio, or put a matching runtime at ${DISTRO_RUNTIME_PATH} inside "${distro}" yourself.`
+    );
+  }
+  const { assetName, unreachable } = error;
+  if (assetName === undefined) return error;
+  const { tagVersion } = resolveRuntimeRelease(version, platformId);
+  return new RuntimeAssetLoadError(
+    `${error.message} Either download ${releaseAssetUrl(tagVersion, assetName)} to ` +
+      `${join(deps.cacheDir(version), assetName)} on this host and connect again, ` +
+      `or put the ${version} runtime at ${DISTRO_RUNTIME_PATH} inside "${distro}" yourself.`,
+    { unreachable, assetName }
   );
-}
-
-/**
- * Returns the verified asset bytes, downloading them only when the cache does
- * not already hold a copy whose digest matches the release.
- *
- * When the release cannot be reached at all, a cache entry backed by a digest
- * this hub recorded earlier answers instead — see {@link readOfflineCacheEntry}
- * for why a recorded digest is the only kind that can. Provisioning a
- * distribution is otherwise impossible on an air-gapped or proxied host whose
- * cache already holds the exact bytes.
- */
-async function loadAsset(
-  deps: WslProvisionerDeps,
-  version: string,
-  release: RuntimeReleaseResolution,
-  assetName: string
-): Promise<VerifiedAsset & { offlineCache: boolean }> {
-  // Cached under the hub's own version, downloaded from the resolved tag.
-  const versionDir = deps.cacheDir(version);
-  const cachePath = join(versionDir, assetName);
-  let expected: string;
-  try {
-    expected = await fetchExpectedChecksum(deps, release, assetName, versionDir);
-  } catch (error) {
-    // The same rule the shared loader applies, through the same helper: only an
-    // unreachable release qualifies, and only a digest this hub recorded
-    // earlier — never one re-derived from the bytes being checked — may vouch
-    // for what is on disk.
-    const offline = await readOfflineCacheEntry({
-      cachePath,
-      versionDir,
-      assetName,
-      readBytes: deps.readBytes,
-      unreachableReason:
-        error instanceof WslDownloadError && error.unreachable ? error.message : undefined,
-    });
-    if (offline) return { ...offline, offlineCache: true };
-    throw error;
-  }
-
-  const cached = await deps.readBytes(cachePath);
-  // `expected` *is* this file's digest once the comparison holds, so it is
-  // handed back rather than hashed a second time for the caller's benefit.
-  if (cached && sha256(cached) === expected) {
-    return { bytes: cached, digest: expected, offlineCache: false };
-  }
-
-  const bytes = await download(
-    deps,
-    releaseAssetUrl(release.tagVersion, assetName),
-    MAX_ARCHIVE_BYTES
-  );
-  const actual = sha256(bytes);
-  if (actual !== expected) {
-    throw new WslProvisioningError(
-      `The downloaded ${assetName} does not match the checksum published for this release. Expected ${expected}, got ${actual}.`
-    );
-  }
-
-  // Caching is a courtesy, not part of the contract: a hub that cannot write
-  // here still provisions, it just pays for the download again next time.
-  const written = await deps.writeCache(cachePath, bytes).then(
-    () => true,
-    (error: unknown) => {
-      logger.warn('cache_write_failed', { path: cachePath, error: String(error) });
-      return false;
-    }
-  );
-  if (written) {
-    // Same cache the staged-runtime card describes, so the same sidecar it
-    // reads: without one, the verify command it prints for these bytes has to
-    // re-fetch a release this hub may no longer be able to reach.
-    await deps
-      .writeCache(runtimeDigestSidecarPath(cachePath), new TextEncoder().encode(actual))
-      .catch(() => undefined);
-  }
-  await pruneRuntimeCache(versionDir, version, deps.cacheFs).catch((error: unknown) => {
-    logger.warn('cache_prune_failed', { path: versionDir, error: String(error) });
-  });
-  return { bytes, digest: actual, offlineCache: false };
-}
-
-/**
- * The digest the release publishes for the asset.
- *
- * Kept in the version directory on the way past — see
- * {@link rememberReleaseChecksums} — so a later provision that cannot reach the
- * release still has a record of what it verified.
- */
-async function fetchExpectedChecksum(
-  deps: WslProvisionerDeps,
-  release: RuntimeReleaseResolution,
-  assetName: string,
-  versionDir: string
-): Promise<string> {
-  const { tagVersion } = release;
-  // A pruned release takes its SHA256SUMS with it, so this is where a hub whose
-  // own release is gone actually lands — not at the "does not publish" check
-  // below, which only a release that still exists can reach.
-  const checksums = await download(
-    deps,
-    releaseAssetUrl(tagVersion, 'SHA256SUMS'),
-    MAX_CHECKSUMS_BYTES
-  ).catch((error: unknown) => {
-    if (!(error instanceof WslAssetMissingError)) throw error;
-    throw new WslAssetMissingError(
-      `Release v${tagVersion} publishes no checksums, so there is no Linux runtime this hub can verify and install.${prunedCanaryHint(tagVersion)}`
-    );
-  });
-  const expected = findReleaseChecksum(new TextDecoder().decode(checksums), assetName);
-  if (!expected) {
-    throw new WslAssetMissingError(
-      `Release v${tagVersion} does not publish ${assetName}, so there is no Linux runtime to install.${prunedCanaryHint(tagVersion)} Update MangoStudio, or put a matching runtime at ${DISTRO_RUNTIME_PATH} in the distribution yourself.`
-    );
-  }
-  await rememberReleaseChecksums({
-    versionDir,
-    checksums,
-    writeCache: deps.writeCache,
-  });
-  return expected;
-}
-
-async function download(
-  deps: WslProvisionerDeps,
-  url: string,
-  maxBytes: number
-): Promise<Uint8Array> {
-  try {
-    const result = await safeFetchBytes(
-      url,
-      { maxBytes, maxRedirects: MAX_REDIRECTS, timeoutMs: DOWNLOAD_TIMEOUT_MS },
-      deps
-    );
-    return result.bytes;
-  } catch (error) {
-    if (error instanceof SafeFetchError) {
-      // The status, not the sentence: a release URL can carry the digits of a
-      // status code in its own version, and a body-derived message can carry
-      // any of them.
-      if (error.status === 404) {
-        throw new WslAssetMissingError(`Could not download ${url}: ${error.message}.`);
-      }
-      throw new WslDownloadError(`Could not download ${url}: ${error.message}.`, {
-        unreachable: isUnreachableFailure(error),
-      });
-    }
-    throw error;
-  }
-}
-
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
 }
 
 /**
@@ -798,163 +564,39 @@ function describe(result: DistroCommandResult, timeoutMs: number): string {
  * argv entry and the script is a constant, so nothing user-supplied is ever
  * parsed as shell. Positional arguments land as `$1`, `$2`, … after the `$0`
  * that names the runtime in anything the shell reports.
- *
- * Large stdin payloads are written in chunks that honour backpressure, with an
- * optional progress callback — a ~95 MB push that does a single write stalls
- * the event loop and has no progress to surface.
  */
-function runInDistroWithWsl(
+async function runInDistroWithWsl(
   distro: string,
   script: string,
   options: RuntimeCommandOptions = {}
 ): Promise<DistroCommandResult> {
-  return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      resolve({ stdout: '', stderr: '', exitCode: -1, signal: 'SIGKILL' });
-      return;
-    }
+  const argv = ['-d', distro, '--exec', 'sh', '-c', script];
+  if (options.args?.length) argv.push('mangostudio-runtime', ...options.args);
+  const wslExecutable = resolveWslExecutable();
 
-    const argv = ['-d', distro, '--exec', 'sh', '-c', script];
-    if (options.args?.length) argv.push('mangostudio-runtime', ...options.args);
-    const timeoutMs = options.timeoutMs ?? DISTRO_COMMAND_TIMEOUT_MS;
-    const wslExecutable = resolveWslExecutable();
-    const child = spawn(wslExecutable.path, argv, {
-      stdio: 'pipe',
-      ...HIDDEN_WINDOW,
-      timeout: timeoutMs,
-    });
-
-    let stdout = '';
-    let stderr = '';
-    const onAbort = () => {
-      child.kill('SIGKILL');
-    };
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk);
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk);
-    });
+  try {
+    return await runPipedCommand(
+      () => spawn(wslExecutable.path, argv, { stdio: 'pipe', ...HIDDEN_WINDOW }),
+      { ...options, defaultTimeoutMs: DISTRO_COMMAND_TIMEOUT_MS }
+    );
+  } catch (error) {
     // Every other failure here arrives as a `WslProvisioningError` carrying
     // something the user can act on, and a host with WSL support but no
     // `wsl.exe` on the hub's PATH is the one spawn failure worth naming.
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      reject(
-        new WslProvisioningError(
-          error.code === 'ENOENT'
-            ? `Could not run WSL at "${wslExecutable.path}". Install WSL, or set MANGO_WSL_EXE to the wsl.exe path if it is installed somewhere else.`
-            : `Could not run "${wslExecutable.path}": ${error.message}`
-        )
-      );
-    });
-    child.on('close', (code, signal) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      resolve({ stdout, stderr, exitCode: code ?? -1, ...(signal ? { signal } : {}) });
-    });
-
-    // The archive is written before stdin closes, which is the end-of-input tar
-    // waits for. An early exit surfaces as EPIPE and is already reported by the
-    // exit code, so it must not also become an unhandled error.
-    child.stdin.on('error', () => undefined);
-    void writeStdinChunked(
-      child.stdin,
-      options.stdin,
-      options.onStdinProgress,
-      options.signal
-    ).then(
-      () => child.stdin.end(),
-      () => child.stdin.end()
+    const { code, message } = error as NodeJS.ErrnoException;
+    throw new WslProvisioningError(
+      code === 'ENOENT'
+        ? `Could not run WSL at "${wslExecutable.path}". Install WSL, or set MANGO_WSL_EXE to the wsl.exe path if it is installed somewhere else.`
+        : `Could not run "${wslExecutable.path}": ${message}`
     );
-  });
-}
-
-async function writeStdinChunked(
-  stdin: NodeJS.WritableStream,
-  bytes: Uint8Array | undefined,
-  onProgress: ((bytesWritten: number) => void) | undefined,
-  signal?: AbortSignal
-): Promise<void> {
-  if (!bytes || bytes.byteLength === 0) return;
-
-  // One `error` listener for the whole loop, and a `close` listener beside it:
-  // a distribution that exits mid-transfer never emits `drain` again, so a wait
-  // that only listens for `drain` parks forever holding the payload.
-  const settled = waitForStdinEnd(stdin);
-  try {
-    let offset = 0;
-    while (offset < bytes.byteLength) {
-      if (signal?.aborted) return;
-      const end = Math.min(offset + STDIN_CHUNK_BYTES, bytes.byteLength);
-      const chunk = bytes.subarray(offset, end);
-      const canContinue = stdin.write(chunk);
-      offset = end;
-      onProgress?.(offset);
-      if (!canContinue) {
-        await Promise.race([
-          new Promise<void>((resolve) => stdin.once('drain', resolve)),
-          settled.promise,
-        ]);
-        if (settled.done) return;
-      }
-    }
-  } finally {
-    settled.dispose();
   }
-}
-
-/**
- * Resolves when the pipe can no longer take bytes, whichever way that happens.
- * `dispose` is what keeps this from leaking a listener per drain wait.
- */
-function waitForStdinEnd(stdin: NodeJS.WritableStream): {
-  readonly promise: Promise<void>;
-  readonly dispose: () => void;
-  readonly done: boolean;
-} {
-  const emitter = stdin as unknown as NodeJS.EventEmitter;
-  let done = false;
-  let settle: (() => void) | undefined;
-  const promise = new Promise<void>((resolve) => {
-    settle = () => {
-      done = true;
-      resolve();
-    };
-  });
-  const onEnd = () => settle?.();
-  emitter.on('error', onEnd);
-  emitter.on('close', onEnd);
-  return {
-    promise,
-    dispose: () => {
-      emitter.off('error', onEnd);
-      emitter.off('close', onEnd);
-    },
-    get done() {
-      return done;
-    },
-  };
-}
-
-function appendBounded(current: string, chunk: Buffer): string {
-  if (current.length >= MAX_DISTRO_OUTPUT_BYTES) return current;
-  return (current + chunk.toString('utf8')).slice(0, MAX_DISTRO_OUTPUT_BYTES);
 }
 
 const defaultDeps: WslProvisionerDeps = {
   fetch,
   runInDistro: runInDistroWithWsl,
-  readBytes: (path) => readFile(path).catch(() => null),
-  writeCache: async (path, bytes) => {
-    await mkdir(join(path, '..'), { recursive: true });
-    // A reader that opens the cache while it is being written would see a
-    // truncated archive and fail its digest check; renaming publishes it whole.
-    const staging = `${path}.partial`;
-    await writeFile(staging, bytes);
-    await rename(staging, path);
-  },
+  readBytes: readRuntimeCacheFile,
+  writeCache: writeRuntimeCacheFile,
   cacheDir: (version) => join(getHomeMangoDir(), RUNTIME_CACHE_DIR_NAME, version),
   localBuildPath: (platformId) => localRuntimeBuildPath(getRuntimeBaseDir(), platformId),
   version: getVersion,

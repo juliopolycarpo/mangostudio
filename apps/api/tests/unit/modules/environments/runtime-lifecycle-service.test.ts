@@ -248,6 +248,25 @@ describe('pushRuntimeOverSsh', () => {
       output: 'Permission denied (publickey).',
     });
   });
+
+  // Regression: the runner kills a probe that outlives its timeout, and the kill
+  // was read as a cancel. The push returned without pushing and the run was
+  // reported as a successful install.
+  it('fails when the platform probe is killed by its timeout', async () => {
+    const runner = (script: string): Promise<RuntimeCommandResult> =>
+      Promise.resolve(
+        isPlatformProbe(script)
+          ? { stdout: '', stderr: '', exitCode: 1, signal: 'SIGKILL' }
+          : ok('0.0.1-old')
+      );
+
+    const failure: unknown = await push(runner).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(RuntimePushError);
+    expect((failure as RuntimePushError).message).toBe(
+      'Could not probe "example.test": it was stopped by SIGKILL'
+    );
+  });
 });
 
 describe('failureLineFor', () => {

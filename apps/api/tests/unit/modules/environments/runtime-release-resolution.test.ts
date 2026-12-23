@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { link, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   CHECKSUMS_CACHE_NAME,
   loadRuntimeReleaseBytes,
   pinnedRuntimeDigest,
+  readRuntimeCacheFile,
   runtimeDigestSidecarPath,
+  writeRuntimeCacheFile,
 } from '../../../../src/modules/environments/domain/runtime-release-fetch';
 import { resolveRuntimeRelease } from '../../../../src/modules/environments/domain/runtime-release-resolution';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 import { FAKE_RUNTIME_CACHE_ROOT, recordingCacheFs } from '../../../support/runtime-cache-fs';
 
 /**
@@ -390,6 +395,12 @@ describe('the runtime cache when the release cannot be reached', () => {
     await expect(loaded).rejects.toThrow();
   });
 
+  it('names the asset the hub wants when neither it nor the archive can be reached', async () => {
+    const { loaded } = load({}, offline);
+
+    await expect(loaded).rejects.toMatchObject({ unreachable: true, assetName: ASSET });
+  });
+
   it('launches from a cached archive when the raw asset was never stored', async () => {
     const archivePath = join(CACHE_DIR, 'mangostudio-1.2.3-linux-x64.tar.gz');
     const { loaded } = load(
@@ -403,6 +414,42 @@ describe('the runtime cache when the release cannot be reached', () => {
       offlineCache: true,
       fromArchive: true,
     });
+  });
+});
+
+describe('the default runtime cache writer', () => {
+  // Regression: the bytes were written onto the final path, so a crash left a
+  // truncated file under a name the staged-runtime card reports as present.
+  it('replaces a cached file instead of writing into it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'runtime-cache-writer-'));
+    try {
+      const path = join(root, 'mangostudio-runtime');
+      await writeFile(path, 'old bytes', { mode: 0o755 });
+      // A second name for the old file: writing into it would show here too.
+      const oldFile = join(root, 'old-file');
+      await link(path, oldFile);
+
+      await writeRuntimeCacheFile(path, new TextEncoder().encode('new bytes'));
+
+      expect(await readFile(path, 'utf8')).toBe('new bytes');
+      expect(await readFile(oldFile, 'utf8')).toBe('old bytes');
+      expect((await stat(path)).mode).toBe((await stat(oldFile)).mode);
+      expect((await readdir(root)).sort()).toEqual(['mangostudio-runtime', 'old-file']);
+    } finally {
+      await removeFixtureDir({ role: 'runtime-cache-writer', path: root });
+    }
+  });
+
+  it('creates the version directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'runtime-cache-writer-'));
+    try {
+      const path = join(root, '1.2.3', 'mangostudio-runtime');
+      await writeRuntimeCacheFile(path, new TextEncoder().encode('bytes'));
+      expect(await readRuntimeCacheFile(path)).toEqual(new TextEncoder().encode('bytes'));
+      expect(await readRuntimeCacheFile(join(root, 'absent'))).toBeNull();
+    } finally {
+      await removeFixtureDir({ role: 'runtime-cache-writer', path: root });
+    }
   });
 });
 

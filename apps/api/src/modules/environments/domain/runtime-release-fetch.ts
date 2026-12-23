@@ -1,8 +1,7 @@
 /**
  * Downloads a release runtime asset (raw preferred, archive fallback) into the
- * hub cache. Shared by SSH push and container mounts so both transports verify
- * the same SHA256SUMS line before any remote write; WSL provisioning verifies
- * the same way against its own transfer path and shares the cache rules here.
+ * hub cache. Shared by SSH push, WSL provisioning and container mounts so every
+ * transport verifies the same SHA256SUMS line before any remote write.
  *
  * Verification is what guarantees the bytes, so the network path stays
  * authoritative: a checksum this hub can fetch is always the one it checks
@@ -13,7 +12,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import { getHomeMangoDir, getVersion, isDevelopmentVersion } from '../../../lib/config';
@@ -25,6 +24,7 @@ import {
   type SafeFetchDeps,
   SafeFetchError,
 } from '../../../lib/safe-fetch';
+import { writeRegularFileAtomic } from '../../../lib/safe-file';
 import { resolveRuntimeRelease } from './runtime-release-resolution';
 import {
   findReleaseChecksum,
@@ -50,12 +50,43 @@ export class RuntimeAssetLoadError extends Error {
    * release that says a version does not exist has settled the question.
    */
   readonly unreachable: boolean;
+  /**
+   * The asset whose download failed, for a caller that can tell somebody to
+   * fetch it by hand. Absent when a manual download would not help: the release
+   * does not publish the asset, or served bytes that fail their checksum.
+   */
+  readonly assetName?: string;
 
-  constructor(message: string, options: { readonly unreachable?: boolean } = {}) {
+  constructor(
+    message: string,
+    options: { readonly unreachable?: boolean; readonly assetName?: string } = {}
+  ) {
     super(message);
     this.name = 'RuntimeAssetLoadError';
     this.unreachable = options.unreachable ?? false;
+    if (options.assetName !== undefined) this.assetName = options.assetName;
   }
+}
+
+/** The release answered, and it does not publish what was asked for. */
+export class RuntimeAssetMissingError extends RuntimeAssetLoadError {}
+
+/** Reads a file the hub only hopes is there, hence the null rather than a throw. */
+export async function readRuntimeCacheFile(path: string): Promise<Uint8Array | null> {
+  try {
+    return new Uint8Array(await readFile(path));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Publishes a cache file whole. The staged-runtime card reports a cached asset
+ * from its name alone, so a crash or a second install must never leave a partial
+ * file under it.
+ */
+export async function writeRuntimeCacheFile(path: string, bytes: Uint8Array): Promise<void> {
+  await writeRegularFileAtomic(path, bytes);
 }
 
 export interface LoadedRuntimeAsset {
@@ -98,21 +129,8 @@ export async function loadRuntimeReleaseBytes(
   const version = overrides.version ?? getVersion();
   const cacheDir =
     overrides.cacheDir ?? ((v) => join(getHomeMangoDir(), RUNTIME_CACHE_DIR_NAME, v));
-  const readBytes =
-    overrides.readBytes ??
-    (async (path) => {
-      try {
-        return new Uint8Array(await readFile(path));
-      } catch {
-        return null;
-      }
-    });
-  const writeCache =
-    overrides.writeCache ??
-    (async (path, bytes) => {
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, bytes);
-    });
+  const readBytes = overrides.readBytes ?? readRuntimeCacheFile;
+  const writeCache = overrides.writeCache ?? writeRuntimeCacheFile;
   const localBuild =
     overrides.localBuildPath ??
     ((id) => localRuntimeBuildPath(getRuntimeBaseDir(), id as 'linux-x64'));
@@ -151,6 +169,7 @@ export async function loadRuntimeReleaseBytes(
     ...(signal ? { signal } : {}),
   };
 
+  let unreachableRaw: RuntimeAssetLoadError | undefined;
   try {
     const raw = await loadAsset({ ...load, assetName: release.runtimeAssetName });
     return {
@@ -165,15 +184,18 @@ export async function loadRuntimeReleaseBytes(
     // An unreachable one is the same case with the network gone: the raw cache
     // lookup already ran inside loadAsset, so what remains is the archive
     // cache, if this hub ever stored one.
-    const tryArchive =
-      error instanceof RuntimeAssetMissingError ||
-      (error instanceof RuntimeAssetLoadError && error.unreachable);
-    if (!tryArchive) throw error;
+    if (!(error instanceof RuntimeAssetLoadError)) throw error;
+    if (error.unreachable) unreachableRaw = error;
+    else if (!(error instanceof RuntimeAssetMissingError)) throw error;
   }
 
   const archive = await loadAsset({
     ...load,
     assetName: releaseArchiveName(release.assetVersion, platformId),
+  }).catch((error: unknown) => {
+    // With the raw asset out of reach and no archive either, the failure worth
+    // reporting is the raw one: it names the asset this hub normally wants.
+    throw unreachableRaw ?? error;
   });
   return {
     bytes: archive.bytes,
@@ -183,8 +205,6 @@ export async function loadRuntimeReleaseBytes(
     offlineCache: archive.offlineCache,
   };
 }
-
-class RuntimeAssetMissingError extends RuntimeAssetLoadError {}
 
 /** Everything one asset load needs, in one object so no caller mis-orders it. */
 interface AssetLoad {
@@ -204,7 +224,7 @@ interface AssetLoad {
 async function loadAsset(
   load: AssetLoad
 ): Promise<VerifiedAsset & { cached: boolean; offlineCache: boolean }> {
-  const { assetName, cacheVersion, tagVersion } = load;
+  const { assetName, cacheVersion } = load;
   const versionDir = load.cacheDir(cacheVersion);
   const cachePath = join(versionDir, assetName);
 
@@ -231,21 +251,19 @@ async function loadAsset(
     return { bytes: fromCache, digest: expected, cached: true, offlineCache: false };
   }
 
-  const bytes = await download(
-    load.deps,
-    releaseAssetUrl(tagVersion, assetName),
-    MAX_ARCHIVE_BYTES,
-    load.signal
-  );
+  const bytes = await download(load, assetName, MAX_ARCHIVE_BYTES);
   const actual = sha256(bytes);
   if (actual !== expected) {
     throw new RuntimeAssetLoadError(
-      `The downloaded ${assetName} does not match the checksum published for this release.`
+      `The downloaded ${assetName} does not match the checksum published for this release. Expected ${expected}, got ${actual}.`
     );
   }
   const cached = await load.writeCache(cachePath, bytes).then(
     () => true,
-    () => false
+    (error: unknown) => {
+      logger.warn('cache_write_failed', { path: cachePath, error: String(error) });
+      return false;
+    }
   );
   if (cached) {
     // Pins what verifying this file later means, without re-deriving it from a
@@ -254,7 +272,9 @@ async function loadAsset(
       .writeCache(runtimeDigestSidecarPath(cachePath), new TextEncoder().encode(actual))
       .catch(() => undefined);
   }
-  await pruneRuntimeCache(versionDir, cacheVersion, load.cacheFs).catch(() => undefined);
+  await pruneRuntimeCache(versionDir, cacheVersion, load.cacheFs).catch((error: unknown) => {
+    logger.warn('cache_prune_failed', { path: versionDir, error: String(error) });
+  });
   return { bytes, digest: actual, cached, offlineCache: false };
 }
 
@@ -270,7 +290,7 @@ export const CHECKSUMS_CACHE_NAME = 'SHA256SUMS';
  * that needs the digest re-deriving it costs a second full pass over a quarter
  * of a gigabyte to learn what the loader just proved.
  */
-export interface VerifiedAsset {
+interface VerifiedAsset {
   readonly bytes: Uint8Array;
   /** Lowercase hex, no `sha256:` prefix — the form SHA256SUMS publishes. */
   readonly digest: string;
@@ -308,15 +328,11 @@ async function readVerifiedCacheEntry(lookup: VerifiedCacheLookup): Promise<Veri
   return sha256(bytes) === recorded ? { bytes, digest: recorded } : null;
 }
 
-export interface OfflineCacheLookup extends VerifiedCacheLookup {
+interface OfflineCacheLookup extends VerifiedCacheLookup {
   /**
    * Why the release could not be reached, or undefined when it answered.
-   *
-   * The caller decides this because the error class is its own — the shared
-   * loader's and the WSL provisioner's transports each raise their own — while
-   * what an unreachable release entitles a launch to is decided here. Carrying
-   * the reason rather than a boolean beside it leaves no way to claim a host
-   * was offline without saying what said so.
+   * Carrying the reason rather than a boolean beside it leaves no way to claim
+   * a host was offline without saying what said so.
    */
   readonly unreachableReason: string | undefined;
 }
@@ -329,9 +345,7 @@ export interface OfflineCacheLookup extends VerifiedCacheLookup {
  * not publish this asset — and a malformed SHA256SUMS is a broken release, not
  * an offline condition; neither may be answered from disk.
  */
-export async function readOfflineCacheEntry(
-  lookup: OfflineCacheLookup
-): Promise<VerifiedAsset | null> {
+async function readOfflineCacheEntry(lookup: OfflineCacheLookup): Promise<VerifiedAsset | null> {
   if (lookup.unreachableReason === undefined) return null;
 
   const verified = await readVerifiedCacheEntry(lookup);
@@ -353,7 +367,7 @@ export async function readOfflineCacheEntry(
  * Every release is immutable, so the copy stays true to the tag it came from.
  * Failing to write is not a failure to install.
  */
-export async function rememberReleaseChecksums(remember: {
+async function rememberReleaseChecksums(remember: {
   readonly versionDir: string;
   readonly checksums: Uint8Array;
   readonly writeCache: (path: string, bytes: Uint8Array) => Promise<void>;
@@ -497,19 +511,16 @@ async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promi
   // A pruned release takes its SHA256SUMS with it, so this is where a hub whose
   // own release is gone actually lands — not at the "does not publish" check
   // below, which only a release that still exists can reach.
-  const checksums = await download(
-    load.deps,
-    releaseAssetUrl(tagVersion, 'SHA256SUMS'),
-    MAX_CHECKSUMS_BYTES,
-    load.signal
-  ).catch((error: unknown) => {
-    if (!(error instanceof RuntimeAssetMissingError)) throw error;
-    throw new RuntimeAssetMissingError(
-      `Release v${tagVersion} publishes no checksums, so ${assetName} cannot be verified.${prunedCanaryHint(
-        tagVersion
-      )}`
-    );
-  });
+  const checksums = await download(load, 'SHA256SUMS', MAX_CHECKSUMS_BYTES).catch(
+    (error: unknown) => {
+      if (!(error instanceof RuntimeAssetMissingError)) throw error;
+      throw new RuntimeAssetMissingError(
+        `Release v${tagVersion} publishes no checksums, so ${assetName} cannot be verified.${prunedCanaryHint(
+          tagVersion
+        )}`
+      );
+    }
+  );
   const expected = findReleaseChecksum(new TextDecoder().decode(checksums), assetName);
   if (!expected) {
     throw new RuntimeAssetMissingError(
@@ -524,17 +535,19 @@ async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promi
   return expected;
 }
 
-async function download(
-  deps: SafeFetchDeps,
-  url: string,
-  maxBytes: number,
-  signal?: AbortSignal
-): Promise<Uint8Array> {
+/** Fetches `fileName` from the release, on the way to having `load.assetName`. */
+async function download(load: AssetLoad, fileName: string, maxBytes: number): Promise<Uint8Array> {
+  const url = releaseAssetUrl(load.tagVersion, fileName);
   try {
     const result = await safeFetchBytes(
       url,
-      { maxBytes, maxRedirects: MAX_REDIRECTS, timeoutMs: DOWNLOAD_TIMEOUT_MS, signal },
-      deps
+      {
+        maxBytes,
+        maxRedirects: MAX_REDIRECTS,
+        timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        signal: load.signal,
+      },
+      load.deps
     );
     return result.bytes;
   } catch (error) {
@@ -547,6 +560,7 @@ async function download(
       }
       throw new RuntimeAssetLoadError(`Could not download ${url}: ${error.message}.`, {
         unreachable: isUnreachableFailure(error),
+        assetName: load.assetName,
       });
     }
     throw error;

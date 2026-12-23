@@ -72,6 +72,7 @@ import {
 } from '../domain/runtime-lifecycle-view';
 import { streamRuntimeUpdate } from '../domain/runtime-live-update';
 import {
+  describeResult,
   pushRuntimeBinary,
   remoteOutputOf,
   type RuntimeCommandResult,
@@ -1313,12 +1314,13 @@ export async function pushRuntimeOverSsh(
   if (signal.aborted) return;
 
   const probe = await runner(PLATFORM_PROBE_SCRIPT, { timeoutMs: 30_000, signal });
-  if (signal.aborted || probe.signal) return;
+  // Only a cancel ends the run quietly. `probe.signal` is also set when the
+  // runner's own timeout killed a probe that hung, and that is a failure.
+  if (signal.aborted) return;
   if (probe.exitCode !== 0) {
-    throw new RuntimePushError(
-      `Could not probe "${host}": ${probe.stderr.trim() || probe.stdout.trim() || `exit ${probe.exitCode}`}`,
-      { remote: remoteOutputOf(probe) }
-    );
+    throw new RuntimePushError(`Could not probe "${host}": ${describeResult(probe)}`, {
+      remote: remoteOutputOf(probe),
+    });
   }
   const platformProbe = parsePlatformProbe(probe.stdout);
   if (!platformProbe.ok) {
