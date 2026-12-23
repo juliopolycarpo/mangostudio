@@ -12,8 +12,9 @@ import {
 } from '../lib/canary-validation';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { runtimeBuildJobName, runtimeReuseArtifactName } from '../lib/runtime-base-reuse';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 import { ghFailure, ghServing, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 import { extractJobBlock } from './support/workflow-blocks';
@@ -1602,7 +1603,7 @@ test.each([
         );
       }
     } finally {
-      removeFakeCliDirectory(directory);
+      removeTreeWithRetry(directory);
     }
     // The success scenario reads every fixture value: about 13 fake gh calls,
     // each a launcher and a Bun start on Windows. That took 0.5 to 1.7 s on an

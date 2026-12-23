@@ -13,7 +13,8 @@ import type { CanaryDistribution } from '../lib/canary-promotion';
 import type { CanaryPromotionReceipt } from '../lib/canary-publication-evidence';
 import type { CanarySource } from '../lib/canary-source';
 import type { DistributionManifest } from '../lib/distribution-manifest';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 
 const REPO = 'owner/repo';
 const SHA = 'a'.repeat(40);
@@ -823,7 +824,7 @@ test('CLI recovers exact durable payload and manifests with explicit provenance 
     expect(readFileSync(outputs, 'utf8')).toContain('approval_origin=release');
     expect(readFileSync(trace, 'utf8')).not.toContain('/actions/');
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 
@@ -925,7 +926,7 @@ test('approval CLI rejects an extra whitespace-only ZIP member', async () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr.toString()).toContain('expected sole flat approval.tar.gz');
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 

@@ -2,8 +2,6 @@ import { copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
-import { type RemoveTreeOptions, removeTreeWithRetry } from '../../lib/remove-tree';
-
 let compiledLauncher: string | undefined;
 const executableSuffix = process.platform === 'win32' ? '.exe' : '';
 
@@ -52,17 +50,6 @@ export function fakeCliEnvironment(
   }
   environment.PATH = inherited ? `${directory}${delimiter}${inherited}` : directory;
   return environment;
-}
-
-/**
- * Remove a directory a fake CLI ran from. On Windows the fixture is a compiled
- * executable, and the system can keep it locked for a moment after the child
- * exits, so a single `rm` fails with EBUSY; the removal retries for up to `deadlineMs`. The
- * loop is `removeTreeWithRetry`, which every other cleanup under scripts/ shares.
- * @example try { run(directory); } finally { removeFakeCliDirectory(directory); }
- */
-export function removeFakeCliDirectory(directory: string, options: RemoveTreeOptions = {}): void {
-  removeTreeWithRetry(directory, options);
 }
 
 /**

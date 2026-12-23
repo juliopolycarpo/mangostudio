@@ -64,11 +64,6 @@ export const fixtures = {
     return `${fixtures.words(5)}.`;
   },
 
-  /** Creates an extension-free safe basename. Example: `${fixtures.fileName()}.png`. */
-  fileName(): string {
-    return `fixture-${token(8)}`;
-  },
-
   /** Creates a connector/company label. Example: fixtures.companyName(). */
   companyName(): string {
     return `Fixture ${token(8)} Ltd`;

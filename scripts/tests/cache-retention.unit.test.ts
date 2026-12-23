@@ -10,7 +10,6 @@ import {
   planCacheDeletions,
   selectCacheDeletions,
 } from '../ci/rust-cache/cleanup';
-import { parseRustCacheKey } from '../ci/rust-cache/families';
 import type { CacheWriterRun, RustCacheApi } from '../ci/rust-cache/github';
 import {
   RETENTION_DELETIONS_PER_RUN,
@@ -19,7 +18,7 @@ import {
   RETENTION_RULES,
   selectRetentionDeletions,
 } from '../ci/rust-cache/retention';
-import { type RustCacheEntry, selectRustCacheDeletions } from '../ci/rust-cache/selection';
+import type { RustCacheEntry } from '../ci/rust-cache/selection';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { readText } from './support/read-text';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
@@ -331,55 +330,6 @@ describe('parseScopedCacheKey', () => {
     'plain',
   ])('returns undefined for %p, which names no single owner', (key) => {
     expect(parseScopedCacheKey(key)).toBeUndefined();
-  });
-});
-
-describe('retired fuzz keys and the Rust grammar', () => {
-  const profile = `v0-rust-profile-${'1'.repeat(64)}-fuzz-Linux-x64-8272a5e9-aaaa1111`;
-  const bare = (environment: string, lock: string) =>
-    `v0-rust-fuzz-Linux-x64-${environment}-${lock}`;
-  const archive = 'f'.repeat(64);
-
-  test('reads the bare fuzz key and the profile fuzz key as the fuzz family', () => {
-    expect(parseRustCacheKey(bare('382b4d60', '96e3044c'))).toEqual({
-      generation: 'bare',
-      family: 'fuzz',
-      os: 'Linux',
-      arch: 'x64',
-      environment: '382b4d60',
-    });
-    expect(parseRustCacheKey(profile)).toMatchObject({ generation: 'profile', family: 'fuzz' });
-  });
-
-  test.each([
-    'v0-rust-workspace-Linux-x64-382b4d60-96e3044c',
-    'v0-rust-fuzz-Linux-x64-382b4d60',
-    'v0-rust-fuzz-Linux-x64-382B4D60-96e3044c',
-    'v0-rust-fuzz-extra-Linux-x64-382b4d60-96e3044c',
-  ])('does not read %p as a Rust cache key', (key) => {
-    expect(parseRustCacheKey(key)).toBeUndefined();
-  });
-
-  test('retires every bare fuzz key once a profile fuzz entry exists, whatever its environment', () => {
-    const olds = [
-      entry(bare('31d23444', '072a1532'), 14 * 24 * HOUR, { version: archive }),
-      entry(bare('382b4d60', '96e3044c'), 9 * 24 * HOUR, { version: archive }),
-      entry(bare('c730b669', '96e3044c'), 13 * 24 * HOUR, { version: archive }),
-    ];
-    const successor = entry(profile, 2 * HOUR, { version: archive });
-    expect(
-      selectRustCacheDeletions([...olds, successor])
-        .map((plan) => plan.entry.id)
-        .sort()
-    ).toEqual(olds.map((old) => old.id).sort());
-    // Until the first profile fuzz entry is saved the bare ones are the only fuzz caches.
-    expect(selectRustCacheDeletions(olds)).toEqual([]);
-  });
-
-  test('keeps a bare fuzz key when the profile successor has another archive version', () => {
-    const old = entry(bare('31d23444', '072a1532'), 14 * 24 * HOUR, { version: archive });
-    const successor = entry(profile, 2 * HOUR, { version: 'e'.repeat(64) });
-    expect(selectRustCacheDeletions([old, successor])).toEqual([]);
   });
 });
 

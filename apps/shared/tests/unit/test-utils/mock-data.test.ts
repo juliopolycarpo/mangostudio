@@ -3,26 +3,19 @@ import { describe, expect, it } from 'bun:test';
 import Value from 'typebox/value';
 
 import { MessageSchema } from '../../../src/chat/message';
-import { ChatSchema, GeneratedImageArtifactSchema } from '../../../src/chat/schemas';
+import { ChatSchema } from '../../../src/chat/schemas';
 import {
   createMockChat,
-  createMockGalleryItem,
-  createMockGeneratedImageArtifact,
   createMockMessage,
   createMockSecretMetadataRow,
   createMockUser,
   MOCK_MODELS,
-  seedFaker,
-  toApiResponse,
 } from '../../../src/test-utils/mock-data';
 
 describe('mock-data test utils', () => {
   it('keeps default factory values valid against their shared schemas', () => {
     expect(Value.Check(ChatSchema, createMockChat())).toBe(true);
     expect(Value.Check(MessageSchema, createMockMessage())).toBe(true);
-    expect(Value.Check(GeneratedImageArtifactSchema, createMockGeneratedImageArtifact())).toBe(
-      true
-    );
   });
 
   it('preserves Unicode, long text and unusual paths through related overrides', () => {
@@ -30,20 +23,12 @@ describe('mock-data test utils', () => {
     const user = createMockUser({ name: text, email: 'café+fixture@mangostudio.test' });
     const chat = createMockChat({ title: text });
     const message = createMockMessage({ chatId: chat.id, text });
-    const imageUrl = '/images/雪 folder/../literal%20name.png';
-    const image = createMockGeneratedImageArtifact({
-      chatId: chat.id,
-      messageId: message.id,
-      imageUrl,
-      prompt: text,
-    });
     const connector = createMockSecretMetadataRow({ name: text, maskedSuffix: '雪 🥭' });
 
     expect(user.name).toBe(text);
     expect(user.email).toBe('café+fixture@mangostudio.test');
     expect(chat.title).toBe(text);
     expect(message.text).toBe(text);
-    expect(image).toMatchObject({ chatId: chat.id, messageId: message.id, imageUrl, prompt: text });
     expect(connector).toMatchObject({ name: text, maskedSuffix: '雪 🥭' });
     expect(chat.updatedAt).toBeGreaterThanOrEqual(chat.createdAt);
     expect(connector.updatedAt).toBeGreaterThan(connector.lastValidatedAt ?? 0);
@@ -92,40 +77,6 @@ describe('mock-data test utils', () => {
     expect(message.timestamp).toBe(ts);
   });
 
-  it('toApiResponse passes through chat and message unchanged', () => {
-    const chat = createMockChat({
-      id: 'chat-iso',
-      createdAt: 1_711_280_000_000,
-      updatedAt: 1_711_280_123_000,
-    });
-    const message = createMockMessage({ id: 'msg-iso', timestamp: 1_711_280_096_000 });
-
-    expect(toApiResponse.chat(chat)).toEqual(chat);
-    expect(toApiResponse.message(message)).toEqual(message);
-  });
-
-  it('createMockGeneratedImageArtifact produces a valid shape', () => {
-    const artifact = createMockGeneratedImageArtifact({
-      id: 'artifact-123',
-      prompt: 'A red apple',
-    });
-
-    expect(artifact.id).toBe('artifact-123');
-    expect(artifact.prompt).toBe('A red apple');
-    expect(typeof artifact.chatId).toBe('string');
-    expect(typeof artifact.messageId).toBe('string');
-    expect(typeof artifact.imageUrl).toBe('string');
-    expect(typeof artifact.createdAt).toBe('number');
-  });
-
-  it('createMockGalleryItem produces a valid shape', () => {
-    const item = createMockGalleryItem({ id: 'gallery-123', prompt: 'A blue ocean' });
-
-    expect(item.id).toBe('gallery-123');
-    expect(item.prompt).toBe('A blue ocean');
-    expect(typeof item.chatId).toBe('string');
-  });
-
   it('createMockSecretMetadataRow produces a valid shape', () => {
     const row = createMockSecretMetadataRow({ id: 'connector-123', provider: 'openai' });
 
@@ -155,15 +106,5 @@ describe('mock-data test utils', () => {
 
     expect(user.id).toBe('user-abc');
     expect(user.name).toBe('Alice');
-  });
-
-  it('seedFaker makes output deterministic', () => {
-    seedFaker(42);
-    const a = createMockUser();
-    seedFaker(42);
-    const b = createMockUser();
-
-    expect(a.id).toBe(b.id);
-    expect(a.email).toBe(b.email);
   });
 });

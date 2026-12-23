@@ -17,7 +17,8 @@ import type { CanarySource } from '../lib/canary-source';
 import type { CanaryValidationReceipt } from '../lib/canary-validation';
 import type { DistributionManifest } from '../lib/distribution-manifest';
 import { createReleaseAssetPlan, selectCanaryAssets } from '../lib/release-assets';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 function fixture() {
@@ -572,7 +573,7 @@ test('default prepare CLI maps source outputs, invokes named child fakes and emi
     expect(changed.exitCode).toBe(1);
     expect(changed.stderr.toString()).toContain('Frozen CI identity mismatch');
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 test('default prepare CLI publisher pin refuses a fresh CI origin and produces no approval', () => {
@@ -599,7 +600,7 @@ test('default prepare CLI publisher pin refuses a fresh CI origin and produces n
     expect(run.stderr.toString()).toContain('refusing new approval');
     expect(() => readFileSync(join(directory, 'output/approval.tar.gz'))).toThrow();
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 test('default stage CLI copies original files and metadata with the frozen builder time', async () => {
@@ -644,7 +645,7 @@ test('default stage CLI copies original files and metadata with the frozen build
     expect(mismatch.exitCode).toBe(1);
     expect(mismatch.stderr.toString()).toContain('Mixed distribution manifest');
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 
@@ -711,7 +712,7 @@ test.each([
       expect(run.stdout.toString()).not.toContain(token);
       expect(run.stderr.toString()).not.toContain('raw transport');
     } finally {
-      removeFakeCliDirectory(directory);
+      removeTreeWithRetry(directory);
     }
   }
 );

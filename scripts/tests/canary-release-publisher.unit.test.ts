@@ -11,7 +11,8 @@ import {
   type CanaryReleasePublisherClient,
   publishVerifiedCanaryRelease,
 } from '../lib/canary-release-publisher';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 
 const REPOSITORY = 'owner/repo';
 const SOURCE = 'a'.repeat(40);
@@ -501,7 +502,7 @@ test.each([true, false])('CLI pins same-run plan digest before gh reads; valid=%
       expect(existsSync(trace)).toBe(false);
     }
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 
