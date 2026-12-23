@@ -102,6 +102,7 @@ describe('buildSetupCommand', () => {
 });
 
 describe('pushRuntimeOverSsh', () => {
+  const silentLog = { log: () => undefined };
   const originalVersion = process.env.VERSION;
 
   beforeEach(() => {
@@ -129,24 +130,9 @@ describe('pushRuntimeOverSsh', () => {
     };
 
     const logs: string[] = [];
-    const stream = {
-      events: [],
-      closed: false,
-      publish: (event: { type: string; line?: string }) => {
-        if (event.type === 'log' && event.line) logs.push(event.line);
-      },
-      close: () => undefined,
-      subscribe: () => {
-        throw new Error('not used in this test');
-      },
-    };
+    const stream = { log: (line: string) => void logs.push(line) };
 
-    await pushRuntimeOverSsh(
-      runner,
-      'example.test',
-      stream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-      new AbortController().signal
-    );
+    await pushRuntimeOverSsh(runner, 'example.test', stream, new AbortController().signal);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('--version');
@@ -170,23 +156,8 @@ describe('pushRuntimeOverSsh', () => {
       return Promise.resolve(isPlatformProbe(script) ? ok('BeOS\nz80\n') : ok('0.0.1-old'));
     };
 
-    const stream = {
-      events: [],
-      closed: false,
-      publish: () => undefined,
-      close: () => undefined,
-      subscribe: () => {
-        throw new Error('not used in this test');
-      },
-    };
-
     await expect(
-      pushRuntimeOverSsh(
-        runner,
-        'example.test',
-        stream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-        new AbortController().signal
-      )
+      pushRuntimeOverSsh(runner, 'example.test', silentLog, new AbortController().signal)
     ).rejects.toThrow();
 
     expect(calls.length).toBeGreaterThan(1);
@@ -199,23 +170,8 @@ describe('pushRuntimeOverSsh', () => {
       Promise.resolve(isPlatformProbe(script) ? ok(stdout) : ok('0.0.1-old'));
   }
 
-  const silentStream = {
-    events: [],
-    closed: false,
-    publish: () => undefined,
-    close: () => undefined,
-    subscribe: () => {
-      throw new Error('not used in this test');
-    },
-  };
-
   function push(runner: ReturnType<typeof runnerProbing>): Promise<void> {
-    return pushRuntimeOverSsh(
-      runner,
-      'example.test',
-      silentStream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-      new AbortController().signal
-    );
+    return pushRuntimeOverSsh(runner, 'example.test', silentLog, new AbortController().signal);
   }
 
   // Regression: a host whose `ldd` prints nothing answers the probe in two

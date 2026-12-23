@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 /**
  * Runtime install/upgrade/reinstall runs with an SSE log stream.
  *
- * Mirrors {@link install-service}'s EventBuffer / recentStreams shape so the
+ * Uses the same {@link RunEventStream} as {@link install-service} so the
  * frontend can reuse the install console parser. One active run per
  * environment; progress bytes from {@link pushRuntimeBinary} land as log lines.
  */
@@ -102,9 +102,13 @@ import {
   wslProvisioner,
   WslProvisioningError,
 } from '../infrastructure/wsl-provisioner';
+import {
+  createRecentRunStreams,
+  createRunEventStream,
+  type RunEventStream,
+  type RunLog,
+} from './run-event-stream';
 import { type RuntimePairingService, runtimePairingService } from './runtime-pairing-service';
-
-const MAX_RECENT_STREAMS = 20;
 
 const logger = createDiagnosticLogger('runtime-lifecycle');
 
@@ -231,14 +235,6 @@ function describeRunFailure(error: unknown): { reason: RunFailureReason; line: s
   return { reason: 'run-failed', line: 'The runtime action failed. Details are in the hub log.' };
 }
 
-interface EventBuffer {
-  readonly events: InstallStreamEvent[];
-  readonly closed: boolean;
-  publish(event: InstallStreamEvent): void;
-  close(): void;
-  subscribe(): AsyncIterableIterator<InstallStreamEvent>;
-}
-
 /**
  * What a streamed run is doing, which is not the same question as whether one
  * is running.
@@ -258,7 +254,7 @@ interface ActiveRun {
   readonly userId: string;
   readonly environmentId: string;
   readonly startedAt: number;
-  readonly stream: EventBuffer;
+  readonly stream: RunEventStream;
   readonly abort: AbortController;
 }
 
@@ -346,89 +342,6 @@ export interface RuntimeLifecycleServiceDeps {
   readonly commandRunner?: (config: SshEnvironmentConfig) => RuntimeCommandRunner;
 }
 
-function createEventBuffer(): EventBuffer {
-  const events: InstallStreamEvent[] = [];
-  const waiters = new Set<() => void>();
-  let closed = false;
-
-  const wake = () => {
-    const pending = [...waiters];
-    waiters.clear();
-    for (const waiter of pending) waiter();
-  };
-
-  return {
-    events,
-    get closed() {
-      return closed;
-    },
-    publish(event) {
-      if (closed) return;
-      events.push(event);
-      wake();
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      wake();
-    },
-    subscribe() {
-      let cursor = 0;
-      let ended = false;
-      const pending = new Map<() => void, (result: IteratorResult<InstallStreamEvent>) => void>();
-      const done = (): IteratorReturnResult<undefined> => ({ done: true, value: undefined });
-      const read = (): IteratorResult<InstallStreamEvent> | null => {
-        if (ended) return done();
-        if (cursor < events.length) {
-          const event = events[cursor] as InstallStreamEvent;
-          cursor += 1;
-          return { done: false, value: event };
-        }
-        if (!closed) return null;
-        ended = true;
-        return done();
-      };
-
-      const iterator: AsyncIterableIterator<InstallStreamEvent> = {
-        [Symbol.asyncIterator]() {
-          return iterator;
-        },
-        next() {
-          const result = read();
-          if (result) return Promise.resolve(result);
-
-          return new Promise((resolve) => {
-            const waiter = () => {
-              const pendingResolve = pending.get(waiter);
-              if (!pendingResolve) return;
-              const next = read();
-              if (!next) {
-                waiters.add(waiter);
-                return;
-              }
-              pending.delete(waiter);
-              pendingResolve(next);
-            };
-            pending.set(waiter, resolve);
-            waiters.add(waiter);
-          });
-        },
-        return() {
-          ended = true;
-          const result = done();
-          for (const [waiter, resolve] of pending) {
-            waiters.delete(waiter);
-            resolve(result);
-          }
-          pending.clear();
-          return Promise.resolve(result);
-        },
-      };
-      return iterator;
-    },
-  };
-}
-
 export function createRuntimeLifecycleService(
   overrides: RuntimeLifecycleServiceDeps = {}
 ): RuntimeLifecycleService {
@@ -442,7 +355,7 @@ export function createRuntimeLifecycleService(
 
   const activeByEnvironment = new Map<string, ActiveRun>();
   const activeByRun = new Map<string, ActiveRun>();
-  const recentStreams = new Map<string, { userId: string; stream: EventBuffer }>();
+  const recentStreams = createRecentRunStreams();
 
   /**
    * The connected build's detailed surface for the panel, or undefined. A
@@ -480,16 +393,6 @@ export function createRuntimeLifecycleService(
     );
   };
 
-  const rememberStream = (runId: string, userId: string, stream: EventBuffer): void => {
-    recentStreams.set(runId, { userId, stream });
-    if (recentStreams.size <= MAX_RECENT_STREAMS) return;
-    for (const [candidateId, candidate] of recentStreams) {
-      if (!candidate.stream.closed || activeByRun.has(candidateId)) continue;
-      recentStreams.delete(candidateId);
-      if (recentStreams.size <= MAX_RECENT_STREAMS) break;
-    }
-  };
-
   /** Registers a new streamed run as the one active run for its environment. */
   const beginRun = (userId: string, environmentId: string, kind: ActiveRunKind): ActiveRun => {
     const run: ActiveRun = {
@@ -498,12 +401,12 @@ export function createRuntimeLifecycleService(
       userId,
       environmentId,
       startedAt: now(),
-      stream: createEventBuffer(),
+      stream: createRunEventStream(),
       abort: new AbortController(),
     };
     activeByEnvironment.set(installKey(userId, environmentId), run);
     activeByRun.set(run.runId, run);
-    rememberStream(run.runId, userId, run.stream);
+    recentStreams.remember(run.runId, userId, run.stream);
     return run;
   };
 
@@ -524,7 +427,6 @@ export function createRuntimeLifecycleService(
     run.stream.close();
     activeByEnvironment.delete(installKey(run.userId, run.environmentId));
     activeByRun.delete(run.runId);
-    rememberStream(run.runId, run.userId, run.stream);
   };
 
   /**
@@ -569,12 +471,9 @@ export function createRuntimeLifecycleService(
     const run = beginRun(userId, environmentId, 'download');
     const { runId, stream, abort } = run;
 
-    stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Downloading ${staged.assetName} into the hub cache. Nothing is written to the target machine.`,
-      done: false,
-    });
+    stream.log(
+      `Downloading ${staged.assetName} into the hub cache. Nothing is written to the target machine.`
+    );
 
     void (async () => {
       try {
@@ -595,12 +494,10 @@ export function createRuntimeLifecycleService(
             cacheDir: runtimeCacheDir(staged.version),
             stagedPath: staged.path,
           });
-          stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: `Verified ${staged.assetName} but the hub could not write it to its runtime cache, so nothing is staged. Check that the hub's cache directory is writable and retry. Details are in the hub log.`,
-            done: false,
-          });
+          stream.log(
+            `Verified ${staged.assetName} but the hub could not write it to its runtime cache, so nothing is staged. Check that the hub's cache directory is writable and retry. Details are in the hub log.`,
+            'stderr'
+          );
           finish(run, 'failed', 1);
           return;
         }
@@ -620,20 +517,15 @@ export function createRuntimeLifecycleService(
         const line = asset.fromArchive
           ? `This release publishes no standalone runtime for ${staged.platformId}; its platform archive is cached at ${landed.path} instead.`
           : `Verified and cached at ${landed.path}`;
-        stream.publish({ type: 'log', stream: 'system', line, done: false });
-        stream.publish({ type: 'log', stream: 'system', line: landed.verify, done: false });
+        stream.log(line);
+        stream.log(landed.verify);
         finish(run, 'succeeded', 0);
       } catch (error) {
         if (abort.signal.aborted) {
           finish(run, 'cancelled', null);
           return;
         }
-        stream.publish({
-          type: 'log',
-          stream: 'stderr',
-          line: failureLineFor(error, runId, environmentId),
-          done: false,
-        });
+        stream.log(failureLineFor(error, runId, environmentId), 'stderr');
         finish(run, 'failed', 1);
       }
     })();
@@ -784,12 +676,7 @@ export function createRuntimeLifecycleService(
             ? environmentConfigFor('ssh', record.config).host
             : record.name;
 
-      stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Starting runtime ${action} for "${targetLabel}" (hub ${getVersion()}).`,
-        done: false,
-      });
+      stream.log(`Starting runtime ${action} for "${targetLabel}" (hub ${getVersion()}).`);
 
       void (async () => {
         try {
@@ -827,12 +714,7 @@ export function createRuntimeLifecycleService(
             finish(run, 'cancelled', null);
             return;
           }
-          stream.publish({
-            type: 'log',
-            stream: 'system',
-            line: `Runtime ${action} finished for "${targetLabel}".`,
-            done: false,
-          });
+          stream.log(`Runtime ${action} finished for "${targetLabel}".`);
           await manager
             .connect(userId, environmentId, { force: true })
             .then(() => manager.refreshManifest(userId, environmentId))
@@ -843,12 +725,7 @@ export function createRuntimeLifecycleService(
             finish(run, 'cancelled', null);
             return;
           }
-          stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: failureLineFor(error, runId, environmentId),
-            done: false,
-          });
+          stream.log(failureLineFor(error, runId, environmentId), 'stderr');
           finish(run, 'failed', 1);
         }
       })();
@@ -928,12 +805,7 @@ export function createRuntimeLifecycleService(
       refuseSecondRun(userId, environmentId);
 
       const run = beginRun(userId, environmentId, 'install');
-      run.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Setting up "${body.ssh.host}" to dial ${endpoint} (hub ${getVersion()}).`,
-        done: false,
-      });
+      run.stream.log(`Setting up "${body.ssh.host}" to dial ${endpoint} (hub ${getVersion()}).`);
 
       void (async () => {
         try {
@@ -962,12 +834,7 @@ export function createRuntimeLifecycleService(
             finish(run, 'cancelled', null);
             return;
           }
-          run.stream.publish({
-            type: 'log',
-            stream: 'stderr',
-            line: failureLineFor(error, run.runId, environmentId),
-            done: false,
-          });
+          run.stream.log(failureLineFor(error, run.runId, environmentId), 'stderr');
           finish(run, 'failed', 1);
         }
       })();
@@ -976,14 +843,7 @@ export function createRuntimeLifecycleService(
     },
 
     getRunStream(runId, userId) {
-      const active = activeByRun.get(runId);
-      if (active) {
-        if (active.userId !== userId) return Promise.resolve(null);
-        return Promise.resolve(active.stream.subscribe());
-      }
-      const recent = recentStreams.get(runId);
-      if (recent?.userId !== userId) return Promise.resolve(null);
-      return Promise.resolve(recent.stream.subscribe());
+      return Promise.resolve(recentStreams.find(runId, userId)?.subscribe() ?? null);
     },
 
     cancel(runId, userId) {
@@ -1028,7 +888,7 @@ interface LiveUpdateInput {
     platformId: string,
     options?: { readonly signal?: AbortSignal }
   ) => Promise<LoadedRuntimeAsset>;
-  readonly stream: EventBuffer;
+  readonly stream: RunLog;
   readonly signal: AbortSignal;
 }
 
@@ -1047,12 +907,7 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
       409
     );
   }
-  input.stream.publish({
-    type: 'log',
-    stream: 'system',
-    line: `Loading the checksummed ${platformId} runtime for ${version}…`,
-    done: false,
-  });
+  input.stream.log(`Loading the checksummed ${platformId} runtime for ${version}…`);
   const asset = await input.loadRuntimeAsset(platformId, { signal: input.signal });
   if (asset.fromArchive) {
     throw new RuntimeAssetLoadError(
@@ -1087,25 +942,18 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
 
     if (result.restart === 'manual') {
       input.manager.clearExpectedUpdateDisconnect(input.userId, input.environmentId);
-      input.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Runtime ${version} is installed. Restart this manually launched runtime to use it.`,
-        done: false,
-      });
+      input.stream.log(
+        `Runtime ${version} is installed. Restart this manually launched runtime to use it.`
+      );
       return;
     }
 
     const budgetMs = restartBudgetMs(input.health.platform);
-    input.stream.publish({
-      type: 'log',
-      stream: 'system',
-      line:
-        input.health.platform === 'win32'
-          ? `Runtime ${version} is installed; waiting for the supervised restart, which Task Scheduler holds for about a minute…`
-          : `Runtime ${version} is installed; waiting for the supervised restart…`,
-      done: false,
-    });
+    input.stream.log(
+      input.health.platform === 'win32'
+        ? `Runtime ${version} is installed; waiting for the supervised restart, which Task Scheduler holds for about a minute…`
+        : `Runtime ${version} is installed; waiting for the supervised restart…`
+    );
     await waitForRuntimeDisconnect(input.manager, input.userId, input.environmentId, input.signal);
     if (input.transportKind === 'websocket') {
       await waitForRuntimeVersion(
@@ -1132,12 +980,7 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
         `Runtime restart did not report version ${version}; it reported ${status.runtimeVersion ?? status.state}.`
       );
     }
-    input.stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Runtime reconnected on ${version}; version drift cleared.`,
-      done: false,
-    });
+    input.stream.log(`Runtime reconnected on ${version}; version drift cleared.`);
   } catch (error) {
     // Two answers prove the commit did not land. `RUNTIME_UPDATE_REFUSED` also
     // proves the peer kept no session: every path of it either never staged or
@@ -1267,7 +1110,7 @@ async function waitForRuntimeVersion(
 
 async function pushOverSsh(
   configUnknown: unknown,
-  stream: EventBuffer,
+  stream: RunLog,
   signal: AbortSignal,
   options: { readonly force?: boolean } = {}
 ): Promise<void> {
@@ -1284,7 +1127,7 @@ async function pushOverSsh(
 export async function pushRuntimeOverSsh(
   runner: RuntimeCommandRunner,
   host: string,
-  stream: EventBuffer,
+  stream: RunLog,
   signal: AbortSignal,
   options: { readonly force?: boolean } = {}
 ): Promise<void> {
@@ -1301,12 +1144,7 @@ export async function pushRuntimeOverSsh(
       signal,
     }).catch(() => null);
     if (current?.exitCode === 0 && current.stdout.trim() === version) {
-      stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: `Runtime on "${host}" already reports version ${version}; nothing to push.`,
-        done: false,
-      });
+      stream.log(`Runtime on "${host}" already reports version ${version}; nothing to push.`);
       return;
     }
   }
@@ -1335,12 +1173,7 @@ export async function pushRuntimeOverSsh(
     );
   }
 
-  stream.publish({
-    type: 'log',
-    stream: 'system',
-    line: `Resolved platform ${platformId}; loading release asset…`,
-    done: false,
-  });
+  stream.log(`Resolved platform ${platformId}; loading release asset…`);
   if (signal.aborted) return;
 
   const asset = await loadRuntimeReleaseBytes(platformId, { signal });
@@ -1349,12 +1182,9 @@ export async function pushRuntimeOverSsh(
     // The release could not be reached and the hub's own cache answered for it.
     // Said in the install log rather than only in a diagnostic one: this stream
     // is what somebody is watching while the push happens.
-    stream.publish({
-      type: 'log',
-      stream: 'system',
-      line: `Could not reach the ${version} release; using the runtime already verified in this hub's cache.`,
-      done: false,
-    });
+    stream.log(
+      `Could not reach the ${version} release; using the runtime already verified in this hub's cache.`
+    );
   }
   const onProgress = transferProgressPublisher(stream);
   await pushRuntimeBinary({
@@ -1387,7 +1217,7 @@ interface PairedBootstrapInput {
   readonly runner: RuntimeCommandRunner;
   readonly pairing: RuntimePairingService;
   readonly manager: RuntimeConnectionManager;
-  readonly stream: EventBuffer;
+  readonly stream: RunLog;
   readonly signal: AbortSignal;
   /**
    * How long to wait for the supervised runtime to appear on the hub's socket.
@@ -1427,14 +1257,11 @@ export async function runPairedBootstrap(
   input: PairedBootstrapInput
 ): Promise<PairedBootstrapOutcome> {
   const { body, runner, stream, signal } = input;
-  const say = (line: string, channel: 'system' | 'stderr' = 'system'): void => {
-    stream.publish({ type: 'log', stream: channel, line, done: false });
-  };
 
   await pushRuntimeOverSsh(runner, body.ssh.host, stream, signal);
   signal.throwIfAborted();
 
-  say(`Recording consent on "${body.ssh.host}" (${body.consent.profile}).`);
+  stream.log(`Recording consent on "${body.ssh.host}" (${body.consent.profile}).`);
   const setup = buildSetupCommand(
     body.consent,
     resolveSetupAllow(body.consent),
@@ -1454,7 +1281,7 @@ export async function runPairedBootstrap(
   // that had not yet agreed to anything.
   const issued = await input.pairing.issue(input.userId, input.environmentId);
   try {
-    say('Storing the pairing credential on that machine.');
+    stream.log('Storing the pairing credential on that machine.');
     const bootstrap = buildConnectBootstrapCommand(DEFAULT_SSH_RUNTIME_PATH, input.endpoint);
     const bootstrapResult = await runner(bootstrap.script, {
       args: bootstrap.args,
@@ -1467,7 +1294,7 @@ export async function runPairedBootstrap(
       throw sshStepFailure('Pairing', body.ssh, bootstrapResult);
     }
 
-    say('Installing the service that keeps it connected.');
+    stream.log('Installing the service that keeps it connected.');
     const service = buildServiceInstallCommand(DEFAULT_SSH_RUNTIME_PATH);
     const serviceResult = await runner(service.script, {
       args: service.args,
@@ -1478,8 +1305,8 @@ export async function runPairedBootstrap(
     if (serviceResult.exitCode !== 0) {
       // The runtime's refusals are typed and carry their own fix; pass them
       // through verbatim rather than restating them less accurately.
-      say(serviceResult.stderr.trim() || serviceResult.stdout.trim(), 'stderr');
-      say(
+      stream.log(serviceResult.stderr.trim() || serviceResult.stdout.trim(), 'stderr');
+      stream.log(
         `"${body.ssh.host}" is provisioned, consented and paired, but nothing keeps it running yet. Fix the above and run "${DEFAULT_SSH_RUNTIME_PATH} service install --mode connect" there, or start it once with "${DEFAULT_SSH_RUNTIME_PATH} connect" — the hub URL and credential are already stored.`
       );
       return 'unsupervised';
@@ -1492,7 +1319,7 @@ export async function runPairedBootstrap(
     // above; the paired end state's persistence promise depends on it.
     const serviceWarnings = serviceResult.stderr.trim();
     if (serviceWarnings) {
-      say(serviceWarnings, 'stderr');
+      stream.log(serviceWarnings, 'stderr');
     }
   } catch (error) {
     // The token minted above never made it into a working, supervised setup —
@@ -1504,7 +1331,7 @@ export async function runPairedBootstrap(
     throw error;
   }
 
-  say('Waiting for the runtime to dial in…');
+  stream.log('Waiting for the runtime to dial in…');
   const connected = await waitForRuntimeDialIn(
     input.manager,
     input.userId,
@@ -1513,7 +1340,7 @@ export async function runPairedBootstrap(
     input.dialInTimeoutMs ?? DIAL_IN_TIMEOUT_MS
   );
   if (!connected) {
-    say(
+    stream.log(
       // `service status` is the runtime's own command and answers on both
       // supported targets; `journalctl` does not exist on macOS, and this is
       // the only diagnostic a `no-dial-in` run prints, so naming a Linux-only
@@ -1523,7 +1350,7 @@ export async function runPairedBootstrap(
     );
     return 'no-dial-in';
   }
-  say(`"${body.ssh.host}" is connected.`);
+  stream.log(`"${body.ssh.host}" is connected.`);
   return 'connected';
 }
 
@@ -1569,21 +1396,14 @@ async function waitForRuntimeDialIn(
  * 9P share into a cold distribution — is the slower of the two, not the one
  * that can afford to be a spinner.
  */
-function transferProgressPublisher(stream: {
-  publish(event: InstallStreamEvent): void;
-}): (written: number, total: number) => void {
+function transferProgressPublisher(stream: RunLog): (written: number, total: number) => void {
   let lastPct = -1;
   return (written, total) => {
     if (total <= 0) return;
     const pct = Math.min(100, Math.floor((written / total) * 100));
     if (pct === lastPct || pct % 5 !== 0) return;
     lastPct = pct;
-    stream.publish({
-      type: 'log',
-      stream: 'stdout',
-      line: `Transferred ${pct}% (${written}/${total} bytes)`,
-      done: false,
-    });
+    stream.log(`Transferred ${pct}% (${written}/${total} bytes)`, 'stdout');
   };
 }
 
