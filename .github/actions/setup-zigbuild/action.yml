@@ -42,6 +42,6 @@ runs:
         echo "${RUNNER_TEMP}/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
     - name: Install cargo-zigbuild
-      uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
       with:
         tool: cargo-zigbuild@0.24.1
