@@ -9,7 +9,7 @@
 
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 
-import { readVersionProcess, type VersionProbeProcess } from './version-probe-process';
+import { probeVersion, type VersionProbeProcess } from './version-probe-process';
 
 export interface SshClientProbe {
   /** Resolved executable, or null when nothing named `ssh` is on PATH. */
@@ -44,29 +44,13 @@ export async function probeSshClient(
 ): Promise<SshClientProbe> {
   if (!path) return { path: null, version: null, error: null };
 
-  let child: SshClientProcess;
-  try {
-    child = spawn(path);
-  } catch (error) {
-    return { path, version: null, error: describeError(error) };
-  }
-
-  try {
-    const { text, exitCode } = await readVersionProcess(child, child.stderr, 'ssh -V');
-    const version = text.trim().split(/\r?\n/)[0]?.trim() ?? '';
-    // OpenSSH prints its banner on stderr and exits 0. Leftover error text
-    // from a wrong binary or unsupported option is not a version string.
-    if (exitCode !== 0) {
-      return { path, version: null, error: version || `exited with code ${exitCode}` };
-    }
-    return version
-      ? { path, version, error: null }
-      : { path, version: null, error: 'printed no version' };
-  } catch (error) {
-    return { path, version: null, error: describeError(error) };
-  }
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  // OpenSSH prints its banner on stderr and exits 0. Leftover error text
+  // from a wrong binary or unsupported option is not a version string.
+  const probe = await probeVersion(
+    () => spawn(path),
+    (child) => child.stderr,
+    'ssh -V',
+    { banner: true }
+  );
+  return { path, version: null, error: null, ...probe };
 }
