@@ -5,7 +5,7 @@ import type { NodeReleaseSchedule } from './lts-policy';
  * nodejs.org/dist/index.json. Do not edit by hand.
  */
 export const NODE_RELEASE_SCHEDULE = {
-  generatedAt: '2026-07-26',
+  generatedAt: '2026-12-23',
   lines: [
     {
       major: 16,
@@ -62,7 +62,7 @@ export const NODE_RELEASE_SCHEDULE = {
       maintenance: '2025-10-21',
       end: '2027-04-30',
       codename: 'jod',
-      latest: '22.23.1',
+      latest: '22.24.0',
     },
     {
       major: 23,
@@ -78,7 +78,7 @@ export const NODE_RELEASE_SCHEDULE = {
       maintenance: '2026-10-20',
       end: '2028-04-30',
       codename: 'krypton',
-      latest: '24.18.0',
+      latest: '24.24.0',
     },
     {
       major: 25,
@@ -93,12 +93,13 @@ export const NODE_RELEASE_SCHEDULE = {
       lts: '2026-10-28',
       maintenance: '2027-10-20',
       end: '2029-04-30',
-      latest: '26.5.0',
+      codename: 'lithium',
+      latest: '26.15.1',
     },
     {
       major: 27,
       start: '2027-04-22',
-      maintenance: '2027-10-20',
+      lts: '2027-10-20',
       end: '2030-04-30',
     },
   ],
