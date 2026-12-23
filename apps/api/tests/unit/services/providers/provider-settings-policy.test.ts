@@ -40,6 +40,14 @@ describe('provider settings policy', () => {
     expect(descriptor.settings.reasoningEffort).toBe('xhigh');
   });
 
+  it('says only for Anthropic that some models cannot stop thinking', () => {
+    const flag = (provider: 'anthropic' | 'openai') =>
+      buildProviderSettingsDescriptor(provider, {}).reasoning.thinkingAlwaysOnForSomeModels;
+
+    expect(flag('anthropic')).toBe(true);
+    expect(flag('openai')).toBeUndefined();
+  });
+
   it('lets request settings override saved defaults', () => {
     const settings = mergeProviderRuntimeSettings(
       'deepseek',

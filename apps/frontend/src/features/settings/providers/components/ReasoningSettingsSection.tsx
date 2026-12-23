@@ -41,7 +41,11 @@ export function ReasoningSettingsSection({
       {policy.thinkingToggleSupported && (
         <SettingToggle
           label={s.thinkingEnabled}
-          description={s.thinkingEnabledHint}
+          description={
+            policy.thinkingAlwaysOnForSomeModels
+              ? `${s.thinkingEnabledHint} ${s.thinkingAlwaysOnHint}`
+              : s.thinkingEnabledHint
+          }
           checked={form.thinkingEnabled ?? false}
           onChange={(thinkingEnabled) => onChange({ ...form, thinkingEnabled })}
         />

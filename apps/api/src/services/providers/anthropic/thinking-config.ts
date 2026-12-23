@@ -13,7 +13,7 @@ import type { ReasoningEffort } from '@mangostudio/shared/types';
 /** The fields of a Messages request that bound and steer its output. */
 export interface AnthropicOutputParams {
   max_tokens: number;
-  thinking?: Anthropic.ThinkingConfigAdaptive | Anthropic.ThinkingConfigEnabled;
+  thinking?: Anthropic.ThinkingConfigParam;
   output_config?: Anthropic.OutputConfig;
 }
 
@@ -32,6 +32,18 @@ const BUDGET_ONLY_MODEL = /^claude-(?:3-|(?:opus|sonnet|haiku)-4(?:-[0-5])?(?:-\
 /** Claude 4.x, which here means 4.6 and later: the budget-only names are matched first. */
 const ADAPTIVE_CLAUDE_4_MODEL = /^claude-[a-z]+-4-/;
 const CLAUDE_4_6_MODEL = /^claude-[a-z]+-4-6(?!\d)/;
+
+/**
+ * The models that think unless told not to, and the value that turns it off.
+ * Every other model that thinks by default answers both values with a 400:
+ * https://platform.claude.com/docs/en/build-with-claude/thinking/turn-off
+ */
+const THINKING_OFF_BY_MODEL: ReadonlyMap<string, 'disabled' | 'between_tools'> = new Map([
+  ['claude-opus-5', 'disabled'],
+  ['claude-sonnet-5', 'disabled'],
+  ['claude-haiku-5-5', 'disabled'],
+  ['claude-sonnet-5-5', 'between_tools'],
+]);
 
 const DEFAULT_BUDGET_TOKENS = 2048;
 /** Smallest thinking budget the API accepts. */
@@ -72,8 +84,7 @@ function getAnthropicThinkingSupport(model: string): AnthropicThinkingSupport {
 /**
  * Builds the output fields of a streamed request in the form `model` accepts.
  *
- * With thinking off the `thinking` field is left out rather than sent as
- * `disabled`, which most models since Claude 5 reject.
+ * With thinking off, a model that cannot stop thinking gets the lowest effort.
  */
 // Usage: const params = buildAnthropicOutputParams({ model: 'claude-opus-5-6', thinkingEnabled: true, effort: 'high' });
 export function buildAnthropicOutputParams(input: {
@@ -95,19 +106,27 @@ export function buildAnthropicOutputParams(input: {
     };
   }
 
-  const mayThink = thinkingEnabled || support.thinksByDefault;
+  if (thinkingEnabled) {
+    return {
+      max_tokens: maxOutputTokens ?? DEFAULT_MAX_TOKENS_WITH_ADAPTIVE,
+      // Claude 4.7 and later leave the thinking text empty unless asked for it.
+      thinking: { type: 'adaptive', display: 'summarized' },
+      output_config: {
+        effort: effort === 'xhigh' && !support.supportsXhighEffort ? 'high' : effort,
+      },
+    };
+  }
+
+  const thinkingOff = THINKING_OFF_BY_MODEL.get(model.toLowerCase());
+  if (support.thinksByDefault && !thinkingOff) {
+    return {
+      max_tokens: maxOutputTokens ?? DEFAULT_MAX_TOKENS_WITH_ADAPTIVE,
+      output_config: { effort: 'low' },
+    };
+  }
   return {
-    max_tokens:
-      maxOutputTokens ?? (mayThink ? DEFAULT_MAX_TOKENS_WITH_ADAPTIVE : DEFAULT_MAX_TOKENS),
-    ...(thinkingEnabled
-      ? {
-          // Claude 4.7 and later leave the thinking text empty unless asked for it.
-          thinking: { type: 'adaptive', display: 'summarized' },
-          output_config: {
-            effort: effort === 'xhigh' && !support.supportsXhighEffort ? 'high' : effort,
-          },
-        }
-      : {}),
+    max_tokens: maxOutputTokens ?? DEFAULT_MAX_TOKENS,
+    ...(thinkingOff ? { thinking: { type: thinkingOff } } : {}),
   };
 }
 

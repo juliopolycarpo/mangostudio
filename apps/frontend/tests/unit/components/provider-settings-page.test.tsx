@@ -136,6 +136,25 @@ describe('ProviderSettingsPage', () => {
     expect(screen.getByLabelText(/enable thinking/i)).toBeInTheDocument();
   });
 
+  it('says that some models keep thinking only when the descriptor does', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: {
+        ...DEEPSEEK_DESCRIPTOR,
+        reasoning: { ...DEEPSEEK_DESCRIPTOR.reasoning, thinkingAlwaysOnForSomeModels: true },
+      },
+    });
+    const { unmount } = render(<ProviderSettingsPage />);
+    expect(await screen.findByText(/some models always think/i)).toBeInTheDocument();
+    unmount();
+
+    fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
+      body: DEEPSEEK_DESCRIPTOR,
+    });
+    render(<ProviderSettingsPage />);
+    await screen.findByLabelText(/enable thinking/i);
+    expect(screen.queryByText(/some models always think/i)).not.toBeInTheDocument();
+  });
+
   it('renders tool configuration when tools are supported', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {
       body: DEEPSEEK_DESCRIPTOR,

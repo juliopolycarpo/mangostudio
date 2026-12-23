@@ -84,14 +84,38 @@ describe('buildAnthropicOutputParams', () => {
     expect(outputParams('claude-haiku-4-5', { maxOutputTokens: 900 })).toEqual({ max_tokens: 900 });
   });
 
+  it.each(['claude-haiku-4-5', 'claude-opus-4-6', 'claude-opus-4-8'])(
+    'sends only max_tokens to %s when thinking is off, because it thinks only on request',
+    (model) => {
+      expect(outputParams(model, { thinkingEnabled: false })).toEqual({ max_tokens: 8192 });
+    }
+  );
+
   it.each([
-    { model: 'claude-haiku-4-5', max_tokens: 8192 },
-    { model: 'claude-opus-4-8', max_tokens: 8192 },
-    // These think even when `thinking` is left out, and most reject `disabled`.
-    { model: 'claude-sonnet-5', max_tokens: 64_000 },
-    { model: 'claude-opus-5-6', max_tokens: 64_000 },
-  ])('sends only max_tokens to $model when thinking is off', ({ model, max_tokens }) => {
-    expect(outputParams(model, { thinkingEnabled: false })).toEqual({ max_tokens });
+    { model: 'claude-opus-5', type: 'disabled' },
+    { model: 'claude-sonnet-5', type: 'disabled' },
+    { model: 'claude-haiku-5-5', type: 'disabled' },
+    { model: 'claude-sonnet-5-5', type: 'between_tools' },
+  ] as const)('turns thinking off on $model with $type', ({ model, type }) => {
+    // No effort: above `high` these models answer the value with a 400.
+    expect(outputParams(model, { thinkingEnabled: false, effort: 'max' })).toEqual({
+      max_tokens: 8192,
+      thinking: { type },
+    });
+  });
+
+  it.each([
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5-6',
+    'claude-fable-5-2',
+    'claude-mythos-5-2',
+    'claude-unreleased-7',
+  ])('asks %s for the lowest effort when thinking is off, because it always thinks', (model) => {
+    expect(outputParams(model, { thinkingEnabled: false, effort: 'high' })).toEqual({
+      max_tokens: 64_000,
+      output_config: { effort: 'low' },
+    });
   });
 });
 
