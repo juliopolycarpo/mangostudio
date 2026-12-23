@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import {
   AgentProfileSchema,
 } from '@mangostudio/shared/agents';
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import { sql } from 'kysely';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
@@ -65,6 +66,49 @@ afterEach(() => {
 });
 
 describe('settings agents routes', () => {
+  it('logs an unexpected failure behind the generic 500', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
+    restoreAuth = restore;
+    const db = getDb();
+    const errorLog = spyOn(console, 'error').mockImplementation(() => undefined);
+    await sql`CREATE TRIGGER refuse_agent_settings BEFORE INSERT ON user_agent_settings BEGIN SELECT RAISE(ABORT, 'agent settings refused'); END`.execute(
+      db
+    );
+    try {
+      const response = await app.handle(
+        new Request('http://localhost/settings/agents/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: 'Default',
+            description: 'Custom default profile.',
+            role: 'primary',
+            systemPrompt: 'Refused prompt',
+            thinkingEnabled: true,
+            reasoningEffort: 'high',
+            maxToolIterations: 3,
+            toolNames: [],
+            toolsEnabled: false,
+            subagentIds: [],
+            metadata: {},
+          }),
+        })
+      );
+
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({
+        error: 'Unexpected agent settings error.',
+        code: 'INTERNAL',
+      });
+      expect(errorLog.mock.calls.map((call) => call.map(String).join(' '))).toEqual([
+        expect.stringContaining('[agents] Unexpected error: SQLiteError: agent settings refused'),
+      ]);
+    } finally {
+      await sql`DROP TRIGGER IF EXISTS refuse_agent_settings`.execute(db);
+      errorLog.mockRestore();
+    }
+  });
+
   it('lists built-in default and explore agents for authenticated users', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
     restoreAuth = restore;
