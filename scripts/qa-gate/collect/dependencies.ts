@@ -10,43 +10,44 @@ import type { DependencyStats } from './types';
 // against the base, not the overlaid head graph. Falls back to the live lock.
 const DEPENDENCY_LOCK_SNAPSHOT = join(ROOT_DIR, '.mango/artifacts/qa-gate/base-bun.lock');
 
-const countWorkspaceDependencyEntries = (
-  lockText: string,
-  sectionName: 'dependencies' | 'devDependencies'
-): number => {
-  const workspacesText = lockText.split('\n  "packages": {')[0] ?? lockText;
-  const sectionStart = new RegExp(`^\\s{6}"${sectionName}": \\{$`);
-  let count = 0;
-  let inSection = false;
+interface LockedWorkspace {
+  readonly dependencies?: Readonly<Record<string, string>>;
+  readonly devDependencies?: Readonly<Record<string, string>>;
+}
 
-  for (const line of workspacesText.split('\n')) {
-    if (sectionStart.test(line)) {
-      inSection = true;
-      continue;
-    }
-    if (inSection && /^\s{6}},?$/.test(line)) {
-      inSection = false;
-      continue;
-    }
-    if (inSection && /^\s{8}"[^"]+":/.test(line)) count++;
+/**
+ * Count the dependencies in a bun.lock (JSONC) text. The root manifest, keyed
+ * `""`, is not counted as a workspace, but its dependencies are.
+ * @example parseDependencyStats(await Bun.file('bun.lock').text()).lockedPackages // 519
+ */
+export function parseDependencyStats(lockText: string): DependencyStats {
+  const lock = Bun.JSONC.parse(lockText) as {
+    readonly workspaces?: Readonly<Record<string, LockedWorkspace>>;
+    readonly packages?: Readonly<Record<string, unknown>>;
+  };
+  if (!lock.workspaces || !lock.packages) {
+    throw new Error(
+      `expected bun.lock with workspaces and packages | received keys: ${Object.keys(lock).join(', ')}`
+    );
   }
-
-  return count;
-};
+  const workspaces = Object.entries(lock.workspaces);
+  const total = (section: 'dependencies' | 'devDependencies'): number =>
+    workspaces.reduce(
+      (sum, [, workspace]) => sum + Object.keys(workspace[section] ?? {}).length,
+      0
+    );
+  return {
+    workspaceManifests: workspaces.filter(([path]) => path !== '').length,
+    directDependencies: total('dependencies'),
+    directDevDependencies: total('devDependencies'),
+    lockedPackages: Object.keys(lock.packages).length,
+  };
+}
 
 /** Parse dependency counts from the base lock snapshot (or live bun.lock). */
 export const collectDependencyStats = async (): Promise<DependencyStats> => {
   const lockPath = (await Bun.file(DEPENDENCY_LOCK_SNAPSHOT).exists())
     ? DEPENDENCY_LOCK_SNAPSHOT
     : join(ROOT_DIR, 'bun.lock');
-  const lockText = await Bun.file(lockPath).text();
-  const workspacesText = lockText.split('\n  "packages": {')[0] ?? lockText;
-  const packagesText = lockText.split('\n  "packages": {')[1] ?? '';
-
-  return {
-    workspaceManifests: (workspacesText.match(/^\s{4}"[^"]+": \{$/gm) ?? []).length,
-    directDependencies: countWorkspaceDependencyEntries(lockText, 'dependencies'),
-    directDevDependencies: countWorkspaceDependencyEntries(lockText, 'devDependencies'),
-    lockedPackages: (packagesText.match(/^\s{4}"[^"]+": \[/gm) ?? []).length,
-  };
+  return parseDependencyStats(await Bun.file(lockPath).text());
 };
