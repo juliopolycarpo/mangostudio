@@ -11,9 +11,9 @@ import { NotFound } from 'elysia';
 
 import type { App } from '../app';
 import { ByteBoundedCache } from '../lib/byte-bounded-cache';
-import { contentEtag, fileEtag, matchesEtag } from '../lib/http-cache';
+import { contentEtag, fileEtag, matchesEtag, varyOn } from '../lib/http-cache';
 import { HASHED_ASSET_DIR, isApiOwnedPath, isSpaRoute } from '../lib/spa-guard';
-import { negotiateEncoding, varyOnAcceptEncoding } from './accept-encoding';
+import { negotiateEncoding } from './accept-encoding';
 import { resolveByteRange } from './byte-range';
 import {
   type EmbeddedContentCoding,
@@ -310,7 +310,7 @@ function serveEmbeddedAsset(
   if (negotiated) {
     // Folded into the accumulated headers when Elysia hands them over, so CORS's
     // `Vary: Origin` survives; a bare `Response` header would replace it.
-    if (set) varyOnAcceptEncoding(set.headers);
+    if (set) varyOn(set.headers, 'Accept-Encoding');
     else headers.Vary = 'Accept-Encoding';
   }
   if (asset.contentType) headers['Content-Type'] = asset.contentType;

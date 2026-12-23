@@ -55,14 +55,12 @@ import {
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
-import { type GeneratedImageSweep, startGeneratedImageSweep } from './generated-image-sweep';
+import { startGeneratedImageSweep } from './generated-image-sweep';
 import { runMigrations } from './migrations';
+import type { PeriodicSweep } from './periodic-sweep';
 import { subscribeRuntimeScopeReaps } from './runtime-scope-reaps';
 import { registerShutdownHandler, requestShutdown } from './shutdown-request';
-import {
-  type StaleTurnReconcileSweep,
-  startStaleTurnReconcileSweep,
-} from './stale-turn-reconcile-sweep';
+import { startStaleTurnReconcileSweep } from './stale-turn-reconcile-sweep';
 
 export interface ServerHandle {
   port: number;
@@ -77,8 +75,8 @@ export interface StartOptions {
 
 let releaseCaptureLock: (() => Promise<void>) | undefined;
 
-let staleTurnReconcileSweep: StaleTurnReconcileSweep | null = null;
-let generatedImageSweep: GeneratedImageSweep | null = null;
+let staleTurnReconcileSweep: PeriodicSweep | null = null;
+let generatedImageSweep: PeriodicSweep | null = null;
 let stopTerminalIdleReaper: (() => void) | null = null;
 let stopUpdateChecks: (() => void) | null = null;
 let stopRuntimeScopeReaps: (() => void) | null = null;

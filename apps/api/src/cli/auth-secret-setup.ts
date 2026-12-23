@@ -14,7 +14,7 @@ import {
   resetConfig,
 } from '../lib/config';
 import { readUtf8FileOrNull, SECRET_FILE_MODE, writeFileAtomic } from '../lib/safe-file';
-import { readTomlDocument, stringifyTomlDocument } from '../lib/toml';
+import { readTomlDocument, setTomlSectionValue, stringifyTomlDocument } from '../lib/toml';
 import { CliError } from './errors';
 import { writeLine } from './output';
 import { isInteractiveTerminal } from './prompt';
@@ -166,14 +166,8 @@ function insertEnvSecretLine(lines: string[], entry: string): void {
 
 function persistTomlSecret(filePath: string, secret: string): void {
   const config = readTomlDocument(filePath);
-  const auth = isRecord(config.auth) ? { ...config.auth } : {};
-  auth.secret = secret;
-  config.auth = auth;
+  setTomlSectionValue(config, 'auth', 'secret', secret);
   writeFileAtomic(filePath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function reportStoredSecret(

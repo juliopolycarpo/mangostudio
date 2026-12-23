@@ -11,7 +11,7 @@ import type { ServerState } from '../lib/server-state';
 import type { HubExecutable } from '../modules/machine/domain/hub-executable';
 import { type DetachResult, restartExecutableOptions, spawnDetached } from './detach';
 import { CliError } from './errors';
-import { readVersionProcess, type VersionProbeProcess } from './version-probe-process';
+import { probeVersion, type VersionProbeProcess } from './version-probe-process';
 
 export interface RestartTargetProcess extends VersionProbeProcess {
   readonly stdout: ReadableStream<Uint8Array>;
@@ -39,25 +39,17 @@ export async function readRestartTargetVersion(
   spawn: SpawnRestartTarget = spawnRestartTarget
 ): Promise<string> {
   const command = `${argv.join(' ')} --version`;
-  const fail = (reason: string): CliError =>
-    new CliError(`Cannot run "${command}" (${reason}); the running hub was not stopped.`);
-
-  let child: RestartTargetProcess;
-  try {
-    child = spawn(argv);
-  } catch (error) {
-    throw fail(error instanceof Error ? error.message : String(error));
+  const probe = await probeVersion(
+    () => spawn(argv),
+    (child) => child.stdout,
+    command
+  );
+  if ('error' in probe) {
+    throw new CliError(
+      `Cannot run "${command}" (${probe.error}); the running hub was not stopped.`
+    );
   }
-  let result: { text: string; exitCode: number };
-  try {
-    result = await readVersionProcess(child, child.stdout, command);
-  } catch (error) {
-    throw fail(error instanceof Error ? error.message : String(error));
-  }
-  if (result.exitCode !== 0) throw fail(`exited with code ${result.exitCode}`);
-  const version = result.text.trim();
-  if (!version) throw fail('printed no version');
-  return version;
+  return probe.version;
 }
 
 export interface RestartDetachedInput {

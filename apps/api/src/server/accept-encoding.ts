@@ -90,32 +90,3 @@ export function negotiateEncoding(
   }
   return 'identity';
 }
-
-/**
- * Add `Accept-Encoding` to the `Vary` Elysia has already accumulated for this
- * response, keeping what is there (CORS writes `Vary: Origin`).
- *
- * Elysia merges its accumulated headers into a returned `Response` only for
- * names the response does not carry itself, so a `Response` built with its own
- * `Vary` would silently drop `Origin` — and a shared cache would then hand one
- * origin's CORS answer to another. The existing key is updated in place,
- * whatever its casing, so the header is emitted once.
- *
- * @example
- * varyOnAcceptEncoding(set.headers); // 'Origin' -> 'Origin, Accept-Encoding'
- */
-export function varyOnAcceptEncoding(headers: object): void {
-  const field = headers as Record<string, unknown>;
-  const key = Object.keys(field).find((name) => name.toLowerCase() === 'vary');
-  const existing = key ? field[key] : undefined;
-  const directives = (Array.isArray(existing) ? existing : [existing])
-    .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
-    .map((value) => value.trim())
-    .filter((value) => value.length > 0);
-
-  // `Vary: *` already covers every request header.
-  if (directives.some((value) => value === '*' || value.toLowerCase() === 'accept-encoding')) {
-    return;
-  }
-  field[key ?? 'Vary'] = [...directives, 'Accept-Encoding'].join(', ');
-}

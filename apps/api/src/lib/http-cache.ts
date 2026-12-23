@@ -39,6 +39,35 @@ export function matchesEtag(header: string | null, etag: string): boolean {
 }
 
 /**
+ * Add `field` to the `Vary` already accumulated for a response, keeping what is
+ * there and without duplicating it.
+ *
+ * CORS has usually written `Vary: Origin` by the time this runs. A second key
+ * in another casing would be emitted beside it, and a header set over it would
+ * drop `Origin`, which lets a shared cache hand one origin's answer to another.
+ * So the existing key is updated in place, whatever its casing. Elysia's header
+ * record also allows an array value, so both spellings are read.
+ *
+ * @example
+ * varyOn(set.headers, 'Accept-Encoding'); // 'Origin' -> 'Origin, Accept-Encoding'
+ */
+export function varyOn(headers: object, field: string): void {
+  const record = headers as Record<string, unknown>;
+  const key = Object.keys(record).find((name) => name.toLowerCase() === 'vary');
+  const existing = key ? record[key] : undefined;
+  const directives = (Array.isArray(existing) ? existing : [existing])
+    .flatMap((value) => (typeof value === 'string' ? value.split(',') : []))
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+
+  // `Vary: *` already covers every request header.
+  const covered = new Set(['*', field.toLowerCase()]);
+  if (directives.some((value) => covered.has(value.toLowerCase()))) return;
+
+  record[key ?? 'Vary'] = [...directives, field].join(', ');
+}
+
+/**
  * Whether a conditional GET for a representation with `etag` and `mtimeMs` can
  * be answered 304.
  *

@@ -27,7 +27,6 @@ import type {
 } from '@mangostudio/shared/environments';
 import {
   AgentCliStatusListSchema,
-  environmentDisplayNamesEn,
   InstallRecipeIdSchema,
   LOCAL_ENVIRONMENT_ID,
   NodeVersionSpecSchema,
@@ -52,11 +51,6 @@ import {
   InstallUnavailableError,
 } from '../../modules/environments/application/install-service';
 import {
-  environmentProbingService,
-  LOCAL_PROBE_SCOPE,
-  type ProbeOptions,
-} from '../../modules/environments/application/probing-service';
-import {
   type ToolchainService,
   toolchainService,
 } from '../../modules/environments/application/toolchain-service';
@@ -67,7 +61,8 @@ import {
 } from '../../modules/environments/domain/install-recipes';
 import type { EnvArgs } from '../args';
 import { CliError } from '../errors';
-import { renderFinding } from '../finding-renderer';
+import { displayName, renderFinding } from '../finding-renderer';
+import { type EnvironmentProbes, localEnvironmentProbes } from '../local-environment-probes';
 import { writeError, writeLine } from '../output';
 
 export const CliEnvironmentSnapshotSchema = Type.Object({
@@ -82,10 +77,7 @@ interface CliEnvironmentSnapshot {
   readonly agents: AgentCliStatusList;
 }
 
-export interface EnvDeps {
-  readonly listRuntimes: (options?: ProbeOptions) => Promise<RuntimeStatus[]>;
-  readonly listVersionManagers: (options?: ProbeOptions) => Promise<VersionManagerStatus[]>;
-  readonly listAgents: (options?: ProbeOptions) => Promise<AgentCliStatus[]>;
+export interface EnvDeps extends EnvironmentProbes {
   readonly log: (line: string) => void;
 }
 
@@ -444,10 +436,6 @@ export async function runEnvToolchain(
   d.log(`  bun   ${selection.bun}`);
 }
 
-function displayName(id: string): string {
-  return (environmentDisplayNamesEn as Record<string, string | undefined>)[id] ?? id;
-}
-
 function primaryFindingDetail(status: {
   readonly findings: readonly RuntimeFinding[];
 }): string | null {
@@ -455,8 +443,8 @@ function primaryFindingDetail(status: {
   return first ? renderFinding(first) : null;
 }
 
-function formatRuntimeSummary(status: RuntimeStatus): string {
-  const name = displayName(status.id).padEnd(14);
+function formatInstallationSummary(id: string, status: RuntimeStatus | AgentCliStatus): string {
+  const name = displayName(id).padEnd(14);
   if (status.effective) {
     return `${name}${status.effective.version}  ${status.effective.path}`;
   }
@@ -474,15 +462,6 @@ function formatVersionManagerSummary(status: VersionManagerStatus): string {
   const managed = status.versions.length;
   const suffix = managed > 0 ? `  ${managed} version${managed === 1 ? '' : 's'} managed` : '';
   return `${name}${version}${suffix}`;
-}
-
-function formatAgentSummary(status: AgentCliStatus): string {
-  const name = displayName(status.targetId).padEnd(14);
-  if (status.effective) {
-    return `${name}${status.effective.version}  ${status.effective.path}`;
-  }
-  const detail = primaryFindingDetail(status);
-  return detail ? `${name}${detail}` : `${name}(not detected)`;
 }
 
 function printRuntimeDetail(status: RuntimeStatus, log: (line: string) => void): void {
@@ -570,7 +549,7 @@ export async function runEnv(
 
   d.log('Runtimes');
   for (const runtime of snapshot.runtimes) {
-    d.log(`  ${formatRuntimeSummary(runtime)}`);
+    d.log(`  ${formatInstallationSummary(runtime.id, runtime)}`);
   }
   d.log('\nVersion managers');
   for (const manager of snapshot.versionManagers) {
@@ -578,21 +557,15 @@ export async function runEnv(
   }
   d.log('\nAgent CLIs');
   for (const agent of snapshot.agents) {
-    d.log(`  ${formatAgentSummary(agent)}`);
+    d.log(`  ${formatInstallationSummary(agent.targetId, agent)}`);
   }
 }
 
 function resolveDeps(deps: Partial<EnvDeps>): EnvDeps {
   return {
-    listRuntimes:
-      deps.listRuntimes ??
-      ((opts) => environmentProbingService.listRuntimeStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listVersionManagers:
-      deps.listVersionManagers ??
-      ((opts) => environmentProbingService.listVersionManagerStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listAgents:
-      deps.listAgents ??
-      ((opts) => environmentProbingService.listAgentCliStatuses(LOCAL_PROBE_SCOPE, opts)),
+    listRuntimes: deps.listRuntimes ?? localEnvironmentProbes.listRuntimes,
+    listVersionManagers: deps.listVersionManagers ?? localEnvironmentProbes.listVersionManagers,
+    listAgents: deps.listAgents ?? localEnvironmentProbes.listAgents,
     log: deps.log ?? writeLine,
   };
 }

@@ -18,9 +18,11 @@ import {
 import { getDb } from '../../../db/database';
 import { withFullDurability } from '../../../db/durability';
 import type { Database } from '../../../db/types';
+import { createKeyedLock } from '../../../lib/keyed-lock';
 
 const SECONDS_PER_DAY = 86_400;
-const userCreateTails = new Map<string, Promise<void>>();
+/** Creating a key counts the user's keys first, so one user's creations run one at a time. */
+const userCreateLock = createKeyedLock();
 
 export interface ApiKeyRequestContext {
   userId: string;
@@ -74,24 +76,6 @@ async function listOwnedRecords(
   return result.apiKeys.filter((key) => key.referenceId === context.userId);
 }
 
-async function serializeUserCreate<T>(userId: string, operation: () => Promise<T>): Promise<T> {
-  const previous = userCreateTails.get(userId) ?? Promise.resolve();
-  let release: (() => void) | undefined;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const tail = previous.then(() => current);
-  userCreateTails.set(userId, tail);
-
-  await previous;
-  try {
-    return await operation();
-  } finally {
-    release?.();
-    if (userCreateTails.get(userId) === tail) userCreateTails.delete(userId);
-  }
-}
-
 export async function listApiKeys(
   context: ApiKeyRequestContext,
   api: ApiKeyPluginApi = getApiKeyApi()
@@ -105,7 +89,7 @@ export function createApiKey(
   body: CreateApiKeyBody,
   api: ApiKeyPluginApi = getApiKeyApi()
 ): Promise<CreateApiKeyResponse> {
-  return serializeUserCreate(context.userId, async () => {
+  return userCreateLock.runExclusive(context.userId, async () => {
     const records = await listOwnedRecords(context, api);
     const activeKeyCount = records.filter(
       (key) => !key.expiresAt || key.expiresAt.getTime() > Date.now()
