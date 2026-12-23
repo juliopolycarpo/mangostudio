@@ -128,6 +128,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Vendor session already held',
   ],
   [
+    'EXTERNAL_SESSIONS_NEED_WORKSPACE',
+    'https://mangostudio.dev/problems/external-sessions-need-workspace',
+    'Session listing requires a folder',
+  ],
+  [
     'EXTERNAL_REVIEW_REQUIRES_GIT',
     'https://mangostudio.dev/problems/external-review-requires-git',
     'Review requires a Git repository',

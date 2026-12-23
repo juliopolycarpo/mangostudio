@@ -84,6 +84,17 @@ pub const EXTERNAL_AGENT_SESSION_STATES: [&str; 2] = [
     EXTERNAL_AGENT_SESSION_NONRESUMABLE,
 ];
 
+/// The `details` key an `external-agent.list-sessions` refusal uses to say what the request lacks.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_DETAIL` in `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_DETAIL: &str = "listing";
+
+/// The target lists the sessions of one workspace at a time and was asked without one.
+///
+/// Mirrors `EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED` in
+/// `apps/shared/src/runtime-contract/errors.ts`.
+pub const EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED: &str = "workspace-required";
+
 /// The error codes a Claude turn ends with when the vendor itself finished it and reported a
 /// failure. Every other code on a failed turn may mean the child was killed under it.
 ///
@@ -222,6 +233,23 @@ mod tests {
             errors_document()["externalAgentDiscoveryLaunchRefusedCode"]
                 .as_str()
                 .expect("the generated strings.json names the launch-refused discovery code")
+        );
+    }
+
+    /// The hub matches both spellings to ask for a folder instead of reporting a failed listing.
+    #[test]
+    fn the_listing_detail_and_value_mirror_strings_json() {
+        let document = errors_document();
+        assert_eq!(
+            (
+                Some(super::EXTERNAL_AGENT_LISTING_DETAIL),
+                Some(super::EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED)
+            ),
+            (
+                document["externalAgentListingDetail"].as_str(),
+                document["externalAgentListingWorkspaceRequired"].as_str()
+            ),
+            "expected the Rust listing detail key and value to match strings.json"
         );
     }
 

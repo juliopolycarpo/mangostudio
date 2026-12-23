@@ -53,6 +53,8 @@
       "closed",
       "nonresumable"
     ],
+    "externalAgentListingDetail": "listing",
+    "externalAgentListingWorkspaceRequired": "workspace-required",
     "externalAgentFinishedTurnErrorCodes": [
       "claude-error",
       "claude-error_during_execution",

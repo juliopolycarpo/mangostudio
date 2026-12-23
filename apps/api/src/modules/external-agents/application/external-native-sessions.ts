@@ -35,12 +35,18 @@
  * answer differs — a picker row is a hint, never a handle.
  */
 
+import { RemoteError } from '@mangostudio/protocol';
 import type { Chat } from '@mangostudio/shared/chat';
 import type {
+  ExternalAgentListSessionsResult,
   ExternalAgentTargetId,
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { EXTERNAL_NATIVE_SESSION_PAGE_LIMIT } from '@mangostudio/shared/external-agents';
+import {
+  EXTERNAL_AGENT_LISTING_DETAIL,
+  EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+} from '@mangostudio/shared/runtime-contract';
 import type { Kysely } from 'kysely';
 
 import { getDb } from '../../../db/database';
@@ -51,6 +57,7 @@ import {
   isEnvironmentUnavailable,
 } from '../../../lib/environment-unavailable';
 import { getRuntimeClient, type RuntimeClient } from '../../../services/runtime-client';
+import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { generateId } from '../../../utils/id';
 import { toPublicChat } from '../../chats/application/public-chat';
 import { createChat, getOwnedChat, updateChat } from '../../chats/infrastructure/chat-repository';
@@ -112,6 +119,8 @@ export type ExternalNativeSessionRefusalCode =
   | 'stale'
   /** Another chat is already attached to this vendor session. */
   | 'held'
+  /** The agent lists one folder at a time and the request named none. */
+  | 'workspace-required'
   /** The vendor reported no working directory, so there is no chat to make. */
   | 'no-workspace';
 
@@ -265,19 +274,29 @@ export function createExternalNativeSessionService(
       const authorized = await authorize(input.userId, input.environmentId, input.targetId);
       if (!authorized.ok) return authorized;
 
-      const page = await authorized.client.externalAgents.listSessions(
-        {
-          targetId: input.targetId,
-          ...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
-          ...(input.cursor ? { cursor: input.cursor } : {}),
-          limit: Math.min(
-            input.limit ?? EXTERNAL_NATIVE_SESSION_PAGE_LIMIT,
-            EXTERNAL_NATIVE_SESSION_PAGE_LIMIT
-          ),
-          timeoutMs: LIST_TIMEOUT_MS,
-        },
-        { timeoutMs: LIST_TIMEOUT_MS }
-      );
+      let page: ExternalAgentListSessionsResult;
+      try {
+        page = await authorized.client.externalAgents.listSessions(
+          {
+            targetId: input.targetId,
+            ...(input.workspacePath ? { workspacePath: input.workspacePath } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+            limit: Math.min(
+              input.limit ?? EXTERNAL_NATIVE_SESSION_PAGE_LIMIT,
+              EXTERNAL_NATIVE_SESSION_PAGE_LIMIT
+            ),
+            timeoutMs: LIST_TIMEOUT_MS,
+          },
+          { timeoutMs: LIST_TIMEOUT_MS }
+        );
+      } catch (error) {
+        if (!isWorkspaceRequiredRefusal(error)) throw error;
+        return {
+          ok: false,
+          code: 'workspace-required',
+          message: 'This agent lists its sessions one folder at a time.',
+        };
+      }
       return {
         ok: true,
         sessions: page.sessions,
@@ -472,6 +491,20 @@ export function createExternalNativeSessionService(
       }
     },
   };
+}
+
+/**
+ * Whether the runtime refused a listing because the target needs a folder to
+ * list. The runtime client turns the refusal into a `ToolArgumentError` and
+ * keeps the wire error, with its details, as the cause.
+ */
+function isWorkspaceRequiredRefusal(error: unknown): boolean {
+  return (
+    error instanceof ToolArgumentError &&
+    error.cause instanceof RemoteError &&
+    error.cause.details?.[EXTERNAL_AGENT_LISTING_DETAIL] ===
+      EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED
+  );
 }
 
 /** Thrown inside the adoption transaction so the chat it created is rolled back. */

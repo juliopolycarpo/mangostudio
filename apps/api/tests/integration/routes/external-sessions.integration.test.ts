@@ -63,6 +63,11 @@ const REFUSAL_WIRE: ReadonlyArray<{
   { refusal: 'unsupported', status: 400, code: ERROR_CODES.VALIDATION },
   { refusal: 'unavailable', status: 400, code: ERROR_CODES.VALIDATION },
   { refusal: 'no-workspace', status: 400, code: ERROR_CODES.VALIDATION },
+  {
+    refusal: 'workspace-required',
+    status: 400,
+    code: ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE,
+  },
   { refusal: 'stale', status: 409, code: ERROR_CODES.CONFLICT },
   { refusal: 'held', status: 409, code: ERROR_CODES.EXTERNAL_SESSION_HELD },
 ];

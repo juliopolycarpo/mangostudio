@@ -210,6 +210,9 @@ impl AgentBackend for OwnedLifecycleBackend {
         self.0.stopped.store(false, Ordering::SeqCst);
         Ok(Box::new(OwnedLifecycleSession(Arc::clone(&self.0))))
     }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
+    }
     async fn list_sessions(
         &self,
         _target: wire::TargetId,
