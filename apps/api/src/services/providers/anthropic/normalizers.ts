@@ -42,6 +42,7 @@ export function narrowSdkError(err: unknown): { status?: number; message: string
 // ---------------------------------------------------------------------------
 
 export interface AnthropicCacheUsage {
+  /** All input tokens of the request, cached ones included. */
   inputTokens: number;
   cachedTokens: number;
   cacheCreationTokens: number;
@@ -49,10 +50,13 @@ export interface AnthropicCacheUsage {
 
 /** Extract prompt-cache stats from an Anthropic Message.usage object. */
 export function extractCacheUsage(usage: Anthropic.Usage): AnthropicCacheUsage {
+  const cachedTokens = usage.cache_read_input_tokens ?? 0;
+  const cacheCreationTokens = usage.cache_creation_input_tokens ?? 0;
   return {
-    inputTokens: usage.input_tokens,
-    cachedTokens: usage.cache_read_input_tokens ?? 0,
-    cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+    // `input_tokens` counts only the tokens after the last cache breakpoint.
+    inputTokens: usage.input_tokens + cachedTokens + cacheCreationTokens,
+    cachedTokens,
+    cacheCreationTokens,
   };
 }
 

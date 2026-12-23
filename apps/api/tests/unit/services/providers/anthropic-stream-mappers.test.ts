@@ -10,6 +10,7 @@ import {
   parseAnthropicLoopState,
   serializeAnthropicTurnState,
 } from '../../../../src/services/providers/anthropic/loop-state';
+import { extractCacheUsage } from '../../../../src/services/providers/anthropic/normalizers';
 import { createAnthropicStreamAccumulator } from '../../../../src/services/providers/anthropic/stream-accumulator';
 import { parseContinuationEnvelope } from '../../../../src/services/providers/core/continuation-envelope';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
@@ -252,5 +253,33 @@ describe('serializeAnthropicTurnState', () => {
     expect(envelope?.mode).toBe('stateless-loop');
     expect(envelope?.context?.providerReportedInputTokens).toBe(128);
     expect(parsed.loopMessages).toEqual([{ role: 'assistant', content: 'Done' }]);
+  });
+});
+
+describe('extractCacheUsage', () => {
+  it('counts cache reads and writes in the input total', () => {
+    const usage = {
+      input_tokens: 300,
+      cache_read_input_tokens: 150_000,
+      cache_creation_input_tokens: 700,
+      output_tokens: 10,
+    } as Anthropic.Usage;
+
+    expect(extractCacheUsage(usage)).toEqual({
+      inputTokens: 151_000,
+      cachedTokens: 150_000,
+      cacheCreationTokens: 700,
+    });
+  });
+
+  it('reports the plain input tokens when nothing was cached', () => {
+    const usage = {
+      input_tokens: 128,
+      cache_read_input_tokens: null,
+      cache_creation_input_tokens: null,
+      output_tokens: 10,
+    } as Anthropic.Usage;
+
+    expect(extractCacheUsage(usage).inputTokens).toBe(128);
   });
 });
