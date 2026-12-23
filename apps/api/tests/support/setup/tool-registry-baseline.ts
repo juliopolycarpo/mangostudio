@@ -6,9 +6,11 @@
  * file left `generate_image` unregistered.
  *
  * The preload captures the registry once, right after startup registration, and
- * restores it after every test. Suites may keep their own snapshot/restore; this
- * is the net under them, so a missed restore cannot leak across files.
+ * restores it after every test. That is the net under a suite that forgets; one
+ * that empties the registry calls `useIsolatedToolRegistry` and restores it itself.
  */
+
+import { afterEach, beforeEach } from 'bun:test';
 
 import { clearRegistry, getAllTools, registerTool } from '../../../src/services/tools/registry';
 import type { RegisteredTool } from '../../../src/services/tools/types';
@@ -31,4 +33,23 @@ export function restoreToolRegistryBaseline(baseline: readonly RegisteredTool[])
 
   clearRegistry();
   for (const tool of baseline) registerTool(tool);
+}
+
+/**
+ * Gives every test of the enclosing scope a registry holding only what `registrars` add, and puts
+ * the registry it found back afterwards.
+ *
+ * @example
+ * useIsolatedToolRegistry(registerGrepTool, () => registerTool(stub));
+ */
+export function useIsolatedToolRegistry(...registrars: Array<() => void>): void {
+  let found: RegisteredTool[] = [];
+
+  beforeEach(() => {
+    found = captureToolRegistryBaseline();
+    clearRegistry();
+    for (const register of registrars) register();
+  });
+
+  afterEach(() => restoreToolRegistryBaseline(found));
 }

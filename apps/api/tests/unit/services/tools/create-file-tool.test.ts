@@ -8,24 +8,22 @@ import {
   register as registerCreateFileTool,
 } from '../../../../src/services/tools/builtin/create-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
-import { registerTools } from '../../../../src/services/tools/register-tools';
-import { clearRegistry, executeTool, getTool } from '../../../../src/services/tools/registry';
+import { executeTool, getTool } from '../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 let tempDir: string;
 
+useIsolatedToolRegistry(registerCreateFileTool);
+
 beforeEach(() => {
-  clearRegistry();
-  registerCreateFileTool();
   // A fresh directory per case is what isolates read freshness: the runtime
   // keys it by chat and path and keeps it as long as its process lives.
   tempDir = mkdtempSync(join(tmpdir(), 'create-file-test-'));
 });
 
 afterEach(() => {
-  clearRegistry();
-  registerTools();
   removeFixtureDirSync({ role: 'create-file-tool', path: tempDir });
 });
 

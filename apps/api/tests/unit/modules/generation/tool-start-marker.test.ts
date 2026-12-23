@@ -33,8 +33,9 @@ import {
   foldCheckpointDeltas,
 } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import * as realToolBridge from '../../../../src/services/mcp/tool-bridge';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
+import { clearRegistry, registerTool } from '../../../../src/services/tools/registry';
 import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 import { waitUntil } from '../../../support/wait-until';
 
 const MUTATING_TOOL = 'write_file';
@@ -137,15 +138,6 @@ class OrderRecordingStore implements TurnCheckpointStore {
       });
     });
   }
-}
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
 }
 
 /** `gate`, when given, keeps the tool running until it settles. */
@@ -261,21 +253,18 @@ const executionOf = (items: ToolExecutionProgressItem[], callId: string) => {
 };
 
 describe('tool start marker', () => {
-  let registrySnapshot: RegisteredTool[];
   let harness: ReturnType<typeof createHarness>;
+
+  useIsolatedToolRegistry();
 
   beforeEach(() => {
     spyOn(console, 'error').mockImplementation(() => undefined);
     harness = createHarness();
-    registrySnapshot = snapshotRegistry();
-    clearRegistry();
     registerTool(logsWhenExecuted(MUTATING_TOOL, harness.log));
     registerTool(logsWhenExecuted(READ_ONLY_TOOL, harness.log));
   });
 
   afterEach(() => {
-    clearRegistry();
-    for (const tool of registrySnapshot) registerTool(tool);
     mock.restore();
   });
 
@@ -499,8 +488,9 @@ describe('synchronizeToolProgressForCheckpoint', () => {
 describe('tool start marker for MCP and delegated calls', () => {
   const MCP_TOOL = 'mcp__fixture__push';
   const DELEGATE_TOOL = 'delegate_to_agent';
-  let registrySnapshot: RegisteredTool[];
   let harness: ReturnType<typeof createHarness>;
+
+  useIsolatedToolRegistry();
 
   /** Named fake for the MCP lookup: the server row exists and the call is logged when it runs. */
   const installMcpBridgeWithFixtureServer = (log: EventLog) => {
@@ -537,16 +527,12 @@ describe('tool start marker for MCP and delegated calls', () => {
   beforeEach(() => {
     spyOn(console, 'error').mockImplementation(() => undefined);
     harness = createHarness();
-    registrySnapshot = snapshotRegistry();
-    clearRegistry();
     registerTool(logsWhenExecuted(DELEGATE_TOOL, harness.log));
     installMcpBridgeWithFixtureServer(harness.log);
     installSubagentRunnerThatLogs(harness.log);
   });
 
   afterEach(() => {
-    clearRegistry();
-    for (const tool of registrySnapshot) registerTool(tool);
     mock.restore();
   });
 

@@ -90,13 +90,15 @@ Spawned-server tests (`start-server.integration.test.ts`) must run the child und
 
 #### Test-specific provider/tool registration
 
-Unit tests that call `clearRegistry()` (e.g., `tool-registry.test.ts`, `list-providers.test.ts`)
-MUST snapshot the registry in `beforeEach` and restore via `registerProviders()` /
-`registerTools()` in `afterEach`. After a test file completes, the global registries
-must be fully populated so that subsequent files see the expected runtime services.
+After a test file completes, the global registries must be fully populated so that
+subsequent files see the expected runtime services. A test that needs its own tools calls
+`useIsolatedToolRegistry(...registrars)` (`tests/support/setup/tool-registry-baseline.ts`):
+each test starts with only the tools the registrars add, and the registry it found comes back
+afterwards. A test that empties the provider registry (e.g., `list-providers.test.ts`)
+restores it with `registerProviders()` in `afterEach`.
 The preload backs this up for tools: it captures the registry after startup registration and
-puts it back after every test (`tests/support/setup/tool-registry-baseline.ts`), so a missed
-restore no longer hides a built-in tool from later files. Do not rely on it; keep restoring.
+puts it back after every test, so a missed restore no longer hides a built-in tool from later
+files. Do not rely on it; keep restoring.
 
 When adding a new provider or tool, update `tests/support/registration-expectations.ts`
 so the expectation lists stay co-located with the registration points.

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -17,16 +17,11 @@ import {
   SHELL_MIN_TIMEOUT_SECONDS,
 } from '../../../../src/services/tools/builtin/_shell-tool';
 import { TOOL_EXECUTION_TIMEOUT_PARAM } from '../../../../src/services/tools/execution-timeout';
-import {
-  clearRegistry,
-  executeTool,
-  getAllTools,
-  getTool,
-  registerTool,
-} from '../../../../src/services/tools/registry';
+import { executeTool, getTool, registerTool } from '../../../../src/services/tools/registry';
 import { mergeToolSettings } from '../../../../src/services/tools/settings-policy';
-import type { RegisteredTool, ToolContext } from '../../../../src/services/tools/types';
+import type { ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
@@ -36,22 +31,6 @@ const bunExecutable =
 const cwdCommand = renderShellCommand([bunExecutable, '-e', 'console.log(process.cwd())']);
 const outsideDir = tmpdir();
 const SHELL_KINDS: ShellKind[] = ['bash', 'zsh', 'powershell'];
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
 
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
@@ -157,17 +136,7 @@ describe('mergeToolSettings legacy shell timeout migration', () => {
 });
 
 describe('shell tool registration and execution', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    registerTool(buildShellTool('bash'));
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(() => registerTool(buildShellTool('bash')));
 
   it('registers the bash tool with expected metadata', () => {
     const tool = getTool('bash');

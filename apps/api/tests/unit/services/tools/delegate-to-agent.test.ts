@@ -1,49 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { SUBAGENT_MAX_TURNS_MAX, SUBAGENT_MAX_TURNS_MIN } from '@mangostudio/shared/app-settings';
 
 import { register } from '../../../../src/services/tools/builtin/delegate-to-agent';
-import {
-  clearRegistry,
-  executeTool,
-  getAllTools,
-  getTool,
-  registerTool,
-} from '../../../../src/services/tools/registry';
-import type {
-  DelegateToAgentInput,
-  RegisteredTool,
-  ToolContext,
-} from '../../../../src/services/tools/types';
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
+import { executeTool, getTool } from '../../../../src/services/tools/registry';
+import type { DelegateToAgentInput, ToolContext } from '../../../../src/services/tools/types';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 describe('delegate_to_agent', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    register();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(register);
 
   it('registers with expected settings', () => {
     const tool = getTool('delegate_to_agent');

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
@@ -16,8 +16,8 @@ import {
   parseAskUserQuestionArgs,
   register,
 } from '../../../../src/services/tools/builtin/ask-user-question';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
-import type { RegisteredTool, ToolContext } from '../../../../src/services/tools/types';
+import type { ToolContext } from '../../../../src/services/tools/types';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 const context: ToolContext = { userId: 'user-question-test', chatId: 'chat-1', parameters: {} };
 
@@ -31,33 +31,7 @@ const VALID_ARGS = {
   ],
 };
 
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
-
-let snapshot: RegisteredTool[];
-
-beforeEach(() => {
-  snapshot = snapshotRegistry();
-  clearRegistry();
-  register();
-});
-
-afterEach(() => {
-  restoreRegistry(snapshot);
-});
+useIsolatedToolRegistry(register);
 
 describe('ask_user_question tool', () => {
   it('registers with the expected definition and settings', () => {
