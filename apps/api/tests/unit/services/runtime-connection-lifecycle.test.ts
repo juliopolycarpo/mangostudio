@@ -4,11 +4,11 @@ import type { RuntimeClient } from '../../../src/services/runtime-client/runtime
 import {
   createLocalRuntimeConnector,
   type LocalRuntimeOpenOptions,
-  type ManagedRuntimeConnection,
   RuntimeConnectionManager,
   type RuntimeConnectionManagerOptions,
   type RuntimeEnvironmentConnector,
 } from '../../../src/services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../src/services/runtime-client/runtime-connector';
 
 const definition = {
   id: 'devbox',

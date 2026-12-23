@@ -35,9 +35,9 @@ import {
 import { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import {
   getRuntimeConnectionManager,
-  type ManagedRuntimeConnection,
   type RuntimeConnectionManager,
 } from '../../../services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../services/runtime-client/runtime-connector';
 import {
   type RuntimePairingService,
   runtimePairingService,

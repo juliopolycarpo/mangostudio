@@ -28,10 +28,10 @@ import { storeCheckpointBlob } from '../../../../src/modules/file-checkpoints/in
 import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
 import type { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
-  type ManagedRuntimeConnection,
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import type { ManagedRuntimeConnection } from '../../../../src/services/runtime-client/runtime-connector';
 import { RuntimeDiscoveryCache } from '../../../../src/services/runtime-client/runtime-discovery-cache';
 import { snapshotCaptureParams } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';

@@ -29,7 +29,6 @@ import {
   containerName,
   describeContainerMountRefusal,
 } from '@mangostudio/shared/environments';
-import { narrowRuntimeErrorCode } from '@mangostudio/shared/runtime-contract';
 
 import { getVersion } from '../../lib/config';
 import { createDiagnosticLogger } from '../../lib/logger';
@@ -50,46 +49,15 @@ import {
 } from '../../modules/environments/infrastructure/container-engine';
 import { resolveRemoteHandshakeTimeoutMs } from './handshake-budget';
 import { RuntimeClient } from './runtime-client';
+import {
+  launchFailureWithReason,
+  type ManagedRuntimeConnection,
+  type RuntimeConnectContext,
+  type RuntimeDialTarget,
+} from './runtime-connector';
 import { type RuntimeLaunchFailure, spawnRuntimeChild } from './spawn-runtime-child';
 
 const logger = createDiagnosticLogger('runtime-container');
-
-/** Minimal definition shape — kept local to avoid a cycle with the manager. */
-export interface ContainerRuntimeDefinition {
-  readonly id: string;
-  /** The owner; `hub.workspace.authorize` answers for this user only. */
-  readonly userId: string;
-  readonly config: unknown;
-}
-
-export interface ContainerRuntimeConnection {
-  readonly client: RuntimeClient;
-  close(): void | Promise<void>;
-}
-
-/**
- * Reports something the card has to name: a long phase to wait through, or a
- * launch that only worked because the hub fell back to its own cache.
- */
-export type ContainerConnectProgress = (phase: 'pulling' | 'offline-cache' | 'handshaking') => void;
-
-/**
- * What the attempt gives this launch. Structurally the manager's connect
- * context, kept local for the same reason {@link ContainerRuntimeDefinition}
- * is: this module must not import the manager back — the repo's circular-
- * dependency gate flags that pairing even when the import is type-only.
- */
-export interface ContainerConnectContext {
-  readonly report?: ContainerConnectProgress;
-  /**
-   * Aborted when the attempt is released. The image pull and the matching
-   * runtime download can both outlive the click that started them, so it is
-   * rechecked between them; it is also threaded into the spawn, so a cancel
-   * during the handshake terminates the engine client instead of waiting out
-   * the handshake budget.
-   */
-  readonly signal?: AbortSignal;
-}
 
 export interface ConnectContainerRuntimeDeps {
   readonly engines: ContainerEngineService;
@@ -104,11 +72,11 @@ const defaultDeps: ConnectContainerRuntimeDeps = {
 };
 
 export async function connectContainerRuntime(
-  definition: ContainerRuntimeDefinition,
+  definition: RuntimeDialTarget,
   onUnavailable: () => void,
-  context: ContainerConnectContext = {},
+  context: Partial<RuntimeConnectContext> = {},
   overrides: Partial<ConnectContainerRuntimeDeps> = {}
-): Promise<ContainerRuntimeConnection> {
+): Promise<ManagedRuntimeConnection> {
   const deps = { ...defaultDeps, ...overrides };
   const report = context.report;
   const config = environmentConfigFor('container', definition.config);
@@ -125,6 +93,8 @@ export async function connectContainerRuntime(
     );
   }
 
+  // The pull and the matching runtime download can both outlive the click that
+  // started them, so `signal` is rechecked between them.
   const platformId = await withFailureReason(() =>
     deps.engines.prepare(config, {
       onPullStart: () => report?.('pulling'),
@@ -183,7 +153,7 @@ export async function connectContainerRuntime(
     // The engine may have created the container before the handshake failed,
     // and `--rm` only fires when it exits on its own.
     await killQuietly(deps.engines, engine, name);
-    throw attachReason(error, failureReason);
+    throw launchFailureWithReason(error, { containerFailureReason: failureReason });
   }
 
   return {
@@ -243,23 +213,4 @@ async function withFailureReason<T>(step: () => Promise<T>): Promise<T> {
     }
     throw error;
   }
-}
-
-/**
- * Re-throws with the classified reason attached, keeping whatever typed code
- * the launch produced. `PROTOCOL_MISMATCH` in particular has to survive: the
- * manager latches on it, and a runtime too old to speak this protocol is not
- * fixed by retrying.
- */
-function attachReason(error: unknown, reason: ContainerFailureReason): RemoteError {
-  if (reason === 'unknown' && error instanceof RemoteError) return error;
-  const code =
-    error instanceof RemoteError
-      ? narrowRuntimeErrorCode(error.code)
-      : RESERVED_ERROR_CODES.UNAVAILABLE;
-  const message = error instanceof Error ? error.message : String(error);
-  return new RemoteError(code, message, {
-    ...(error instanceof RemoteError ? error.details : {}),
-    containerFailureReason: reason,
-  });
 }

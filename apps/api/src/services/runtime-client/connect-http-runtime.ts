@@ -21,33 +21,14 @@ import { hubBindingKeyFor } from './hub-binding-key';
 import { openHubSession, type ProtocolHubSession } from './hub-session';
 import type { HubWorkspaceBinding } from './hub-workspace-authority';
 import { RuntimeClient } from './runtime-client';
+import type {
+  ManagedRuntimeConnection,
+  RuntimeConnectContext,
+  RuntimeDialTarget,
+} from './runtime-connector';
 import { readRuntimeToken } from './runtime-token-secrets';
 
 const logger = createDiagnosticLogger('runtime-http');
-
-/** Minimal definition shape — kept local to avoid a cycle with the manager. */
-export interface HttpRuntimeDefinition {
-  readonly id: string;
-  readonly userId: string;
-  readonly config: unknown;
-}
-
-export interface HttpRuntimeConnection {
-  readonly client: RuntimeClient;
-  close(reason?: 'released' | 'superseded'): void | Promise<void>;
-}
-
-/**
- * What the attempt gives this dial. Structurally the manager's connect
- * context, kept local for the same reason {@link HttpRuntimeDefinition} is.
- */
-export interface HttpConnectContext {
-  /**
-   * Aborted when the attempt is released. Ends the WebSocket dial or the
-   * handshake at once, closes the socket, and rejects with `CANCELLED`.
-   */
-  readonly signal?: AbortSignal;
-}
 
 /**
  * Dials a runtime listening with `mangostudio-runtime serve` and handshakes.
@@ -56,10 +37,10 @@ export interface HttpConnectContext {
  * const connection = await connectHttpRuntime(definition, markUnavailable, { signal });
  */
 export async function connectHttpRuntime(
-  definition: HttpRuntimeDefinition,
+  definition: RuntimeDialTarget,
   onUnavailable: () => void,
-  context: HttpConnectContext = {}
-): Promise<HttpRuntimeConnection> {
+  context: Pick<Partial<RuntimeConnectContext>, 'signal'> = {}
+): Promise<ManagedRuntimeConnection> {
   const { baseUrl } = environmentConfigFor('http', definition.config);
   const wsUrl = httpRuntimeBaseUrlToWebSocketUrl(baseUrl);
   const token = await readRuntimeToken(definition.userId, definition.id);
