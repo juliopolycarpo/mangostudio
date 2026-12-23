@@ -27,6 +27,7 @@ import {
   insertCheckpointRow,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
 let incomingDir: string;
 let created: string[];
@@ -140,7 +141,7 @@ describe('storing bytes', () => {
     created.push(path);
     // `.incoming` as a file refuses the temporary file, so the store fails
     // before its rename; a store that skips the temporary file would succeed.
-    await rm(incomingDir, { recursive: true, force: true });
+    await removeFixtureDir({ role: 'incoming-partials', path: incomingDir });
     await writeFile(incomingDir, '');
     try {
       await expect(storeCheckpointBlob(bytes)).rejects.toThrow(/EEXIST|ENOTDIR/);
