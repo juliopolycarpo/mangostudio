@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { StatusDot } from '@/components/ui/StatusDot';
+import { externalUnavailableText } from '@/features/external-agents/external-unavailable-text';
 import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
 import { useExternalAccountLimits } from '@/features/external-agents/use-external-account-limits';
 import { useExternalAgents } from '@/features/external-agents/useExternalAgents';
@@ -202,7 +203,9 @@ function displayVersion(version: string, name: string): string {
  */
 function availabilityNote(descriptor: ExternalAgentDescriptor, t: CoreMessages): string {
   const labels = t.externalAgents;
-  if (descriptor.unavailableReason) return labels.unavailable[descriptor.unavailableReason];
+  if (descriptor.unavailableReason) {
+    return externalUnavailableText(descriptor.unavailableReason, t, descriptor.requiredVersion);
+  }
   if (!descriptor.installed) return labels.unavailable['not-installed'];
   if (descriptor.authState === 'signed-out') return labels.unavailable['signed-out'];
   if (descriptor.discoveryState === 'undetermined') return labels.selector.discoveryUndetermined;
