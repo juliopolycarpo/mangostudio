@@ -280,6 +280,11 @@ export interface AIProvider {
    */
   generateAgentTurnStream?(req: AgentTurnRequest): AsyncIterable<AgentEvent>;
   listModels(userId: string): Promise<ModelInfo[]>;
+  /**
+   * Whether the list `listModels` last returned is a stand-in for a failed or
+   * partial listing. The catalog then lists again soon instead of keeping it.
+   */
+  isModelListIncomplete?(userId: string): boolean;
   invalidateModelCache?(userId?: string): void;
   syncConfigFileConnectors?(userId: string): Promise<void>;
   warmup?(req: ProviderWarmupRequest): Promise<void>;

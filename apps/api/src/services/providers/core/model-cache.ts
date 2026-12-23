@@ -4,6 +4,55 @@
  * fetches, and a fallback value for when the fetch fails.
  */
 import { setBounded } from '../../../lib/bounded-map';
+import type { ModelInfo } from '../types';
+import { ProviderApiKeyMissingError } from './secret-service';
+
+/** How long a failed or incomplete listing is served before the next attempt. */
+export const MODEL_LIST_RETRY_MS = 30_000;
+
+/**
+ * Thrown by a model fetcher that could not list everything but has something
+ * to show. `withModelCache` serves `models` and lists again after
+ * {@link MODEL_LIST_RETRY_MS} instead of the full TTL.
+ */
+export class IncompleteModelListError<T = ModelInfo> extends Error {
+  constructor(readonly models: T[]) {
+    super(`Model listing is incomplete: ${models.length} models available.`);
+    this.name = 'IncompleteModelListError';
+  }
+}
+
+/**
+ * Lists several endpoints or connectors of one provider at the same time, so
+ * one that hangs costs its own timeout and not that of the others. Returns the
+ * models sorted by name, the first source winning a repeated id. When a source
+ * fails, `onFailure` says what to show for it and the result is thrown as an
+ * {@link IncompleteModelListError}.
+ */
+export async function listModelsFromSources<S>(
+  sources: readonly S[],
+  listSource: (source: S) => Promise<ModelInfo[]>,
+  onFailure: (source: S, error: unknown) => ModelInfo[]
+): Promise<ModelInfo[]> {
+  const results = await Promise.allSettled(sources.map(listSource));
+  const models = new Map<string, ModelInfo>();
+  let incomplete = false;
+
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') incomplete = true;
+    const listed =
+      result.status === 'fulfilled' ? result.value : onFailure(sources[index] as S, result.reason);
+    for (const model of listed) {
+      if (!models.has(model.modelId)) models.set(model.modelId, model);
+    }
+  });
+
+  const sorted = Array.from(models.values()).sort((a, b) =>
+    a.displayName.localeCompare(b.displayName)
+  );
+  if (incomplete) throw new IncompleteModelListError(sorted);
+  return sorted;
+}
 
 export interface ModelCacheOptions<T> {
   /** Time-to-live in milliseconds before the cache is considered stale. */
@@ -19,6 +68,8 @@ export interface ModelCacheOptions<T> {
 export interface CachedModelFetcher<T> {
   (userId: string): Promise<T[]>;
   invalidate(userId?: string): void;
+  /** Whether the list last served to this user came from a failed or partial listing. */
+  isIncomplete(userId: string): boolean;
 }
 
 /**
@@ -31,14 +82,14 @@ export interface CachedModelFetcher<T> {
  *   );
  *   const models = await listWithCache(userId);
  */
-export function withModelCache<T>(
+export function withModelCache<T extends { modelId: string }>(
   fetchFn: (userId: string) => Promise<T[]>,
   opts: ModelCacheOptions<T>
 ): CachedModelFetcher<T> {
   const now = opts.now ?? (() => Date.now());
   const maxEntries = opts.maxEntries ?? 1000;
 
-  const cache = new Map<string, { value: T[]; expiresAt: number }>();
+  const cache = new Map<string, { value: T[]; expiresAt: number; incomplete: boolean }>();
   const inflight = new Map<string, Promise<T[]>>();
 
   // Migrated from ESLint
@@ -58,18 +109,28 @@ export function withModelCache<T>(
     // `promise` is only read after an await or in a `.finally` callback, both
     // of which run after the assignment below.
     const load = async (): Promise<T[]> => {
-      try {
-        const models = await fetchFn(userId);
-        // A load invalidated mid-flight still answers its own caller, but must
-        // not repopulate the shared cache with the pre-invalidation value.
+      // A load invalidated mid-flight still answers its own caller, but must
+      // not repopulate the shared cache with the pre-invalidation value.
+      const store = (value: T[], ttl: number, incomplete: boolean): T[] => {
         if (inflight.get(userId) === promise) {
-          setBounded(cache, userId, { value: models, expiresAt: now() + opts.ttl }, maxEntries);
+          setBounded(cache, userId, { value, expiresAt: now() + ttl, incomplete }, maxEntries);
         }
-        return models;
-      } catch {
-        // On error, return stale cache if available, otherwise fallback
-        const stale = cache.get(userId);
-        return stale ? stale.value : opts.fallback;
+        return value;
+      };
+
+      try {
+        return store(await fetchFn(userId), opts.ttl, false);
+      } catch (error) {
+        const stale = cache.get(userId)?.value;
+        // Nothing failed when no key is configured, so there is nothing to retry.
+        if (error instanceof ProviderApiKeyMissingError) {
+          return store(stale ?? opts.fallback, 0, false);
+        }
+        const models =
+          error instanceof IncompleteModelListError
+            ? mergeModels((error as IncompleteModelListError<T>).models, stale ?? [])
+            : (stale ?? opts.fallback);
+        return store(models, MODEL_LIST_RETRY_MS, true);
       }
     };
 
@@ -81,6 +142,8 @@ export function withModelCache<T>(
     inflight.set(userId, promise);
     return promise;
   };
+
+  cachedFetch.isIncomplete = (userId: string): boolean => cache.get(userId)?.incomplete ?? false;
 
   cachedFetch.invalidate = (userId?: string): void => {
     if (userId) {
@@ -94,4 +157,10 @@ export function withModelCache<T>(
   };
 
   return cachedFetch;
+}
+
+/** Adds the models only the earlier list has: their source is the one that failed. */
+function mergeModels<T extends { modelId: string }>(models: T[], earlier: T[]): T[] {
+  const listed = new Set(models.map((model) => model.modelId));
+  return [...models, ...earlier.filter((model) => !listed.has(model.modelId))];
 }

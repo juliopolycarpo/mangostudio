@@ -5,7 +5,7 @@
 import { isImageModelId, isReasoningModel } from '../core/capability-detector';
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { getModelContextLimit } from '../core/context-policy';
-import { withModelCache } from '../core/model-cache';
+import { IncompleteModelListError, withModelCache } from '../core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { createProviderSecretService } from '../core/secret-service';
@@ -53,6 +53,12 @@ export function includeKnownOpenAIImageModels(models: ModelInfo[]): ModelInfo[] 
   );
 
   return [...models, ...imageModels];
+}
+
+function withKnownImageModels(models: ModelInfo[]): ModelInfo[] {
+  return includeKnownOpenAIImageModels(models).sort((a, b) =>
+    a.displayName.localeCompare(b.displayName)
+  );
 }
 
 export const secretService = createProviderSecretService({
@@ -162,11 +168,10 @@ export const listModelsWithCache = withModelCache(
       }
     } catch (err) {
       console.warn(`[openai] Failed to list models:`, err);
+      throw new IncompleteModelListError(withKnownImageModels(allModels));
     }
 
-    return includeKnownOpenAIImageModels(allModels).sort((a, b) =>
-      a.displayName.localeCompare(b.displayName)
-    );
+    return withKnownImageModels(allModels);
   },
   { ttl: 3_600_000, fallback: [] }
 );
