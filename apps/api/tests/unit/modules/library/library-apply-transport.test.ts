@@ -173,6 +173,105 @@ describe('library.apply payload bounds', () => {
   });
 });
 
+describe('library.apply that stops early', () => {
+  /** Applies one agent per slug to every machine, with `runtimeApply` as the only fault. */
+  function applyTo(
+    slugs: readonly string[],
+    environmentIds: readonly string[],
+    overrides: Parameters<typeof applyLibraryPropagation>[2]
+  ) {
+    return applyLibraryPropagation(
+      'user-1',
+      {
+        previewToken: 'token',
+        stateHash: 'hash',
+        request: {
+          resourceKeys: slugs.map((slug) => `subagent:${slug}`),
+          targetLocationIds: ['claude-agents'],
+        },
+        decisions: adoptAll(slugs, () => environmentIds),
+      },
+      {
+        preview: () => Promise.resolve(agentsPreview(slugs, () => environmentIds)),
+        pathEnv: () => ({ platform: 'linux', homeDir: '/tmp/home', env: {} }),
+        readSourceFile: () => Promise.resolve(new Uint8Array([1])),
+        recordBackup: () => Promise.resolve(),
+        resetCaches: () => undefined,
+        ...overrides,
+      }
+    );
+  }
+
+  it('names the copies on machines it never reached', async () => {
+    const asked: string[] = [];
+    const result = await applyTo(['a', 'b'], ['local', 'ssh-box', 'third-box'], {
+      runtimeApply: (params) => {
+        asked.push(params.environmentId ?? '<unnamed>');
+        return params.environmentId === 'local'
+          ? Promise.resolve(appliedBatch(params))
+          : Promise.reject(new Error('transport died'));
+      },
+    });
+
+    expect(asked).toEqual(['local', 'ssh-box']);
+    expect(result.failed.map((row) => row.environmentId)).toEqual(['ssh-box', 'ssh-box']);
+    expect(result.skipped).toEqual([
+      {
+        resourceKey: 'subagent:a',
+        environmentId: 'third-box',
+        locationId: 'claude-agents',
+        reason: 'not-attempted',
+      },
+      {
+        resourceKey: 'subagent:b',
+        environmentId: 'third-box',
+        locationId: 'claude-agents',
+        reason: 'not-attempted',
+      },
+    ]);
+  });
+
+  it('names the copies the machine rolled back or did not get to', async () => {
+    const result = await applyTo(['a', 'b', 'c'], ['local'], {
+      // A clean rollback: the failed copy is the only row the runtime answers with.
+      runtimeApply: () =>
+        Promise.resolve({
+          partial: false,
+          applied: [],
+          skipped: [],
+          failed: [
+            {
+              resourceKey: 'subagent:b',
+              environmentId: 'local',
+              locationId: 'claude-agents',
+              reason: 'write-failed',
+              message: 'disk full',
+            },
+          ],
+          backups: [],
+        }),
+    });
+
+    expect(result.skipped.map((row) => [row.resourceKey, row.reason])).toEqual([
+      ['subagent:a', 'not-attempted'],
+      ['subagent:c', 'not-attempted'],
+    ]);
+  });
+
+  it('names every other copy when one cannot be prepared', async () => {
+    const result = await applyTo(['a', 'b'], ['local'], {
+      readSourceFile: (path) =>
+        path.endsWith('/a')
+          ? Promise.reject(new Error('source is gone'))
+          : Promise.resolve(new Uint8Array([1])),
+      runtimeApply: () => Promise.reject(new Error('expected no write after a failed preparation')),
+    });
+
+    expect(result.failed).toMatchObject([{ resourceKey: 'subagent:a' }]);
+    expect(result.skipped).toMatchObject([{ resourceKey: 'subagent:b', reason: 'not-attempted' }]);
+  });
+});
+
 describe('library.apply transport failures', () => {
   it('keeps the first backup handle when a later machine throws mid-apply', async () => {
     const environmentIdsFor = () => ['local', 'ssh-box'];

@@ -2538,6 +2538,7 @@ export const messages = {
       'user-skipped': 'Não selecionado',
       'already-in-sync': 'Já sincronizado',
       'divergence-acknowledged': 'Divergência mantida de propósito',
+      'not-attempted': 'Uma falha anterior interrompeu a cópia, então esta não foi feita',
     },
     failureReason: {
       'guard-rejected': 'A escrita foi recusada por uma checagem de segurança.',

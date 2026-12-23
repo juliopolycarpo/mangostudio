@@ -212,12 +212,21 @@ async function runApply(
   }
 
   if (failed.length > 0) {
-    return { partial: false, applied: [], skipped: plan.skipped, failed, backups: [] };
+    return withCopiesNotMade(plan.operations, {
+      partial: false,
+      applied: [],
+      skipped: plan.skipped,
+      failed,
+      backups: [],
+    });
   }
 
   let writeResult: PropagationApply;
   try {
-    writeResult = await runPreparedWrites(userId, batches, plan.skipped, deps);
+    writeResult = withCopiesNotMade(
+      plan.operations,
+      await runPreparedWrites(userId, batches, plan.skipped, deps)
+    );
   } catch (error) {
     // A throw from the engine is not proof that nothing landed: machines are
     // written one after another, so an earlier one may already hold new files.
@@ -308,6 +317,39 @@ async function runPreparedWrites(
 
   const written = await runWriteEngineAcrossEnvironments(userId, batches, deps);
   return { ...written, skipped: [...skipped, ...written.skipped] };
+}
+
+/** Identifies one copy: the resource, and where it goes. */
+function copyKey(
+  copy: Pick<PlannedOperation, 'resourceKey' | 'environmentId' | 'locationId'>
+): string {
+  return `${copy.resourceKey}\u001f${placementKey(copy.environmentId, copy.locationId)}`;
+}
+
+/**
+ * Accounts for the copies an apply that stopped early did not make, as removal
+ * does: on machines it never reached, after the failure on the same machine, or
+ * rolled back there. Without this a reviewed copy is reported nowhere.
+ */
+function withCopiesNotMade(
+  planned: readonly PlannedOperation[],
+  result: PropagationApply
+): PropagationApply {
+  if (result.failed.length === 0) return result;
+  const reported = new Set([...result.applied, ...result.failed].map(copyKey));
+  const notMade = planned.filter((operation) => !reported.has(copyKey(operation)));
+  return {
+    ...result,
+    skipped: [
+      ...result.skipped,
+      ...notMade.map(({ resourceKey, environmentId, locationId }) => ({
+        resourceKey,
+        environmentId,
+        locationId,
+        reason: 'not-attempted' as const,
+      })),
+    ],
+  };
 }
 
 /**

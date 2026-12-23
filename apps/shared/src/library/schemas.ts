@@ -607,6 +607,8 @@ export const PropagationSkipReasonSchema = Type.Union([
   Type.Literal('user-skipped'),
   Type.Literal('already-in-sync'),
   Type.Literal('divergence-acknowledged'),
+  /** An earlier failure stopped the apply, so this copy was not made or was put back. */
+  Type.Literal('not-attempted'),
 ]);
 
 export const PropagationFailureReasonSchema = Type.Union([

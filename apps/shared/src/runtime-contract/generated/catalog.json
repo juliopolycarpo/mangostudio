@@ -9665,6 +9665,10 @@
                     {
                       "type": "string",
                       "const": "divergence-acknowledged"
+                    },
+                    {
+                      "type": "string",
+                      "const": "not-attempted"
                     }
                   ]
                 }
