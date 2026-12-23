@@ -820,43 +820,6 @@ describe('install service', () => {
     expect(cleaned).toEqual(['artifact-1', 'artifact-2']);
   });
 
-  it('releases a waiting stream subscriber when the client disconnects', async () => {
-    const detection = createDetectionServices();
-    const memory = createMemoryRepository();
-    const controlled = deferredRunner();
-    const service = createInstallService({
-      toolchain: NO_OP_TOOLCHAIN,
-      recipes: [getInstallRecipe('bun.update')],
-      ...detection,
-      repository: memory.repository,
-      runner: controlled.runner,
-      resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
-      generateId: () => 'disconnect-run',
-      now: () => 1_700_000_000_000,
-      platform: 'linux',
-    });
-
-    const started = await service.start(
-      { recipeId: 'bun.update', input: NO_INPUT },
-      REQUEST_CONTEXT
-    );
-    const source = await service.getRunStream(started.runId, REQUEST_CONTEXT.userId);
-    const iterator = source?.[Symbol.asyncIterator]();
-    expect((await iterator?.next())?.value).toEqual({
-      type: 'log',
-      stream: 'stdout',
-      line: 'hello',
-      done: false,
-    });
-
-    const waiting = iterator?.next();
-    const returned = iterator?.return?.();
-    expect(await returned).toEqual({ done: true, value: undefined });
-    expect(await waiting).toEqual({ done: true, value: undefined });
-
-    controlled.finish();
-  });
-
   it('keeps a started install alive when the starting request disconnects', async () => {
     const detection = createDetectionServices();
     const memory = createMemoryRepository();

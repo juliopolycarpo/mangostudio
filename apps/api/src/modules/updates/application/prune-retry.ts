@@ -1,7 +1,11 @@
 /**
- * Retries a prune `install.ps1 -Prune` could not finish last time — see
- * `domain/prune-retry.ts` for why this only ever applies on Windows. Called
- * once, fire-and-forget, right after `serve` starts listening: a leftover
+ * Retries a prune `install.ps1 -Prune` could not finish last time.
+ * `install-origin.json` carries `prunePending` forward across installs (see
+ * `InstallOriginRecord`) for exactly one reason today: the script cannot delete
+ * a version directory that is still the running exe, and records it to retry
+ * once the process holding it has moved on. POSIX prunes never leave one behind
+ * — the old binary is unlinked, not locked — so this only ever fires on
+ * Windows. Called once, fire-and-forget, right after `serve` starts listening: a leftover
  * version directory is worth cleaning up, never worth delaying startup for,
  * so the caller never awaits this and every failure only logs.
  */
@@ -13,7 +17,6 @@ import { createDiagnosticLogger } from '../../../lib/logger';
 import { getRunDir } from '../../../lib/mango-paths';
 import { currentInstallOriginProbe } from '../../machine/application/hub-service';
 import { detectInstallOrigin, type InstallOriginProbe } from '../domain/install-origin';
-import { shouldRetryPrune } from '../domain/prune-retry';
 import {
   buildScriptEnv,
   installerArgv,
@@ -63,10 +66,9 @@ export async function runPruneRetry(deps: Partial<PruneRetryDeps> = {}): Promise
   // probe is a realpath plus a read of `install-origin.json` that no non-
   // Windows start has any use for.
   if (d.platform !== 'win32') return;
-  const probe = d.probe();
-  const installedVia = detectInstallOrigin(probe);
+  const installedVia = detectInstallOrigin(d.probe());
   const prunePending = installedVia.record?.prunePending;
-  if (!shouldRetryPrune({ platform: probe.platform, prunePending })) return;
+  if (!prunePending?.length) return;
 
   const directory = join(d.runDir(), `.prune-retry-${d.pid}`);
   try {

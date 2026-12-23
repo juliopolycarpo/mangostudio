@@ -53,7 +53,6 @@ export interface EnvironmentToolchainRepository {
     updatedAt: number,
     expectedRevision?: string
   ): Promise<ToolchainSelection | null>;
-  remove(userId: string, environmentId: string): Promise<void>;
 }
 
 function toToolchainSelection(row: EnvironmentToolchainSelect): ToolchainSelection {
@@ -151,14 +150,6 @@ export function createEnvironmentToolchainRepository(
         .returningAll()
         .executeTakeFirst();
       return row ? toToolchainSelection(row) : null;
-    },
-
-    async remove(userId, environmentId) {
-      await db()
-        .deleteFrom('environment_toolchains')
-        .where('userId', '=', userId)
-        .where('environmentId', '=', environmentId)
-        .execute();
     },
   };
 }

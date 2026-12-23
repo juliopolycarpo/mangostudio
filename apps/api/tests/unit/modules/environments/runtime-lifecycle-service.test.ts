@@ -9,10 +9,10 @@ import { RUNTIME_CAPABILITY_KEYS, RUNTIME_CONSENT_PRESETS } from '@mangostudio/s
 import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
 import {
   buildSetupCommand,
+  createRuntimeLifecycleService,
   failureLineFor,
   pushRuntimeOverSsh,
   restartBudgetMs,
-  RuntimeLifecycleConflictError,
   RuntimeLifecycleUnavailableError,
 } from '../../../../src/modules/environments/application/runtime-lifecycle-service';
 import {
@@ -21,11 +21,14 @@ import {
   RuntimePushError,
 } from '../../../../src/modules/environments/domain/runtime-push';
 import { RuntimeAssetLoadError } from '../../../../src/modules/environments/domain/runtime-release-fetch';
+import { environmentRepository } from '../../../../src/modules/environments/infrastructure/environment-repository';
 import {
   WslDevBuildError,
   WslProvisioningError,
 } from '../../../../src/modules/environments/infrastructure/wsl-provisioner';
+import type { RuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../../support/diagnostic-warn-capture';
+import { insertTestUser } from '../../../support/factories';
 
 function ok(stdout = ''): RuntimeCommandResult {
   return { stdout, stderr: '', exitCode: 0 };
@@ -102,6 +105,7 @@ describe('buildSetupCommand', () => {
 });
 
 describe('pushRuntimeOverSsh', () => {
+  const silentLog = { log: () => undefined };
   const originalVersion = process.env.VERSION;
 
   beforeEach(() => {
@@ -129,24 +133,9 @@ describe('pushRuntimeOverSsh', () => {
     };
 
     const logs: string[] = [];
-    const stream = {
-      events: [],
-      closed: false,
-      publish: (event: { type: string; line?: string }) => {
-        if (event.type === 'log' && event.line) logs.push(event.line);
-      },
-      close: () => undefined,
-      subscribe: () => {
-        throw new Error('not used in this test');
-      },
-    };
+    const stream = { log: (line: string) => void logs.push(line) };
 
-    await pushRuntimeOverSsh(
-      runner,
-      'example.test',
-      stream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-      new AbortController().signal
-    );
+    await pushRuntimeOverSsh(runner, 'example.test', stream, new AbortController().signal);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('--version');
@@ -170,23 +159,8 @@ describe('pushRuntimeOverSsh', () => {
       return Promise.resolve(isPlatformProbe(script) ? ok('BeOS\nz80\n') : ok('0.0.1-old'));
     };
 
-    const stream = {
-      events: [],
-      closed: false,
-      publish: () => undefined,
-      close: () => undefined,
-      subscribe: () => {
-        throw new Error('not used in this test');
-      },
-    };
-
     await expect(
-      pushRuntimeOverSsh(
-        runner,
-        'example.test',
-        stream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-        new AbortController().signal
-      )
+      pushRuntimeOverSsh(runner, 'example.test', silentLog, new AbortController().signal)
     ).rejects.toThrow();
 
     expect(calls.length).toBeGreaterThan(1);
@@ -199,23 +173,8 @@ describe('pushRuntimeOverSsh', () => {
       Promise.resolve(isPlatformProbe(script) ? ok(stdout) : ok('0.0.1-old'));
   }
 
-  const silentStream = {
-    events: [],
-    closed: false,
-    publish: () => undefined,
-    close: () => undefined,
-    subscribe: () => {
-      throw new Error('not used in this test');
-    },
-  };
-
   function push(runner: ReturnType<typeof runnerProbing>): Promise<void> {
-    return pushRuntimeOverSsh(
-      runner,
-      'example.test',
-      silentStream as unknown as Parameters<typeof pushRuntimeOverSsh>[2],
-      new AbortController().signal
-    );
+    return pushRuntimeOverSsh(runner, 'example.test', silentLog, new AbortController().signal);
   }
 
   // Regression: a host whose `ldd` prints nothing answers the probe in two
@@ -269,6 +228,112 @@ describe('pushRuntimeOverSsh', () => {
   });
 });
 
+describe('an SSH install through the service', () => {
+  const originalVersion = process.env.VERSION;
+
+  beforeEach(() => {
+    process.env.VERSION = '9.9.9-test';
+  });
+
+  afterEach(() => {
+    if (originalVersion === undefined) delete process.env.VERSION;
+    else process.env.VERSION = originalVersion;
+  });
+
+  const BYTES = new TextEncoder().encode('the runtime binary');
+
+  /** A manager that has never connected and accepts the reconnect after an install. */
+  const manager = {
+    getCachedHealth: () => null,
+    getStatus: () => ({ state: 'disconnected' }),
+    connect: () => Promise.resolve(),
+    refreshManifest: () => Promise.resolve(),
+  } as unknown as RuntimeConnectionManager;
+
+  /** Installs on a fresh SSH environment whose machine answers with `respond`. */
+  async function install(respond: (script: string) => RuntimeCommandResult, cancel = false) {
+    const user = await insertTestUser();
+    await environmentRepository.create({
+      id: 'build-box',
+      userId: user.id,
+      name: 'Build box',
+      transportKind: 'ssh',
+      config: { host: 'build.example.test' },
+      enabled: true,
+    });
+    const pushed: Uint8Array[] = [];
+    let runId = '';
+    const service = createRuntimeLifecycleService({
+      manager,
+      commandRunner: () => (script, options) => {
+        if (options?.stdin) pushed.push(options.stdin);
+        return Promise.resolve(respond(script));
+      },
+      loadRuntimeAsset: async () => {
+        if (cancel) await service.cancel(runId, user.id);
+        return {
+          bytes: BYTES,
+          fromArchive: false,
+          digest: 'sha256:unused',
+          cached: true,
+          offlineCache: false,
+        };
+      },
+    });
+
+    ({ runId } = await service.startInstall(user.id, 'build-box', { action: 'install' }));
+    const lines: string[] = [];
+    let exit: { status: string; code: number | null } | undefined;
+    for await (const event of (await service.getRunStream(runId, user.id)) ?? []) {
+      if (event.type === 'log') lines.push(event.line);
+      if (event.type === 'exit') exit = { status: event.status, code: event.code };
+    }
+    return { exit, lines, pushed, active: service.hasActiveInstall(user.id, 'build-box') };
+  }
+
+  /** A Linux machine that reports the hub's version once something was pushed. */
+  function healthyMachine() {
+    let installed = false;
+    return (script: string): RuntimeCommandResult => {
+      if (isPlatformProbe(script)) return ok('Linux\nx86_64\nldd (GNU libc) 2.35\n');
+      if (script.includes('cat > ')) {
+        installed = true;
+        return ok();
+      }
+      return ok(installed ? '9.9.9-test' : '0.0.1-old');
+    };
+  }
+
+  it('pushes the loaded runtime through the injected runner', async () => {
+    const run = await install(healthyMachine());
+
+    expect(run.exit).toEqual({ status: 'succeeded', code: 0 });
+    expect(run.pushed).toEqual([BYTES]);
+    expect(run.lines).toContain('Runtime install finished for "build.example.test".');
+    expect(run.active).toBe(false);
+  });
+
+  it('ends failed when the platform probe hangs until its timeout', async () => {
+    const run = await install((script) =>
+      isPlatformProbe(script)
+        ? { stdout: '', stderr: '', exitCode: 1, signal: 'SIGKILL' }
+        : ok('0.0.1-old')
+    );
+
+    expect(run.exit).toEqual({ status: 'failed', code: 1 });
+    expect(run.pushed).toEqual([]);
+    expect(run.lines.some((line) => line.includes('install finished'))).toBe(false);
+  });
+
+  it('ends cancelled when the run is cancelled during the download', async () => {
+    const run = await install(healthyMachine(), true);
+
+    expect(run.exit).toEqual({ status: 'cancelled', code: null });
+    expect(run.pushed).toEqual([]);
+    expect(run.active).toBe(false);
+  });
+});
+
 describe('failureLineFor', () => {
   const HUB_PATH = '/home/alice/.mango/runtime/cache/linux-x64.tmp';
   const WSL_PATH = 'C:\\Users\\alice\\AppData\\Local\\wsl.exe';
@@ -301,9 +366,6 @@ describe('failureLineFor', () => {
     expect(
       failureLineFor(new RuntimeLifecycleUnavailableError('Pick a runtime first.', 409), 'r1', 'e1')
     ).toBe('Pick a runtime first.');
-    expect(failureLineFor(new RuntimeLifecycleConflictError('A run is active.'), 'r1', 'e1')).toBe(
-      'A run is active.'
-    );
   });
 
   // Regression (#2340): provisioning, push, release-fetch and runtime-sent text

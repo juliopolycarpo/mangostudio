@@ -60,12 +60,16 @@ import {
   environmentProbingService,
   type ProbeScope,
 } from './probing-service';
+import {
+  createRecentRunStreams,
+  createRunEventStream,
+  type RunEventStream,
+} from './run-event-stream';
 import { type ToolchainService, toolchainService } from './toolchain-service';
 
 const logger = createDiagnosticLogger('install-service');
 
 const PREPARATION_TTL_MS = 10 * 60 * 1000;
-const MAX_RECENT_STREAMS = 20;
 /** Separates environment from recipe in activity maps so ids stay unambiguous. */
 const ACTIVITY_SEP = '\u001f';
 
@@ -153,14 +157,6 @@ interface PreparedInstall {
   readonly artifact: InstallerArtifact;
 }
 
-interface EventBuffer {
-  readonly events: InstallStreamEvent[];
-  readonly closed: boolean;
-  publish(event: InstallStreamEvent): void;
-  close(): void;
-  subscribe(): AsyncIterable<InstallStreamEvent>;
-}
-
 interface ActiveInstall {
   readonly runId: string;
   readonly userId: string;
@@ -168,12 +164,7 @@ interface ActiveInstall {
   readonly recipeId: InstallRecipeId;
   readonly environmentId: string;
   readonly abortController: AbortController;
-  readonly stream: EventBuffer;
-}
-
-interface RecentInstallStream {
-  readonly userId: string;
-  readonly stream: EventBuffer;
+  readonly stream: RunEventStream;
 }
 
 interface StartingInstall {
@@ -216,89 +207,6 @@ export interface InstallService {
   cancel(runId: string, userId: string): Promise<InstallCancelResponse | null>;
   listRuns(userId: string): Promise<InstallRun[]>;
   getRunStream(runId: string, userId: string): Promise<AsyncIterable<InstallStreamEvent> | null>;
-}
-
-function createEventBuffer(): EventBuffer {
-  const events: InstallStreamEvent[] = [];
-  const waiters = new Set<() => void>();
-  let closed = false;
-
-  const wake = () => {
-    const pending = [...waiters];
-    waiters.clear();
-    for (const waiter of pending) waiter();
-  };
-
-  return {
-    events,
-    get closed() {
-      return closed;
-    },
-    publish(event) {
-      if (closed) return;
-      events.push(event);
-      wake();
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      wake();
-    },
-    subscribe() {
-      let cursor = 0;
-      let ended = false;
-      const pending = new Map<() => void, (result: IteratorResult<InstallStreamEvent>) => void>();
-      const done = (): IteratorReturnResult<undefined> => ({ done: true, value: undefined });
-      const read = (): IteratorResult<InstallStreamEvent> | null => {
-        if (ended) return done();
-        if (cursor < events.length) {
-          const event = events[cursor] as InstallStreamEvent;
-          cursor += 1;
-          return { done: false, value: event };
-        }
-        if (!closed) return null;
-        ended = true;
-        return done();
-      };
-
-      const iterator: AsyncIterableIterator<InstallStreamEvent> = {
-        [Symbol.asyncIterator]() {
-          return iterator;
-        },
-        next() {
-          const result = read();
-          if (result) return Promise.resolve(result);
-
-          return new Promise((resolve) => {
-            const waiter = () => {
-              const pendingResolve = pending.get(waiter);
-              if (!pendingResolve) return;
-              const next = read();
-              if (!next) {
-                waiters.add(waiter);
-                return;
-              }
-              pending.delete(waiter);
-              pendingResolve(next);
-            };
-            pending.set(waiter, resolve);
-            waiters.add(waiter);
-          });
-        },
-        return() {
-          ended = true;
-          const result = done();
-          for (const [waiter, resolve] of pending) {
-            waiters.delete(waiter);
-            resolve(result);
-          }
-          pending.clear();
-          return Promise.resolve(result);
-        },
-      };
-      return iterator;
-    },
-  };
 }
 
 /**
@@ -401,7 +309,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
   const preparations = new Map<string, PreparedInstall>();
   const activeByRecipe = new Map<string, ActiveInstall>();
   const activeByRun = new Map<string, ActiveInstall>();
-  const recentStreams = new Map<string, RecentInstallStream>();
+  const recentStreams = createRecentRunStreams();
   const startingByRecipe = new Map<string, StartingInstall>();
 
   const assertRuntimeNotBusy = (environmentId: string, recipe: InstallRecipe): void => {
@@ -632,20 +540,10 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
     await Promise.all(expired.map(cleanupPreparation));
   };
 
-  const rememberStream = (runId: string, userId: string, stream: EventBuffer): void => {
-    recentStreams.set(runId, { userId, stream });
-    if (recentStreams.size <= MAX_RECENT_STREAMS) return;
-    for (const [candidateId, candidate] of recentStreams) {
-      if (!candidate.stream.closed || activeByRun.has(candidateId)) continue;
-      recentStreams.delete(candidateId);
-      if (recentStreams.size <= MAX_RECENT_STREAMS) break;
-    }
-  };
-
   const publishProbes = async (
     scope: ProbeScope,
     recipe: InstallRecipe,
-    stream: EventBuffer
+    stream: RunEventStream
   ): Promise<void> => {
     const publish = (
       target: InstallProbeEvent['target'],
@@ -694,12 +592,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           environmentId: scope.environmentId,
           error,
         });
-        stream.publish({
-          type: 'log',
-          stream: 'system',
-          line: 'Post-install probe failed. Details are in the hub log.',
-          done: false,
-        });
+        stream.log('Post-install probe failed. Details are in the hub log.');
       }
     }
   };
@@ -723,12 +616,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
         environmentId: active.environmentId,
         error,
       });
-      active.stream.publish({
-        type: 'log',
-        stream: 'system',
-        line: 'Install audit row was not updated. Details are in the hub log.',
-        done: false,
-      });
+      active.stream.log('Install audit row was not updated. Details are in the hub log.');
     }
   };
 
@@ -759,12 +647,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           // of the command this user approved on the machine they chose, and the
           // run is useless to them without it. Hub-internal lines get fixed copy.
           onLog: (event) => {
-            active.stream.publish({
-              type: 'log',
-              stream: event.stream,
-              line: event.line,
-              done: false,
-            });
+            active.stream.log(event.line, event.stream);
           },
         }
       );
@@ -1041,7 +924,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
             recipeId: recipe.id,
             environmentId,
             abortController: new AbortController(),
-            stream: createEventBuffer(),
+            stream: createRunEventStream(),
           };
 
           // Registered before the audit row exists so a concurrent read can
@@ -1064,7 +947,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
             throw error;
           }
 
-          rememberStream(runId, context.userId, active.stream);
+          recentStreams.remember(runId, context.userId, active.stream);
           void executeRun(probeScopeFor(context), active, recipe, argv, recipeEnv, artifact);
           return { runId, attached: false };
         } catch (error) {
@@ -1113,8 +996,8 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
       const profileId = resolveActiveProfileId({ userId });
       const run = await deps.repository.find(runId, userId, profileId);
       if (!run) return null;
-      const recent = recentStreams.get(runId);
-      if (recent?.userId === userId) return recent.stream.subscribe();
+      const recent = recentStreams.find(runId, userId);
+      if (recent) return recent.subscribe();
       return historicalStream(await settleOrphanedRun(run, userId, profileId));
     },
   };

@@ -83,6 +83,45 @@ function parseConfigJson(value: string): unknown {
 }
 
 /**
+ * Whether nothing still depends on the environment. The preflight and the check
+ * inside the delete's transaction both read it here, so a reference only one of
+ * them knew about cannot disconnect a machine and wipe its runtime before the
+ * delete is refused.
+ */
+async function removalGate(
+  connection: Kysely<Database>,
+  userId: string,
+  id: string
+): Promise<RemovableEnvironmentResult> {
+  const environment = await connection
+    .selectFrom('environments')
+    .select('id')
+    .where('userId', '=', userId)
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!environment) return 'missing';
+
+  const chat = await connection
+    .selectFrom('chats')
+    .select('id')
+    .where('userId', '=', userId)
+    .where('environmentId', '=', id)
+    .executeTakeFirst();
+  if (chat) return 'referenced';
+
+  // An MCP server row addresses one machine: its command or its URL only
+  // means something there. Deleting the environment out from under it
+  // would leave a server that can never connect and cannot say why.
+  const mcpServer = await connection
+    .selectFrom('mcp_servers')
+    .select('id')
+    .where('userId', '=', userId)
+    .where('environmentId', '=', id)
+    .executeTakeFirst();
+  return mcpServer ? 'referenced' : 'ok';
+}
+
+/**
  * `injected` is resolved per call rather than defaulted at construction: the
  * module-scope singleton below is built while this module is imported, and an
  * eager `= getDb()` default opened SQLite right there — creating
@@ -169,63 +208,15 @@ export function createEnvironmentRepository(injected?: Kysely<Database>): Enviro
     },
 
     async removable(userId, id) {
-      const environment = await db()
-        .selectFrom('environments')
-        .select('id')
-        .where('userId', '=', userId)
-        .where('id', '=', id)
-        .executeTakeFirst();
-      if (!environment) return 'missing';
-
-      const chat = await db()
-        .selectFrom('chats')
-        .select('id')
-        .where('userId', '=', userId)
-        .where('environmentId', '=', id)
-        .executeTakeFirst();
-      if (chat) return 'referenced';
-
-      const mcpServer = await db()
-        .selectFrom('mcp_servers')
-        .select('id')
-        .where('userId', '=', userId)
-        .where('environmentId', '=', id)
-        .executeTakeFirst();
-      if (mcpServer) return 'referenced';
-
-      return 'ok';
+      return await removalGate(db(), userId, id);
     },
 
     async remove(userId, id) {
       return await db()
         .transaction()
         .execute(async (transaction) => {
-          const environment = await transaction
-            .selectFrom('environments')
-            .select('id')
-            .where('userId', '=', userId)
-            .where('id', '=', id)
-            .executeTakeFirst();
-          if (!environment) return 'missing';
-
-          const chat = await transaction
-            .selectFrom('chats')
-            .select('id')
-            .where('userId', '=', userId)
-            .where('environmentId', '=', id)
-            .executeTakeFirst();
-          if (chat) return 'referenced';
-
-          // An MCP server row addresses one machine: its command or its URL only
-          // means something there. Deleting the environment out from under it
-          // would leave a server that can never connect and cannot say why.
-          const mcpServer = await transaction
-            .selectFrom('mcp_servers')
-            .select('id')
-            .where('userId', '=', userId)
-            .where('environmentId', '=', id)
-            .executeTakeFirst();
-          if (mcpServer) return 'referenced';
+          const gate = await removalGate(transaction, userId, id);
+          if (gate !== 'ok') return gate;
 
           // The library backup index is a listing cache for a machine that is
           // going away. Left behind, its rows would sit on the backups page

@@ -449,15 +449,11 @@ function listConnectorRows(
   provider: string,
   userId?: string
 ): SecretMetadataRow[] {
-  return userId === undefined
-    ? readDbRows<SecretMetadataRow>(config, 'SELECT * FROM secret_metadata WHERE provider = ?', [
-        provider,
-      ])
-    : readDbRows<SecretMetadataRow>(
-        config,
-        'SELECT * FROM secret_metadata WHERE provider = ? AND (userId = ? OR userId IS NULL)',
-        [provider, userId]
-      );
+  return readDbRows<SecretMetadataRow>(
+    config,
+    'SELECT * FROM secret_metadata WHERE provider = ?1 AND (?2 IS NULL OR userId = ?2 OR userId IS NULL)',
+    [provider, userId ?? null]
+  );
 }
 
 function mergeConnectorSecretEnv(config: MangoConfig): Record<string, string | undefined> {
@@ -516,17 +512,11 @@ function resolveSkillsConfigOrigin(config: MangoConfig): SkillsConfigOrigin {
  * what the local CLI wants; with one they are that account's answer.
  */
 function readDisabledSkillKeys(config: MangoConfig, userId?: string): Set<string> {
-  const rows =
-    userId === undefined
-      ? readDbRows<{ skillKey: string }>(
-          config,
-          'SELECT skillKey FROM user_skill_settings WHERE enabled = 0'
-        )
-      : readDbRows<{ skillKey: string }>(
-          config,
-          'SELECT skillKey FROM user_skill_settings WHERE enabled = 0 AND userId = ?',
-          [userId]
-        );
+  const rows = readDbRows<{ skillKey: string }>(
+    config,
+    'SELECT skillKey FROM user_skill_settings WHERE enabled = 0 AND (?1 IS NULL OR userId = ?1)',
+    [userId ?? null]
+  );
   return new Set(rows.map((row) => row.skillKey));
 }
 
@@ -535,14 +525,11 @@ function readSkillSourceToggles(
   config: MangoConfig,
   userId?: string
 ): { agents: boolean; claude: boolean } {
-  const rows =
-    userId === undefined
-      ? readDbRows<{ settingsJson: string }>(config, 'SELECT settingsJson FROM user_app_settings')
-      : readDbRows<{ settingsJson: string }>(
-          config,
-          'SELECT settingsJson FROM user_app_settings WHERE userId = ?',
-          [userId]
-        );
+  const rows = readDbRows<{ settingsJson: string }>(
+    config,
+    'SELECT settingsJson FROM user_app_settings WHERE ?1 IS NULL OR userId = ?1',
+    [userId ?? null]
+  );
   const toggles = { agents: false, claude: false };
   for (const row of rows) {
     const settings = parseSettingsJson(row.settingsJson);
@@ -598,24 +585,23 @@ function parseSettingsJson(raw: string): Record<string, unknown> {
  * — see {@link DoctorCollectOptions.userId}.
  */
 function listMcpServerRows(config: MangoConfig, userId?: string): McpServerSelect[] {
-  return userId === undefined
-    ? readDbRows<McpServerSelect>(config, 'SELECT * FROM mcp_servers ORDER BY createdAt ASC')
-    : readDbRows<McpServerSelect>(
-        config,
-        'SELECT * FROM mcp_servers WHERE userId = ? ORDER BY createdAt ASC',
-        [userId]
-      );
+  return readDbRows<McpServerSelect>(
+    config,
+    'SELECT * FROM mcp_servers WHERE ?1 IS NULL OR userId = ?1 ORDER BY createdAt ASC',
+    [userId ?? null]
+  );
 }
 
 /**
  * Runs a read-only query against the SQLite file, returning [] on any failure
  * (missing file, absent table on a fresh install). Doctor never creates or
- * migrates the database.
+ * migrates the database. A null user parameter means every account, so one
+ * statement serves both the scoped and the local read.
  */
 function readDbRows<T>(
   config: MangoConfig,
   query: string,
-  parameters: readonly string[] = []
+  parameters: readonly (string | null)[]
 ): T[] {
   const dbPath = config.database.path;
   if (dbPath === ':memory:' || !existsSync(dbPath)) return [];

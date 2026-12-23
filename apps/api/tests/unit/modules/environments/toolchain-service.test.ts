@@ -95,11 +95,6 @@ class FakeEnvironmentToolchainRepository implements EnvironmentToolchainReposito
     this.upserts.push({ userId, environmentId, patch });
     return Promise.resolve(merged);
   }
-
-  remove(userId: string, environmentId: string): Promise<void> {
-    this.#rows.delete(this.#key(userId, environmentId));
-    return Promise.resolve();
-  }
 }
 
 /** Answers `getRuntimeStatus` with a fixed installation list per runtime; every other member throws. */

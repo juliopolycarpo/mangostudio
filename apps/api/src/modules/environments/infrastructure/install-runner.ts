@@ -18,7 +18,6 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   RUNTIME_INSTALL_OUTPUT_TOPIC,
   type RuntimeInstallOutputEvent,
-  type RuntimeInstallRunResult,
 } from '@mangostudio/shared/runtime-contract';
 
 import {
@@ -66,7 +65,6 @@ interface RunInstallCommand {
 interface RunInstallOptions {
   readonly signal?: AbortSignal;
   readonly onLog?: (event: InstallLogLine) => void;
-  readonly outputLimitBytes?: number;
 }
 
 interface InstallRunnerResult {
@@ -123,10 +121,6 @@ const defaultDeps: InstallRunnerDeps = {
 function awaitUnorderedOutput(effectiveMinor: number, ms: number): Promise<void> {
   if (effectiveMinor >= ORDERED_ANSWER_MINOR || ms <= 0) return Promise.resolve();
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function terminalFor(result: RuntimeInstallRunResult): Exclude<InstallRunStatus, 'running'> {
-  return result.status;
 }
 
 export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}): InstallRunner {
@@ -197,9 +191,6 @@ export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}):
             timeoutMs: command.timeoutMs,
             logPath: deps.logPathFor(command.runId, command.environmentId),
             ...toolchainParams(client.manifest, command.toolchain),
-            ...(options.outputLimitBytes !== undefined && {
-              outputLimitBytes: options.outputLimitBytes,
-            }),
             ...(command.acceptedExitCodes && { acceptedExitCodes: command.acceptedExitCodes }),
           },
           // Above the recipe's own timeout: the runtime kills the child on
@@ -208,7 +199,7 @@ export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}):
         );
         return {
           exitCode: result.exitCode,
-          status: terminalFor(result),
+          status: result.status,
           truncated: result.truncated,
           // Audit rows are hub-local; stamp completion with the hub clock and
           // keep the remote-measured duration as the wall time the installer

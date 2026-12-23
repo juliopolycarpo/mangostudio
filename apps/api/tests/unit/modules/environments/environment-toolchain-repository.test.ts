@@ -199,26 +199,4 @@ describe('environment toolchain repository', () => {
 
     expect(committed).toEqual({ node: 'auto', bun: '/opt/bun/bin/bun' });
   });
-
-  it('removes a stored selection', async () => {
-    const repository = createEnvironmentToolchainRepository();
-    keys.push({ userId: 'toolchain-repo-user-7', environmentId: 'dev-box' });
-
-    await createRemote('toolchain-repo-user-7', 'dev-box');
-    await repository.upsert(
-      'toolchain-repo-user-7',
-      'dev-box',
-      { node: '/opt/node/bin/node', bun: 'auto' },
-      1_700_000_000_000
-    );
-    await repository.remove('toolchain-repo-user-7', 'dev-box');
-
-    expect(await repository.get('toolchain-repo-user-7', 'dev-box')).toBeNull();
-  });
-
-  it('removing an unstored selection is a no-op', async () => {
-    const repository = createEnvironmentToolchainRepository();
-
-    await expect(repository.remove('toolchain-repo-user-8', 'dev-box')).resolves.toBeUndefined();
-  });
 });

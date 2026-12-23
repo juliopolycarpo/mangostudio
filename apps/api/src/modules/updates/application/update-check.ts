@@ -35,16 +35,15 @@ import {
 } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { getUpdateCheckPath } from '../../../lib/mango-paths';
-import { safeFetchBytes, type SafeFetchDeps } from '../../../lib/safe-fetch';
-import {
-  CANARY_MANIFEST_ASSET,
-  parseCanaryManifest,
-} from '../../environments/domain/canary-manifest';
+import type { SafeFetchDeps } from '../../../lib/safe-fetch';
 import { fitToLimit } from '../../machine/domain/machine-limits';
 import { versionChannel } from '../domain/install-origin';
-import { RELEASES_BASE_URL } from '../domain/upgrade-plan';
 import { compareStableVersions, sharesShaPrefix, stripLeadingV } from '../domain/version-compare';
-import { fetchGithubApiBytes, resolveLatestCanaryVersion } from '../infrastructure/release-index';
+import {
+  fetchCanaryManifestForTag,
+  fetchGithubApiBytes,
+  resolveLatestCanaryVersion,
+} from '../infrastructure/release-index';
 
 const logger = createDiagnosticLogger('update-check');
 
@@ -265,18 +264,11 @@ async function checkCanary(d: ResolvedDeps, currentVersion: string): Promise<Upd
   // The tag is looked up, never derived from the running version: canary cuts
   // one immutable release per green commit, so `v<currentVersion>` is this
   // build's own release and would report itself as the latest forever.
-  const tag = `v${await resolveLatestCanaryVersion(
-    { fetch: d.fetch, resolveHostname: d.resolveHostname },
-    getGithubApiToken(d.env)
-  )}`;
-  const url = `${RELEASES_BASE_URL}/download/${tag}/${CANARY_MANIFEST_ASSET}`;
-  const result = await safeFetchBytes(
-    url,
-    { maxBytes: FETCH_MAX_BYTES, maxRedirects: FETCH_MAX_REDIRECTS, timeoutMs: FETCH_TIMEOUT_MS },
-    { fetch: d.fetch, resolveHostname: d.resolveHostname }
-  );
-  const manifest = parseCanaryManifest(new TextDecoder().decode(result.bytes));
-  if (!manifest) throw new Error(`Canary manifest at ${tag} could not be parsed.`);
+  const tagVersion = await resolveLatestCanaryVersion(d, getGithubApiToken(d.env));
+  const manifest = await fetchCanaryManifestForTag(d, tagVersion);
+  if (!manifest) {
+    throw new Error(`Canary manifest at v${tagVersion} is missing or could not be parsed.`);
+  }
 
   const buildInfo = d.getBuildInfo();
   // A canary build with no BUILD_GIT_SHA stamped in (buildInfo.gitSha ===

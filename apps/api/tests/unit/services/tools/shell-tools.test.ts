@@ -7,6 +7,7 @@ import { LOCAL_ENVIRONMENT_ID, renderShellCommand } from '@mangostudio/shared/en
 import { isShellAvailable } from '@mangostudio/shared/process/host';
 import type { RuntimeShellKind as ShellKind } from '@mangostudio/shared/runtime-contract';
 
+import { getDb } from '../../../../src/db/database';
 import { environmentToolchainRepository } from '../../../../src/modules/environments/infrastructure/environment-toolchain-repository';
 import {
   buildShellTool,
@@ -225,7 +226,11 @@ describe('shell tool registration and execution', () => {
           pathEntries.indexOf(nodeDir)
         );
       } finally {
-        await environmentToolchainRepository.remove(context.userId, LOCAL_ENVIRONMENT_ID);
+        await getDb()
+          .deleteFrom('environment_toolchains')
+          .where('userId', '=', context.userId)
+          .where('environmentId', '=', LOCAL_ENVIRONMENT_ID)
+          .execute();
         removeFixtureDirSync({ role: 'shell-tools', path: toolchainDir });
       }
     }

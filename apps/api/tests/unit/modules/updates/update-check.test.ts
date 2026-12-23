@@ -564,6 +564,27 @@ describe('createUpdateChecker', () => {
       });
     });
 
+    it.each([
+      ['is missing', () => new Response('Not Found', { status: 404 })],
+      ['cannot be parsed', () => new Response('not a manifest')],
+    ])('names the tag when its manifest %s', async (_label, manifest) => {
+      const fake = new FakeFetch({
+        [RELEASES_URL]: () => CANARY_LIST_RESPONSE('v0.1.1-canary.cafebee'),
+        [MANIFEST_URL('v0.1.1-canary.cafebee')]: manifest,
+      });
+      const { deps } = harness({
+        fetch: fake.fetch,
+        getConfig: () => configWith(true, 'canary'),
+      });
+
+      const result = await createUpdateChecker(deps).check();
+
+      expect(result).toMatchObject({
+        updateAvailable: false,
+        error: 'Canary manifest at v0.1.1-canary.cafebee is missing or could not be parsed.',
+      });
+    });
+
     it('looks the canary release up the same way for a stable build asking about canary', async () => {
       const fake = new FakeFetch({
         [RELEASES_URL]: () => CANARY_LIST_RESPONSE('v0.1.1-canary.deadbee'),

@@ -14,7 +14,7 @@
 
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,6 +46,13 @@ function seedDatabase(path: string): void {
     // A connector with no owner came from the environment or config.toml, so it
     // belongs to the install and every account should still see it.
     db.run("INSERT INTO secret_metadata VALUES ('s3', 'Shared', 'chatgpt', NULL)");
+    // Bob switched the skill off and turned the third-party agents source on.
+    db.run('CREATE TABLE user_skill_settings (userId TEXT, skillKey TEXT, enabled INTEGER)');
+    db.run("INSERT INTO user_skill_settings VALUES ('alice', 'mango:notes', 1)");
+    db.run("INSERT INTO user_skill_settings VALUES ('bob', 'mango:notes', 0)");
+    db.run('CREATE TABLE user_app_settings (userId TEXT, settingsJson TEXT)');
+    db.run("INSERT INTO user_app_settings VALUES ('alice', '{}')");
+    db.run(`INSERT INTO user_app_settings VALUES ('bob', '{"skillSources":{"agents":true}}')`);
   } finally {
     db.close();
   }
@@ -168,5 +175,33 @@ describe('collectDoctorChecks scoping', () => {
 
     expect(mcpRows[0]?.map((row) => row.slug)).toEqual(['alice-notes', 'bob-secrets']);
     expect(connectorNames[0]).toEqual(['Alice work', 'Bob personal', 'Shared']);
+  });
+
+  it.each([
+    ['alice', { disabledSkills: [], agentsSourceEnabled: false }],
+    ['bob', { disabledSkills: ['mango:notes'], agentsSourceEnabled: true }],
+    // The local run reports a setting that any account has.
+    [undefined, { disabledSkills: ['mango:notes'], agentsSourceEnabled: true }],
+  ])('reads the skill settings of user %s', async (userId, expected) => {
+    mkdirSync(join(dir, 'skills', 'notes'), { recursive: true });
+    writeFileSync(
+      join(dir, 'skills', 'notes', 'SKILL.md'),
+      '---\nname: notes\ndescription: Takes notes.\n---\nTake notes.\n'
+    );
+    const { deps } = recordingDeps();
+
+    const results = await collectDoctorChecks(
+      { all: true, ...(userId && { userId }) } as never,
+      { ...deps, collectSkillsChecks: undefined } as never
+    );
+
+    const disabledSkills = results
+      .filter((row) => row.detailKey === 'skills.detail.disabled')
+      .map((row) => row.params?.key);
+    const agentsSource = results.find((row) => row.labelKey === 'skills.label.agents');
+    expect({
+      disabledSkills,
+      agentsSourceEnabled: !agentsSource?.detailKey?.includes('Disabled'),
+    }).toEqual(expected);
   });
 });

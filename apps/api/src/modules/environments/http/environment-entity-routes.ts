@@ -25,7 +25,6 @@ import { sseResponse } from '../../../lib/sse-stream';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import type { EnvironmentService } from '../application/environment-service';
 import {
-  RuntimeLifecycleConflictError,
   type RuntimeLifecycleService,
   runtimeLifecycleService,
   RuntimeLifecycleUnavailableError,
@@ -61,6 +60,14 @@ const ENVIRONMENT_ERRORS = {
   503: ApiErrorResponseSchema,
 };
 
+const CODE_BY_STATUS = {
+  400: ERROR_CODES.VALIDATION,
+  404: ERROR_CODES.NOT_FOUND,
+  409: ERROR_CODES.CONFLICT,
+  422: ERROR_CODES.VALIDATION,
+  503: ERROR_CODES.PROVIDER_ERROR,
+} as const satisfies Record<keyof typeof ENVIRONMENT_ERRORS, string>;
+
 /**
  * Answers a service refusal. The body carries `message` and `reason` only; the
  * diagnostic stays in the hub log, so no producer can leak stderr or a path by
@@ -82,29 +89,14 @@ function environmentError(
     return apiErrorStatus(error.status, {
       error: error.message,
       ...(error.reason === undefined ? {} : { details: { reason: error.reason } }),
-      code:
-        error.status === 404
-          ? ERROR_CODES.NOT_FOUND
-          : error.status === 409
-            ? ERROR_CODES.CONFLICT
-            : error.status === 503
-              ? ERROR_CODES.PROVIDER_ERROR
-              : ERROR_CODES.VALIDATION,
+      code: CODE_BY_STATUS[error.status],
     });
   }
   if (error instanceof RuntimeLifecycleUnavailableError) {
     return apiErrorStatus(error.status, {
       error: error.message,
-      code:
-        error.status === 404
-          ? ERROR_CODES.NOT_FOUND
-          : error.status === 409
-            ? ERROR_CODES.CONFLICT
-            : ERROR_CODES.VALIDATION,
+      code: CODE_BY_STATUS[error.status],
     });
-  }
-  if (error instanceof RuntimeLifecycleConflictError) {
-    return status(409, { error: error.message, code: ERROR_CODES.CONFLICT });
   }
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
