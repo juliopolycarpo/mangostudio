@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import {
   executeCreateFile,
-  normalizeCreateFileToolSettings,
   register as registerCreateFileTool,
 } from '../../../../src/services/tools/builtin/create-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
@@ -33,27 +32,6 @@ afterEach(() => {
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
-
-describe('normalizeCreateFileToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeCreateFileToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeCreateFileToolSettings({
-        allowedPaths: [{ path: '/home', enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: '/home', enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeCreateFile', () => {
   it('creates a new file and missing parents, returning its digest', async () => {

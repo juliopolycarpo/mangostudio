@@ -12,15 +12,13 @@ import {
   type RuntimeReadFileView,
 } from '@mangostudio/shared/runtime-contract';
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getBoundedOptionalInteger, getOptionalEnum, ToolArgumentError } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  openFsCall,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
   resolveAndValidatePath,
   runtimePathPolicy,
 } from './_fs-utils';
@@ -48,8 +46,6 @@ export interface ReadFileToolResult {
   truncated: boolean;
   view?: Exclude<RuntimeReadFileView, 'text'>;
 }
-
-export type ReadFileToolSettings = PathValidationSettings;
 
 const definition = {
   name: READ_FILE_TOOL_NAME,
@@ -94,26 +90,11 @@ const definition = {
   },
 };
 
-export function normalizeReadFileToolSettings(
-  parameters: Record<string, unknown>
-): ReadFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeReadFile(
   args: ReadFileToolArgs,
   context: ToolContext
 ): Promise<ReadFileToolResult> {
-  const settings = normalizeReadFileToolSettings(context.parameters);
-  // The runtime comes first because its manifest says how paths resolve on the
-  // target: `~` is its home directory, and its separator joins relative input.
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context);
   const resolvedPath = resolveAndValidatePath(args.path, options);
 
   const view = args.view ?? 'text';
@@ -129,7 +110,7 @@ export async function executeReadFile(
   const startLine = args.startLine ?? READ_FILE_DEFAULT_START_LINE;
   const maxLines = args.maxLines ?? READ_FILE_DEFAULT_MAX_LINES;
 
-  return await runtime.fs.readFile(
+  return await fs.readFile(
     {
       chatId: context.chatId,
       inputPath: args.path,
@@ -139,7 +120,7 @@ export async function executeReadFile(
       ...(view === 'text' ? {} : { view }),
       ...runtimePathPolicy(options),
     },
-    { signal: context.signal }
+    callOptions
   );
 }
 

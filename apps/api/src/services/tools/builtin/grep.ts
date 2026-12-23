@@ -5,7 +5,6 @@
 
 import { GrepPatternError } from '@mangostudio/shared/runtime-contract';
 
-import { getRuntimeClient } from '../../runtime-client';
 import {
   clampIntegerSetting,
   getOptionalBoolean,
@@ -18,6 +17,7 @@ import {
   createResultPathReporter,
   getRequiredPathArg,
   normalizePathValidationSettings,
+  openFsCall,
   pathPolicyParameterDescriptors,
   type PathValidationSettings,
   resolveAndValidatePath,
@@ -136,15 +136,9 @@ export async function executeGrep(
 ): Promise<GrepToolResult> {
   const settings = normalizeGrepToolSettings(context.parameters);
   const path = getRequiredPathArg(args.path ?? context.workdir, 'path');
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context, settings);
   const rootPath = resolveAndValidatePath(path, options);
-  const result = await runtime.fs.grep(
+  const result = await fs.grep(
     {
       pattern: args.pattern,
       inputPath: path,
@@ -157,7 +151,7 @@ export async function executeGrep(
       includeDotfiles: settings.includeDotfiles,
       ...runtimePathPolicy(options),
     },
-    context.signal ? { signal: context.signal } : undefined
+    callOptions
   );
 
   // A directory search answers relative to the search root, so `path: 'src'`

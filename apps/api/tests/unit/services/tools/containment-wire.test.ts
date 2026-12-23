@@ -29,6 +29,7 @@ import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import { mutateSinglePath, openFsCall } from '../../../../src/services/tools/builtin/_fs-utils';
 import { executeApplyPatch } from '../../../../src/services/tools/builtin/apply-patch';
 import { executeCreateFile } from '../../../../src/services/tools/builtin/create-file';
 import { executeDeleteFile } from '../../../../src/services/tools/builtin/delete-file';
@@ -312,5 +313,40 @@ describe('an unrestricted chat sends no containment root', () => {
     );
 
     expect(sentPolicy('fs.read-file')).toBeUndefined();
+  });
+});
+
+describe('the shared call helpers', () => {
+  it('openFsCall passes on the signal of the turn, and none when there is none', async () => {
+    const { signal } = new AbortController();
+
+    expect((await openFsCall({ ...restrictedContext(), signal })).callOptions).toEqual({ signal });
+    expect((await openFsCall(restrictedContext())).callOptions).toBeUndefined();
+  });
+
+  it('mutateSinglePath sends the resolved path and the fields the tool adds', async () => {
+    await mutateSinglePath(restrictedContext(), 'new.txt', (fs, params, callOptions) =>
+      fs.createFile({ ...params, content: 'contents' }, callOptions)
+    );
+
+    expect(sent.get('fs.create-file')).toMatchObject({
+      chatId: 'c1',
+      inputPath: 'new.txt',
+      resolvedPath: `${workdir}/new.txt`,
+      content: 'contents',
+      captureSnapshot: false,
+    });
+  });
+
+  it('mutateSinglePath refuses a path outside the policy before calling the runtime', async () => {
+    let calls = 0;
+
+    await expect(
+      mutateSinglePath(restrictedContext(), '../outside.txt', (fs, params, callOptions) => {
+        calls += 1;
+        return fs.deleteFile(params, callOptions);
+      })
+    ).rejects.toThrow('is outside the chat working directory');
+    expect(calls).toBe(0);
   });
 });

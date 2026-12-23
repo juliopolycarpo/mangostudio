@@ -16,7 +16,6 @@ import {
 import { PathAccessError } from '../../../../src/services/tools/builtin/_fs-utils';
 import {
   executeReadFile,
-  normalizeReadFileToolSettings,
   type ReadFileToolResult,
   register as registerReadFileTool,
 } from '../../../../src/services/tools/builtin/read-file';
@@ -65,50 +64,6 @@ async function sha256Of(filePath: string): Promise<string> {
   hasher.update(await Bun.file(filePath).bytes());
   return hasher.digest('hex');
 }
-
-describe('normalizeReadFileToolSettings', () => {
-  it('returns empty arrays by default', () => {
-    const settings = normalizeReadFileToolSettings({});
-    expect(settings.allowedPaths).toEqual([]);
-    expect(settings.deniedPaths).toEqual([]);
-  });
-
-  it('normalizes path list parameters', () => {
-    const settings = normalizeReadFileToolSettings({
-      allowedPaths: [
-        { path: '/home', enabled: true },
-        { path: '/tmp', enabled: false },
-      ],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: false },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-
-  it('normalizes legacy string list parameters for backward compatibility', () => {
-    const settings = normalizeReadFileToolSettings({
-      allowedPaths: ['/home', '/tmp'],
-      deniedPaths: '/etc\n/root',
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: true },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-});
 
 describe('executeReadFile', () => {
   it('reads a relative path from the chat workdir', async () => {
