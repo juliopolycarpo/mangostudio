@@ -1,4 +1,5 @@
 import { createTimestampChatTitle, type UpdateChatBody } from '@mangostudio/shared/chat';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { useCallback, useMemo, useState } from 'react';
 
 import {
@@ -9,6 +10,7 @@ import {
   useDeleteChatMutation,
   useUpdateChatMutation,
 } from '@/features/chat/queries';
+import { ApiError } from '@/lib/utils';
 
 import { chatPagingOf } from '../chat-list-pages';
 
@@ -120,7 +122,21 @@ export function useChats() {
   // but only once the list has settled, because the list may be about to
   // hold it. Once a later page does, the list's own row takes over.
   const listedChat = chats.find((c) => c.id === effectiveChatId) ?? null;
-  const unlistedChat = useChatDetailQuery(effectiveChatId, !isLoading && listedChat === null).data;
+  const { data: unlistedChat, error: unlistedChatError } = useChatDetailQuery(
+    effectiveChatId,
+    !isLoading && listedChat === null
+  );
+  // Another device can delete the selected chat. Leaving the list does not say
+  // so, since the list is only a window; the hub answering that it has no such
+  // chat does. Moves on as deleting it here would.
+  if (
+    currentChatId !== null &&
+    listedChat === null &&
+    unlistedChatError instanceof ApiError &&
+    unlistedChatError.code === ERROR_CODES.NOT_FOUND
+  ) {
+    setCurrentChatId(chats.length > 0 ? chats[0].id : null);
+  }
   const currentChat = listedChat ?? unlistedChat ?? null;
   // The sidebar shows it pinned, so the open chat is never missing from the
   // list it is highlighted in.
