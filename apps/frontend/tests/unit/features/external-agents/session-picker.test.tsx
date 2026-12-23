@@ -14,10 +14,16 @@ import type {
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { ApiError } from '../../../../src/lib/utils';
-import { render } from '../../../support/harness/render';
+import {
+  act,
+  fireEvent,
+  flushAsyncRender,
+  render,
+  screen,
+  waitFor,
+} from '../../../support/harness/render';
 
 const listSessions = jest.fn();
 
@@ -152,6 +158,76 @@ describe('external session picker', () => {
       expect(await screen.findByText(/Turn on "Only this folder"/)).toBeInTheDocument();
       expect(screen.queryByText(/Choose a folder for this chat/)).not.toBeInTheDocument();
     });
+  });
+
+  it('ignores an answer to a filter that is no longer set', async () => {
+    const filtered = Promise.withResolvers<unknown>();
+    listSessions.mockImplementation((query: { workspacePath?: string }) =>
+      query.workspacePath
+        ? filtered.promise
+        : Promise.resolve({
+            environmentId: 'local',
+            sessions: [session({ nativeSessionId: 'thread-any', title: 'From any folder' })],
+          })
+    );
+    renderPicker({ agents: [descriptor('codex', true)] });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Only this folder' }));
+    expect(await screen.findByText('From any folder')).toBeInTheDocument();
+
+    await act(async () => {
+      filtered.resolve({
+        environmentId: 'local',
+        sessions: [session({ title: 'From this folder' })],
+      });
+      await filtered.promise;
+    });
+    await flushAsyncRender();
+
+    expect(screen.getByText('From any folder')).toBeInTheDocument();
+    expect(screen.queryByText('From this folder')).not.toBeInTheDocument();
+  });
+
+  it('keeps the loaded rows when the next page fails, and can ask for it again', async () => {
+    let failNextPage = true;
+    listSessions.mockImplementation((query: { cursor?: string }) => {
+      if (!query.cursor) {
+        return Promise.resolve({
+          environmentId: 'local',
+          sessions: [session({ title: 'First page' })],
+          nextCursor: 'page-2',
+        });
+      }
+      if (failNextPage) return Promise.reject(new Error('injected page failure'));
+      return Promise.resolve({
+        environmentId: 'local',
+        sessions: [session({ nativeSessionId: 'thread-2', title: 'Second page' })],
+      });
+    });
+    renderPicker({ agents: [descriptor('codex', true)] });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more' }));
+
+    expect(
+      await screen.findByText('Could not load sessions from this machine.')
+    ).toBeInTheDocument();
+    expect(screen.getByText('First page')).toBeInTheDocument();
+
+    failNextPage = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+
+    expect(await screen.findByText('Second page')).toBeInTheDocument();
+    expect(screen.getByText('First page')).toBeInTheDocument();
+    expect(screen.queryByText('Could not load sessions from this machine.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+  });
+
+  it('lists again when the container bumps the reload token', async () => {
+    const { rerender, props } = renderPicker({ agents: [descriptor('codex', true)] });
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(1));
+
+    rerender(<ExternalSessionPicker {...props} reloadToken={1} />);
+
+    await waitFor(() => expect(listSessions).toHaveBeenCalledTimes(2));
   });
 
   it('explains why Claude has no picker instead of listing it as empty', async () => {

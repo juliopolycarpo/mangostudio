@@ -27,8 +27,9 @@ import type {
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { EXTERNAL_AGENT_TARGET_IDS } from '@mangostudio/shared/external-agents/values';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Loader2, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -54,18 +55,6 @@ export interface ExternalSessionPickerProps {
   readonly reloadToken?: number;
 }
 
-interface TargetPage {
-  readonly sessions: readonly ExternalNativeSession[];
-  readonly nextCursor?: string;
-}
-
-type TargetState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly page: TargetPage }
-  /** The agent lists one folder at a time, and this request named none. */
-  | { readonly status: 'needs-folder' }
-  | { readonly status: 'failed' };
-
 export function ExternalSessionPicker({
   environmentId,
   environmentName,
@@ -79,65 +68,7 @@ export function ExternalSessionPicker({
   const { t } = useI18n();
   const labels = t.externalAgents.sessions;
   const [thisWorkspaceOnly, setThisWorkspaceOnly] = useState(workspacePath !== undefined);
-  const [states, setStates] = useState<Partial<Record<ExternalAgentTargetId, TargetState>>>({});
-
-  // Only the targets whose adapter says it can enumerate. The flag is derived
-  // on the runtime from whether the adapter implements a listing at all, so a
-  // target missing here is one that genuinely has nothing to show.
-  const listable = agents.filter((agent) => agent.capabilities.sessionListing);
-  const listableKey = listable.map((agent) => agent.targetId).join(',');
   const filter = thisWorkspaceOnly ? workspacePath : undefined;
-
-  const load = useCallback(
-    (targetId: ExternalAgentTargetId, cursor?: string) => {
-      setStates((previous) => ({
-        ...previous,
-        ...(cursor ? {} : { [targetId]: { status: 'loading' as const } }),
-      }));
-      return listExternalNativeSessions({
-        environmentId,
-        targetId,
-        ...(filter ? { workspacePath: filter } : {}),
-        ...(cursor ? { cursor } : {}),
-      })
-        .then((response) => {
-          setStates((previous) => {
-            const existing = previous[targetId];
-            // A "show more" appends; a fresh load replaces. Reading the page off
-            // the previous state rather than off a captured value keeps two
-            // pages that resolved out of order from dropping one of them.
-            const before =
-              cursor && existing?.status === 'ready' ? existing.page.sessions : ([] as const);
-            return {
-              ...previous,
-              [targetId]: {
-                status: 'ready',
-                page: {
-                  sessions: [...before, ...response.sessions],
-                  ...(response.nextCursor ? { nextCursor: response.nextCursor } : {}),
-                },
-              },
-            };
-          });
-        })
-        .catch((error: unknown) => {
-          const needsFolder =
-            error instanceof ApiError &&
-            error.code === ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE;
-          const status = needsFolder ? ('needs-folder' as const) : ('failed' as const);
-          setStates((previous) => ({ ...previous, [targetId]: { status } }));
-        });
-    },
-    [environmentId, filter]
-  );
-
-  useEffect(() => {
-    for (const targetId of listableKey.split(',').filter(Boolean)) {
-      void load(targetId as ExternalAgentTargetId);
-    }
-    // `listableKey` stands in for the descriptor list: a new object identity on
-    // every render would otherwise re-list every vendor on every keystroke.
-  }, [listableKey, load, reloadToken]);
 
   return (
     <Dialog
@@ -168,14 +99,14 @@ export function ExternalSessionPicker({
           return (
             <TargetGroup
               key={targetId}
+              environmentId={environmentId}
               targetId={targetId}
               canList={descriptor.capabilities.sessionListing}
-              state={states[targetId]}
+              filter={filter}
+              reloadToken={reloadToken}
               adoptingId={adoptingId}
-              filtered={filter !== undefined}
               hasWorkspace={workspacePath !== undefined}
               onAdopt={onAdopt}
-              onLoadMore={(cursor) => void load(targetId, cursor)}
             />
           );
         })}
@@ -184,28 +115,60 @@ export function ExternalSessionPicker({
   );
 }
 
+/** The agent lists one folder at a time, and the request named none. */
+function needsFolder(error: unknown): boolean {
+  return error instanceof ApiError && error.code === ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE;
+}
+
 function TargetGroup({
+  environmentId,
   targetId,
   canList,
-  state,
+  filter,
+  reloadToken,
   adoptingId,
-  filtered,
   hasWorkspace,
   onAdopt,
-  onLoadMore,
 }: {
+  environmentId: string;
   targetId: ExternalAgentTargetId;
+  /**
+   * Whether the adapter says it can enumerate. The runtime derives the flag from
+   * whether the adapter implements a listing at all, so a target without it
+   * genuinely has nothing to show and is never asked.
+   */
   canList: boolean;
-  state: TargetState | undefined;
+  /** The one folder to list, or `undefined` for the whole machine. */
+  filter: string | undefined;
+  reloadToken: number;
   adoptingId?: string;
-  filtered: boolean;
   /** Whether the chat has a folder, so the filter is there to turn on. */
   hasWorkspace: boolean;
   onAdopt: (session: ExternalNativeSession) => void;
-  onLoadMore: (cursor: string) => void;
 }) {
   const { t } = useI18n();
   const labels = t.externalAgents.sessions;
+  const listing = useInfiniteQuery({
+    // Everything the answer depends on, so one that arrives after the filter
+    // changed is filed under the filter it was asked with.
+    queryKey: ['external-native-sessions', environmentId, targetId, filter ?? null, reloadToken],
+    queryFn: ({ pageParam }) =>
+      listExternalNativeSessions({
+        environmentId,
+        targetId,
+        ...(filter ? { workspacePath: filter } : {}),
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    enabled: canList,
+    // Each request starts a vendor process: none is repeated unasked. Nothing is
+    // kept past the group's life either, so every open lists afresh.
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  const sessions = listing.data?.pages.flatMap((page) => page.sessions);
 
   return (
     <section className="space-y-2">
@@ -215,23 +178,27 @@ function TargetGroup({
         <p className="text-xs text-fg-muted">
           {targetId === 'claude' ? labels.unsupportedClaude : labels.unsupported}
         </p>
-      ) : state === undefined || state.status === 'loading' ? (
+      ) : listing.isPending ? (
         <div className="flex items-center gap-2 text-xs text-fg-muted">
           <Spinner size="sm" />
           {labels.loading}
         </div>
-      ) : state.status === 'failed' ? (
-        <Callout tone="danger">{labels.loadFailed}</Callout>
-      ) : state.status === 'needs-folder' ? (
+      ) : sessions === undefined ? (
+        needsFolder(listing.error) ? (
+          <p className="text-xs text-fg-muted">
+            {hasWorkspace ? labels.needsFolderFilter : labels.needsFolder}
+          </p>
+        ) : (
+          <Callout tone="danger">{labels.loadFailed}</Callout>
+        )
+      ) : sessions.length === 0 ? (
         <p className="text-xs text-fg-muted">
-          {hasWorkspace ? labels.needsFolderFilter : labels.needsFolder}
+          {filter !== undefined ? labels.emptyInWorkspace : labels.empty}
         </p>
-      ) : state.page.sessions.length === 0 ? (
-        <p className="text-xs text-fg-muted">{filtered ? labels.emptyInWorkspace : labels.empty}</p>
       ) : (
         <>
           <ul className="space-y-1">
-            {state.page.sessions.map((session) => (
+            {sessions.map((session) => (
               <li key={session.nativeSessionId}>
                 <SessionRow
                   session={session}
@@ -242,11 +209,15 @@ function TargetGroup({
               </li>
             ))}
           </ul>
-          {state.page.nextCursor ? (
+          {listing.isFetchNextPageError ? (
+            <Callout tone="danger">{labels.loadFailed}</Callout>
+          ) : null}
+          {listing.hasNextPage ? (
             <Button
               variant="subtle"
               size="sm"
-              onClick={() => onLoadMore(state.page.nextCursor as string)}
+              loading={listing.isFetchingNextPage}
+              onClick={() => void listing.fetchNextPage()}
             >
               <RefreshCw size={ICON_SM} />
               {labels.loadMore}
