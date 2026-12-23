@@ -16,7 +16,11 @@ import {
   parseAnthropicLoopState,
   serializeAnthropicTurnState,
 } from './loop-state';
-import { extractCacheUsage, toMessageCreateParams } from './normalizers';
+import {
+  assertCompleteAnthropicReply,
+  extractCacheUsage,
+  toMessageCreateParams,
+} from './normalizers';
 import { createAnthropicStreamAccumulator } from './stream-accumulator';
 import { buildAnthropicOutputParams } from './thinking-config';
 
@@ -72,6 +76,9 @@ export async function* streamAnthropicAgentTurn(
       for (const agentEvent of accumulator.mapEvent(event)) {
         yield agentEvent;
       }
+
+      // Ends the turn before its tool calls run: a cut-short reply can hold half of one.
+      if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
 
       if (event.type === 'message_stop') {
         const finalMsg = await stream.finalMessage();

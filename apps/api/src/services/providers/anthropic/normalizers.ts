@@ -38,6 +38,50 @@ export function narrowSdkError(err: unknown): { status?: number; message: string
 }
 
 // ---------------------------------------------------------------------------
+// Reply outcome — shared by the agentic, text and text streaming paths
+// ---------------------------------------------------------------------------
+
+/** The parts of a reply, or of its `message_delta`, that say why it ended. */
+interface AnthropicReplyOutcome {
+  // Not the SDK union: the API adds reasons before the SDK lists them.
+  readonly stop_reason?: string | null;
+  readonly stop_details?: Partial<Anthropic.RefusalStopDetails> | null;
+}
+
+/**
+ * Throws when Claude refused or its reply was cut short. Both arrive as HTTP 200,
+ * a refusal often with no content, so nothing else would tell the user.
+ */
+export function assertCompleteAnthropicReply({
+  stop_reason: reason,
+  stop_details: details,
+}: AnthropicReplyOutcome): void {
+  switch (reason) {
+    case undefined:
+    case null:
+    case 'end_turn':
+    case 'stop_sequence':
+    case 'tool_use':
+      return;
+    case 'refusal': {
+      const category = details?.category ? ` (${details.category})` : '';
+      const explanation = details?.explanation ? ` ${details.explanation}` : '';
+      throw new Error(`Claude declined to answer this request${category}.${explanation}`);
+    }
+    case 'max_tokens':
+      throw new Error(
+        'The reply was cut short at the output token limit. Raise the max output tokens of this provider in Settings for longer replies.'
+      );
+    case 'model_context_window_exceeded':
+      throw new Error(
+        "The reply was cut short because the conversation filled the model's context window. Compact the chat or start a new one."
+      );
+    default:
+      throw new Error(`Generation stopped: ${reason}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Usage extraction
 // ---------------------------------------------------------------------------
 

@@ -28,7 +28,12 @@ import type {
 } from '../types';
 import { createAnthropicClient } from './client';
 import { getAnthropicContextLimit, recordReportedContextLimit } from './context-limit';
-import { narrowDelta, narrowSdkError, toMessageCreateParams } from './normalizers';
+import {
+  assertCompleteAnthropicReply,
+  narrowDelta,
+  narrowSdkError,
+  toMessageCreateParams,
+} from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
 import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
 
@@ -221,6 +226,8 @@ export async function generateAnthropicText(
       )
   );
 
+  assertCompleteAnthropicReply(response);
+
   const text = response.content
     .filter((block): block is Anthropic.TextBlock => block.type === 'text')
     .map((block) => block.text)
@@ -273,6 +280,7 @@ const anthropicProvider: AIProvider = {
           yield { type: 'text', text: nd.text, done: false };
         }
       }
+      if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
     }
 
     yield { type: 'text', text: '', done: true };
