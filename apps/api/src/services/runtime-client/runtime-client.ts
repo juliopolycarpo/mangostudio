@@ -38,6 +38,7 @@ import { ToolArgumentError } from '../tools/arg-parsing';
 import { ToolExecutionTimedOutError } from '../tools/execution-timeout';
 import { checkAgainstContract, schemaByDiscriminant } from './contract-schema';
 import { applyHubIsolationClaim, type HubSession } from './hub-session';
+import { detailString } from './remote-error-details';
 import { isRequestNotSent, noReplyOf } from './request-not-sent';
 import { createTargetPaths, type TargetPaths } from './target-paths';
 
@@ -605,11 +606,6 @@ function consentDeniedFrom(error: RemoteError): RuntimeConsentDeniedError {
       ? { missing: missing.filter((entry): entry is string => typeof entry === 'string') }
       : {}),
   });
-}
-
-function detailString(error: RemoteError, key: string): string | undefined {
-  const value = error.details?.[key];
-  return typeof value === 'string' ? value : undefined;
 }
 
 function detailNumber(error: RemoteError, key: string): number {

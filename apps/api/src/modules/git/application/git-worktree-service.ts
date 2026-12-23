@@ -6,7 +6,6 @@ import type {
   RemoveWorktreeBody,
 } from '@mangostudio/shared/git';
 
-import { getRuntimeClient } from '../../../services/runtime-client';
 import {
   buildWorktreeAddArgs,
   buildWorktreeRemoveArgs,
@@ -15,7 +14,7 @@ import {
 import { parseWorktreeList } from '../domain/worktree-parser';
 import { findWorktree, type WorktreePathSemantics } from '../domain/worktree-selection';
 import { GitCliError, type GitRuntimeSelection, runGit } from '../infrastructure/git-cli';
-import { withRepoMutationLock } from './git-mutation-lock';
+import { readRuntimePaths, withRepoMutationLock } from './git-mutation-lock';
 import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import {
   combinedCommandOutput,
@@ -56,7 +55,7 @@ export async function listWorktrees(
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
     const ownership = createWorktreeOwnership(
-      await readTargetPaths(selection),
+      await readRuntimePaths(selection),
       selection,
       otherChatWorkdirs,
       signal
@@ -254,7 +253,7 @@ async function runWorktreeMutation(
     // Read once and reused for both the lock key below and whichever mutation
     // needs to compare worktree paths: they are paths on the runtime, not the
     // hub, and every caller of this function is about that same machine.
-    const paths = await readTargetPaths(selection);
+    const paths = await readRuntimePaths(selection);
     const ownership = createWorktreeOwnership(paths, selection, otherChatWorkdirs, signal);
     const worktrees = await withRepoMutationLock(
       selection,
@@ -285,12 +284,6 @@ async function readWorktreeList(
     ...selection,
   });
   return { worktrees: await ownership.annotate(parseWorktreeList(result.stdout), root) };
-}
-
-/** How the machine that owns the repository writes and compares its own paths. */
-async function readTargetPaths(selection: GitRuntimeSelection): Promise<WorktreePathSemantics> {
-  const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
-  return runtime.paths;
 }
 
 function mapWorktreeFailure(error: unknown, operation: string): never {

@@ -471,17 +471,6 @@ interface SessionRecord {
   closing: boolean;
 }
 
-function sameBinding(left: ExternalSessionBinding, right: ExternalSessionBinding): boolean {
-  return (
-    left.userId === right.userId &&
-    left.environmentId === right.environmentId &&
-    left.targetId === right.targetId &&
-    left.canonicalWorkspacePath === right.canonicalWorkspacePath &&
-    left.vendorAccountFingerprint === right.vendorAccountFingerprint &&
-    left.credentialHomeFingerprint === right.credentialHomeFingerprint
-  );
-}
-
 function sameNativeSession(
   left: ExternalAdoptionLeaseKey,
   right: ExternalAdoptionLeaseKey
@@ -989,7 +978,7 @@ export function createExternalSessionManager(
     if (shuttingDown) throw new ExternalSessionReapedError(input.chatId);
     const live = sessions.get(input.chatId);
     if (live && !live.closing) {
-      if (sameBinding(live.binding, input)) return handleFor(live);
+      if (continuationMatches(live.binding, input)) return handleFor(live);
       // The live session belongs to a binding this chat no longer has. Closing
       // it here is what keeps a vendor process from outliving the environment,
       // workspace or account that justified it.
@@ -1008,7 +997,7 @@ export function createExternalSessionManager(
       // end its open with someone else's stop or ignore its own.
       const inflight = opening.get(input.chatId);
       if (inflight) {
-        return sameBinding(inflight.binding, input) && inflight.signal === input.signal
+        return continuationMatches(inflight.binding, input) && inflight.signal === input.signal
           ? inflight.promise
           : inflight.promise.catch(() => undefined).then(() => this.ensureSession(input));
       }

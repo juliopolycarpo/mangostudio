@@ -1,7 +1,4 @@
-export interface PathListItem {
-  path: string;
-  enabled: boolean;
-}
+import type { PathListItem } from '@mangostudio/shared/tool-settings';
 
 interface NormalizeArrayOptions {
   rejectInvalid?: boolean;

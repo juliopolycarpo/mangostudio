@@ -11,7 +11,7 @@ import {
   type RuntimePathFilter,
   type RuntimePathPolicyParams,
 } from '@mangostudio/shared/runtime-contract';
-import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { getRuntimeClient, type RuntimeClient, type TargetPaths } from '../../runtime-client';
 import {
@@ -19,7 +19,7 @@ import {
   snapshotCaptureParams,
   withMutationPersistence,
 } from '../file-mutation-snapshot';
-import { normalizePathList, normalizeStringList, type PathListItem } from '../list-normalization';
+import { normalizePathList, normalizeStringList } from '../list-normalization';
 import type { ToolContext, WorkdirPolicy } from '../types';
 
 export { normalizePathList, normalizeStringList, PathAccessError };

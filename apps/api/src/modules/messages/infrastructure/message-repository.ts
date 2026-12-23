@@ -8,7 +8,7 @@ import type {
 import { type Kysely, sql } from 'kysely';
 
 import { boolToInt, parseStyleParams, serializeStyleParams } from '../../../db/serializers';
-import type { Database } from '../../../db/types';
+import type { Database, MessageSelect } from '../../../db/types';
 import { listAttachmentsByMessageIds } from '../../attachments/infrastructure/attachment-repository';
 import { listGeneratedImagesByMessageIds } from '../../generated-images/infrastructure/generated-image-repository';
 import { type GalleryCursor, type GalleryEntry, tiedRowidCeiling } from '../domain/gallery-cursor';
@@ -54,24 +54,6 @@ export interface UpdateMessageData {
   styleParams?: string[] | null;
   parts?: string | null;
   providerState?: string | null;
-}
-
-interface MessageRow {
-  id: string;
-  chatId: string;
-  role: 'user' | 'ai';
-  text: string;
-  imageUrl: string | null;
-  referenceImage: string | null;
-  timestamp: number;
-  isGenerating: number;
-  generationTime: string | null;
-  modelName: string | null;
-  styleParams: string | null;
-  interactionMode: InteractionMode;
-  parts: string | null;
-  providerState: string | null;
-  expandedText: string | null;
 }
 
 interface MappedMessage {
@@ -134,7 +116,7 @@ function collectExcludedIds(opts: ListHistoryOptions): string[] {
 }
 
 function mapMessage(
-  row: MessageRow,
+  row: MessageSelect,
   generatedImages?: GeneratedImageArtifact[],
   attachments?: ChatAttachment[]
 ): MappedMessage {
