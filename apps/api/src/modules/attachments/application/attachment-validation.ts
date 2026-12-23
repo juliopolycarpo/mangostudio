@@ -24,6 +24,15 @@ const TEXT_MIME_EXTENSIONS = {
 const PDF_MIME = 'application/pdf';
 const PDF_EXTENSIONS = ['pdf'];
 
+/** Image types an upload may contain. */
+export const IMAGE_MIME_TYPES: readonly string[] = Object.keys(IMAGE_MIME_EXTENSIONS);
+
+const ACCEPTED_EXTENSIONS: ReadonlySet<string> = new Set([
+  ...Object.values(IMAGE_MIME_EXTENSIONS).flat(),
+  ...Object.values(TEXT_MIME_EXTENSIONS).flat(),
+  ...PDF_EXTENSIONS,
+]);
+
 export const CHAT_ATTACHMENT_MAX_SIZE = '20m';
 const CHAT_ATTACHMENT_MAX_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -98,12 +107,35 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
   throw new InvalidAttachmentError('Unsupported attachment file type.');
 }
 
+/**
+ * The extension (no dot) an image of type `mime` is stored under, or null when
+ * the type is not accepted.
+ *
+ * @example
+ * imageExtensionFor('image/jpeg'); // 'jpg'
+ * imageExtensionFor('image/svg+xml'); // null
+ */
+export function imageExtensionFor(mime: string): string | null {
+  return isImageMime(mime) ? preferredExtension(mime) : null;
+}
+
+/**
+ * True when `name` ends in an extension of an accepted upload type.
+ *
+ * @example
+ * hasAcceptedExtension('brief.PDF'); // true
+ * hasAcceptedExtension('page.html'); // false
+ */
+export function hasAcceptedExtension(name: string): boolean {
+  return ACCEPTED_EXTENSIONS.has(getLowercaseExtension(name));
+}
+
 function getLowercaseExtension(name: string): string {
   return extname(name).replace(/^\./, '').toLowerCase();
 }
 
 function isImageMime(mime: string): mime is keyof typeof IMAGE_MIME_EXTENSIONS {
-  return mime in IMAGE_MIME_EXTENSIONS;
+  return Object.hasOwn(IMAGE_MIME_EXTENSIONS, mime);
 }
 
 function isPdf(bytes: Uint8Array, detectedMime: string | undefined): boolean {

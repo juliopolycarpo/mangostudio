@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
 import {
+  hasAcceptedExtension,
+  IMAGE_MIME_TYPES,
+  imageExtensionFor,
   InvalidAttachmentError,
   validateChatAttachmentFile,
 } from '../../../../src/modules/attachments/application/attachment-validation';
@@ -74,3 +77,31 @@ async function expectInvalidAttachment(file: File): Promise<void> {
 
   expect(caughtError).toBeInstanceOf(InvalidAttachmentError);
 }
+
+describe('imageExtensionFor', () => {
+  it('names one extension for every accepted image type', () => {
+    expect(IMAGE_MIME_TYPES.map((mime) => `${mime} ${imageExtensionFor(mime)}`)).toEqual([
+      'image/jpeg jpg',
+      'image/png png',
+      'image/gif gif',
+      'image/webp webp',
+      'image/avif avif',
+      'image/heic heic',
+      'image/heif heic',
+    ]);
+  });
+
+  it.each(['image/svg+xml', 'application/pdf', 'constructor'])('refuses %s', (mime) => {
+    expect(imageExtensionFor(mime)).toBeNull();
+  });
+});
+
+describe('hasAcceptedExtension', () => {
+  it.each(['photo.JPG', 'photo.heif', 'brief.pdf', 'notes.markdown'])('accepts %s', (name) => {
+    expect(hasAcceptedExtension(name)).toBe(true);
+  });
+
+  it.each(['page.html', 'drawing.svg', 'noextension'])('refuses %s', (name) => {
+    expect(hasAcceptedExtension(name)).toBe(false);
+  });
+});
