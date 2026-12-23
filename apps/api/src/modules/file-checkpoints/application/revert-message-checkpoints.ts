@@ -21,6 +21,7 @@ import {
 import {
   checkpointBlobExists,
   checkpointBlobSize,
+  hashCheckpointBytes,
   readCheckpointBlob,
   readCheckpointBlobChunks,
 } from '../infrastructure/checkpoint-blob-store';
@@ -212,8 +213,8 @@ async function buildRevertOperations(
 }
 
 /**
- * A blob up to {@link SNAPSHOT_INLINE_MAX_BYTES} rides in the operation. A
- * bigger one is streamed to the runtime in bounded chunks and named by id and
+ * A blob up to {@link SNAPSHOT_INLINE_MAX_BYTES} rides in the operation, after
+ * its hash is checked here. A bigger one is streamed to the runtime in bounded chunks and named by id and
  * hash; the runtime verifies the hash before it changes any file, so a corrupt
  * or truncated upload refuses the whole revert instead of half applying it.
  *
@@ -244,6 +245,14 @@ async function restoreContent(
   if (size <= inlineMaxBytes) {
     const bytes = await readCheckpointBlob(row.blobKey);
     if (!bytes) throw blobUnavailableError(row);
+    // An inline operation carries no hash for the runtime to check.
+    if (hashCheckpointBytes(bytes) !== row.blobKey) {
+      throw new FileCheckpointConflictError(
+        row.path,
+        `Cannot revert "${row.path}": its stored content from before this assistant message is ` +
+          'damaged, so the file was left as it is.'
+      );
+    }
     return { contentBase64: Buffer.from(bytes).toString('base64') };
   }
   if (!stagesSnapshots) {

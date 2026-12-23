@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, open, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { fixtures } from '@mangostudio/shared/test-utils';
@@ -16,6 +16,7 @@ import { fixtures } from '@mangostudio/shared/test-utils';
 import { getDb } from '../../../../src/db/database';
 import { getConfig } from '../../../../src/lib/config';
 import {
+  hashCheckpointBytes,
   INCOMING_STALE_AFTER_MS,
   storeCheckpointBlob,
   storeCheckpointBlobStream,
@@ -98,6 +99,56 @@ describe('a blob stream', () => {
 
     expect(existsSync(blobPath)).toBe(true);
     expect(existsSync(streamedPath)).toBe(true);
+  });
+});
+
+describe('a truncated file under a blob name', () => {
+  /** Leaves what a hub that died mid-write left: the right name, half the bytes. */
+  async function plantTruncatedBlob(bytes: Uint8Array): Promise<string> {
+    const blobKey = hashCheckpointBytes(bytes);
+    const path = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, bytes.subarray(0, Math.floor(bytes.byteLength / 2)));
+    created.push(path);
+    return path;
+  }
+
+  it('is replaced when the same bytes are stored again', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const path = await plantTruncatedBlob(bytes);
+
+    await storeCheckpointBlob(bytes);
+
+    expect(new Uint8Array(await readFile(path))).toEqual(bytes);
+  });
+
+  it('is replaced when the same bytes are streamed again', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const path = await plantTruncatedBlob(bytes);
+
+    await storeCheckpointBlobStream([bytes]);
+
+    expect(new Uint8Array(await readFile(path))).toEqual(bytes);
+  });
+});
+
+describe('storing bytes', () => {
+  it('leaves nothing under the blob name when the write is interrupted', async () => {
+    const bytes = new TextEncoder().encode(randomUUID());
+    const blobKey = hashCheckpointBytes(bytes);
+    const path = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+    created.push(path);
+    // `.incoming` as a file refuses the temporary file, so the store fails
+    // before its rename; a store that skips the temporary file would succeed.
+    await rm(incomingDir, { recursive: true, force: true });
+    await writeFile(incomingDir, '');
+    try {
+      await expect(storeCheckpointBlob(bytes)).rejects.toThrow(/EEXIST|ENOTDIR/);
+    } finally {
+      await rm(incomingDir, { force: true });
+    }
+
+    expect(existsSync(path), `expected no blob after a failed store | path: ${path}`).toBe(false);
   });
 });
 
