@@ -400,7 +400,9 @@ describe('highlightCode memory bounds', () => {
 
   it('does not keep a result above a quarter of the memory bound', () => {
     const tokenizer = spyOnTokenizer();
-    const huge = jsonBlock(0, 12_000);
+    // Just past the 500,000 characters of HTML that are kept: a slow runner needs over
+    // 15 seconds for a block twelve times this size.
+    const huge = jsonBlock(0, 1000);
     const first = highlightWithFrozenClock(huge, 'json');
     const callsAfterFirst = tokenizer.lines.length;
     releaseHighlightSessions();
