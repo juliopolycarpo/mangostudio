@@ -374,7 +374,9 @@ describe('bounded read-only adapter', () => {
       });
       const output = await new Response(process.stdout).text();
       expect(await process.exited).toBe(0);
-      expect(output).toContain('Skipped advisory cache report: Invalid GITHUB_REPOSITORY');
+      expect(output).toContain(
+        'Skipped advisory cache report: Invalid repository "../../invalid"; expected owner/repo'
+      );
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

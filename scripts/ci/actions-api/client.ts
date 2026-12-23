@@ -8,6 +8,7 @@
 import {
   type GithubFetch,
   type GitHubReply,
+  githubRequestHeaders,
   GitHubRetry,
   IncompleteListing,
   malformedResponse,
@@ -106,19 +107,17 @@ export async function deleteActionsCache(
  * @example const client = new GithubActionsClient('owner/repo', token);
  */
 export class GithubActionsClient {
+  private readonly headers: Readonly<Record<string, string>>;
   private readonly repositoryRoot: string;
   private readonly root: string;
 
   constructor(
     repository: string,
-    private readonly token: string,
+    token: string,
     private readonly request: GithubFetch = fetch,
     private readonly retry: GitHubRetry = new GitHubRetry()
   ) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(repository)) {
-      throw new Error(`Invalid repository ${JSON.stringify(repository)}; expected owner/repo`);
-    }
-    if (!token) throw new Error('Invalid GITHUB_TOKEN ""; expected a nonempty Actions token');
+    this.headers = githubRequestHeaders(repository, token, '2022-11-28');
     this.repositoryRoot = `https://api.github.com/repos/${repository}`;
     this.root = `${this.repositoryRoot}/actions`;
   }
@@ -172,11 +171,7 @@ export class GithubActionsClient {
         method,
         redirect: 'error',
         signal: AbortSignal.timeout(30_000),
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${this.token}`,
-          'x-github-api-version': '2022-11-28',
-        },
+        headers: this.headers,
       }),
       idempotent: true,
       ...options,
