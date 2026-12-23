@@ -161,18 +161,42 @@ impl Shared {
         (method, generation)
     }
 
-    /// Registers a new event subscriber, returning its receiving half.
+    /// Registers a new event subscriber, returning its receiving half. Once
+    /// the session has closed nothing would ever end the subscription, so the
+    /// receiver comes back already ended.
     pub(super) fn subscribe_events(&self) -> mpsc::UnboundedReceiver<Event> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        lock(&self.event_subscribers).push(sender);
+        self.subscribe(&self.event_subscribers, sender);
         receiver
     }
 
     /// Registers a new pong subscriber, returning its receiving half.
     pub(super) fn subscribe_pongs(&self) -> mpsc::UnboundedReceiver<()> {
         let (sender, receiver) = mpsc::unbounded_channel();
-        lock(&self.pong_subscribers).push(sender);
+        self.subscribe(&self.pong_subscribers, sender);
         receiver
+    }
+
+    /// Keeps `sender` in `subscribers` unless the session has closed. The state
+    /// is read under the subscriber lock: both ways a session ends set `Closed`
+    /// before they clear the list, so a sender is either refused here or
+    /// cleared there.
+    fn subscribe<T>(
+        &self,
+        subscribers: &Mutex<Vec<mpsc::UnboundedSender<T>>>,
+        sender: mpsc::UnboundedSender<T>,
+    ) {
+        let mut subscribers = lock(subscribers);
+        if lock(&self.inner).state != SessionState::Closed {
+            subscribers.push(sender);
+        }
+    }
+
+    /// Ends every live event and pong subscription, after whatever each has
+    /// already queued. The state must already be `Closed`.
+    pub(super) fn end_subscriptions(&self) {
+        lock(&self.event_subscribers).clear();
+        lock(&self.pong_subscribers).clear();
     }
 
     /// Delivers `event` to every live subscriber, but only once the session

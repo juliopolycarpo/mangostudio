@@ -178,8 +178,8 @@ impl Session {
                 return outcome;
             }
             if receiver.changed().await.is_err() {
-                // As with `closed()`: the sender lives in `Shared`, reachable
-                // through this very `self`, so it cannot have dropped already.
+                // The sender lives in `Shared`, reachable through this very
+                // `self`, so it cannot have dropped already.
                 std::future::pending::<()>().await;
             }
         }
@@ -227,6 +227,10 @@ impl Session {
     }
 
     /// Resolves once the session ends; resolves immediately if it already has.
+    ///
+    /// A driver dropped or aborted before it finished ends the session too,
+    /// with [`crate::close::close_codes::RELEASED`]; the port is dropped, and the
+    /// peer is not told why.
     pub async fn closed(&self) -> SessionClosure {
         let mut receiver = self.shared.closure.subscribe();
         loop {
@@ -235,10 +239,7 @@ impl Session {
                 return closure;
             }
             if receiver.changed().await.is_err() {
-                // Only reachable if every Session clone (and so every Arc that
-                // could still hold the sender) were already gone, which can't
-                // happen while this very call is running through one. Park
-                // rather than fabricate a closure that never occurred.
+                // As with `ready()`: this very call keeps the sender alive.
                 std::future::pending::<()>().await;
             }
         }

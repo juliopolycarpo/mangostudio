@@ -1328,42 +1328,59 @@ async fn answers_a_settled_handler_even_when_its_events_are_followed_by_a_close(
 }
 
 #[tokio::test]
-async fn emit_burns_no_stream_key_when_the_driver_is_gone() {
-    // `state()` only changes when the driver runs, so it stays `Ready` after
-    // the driver task is aborted — `emit`'s top-of-function short circuit
-    // never fires, and the send to the (now gone) driver is what must fail.
+async fn a_subscription_made_after_the_session_closed_ends_at_once() {
+    let (a, _b) = port_pair();
+    let (session, _driver) = Session::spawn(a, SessionOptions::new(peer("a")));
+    within("close()", session.close(close_codes::RELEASED, None)).await;
+
+    assert_eq!(within("events()", session.events().recv()).await, None);
+    assert_eq!(within("pongs()", session.pongs().recv()).await, None);
+}
+
+#[tokio::test]
+async fn dropping_the_driver_ends_every_wait_on_the_session() {
+    let (a, _b) = port_pair();
+    let (session, driver) = Session::open(a, SessionOptions::new(peer("a")));
+    let mut events = session.events();
+    let mut pongs = session.pongs();
+
+    drop(driver);
+
+    let error = within("ready()", session.ready())
+        .await
+        .expect_err("nothing is left to complete the handshake");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.code, close_codes::RELEASED);
+    assert_eq!(
+        closure.reason.as_deref(),
+        Some("the session driver is gone")
+    );
+    assert_eq!(session.state(), SessionState::Closed);
+    assert_eq!(within("events()", events.recv()).await, None);
+    assert_eq!(within("pongs()", pongs.recv()).await, None);
+}
+
+#[tokio::test]
+async fn aborting_a_ready_driver_ends_the_session() {
     let (a, b) = port_pair();
-    let options_a = SessionOptions::new(peer("a")).with_max_stream_keys(1);
-    let (session_a, driver_a) = Session::spawn(a, options_a);
-    let (session_b, _driver_b) = Session::spawn(b, SessionOptions::new(peer("b")));
-
-    within("a's ready()", session_a.ready())
-        .await
-        .expect("handshake succeeds");
-    within("b's ready()", session_b.ready())
+    let (session, driver) = Session::spawn(a, SessionOptions::new(peer("a")));
+    let (_session_b, _driver_b) = Session::spawn(b, SessionOptions::new(peer("b")));
+    within("ready()", session.ready())
         .await
         .expect("handshake succeeds");
 
-    driver_a.abort();
-    let _ = driver_a.await;
+    driver.abort();
 
-    let first = session_a.emit(EventInput {
-        topic: "stream.a".into(),
-        payload: Value::Null,
-        stream_id: None,
-        end: false,
-    });
-    assert_eq!(first, Ok(false), "expected Ok(false), received {first:?}");
-
-    // A ceiling of 1: if the first emit had burned its key, this one would
-    // come back UNAVAILABLE instead of Ok — proof the key was never spent.
-    let second = session_a.emit(EventInput {
-        topic: "stream.b".into(),
-        payload: Value::Null,
-        stream_id: None,
-        end: false,
-    });
-    assert_eq!(second, Ok(false), "expected Ok(false), received {second:?}");
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(
+        closure.reason.as_deref(),
+        Some("the session driver is gone")
+    );
+    let error = within("request()", session.request("test.echo", Value::Null))
+        .await
+        .expect_err("the session is closed");
+    assert_eq!(error.code, codes::UNAVAILABLE);
 }
 
 #[tokio::test]

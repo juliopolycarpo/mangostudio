@@ -22,7 +22,7 @@ use super::command::Command;
 use super::dispatch::{self, RequestTracking};
 use super::handle::{RemotePeer, SessionState};
 use super::shared::{Shared, lock};
-use super::teardown::{self, SessionClosure, Teardown};
+use super::teardown::{self, DriverGone, SessionClosure, Teardown};
 
 /// One outbound item handed to the [`Writer`] task.
 enum Outbound {
@@ -124,6 +124,9 @@ pub(super) struct PendingRequest {
 /// Built by [`super::Session::open`]; nothing progresses until this future is
 /// polled, typically via [`super::Session::spawn`] or `tokio::spawn(driver.run())`.
 pub struct SessionDriver<Tx, Rx> {
+    /// First, so it runs before the other fields drop: a request failed by
+    /// `pending` going away then finds the closure already published.
+    pub(super) _gone: DriverGone,
     pub(super) shared: Arc<Shared>,
     pub(super) tx: Tx,
     pub(super) rx: Rx,
