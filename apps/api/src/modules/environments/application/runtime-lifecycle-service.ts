@@ -146,12 +146,7 @@ export type RunFailureReason =
  * // 'The runtime could not be copied to the machine. Check the machine, then try again. Details are in the hub log.'
  */
 export function failureLineFor(error: unknown, runId: string, environmentId: string): string {
-  if (
-    error instanceof RuntimeLifecycleUnavailableError ||
-    error instanceof RuntimeLifecycleConflictError
-  ) {
-    return error.message;
-  }
+  if (error instanceof RuntimeLifecycleUnavailableError) return error.message;
   const { reason, line } = describeRunFailure(error);
   logger.warn('run_failed', {
     runId,
@@ -256,13 +251,6 @@ interface ActiveRun {
   readonly startedAt: number;
   readonly stream: RunEventStream;
   readonly abort: AbortController;
-}
-
-export class RuntimeLifecycleConflictError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RuntimeLifecycleConflictError';
-  }
 }
 
 export class RuntimeLifecycleUnavailableError extends Error {
@@ -388,10 +376,11 @@ export function createRuntimeLifecycleService(
   const refuseSecondRun = (userId: string, environmentId: string): void => {
     const active = activeByEnvironment.get(installKey(userId, environmentId));
     if (!active) return;
-    throw new RuntimeLifecycleConflictError(
+    throw new RuntimeLifecycleUnavailableError(
       active.kind === 'download'
         ? `A runtime download is already running for environment "${environmentId}".`
-        : `A runtime install is already running for environment "${environmentId}".`
+        : `A runtime install is already running for environment "${environmentId}".`,
+      409
     );
   };
 

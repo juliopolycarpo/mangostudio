@@ -13,7 +13,6 @@ import {
   failureLineFor,
   pushRuntimeOverSsh,
   restartBudgetMs,
-  RuntimeLifecycleConflictError,
   RuntimeLifecycleUnavailableError,
 } from '../../../../src/modules/environments/application/runtime-lifecycle-service';
 import {
@@ -367,9 +366,6 @@ describe('failureLineFor', () => {
     expect(
       failureLineFor(new RuntimeLifecycleUnavailableError('Pick a runtime first.', 409), 'r1', 'e1')
     ).toBe('Pick a runtime first.');
-    expect(failureLineFor(new RuntimeLifecycleConflictError('A run is active.'), 'r1', 'e1')).toBe(
-      'A run is active.'
-    );
   });
 
   // Regression (#2340): provisioning, push, release-fetch and runtime-sent text
