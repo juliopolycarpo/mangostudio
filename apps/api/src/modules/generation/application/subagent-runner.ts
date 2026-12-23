@@ -1,5 +1,6 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
 
+import { raceAgainstAbort } from '../../../lib/abort-race';
 import { getAgentProfile } from '../../agents/application/agent-settings-service';
 import {
   assembleSubagentResult,
@@ -62,16 +63,28 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
   });
 
   const childAbort = createLinkedAbortController(input.signal);
-  const timeout = setTimeout(
-    () => childAbort.controller.abort(SUBAGENT_TIMEOUT_CODE),
-    input.settings.timeoutMs
-  );
+  const deadline = new AbortController();
+  const timeout = setTimeout(() => {
+    childAbort.controller.abort(SUBAGENT_TIMEOUT_CODE);
+    deadline.abort();
+  }, input.settings.timeoutMs);
 
   try {
-    const result = await runWithTimeout(
+    // Stop may land while the profile was loading: do not start the child at all.
+    if (childAbort.controller.signal.aborted) {
+      throw new SubagentDelegationError('Subagent aborted.', 'ABORTED');
+    }
+    // Only the deadline abandons a running child. After a Stop the child still
+    // gets to wind down, so a file write in flight finishes before the parent
+    // turn is finalized and its checkpoint is sealed.
+    const result = await raceAgainstAbort(
       executeSubagentTurn({ ...input, targetProfile, signal: childAbort.controller.signal }),
-      childAbort.controller.signal,
-      input.settings.timeoutMs
+      deadline.signal,
+      () =>
+        new SubagentDelegationError(
+          `Subagent timed out after ${input.settings.timeoutMs}ms.`,
+          'TIMEOUT'
+        )
     );
     if (!result.summary.trim()) {
       logSubagentEvent('empty_response_synthesized', {
@@ -228,27 +241,6 @@ function createLinkedAbortController(parent?: AbortSignal): LinkedAbortControlle
     controller,
     dispose: () => parent.removeEventListener('abort', onParentAbort),
   };
-}
-
-function runWithTimeout<T>(
-  promise: Promise<T>,
-  signal: AbortSignal,
-  timeoutMs: number
-): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
-      reject(new SubagentDelegationError(`Subagent timed out after ${timeoutMs}ms.`, 'TIMEOUT'));
-    }, timeoutMs);
-  });
-
-  if (signal.aborted) {
-    return Promise.reject(new SubagentDelegationError('Subagent aborted.', 'ABORTED'));
-  }
-
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timeoutId) clearTimeout(timeoutId);
-  });
 }
 
 function normalizeSubagentFailure(
