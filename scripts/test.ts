@@ -52,7 +52,7 @@ import {
   type TestShard,
   withTurboForce,
 } from './lib/test';
-import { JUNIT_DIR, TIMINGS_DIR } from './lib/test-lanes';
+import { JUNIT_DIR } from './lib/test-lanes';
 
 // The protocol is not a `WorkspaceName` (see scripts/lib/config.ts), so the
 // Turbo fan-out below never reaches it. `--ts-only` for the same reason
@@ -190,25 +190,13 @@ if (runChanged && runCoverage) {
   fatal('--changed and --coverage are mutually exclusive; coverage floors need the whole suite.');
 }
 
-// Bun refuses to create the parent directory for `--reporter-outfile` and
-// prints `JUnitReportFailed` while still exiting 0 when it is missing — the
-// lane's counts silently go to zero. Measured on 1.4.0 (running `test:scripts`
-// on its own, outside this script, reported 765 passing tests, failed to write
-// the report, and exited 0) and re-verified on 1.4.2 with a fixture. Create it
-// here rather than in each of the six lane scripts. Clearing it first keeps a
-// lane that did not run this time from contributing last run's counts to the
-// merged totals.
+// Cleared so a lane that did not run this time cannot add last run's counts to
+// the merged totals, and recreated because the readers of this directory treat a
+// missing one as lost evidence, while a run whose lanes all replay or use workers
+// writes nothing here.
 const junitDir = join(ROOT_DIR, JUNIT_DIR);
 await rm(junitDir, { recursive: true, force: true });
 await mkdir(junitDir, { recursive: true });
-
-// Created but deliberately NOT cleared: a restored timings file is an input to
-// this run, and every shard has to read the same one or they stop agreeing on
-// the split (see scripts/ci/merge-timings-shards.ts). Bun tolerates the file
-// being absent and falls back to the round-robin split, so a cold cache is
-// safe — but it rejects a malformed one outright, which is why nothing here
-// writes a placeholder.
-await mkdir(join(ROOT_DIR, TIMINGS_DIR), { recursive: true });
 
 const laneEnv = testLaneEnv(shard);
 

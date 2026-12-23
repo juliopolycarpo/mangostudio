@@ -1217,19 +1217,16 @@ shape, the merge exits 1 after still emitting the summary and every shard's own
 exit code, and the QA fragment marks the suite `partial` (a lower bound) instead
 of reporting zero unhandled errors.
 
-> Bun does not create the parent directory for `--reporter-outfile`, and it does
-> **not** fail the run when it is missing: it prints `JUnitReportFailed` and
-> still exits 0 (measured on 1.4.0-canary.1, re-verified on 1.4.2), so the
-> lane's counts go silently to
-> zero. That is why `scripts/test.ts` creates `.mango/artifacts/junit/` before
-> any lane starts — and clears it, so a lane that did not run this time cannot
-> contribute last run's counts. The QA collector also treats a configured lane
+> `scripts/test.ts` clears `.mango/artifacts/junit/` before any lane starts, so a
+> lane that did not run this time cannot contribute last run's counts, and leaves
+> an empty directory for the readers that treat a missing one as lost evidence.
+> Bun 1.5.0 creates the missing parent directories of `--reporter-outfile` and
+> `--timings` itself (checked on Linux and Windows; 1.4.2 did not, and exited 0
+> with `JUnitReportFailed`). The QA collector treats a configured lane
 > with no JUnit file across the shard set as `parseMiss`, so a missing report
 > cannot become a green suite of zero tests. Bun's `file` attribute is
 > workspace-relative; failed-file counts are per lane so `apps/api` and
-> `apps/shared` files with the same relative path stay distinct. Invoking a
-> workspace `test:coverage` script directly on a fresh checkout skips the
-> directory step; create it first if you care about the report.
+> `apps/shared` files with the same relative path stay distinct.
 
 #### Per-lane results and what makes a lane `partial`
 
