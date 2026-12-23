@@ -33,6 +33,7 @@ import {
   type ResourceKind,
 } from '@mangostudio/shared/library';
 import { getLibraryLocation, type LocationDefinition } from '@mangostudio/shared/library/host';
+import { type BackupStoreDeps, readResourceFile } from '@mangostudio/shared/library/machine';
 import {
   LIBRARY_BACKUP_MISSING_KIND,
   type RuntimeLibraryApplyParams,
@@ -40,15 +41,13 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { recordActivities } from '../../activity/application/record-activity';
 import { summarizeAppliedResources } from '../domain/applied-resource-summary';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { backupPolicyFor } from '../infrastructure/backup-roots';
-import { type BackupStoreDeps, defaultBackupStoreDeps } from '../infrastructure/backup-store';
-import { readResourceFile } from '../infrastructure/instance-reader';
+import { defaultBackupStoreDeps } from '../infrastructure/backup-store';
 import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/location-probe';
 import { defaultAdapterRegistry } from './adapters/registry';
 import type { AdaptInput, AdaptResult, AdaptSuccess } from './adapters/types';
@@ -56,11 +55,19 @@ import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
+import { requireActiveProfileId } from './preview-request';
+import { compareText, placementKey } from './preview-state';
 import { previewLibraryPropagation } from './propagation-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
+
+/** One machine's `library.apply`, before the backup policy of its connection is added. */
+export type LibraryApplyBatch = Omit<
+  RuntimeLibraryApplyParams,
+  'backupRoot' | 'retentionCount' | 'retentionBytes'
+>;
 
 export interface PropagationApplyDeps {
   preview(userId: string, request: PropagationPreviewRequest): Promise<PropagationPreview>;
@@ -97,16 +104,8 @@ export interface PropagationApplyDeps {
    * one machine's disk.
    */
   acknowledge(userId: string, request: LibraryDivergenceAckRequest): Promise<unknown>;
-  backup: BackupStoreDeps;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
-  runtimeApply?: (params: RuntimeLibraryApplyParams) => Promise<PropagationApply>;
-  /**
-   * Which machine the writes land on. Every destination is Local until the
-   * wizards offer a second one; the field exists from the first commit so the
-   * backup set an apply produces can be filed under the machine that holds it
-   * rather than under an assumption.
-   */
-  environmentId: string;
+  runtimeApply?: (batch: LibraryApplyBatch) => Promise<PropagationApply>;
   /** Files the produced backup set in the hub-side listing index. */
   recordBackup: (
     userId: string,
@@ -134,8 +133,6 @@ function resolveDeps(overrides: Partial<PropagationApplyDeps>): PropagationApply
     readRemoteSource: overrides.readRemoteSource ?? readRemoteLibrarySource,
     adapt: overrides.adapt ?? ((input, strategy) => defaultAdapterRegistry.adapt(input, strategy)),
     acknowledge: overrides.acknowledge ?? recordDivergenceAck,
-    backup: overrides.backup ?? defaultBackupStoreDeps,
-    environmentId: overrides.environmentId ?? LOCAL_ENVIRONMENT_ID,
     recordBackup: overrides.recordBackup ?? recordWrittenBackup,
     resetCaches: overrides.resetCaches ?? resetLibraryCachesForEnvironments,
     ...(overrides.runtimeApply && { runtimeApply: overrides.runtimeApply }),
@@ -180,14 +177,7 @@ async function runApply(
   request: PropagationApplyRequest,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
   const preview = await deps.preview(userId, request.request);
   // Both must match: the token pins which preview this answers, the state hash
   // pins the bytes it described. A file edited in another window between the
@@ -351,10 +341,7 @@ async function runWriteEngineAcrossEnvironments(
   for (const [environmentId, operations] of batches) {
     let batch: PropagationApply;
     try {
-      batch = await runWriteEngine(userId, operations, deps.pathEnv(environmentId), {
-        ...deps,
-        environmentId,
-      });
+      batch = await runWriteEngine(userId, environmentId, operations, deps);
     } catch (error) {
       if (applied.length === 0 && backups.length === 0) throw error;
       batch = {
@@ -395,51 +382,24 @@ async function runWriteEngineAcrossEnvironments(
   };
 }
 
-function runWriteEngine(
+async function runWriteEngine(
   userId: string,
+  environmentId: string,
   prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
   deps: PropagationApplyDeps
 ): Promise<PropagationApply> {
-  if (deps.runtimeApply) {
-    return deps.runtimeApply(toRuntimeApplyParams(prepared, env, deps, backupEnvelopeFrom(deps)));
-  }
-  return runtimeApply(userId, prepared, env, deps);
-}
+  const batch = toApplyBatch(environmentId, prepared, deps.pathEnv(environmentId));
+  if (deps.runtimeApply) return await deps.runtimeApply(batch);
 
-async function runtimeApply(
-  userId: string,
-  prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
-  deps: PropagationApplyDeps
-): Promise<PropagationApply> {
-  const client = await getRuntimeClient(userId, deps.environmentId);
+  const client = await getRuntimeClient(userId, environmentId);
   // Resolved from the connection rather than from hub config: a remote store
   // roots at the *target's* home, and 017 made this a parameter precisely so the
   // decision could be made here.
-  const policy = backupPolicyFor(client, deps.environmentId);
-  const params = toRuntimeApplyParams(prepared, env, deps, {
-    backupRoot: policy.backupRoot,
-    retentionCount: policy.retentionCount,
-    retentionBytes: policy.retentionBytes,
-  });
-  return await client.library.apply(params, { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS });
-}
-
-/**
- * Bounds for an injected engine. Tests redirect `backup` to a temp root, and
- * that override has to keep deciding where a write lands.
- */
-function backupEnvelopeFrom(deps: PropagationApplyDeps): {
-  backupRoot: string;
-  retentionCount: number;
-  retentionBytes: number;
-} {
-  return {
-    backupRoot: deps.backup.backupDir(),
-    retentionCount: deps.backup.retentionCount(),
-    retentionBytes: deps.backup.retentionBytes(),
-  };
+  const { backupRoot, retentionCount, retentionBytes } = backupPolicyFor(client, environmentId);
+  return await client.library.apply(
+    { ...batch, backupRoot, retentionCount, retentionBytes },
+    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
+  );
 }
 
 /**
@@ -495,16 +455,14 @@ function collectBatchContents(
   return contents;
 }
 
-function toRuntimeApplyParams(
+function toApplyBatch(
+  environmentId: string,
   prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
-  deps: PropagationApplyDeps,
-  envelope: { backupRoot: string; retentionCount: number; retentionBytes: number }
-): RuntimeLibraryApplyParams {
+  env: PathEnv
+): LibraryApplyBatch {
   return {
-    ...envelope,
-    environmentId: deps.environmentId,
-    pathEnv: libraryWritePathEnv(env.workspaceRoot, deps.environmentId),
+    environmentId,
+    pathEnv: libraryWritePathEnv(env.workspaceRoot, environmentId),
     operations: prepared.map(({ contents: _bytes, files, ...operation }) => ({
       ...operation,
       ...(operation.kind === 'file' && { contentRef: operation.expectedContentHash }),
@@ -685,7 +643,7 @@ function assertEveryDestinationDecided(
 ): void {
   const decided = new Set<string>();
   for (const target of decision.destinations) {
-    const key = destinationKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
+    const key = placementKey(target.environmentId ?? LOCAL_ENVIRONMENT_ID, target.locationId);
     if (decided.has(key)) {
       throw validationError(
         `Duplicate decision for destination "${target.locationId}" on "${target.environmentId ?? LOCAL_ENVIRONMENT_ID}" of "${entry.resourceKey}".`
@@ -696,8 +654,7 @@ function assertEveryDestinationDecided(
 
   const missing = entry.destinations
     .filter(
-      (destination) =>
-        !decided.has(destinationKey(destination.environmentId, destination.locationId))
+      (destination) => !decided.has(placementKey(destination.environmentId, destination.locationId))
     )
     .map((destination) => `"${destination.locationId}" on "${destination.environmentId}"`);
   if (missing.length > 0) {
@@ -714,11 +671,6 @@ function assertEveryDestinationDecided(
  * reader there can parse — the very case `adopt-group` reports as
  * `blocked / no-adapter-strategy`.
  */
-/** A destination is the machine and the location; neither identifies one alone. */
-function destinationKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
-}
-
 function assertOneEditedFormat(
   entry: PropagationPreviewEntry,
   decision: PropagationDecision
@@ -1256,12 +1208,7 @@ function clientFacingAdaptationMessage(error: {
 }
 
 function describePrepareFailure(operation: PlannedOperation, error: unknown): PropagationFailure {
-  const reason =
-    error instanceof AdaptationError
-      ? 'adaptation-failed'
-      : error instanceof Error && error.name === 'LibraryWriteError'
-        ? 'guard-rejected'
-        : 'write-failed';
+  const reason = error instanceof AdaptationError ? 'adaptation-failed' : 'write-failed';
   return {
     resourceKey: operation.resourceKey,
     environmentId: operation.environmentId,
@@ -1273,10 +1220,4 @@ function describePrepareFailure(operation: PlannedOperation, error: unknown): Pr
 
 function validationError(message: string): LibraryRequestError {
   return new LibraryRequestError(422, message);
-}
-
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }

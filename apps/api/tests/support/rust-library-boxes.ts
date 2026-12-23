@@ -17,15 +17,13 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { PropagationApply, RemovalApply } from '@mangostudio/shared/library';
-import type {
-  RuntimeLibraryApplyParams,
-  RuntimeLibraryRemoveParams,
-} from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../src/db/database';
 import { setLibraryLocationDefaultsForTest } from '../../src/modules/app-settings/application/app-settings-service';
 import { createEnvironmentService } from '../../src/modules/environments/application/environment-service';
 import { createEnvironmentRepository } from '../../src/modules/environments/infrastructure/environment-repository';
+import type { LibraryApplyBatch } from '../../src/modules/library/application/propagation-apply';
+import type { LibraryRemoveBatch } from '../../src/modules/library/application/removal-apply';
 import { backupPolicyFor } from '../../src/modules/library/infrastructure/backup-roots';
 import { connectHttpRuntime } from '../../src/services/runtime-client/connect-http-runtime';
 import type { RuntimeClient } from '../../src/services/runtime-client/runtime-client';
@@ -216,8 +214,8 @@ export type OperationTamper<O> = (operation: O, index: number, all: readonly O[]
  */
 export function tamperingApply(
   fleet: LibraryFleet,
-  tamper: OperationTamper<Operation<RuntimeLibraryApplyParams>>
-): (params: RuntimeLibraryApplyParams) => Promise<PropagationApply> {
+  tamper: OperationTamper<Operation<LibraryApplyBatch>>
+): (params: LibraryApplyBatch) => Promise<PropagationApply> {
   return async (params) => {
     const environmentId = namedEnvironment(params.environmentId);
     const client = await fleet.client(environmentId);
@@ -246,8 +244,8 @@ export function tamperingApply(
  */
 export function tamperingRemove(
   fleet: LibraryFleet,
-  tamper: OperationTamper<Operation<RuntimeLibraryRemoveParams>>
-): (params: RuntimeLibraryRemoveParams) => Promise<RemovalApply> {
+  tamper: OperationTamper<Operation<LibraryRemoveBatch>>
+): (params: LibraryRemoveBatch) => Promise<RemovalApply> {
   return async (params) => {
     const environmentId = namedEnvironment(params.environmentId);
     const client = await fleet.client(environmentId);

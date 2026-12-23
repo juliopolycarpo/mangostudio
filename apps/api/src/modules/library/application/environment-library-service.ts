@@ -131,10 +131,6 @@ export function createEnvironmentLibraryService(
     ((environmentId?: string) => environmentProbingService.resetLocationCache(environmentId));
   const cache = new Map<string, CacheEntry>();
   const inflight = new Map<string, Promise<LibraryScanResult>>();
-  const scanGeneration = new Map<string, number>();
-  // Bumped on every resetCache so an in-flight non-forced scan cannot write
-  // pre-reset results after scanGeneration keys were cleared (both sides 0).
-  let resetEpoch = 0;
 
   const scopeKey = (scope: LibraryScope) => `${scope.userId}${SCOPE_SEP}${scope.environmentId}`;
   const pathEnvParams = (scope: LibraryScope, workspaceRoot?: string) => {
@@ -179,17 +175,12 @@ export function createEnvironmentLibraryService(
       if (cached?.client === client && now() - cached.scannedAtMs < cacheTtlMs) {
         return cached.scan;
       }
-    } else {
-      scanGeneration.set(signature, (scanGeneration.get(signature) ?? 0) + 1);
     }
 
     const pending = inflight.get(signature);
     if (pending && !force) return pending;
 
-    const generationAtStart = scanGeneration.get(signature) ?? 0;
-    const epochAtStart = resetEpoch;
-
-    const scanning = (async () => {
+    const scanAndCache = async (): Promise<LibraryScanResult> => {
       const result = await client.library.scan(
         {
           locationSettings,
@@ -213,10 +204,9 @@ export function createEnvironmentLibraryService(
           locationDiagnostics: [...result.locationDiagnostics],
         }),
       };
-      if (
-        (scanGeneration.get(signature) ?? 0) === generationAtStart &&
-        resetEpoch === epochAtStart
-      ) {
+      // A forced scan replaces the in-flight entry and a reset deletes it, so a
+      // scan that was overtaken by either no longer finds itself here.
+      if (inflight.get(signature) === scanning) {
         setBounded(
           cache,
           signature,
@@ -225,7 +215,8 @@ export function createEnvironmentLibraryService(
         );
       }
       return scan;
-    })().finally(() => {
+    };
+    const scanning = scanAndCache().finally(() => {
       if (inflight.get(signature) === scanning) inflight.delete(signature);
     });
 
@@ -307,24 +298,19 @@ export function createEnvironmentLibraryService(
     },
 
     resetCache(environmentId) {
-      resetEpoch += 1;
       resetLocationCache(environmentId);
       if (!environmentId) {
         cache.clear();
         inflight.clear();
-        scanGeneration.clear();
         return;
       }
       for (const [key, entry] of [...cache.entries()]) {
         if (entry.environmentId === environmentId) cache.delete(key);
       }
       // Signature layout is `userId SEP environmentId SEP …`, so index 1 is the
-      // environment for both of the by-key maps.
+      // environment.
       for (const key of [...inflight.keys()]) {
         if (key.split(SCOPE_SEP)[1] === environmentId) inflight.delete(key);
-      }
-      for (const key of [...scanGeneration.keys()]) {
-        if (key.split(SCOPE_SEP)[1] === environmentId) scanGeneration.delete(key);
       }
     },
   };

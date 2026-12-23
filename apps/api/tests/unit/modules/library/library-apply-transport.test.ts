@@ -8,12 +8,12 @@ import type {
 } from '@mangostudio/shared/library';
 import {
   LIBRARY_BACKUP_MISSING_KIND,
-  type RuntimeLibraryApplyParams,
   RuntimeServiceError,
 } from '@mangostudio/shared/runtime-contract';
 
 import {
   applyLibraryPropagation,
+  type LibraryApplyBatch,
   undoLibraryPropagation,
 } from '../../../../src/modules/library/application/propagation-apply';
 import { connectTestRuntime, TEST_RUNTIME_MANIFEST } from '../../../support/runtime-fixture';
@@ -84,7 +84,7 @@ function adoptAll(
 function appliedBatch({
   environmentId = '<unnamed>',
   operations,
-}: RuntimeLibraryApplyParams): PropagationApply {
+}: LibraryApplyBatch): PropagationApply {
   return {
     partial: false,
     applied: operations.map((operation) => ({

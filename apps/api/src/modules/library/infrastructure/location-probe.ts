@@ -12,15 +12,10 @@ import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import type {
-  LibraryLocationId,
-  LibraryLocationStatus,
-  LibraryTargetId,
-} from '@mangostudio/shared/library';
+import type { LibraryLocationId, LibraryLocationStatus } from '@mangostudio/shared/library';
 import type { LocationFsProbe } from '@mangostudio/shared/library/host';
 import {
   describeLocation as describeLocationWith,
-  describeTargetLocations as describeTargetLocationsWith,
   MANGO_CONFIG_HOME_ENV_KEY,
 } from '@mangostudio/shared/library/host';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
@@ -129,14 +124,6 @@ export function libraryWritePathEnv(
     ...(pins && { env: pins }),
     ...(workspaceRoot !== undefined && { workspaceRoot }),
   };
-}
-
-export function describeTargetLocations(
-  targetId: LibraryTargetId,
-  env: PathEnv = createLibraryPathEnv(),
-  fs: LocationFsProbe = nodeLocationFsProbe
-): LibraryLocationStatus[] {
-  return describeTargetLocationsWith(targetId, env, fs);
 }
 
 export function describeLocation(

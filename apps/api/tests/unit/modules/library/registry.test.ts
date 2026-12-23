@@ -12,6 +12,7 @@ import {
   assertLibraryRegistryConsistency,
   COMPARABLE_RESOURCE_KINDS,
   defineCustomInstructionLocation,
+  describeTargetLocations,
   DIRECTORY_HASHED_RESOURCE_KINDS,
   getLibraryLocation,
   getLibraryTarget,
@@ -28,7 +29,6 @@ import { getConfig, TEST_MANAGED_CONFIG_PATH } from '../../../../src/lib/config'
 import {
   createLibraryPathEnv,
   describeLocation,
-  describeTargetLocations,
 } from '../../../../src/modules/library/infrastructure/location-probe';
 
 const LINUX_ENV: PathEnv = {

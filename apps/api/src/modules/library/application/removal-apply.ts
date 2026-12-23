@@ -25,32 +25,34 @@ import { getLibraryLocation } from '@mangostudio/shared/library/host';
 import type { RuntimeLibraryRemoveParams } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
-import { assertRequestedProfileId, ProfileMismatchError } from '../../../lib/profile-context';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { backupPolicyFor } from '../infrastructure/backup-roots';
-import { type BackupStoreDeps, defaultBackupStoreDeps } from '../infrastructure/backup-store';
 import { createLibraryPathEnv, libraryWritePathEnv } from '../infrastructure/location-probe';
 import { serializeLibraryWrite } from './apply-queue';
 import { recordWrittenBackup } from './backup-inventory';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
-import { compareText } from './preview-state';
+import { requireActiveProfileId } from './preview-request';
+import { compareText, placementKey } from './preview-state';
 import { previewLibraryRemoval } from './removal-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
 
+/** One machine's `library.remove`, before the backup policy of its connection is added. */
+export type LibraryRemoveBatch = Omit<
+  RuntimeLibraryRemoveParams,
+  'backupRoot' | 'retentionCount' | 'retentionBytes'
+>;
+
 export interface RemovalApplyDeps {
   preview(userId: string, request: RemovalPreviewRequest): Promise<RemovalPreview>;
   /** Layout of one machine; see `PropagationApplyDeps.pathEnv`. */
   pathEnv(environmentId: string): PathEnv;
-  backup: BackupStoreDeps;
   /** Stands in for the RuntimeClient; tests inject transport failures and runtime faults. */
-  runtimeRemove?: (params: RuntimeLibraryRemoveParams) => Promise<RemovalApply>;
-  /** Which machine the copies are removed from; see `PropagationApplyDeps`. */
-  environmentId: string;
+  runtimeRemove?: (batch: LibraryRemoveBatch) => Promise<RemovalApply>;
   /** Files the produced backup set in the hub-side listing index. */
   recordBackup: (
     userId: string,
@@ -73,8 +75,6 @@ function resolveDeps(overrides: Partial<RemovalApplyDeps>): RemovalApplyDeps {
   return {
     preview: overrides.preview ?? previewLibraryRemoval,
     pathEnv: overrides.pathEnv ?? (() => createLibraryPathEnv()),
-    backup: overrides.backup ?? defaultBackupStoreDeps,
-    environmentId: overrides.environmentId ?? LOCAL_ENVIRONMENT_ID,
     recordBackup: overrides.recordBackup ?? recordWrittenBackup,
     resetCaches: overrides.resetCaches ?? resetLibraryCachesForEnvironments,
     ...(overrides.runtimeRemove && { runtimeRemove: overrides.runtimeRemove }),
@@ -94,14 +94,7 @@ async function runRemoval(
   request: RemovalApplyRequest,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  try {
-    assertRequestedProfileId(request.profileId, { userId });
-  } catch (error) {
-    if (error instanceof ProfileMismatchError) {
-      throw new LibraryRequestError(400, error.message);
-    }
-    throw error;
-  }
+  requireActiveProfileId(userId, request.profileId);
 
   const preview = await deps.preview(userId, request.request);
   // The state hash matters more here than it does in propagation. Between
@@ -202,10 +195,7 @@ async function runRemovalAcrossEnvironments(
   for (const [index, [environmentId, operations]] of pending.entries()) {
     let batch: RemovalApply;
     try {
-      batch = await runWriteEngine(userId, operations, plan, deps.pathEnv(environmentId), {
-        ...deps,
-        environmentId,
-      });
+      batch = await runWriteEngine(userId, environmentId, operations, plan, deps);
     } catch (error) {
       if (removed.length === 0 && backups.length === 0) throw error;
       batch = {
@@ -255,58 +245,29 @@ async function runRemovalAcrossEnvironments(
   };
 }
 
-function runWriteEngine(
+async function runWriteEngine(
   userId: string,
+  environmentId: string,
   operations: readonly PreparedRemovalOperation[],
   plan: RemovalPlan,
-  env: PathEnv,
   deps: RemovalApplyDeps
 ): Promise<RemovalApply> {
-  const params = toRuntimeRemoveParams(operations, plan, env, deps);
-  return deps.runtimeRemove ? deps.runtimeRemove(params) : runtimeRemove(userId, params, deps);
-}
-
-async function runtimeRemove(
-  userId: string,
-  params: RuntimeLibraryRemoveParams,
-  deps: RemovalApplyDeps
-): Promise<RemovalApply> {
-  const client = await getRuntimeClient(userId, deps.environmentId);
-  // Resolved from the connection: a remote store roots at the target's home.
-  const policy = backupPolicyFor(client, deps.environmentId);
-  return await client.library.remove(
-    {
-      ...params,
-      backupRoot: policy.backupRoot,
-      retentionCount: policy.retentionCount,
-      retentionBytes: policy.retentionBytes,
-    },
-    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
-  );
-}
-
-function toRuntimeRemoveParams(
-  operations: readonly PreparedRemovalOperation[],
-  plan: RemovalPlan,
-  env: PathEnv,
-  deps: RemovalApplyDeps
-): RuntimeLibraryRemoveParams {
-  const backup = deps.backup;
-  return {
-    backupRoot: backup.backupDir(),
-    retentionCount: backup.retentionCount(),
-    retentionBytes: backup.retentionBytes(),
-    environmentId: deps.environmentId,
+  const batch: LibraryRemoveBatch = {
+    environmentId,
     // Hub pins reach Local only; see `libraryWritePathEnv`.
-    pathEnv: libraryWritePathEnv(env.workspaceRoot, deps.environmentId),
+    pathEnv: libraryWritePathEnv(deps.pathEnv(environmentId).workspaceRoot, environmentId),
     operations,
     lastCopyResourceKeys: [...plan.lastCopyResourceKeys],
   };
-}
+  if (deps.runtimeRemove) return await deps.runtimeRemove(batch);
 
-/** A copy is the machine and the location; neither identifies one alone. */
-function placementKey(environmentId: string, locationId: string): string {
-  return `${environmentId}\u001f${locationId}`;
+  const client = await getRuntimeClient(userId, environmentId);
+  // Resolved from the connection: a remote store roots at the target's home.
+  const { backupRoot, retentionCount, retentionBytes } = backupPolicyFor(client, environmentId);
+  return await client.library.remove(
+    { ...batch, backupRoot, retentionCount, retentionBytes },
+    { timeoutMs: LIBRARY_WRITE_TIMEOUT_MS }
+  );
 }
 
 interface PlannedRemoval {

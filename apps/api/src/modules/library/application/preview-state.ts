@@ -81,3 +81,11 @@ export function compareText(left: string, right: string): number {
   if (left > right) return 1;
   return 0;
 }
+
+/**
+ * Identifies a copy or a destination: the machine and the location together,
+ * since neither names one alone.
+ */
+export function placementKey(environmentId: string, locationId: LibraryLocationId): string {
+  return `${environmentId}\u001f${locationId}`;
+}

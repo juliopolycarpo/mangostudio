@@ -10,7 +10,7 @@
  * `backupId` namespace, so `POST /library/propagate/undo` restores either kind.
  */
 
-import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
+import { ApiErrorResponseSchema } from '@mangostudio/shared/errors';
 import {
   type RemovalApply,
   type RemovalApplyRequest,
@@ -21,15 +21,12 @@ import {
   RemovalPreviewRequestSchema,
   RemovalPreviewSchema,
 } from '@mangostudio/shared/library';
-import { Elysia, status } from 'elysia';
+import { Elysia } from 'elysia';
 
-import { apiErrorStatus } from '../../../lib/api-error-status';
-import { ProfileMismatchError } from '../../../lib/profile-context';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { applyLibraryRemoval } from '../application/removal-apply';
 import { previewLibraryRemoval } from '../application/removal-preview';
-import { LibraryRequestError } from '../domain/library-request-error';
-import { handleLibraryError } from './library-error';
+import { handleLibraryRequestError } from './library-error';
 
 export interface RemovalRouteService {
   preview(userId: string, request: RemovalPreviewRequest): Promise<RemovalPreview>;
@@ -41,28 +38,7 @@ const defaultRemovalRouteService: RemovalRouteService = {
   apply: (userId, request) => applyLibraryRemoval(userId, request),
 };
 
-const ERROR_CODE_BY_STATUS = {
-  400: ERROR_CODES.VALIDATION,
-  404: ERROR_CODES.NOT_FOUND,
-  409: ERROR_CODES.CONFLICT,
-  422: ERROR_CODES.VALIDATION,
-} as const;
-
-function mapRemovalError(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-) {
-  if (error instanceof LibraryRequestError) {
-    return apiErrorStatus(error.status, {
-      error: error.message,
-      code: error.code ?? ERROR_CODE_BY_STATUS[error.status],
-    });
-  }
-  if (error instanceof ProfileMismatchError) {
-    return status(400, { error: error.message, code: ERROR_CODES.VALIDATION });
-  }
-  return handleLibraryError(error, set, '[library]', 'Unexpected library removal error.');
-}
+const UNEXPECTED_ERROR_MESSAGE = 'Unexpected library removal error.';
 
 export function createRemovalRoutes(service: RemovalRouteService = defaultRemovalRouteService) {
   return new Elysia()
@@ -86,7 +62,7 @@ export function createRemovalRoutes(service: RemovalRouteService = defaultRemova
         try {
           return await service.preview(user?.id ?? '', body);
         } catch (error) {
-          return mapRemovalError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     )
@@ -114,7 +90,7 @@ export function createRemovalRoutes(service: RemovalRouteService = defaultRemova
         try {
           return await service.apply(user?.id ?? '', body);
         } catch (error) {
-          return mapRemovalError(error, set);
+          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
         }
       }
     );
