@@ -30,7 +30,7 @@ import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-cont
 import { getConfig, getHomeMangoDir, getVersion } from '../../../lib/config';
 import type { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
-import { LibraryFeatureUnavailableError } from '../../library/domain/library-feature-error';
+import { assertLibrarySupported } from '../../library/domain/library-feature-error';
 import { hubLibraryEnvFor } from '../../library/infrastructure/location-probe';
 import { hasInstallRecipeForRuntime, INSTALL_RECIPES } from '../domain/install-recipes';
 import { computePrerequisiteMissingFindings } from '../domain/prerequisite-findings';
@@ -708,11 +708,7 @@ export function createEnvironmentProbingService(
         // connection this scan actually runs on, and the consent gate would
         // otherwise answer a machine without the feature with a raw RPC
         // refusal instead of the 503 `handleLibraryError` renders.
-        if (!client.manifest.features.library) {
-          throw new LibraryFeatureUnavailableError(
-            `Environment "${scope.environmentId}" does not advertise library discovery.`
-          );
-        }
+        assertLibrarySupported(client, scope.environmentId);
         const result = await client.library.locations(
           { ...pathEnvFor(scope.environmentId) },
           { timeoutMs: LOCATION_REQUEST_TIMEOUT_MS }
