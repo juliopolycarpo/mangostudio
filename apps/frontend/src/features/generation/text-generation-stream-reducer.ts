@@ -23,7 +23,6 @@ import type {
   SubagentTraceEvent,
   SubagentTraceEventName,
 } from '@mangostudio/shared/types';
-import { mergeSubagentTraceEvents } from '@mangostudio/shared/types';
 
 interface TextGenerationStreamReducerOptions {
   readonly pendingSubagentName: string;
@@ -73,7 +72,6 @@ interface ParsedSubagentEvent {
   readonly callId: string;
   readonly agentId?: string;
   readonly event: SubagentTraceEventName;
-  readonly attempt?: number;
   readonly detail?: string;
 }
 
@@ -81,10 +79,6 @@ const SUBAGENT_SYSTEM_EVENTS: Readonly<Record<string, SubagentTraceEventName>> =
   subagent_delegation_started: 'delegation_started',
   subagent_delegation_completed: 'delegation_completed',
   subagent_delegation_failed: 'delegation_failed',
-  subagent_response_attempt: 'response_attempt',
-  subagent_response_recovered: 'response_recovered',
-  subagent_response_timeout: 'response_timeout',
-  subagent_response_fallback: 'response_fallback',
 };
 
 /** Creates the initial reducer state for one streamed text generation turn.
@@ -1247,6 +1241,23 @@ function updateSubagentTracePart(
   });
 }
 
+/** Appends `next` to `current`, leaving out an event that is already there. */
+function mergeSubagentTraceEvents(
+  current: ReadonlyArray<SubagentTraceEvent> | undefined,
+  next: ReadonlyArray<SubagentTraceEvent> | undefined
+): ReadonlyArray<SubagentTraceEvent> | undefined {
+  if (!current?.length) return next;
+  if (!next?.length) return current;
+  const merged = [...current];
+  for (const event of next) {
+    const exists = merged.some(
+      (item) => item.event === event.event && item.detail === event.detail
+    );
+    if (!exists) merged.push(event);
+  }
+  return merged;
+}
+
 function appendSubagentTraceEvent(
   parts: MessagePart[],
   event: ParsedSubagentEvent,
@@ -1257,7 +1268,6 @@ function appendSubagentTraceEvent(
   );
   const traceEvent: SubagentTraceEvent = {
     event: event.event,
-    ...(event.attempt !== undefined ? { attempt: event.attempt } : {}),
     ...(event.detail ? { detail: event.detail } : {}),
   };
 
@@ -1300,14 +1310,11 @@ function parseSubagentSystemEvent(
   if (!lifecycleEvent) return null;
   const callId = readDetailField(detail, 'call');
   if (!callId) return null;
-  const attemptText = readDetailField(detail, 'attempt');
-  const attempt = attemptText ? Number(attemptText) : undefined;
   const agentId = readDetailField(detail, 'agent') ?? readDetailField(detail, 'target');
   return {
     callId,
     event: lifecycleEvent,
     ...(agentId ? { agentId } : {}),
-    ...(attempt !== undefined && Number.isFinite(attempt) ? { attempt } : {}),
     ...(detail ? { detail } : {}),
   };
 }
