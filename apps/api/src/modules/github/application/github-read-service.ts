@@ -63,11 +63,17 @@ const INBOX_SUBJECT = 'inbox';
 
 const EMPTY_CHECK_SUMMARY = { passed: 0, failed: 0, pending: 0, total: 0 } as const;
 
-/** Everything a repository-scoped read needs to reach the right machine. */
+/**
+ * Everything a repository-scoped read needs to reach the right machine.
+ *
+ * No abort signal, here or on the inbox request: the cache hands one in-flight
+ * load to every concurrent reader, so a load tied to the first client's request
+ * would fail for all of them when that client disconnects. An abandoned load
+ * runs to completion under the runtime's own timeout and fills the cache.
+ */
 export interface GithubRepoRequest {
   readonly workdir: string;
   readonly selection: GhRuntimeSelection;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -89,7 +95,6 @@ export interface GithubPrRefRequest extends GithubRepoRequest {
 export interface GithubInboxRequest {
   readonly selection: GhRuntimeSelection;
   readonly limit: number;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -143,7 +148,7 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
       scope,
       variant,
       async () => {
-        const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
+        const resolution = await resolveRepo(request.workdir, request.selection);
         if (resolution.state !== 'ok') return resolution;
         const payload = await load(resolution.repo);
         return { state: 'ok' as const, cachedAt: now(), repo: resolution.repo, ...payload };
@@ -175,7 +180,6 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   const target = (request: GithubRepoRequest) => ({
     cwd: request.workdir,
     selection: request.selection,
-    ...(request.signal ? { signal: request.signal } : {}),
   });
 
   /**
@@ -203,7 +207,6 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
           {
             cwd: await homeCwd(request.selection),
             selection: request.selection,
-            ...(request.signal ? { signal: request.signal } : {}),
           }
         );
         return {
