@@ -11,6 +11,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { mergeAsyncIterables } from '../../../lib/merge-async-iterables';
 import {
   type AgentTurnExecutionState,
   computeSystemPromptHash,
@@ -50,7 +51,6 @@ import { resolveTurnContext } from './resolve-turn-context';
 import {
   createDelegationRuntime,
   executeStandardToolCallsWithProgress,
-  type ToolExecutionProgressItem,
 } from './standard-tool-execution';
 import {
   collectToolExecutionResult,
@@ -596,13 +596,15 @@ async function* executePendingToolCalls(
     state: delegationState,
   });
 
-  const beforeToolStart = createToolStartMarkerWriter(session);
-  const hasImageGenerationCall = pendingCallEntries.some(
+  const imageCalls = pendingCallEntries.filter(
     ([, call]) => call.name === GENERATE_IMAGE_TOOL_NAME
   );
+  const standardCalls = pendingCallEntries.filter(
+    ([, call]) => call.name !== GENERATE_IMAGE_TOOL_NAME
+  );
 
-  if (!hasImageGenerationCall) {
-    for await (const item of executeStandardToolCallsWithProgress(pendingCallEntries, {
+  async function* runStandardCalls(): AsyncGenerator<StreamEvent> {
+    for await (const item of executeStandardToolCallsWithProgress(standardCalls, {
       userId,
       chatId,
       environmentId,
@@ -614,7 +616,7 @@ async function* executePendingToolCalls(
       delegationRuntime,
       db,
       signal,
-      beforeToolStart,
+      beforeToolStart: createToolStartMarkerWriter(session),
     })) {
       synchronizeToolProgressForCheckpoint(item, session.allParts);
       yield* collectToolExecutionResult(item, {
@@ -625,64 +627,26 @@ async function* executePendingToolCalls(
       // The durable `running` marker was written by `beforeToolStart`, ahead of the tool.
       await checkpointTurn(session, true);
     }
-    return;
   }
 
-  const nonImageEntries = pendingCallEntries.filter(
-    ([, call]) => call.name !== GENERATE_IMAGE_TOOL_NAME
-  );
-  const imageEntries = pendingCallEntries.filter(
-    ([, call]) => call.name === GENERATE_IMAGE_TOOL_NAME
-  );
-
-  const nonImageResultEntries: ToolExecutionProgressItem[] = [];
-  const nonImageRunner =
-    nonImageEntries.length > 0
-      ? (async () => {
-          for await (const item of executeStandardToolCallsWithProgress(nonImageEntries, {
-            userId,
-            chatId,
-            environmentId,
-            assistantMessageId: session.aiMsgId,
-            workdir,
-            workdirPolicy,
-            settingsByToolName: toolSettings,
-            allowedToolNames,
-            delegationRuntime,
-            db,
-            signal,
-            beforeToolStart,
-          })) {
-            synchronizeToolProgressForCheckpoint(item, session.allParts);
-            await checkpointTurn(session, true);
-            nonImageResultEntries.push(item);
-          }
-        })()
-      : null;
-
-  for (const [callId, { name, argsStr }] of imageEntries) {
-    yield* executeImageGenerationCall(callId, name, argsStr, {
-      userId,
-      signal,
-      allowedToolNames,
-      toolSettings,
-      allParts: session.allParts,
-      generatedImageArtifacts: session.generatedImageArtifacts,
-      nextToolResults,
-      checkpoint: (options) => checkpointTurn(session, true, options?.durable === true),
-    });
+  async function* runImageCalls(): AsyncGenerator<StreamEvent> {
+    for (const [callId, { name, argsStr }] of imageCalls) {
+      yield* executeImageGenerationCall(callId, name, argsStr, {
+        userId,
+        signal,
+        allowedToolNames,
+        toolSettings,
+        allParts: session.allParts,
+        generatedImageArtifacts: session.generatedImageArtifacts,
+        nextToolResults,
+        checkpoint: (options) => checkpointTurn(session, true, options?.durable === true),
+      });
+    }
   }
 
-  if (nonImageRunner) await nonImageRunner;
-  for (const item of nonImageResultEntries) {
-    // Already projected into allParts as it streamed in above.
-    yield* collectToolExecutionResult(item, {
-      allParts: session.allParts,
-      nextToolResults,
-      includeSubagentTrace: multiAgentSettings.traceVisibility !== 'off',
-    });
-    await checkpointTurn(session, true);
-  }
+  // Merged live, never one after the other: an MCP tool can stop to ask the user
+  // something, and a question held back until the images finish times out unseen.
+  yield* mergeAsyncIterables([runStandardCalls(), runImageCalls()]);
 }
 
 /**
