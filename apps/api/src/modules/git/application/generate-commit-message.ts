@@ -1,13 +1,7 @@
 import type { GenerateCommitMessageResponse, GitStatus } from '@mangostudio/shared/git';
 import { parseCommitMessageOutput } from '@mangostudio/shared/git';
 
-import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/core/generation-deadline';
-import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
-import { resolveModel } from '../../generation/application/resolve-model';
+import { generateShortText } from '../../generation/application/generate-short-text';
 import { GitCliError, runGit } from '../infrastructure/git-cli';
 import { buildCommitContextWithMetadata, RECENT_COMMIT_SUBJECTS_LIMIT } from './commit-context';
 
@@ -116,38 +110,18 @@ export async function generateCommitMessageUseCase(
     maxDiffBytes: input.maxDiffBytes,
   });
 
-  const { modelId, capabilities, providerType } = await resolveModel({
-    requestedModel: selectedModel(input),
-    userId: input.userId,
-    type: 'text',
-  });
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
-  await warmProviderForRequest(provider.providerType, {
-    userId: input.userId,
-    modelName: modelId,
-    purpose: 'text',
-  });
-  const result = await provider.generateText({
+  const { text } = await generateShortText({
     userId: input.userId,
     chatId: input.chatId,
     environmentId: input.environmentId,
-    history: [],
+    requestedModel: selectedModel(input),
     prompt: commitContext.context,
     systemPrompt: input.systemPrompt,
-    modelName: modelId,
-    modelCapabilities: capabilities,
     signal: input.signal,
-    timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'low',
-      maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
-    },
+    maxOutputTokens: COMMIT_MESSAGE_MAX_OUTPUT_TOKENS,
   });
 
-  const parsed = parseCommitMessageOutput(result.text);
+  const parsed = parseCommitMessageOutput(text);
   if (!parsed.title) throw new EmptyGeneratedCommitMessageError();
   return { ...parsed, truncated: commitContext.truncated };
 }

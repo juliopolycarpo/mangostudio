@@ -1,0 +1,53 @@
+import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/core/generation-deadline';
+import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
+import type { TextGenerationRequest } from '../../../services/providers/types';
+import { resolveModel } from './resolve-model';
+
+export interface GenerateShortTextInput extends Pick<
+  TextGenerationRequest,
+  'userId' | 'chatId' | 'environmentId' | 'prompt' | 'systemPrompt' | 'signal'
+> {
+  /** The user's text model when omitted. */
+  readonly requestedModel?: string;
+  readonly maxOutputTokens: number;
+}
+
+export interface GeneratedShortText {
+  readonly text: string;
+  /** The model that wrote it, once the request was resolved. */
+  readonly modelId: string;
+}
+
+/**
+ * One reply to one prompt, outside any conversation: a title, a commit message,
+ * a rewritten library file. Thinking is off and the short generation deadline
+ * applies; a caller with a tighter one passes its `signal`.
+ *
+ * @example
+ * const { text } = await generateShortText({ userId, prompt, systemPrompt, maxOutputTokens: 32 });
+ */
+export async function generateShortText({
+  requestedModel,
+  maxOutputTokens,
+  ...request
+}: GenerateShortTextInput): Promise<GeneratedShortText> {
+  const { userId } = request;
+  const resolvedModel = await resolveModel({ requestedModel, userId, type: 'text' });
+  const { modelId, capabilities } = resolvedModel;
+  const provider = await getProviderForResolvedModel(resolvedModel, userId);
+  await warmProviderForRequest(provider.providerType, {
+    userId,
+    modelName: modelId,
+    purpose: 'text',
+  });
+  const { text } = await provider.generateText({
+    ...request,
+    history: [],
+    modelName: modelId,
+    modelCapabilities: capabilities,
+    timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
+    generationConfig: { thinkingEnabled: false, reasoningEffort: 'low', maxOutputTokens },
+  });
+  return { text, modelId };
+}

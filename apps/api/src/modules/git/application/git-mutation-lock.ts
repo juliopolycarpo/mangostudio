@@ -7,11 +7,12 @@
  * a lock at all.
  */
 
+import { createKeyedLock } from '../../../lib/keyed-lock';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { resolveGitCommonDir } from '../domain/git-common-dir';
 import { type GitRuntimeSelection, runGit as runGitDefault } from '../infrastructure/git-cli';
 
-const mutationQueues = new Map<string, Promise<void>>();
+const mutationLock = createKeyedLock();
 
 /**
  * The two path operations a lock key needs, performed the way the machine that
@@ -44,27 +45,12 @@ export interface RepoMutationLockOptions {
  * @example
  * await withMutationLock('local', '/repo/.git', () => runGit(['commit'], options));
  */
-export async function withMutationLock<T>(
+export function withMutationLock<T>(
   environmentId: string,
   scope: string,
   mutation: () => Promise<T>
 ): Promise<T> {
-  const key = `${environmentId}:${scope}`;
-  const previous = mutationQueues.get(key) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const queue = previous.then(() => current);
-  mutationQueues.set(key, queue);
-
-  await previous;
-  try {
-    return await mutation();
-  } finally {
-    release();
-    if (mutationQueues.get(key) === queue) mutationQueues.delete(key);
-  }
+  return mutationLock.runExclusive(`${environmentId}:${scope}`, mutation);
 }
 
 /**

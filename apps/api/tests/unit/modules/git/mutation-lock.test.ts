@@ -24,7 +24,7 @@ describe('withMutationLock', () => {
 
     const firstCall = withMutationLock('local', '/repo/.git', first.run);
     const secondCall = withMutationLock('local', '/repo/.git', second.run);
-    await Promise.resolve();
+    await Bun.sleep(0);
     expect(log).toEqual(['first:enter']);
 
     first.finish();
@@ -41,7 +41,7 @@ describe('withMutationLock', () => {
 
     const firstCall = withMutationLock('local', '/repo-a/.git', first.run);
     const secondCall = withMutationLock('local', '/repo-b/.git', second.run);
-    await Promise.resolve();
+    await Bun.sleep(0);
 
     first.finish();
     second.finish();
@@ -57,7 +57,7 @@ describe('withMutationLock', () => {
 
     const firstCall = withMutationLock('local', '/repo/.git', first.run);
     const secondCall = withMutationLock('remote', '/repo/.git', second.run);
-    await Promise.resolve();
+    await Bun.sleep(0);
 
     first.finish();
     second.finish();
