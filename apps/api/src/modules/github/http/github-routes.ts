@@ -135,7 +135,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
             503: ApiErrorResponseSchema,
           },
         },
-        async ({ query, request, set, user }) =>
+        async ({ query, set, user }) =>
           await guard(set, () =>
             reads.getInbox({
               // No chat, so no chat to take an environment from: the query says
@@ -145,7 +145,6 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
                 environmentId: query.environmentId ?? LOCAL_ENVIRONMENT_ID,
               },
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
-              signal: request.signal,
               refresh: query.refresh,
             })
           )
@@ -156,12 +155,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrsQuerySchema,
           response: { 200: GithubPrsResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.listPullRequests({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               filter: query.filter ?? 'open',
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
               refresh: query.refresh,
@@ -175,12 +174,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubIssuesQuerySchema,
           response: { 200: GithubIssuesResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.listIssues({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               filter: query.filter ?? 'open',
               limit: query.limit ?? GITHUB_LIST_LIMIT_DEFAULT,
               refresh: query.refresh,
@@ -194,12 +193,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrDetailResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getPullRequest({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -212,12 +211,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrChecksResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getPullRequestChecks({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -230,12 +229,12 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
           query: GithubPrRefQuerySchema,
           response: { 200: GithubPrThreadsResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
-        async ({ query, request, set, user }) => {
+        async ({ query, set, user }) => {
           const target = await resolveTarget(query.chatId, user?.id ?? '');
           if ('error' in target) return target.error;
           return await guard(set, () =>
             reads.getReviewThreads({
-              ...repoRequest(target, request.signal),
+              ...repoRequest(target),
               number: query.number,
               refresh: query.refresh,
             })
@@ -310,12 +309,12 @@ async function resolveTarget(
   };
 }
 
-function repoRequest(target: GithubTarget, signal: AbortSignal) {
-  return { workdir: target.workdir, selection: target.selection, signal };
+function repoRequest(target: GithubTarget) {
+  return { workdir: target.workdir, selection: target.selection };
 }
 
 function writeRequest(target: GithubTarget, signal: AbortSignal) {
-  return { ...repoRequest(target, signal), chatId: target.chatId };
+  return { ...repoRequest(target), chatId: target.chatId, signal };
 }
 
 /**

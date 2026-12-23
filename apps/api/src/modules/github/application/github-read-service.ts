@@ -52,22 +52,27 @@ import {
   resolveGhHomeCwd,
 } from '../infrastructure/gh-cli';
 import { type GithubCache, githubCache } from './github-cache';
-import {
-  createGithubRepoResolver,
-  type ResolveGithubRepo,
-  splitNameWithOwner,
-} from './github-repo-resolver';
+import { createGithubRepoResolver, splitNameWithOwner } from './github-repo-resolver';
+
+/** The entry every repository-scoped read of one checkout shares. */
+const REPO_VARIANT = 'repo';
 
 /** The subject a cross-repo answer is filed under, where a workdir would go. */
 const INBOX_SUBJECT = 'inbox';
 
 const EMPTY_CHECK_SUMMARY = { passed: 0, failed: 0, pending: 0, total: 0 } as const;
 
-/** Everything a repository-scoped read needs to reach the right machine. */
+/**
+ * Everything a repository-scoped read needs to reach the right machine.
+ *
+ * No abort signal, here or on the inbox request: the cache hands one in-flight
+ * load to every concurrent reader, so a load tied to the first client's request
+ * would fail for all of them when that client disconnects. An abandoned load
+ * runs to completion under the runtime's own timeout and fills the cache.
+ */
 export interface GithubRepoRequest {
   readonly workdir: string;
   readonly selection: GhRuntimeSelection;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -89,7 +94,6 @@ export interface GithubPrRefRequest extends GithubRepoRequest {
 export interface GithubInboxRequest {
   readonly selection: GhRuntimeSelection;
   readonly limit: number;
-  readonly signal?: AbortSignal;
   /** Bypasses the read-through cache for this call; see `GithubCacheReadOptions`. */
   readonly refresh?: boolean;
 }
@@ -105,7 +109,6 @@ export interface GithubReadService {
 
 export interface GithubReadServiceOptions {
   readonly client?: GithubCli;
-  readonly resolveRepo?: ResolveGithubRepo;
   readonly cache?: GithubCache;
   readonly now?: () => number;
   /** Where an environment-wide `gh` call runs; the inbox has no repository. */
@@ -124,14 +127,15 @@ type WithMutateFlag<R> = R extends { state: 'ok' } ? R & { canMutate: boolean } 
  */
 export function createGithubReadService(options: GithubReadServiceOptions = {}): GithubReadService {
   const client = options.client ?? ghCli;
-  const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
   const now = options.now ?? Date.now;
   const homeCwd = options.homeCwd ?? resolveGhHomeCwd;
 
   /**
    * Ladder, cache and `cachedAt` for every repository-scoped read, so each one
-   * below only says which command it runs.
+   * below only says which command it runs. The repository has its own entry,
+   * so a second kind of read on the same checkout does not spawn `gh repo view`
+   * again; a refresh bypasses it along with the read itself.
    */
   function readRepoScoped<T extends object>(
     request: GithubRepoRequest,
@@ -139,11 +143,14 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
     load: (repo: GithubRepo) => Promise<T>
   ): Promise<GithubUnavailableState | ({ state: 'ok'; cachedAt: number; repo: GithubRepo } & T)> {
     const scope = { ...request.selection, subject: request.workdir };
+    const resolveRepo = createGithubRepoResolver(client, (loadRepo) =>
+      cache.read(scope, REPO_VARIANT, loadRepo, { bypass: request.refresh })
+    );
     return cache.read(
       scope,
       variant,
       async () => {
-        const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
+        const resolution = await resolveRepo(request.workdir, request.selection);
         if (resolution.state !== 'ok') return resolution;
         const payload = await load(resolution.repo);
         return { state: 'ok' as const, cachedAt: now(), repo: resolution.repo, ...payload };
@@ -175,7 +182,6 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   const target = (request: GithubRepoRequest) => ({
     cwd: request.workdir,
     selection: request.selection,
-    ...(request.signal ? { signal: request.signal } : {}),
   });
 
   /**
@@ -203,7 +209,6 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
           {
             cwd: await homeCwd(request.selection),
             selection: request.selection,
-            ...(request.signal ? { signal: request.signal } : {}),
           }
         );
         return {

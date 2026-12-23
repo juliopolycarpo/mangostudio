@@ -16,7 +16,10 @@ import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
-import { createGithubCache } from '../../../src/modules/github/application/github-cache';
+import {
+  createGithubCache,
+  type GithubCache,
+} from '../../../src/modules/github/application/github-cache';
 import { createGithubReadService } from '../../../src/modules/github/application/github-read-service';
 import { createGithubWriteService } from '../../../src/modules/github/application/github-write-service';
 import { createGithubRoutes } from '../../../src/modules/github/http/github-routes';
@@ -29,7 +32,11 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { FakeGithubCli, type FakeGithubCliOptions } from '../../support/mocks/fake-github-cli';
+import {
+  FakeGithubCli,
+  type FakeGithubCliOptions,
+  type RecordedGhCall,
+} from '../../support/mocks/fake-github-cli';
 
 const REPO_OUTPUT = JSON.stringify({
   nameWithOwner: 'mango/mangostudio',
@@ -144,12 +151,14 @@ let restoreAuth: (() => void) | null = null;
  * The old shell-script shim on PATH no longer intercepts anything — the spawn
  * happens on the runtime now — so the facade itself is the seam.
  */
-function createPanelPlugin(overrides: FakeGithubCliOptions = {}) {
+function createPanelPlugin(
+  overrides: FakeGithubCliOptions = {},
+  cache: GithubCache = createGithubCache()
+) {
   const client = new FakeGithubCli({
     ...overrides,
     stdout: { ...DEFAULT_STDOUT, ...overrides.stdout },
   });
-  const cache = createGithubCache();
   return {
     client,
     plugin: createGithubRoutes({
@@ -191,11 +200,12 @@ async function createChatWithWorkdir() {
 function get(
   app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
   path: string,
-  params: Record<string, string>
+  params: Record<string, string>,
+  signal?: AbortSignal
 ) {
   const url = new URL(`http://localhost${path}`);
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return app.handle(new Request(url.toString()));
+  return app.handle(new Request(url.toString(), { signal }));
 }
 
 function post(
@@ -263,6 +273,62 @@ describe('GitHub panel reads', () => {
     // The full per-check array must never reach the client.
     expect(JSON.stringify(payload)).not.toContain('__typename');
   });
+
+  it.each([
+    ['pull request list', '/github/prs', 'pr.list'],
+    ['inbox', '/github/inbox', 'search.prs'],
+  ] as const)(
+    'keeps a shared %s read alive when the client that started it disconnects',
+    async (_name, path, command) => {
+      const { user, chat } = await createChatWithWorkdir();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const joined = Promise.withResolvers<void>();
+      const cache = createGithubCache();
+      let panelReads = 0;
+      const observedCache: GithubCache = {
+        ...cache,
+        read: (scope, variant, load, options) => {
+          const pending = cache.read(scope, variant, load, options);
+          if (/^(?:prs|inbox):/.test(variant) && ++panelReads === 2) joined.resolve();
+          return pending;
+        },
+      };
+      const { plugin, client } = createPanelPlugin(
+        {
+          respond: {
+            // Settles like the real facade: aborting the call's signal kills it.
+            [command]: async ({ signal }: RecordedGhCall) => {
+              started.resolve();
+              const aborted = Promise.withResolvers<never>();
+              signal?.addEventListener('abort', () =>
+                aborted.reject(new GhCliError([command], null, 'GitHub CLI command aborted.', true))
+              );
+              await Promise.race([release.promise, aborted.promise]);
+              return { stdout: DEFAULT_STDOUT[command], stderr: '', exitCode: 0 };
+            },
+          },
+        },
+        observedCache
+      );
+      const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+      restoreAuth = restore;
+      const params: Record<string, string> = path === '/github/prs' ? { chatId: chat.id } : {};
+
+      const disconnecting = new AbortController();
+      const first = get(app, path, params, disconnecting.signal);
+      await started.promise;
+      const second = get(app, path, params);
+      await joined.promise;
+      disconnecting.abort();
+      release.resolve();
+
+      const [, response] = await Promise.all([first, second]);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ state: 'ok' });
+      expect(client.ids().filter((id) => id === command)).toHaveLength(1);
+    }
+  );
 
   it('tells the panel a read-only machine cannot run the write actions', async () => {
     const { user, chat } = await createChatWithWorkdir();
