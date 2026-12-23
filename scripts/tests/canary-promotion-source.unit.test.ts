@@ -20,7 +20,7 @@ const builderName = 'Distribution / Build immutable distribution';
 const startedAt = '2026-11-04T10:00:00Z';
 const completedAt = '2026-11-04T10:05:00Z';
 const runPath = 'runs/100/attempts/3';
-const jobsPath = 'runs/100/jobs?filter=all&per_page=100';
+const jobsPath = 'runs/100/jobs?filter=all&per_page=30';
 const artifactsPath = 'runs/100/artifacts?per_page=100';
 
 function builder(attempt = 1, patch: Record<string, unknown> = {}) {
@@ -374,7 +374,7 @@ test.each([
         const request =
           mode === 'signed-get-failure'
             ? 'GET repos/owner/repo/actions/workflows/ci.yml'
-            : `GET repos/owner/repo/actions/runs/${source.runId}/jobs?filter=all&per_page=100 (all pages)`;
+            : `GET repos/owner/repo/actions/runs/${source.runId}/jobs?filter=all&per_page=30 (all pages)`;
         expect(stderr).toContain(
           `GitHub API ${request}: expected successful gh exit 0 | received: exit 7 | stderr: fixture-signed-url-marker <url>`
         );

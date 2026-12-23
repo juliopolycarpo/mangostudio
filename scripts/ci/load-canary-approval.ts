@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { type CanaryApprovalDependencies, loadCanaryApproval } from '../lib/canary-approval';
+import { canaryDistributionResolutionFailure } from '../lib/canary-approval-diagnostics';
 import { CanaryGitHub } from '../lib/canary-github';
 import type { CanaryDistribution } from '../lib/canary-promotion';
 import type { CanarySource } from '../lib/canary-source';
@@ -133,9 +134,7 @@ async function main(): Promise<void> {
         },
       });
       if (result.exitCode !== 0)
-        throw new Error(
-          'Original CI distribution unavailable: immutable metadata resolution failed; recover original approved bytes or publish the next source version'
-        );
+        throw new Error(canaryDistributionResolutionFailure(result.stderr));
       return await Promise.resolve(
         JSON.parse(readFileSync(planPath, 'utf8')) as CanaryDistribution
       );

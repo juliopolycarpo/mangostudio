@@ -286,7 +286,7 @@ function addApproval(
     started_at: '2026-11-04T10:00:00Z',
     completed_at: '2026-11-04T10:05:00Z',
   };
-  deps.github.pages.set(`${BASE}/actions/runs/${id}/jobs?filter=all&per_page=100|jobs`, [job]);
+  deps.github.pages.set(`${BASE}/actions/runs/${id}/jobs?filter=all&per_page=30|jobs`, [job]);
   deps.github.values.set(`${BASE}/actions/runs/${id}/attempts/${attempt}`, {
     status: 200,
     body: { ...run, run_attempt: attempt },

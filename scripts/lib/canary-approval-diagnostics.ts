@@ -22,6 +22,9 @@ export function canaryApprovalChildFailure(
     reason = 'GitHub authentication refused (HTTP401); verify the job read credentials';
   else if (/\bHTTP\s*403\b/i.test(diagnostics))
     reason = 'GitHub access refused (HTTP403); verify repository and attestation read permissions';
+  else if (/\(HTTP 5\d\d\)/.test(diagnostics))
+    reason =
+      'GitHub read failed with a server error (HTTP 5xx); the approved bytes are not affected, run Canary again';
   else if (workflow)
     // Canary has no input that selects another source, and an older run differs more, not
     // less. The only way forward is a newer green main run, so the reason says that.
@@ -79,4 +82,16 @@ export function canaryApprovalChildFailure(
   else reason = 'Child refusal was not a recognized safe diagnostic; transport details withheld';
   const status = Number.isSafeInteger(exitCode) ? String(exitCode) : 'unknown';
   return `Canary approval ${phase} failed (exit ${status}): ${reason}`;
+}
+
+/**
+ * Why the distribution of the frozen CI run could not be resolved, with the
+ * resolver's own error. {@link canaryApprovalChildFailure} reads this text, so a
+ * GitHub outage is not reported as missing artifacts.
+ * Example: throw new Error(canaryDistributionResolutionFailure(result.stderr)).
+ */
+export function canaryDistributionResolutionFailure(stderr: Uint8Array): string {
+  const text = Buffer.from(stderr.subarray(0, 8192)).toString('utf8');
+  const error = /^error: .*/m.exec(text)?.[0].slice(0, 1024) ?? 'no error was printed';
+  return `Original CI distribution unavailable: immutable metadata resolution failed; recover original approved bytes or publish the next source version | resolver ${error}`;
 }

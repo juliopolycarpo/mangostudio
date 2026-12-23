@@ -16,6 +16,7 @@ import {
   requirePositiveSafeInteger,
   sha256OfBytes,
 } from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 type Response<T> = { readonly status: number; readonly body: T };
 /** Read boundary retaining real status and every page; transport/incomplete reads reject. */
@@ -269,9 +270,7 @@ async function recoverActions(
     if (runNumbers.has(runNumber)) throw new Error(`Ambiguous canary run number ${runNumber}`);
     runNumbers.add(runNumber);
     const latest = requirePositiveSafeInteger(run.run_attempt, 'latest canary attempt');
-    const jobs = (
-      await deps.github.list(`${base}/actions/runs/${runId}/jobs?filter=all&per_page=100`, 'jobs')
-    )
+    const jobs = (await deps.github.list(workflowRunJobsPath(source.repository, runId), 'jobs'))
       .map((rawJob) => requireJsonRecord(rawJob, 'approval job'))
       .filter((job) => job.name === jobName);
     const attempts = new Set<number>();
