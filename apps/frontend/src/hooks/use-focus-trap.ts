@@ -81,7 +81,7 @@ export function onFocusTrapEngaged(listener: () => void): () => void {
 }
 
 export function useFocusTrap(onEscape: () => void) {
-  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+  const [dialog, setDialog] = useState<HTMLElement | null>(null);
 
   // What had focus while the dialog was still being rendered, i.e. what opened
   // it. Read here rather than in the effect below because a control inside the
@@ -144,9 +144,11 @@ export function useFocusTrap(onEscape: () => void) {
       // A native control keeps its selector clause regardless of `tabIndex`, so
       // `<button tabIndex={-1}>` still matches `button:not([disabled])` — filter
       // those back out or Tab can walk past the last real stop and out of the
-      // dialog.
+      // dialog. A control that is not drawn (row actions shown on hover, a
+      // closed `<details>`) cannot take focus either, so as an end of the ring
+      // it would let Tab out or leave Shift+Tab stuck.
       const focusable = [...dialog.querySelectorAll<HTMLElement>(TABBABLE)].filter(
-        (element) => element.tabIndex >= 0
+        (element) => element.tabIndex >= 0 && (element.checkVisibility?.() ?? true)
       );
       const first = focusable[0];
       const last = focusable.at(-1);

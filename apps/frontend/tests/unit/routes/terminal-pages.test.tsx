@@ -16,8 +16,15 @@ import { render, screen, waitFor, within } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 
-function TerminalViewStub({ sessionId }: { sessionId: string }) {
-  return <div data-testid="terminal-view-stub">{sessionId}</div>;
+function TerminalViewStub({ sessionId, onExit }: { sessionId: string; onExit?: () => void }) {
+  return (
+    <>
+      <div data-testid="terminal-view-stub">{sessionId}</div>
+      <button type="button" onClick={() => onExit?.()}>
+        End process
+      </button>
+    </>
+  );
 }
 
 void mock.module('../../../src/features/terminal/TerminalView', () => ({
@@ -357,6 +364,22 @@ describe('/terminal route', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'New terminal' })).toBeDisabled()
     );
+
+    // The hub counts running sessions only, so a process that exits on its own
+    // frees a seat, and nothing but the live view sees it happen.
+    fetchScenario.respondWithJson('GET', '/api/terminals/availability?environmentId=local', {
+      body: {
+        environmentId: 'local',
+        available: true,
+        shells: ['bash'],
+        openSessions: 0,
+        maxSessions: 1,
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open here' }));
+    await user.click(await screen.findByRole('button', { name: 'End process' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New terminal' })).toBeEnabled());
   });
 });
 

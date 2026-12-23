@@ -29,21 +29,19 @@
  * opened from the same strip do not differ in type size.
  */
 
-import { Check, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
 import { type ReactNode, useId, useRef } from 'react';
 
 import { ComposerPopover } from '@/components/ui/ComposerPopover';
-import { type ListboxOption, useListboxSelect } from '@/hooks/use-listbox-select';
-import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
+import { ListboxOptions, type RichListboxOption } from '@/components/ui/ListboxOptions';
+import { useListboxSelect } from '@/hooks/use-listbox-select';
+import { ICON_SM } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
 import { cn } from '@/lib/utils';
 
-export interface ChipSelectOption extends ListboxOption {
-  /** A second line under the label — the vendor's reason, a hostname, a hint. */
-  readonly description?: string;
-}
+export type ChipSelectOption = RichListboxOption;
 
 /** A list taller than half the viewport scrolls, with the thin scrollbar rather than a hidden one. */
 const PANEL_SCROLL = 'app-scrollbar max-h-[50vh] overflow-y-auto p-1';
@@ -111,51 +109,15 @@ export function ChipSelect({
 
   // The rows are the same whichever side the panel opens on.
   const list = (
-    <div
-      id={listId}
-      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox renders rich options a native select cannot contain.
-      role="listbox"
-      aria-label={ariaLabel}
-    >
-      {options.map((option, index) => {
-        const isSelected = option.value === value;
-        return (
-          <button
-            key={option.value}
-            id={`${listId}-${index}`}
-            type="button"
-            // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox option carries rich content and selection behavior.
-            role="option"
-            aria-selected={isSelected}
-            // Focus stays on the trigger and the cursor travels by
-            // `aria-activedescendant`, so the options must not also be
-            // their own tab stops.
-            tabIndex={-1}
-            disabled={option.disabled}
-            onClick={() => commit(option)}
-            onMouseEnter={() => setActiveIndex(index)}
-            className={cn(
-              'flex min-h-8 w-full items-start justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-              index === activeIndex && !option.disabled && 'bg-fill-hover',
-              isSelected && 'bg-fill-selected'
-            )}
-          >
-            <span className="min-w-0 flex-1">
-              <span className={cn('block truncate', isSelected ? 'font-medium' : '')}>
-                {option.label}
-              </span>
-              {option.description ? (
-                <span className="mt-0.5 block text-xs text-fg-muted">{option.description}</span>
-              ) : null}
-            </span>
-            {isSelected ? (
-              <Check size={ICON_MD} className="mt-0.5 shrink-0 text-accent-fg" />
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
+    <ListboxOptions
+      listId={listId}
+      ariaLabel={ariaLabel}
+      value={value}
+      options={options}
+      activeIndex={activeIndex}
+      onActivate={setActiveIndex}
+      onCommit={commit}
+    />
   );
 
   return (

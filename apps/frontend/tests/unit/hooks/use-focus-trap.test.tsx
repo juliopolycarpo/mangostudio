@@ -149,6 +149,22 @@ describe('useFocusTrap with a tabIndex={-1} control after the last real stop', (
   });
 });
 
+describe('useFocusTrap with a control that is not drawn', () => {
+  it('ends the ring on the last visible stop', () => {
+    render(<DialogWithSkippedButton onEscape={jest.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    const hidden = document.createElement('button');
+    hidden.checkVisibility = () => false;
+    dialog.append(hidden);
+    const first = screen.getByRole('button', { name: 'First' });
+
+    dialog.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+
+    expect(document.activeElement).toBe(first);
+  });
+});
+
 /**
  * A field the dialog exists to edit grabs focus as it mounts (`autoFocus`), a
  * beat before the trap's own "focus the dialog" step. The trap must not undo it,

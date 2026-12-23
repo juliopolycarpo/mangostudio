@@ -21,22 +21,20 @@
  * Usage: <Select id="language" value={locale} options={locales} onChange={setLocale} />
  */
 
-import { Check, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
-import { useEffect, useId, useRef } from 'react';
+import { useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
+import { ListboxOptions, type RichListboxOption } from '@/components/ui/ListboxOptions';
 import { useAnchoredPosition } from '@/hooks/use-anchored-position';
-import { type ListboxOption, useListboxSelect } from '@/hooks/use-listbox-select';
+import { useListboxSelect } from '@/hooks/use-listbox-select';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
 import { cn } from '@/lib/utils';
 
-export interface SelectOption extends ListboxOption {
-  /** A second line under the label — a model's provider, a hint, a warning. */
-  readonly description?: string;
-}
+export type SelectOption = RichListboxOption;
 
 interface SelectProps {
   readonly value: string;
@@ -84,17 +82,6 @@ export function Select({
     handleKeyDown,
   } = useListboxSelect({ value, options, onChange, disabled });
   const position = useAnchoredPosition(triggerRef, open, PANEL_MAX_HEIGHT);
-
-  // Focus never leaves the trigger, so nothing scrolls the panel on its own:
-  // past the sixth row of a capped list the cursor moves and the page does
-  // not, which is the one thing the native popup always got right. `nearest`
-  // is a no-op for a row already in view, so hovering does not yank the list.
-  // `useId` values contain characters a CSS selector cannot carry, hence
-  // `getElementById` rather than `querySelector`.
-  useEffect(() => {
-    if (!open || activeIndex < 0) return;
-    document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [open, activeIndex, listId]);
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- the keys are handled for the combobox trigger and the options it owns, both inside this wrapper.
@@ -148,58 +135,15 @@ export function Select({
               }}
               className="app-scrollbar dropdown-panel overflow-y-auto p-1"
             >
-              <div
-                id={listId}
-                // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox renders rich options a native select cannot contain.
-                role="listbox"
-                aria-label={ariaLabel}
-              >
-                {options.map((option, index) => {
-                  const isSelected = option.value === value;
-                  return (
-                    <button
-                      key={option.value}
-                      id={`${listId}-${index}`}
-                      type="button"
-                      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The custom listbox option carries rich content and selection behavior.
-                      role="option"
-                      aria-selected={isSelected}
-                      // Focus stays on the trigger and the cursor travels by
-                      // `aria-activedescendant`, so the options must not also be
-                      // their own tab stops.
-                      tabIndex={-1}
-                      disabled={option.disabled}
-                      onClick={() => commit(option)}
-                      onMouseEnter={() => setActiveIndex(index)}
-                      className={cn(
-                        'flex min-h-8 w-full items-start justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-sm transition-colors',
-                        'disabled:cursor-not-allowed disabled:opacity-50',
-                        index === activeIndex && !option.disabled && 'bg-fill-hover',
-                        isSelected && 'bg-fill-selected'
-                      )}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span
-                          className={cn(
-                            'block truncate',
-                            isSelected ? 'font-medium text-fg' : 'text-fg'
-                          )}
-                        >
-                          {option.label}
-                        </span>
-                        {option.description ? (
-                          <span className="mt-0.5 block text-xs leading-relaxed text-fg-muted">
-                            {option.description}
-                          </span>
-                        ) : null}
-                      </span>
-                      {isSelected ? (
-                        <Check size={ICON_MD} className="mt-0.5 shrink-0 text-accent-fg" />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
+              <ListboxOptions
+                listId={listId}
+                ariaLabel={ariaLabel}
+                value={value}
+                options={options}
+                activeIndex={activeIndex}
+                onActivate={setActiveIndex}
+                onCommit={commit}
+              />
             </motion.div>
           ) : null}
         </AnimatePresence>,

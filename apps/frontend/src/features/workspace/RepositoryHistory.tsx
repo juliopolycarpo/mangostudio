@@ -136,17 +136,40 @@ function CommitDetails({
   readonly onBack: () => void;
   readonly onOpenDiff: (selection: DiffSelection) => void;
 }) {
-  const { t, locale } = useI18n(gitMessages);
-  if (loading) {
-    return <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />;
-  }
-  if (!commit || !files) return <Callout tone="danger" title={t.git.history.loadError} />;
+  const { t } = useI18n(gitMessages);
   return (
     <section aria-label={t.git.history.commitDetails} className="space-y-3">
+      {/* Drawn in every state: the list is hidden while a commit is selected, so
+          this is the only way back from one that is loading or failed to. */}
       <Button type="button" variant="subtle" size="sm" onClick={onBack} className="-ml-2">
         <ArrowLeft size={ICON_SM} />
         {t.git.history.back}
       </Button>
+      {loading ? (
+        <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />
+      ) : commit && files ? (
+        <CommitBody commit={commit} files={files} hash={hash} onOpenDiff={onOpenDiff} />
+      ) : (
+        <Callout tone="danger" title={t.git.history.loadError} />
+      )}
+    </section>
+  );
+}
+
+function CommitBody({
+  hash,
+  commit,
+  files,
+  onOpenDiff,
+}: {
+  readonly hash: string;
+  readonly commit: GitCommitSummary;
+  readonly files: readonly GitCommitFile[];
+  readonly onOpenDiff: (selection: DiffSelection) => void;
+}) {
+  const { t, locale } = useI18n(gitMessages);
+  return (
+    <>
       <Card padded={false} className="p-3">
         <p className="text-sm font-semibold text-fg">{commit.subject}</p>
         <p className="mt-1 text-xs text-fg-muted">
@@ -189,7 +212,7 @@ function CommitDetails({
           </li>
         ))}
       </RowList>
-    </section>
+    </>
   );
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import type { TerminalSession } from '@mangostudio/shared/terminal';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { SessionTabs, type SessionTabsProps } from '../../../../src/features/terminal/SessionTabs';
@@ -86,7 +86,10 @@ describe('SessionTabs', () => {
     await user.dblClick(screen.getByRole('tab', { name: 'Server' }));
     const input = screen.getByRole('textbox', { name: 'Terminal name' });
     expect(input).toHaveValue('Server');
-    await user.type(input, 'x{Escape}');
+    await user.type(input, 'x');
+    // `false` is a prevented event: the mobile drawer around the tabs reads that
+    // as an answered Escape and stays open.
+    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
     expect(screen.queryByRole('textbox')).toBeNull();
 
     await user.dblClick(screen.getByRole('tab', { name: 'Server' }));
