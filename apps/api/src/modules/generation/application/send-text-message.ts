@@ -13,6 +13,7 @@ import { getOwnedChatOrThrow } from '../../chats/domain/chat-ownership';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
 import { expandNativeSlashCommand } from '../../library/application/native-command-expansion';
 import { loadHistory } from '../../messages/infrastructure/message-repository';
+import { getProviderSettings } from '../../provider-settings/infrastructure/provider-settings-repository';
 import {
   persistAiResponse,
   persistUserMessage,
@@ -98,6 +99,7 @@ export async function sendTextMessage(
     modelName: modelId,
     purpose: 'text',
   });
+  const providerSettings = await getProviderSettings(db, input.userId, provider.providerType);
 
   const now = Date.now();
   const userMsgId = generateId();
@@ -148,6 +150,11 @@ export async function sendTextMessage(
       systemPrompt: input.systemPrompt,
       modelName: modelId,
       signal: input.signal,
+      generationConfig: {
+        thinkingEnabled: providerSettings.thinkingEnabled ?? true,
+        reasoningEffort: providerSettings.reasoningEffort ?? 'medium',
+        maxOutputTokens: providerSettings.maxOutputTokens,
+      },
       attachments: runtimeAttachments,
       modelCapabilities: capabilities,
     });
