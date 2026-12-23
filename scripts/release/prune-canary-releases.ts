@@ -159,7 +159,10 @@ async function listReleases(): Promise<readonly ReleaseListEntry[]> {
 }
 
 async function main(): Promise<void> {
-  const { flags, values, positional } = parseArgs({ valueFlags: ['--keep'] });
+  const { flags, values, positional } = parseArgs({
+    booleanFlags: ['--dry-run'],
+    valueFlags: ['--keep'],
+  });
   if (flags['--help']) printHelp();
   assertNoUnexpectedArguments(positional);
 
@@ -186,6 +189,7 @@ async function main(): Promise<void> {
       throw new Error(`Could not delete the canary release ${entry.tagName}.`);
     }
   }
+  if (flags['--dry-run']) return;
   success(`Pruned ${stale.length} canary release(s), keeping the newest ${keep}.`);
 }
 

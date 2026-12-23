@@ -1,11 +1,28 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
+import { ROOT_DIR } from '../lib/config';
 import {
   deleteArgs,
   listArgs,
   type ReleaseListEntry,
   selectCanaryReleasesToPrune,
 } from '../release/prune-canary-releases';
+import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+
+// Lists one stale canary and records every call, so a deletion is visible.
+const FAKE_GH = `import { appendFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+appendFileSync(process.env.GH_LOG, args.join(' ') + '\\n');
+if (args[1] === 'list') {
+  console.log(JSON.stringify([
+    { tagName: 'v0.1.1-canary.2222222', isPrerelease: true, isDraft: false, createdAt: '2026-09-12T00:00:00Z' },
+    { tagName: 'v0.1.1-canary.1111111', isPrerelease: true, isDraft: false, createdAt: '2026-09-11T00:00:00Z' },
+  ]));
+}
+`;
 
 function canary(
   tagName: string,
@@ -126,6 +143,49 @@ describe('selectCanaryReleasesToPrune', () => {
 
   test('refuses a negative keep-window rather than deleting everything', () => {
     expect(() => selectCanaryReleasesToPrune([], -1)).toThrow(/must not be negative/);
+  });
+});
+
+describe('prune-canary-releases.ts command line', () => {
+  const directories: string[] = [];
+  afterEach(() => {
+    for (const directory of directories.splice(0)) removeFakeCliDirectory(directory);
+  });
+
+  function prune(args: readonly string[]) {
+    const directory = mkdtempSync(join(tmpdir(), 'mango-prune-canary-'));
+    directories.push(directory);
+    installFakeCli(directory, 'gh', FAKE_GH);
+    const log = join(directory, 'gh.log');
+    const result = Bun.spawnSync(
+      [process.execPath, join(ROOT_DIR, 'scripts/release/prune-canary-releases.ts'), ...args],
+      {
+        env: { ...fakeCliEnvironment(directory), GH_LOG: log },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      }
+    );
+    return {
+      exitCode: result.exitCode,
+      output: result.stdout.toString() + result.stderr.toString(),
+      ghCalls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [],
+    };
+  }
+
+  test('--dry-run names the stale release and deletes nothing', () => {
+    const { exitCode, output, ghCalls } = prune(['--dry-run', '--keep', '1']);
+
+    expect(output).toContain('Would delete v0.1.1-canary.1111111');
+    expect(ghCalls).toEqual([listArgs().slice(1).join(' ')]);
+    expect(output).not.toContain('Pruned');
+    expect(exitCode).toBe(0);
+  });
+
+  test('without --dry-run deletes the stale release', () => {
+    const { exitCode, ghCalls } = prune(['--keep', '1']);
+
+    expect(ghCalls.slice(1)).toEqual(['release delete v0.1.1-canary.1111111 --yes --cleanup-tag']);
+    expect(exitCode).toBe(0);
   });
 });
 
