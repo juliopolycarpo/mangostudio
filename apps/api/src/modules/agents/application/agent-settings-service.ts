@@ -44,8 +44,33 @@ export async function listAgentProfiles(
   return { agents: [...builtIns, ...listMarkdownAgentProfiles()] };
 }
 
-// Migrated from ESLint
+/**
+ * The agent as a turn runs it. A Default agent without a prompt of its own uses
+ * the "Default text system prompt" setting, read here on every turn so a change
+ * to the setting reaches the next one.
+ *
+ * // Usage: const profile = await getAgentProfile(db, userId, 'default');
+ */
 export async function getAgentProfile(
+  db: Kysely<Database>,
+  userId: string,
+  rawAgentId: string
+): Promise<AgentProfile> {
+  const profile = await getEditableAgentProfile(db, userId, rawAgentId);
+  if (profile.id !== 'default' || profile.systemPrompt.trim()) return profile;
+
+  const { promptSettings } = await getAppSettings(db, userId);
+  return { ...profile, systemPrompt: promptSettings.textSystemPrompt };
+}
+
+/**
+ * The agent as the settings pages show and save it. The Default agent's prompt
+ * is only its own: filling in the setting here would make the next save store a
+ * copy that no longer follows it.
+ *
+ * // Usage: return getEditableAgentProfile(db, userId, params.agentId);
+ */
+export async function getEditableAgentProfile(
   db: Kysely<Database>,
   userId: string,
   rawAgentId: string
@@ -151,14 +176,6 @@ async function synthesizeBuiltInProfile(
 
   return {
     ...baseProfile,
-    // The app-level text system prompt has no other home now that the
-    // tool-less `chat` profile is gone; `default` is the only built-in that
-    // runs every turn, so it is the one place a user's configured prompt
-    // must keep landing.
-    systemPrompt:
-      agentId === 'default'
-        ? appSettings.promptSettings.textSystemPrompt
-        : baseProfile.systemPrompt,
     thinkingEnabled: appSettings.thinkingEnabled,
     reasoningEffort: appSettings.reasoningEffort,
     maxToolIterations: appSettings.maxToolIterations,

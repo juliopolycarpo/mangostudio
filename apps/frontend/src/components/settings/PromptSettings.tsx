@@ -2,6 +2,7 @@ import type {
   PromptSettings as PromptSettingsData,
   RuleFileSetting,
 } from '@mangostudio/shared/prompt-rules';
+import { Link } from '@tanstack/react-router';
 import { FileText, Plus } from 'lucide-react';
 import { useCallback } from 'react';
 
@@ -9,7 +10,8 @@ import { RuleFileRows } from '@/components/settings/RuleFileRows';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
-import { Button } from '@/components/ui/Button';
+import { Button, buttonClassName } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Textarea } from '@/components/ui/Textarea';
 import { useI18n } from '@/hooks/use-i18n';
@@ -17,6 +19,8 @@ import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
 interface PromptSettingsProps {
   promptSettings: PromptSettingsData;
+  /** The Default agent's own prompt replaces the text system prompt, so the page says so. */
+  defaultAgentHasOwnPrompt?: boolean;
   onTextSystemPromptChange: (value: string) => void;
   onImageSystemPromptChange: (value: string) => void;
   onUpdateRuleFile: (id: string, updates: Partial<RuleFileSetting>) => void;
@@ -26,6 +30,7 @@ interface PromptSettingsProps {
 
 export function PromptSettings({
   promptSettings,
+  defaultAgentHasOwnPrompt = false,
   onTextSystemPromptChange,
   onImageSystemPromptChange,
   onUpdateRuleFile,
@@ -69,7 +74,12 @@ export function PromptSettings({
   return (
     <SettingsPage title={t.settings.tabs.prompts} description={s.description}>
       <SettingsSection title={s.defaultPromptsLabel}>
-        <SettingsRow label={s.textSystemPromptLabel} htmlFor="text-system-prompt" layout="stacked">
+        <SettingsRow
+          label={s.textSystemPromptLabel}
+          hint={s.textSystemPromptHint}
+          htmlFor="text-system-prompt"
+          layout="stacked"
+        >
           <Textarea
             id="text-system-prompt"
             value={promptSettings.textSystemPrompt}
@@ -77,6 +87,20 @@ export function PromptSettings({
             placeholder={s.textSystemPromptPlaceholder}
             rows={4}
           />
+          {defaultAgentHasOwnPrompt ? (
+            <Callout
+              tone="info"
+              className="mt-3"
+              title={s.defaultAgentOwnPromptTitle}
+              action={
+                <Link to="/settings/agents" className={buttonClassName('secondary', 'sm')}>
+                  {s.openAgents}
+                </Link>
+              }
+            >
+              {s.defaultAgentOwnPromptHint}
+            </Callout>
+          ) : null}
         </SettingsRow>
         <SettingsRow
           label={s.imageSystemPromptLabel}

@@ -112,9 +112,17 @@ Controls system prompts and rule file configuration:
 - `claudeMd` — Content from `CLAUDE.md` used as prompt injection.
 - `customRules` — User-defined rule files with path, enabled state, injection role, and send frequency.
 
-In a text chat the base is the selected agent's own system prompt. `textSystemPrompt` is the
-prompt of the built-in Default agent until that agent is saved with a prompt of its own. The
-enabled rule files are added to whichever agent runs the chat. "First prompt" means the first
+In a text chat the base is the selected agent's own system prompt. The built-in Default agent
+uses `textSystemPrompt` while its own prompt is empty. It is read on every turn, so a change
+reaches the next message, whatever else was saved on the agent. A prompt written on the Default
+agent replaces `textSystemPrompt` until it is cleared, and the Prompts page says so. The agent
+endpoints return only the agent's own prompt: an empty `systemPrompt` on `default` means it
+follows the setting. No other agent uses `textSystemPrompt`.
+
+Versions before this rule copied `textSystemPrompt` into the Default agent whenever the agent was
+saved. Such a copy counts as the agent's own prompt; clear it once to follow the setting again.
+
+The enabled rule files are added to whichever agent runs the chat. "First prompt" means the first
 user message of the chat, image requests included.
 
 Rule files are not added to:

@@ -193,6 +193,9 @@ function AgentBehaviorSection({
   onDraftChange,
 }: AgentBehaviorSectionProps) {
   const id = useId();
+  // Only the Default agent falls back to the text system prompt setting.
+  const emptyPromptHint =
+    draft.id === 'default' ? labels.systemPromptDefaultAgentHint : labels.systemPromptEmptyHint;
   return (
     <AgentEditorSection title={labels.sectionBehavior}>
       {/* An empty prompt is a real value (the built-in Default ships with one), so
@@ -200,7 +203,7 @@ function AgentBehaviorSection({
       <SettingsField
         label={labels.systemPrompt}
         htmlFor={`${id}-prompt`}
-        hint={draft.systemPrompt.trim() ? undefined : labels.systemPromptEmptyHint}
+        hint={draft.systemPrompt.trim() ? undefined : emptyPromptHint}
       >
         <Textarea
           id={`${id}-prompt`}

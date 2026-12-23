@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { createLazyFileRoute } from '@tanstack/react-router';
 
 import { PromptSettings } from '@/components/settings/PromptSettings';
+import { agentSettingsListQueryOptions } from '@/features/settings/agents/queries';
 import { useApp } from '@/lib/app-context';
 
 export const Route = createLazyFileRoute('/_authenticated/settings/prompts')({
@@ -9,10 +11,13 @@ export const Route = createLazyFileRoute('/_authenticated/settings/prompts')({
 
 function PromptSettingsRoute() {
   const app = useApp();
+  const { data } = useQuery(agentSettingsListQueryOptions());
+  const defaultAgent = data?.agents.find((agent) => agent.id === 'default');
 
   return (
     <PromptSettings
       promptSettings={app.settings.promptSettings}
+      defaultAgentHasOwnPrompt={Boolean(defaultAgent?.systemPrompt.trim())}
       onTextSystemPromptChange={app.settings.setTextSystemPrompt}
       onImageSystemPromptChange={app.settings.setImageSystemPrompt}
       onUpdateRuleFile={app.settings.updateRuleFileSetting}

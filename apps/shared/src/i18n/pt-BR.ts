@@ -670,6 +670,12 @@ export const messages = {
       customRulesDescription:
         'Adicione caminhos para arquivos .md personalizados que serão incluídos nas requisições.',
       textSystemPromptLabel: 'System prompt de texto padrão',
+      textSystemPromptHint:
+        'Usado pelo agente Default nos chats de texto enquanto ele não tem um system prompt próprio. Os outros agentes usam só o deles.',
+      defaultAgentOwnPromptTitle: 'O agente Default tem um system prompt próprio',
+      defaultAgentOwnPromptHint:
+        'Os chats dele usam esse prompt, então mudanças aqui não chegam a eles. Limpe o prompt do agente Default para usar este.',
+      openAgents: 'Abrir agentes',
       textSystemPromptPlaceholder:
         'ex. Você é um parceiro criativo útil. Seja conciso e perspicaz…',
       imageSystemPromptLabel: 'System prompt de imagem padrão',
@@ -712,6 +718,8 @@ export const messages = {
       systemPrompt: 'System prompt',
       systemPromptEmptyHint:
         'Sem instruções: o modelo recebe só os seus arquivos de regras, a pasta de trabalho, as skills e as tarefas. O texto daqui vem antes delas.',
+      systemPromptDefaultAgentHint:
+        'Enquanto estiver vazio, o agente usa o "System prompt de texto padrão" das configurações de Prompts.',
       model: 'Modelo sobrescrito',
       modelDefaultOption: 'Usar o modelo padrão do agente',
       thinking: 'Ativar raciocínio',
