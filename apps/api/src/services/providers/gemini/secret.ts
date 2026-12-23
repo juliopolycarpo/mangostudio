@@ -84,7 +84,8 @@ export async function getResolvedGeminiApiKey(
 ): Promise<string> {
   try {
     return await geminiSecretService.resolveApiKey(userId, requestedModel);
-  } catch {
-    throw new GeminiApiKeyMissingError();
+  } catch (error) {
+    if (error instanceof ProviderApiKeyMissingError) throw new GeminiApiKeyMissingError();
+    throw error;
   }
 }
