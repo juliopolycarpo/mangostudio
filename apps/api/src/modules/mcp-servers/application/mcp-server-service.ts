@@ -17,21 +17,12 @@ import {
   getMcpClient,
   getMcpRuntimeStatus,
 } from '../../../services/mcp/connection-manager';
-import {
-  listMcpHeaderNames,
-  persistMcpHeaders,
-  removeMcpHeaders,
-} from '../../../services/mcp/header-secrets';
+import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import {
   parseJsonStringArray,
   parseJsonStringRecord,
   toMcpRuntimeConfig,
 } from '../../../services/mcp/runtime-config';
-import {
-  listMcpSecretEnvNames,
-  persistMcpSecretEnv,
-  removeMcpSecretEnv,
-} from '../../../services/mcp/stdio-env-secrets';
 import { generateId } from '../../../utils/id';
 import { environmentRepository } from '../../environments/infrastructure/environment-repository';
 import { assertTransportInvariants, McpServerError } from '../domain/mcp-server';
@@ -68,8 +59,8 @@ export async function createMcpServer(
   const now = Date.now();
   const id = generateId();
   try {
-    if (stdio && body.secretEnv) await persistMcpSecretEnv(id, body.secretEnv);
-    if (!stdio && body.headers) await persistMcpHeaders(id, body.headers);
+    if (stdio && body.secretEnv) await mcpEnvSecrets.persist(id, body.secretEnv);
+    if (!stdio && body.headers) await mcpHeaderSecrets.persist(id, body.headers);
     await insertMcpServerRow(db, {
       id,
       userId,
@@ -87,7 +78,7 @@ export async function createMcpServer(
       updatedAt: now,
     });
   } catch (error) {
-    await Promise.all([removeMcpHeaders(id), removeMcpSecretEnv(id)]);
+    await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
     throw error;
   }
 
@@ -136,11 +127,11 @@ export async function updateMcpServer(
   // drop the other one whenever the body switches transport, so a token never
   // lingers in the secret store unused.
   if (merged.transport === 'http') {
-    if (body.headers !== undefined) await persistMcpHeaders(id, body.headers);
-    if (body.transport === 'http') await removeMcpSecretEnv(id);
+    if (body.headers !== undefined) await mcpHeaderSecrets.persist(id, body.headers);
+    if (body.transport === 'http') await mcpEnvSecrets.remove(id);
   } else {
-    if (body.secretEnv !== undefined) await persistMcpSecretEnv(id, body.secretEnv);
-    if (body.transport === 'stdio') await removeMcpHeaders(id);
+    if (body.secretEnv !== undefined) await mcpEnvSecrets.persist(id, body.secretEnv);
+    if (body.transport === 'stdio') await mcpHeaderSecrets.remove(id);
   }
 
   return toPublicServer(userId, await requireMcpServerRow(db, userId, id));
@@ -153,7 +144,7 @@ export async function removeMcpServer(
 ): Promise<DeleteMcpServerResponse> {
   await requireMcpServerRow(db, userId, id);
   await deleteMcpServerRow(db, userId, id);
-  await Promise.all([removeMcpHeaders(id), removeMcpSecretEnv(id)]);
+  await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
   await disposeMcpServer(userId, id);
   return { ok: true };
 }
@@ -230,9 +221,9 @@ async function toPublicServer(userId: string, row: McpServerSelect): Promise<Mcp
     command: row.command,
     args: parseJsonStringArray(row.argsJson),
     env: parseJsonStringRecord(row.envJson),
-    secretEnvNames: row.transport === 'stdio' ? await listMcpSecretEnvNames(row.id) : [],
+    secretEnvNames: row.transport === 'stdio' ? await mcpEnvSecrets.listNames(row.id) : [],
     url: row.url,
-    headerNames: row.transport === 'http' ? await listMcpHeaderNames(row.id) : [],
+    headerNames: row.transport === 'http' ? await mcpHeaderSecrets.listNames(row.id) : [],
     enabled: row.enabled !== 0,
     timeoutMs: row.timeoutMs,
     status: runtime.status,
