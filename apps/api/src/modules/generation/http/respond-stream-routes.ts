@@ -1,20 +1,16 @@
 /**
  * SSE streaming route: thin transport adapter over stream-text-turn.
- * Responsible for pre-flight HTTP errors, SSE framing, heartbeats, abort handling,
- * and error serialization.
+ * Responsible for pre-flight HTTP errors and turn registration; the SSE framing,
+ * heartbeats and disconnect handling are in `turn-event-stream.ts`.
  */
 
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type RespondStreamBody, RespondStreamBodySchema } from '@mangostudio/shared/generation';
 import { OperationIdSchema, OperationReceiptSchema } from '@mangostudio/shared/operations';
-import type { SSEErrorEvent } from '@mangostudio/shared/streaming';
 import { type Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
-import { environmentUnavailableBody } from '../../../lib/environment-unavailable';
-import { getErrorCode } from '../../../lib/error-code';
-import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from '../../../lib/hub-connection-limits';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   getProvider,
@@ -68,7 +64,7 @@ import {
   TurnRecoveryValidationError,
 } from '../application/turn-recovery';
 import { modelUnavailableResponse } from './model-unavailable-response';
-import { sseEvent, toSsePayload } from './turn-sse-events';
+import { turnEventStreamResponse } from './turn-event-stream';
 
 /**
  * The refusal a turn-recovery failure answers with, or `undefined` for an error
@@ -252,99 +248,41 @@ async function respondStream(
     }
   }
 
-  // `abortController.signal.aborted` also goes true for an in-place Stop
-  // (`cancelActiveTurn` aborts the same signal from a separate request),
-  // which leaves this connection open and its controller writable. Only
-  // the ReadableStream's own `cancel()` means the browser is gone and
-  // `controller.enqueue` would throw, so trailing events a cancelled
-  // turn still yields — like `image_generation_failed` for the images it
-  // never reached — must gate on this instead of the abort signal.
-  let clientDisconnected = false;
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      const heartbeat = setInterval(() => {
-        try {
-          controller.enqueue(SSE_KEEPALIVE_FRAME);
-        } catch {
-          // Controller may already be closed
-        }
-      }, SSE_KEEPALIVE_INTERVAL_MS);
-
-      try {
-        for await (const event of streamTextTurn(
-          {
-            chatId: body.chatId,
-            userId,
-            admittedChat: admission?.chat,
-            onUserCancelled: admission?.onUserCancelled,
-            prompt: reservedRecovery?.effectivePrompt ?? body.prompt,
-            attachmentIds,
-            model: resolvedModel.modelId,
-            systemPrompt: body.systemPrompt,
-            promptSettings: body.promptSettings,
-            thinkingEnabled: body.thinkingEnabled ?? body.thinkingVisibility !== 'off',
-            reasoningEffort: body.reasoningEffort,
-            maxToolIterations: body.maxToolIterations,
-            contextSettings: body.contextSettings,
-            toolIntent: body.toolIntent,
-            agentId: resolvedAgent.agentId,
-            resolvedAgentProfile: resolvedAgent.profile,
-            signal: abortController.signal,
-            resolvedModel,
-            preparedTurn: reservedRecovery
-              ? {
-                  userMessageId: reservedRecovery.userMessageId,
-                  assistantMessageId: reservedRecovery.assistantMessageId,
-                  checkpoint: reservedRecovery.checkpoint,
-                }
-              : undefined,
-            onTurnPrepared: registerTurn,
-          },
-          db
-        )) {
-          if (!clientDisconnected) {
-            controller.enqueue(sseEvent(toSsePayload(event)));
-          }
-        }
-      } catch (err) {
-        if (!abortController.signal.aborted) {
-          // A connect failure carries the same fixed text and code the JSON routes
-          // answer 503 with, not the manager's diagnostic (paths, usernames).
-          const unavailable = environmentUnavailableBody(err);
-          const message =
-            unavailable?.error ?? (err instanceof Error ? err.message : 'Stream generation failed');
-          const code = unavailable?.code ?? getErrorCode(err);
-          const errorEvent: SSEErrorEvent = {
-            type: 'error',
-            error: message,
-            ...(code ? { code } : {}),
-            done: true,
-          };
-          controller.enqueue(sseEvent(errorEvent));
-        }
-      } finally {
-        clearInterval(heartbeat);
-        unregisterTurn();
-        try {
-          controller.close();
-        } catch {
-          // The browser may already have cancelled the stream.
-        }
-      }
-    },
-    cancel() {
-      clientDisconnected = true;
-      abortController.abort('client_disconnect');
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
+  return turnEventStreamResponse({
+    events: streamTextTurn(
+      {
+        chatId: body.chatId,
+        userId,
+        admittedChat: admission?.chat,
+        onUserCancelled: admission?.onUserCancelled,
+        prompt: reservedRecovery?.effectivePrompt ?? body.prompt,
+        attachmentIds,
+        model: resolvedModel.modelId,
+        systemPrompt: body.systemPrompt,
+        promptSettings: body.promptSettings,
+        thinkingEnabled: body.thinkingEnabled ?? body.thinkingVisibility !== 'off',
+        reasoningEffort: body.reasoningEffort,
+        maxToolIterations: body.maxToolIterations,
+        contextSettings: body.contextSettings,
+        toolIntent: body.toolIntent,
+        agentId: resolvedAgent.agentId,
+        resolvedAgentProfile: resolvedAgent.profile,
+        signal: abortController.signal,
+        resolvedModel,
+        preparedTurn: reservedRecovery
+          ? {
+              userMessageId: reservedRecovery.userMessageId,
+              assistantMessageId: reservedRecovery.assistantMessageId,
+              checkpoint: reservedRecovery.checkpoint,
+            }
+          : undefined,
+        onTurnPrepared: registerTurn,
+      },
+      db
+    ),
+    abortController,
+    onSettled: unregisterTurn,
+    fallbackError: 'Stream generation failed',
   });
 }
 
