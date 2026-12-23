@@ -1,6 +1,5 @@
 import {
   type AddWorktreeBody,
-  type CommitResponse,
   type DiscardPathsBody,
   type GenerateCommitMessageResponse,
   type GitBranchesResponse,
@@ -10,10 +9,8 @@ import {
   type GitHistoryResponse,
   type GitPushBody,
   type GitRepoState,
-  type GitStatus,
   type GitSummary,
   type GitWorktreeListResponse,
-  type InitRepoResponse,
   type RemoveWorktreeBody,
   type StashListResponse,
 } from '@mangostudio/shared/git';
@@ -537,48 +534,45 @@ function scheduleGitScopeInvalidation(
   return coalescer.schedule(chatId, scopes);
 }
 
-export function useInitRepo(chatId: string) {
+/** A git write that refreshes the slices `gitWriteScopes[write]` says it changed. */
+function useGitWrite<Result, Input = void>(
+  chatId: string,
+  write: keyof typeof gitWriteScopes,
+  request: (input: Input) => Promise<Result>
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (): Promise<InitRepoResponse> => unwrapApi(client.api.git.init.post({ chatId })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.init),
+    mutationFn: (input: Input) => request(input),
+    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]),
   });
+}
+
+export function useInitRepo(chatId: string) {
+  return useGitWrite(chatId, 'init', () => unwrapApi(client.api.git.init.post({ chatId })));
 }
 
 export function useStagePaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (selection: GitPathSelection): Promise<GitStatus> =>
-      unwrapApi(client.api.git.stage.post({ chatId, ...selection })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stage),
-  });
+  return useGitWrite(chatId, 'stage', (selection: GitPathSelection) =>
+    unwrapApi(client.api.git.stage.post({ chatId, ...selection }))
+  );
 }
 
 export function useUnstagePaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (selection: GitPathSelection): Promise<GitStatus> =>
-      unwrapApi(client.api.git.unstage.post({ chatId, ...selection })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.unstage),
-  });
+  return useGitWrite(chatId, 'unstage', (selection: GitPathSelection) =>
+    unwrapApi(client.api.git.unstage.post({ chatId, ...selection }))
+  );
 }
 
 export function useDiscardPaths(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: GitDiscardSelection): Promise<GitStatus> =>
-      unwrapApi(client.api.git.discard.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.discard),
-  });
+  return useGitWrite(chatId, 'discard', (input: GitDiscardSelection) =>
+    unwrapApi(client.api.git.discard.post({ chatId, ...input }))
+  );
 }
 
 export function useCommit(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CommitInput): Promise<CommitResponse> =>
-      unwrapApi(client.api.git.commit.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.commit),
-  });
+  return useGitWrite(chatId, 'commit', (input: CommitInput) =>
+    unwrapApi(client.api.git.commit.post({ chatId, ...input }))
+  );
 }
 
 export function useGenerateCommitMessage(chatId: string) {
@@ -597,39 +591,27 @@ export function useGitStashes(chatId: string) {
 }
 
 export function useStashSave(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: StashSaveInput): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.stash.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashSave),
-  });
+  return useGitWrite(chatId, 'stashSave', (input: StashSaveInput) =>
+    unwrapApi(client.api.git.stash.post({ chatId, ...input }))
+  );
 }
 
 export function useStashPop(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: StashPopInput): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.stash.pop.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashPop),
-  });
+  return useGitWrite(chatId, 'stashPop', (input: StashPopInput) =>
+    unwrapApi(client.api.git.stash.pop.post({ chatId, ...input }))
+  );
 }
 
 export function useStashApply(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: StashPopInput): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.stash.apply.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashApply),
-  });
+  return useGitWrite(chatId, 'stashApply', (input: StashPopInput) =>
+    unwrapApi(client.api.git.stash.apply.post({ chatId, ...input }))
+  );
 }
 
 export function useStashDrop(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: StashPopInput): Promise<StashListResponse> =>
-      unwrapApi(client.api.git.stash.drop.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.stashDrop),
-  });
+  return useGitWrite(chatId, 'stashDrop', (input: StashPopInput) =>
+    unwrapApi(client.api.git.stash.drop.post({ chatId, ...input }))
+  );
 }
 
 export function useGitBranches(chatId: string) {
@@ -641,53 +623,38 @@ export function useGitBranches(chatId: string) {
 }
 
 export function useSwitchBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (name: string): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.branches.switch.post({ chatId, name })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.switchBranch),
-  });
+  return useGitWrite(chatId, 'switchBranch', (name: string) =>
+    unwrapApi(client.api.git.branches.switch.post({ chatId, name }))
+  );
 }
 
 export function useCreateBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (name: string): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.branches.post({ chatId, name })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.createBranch),
-  });
+  return useGitWrite(chatId, 'createBranch', (name: string) =>
+    unwrapApi(client.api.git.branches.post({ chatId, name }))
+  );
 }
 
 export function useDeleteBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: DeleteBranchInput): Promise<GitBranchesResponse> =>
-      unwrapApi(client.api.git.branches.delete({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.deleteBranch),
-  });
+  return useGitWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
+    unwrapApi(client.api.git.branches.delete({ chatId, ...input }))
+  );
 }
 
 export function useRenameBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: RenameBranchInput): Promise<GitRepoState> =>
-      unwrapApi(client.api.git.branches.rename.post({ chatId, ...input })),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.renameBranch),
-  });
+  return useGitWrite(chatId, 'renameBranch', (input: RenameBranchInput) =>
+    unwrapApi(client.api.git.branches.rename.post({ chatId, ...input }))
+  );
 }
 
 export function useCheckoutRemoteBranch(chatId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (remoteRef: string): Promise<GitRepoState> =>
-      unwrapApi(
-        client.api.git.branches['checkout-remote'].post({
-          chatId,
-          remoteRef,
-        })
-      ),
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote),
-  });
+  return useGitWrite(chatId, 'checkoutRemote', (remoteRef: string) =>
+    unwrapApi(
+      client.api.git.branches['checkout-remote'].post({
+        chatId,
+        remoteRef,
+      })
+    )
+  );
 }
 
 export function useGitHistory(chatId: string) {
@@ -734,19 +701,15 @@ interface RemoteMutationInput {
 }
 
 function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull' | 'push') {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (input: RemoteMutationInput = {}): Promise<GitRepoState> => {
-      const endpoint = client.api.git[operation];
-      const body =
-        operation === 'fetch'
-          ? { chatId, prune: input.prune }
-          : operation === 'push'
-            ? { chatId, ...(input.force ? { force: input.force } : {}) }
-            : { chatId };
-      return unwrapApi(endpoint.post(body));
-    },
-    onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[operation]),
+  return useGitWrite(chatId, operation, async (input: RemoteMutationInput = {}) => {
+    const endpoint = client.api.git[operation];
+    const body =
+      operation === 'fetch'
+        ? { chatId, prune: input.prune }
+        : operation === 'push'
+          ? { chatId, ...(input.force ? { force: input.force } : {}) }
+          : { chatId };
+    return unwrapApi(endpoint.post(body));
   });
 }
 
