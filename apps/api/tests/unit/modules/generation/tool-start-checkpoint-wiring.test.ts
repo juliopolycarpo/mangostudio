@@ -6,6 +6,9 @@
  * hook on and that its own per-item checkpoints stay non-durable, because a
  * dropped hook would silently undo the guarantee and a durable per-item write
  * would add a second fsync per call.
+ *
+ * It also pins that a batch with an image call streams the other tools' events
+ * as they happen: an MCP question only reaches the user if nothing holds it back.
  */
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 
@@ -16,6 +19,7 @@ import * as realStandardToolExecution from '../../../../src/modules/generation/a
 import type { StandardToolExecutionContext } from '../../../../src/modules/generation/application/standard-tool-execution';
 import * as realTurnHelpers from '../../../../src/modules/generation/application/stream-text-turn-helpers';
 import type { StreamTextTurnSession } from '../../../../src/modules/generation/application/stream-text-turn-stages';
+import type { StreamEvent } from '../../../../src/modules/generation/application/stream-text-turn-types';
 import type { WriteTurnCheckpointOptions } from '../../../../src/modules/generation/application/turn-checkpoint';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
@@ -65,6 +69,40 @@ async function* ScriptedToolProgress(
   }
 }
 
+/**
+ * Named fake for one MCP call that asks the user something mid-call: it announces
+ * the question, then waits for the answer the way the real call does, giving up
+ * after a short wait instead of the server's 60 s.
+ */
+class AskingMcpToolProgress {
+  readonly answer = Promise.withResolvers<'answered'>();
+  outcome: 'answered' | 'timed out unanswered' | undefined;
+
+  async *run(calls: readonly Call[]) {
+    for (const [callId] of calls) {
+      yield {
+        kind: 'event',
+        event: {
+          type: 'mcp_elicitation',
+          part: {
+            type: 'mcp_elicitation',
+            elicitationId: `elicit-${callId}`,
+            toolCallId: callId,
+            serverSlug: 'demo',
+            message: 'Which environment?',
+            fields: [],
+            status: 'pending',
+          },
+        },
+      };
+      this.outcome = await Promise.race([
+        this.answer.promise,
+        Bun.sleep(500).then(() => 'timed out unanswered' as const),
+      ]);
+    }
+  }
+}
+
 /** Records every checkpoint the loop asks for, with the calls that were running at that moment. */
 class RecordingCheckpointWriter {
   readonly requests: Array<{ force: boolean; durable: boolean; running: string[] }> = [];
@@ -84,15 +122,21 @@ class RecordingCheckpointWriter {
   }
 }
 
-async function runTurn(toolNames: string[]): Promise<RecordingCheckpointWriter['requests']> {
+type ToolExecutorFake = (
+  calls: readonly Call[],
+  context: Pick<StandardToolExecutionContext, 'beforeToolStart'>
+) => AsyncIterable<unknown>;
+
+async function runTurn(
+  toolNames: string[],
+  executor: ToolExecutorFake = ScriptedToolProgress,
+  onEvent: (event: StreamEvent) => void = () => undefined
+): Promise<RecordingCheckpointWriter['requests']> {
   await mockModule(
     '../../../../src/modules/generation/application/standard-tool-execution',
     () => ({
       ...realStandardToolExecution,
-      executeStandardToolCallsWithProgress: (
-        calls: readonly Call[],
-        context: Pick<StandardToolExecutionContext, 'beforeToolStart'>
-      ) => ScriptedToolProgress(calls, context),
+      executeStandardToolCallsWithProgress: executor,
     })
   );
   // The image call is not what this file is about; its own durable checkpoints
@@ -158,9 +202,7 @@ async function runTurn(toolNames: string[]): Promise<RecordingCheckpointWriter['
   const writer = new RecordingCheckpointWriter(() => session);
   session.checkpointWriter = writer as unknown as StreamTextTurnSession['checkpointWriter'];
 
-  for await (const _event of runAgentToolLoop(session)) {
-    // consume the whole loop
-  }
+  for await (const event of runAgentToolLoop(session)) onEvent(event);
   return writer.requests;
 }
 
@@ -182,5 +224,23 @@ describe('runAgentToolLoop tool start marker', () => {
     expect(requests.filter((request) => request.durable).map((request) => request.running)).toEqual(
       [['run_shell'], ['write_file']]
     );
+  });
+});
+
+describe('runAgentToolLoop batch with an image call', () => {
+  it('shows an MCP question while its call is still waiting for the answer', async () => {
+    const tool = new AskingMcpToolProgress();
+    await runTurn(
+      ['generate_image', 'mcp__demo__deploy'],
+      (calls) => tool.run(calls),
+      (event) => {
+        if (event.type === 'mcp_elicitation') tool.answer.resolve('answered');
+      }
+    );
+
+    expect(
+      tool.outcome,
+      '(MCP question beside generate_image): expected the question to reach the stream before the call gave up'
+    ).toBe('answered');
   });
 });
