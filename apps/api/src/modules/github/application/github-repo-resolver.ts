@@ -41,26 +41,39 @@ export type ResolveGithubRepo = (
   signal?: AbortSignal
 ) => Promise<GithubRepoResolution>;
 
+/** Runs the `gh repo view` behind the ladder's last rung, or answers from a remembered one. */
+export type RememberGithubRepo = (load: () => Promise<GithubRepo>) => Promise<GithubRepo>;
+
 /**
  * Builds the ladder over one gh facade.
+ *
+ * `rememberRepo` lets a caller with a cache skip the `gh repo view` subprocess.
+ * It wraps that rung alone: availability and authentication are asked every
+ * time, and a missing or non-GitHub remote rejects through it, so a cache that
+ * stores only what resolves never remembers either one.
  *
  * @example
  * const resolveRepo = createGithubRepoResolver(ghCli);
  * const resolution = await resolveRepo(workdir, { userId, environmentId });
  * if (resolution.state !== 'ok') return resolution;
  */
-export function createGithubRepoResolver(client: GithubCli): ResolveGithubRepo {
+export function createGithubRepoResolver(
+  client: GithubCli,
+  rememberRepo: RememberGithubRepo = (load) => load()
+): ResolveGithubRepo {
   return async (workdir, selection, signal) => {
     if (!(await client.isAvailable(selection))) return { state: 'gh-not-installed' };
     if (!(await client.isAuthenticated(selection))) return { state: 'not-authenticated' };
 
     try {
-      const result = await client.run('repo.view', {}, { cwd: workdir, selection, signal });
-      const repo = readGhOutput('repo.view', result.stdout, GhRepoOutputSchema, (output) => ({
-        nameWithOwner: output.nameWithOwner,
-        defaultBranch: output.defaultBranchRef.name,
-        url: output.url,
-      }));
+      const repo = await rememberRepo(async () => {
+        const result = await client.run('repo.view', {}, { cwd: workdir, selection, signal });
+        return readGhOutput('repo.view', result.stdout, GhRepoOutputSchema, (output) => ({
+          nameWithOwner: output.nameWithOwner,
+          defaultBranch: output.defaultBranchRef.name,
+          url: output.url,
+        }));
+      });
       return { state: 'ok', repo };
     } catch (error) {
       if (matchesGhError(error, NO_REMOTE_PATTERN)) return { state: 'no-remote' };

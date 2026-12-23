@@ -52,11 +52,10 @@ import {
   resolveGhHomeCwd,
 } from '../infrastructure/gh-cli';
 import { type GithubCache, githubCache } from './github-cache';
-import {
-  createGithubRepoResolver,
-  type ResolveGithubRepo,
-  splitNameWithOwner,
-} from './github-repo-resolver';
+import { createGithubRepoResolver, splitNameWithOwner } from './github-repo-resolver';
+
+/** The entry every repository-scoped read of one checkout shares. */
+const REPO_VARIANT = 'repo';
 
 /** The subject a cross-repo answer is filed under, where a workdir would go. */
 const INBOX_SUBJECT = 'inbox';
@@ -110,7 +109,6 @@ export interface GithubReadService {
 
 export interface GithubReadServiceOptions {
   readonly client?: GithubCli;
-  readonly resolveRepo?: ResolveGithubRepo;
   readonly cache?: GithubCache;
   readonly now?: () => number;
   /** Where an environment-wide `gh` call runs; the inbox has no repository. */
@@ -129,14 +127,15 @@ type WithMutateFlag<R> = R extends { state: 'ok' } ? R & { canMutate: boolean } 
  */
 export function createGithubReadService(options: GithubReadServiceOptions = {}): GithubReadService {
   const client = options.client ?? ghCli;
-  const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
   const now = options.now ?? Date.now;
   const homeCwd = options.homeCwd ?? resolveGhHomeCwd;
 
   /**
    * Ladder, cache and `cachedAt` for every repository-scoped read, so each one
-   * below only says which command it runs.
+   * below only says which command it runs. The repository has its own entry,
+   * so a second kind of read on the same checkout does not spawn `gh repo view`
+   * again; a refresh bypasses it along with the read itself.
    */
   function readRepoScoped<T extends object>(
     request: GithubRepoRequest,
@@ -144,6 +143,9 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
     load: (repo: GithubRepo) => Promise<T>
   ): Promise<GithubUnavailableState | ({ state: 'ok'; cachedAt: number; repo: GithubRepo } & T)> {
     const scope = { ...request.selection, subject: request.workdir };
+    const resolveRepo = createGithubRepoResolver(client, (loadRepo) =>
+      cache.read(scope, REPO_VARIANT, loadRepo, { bypass: request.refresh })
+    );
     return cache.read(
       scope,
       variant,
