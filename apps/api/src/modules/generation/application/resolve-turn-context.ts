@@ -57,7 +57,6 @@ export interface TurnContext {
   chatId: string;
   userId: string;
   environmentId: string;
-  prompt: string;
   attachmentIds: string[];
   workdir: string | undefined;
   workdirPolicy: WorkdirPolicy | undefined;
@@ -67,7 +66,6 @@ export interface TurnContext {
   multiAgentSettings: MultiAgentSettings;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
-  delegateToolAvailable: boolean;
   effectiveSystemPrompt: string | undefined;
   /**
    * The system prompt before the per-turn todo section is appended. Used for
@@ -109,7 +107,6 @@ export async function resolveTurnContext(
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   } = await resolveTurnToolRuntime(
@@ -158,7 +155,6 @@ export async function resolveTurnContext(
     chatId: input.chatId,
     userId: input.userId,
     environmentId: chat.environmentId,
-    prompt: input.prompt,
     attachmentIds,
     workdir,
     workdirPolicy,
@@ -168,7 +164,6 @@ export async function resolveTurnContext(
     multiAgentSettings,
     toolDefinitions,
     allowedToolNames,
-    delegateToolAvailable,
     effectiveSystemPrompt,
     continuationSystemPrompt,
   };
@@ -188,7 +183,6 @@ export interface TurnToolRuntime {
   workdirPolicy: WorkdirPolicy | undefined;
   agentRuntime: ResolvedAgentRuntime;
   multiAgentSettings: MultiAgentSettings;
-  delegateToolAvailable: boolean;
   toolDefinitions: ToolDefinition[];
   allowedToolNames: Set<string>;
 }
@@ -248,7 +242,6 @@ export async function resolveTurnToolRuntime(
     workdirPolicy,
     agentRuntime,
     multiAgentSettings,
-    delegateToolAvailable,
     toolDefinitions,
     allowedToolNames,
   };

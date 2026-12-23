@@ -111,7 +111,6 @@ export async function prepareSubagentTurn(
     userId: input.userId,
     agentId: input.targetProfile.id,
     provider: provider.providerType,
-    requestRuntimeSettings: getSubagentRuntimeSettings(input.targetProfile),
     profile: input.targetProfile,
     runtimeManifest: runtimeClient.manifest,
     environmentId: input.environmentId,
@@ -558,16 +557,6 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
   if (request.context) sections.push(`Context:\n${request.context}`);
   if (request.expectedOutput) sections.push(`Expected output:\n${request.expectedOutput}`);
   return sections.join('\n\n');
-}
-
-function getSubagentRuntimeSettings(profile: AgentProfile): Partial<ProviderRuntimeSettings> {
-  return {
-    ...(profile.thinkingEnabled !== undefined ? { thinkingEnabled: profile.thinkingEnabled } : {}),
-    ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
-    ...(profile.maxToolIterations !== undefined
-      ? { maxToolIterations: profile.maxToolIterations }
-      : {}),
-  };
 }
 
 async function generatePlainSubagentText(input: {
