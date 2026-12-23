@@ -118,6 +118,30 @@ export function assertNoUnexpectedArguments(positional: string[]): void {
   }
 }
 
+/**
+ * Parse the arguments of a script that has no workspace selection. Unlike
+ * `parseArgs` it refuses the scope flags (`--api`, `--all`, …) and anything else
+ * it does not know: an ignored `--baselien path.json` would print a bundle report
+ * with no baseline, which reads as a clean diff.
+ * // Usage: const { flags, values } = parseScriptArgs({ valueFlags: ['--dist'] }, USAGE);
+ */
+export function parseScriptArgs(
+  options: Pick<ParseArgsOptions, 'booleanFlags' | 'valueFlags'>,
+  usage: string,
+  args: readonly string[] = process.argv.slice(2)
+): Pick<ParsedArgs, 'flags' | 'values'> {
+  const { flags, values, positional, usedDefaultSelection } = parseArgs(options, args);
+  if (flags['--help']) {
+    console.log(usage);
+    process.exit(0);
+  }
+  if (positional.length > 0 || !usedDefaultSelection) {
+    const refused = positional.length > 0 ? positional : args;
+    throw new Error(`Unknown or incomplete argument(s): ${refused.join(' ')}\n${usage}`);
+  }
+  return { flags, values };
+}
+
 /** Read and trim a required environment variable, throwing when it is unset or blank. */
 export function requiredEnv(name: string): string {
   const value = process.env[name]?.trim();

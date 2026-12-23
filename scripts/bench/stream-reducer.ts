@@ -28,6 +28,7 @@ import { resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { log } from '../lib/log';
+import { parsePositiveIntegers, roundTo } from './stream-numbers';
 
 export const STREAM_KINDS = ['text', 'thinking', 'subagent_text'] as const;
 export type StreamKind = (typeof STREAM_KINDS)[number];
@@ -384,11 +385,6 @@ interface ObserverLike {
   subscribe(listener: () => void): () => void;
 }
 
-function round(value: number, digits = 2): number {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
-
 function printHelp(): never {
   log(`Usage:
   bun run scripts/bench/stream-reducer.ts [--frontend-dir apps/frontend] [--runs N]
@@ -402,16 +398,6 @@ function printHelp(): never {
   --sharing       The transcript query's structuralSharing: the app's default or off (default app)
   --json          One JSON line per scenario instead of a table`);
   process.exit(0);
-}
-
-function parsePositiveIntegers(flag: string, raw: string): number[] {
-  return raw.split(',').map((item) => {
-    const value = Number(item);
-    if (!Number.isInteger(value) || value < 1) {
-      fatal(`\`${flag}\` must be positive integers | received: ${raw}`);
-    }
-    return value;
-  });
 }
 
 if (import.meta.main) {
@@ -455,12 +441,12 @@ if (import.meta.main) {
         chunks: count,
         patchSource: modules.patchSource,
         sharing,
-        totalMs: round(pick((run) => run.totalMs)),
-        reducerOnlyMs: round(pick((run) => run.reducerOnlyMs)),
-        firstUsPerChunk: round(pick((run) => run.firstUsPerChunk)),
-        lastUsPerChunk: round(pick((run) => run.lastUsPerChunk)),
-        lastOverFirst: round(pick((run) => run.lastUsPerChunk / run.firstUsPerChunk)),
-        retainedHeapMiB: round(pick((run) => run.retainedHeapMiB)),
+        totalMs: roundTo(pick((run) => run.totalMs)),
+        reducerOnlyMs: roundTo(pick((run) => run.reducerOnlyMs)),
+        firstUsPerChunk: roundTo(pick((run) => run.firstUsPerChunk)),
+        lastUsPerChunk: roundTo(pick((run) => run.lastUsPerChunk)),
+        lastOverFirst: roundTo(pick((run) => run.lastUsPerChunk / run.firstUsPerChunk)),
+        retainedHeapMiB: roundTo(pick((run) => run.retainedHeapMiB)),
         identityChangesPerChunk: passes[0]?.identity,
       };
       if (flags['--json']) {
