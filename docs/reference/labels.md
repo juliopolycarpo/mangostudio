@@ -44,7 +44,7 @@ zero or multiple `type:` labels. Closed issues are left alone so label cleanup d
 - `area: shared` — `apps/shared/**`
 - `area: runtime` — hub/runtime contracts and implementations, including the protocol specification, SDKs and scripts; [the `area: runtime` block](../../.github/labeler.yml) owns the exact globs
 - `area: git` — `apps/api/src/modules/{git,github}/**`, `apps/frontend/src/features/workspace/**`, `apps/shared/src/{git,github}/**`
-- `area: auth` — auth entry points + `apps/shared/src/auth/**` + `tests/browser-smoke/auth-flow.spec.ts`
+- `area: auth` — auth entry points + `tests/browser-smoke/auth-flow.spec.ts`
 - `area: chat` — `apps/api/src/modules/{chats,messages}/**`, `apps/frontend/src/features/chat/**`, `apps/shared/src/chat/**`
 - `area: generation` — `apps/api/src/modules/generation/**`, `apps/frontend/src/features/generation/**`, `apps/frontend/src/services/generation-service.ts`, `apps/shared/src/generation/**`
 - `area: gallery` — generated-image API + storage + frontend gallery

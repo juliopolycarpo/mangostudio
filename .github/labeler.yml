@@ -61,7 +61,6 @@ max-files-changed: 2999
           - "apps/frontend/src/lib/auth-client.ts"
           - "apps/frontend/src/routes/login.tsx"
           - "apps/frontend/src/routes/signup.tsx"
-          - "apps/shared/src/auth/**"
           - "tests/browser-smoke/auth-flow.spec.ts"
 
 "area: chat":

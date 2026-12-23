@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { loadConfigForTest } from '../../../../src/lib/config';

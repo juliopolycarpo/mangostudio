@@ -3,8 +3,6 @@
  * This barrel re-exports all types from bounded-context submodules.
  */
 
-// Auth types — source of truth is auth/contracts.ts
-export type { AuthSession, AuthUser } from '../auth/contracts';
 // Chat domain types — source of truth is chat/schemas.ts and chat/message.ts
 export type { Message } from '../chat/message';
 export type { Chat } from '../chat/schemas';

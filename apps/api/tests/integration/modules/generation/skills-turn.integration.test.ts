@@ -13,8 +13,9 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { libraryLocationsFor, withLibraryLocations } from '@mangostudio/shared/app-settings';
+import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import { loadConfigForTest } from '../../../../src/lib/config';

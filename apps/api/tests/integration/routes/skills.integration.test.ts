@@ -3,17 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  DEFAULT_APP_SETTINGS,
-  libraryLocationsFor,
-  withLibraryLocations,
-} from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS, libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 import {
   SkillDescriptorSchema,
   type SkillListResponse,
   SkillListResponseSchema,
 } from '@mangostudio/shared/skills';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';

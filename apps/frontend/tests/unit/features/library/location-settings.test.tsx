@@ -16,10 +16,10 @@ import {
   type AppSettings,
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import userEvent from '@testing-library/user-event';
 
 import { LocationSettings } from '../../../../src/features/library/components/LocationSettings';

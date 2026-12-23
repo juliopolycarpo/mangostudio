@@ -28,7 +28,6 @@ import {
   ResourceKindSchema,
 } from '../../library/schemas';
 import {
-  PreparedPropagationAdaptationSchema,
   PreparedPropagationOperationBaseSchema,
   PreparedRemovalOperationSchema,
 } from '../../library/write-shapes';
@@ -188,9 +187,6 @@ export type RuntimeLibraryBackupEnvelope = Static<typeof RuntimeLibraryBackupEnv
  * is the thing that acts on it; the only wire-specific difference is that bytes
  * travel as a key into `contents` rather than as a buffer.
  */
-export const RuntimeLibraryApplyAdaptationSchema = PreparedPropagationAdaptationSchema;
-export type RuntimeLibraryApplyAdaptation = Static<typeof RuntimeLibraryApplyAdaptationSchema>;
-
 export const RuntimeLibraryApplyOperationSchema = Type.Interface(
   [PreparedPropagationOperationBaseSchema],
   {

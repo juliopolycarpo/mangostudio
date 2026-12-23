@@ -46,14 +46,6 @@ export class PathAccessError extends RuntimeServiceError {
   }
 }
 
-/** A tool argument was missing, malformed, or out of range. */
-export class RuntimeToolArgumentError extends RuntimeServiceError {
-  constructor(message: string) {
-    super('tool_argument', message);
-    this.name = 'RuntimeToolArgumentError';
-  }
-}
-
 /** The grep pattern is not a regular expression this engine can compile. */
 export class GrepPatternError extends RuntimeServiceError {
   constructor(message: string) {

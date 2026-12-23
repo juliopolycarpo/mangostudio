@@ -60,7 +60,7 @@ Useful docs:
   host configuration). `crates/mangostudio-runtime/tests/config_boundary.rs` pins every such call
   outside `config.rs` by exact text and count; a new read fails the test, not a review comment.
 - Shared code must remain framework-agnostic. Shared code that reaches a Node builtin gets its
-  own export subpath (`@mangostudio/shared/library/host`, `/process/host`) so the browser bundle
+  own export subpath (`@mangostudio/shared/library/host`, `/workspaces/host`) so the browser bundle
   never resolves it.
 - `apps/api` never imports a runtime in-process; `runtime-module-allow-list.test.ts` enforces it,
   and everything the two ends share is a contract in `@mangostudio/shared`. Local is the

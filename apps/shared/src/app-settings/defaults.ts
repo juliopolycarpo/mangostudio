@@ -64,7 +64,6 @@ import type {
   LibraryLocationSettings,
   LibraryLocationToggles,
   MultiAgentSettings,
-  ProfileScopedSettings,
   ProfileSettingsMap,
 } from './schemas';
 
@@ -445,13 +444,6 @@ export function normalizeLibraryLocationSettings(
   return { home, workspace: {} };
 }
 
-const PROFILE_ID_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const PROFILE_ID_MAX_LENGTH = 64;
-
-function isProfileIdShape(value: string): value is ProfileId {
-  return value.length >= 1 && value.length <= PROFILE_ID_MAX_LENGTH && PROFILE_ID_SHAPE.test(value);
-}
-
 /**
  * Keep only the default profile today. The schema admits many profile keys so
  * enabling profiles later is a normalizer change, not a contract reshape.
@@ -502,27 +494,6 @@ export function libraryLocationsFor(
   );
 }
 
-/**
- * Return a copy of settings with library locations updated for one profile.
- *
- * Builds a whole `AppSettings` value, so it is what a fixture wants and no
- * longer what a save wants: the settings screen sends `libraryLocationsPatch`
- * instead, because a full object would also carry — and so overwrite — every
- * sibling setting the screen never showed anyone.
- *
- * // Usage: const settings = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', locations);
- */
-export function withLibraryLocations(
-  settings: AppSettings,
-  profileId: ProfileId,
-  libraryLocations: LibraryLocationSettings
-): AppSettings {
-  return withProfileScopedSettings(settings, profileId, (scoped) => ({
-    ...scoped,
-    libraryLocations: normalizeLibraryLocationSettings(libraryLocations),
-  }));
-}
-
 /** Read first-run progress for a profile; falls back to the default profile. */
 export function onboardingFor(
   settings: AppSettings,
@@ -533,48 +504,6 @@ export function onboardingFor(
     settings.profileSettings[DEFAULT_PROFILE_ID]?.onboarding ??
     DEFAULT_ONBOARDING_STATE
   );
-}
-
-/** Return a copy of settings with first-run progress updated for one profile. */
-export function withOnboarding(
-  settings: AppSettings,
-  onboarding: OnboardingState,
-  profileId: ProfileId = DEFAULT_PROFILE_ID
-): AppSettings {
-  return withProfileScopedSettings(settings, profileId, (scoped) => ({
-    ...scoped,
-    onboarding: normalizeOnboardingState(onboarding),
-  }));
-}
-
-/**
- * Rewrite one field of one profile's settings, keeping every other field it
- * holds. Every profile-scoped writer goes through here: replacing the whole
- * scoped object instead would mean a library toggle silently erasing first-run
- * progress, which is exactly the class of bug an overlay of independent
- * settings invites.
- */
-function withProfileScopedSettings(
-  settings: AppSettings,
-  profileId: ProfileId,
-  update: (scoped: ProfileScopedSettings) => ProfileScopedSettings
-): AppSettings {
-  const targetId =
-    // Unknown profiles are not selectable yet; write into the default profile
-    // so a future selector cannot accidentally create orphan keys.
-    isProfileIdShape(profileId) && profileId === DEFAULT_PROFILE_ID
-      ? profileId
-      : DEFAULT_PROFILE_ID;
-  const current =
-    settings.profileSettings[targetId] ?? DEFAULT_PROFILE_SETTINGS[DEFAULT_PROFILE_ID];
-
-  return {
-    ...settings,
-    profileSettings: {
-      ...settings.profileSettings,
-      [targetId]: update(current),
-    },
-  };
 }
 
 export function normalizeWorkspaceSettings(value: unknown): WorkspaceSettings {

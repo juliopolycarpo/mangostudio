@@ -46,7 +46,7 @@ limpeza de labels não gere novas cobranças.
 - `area: shared` — `apps/shared/**`
 - `area: runtime` — contratos e implementações de hub/runtime, incluindo a especificação, os SDKs e os scripts do protocolo; [o bloco `area: runtime`](../../../.github/labeler.yml) mantém os globs exatos
 - `area: git` — `apps/api/src/modules/{git,github}/**`, `apps/frontend/src/features/workspace/**`, `apps/shared/src/{git,github}/**`
-- `area: auth` — entrypoints de auth + `apps/shared/src/auth/**` + `tests/browser-smoke/auth-flow.spec.ts`
+- `area: auth` — entrypoints de auth + `tests/browser-smoke/auth-flow.spec.ts`
 - `area: chat` — `apps/api/src/modules/{chats,messages}/**`, `apps/frontend/src/features/chat/**`, `apps/shared/src/chat/**`
 - `area: generation` — `apps/api/src/modules/generation/**`, `apps/frontend/src/features/generation/**`, `apps/frontend/src/services/generation-service.ts`, `apps/shared/src/generation/**`
 - `area: gallery` — API de imagens geradas + storage + galeria no frontend

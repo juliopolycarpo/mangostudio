@@ -38,6 +38,3 @@ export type {
   LoadedMessages,
   Messages,
 } from './types';
-
-/** Locale padrão da aplicação. */
-export const defaultLocale = 'en' as const;

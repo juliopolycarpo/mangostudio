@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { libraryLocationsFor, withLibraryLocations } from '@mangostudio/shared/app-settings';
+import { libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { ChatCapabilitiesResponseSchema } from '@mangostudio/shared/capabilities';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
@@ -23,6 +23,7 @@ import {
   RUNTIME_CONSENT_PRESETS,
   type RuntimeCapabilityAllow,
 } from '@mangostudio/shared/runtime-home';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../../src/db/database';

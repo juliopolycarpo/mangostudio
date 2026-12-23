@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { renderShellCommand } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 
 import {
   classifyMcpElicitationCancelReason,
@@ -18,6 +17,7 @@ import { buildToolExecutionTimeoutDescriptor } from '../../../../src/services/to
 import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
 import type { RegisteredTool } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
 const hasBash = isShellAvailable('bash');

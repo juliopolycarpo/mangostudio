@@ -27,7 +27,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
@@ -42,6 +41,7 @@ import { type ChatFixture, insertTestChat, type UserFixture } from '../../../sup
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { gitFixtureEnv } from '../../../support/git-fixture-env';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../../support/shell-availability';
 
 const hasBash = isShellAvailable('bash');
 const hasGit = Bun.which('git') !== null;

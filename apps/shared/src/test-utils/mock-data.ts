@@ -1,4 +1,3 @@
-import type { AuthUser } from '../auth/contracts';
 import type {
   Chat,
   GalleryItem,
@@ -7,6 +6,15 @@ import type {
   SecretMetadataRow,
 } from '../types';
 import { fixtures } from './fixtures';
+
+/** The user a session reports, as the auth client returns it. */
+interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image?: string;
+}
 
 /**
  * Standard mock models for consistent testing across API and Frontend.

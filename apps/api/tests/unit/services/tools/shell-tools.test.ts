@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID, renderShellCommand } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 import type { RuntimeShellKind as ShellKind } from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../../../src/db/database';
@@ -28,6 +27,7 @@ import {
 import { mergeToolSettings } from '../../../../src/services/tools/settings-policy';
 import type { RegisteredTool, ToolContext } from '../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
 const hasBash = isShellAvailable('bash');

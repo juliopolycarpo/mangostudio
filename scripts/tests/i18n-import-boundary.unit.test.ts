@@ -98,7 +98,7 @@ describe('locale dictionary Bun restriction', () => {
   it('allows the plumbing names and Eden root types', () => {
     const result = lintSource(
       'apps/frontend/src/locale-types.ts',
-      "import { defaultLocale, type Locale, type Messages } from '@mangostudio/shared/i18n';\nimport type { App } from '@mangostudio/api';"
+      "import type { Locale, Messages } from '@mangostudio/shared/i18n';\nimport type { App } from '@mangostudio/api';"
     );
     expect(result.exitCode, result.output).toBe(0);
   });

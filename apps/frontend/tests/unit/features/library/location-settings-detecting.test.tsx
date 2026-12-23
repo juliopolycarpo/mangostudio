@@ -13,11 +13,11 @@ import {
   type AppSettingsResponse,
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { en } from '@mangostudio/shared/i18n';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
 import { SETTINGS_TOPIC } from '@mangostudio/shared/realtime';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { resetRealtimeInvalidations } from '@/lib/realtime/use-realtime-invalidation';
 import { getTabWriterId } from '@/lib/realtime/writer-id';

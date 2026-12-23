@@ -156,15 +156,9 @@ fn cancelled_error(method: &str) -> RemoteError {
     RemoteError::new(codes::CANCELLED, format!("{method} was cancelled"))
 }
 
-/// Mirrors `RuntimeToolArgumentError`'s own wire shape exactly
-/// (`toRemoteError` in `apps/runtime/src/errors.ts`): `INTERNAL` carrying
-/// `details.kind: "tool_argument"`, not a dedicated `INVALID_PARAMS` — the
-/// TypeScript reference's own fallthrough branch maps every
-/// `RuntimeServiceError` other than a consent denial or a refused update
-/// this way, and `"tool_argument"` is one of
-/// [`mangostudio_runtime_contract::errors::RUNTIME_SERVICE_ERROR_KINDS`]'s
-/// declared kinds — the closest match this crate's own error vocabulary
-/// offers, and the one this handler's own reference actually uses.
+/// Answers `INTERNAL` with `details.kind: "tool_argument"`, not
+/// `INVALID_PARAMS`: the hub reads the kind, which is one of
+/// [`mangostudio_runtime_contract::errors::RUNTIME_SERVICE_ERROR_KINDS`].
 fn unknown_id_error(label: &str, unknown: &[String]) -> RemoteError {
     tool_argument(format!("Unknown {label}: {}.", unknown.join(", ")))
 }

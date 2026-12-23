@@ -253,7 +253,7 @@ mangostudio/
 │   │       └── routes/             # Páginas TanStack Router
 │   └── shared/
 │       └── src/
-│           ├── <module>/           # Contratos + schemas por módulo (auth, chat, connectors…)
+│           ├── <module>/           # Contratos + schemas por módulo (chat, connectors…)
 │           ├── streaming/          # Tipos e schemas de eventos SSE
 │           ├── types/              # Tipos de domínio (provider, agent-events, gallery)
 │           ├── i18n/               # Dicionários pt-BR / en + tipos

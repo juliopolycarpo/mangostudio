@@ -42,7 +42,7 @@ pub(crate) fn library_location_root(location_id: &str, env: &PathEnv) -> Option<
     })
 }
 
-/// A caller mistake the TypeScript host throws as `RuntimeToolArgumentError`.
+/// A caller mistake, answered with `details.kind: "tool_argument"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadArgumentError(pub String);
 

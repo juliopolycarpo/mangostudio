@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
-import { DEFAULT_APP_SETTINGS, withOnboarding } from '@mangostudio/shared/app-settings';
+import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import { withOnboarding } from '@mangostudio/shared/test-utils';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { useLocationSettings } from '../../../../src/features/library/hooks/use-location-settings';

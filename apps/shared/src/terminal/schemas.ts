@@ -36,13 +36,6 @@ export const TERMINAL_SCROLLBACK_MAX_BYTES = 256 * 1024;
  * transport that cannot refuse them.
  */
 export const TERMINAL_INFLIGHT_WINDOW_BYTES = 256 * 1024;
-/**
- * Bytes the runtime parks for an attached viewer that is not acknowledging.
- * Past this the oldest bytes are discarded and one `dropped` marker is sent;
- * `Bun.Terminal` cannot stop reading the PTY, so the alternative is unbounded
- * memory on the machine the runtime runs on.
- */
-export const TERMINAL_PENDING_MAX_BYTES = 1024 * 1024;
 /** Bytes the hub queues per browser socket before it drops with a notice. */
 export const TERMINAL_HUB_QUEUE_MAX_BYTES = 1024 * 1024;
 /**

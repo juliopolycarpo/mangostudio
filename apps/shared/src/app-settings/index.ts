@@ -34,8 +34,6 @@ export {
   SUBAGENT_MAX_TURNS_DEFAULT,
   SUBAGENT_MAX_TURNS_MAX,
   SUBAGENT_MAX_TURNS_MIN,
-  withLibraryLocations,
-  withOnboarding,
 } from './defaults';
 export {
   appSettingsPatchExcludingProfiles,
