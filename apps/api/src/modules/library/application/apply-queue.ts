@@ -1,3 +1,5 @@
+import { createKeyedLock } from '../../../lib/keyed-lock';
+
 /**
  * One queue for every library write, whatever its shape.
  *
@@ -12,13 +14,9 @@
  * destination that no longer exists.
  */
 
-let queue: Promise<unknown> = Promise.resolve();
+const libraryWrites = createKeyedLock();
 
 export function serializeLibraryWrite<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(task, task);
-  queue = run.then(
-    () => undefined,
-    () => undefined
-  );
-  return run;
+  // One key on purpose: see above.
+  return libraryWrites.runExclusive('library', task);
 }
