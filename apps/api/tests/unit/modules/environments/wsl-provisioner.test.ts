@@ -4,6 +4,8 @@ import { join } from 'node:path';
 
 import type { RuntimeSlotConfig } from '@mangostudio/shared/runtime-home';
 
+import { failureLineFor } from '../../../../src/modules/environments/application/runtime-lifecycle-service';
+import { RuntimeAssetLoadError } from '../../../../src/modules/environments/domain/runtime-release-fetch';
 import {
   VERSION_SCRIPT,
   wslLaunchCommand,
@@ -11,8 +13,8 @@ import {
 import {
   createWslProvisioner,
   type DistroCommandResult,
-  WslProvisioningError,
 } from '../../../../src/modules/environments/infrastructure/wsl-provisioner';
+import { DiagnosticWarnCapture, expectHubLogEntry } from '../../../support/diagnostic-warn-capture';
 import { recordingCacheFs } from '../../../support/runtime-cache-fs';
 
 const VERSION = '1.2.3';
@@ -88,6 +90,8 @@ function harness(
     readonly offline?: boolean;
     /** Stands in for a release that was pruned: nothing under its tag answers. */
     readonly releaseGone?: boolean;
+    /** Replaces the release transport altogether. */
+    readonly fetch?: (init: RequestInit | undefined) => Promise<Response>;
   } = {}
 ) {
   const version = options.version ?? VERSION;
@@ -168,9 +172,10 @@ function harness(
           : { stdout: '', stderr: 'sh: no such file or directory', exitCode: 127 }
       );
     },
-    fetch: ((input: string | URL) => {
+    fetch: ((input: string | URL, init?: RequestInit) => {
       const url = String(input);
       requested.push(url);
+      if (options.fetch) return options.fetch(init);
       if (options.offline) throw new Error('getaddrinfo EAI_AGAIN github.com');
       if (options.releaseGone) {
         return Promise.resolve(new Response('Not Found', { status: 404 }));
@@ -272,7 +277,50 @@ describe('WslProvisioner', () => {
       cacheFiles: { [cachedPath(VERSION, RAW_ASSET)]: ARCHIVE },
     });
 
-    await expect(provisioner.ensure('Ubuntu')).rejects.toThrow(WslProvisioningError);
+    await expect(provisioner.ensure('Ubuntu')).rejects.toBeInstanceOf(RuntimeAssetLoadError);
+  });
+
+  // Regression: a download failure was a WslProvisioningError, so an offline
+  // user was told to check that the distribution starts.
+  it('reports an unreachable release as one, not as a distribution that will not start', async () => {
+    const { provisioner } = harness({ offline: true });
+    const failure: unknown = await provisioner.ensure('Ubuntu').catch((error: unknown) => error);
+
+    let line = '';
+    const logged = await new DiagnosticWarnCapture().during(() => {
+      line = failureLineFor(failure, 'run-1', 'env-1');
+    });
+
+    expect(line).toContain('could not reach the release host');
+    expectHubLogEntry(logged, 'run_failed', {
+      fields: { runId: 'run-1', environmentId: 'env-1', reason: 'release-unreachable' },
+      fragment: RAW_ASSET,
+    });
+  });
+
+  // Regression: `ensure` never handed its signal to the download, so a cancelled
+  // install held its environment until the transfer ended by itself.
+  it('stops the download when the run is cancelled', async () => {
+    const controller = new AbortController();
+    const { provisioner, calls } = harness({
+      fetch: (init) =>
+        new Promise((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          queueMicrotask(() => controller.abort());
+        }),
+    });
+
+    const outcome = await Promise.race([
+      provisioner.ensure('Ubuntu', { signal: controller.signal }).then(
+        () => 'provisioned',
+        (error: Error) => error.message
+      ),
+      Bun.sleep(2_000).then(() => 'still downloading 2 s after the cancel'),
+    ]);
+
+    expect(outcome).toBe('Runtime provision for "Ubuntu" was cancelled.');
+    // Only the slot probe ran; nothing was piped into the distribution.
+    expect(calls).toHaveLength(1);
   });
 
   it("keeps the release's checksums so a later offline provision has a record", async () => {
@@ -344,9 +392,7 @@ describe('WslProvisioner', () => {
   });
 
   // Pruning deletes the whole release, so SHA256SUMS 404s before anything can
-  // ask whether the runtime asset is listed in it. This provisioner keeps its
-  // own copy of the fetch path, so the explanation has to be added at both —
-  // the shared loader alone leaves a WSL install on a generic URL error.
+  // ask whether the runtime asset is listed in it.
   it('tells a canary build whose release was pruned to upgrade', async () => {
     const { provisioner } = harness({ version: '1.2.3-canary.abcdef0', releaseGone: true });
 
@@ -539,7 +585,11 @@ describe('WslProvisioner', () => {
       archive: new TextEncoder().encode('substituted payload'),
     });
 
-    await expect(provisioner.ensure('Ubuntu')).rejects.toThrow(WslProvisioningError);
+    const failure: unknown = await provisioner.ensure('Ubuntu').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(RuntimeAssetLoadError);
+    expect((failure as Error).message).toContain(
+      `does not match the checksum published for this release. Expected ${DIGEST}, got `
+    );
     // Only the merged slot probe ran; nothing was piped into the distribution.
     expect(calls).toHaveLength(1);
     expect(calls.every((call) => call.stdinBytes === 0)).toBe(true);
@@ -550,9 +600,11 @@ describe('WslProvisioner', () => {
 
     // Nothing to download here, so the offline advice would be a dead end: the
     // answer is a newer MangoStudio or a hand-placed binary.
-    await expect(provisioner.ensure('Ubuntu')).rejects.toThrow(
+    const failure: unknown = await provisioner.ensure('Ubuntu').catch((error: unknown) => error);
+    expect(String(failure)).toMatch(
       /does not publish .* put a matching runtime at ~\/\.mango\/runtime\/wsl\/current\/mangostudio-runtime/s
     );
+    expect(String(failure)).not.toContain('Either download');
   });
 
   it('names both ways out when the release cannot be reached', async () => {
@@ -718,11 +770,10 @@ describe('WslProvisioner', () => {
     expect(calls.every((call) => !call.script.includes('rm -rf /'))).toBe(true);
   });
 
-  // Regression: this provisioner's own `loadAsset` writes into the hub cache
-  // but used to never call `pruneRuntimeCache`, so `~/.mango/runtime-cache/`
-  // grew one directory per version forever — the exact "stranded bytes"
-  // problem the removal feature exists to fix, just on the hub side instead
-  // of the distro side. The prune runs on the harness's recording file system,
+  // Regression: a WSL install writes into the hub cache but used to never call
+  // `pruneRuntimeCache`, so `~/.mango/runtime-cache/` grew one directory per
+  // version forever — the exact "stranded bytes" problem the removal feature
+  // exists to fix, just on the hub side instead of the distro side. The prune runs on the harness's recording file system,
   // so what it would remove is observable without a real path being touched.
   it('prunes the hub-side download cache after a fresh install', async () => {
     const { provisioner, removedFromCache } = harness({ cacheEntries: ['0.9.0', '0.8.0'] });
@@ -734,11 +785,9 @@ describe('WslProvisioner', () => {
     expect(removedFromCache).toEqual([join(CACHE_ROOT, '0.8.0')]);
   });
 
-  // Regression: this provisioner keeps its own copy of `loadAsset`, and only the
-  // shared one in `runtime-release-fetch` learned to record the digest it
-  // verified. Both write into the same `~/.mango/runtime-cache/<version>/` the
-  // staged-runtime card reads, so bytes cached by a WSL install arrived with no
-  // sidecar — and the card fell back to re-fetching SHA256SUMS at view time,
+  // Regression: a WSL install used to cache bytes without recording the digest
+  // it verified. They land in the same `~/.mango/runtime-cache/<version>/` the
+  // staged-runtime card reads, so they arrived with no sidecar — and the card fell back to re-fetching SHA256SUMS at view time,
   // which reports a failure for a perfectly good cached file as soon as the
   // release is unreachable. That is the false alarm the sidecar prevents.
   it('records the verified digest beside a freshly cached asset', async () => {
