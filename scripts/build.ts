@@ -1,14 +1,6 @@
 #!/usr/bin/env bun
 
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 import { frontendBuildCacheArguments } from '@mangostudio/shared/frontend-build/host';
@@ -26,7 +18,6 @@ import {
   createTurboBuildCommand,
   discardStandaloneReadme,
   elysiaAotEntry,
-  frontendDistAsidePath,
   hubBuildConfig,
   hubCompileRoot,
   parseBinaryCompilerMode,
@@ -131,73 +122,23 @@ Binary flags:
   process.exit(0);
 }
 
-async function buildFrontendSidecar(dryRun: boolean): Promise<void> {
-  console.log('🏗️  Ensuring frontend sidecar...');
-
-  if (dryRun) {
-    console.log('   (dry run) Would run turbo build for @mangostudio/frontend');
-    console.log('✅ Frontend sidecar ready (dry run)');
-    return;
-  }
-
-  const result = await runCommand(
-    'build:frontend',
-    createTurboBuildCommand(['frontend'], frontendBuildCacheArguments(ROOT_DIR)),
-    {
-      cwd: ROOT_DIR,
-      env: { MANGOSTUDIO_FRONTEND_BUN_REVISION: Bun.revision },
-    }
-  );
-  if (result.exitCode !== 0) {
-    fatal('Frontend build failed during standalone binary packaging.');
-  }
-}
-
-/**
- * Move `apps/frontend/dist` aside so the sidecar rebuild starts from nothing,
- * with a guarantee the previous bundle comes back if no new one is published.
- * A dev server may be serving that directory, and losing it to a failed build
- * is exactly what `publishDist` in `apps/frontend/build.ts` exists to prevent.
- *
- * `buildFrontendSidecar` reports failure through `fatal()` — `process.exit`,
- * not a throw — so the restore is armed on process exit as well as handed back
- * for the throwing path. A successful publish leaves a complete new `dist/`
- * (the frontend build swaps it in by rename), in which case restore keeps the
- * new one and drops the copy.
- */
-function withFrontendDistAside(
-  frontendDist: string,
-  dryRun: boolean
-): { restore(): void; discard(): void } {
-  if (dryRun || !existsSync(frontendDist)) {
-    // Nothing to set aside, so nothing to restore or discard.
-    const noop = (): void => undefined;
-    return { restore: noop, discard: noop };
-  }
-  const aside = frontendDistAsidePath(frontendDist, process.pid);
-  rmSync(aside, { recursive: true, force: true });
-  renameSync(frontendDist, aside);
-  let settled = false;
-  const restore = (): void => {
-    if (settled) return;
-    settled = true;
-    process.off('exit', restore);
-    if (existsSync(frontendDist)) {
-      rmSync(aside, { recursive: true, force: true });
-    } else {
-      renameSync(aside, frontendDist);
-    }
+/** Builds the frontend bundle the binary embeds and returns Turbo's exit code. */
+function buildFrontendSidecar(): Promise<number> {
+  const cacheArguments = frontendBuildCacheArguments(ROOT_DIR);
+  const build = async (): Promise<number> => {
+    const result = await runCommand(
+      'build:frontend',
+      createTurboBuildCommand(['frontend'], cacheArguments),
+      {
+        cwd: ROOT_DIR,
+        env: { MANGOSTUDIO_FRONTEND_BUN_REVISION: Bun.revision },
+      }
+    );
+    return result.exitCode;
   };
-  process.on('exit', restore);
-  return {
-    restore,
-    discard(): void {
-      if (settled) return;
-      settled = true;
-      process.off('exit', restore);
-      rmSync(aside, { recursive: true, force: true });
-    },
-  };
+  // Without the cache nothing is replayed over `dist/`, and the compiler's own
+  // publish keeps the previous bundle until the new one is complete.
+  return cacheArguments.length === 0 ? buildWithCleanFrontendOutputs(ROOT_DIR, build) : build();
 }
 
 /**
@@ -563,27 +504,23 @@ async function buildStandaloneBinary(options: BinaryBuildOptions): Promise<void>
   console.log(`📁 Output directory: ${outDir}`);
   console.log('---');
 
-  // Cleared before the sidecar build, not trusted to the build itself: a Turbo
-  // cache restore lays its outputs over whatever is already in `dist/` without
-  // deleting extras, so repeated local binary builds embedded assets from
+  // A Turbo cache restore lays its outputs over whatever is already in `dist/`
+  // without deleting extras, so repeated local binary builds embedded assets from
   // superseded builds (measured: 58 embedded files where a clean tree gives 57,
   // including a chunk whose source had been reverted). CI and releases build
-  // from a clean checkout and never saw it; this makes a local binary equally
-  // faithful. Set aside rather than deleted — a failed or interrupted sidecar
-  // build must not leave a dev server that was serving this directory with
-  // nothing, which is the same transaction `publishDist` in
-  // `apps/frontend/build.ts` implements for the same reason.
+  // from a clean checkout and never saw it. The sidecar build therefore starts
+  // from an empty tree and puts the previous bundle back when it does not
+  // finish: a dev server may be serving that directory.
   if (options.reuseFrontend) {
     console.log('📦 Reusing the prepared frontend and source build stamp');
   } else {
-    const distAside = withFrontendDistAside(frontendDist, options.dryRun);
-    try {
-      await buildFrontendSidecar(options.dryRun);
-    } catch (error) {
-      distAside.restore();
-      throw error;
+    console.log('🏗️  Ensuring frontend sidecar...');
+    if (options.dryRun) {
+      console.log('   (dry run) Would run turbo build for @mangostudio/frontend');
+      console.log('✅ Frontend sidecar ready (dry run)');
+    } else if ((await buildFrontendSidecar()) !== 0) {
+      fatal('Frontend build failed during standalone binary packaging.');
     }
-    distAside.discard();
   }
   if (options.dryRun) {
     console.log('   (dry run) Would generate embedded frontend modules and compile them in');

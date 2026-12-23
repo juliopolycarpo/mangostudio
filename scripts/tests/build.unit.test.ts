@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, sep } from 'node:path';
+import { delimiter, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import ts from '@typescript/typescript6';
@@ -12,14 +12,13 @@ import {
   createTurboBuildCommand,
   discardStandaloneReadme,
   elysiaAotEntry,
-  frontendDistAsidePath,
   hubBuildConfig,
   type HubBuildContext,
   hubCompileRoot,
   parseBinaryCompilerMode,
   selectBuildWorkspaces,
 } from '../lib/build';
-import { ROOT_DIR, WORKSPACES } from '../lib/config';
+import { ROOT_DIR } from '../lib/config';
 import { trimmedHubFeatures } from '../lib/hub-trim';
 import { readText } from './support/read-text';
 
@@ -377,6 +376,17 @@ describe('build script', () => {
     );
   });
 
+  // A Turbo replay writes into `dist/`, so an interrupted one leaves a partial
+  // bundle there. Only the shared transaction tells it from a complete build.
+  test('builds the standalone frontend inside the shared output transaction', () => {
+    const buildScript = readText('scripts/build.ts');
+
+    expect(buildScript).toMatch(
+      /cacheArguments\.length === 0 \? buildWithCleanFrontendOutputs\(ROOT_DIR, build\) : build\(\)/
+    );
+    expect(buildScript).not.toContain('renameSync');
+  });
+
   test('keeps root formatting checks aware of Turbo configuration files', () => {
     const rootConfig = readText('scripts/lib/config.ts');
 
@@ -588,7 +598,7 @@ describe('binary compiler selection', () => {
  * so the verdict belongs to the repository and not to whoever runs the test.
  */
 function untrackedUnder(gitignore: string, dirs: readonly string[]): string[] {
-  const repo = mkdtempSync(join(tmpdir(), 'mangostudio-aside-ignore-'));
+  const repo = mkdtempSync(join(tmpdir(), 'mangostudio-backup-ignore-'));
   const git = (...args: string[]): string => {
     const result = Bun.spawnSync(['git', ...args], { cwd: repo });
     if (!result.success) throw new Error(`git ${args.join(' ')}: ${result.stderr.toString()}`);
@@ -616,51 +626,20 @@ function untrackedUnder(gitignore: string, dirs: readonly string[]): string[] {
   }
 }
 
-describe('frontendDistAsidePath', () => {
-  const frontendDist = join(WORKSPACES.frontend.path, 'dist');
-  const repoRelative = (path: string): string => relative(ROOT_DIR, path).split(sep).join('/');
-
-  test('puts the previous bundle beside dist, one directory per pid', () => {
-    const first = frontendDistAsidePath(frontendDist, 4242);
-    const second = frontendDistAsidePath(frontendDist, 4243);
-    const shape = {
-      beside: dirname(first) === dirname(frontendDist),
-      distinct: new Set([frontendDist, first, second]).size,
-      keyedByPid: first.endsWith('4242'),
-    };
-
-    expect(
-      shape,
-      `expected backup beside dist, distinct per pid, keyed by pid: {"beside":true,"distinct":3,"keyedByPid":true} | received: ${JSON.stringify(shape)} (${first})`
-    ).toEqual({ beside: true, distinct: 3, keyedByPid: true });
-  });
-
-  test('is the path withFrontendDistAside moves the bundle to', () => {
-    const buildScript = readText('scripts/build.ts');
-
-    expect(buildScript).toContain('frontendDistAsidePath(frontendDist, process.pid)');
-    expect(buildScript).not.toContain('.aside-');
-  });
+describe('frontend bundle backup', () => {
+  // Where `buildWithCleanFrontendOutputs` keeps the previous bundle during a build.
+  const backup = 'apps/frontend/.dist-backup-a1b2c3';
 
   test('is listed as untracked when .gitignore has no rule for it', () => {
     // The control that keeps the next test honest: the probe must see an
     // unignored backup, or "nothing untracked" would pass for the wrong reason.
-    const aside = repoRelative(frontendDistAsidePath(frontendDist, process.pid));
-
-    expect(untrackedUnder('dist/\n', [aside])).toEqual([`${aside}/index.html`]);
+    expect(untrackedUnder('dist/\n', [backup])).toEqual([`${backup}/index.html`]);
   });
 
   test('is ignored by the root .gitignore, so Turbo never hashes the old bundle as frontend input', () => {
-    const pids = [process.pid, 1, 2_147_483_647];
-    const asides = pids.map((pid) => repoRelative(frontendDistAsidePath(frontendDist, pid)));
-    const rule = `/${asides[0].replace(/\d+$/, '*')}/`;
-
-    const untracked = untrackedUnder(readText('.gitignore'), asides);
-
-    const verdict = untracked.length === 0 ? 'ignored' : `untracked ${untracked.join(', ')}`;
     expect(
-      verdict,
-      `expected dist backup ${asides[0]} (missing .gitignore rule: ${rule}): ignored | received: ${verdict}`
-    ).toBe('ignored');
+      untrackedUnder(readText('.gitignore'), [backup]),
+      `expected ${backup}: ignored by the root .gitignore`
+    ).toEqual([]);
   });
 });

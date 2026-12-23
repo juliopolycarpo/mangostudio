@@ -270,8 +270,8 @@ a `.cargo/registry/` path, a `/home/runner/` path or this machine's Cargo home.
 
 ### Build backups and smoke commands
 
-Frontend bundle and metafile staging/backup paths, including `dist.aside-*`,
-are gitignored so parked outputs cannot change Turbo's frontend task hash.
+Frontend bundle and metafile staging/backup paths (`.dist-backup-*` and its
+siblings) are gitignored so parked outputs cannot change Turbo's frontend task hash.
 The publishing transaction is described in
 [Frontend Build](../docs/architecture/frontend-build.md).
 

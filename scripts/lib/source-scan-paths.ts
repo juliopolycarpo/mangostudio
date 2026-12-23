@@ -51,7 +51,7 @@ function walkCycleScanTree(
     try {
       entries = readdirSync(directory, { withFileTypes: true });
     } catch (caught) {
-      // A build step removes or renames a staging directory (`dist.aside-*`) mid-walk.
+      // A build step removes or renames a staging directory (`.dist-backup-*`) mid-walk.
       const code = (caught as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') return;
       throw caught;
