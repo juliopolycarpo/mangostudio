@@ -26,7 +26,7 @@ import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { Dialog } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
 import { Spinner } from '@/components/ui/Spinner';
@@ -529,29 +529,17 @@ function RepositoryStatus({
       <BranchPrChip chatId={chatId} context={githubContext} />
 
       {discardRequest && discardText ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={discardText.title}
           description={discardText.hint}
-          onClose={() => setDiscardRequest(null)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setDiscardRequest(null)}>
-                {labels.discard.cancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={discardMutation.isPending}
-                onClick={() => void confirmDiscard()}
-              >
-                {discardText.confirm}
-              </Button>
-            </>
-          }
+          confirmLabel={discardText.confirm}
+          cancelLabel={labels.discard.cancel}
+          isPending={discardMutation.isPending}
+          onConfirm={() => void confirmDiscard()}
+          onCancel={() => setDiscardRequest(null)}
         >
           <DialogPathList paths={discardRequest.flatMap((selection) => selection.paths)} />
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
     </div>
   );

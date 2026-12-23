@@ -5,7 +5,7 @@ import { type ReactNode, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { Dialog } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
@@ -154,26 +154,14 @@ export function RemoteActions({
       ) : null}
 
       {confirmForcePush ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={labels.forcePushConfirmTitle}
           description={labels.forcePushConfirmHint}
-          onClose={() => setConfirmForcePush(false)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setConfirmForcePush(false)}>
-                {labels.forcePushCancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={pushMutation.isPending}
-                onClick={() => void forcePush()}
-              >
-                {labels.forcePushConfirm}
-              </Button>
-            </>
-          }
+          confirmLabel={labels.forcePushConfirm}
+          cancelLabel={labels.forcePushCancel}
+          isPending={pushMutation.isPending}
+          onConfirm={() => void forcePush()}
+          onCancel={() => setConfirmForcePush(false)}
         />
       ) : null}
     </>

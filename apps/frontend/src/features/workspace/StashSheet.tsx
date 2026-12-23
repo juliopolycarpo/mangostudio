@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
@@ -167,29 +168,17 @@ export function StashSheet({
       </Dialog>
 
       {dropRequest ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={labels.dropTitle}
           description={labels.dropHint}
-          onClose={() => setDropRequest(null)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setDropRequest(null)}>
-                {labels.dropCancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={dropMutation.isPending}
-                onClick={() => void confirmDrop()}
-              >
-                {labels.dropConfirm}
-              </Button>
-            </>
-          }
+          confirmLabel={labels.dropConfirm}
+          cancelLabel={labels.dropCancel}
+          isPending={dropMutation.isPending}
+          onConfirm={() => void confirmDrop()}
+          onCancel={() => setDropRequest(null)}
         >
           <DialogCodeBlock className="break-words">{dropRequest.message}</DialogCodeBlock>
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
     </>
   );
