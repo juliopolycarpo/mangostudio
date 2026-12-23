@@ -104,7 +104,6 @@ Abra estes arquivos primeiro:
 - `apps/api/src/modules/generation/http/respond-routes.ts`
 - `apps/api/src/modules/chats/http/chat-routes.ts`
 - `apps/api/src/modules/messages/http/message-routes.ts`
-- `apps/shared/src/streaming/events.ts`
 - `apps/shared/src/streaming/schemas.ts`
 - `apps/frontend/src/features/chat/ChatPage.tsx`
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`

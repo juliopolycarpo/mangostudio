@@ -26,7 +26,7 @@ import type {
   ExternalTurnTerminalReason,
   ExternalTurnWaitCause,
 } from '../external-agents/schemas';
-import type { StreamChunk } from './events';
+import type { StreamChunk } from './schemas';
 
 /**
  * Identity the hub resolved when the turn started and the vendor's own events

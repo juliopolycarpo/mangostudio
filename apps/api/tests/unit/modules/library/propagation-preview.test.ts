@@ -17,12 +17,12 @@ import {
 } from '@mangostudio/shared/library';
 import { getLibraryLocation } from '@mangostudio/shared/library/host';
 
+import type { AdapterCatalog } from '../../../../src/modules/library/application/adapters/registry';
 import type { AcknowledgedKeysOptions } from '../../../../src/modules/library/application/conflict-resolution';
 import {
   type EnvironmentSnapshot,
   previewLibraryPropagation,
 } from '../../../../src/modules/library/application/propagation-preview';
-import type { AdapterCatalog } from '../../../../src/modules/library/domain/format-adapters';
 import { LibraryRequestError } from '../../../../src/modules/library/domain/library-request-error';
 
 function instance(

@@ -41,19 +41,13 @@ export function getAllTools(): RegisteredTool[] {
 export function getAllToolDefinitions(
   settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
 ): ToolDefinition[] {
-  return getToolDefinitionsForSettings(settingsByToolName);
+  return getToolDefinitionsForTools(getAllTools(), settingsByToolName);
 }
 
 export function getToolDescriptors(
   settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
 ): ToolSettingsDescriptor[] {
   return getToolDescriptorsForTools(getAllTools(), settingsByToolName);
-}
-
-export function getToolDefinitionsForSettings(
-  settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-): ToolDefinition[] {
-  return getToolDefinitionsForTools(getAllTools(), settingsByToolName);
 }
 
 /**

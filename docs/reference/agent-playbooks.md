@@ -84,7 +84,6 @@ Open these first:
 - `apps/api/src/modules/generation/http/respond-routes.ts` (non-streaming fallback)
 - `apps/api/src/modules/chats/http/chat-routes.ts`
 - `apps/api/src/modules/messages/http/message-routes.ts`
-- `apps/shared/src/streaming/events.ts`
 - `apps/shared/src/streaming/schemas.ts`
 - `apps/frontend/src/features/chat/ChatPage.tsx`
 - `apps/frontend/src/features/chat/lib/chat-column.ts` (the one column and gutter the transcript,
