@@ -64,6 +64,21 @@ class FakeEnvRecordingChild implements TestHomeChild, TestHomeDependencies {
   kill(): void {}
 }
 
+/** Records which application data directories exist at the moment the lane would start. */
+class FakeAppDataProbingChild implements TestHomeChild, TestHomeDependencies {
+  readonly exited = Promise.resolve(0);
+  readonly signalCode = null;
+  readonly spawn = (_command: readonly string[], env: NodeJS.ProcessEnv) => {
+    this.exists = {
+      APPDATA: existsSync(env.APPDATA ?? ''),
+      LOCALAPPDATA: existsSync(env.LOCALAPPDATA ?? ''),
+    };
+    return this;
+  };
+  exists: Record<string, boolean> = {};
+  kill(): void {}
+}
+
 /** Reads the global Git config the launcher named, at the moment the lane would start. */
 class FakeGitConfigReadingChild implements TestHomeChild, TestHomeDependencies {
   readonly exited = Promise.resolve(0);
@@ -434,6 +449,13 @@ describe('runWithTestHome', () => {
       child.config,
       `expected GIT_CONFIG_GLOBAL to hold gc.auto=0, maintenance.auto=false, core.fsmonitor=false | received: ${child.config}`
     ).toBe(TEST_GIT_CONFIG);
+  });
+
+  test('creates the application data directories Turbo needs on Windows', async () => {
+    const child = new FakeAppDataProbingChild();
+    await runWithTestHome(['bun', 'run', 'lane'], process.env, child);
+
+    expect(child.exists).toEqual({ APPDATA: true, LOCALAPPDATA: true });
   });
 
   test("returns the child's exit code and still removes the home", async () => {

@@ -7,15 +7,9 @@
 import { chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 
-import { extractTarArchive, openTarArchive } from '../archive';
+import { extractTarArchive, extractZipArchive, openTarArchive, openZipArchive } from '../archive';
 import { ROOT_DIR } from '../config';
 import { sha256OfBytes } from '../script-guards';
-import {
-  extractZipArchive,
-  openZipArchive,
-  resolveZipArchiveTool,
-  type ZipArchiveDependencies,
-} from '../zip-archive';
 import {
   type PlatformKey,
   resolvePlatformKey,
@@ -28,8 +22,7 @@ import {
 const TOOL_CACHE_DIR = join(ROOT_DIR, '.mango', 'artifacts', 'tools');
 
 /**
- * Injectable download and archive I/O. The default implementation reads tar
- * archives with Bun.Archive and ZIP archives with unzip or PowerShell.
+ * Injectable download and archive I/O.
  */
 export interface BootstrapIo {
   download(url: string): Promise<Uint8Array>;
@@ -38,43 +31,29 @@ export interface BootstrapIo {
 }
 
 /**
- * Build archive I/O with injectable ZIP commands for hosts without unzip.
- * // Usage: const io = createBootstrapIo({ unzipCommand: null, platform: 'win32' });
+ * The production download and archive I/O.
+ * // Usage: const entries = await bootstrapIo.listArchiveEntries('tool.zip');
  */
-export function createBootstrapIo(zipDependencies: ZipArchiveDependencies = {}): BootstrapIo {
-  // Chosen on the first ZIP and kept: the listing `installTool` judges and the extraction that
-  // follows it are separate calls, and must not resolve different tools.
-  let pinned: ZipArchiveDependencies | undefined;
-  const zipTool = (): ZipArchiveDependencies => {
-    pinned ??= resolveZipArchiveTool(zipDependencies);
-    return pinned;
-  };
-  return {
-    async download(url) {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`Download failed (${response.status} ${response.statusText}): ${url}`);
-      }
-      return new Uint8Array(await response.arrayBuffer());
-    },
-    async listArchiveEntries(archivePath) {
-      const archive = archivePath.endsWith('.zip')
-        ? await openZipArchive(archivePath, zipTool())
-        : await openTarArchive(archivePath);
-      return [...archive.entries];
-    },
-    async extractArchive(archivePath, destDir) {
-      if (archivePath.endsWith('.zip')) {
-        // `installTool` already listed and judged the entries; listing again is a second process.
-        await extractZipArchive(archivePath, destDir, zipTool());
-        return;
-      }
-      await extractTarArchive(archivePath, destDir);
-    },
-  };
-}
-
-const defaultBootstrapIo = createBootstrapIo();
+export const bootstrapIo: BootstrapIo = {
+  async download(url) {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`Download failed (${response.status} ${response.statusText}): ${url}`);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  },
+  async listArchiveEntries(archivePath) {
+    const archive = archivePath.endsWith('.zip')
+      ? await openZipArchive(archivePath)
+      : await openTarArchive(archivePath);
+    return [...archive.entries];
+  },
+  async extractArchive(archivePath, destDir) {
+    // `installTool` already listed and judged the entries.
+    if (archivePath.endsWith('.zip')) await extractZipArchive(archivePath, destDir);
+    else await extractTarArchive(archivePath, destDir);
+  },
+};
 
 export interface BootstrapOptions {
   cacheDir?: string;
@@ -123,7 +102,7 @@ export function ensureTool(name: ToolName, options: BootstrapOptions = {}): Prom
   if (pending) return pending;
 
   const entry = TOOL_MANIFEST[name];
-  const io = options.io ?? defaultBootstrapIo;
+  const io = options.io ?? bootstrapIo;
   const task = installTool(entry, platform, cacheDir, io).finally(() => {
     inflight.delete(key);
   });

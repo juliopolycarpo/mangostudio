@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { readApprovedEvidence } from '../ci/download-approved-distribution';
-import { zipCreationCommand } from '../lib/archive-creation';
+import { writeArchive } from '../lib/archive-creation';
 import { CanaryGitHub } from '../lib/canary-github';
 import {
   type ApprovedArtifact,
@@ -14,12 +14,8 @@ import {
   validateArtifactEvidence,
 } from '../lib/distribution-artifact';
 import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
-import { zipCreationUnavailable } from './support/host-tools';
 import { ghFailure, ghHttp, ghPages, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
-
-// Skipped on a developer machine without `zip`; CI throws instead (see host-tools.ts).
-const ZIP_UNAVAILABLE = zipCreationUnavailable();
 
 const approval: ApprovedArtifact = {
   repository: 'owner/repo',
@@ -318,87 +314,78 @@ const result = Bun.spawnSync([tar, ...args], { stdout: 'inherit', stderr: 'inher
 process.exit(result.exitCode ?? 1);
 `;
 
-function writeArtifactZip(archive: string, staging: string, bundle: string): void {
-  writeFileSync(join(staging, 'npm.tar.gz'), bundle);
+async function writeArtifactZip(archive: string, staging: string, bundle: string): Promise<void> {
+  const path = join(staging, 'npm.tar.gz');
+  writeFileSync(path, bundle);
   rmSync(archive, { force: true });
-  const { command, cwd } = zipCreationCommand(archive, staging);
-  const result = Bun.spawnSync([...command], { cwd });
-  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  await writeArchive(archive, [{ name: 'npm.tar.gz', path }], { format: 'zip' });
 }
 
 describe('cross-run artifact download CLI', () => {
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'extracts the verified ZIP and refuses corrupted bytes before extraction',
-    async () => {
-      const directory = mkdtempSync(join(tmpdir(), 'fix-canary-artifact-download-'));
-      try {
-        const current = evidence();
-        writeFileSync(join(directory, 'run.json'), JSON.stringify(current.run));
-        // `gh api --paginate --slurp` output: one page that carries the collection total.
-        writeFileSync(
-          join(directory, 'jobs.json'),
-          JSON.stringify([{ total_count: current.jobs.length, jobs: current.jobs }])
-        );
-        const staging = join(directory, 'bundle');
-        const archive = join(directory, 'artifact.zip');
-        mkdirSync(staging);
-        writeArtifactZip(archive, staging, 'approved bundle bytes');
-        const digest = `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`;
-        writeFileSync(
-          join(directory, 'artifact.json'),
-          JSON.stringify({ ...current.artifact, digest })
-        );
-        installFakeCli(
-          directory,
-          'gh',
-          readFileSync('scripts/tests/fixtures/approved-artifact/gh.fixture', 'utf8')
-        );
-        if (process.platform === 'win32') installFakeCli(directory, 'unzip', fakeNativeUnzip);
-        const env = {
-          ...fakeCliEnvironment(directory),
-          APPROVED_ARTIFACT_FIXTURE: directory,
-          GITHUB_REPOSITORY: approval.repository,
-          SOURCE_SHA: approval.sourceSha,
-          APPROVED_RUN_ID: '42',
-          APPROVED_RUN_ATTEMPT: '2',
-          PRODUCER_ATTEMPT: '1',
-          ARTIFACT_ID: '99',
-          ARTIFACT_NAME: approval.artifactName,
-          ARTIFACT_DIGEST: digest,
-          RUNTIME_PROFILE: 'shipping',
-          VERIFY_ATTESTATION: 'true',
-          DOWNLOAD_DIR: join(directory, 'valid'),
-          GITHUB_STEP_SUMMARY: join(directory, 'summary'),
-        };
-        const valid = Bun.spawn(['bun', resolve('scripts/ci/download-approved-distribution.ts')], {
-          env,
-          stdout: 'pipe',
-          stderr: 'pipe',
-        });
-        expect(await valid.exited).toBe(0);
-        expect(readFileSync(join(directory, 'valid/npm.tar.gz'), 'utf8')).toBe(
-          'approved bundle bytes'
-        );
-        expect(readFileSync(join(directory, 'summary'), 'utf8')).toContain('producer attempt 1');
-        writeArtifactZip(archive, staging, 'different unapproved bundle bytes');
-        const corrupt = Bun.spawn(
-          ['bun', resolve('scripts/ci/download-approved-distribution.ts')],
-          {
-            env: { ...env, DOWNLOAD_DIR: join(directory, 'invalid') },
-            stdout: 'pipe',
-            stderr: 'pipe',
-          }
-        );
-        expect(await corrupt.exited).toBe(1);
-        expect(await new Response(corrupt.stderr).text()).toContain(
-          `ZIP digest: expected ${digest}`
-        );
-        expect(await Bun.file(join(directory, 'invalid/npm.tar.gz')).exists()).toBe(false);
-      } finally {
-        removeFakeCliDirectory(directory);
-      }
+  test('extracts the verified ZIP and refuses corrupted bytes before extraction', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-artifact-download-'));
+    try {
+      const current = evidence();
+      writeFileSync(join(directory, 'run.json'), JSON.stringify(current.run));
+      // `gh api --paginate --slurp` output: one page that carries the collection total.
+      writeFileSync(
+        join(directory, 'jobs.json'),
+        JSON.stringify([{ total_count: current.jobs.length, jobs: current.jobs }])
+      );
+      const staging = join(directory, 'bundle');
+      const archive = join(directory, 'artifact.zip');
+      mkdirSync(staging);
+      await writeArtifactZip(archive, staging, 'approved bundle bytes');
+      const digest = `sha256:${createHash('sha256').update(readFileSync(archive)).digest('hex')}`;
+      writeFileSync(
+        join(directory, 'artifact.json'),
+        JSON.stringify({ ...current.artifact, digest })
+      );
+      installFakeCli(
+        directory,
+        'gh',
+        readFileSync('scripts/tests/fixtures/approved-artifact/gh.fixture', 'utf8')
+      );
+      if (process.platform === 'win32') installFakeCli(directory, 'unzip', fakeNativeUnzip);
+      const env = {
+        ...fakeCliEnvironment(directory),
+        APPROVED_ARTIFACT_FIXTURE: directory,
+        GITHUB_REPOSITORY: approval.repository,
+        SOURCE_SHA: approval.sourceSha,
+        APPROVED_RUN_ID: '42',
+        APPROVED_RUN_ATTEMPT: '2',
+        PRODUCER_ATTEMPT: '1',
+        ARTIFACT_ID: '99',
+        ARTIFACT_NAME: approval.artifactName,
+        ARTIFACT_DIGEST: digest,
+        RUNTIME_PROFILE: 'shipping',
+        VERIFY_ATTESTATION: 'true',
+        DOWNLOAD_DIR: join(directory, 'valid'),
+        GITHUB_STEP_SUMMARY: join(directory, 'summary'),
+      };
+      const valid = Bun.spawn(['bun', resolve('scripts/ci/download-approved-distribution.ts')], {
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(await valid.exited).toBe(0);
+      expect(readFileSync(join(directory, 'valid/npm.tar.gz'), 'utf8')).toBe(
+        'approved bundle bytes'
+      );
+      expect(readFileSync(join(directory, 'summary'), 'utf8')).toContain('producer attempt 1');
+      await writeArtifactZip(archive, staging, 'different unapproved bundle bytes');
+      const corrupt = Bun.spawn(['bun', resolve('scripts/ci/download-approved-distribution.ts')], {
+        env: { ...env, DOWNLOAD_DIR: join(directory, 'invalid') },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      expect(await corrupt.exited).toBe(1);
+      expect(await new Response(corrupt.stderr).text()).toContain(`ZIP digest: expected ${digest}`);
+      expect(await Bun.file(join(directory, 'invalid/npm.tar.gz')).exists()).toBe(false);
+    } finally {
+      removeFakeCliDirectory(directory);
     }
-  );
+  });
 });
 
 test.each(['npm.tar.gz\n \n', ' \nnpm.tar.gz\n', 'npm.tar.gz \n', 'npm.tar.gz\n\n'])(

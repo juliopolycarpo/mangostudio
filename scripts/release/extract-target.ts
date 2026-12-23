@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { openTarArchive } from '../lib/archive';
+import { openTarArchive, openZipArchive } from '../lib/archive';
 import { ROOT_DIR } from '../lib/config';
 import {
   assertSafeDistributionArchiveEntries,
@@ -13,7 +13,6 @@ import {
 import { assertSafeToDelete } from '../lib/fs-assert';
 import { ALL_BINARY_TARGETS, releaseArchiveFileName } from '../lib/release-targets';
 import { assertNoUnexpectedArguments, error, parseArgs, success } from '../lib/runner';
-import { openZipArchive, type ZipArchiveDependencies } from '../lib/zip-archive';
 
 interface ExtractTargetArchiveOptions {
   readonly archivePath: string;
@@ -23,19 +22,15 @@ interface ExtractTargetArchiveOptions {
   readonly rootDir: string;
 }
 
-export async function extractTargetArchive(
-  options: ExtractTargetArchiveOptions,
-  // Zip only; the tar.gz half reads the archive in-process and never probes for unzip.
-  dependencies: ZipArchiveDependencies = {}
-): Promise<void> {
+export async function extractTargetArchive(options: ExtractTargetArchiveOptions): Promise<void> {
   const archive =
     options.archiveFormat === 'zip'
-      ? await openZipArchive(options.archivePath, dependencies)
+      ? await openZipArchive(options.archivePath)
       : await openTarArchive(options.archivePath);
 
   // Judged before anything is written; extraction below targets a staging
   // directory that cannot exist yet. The tar.gz listing covers file entries
-  // only — `Bun.Archive` does not report symlinks — but extraction drops a
+  // only — `Bun.Archive#files()` reports no symlinks — but extraction drops a
   // symlink pointing outside the destination and strips leading `..` segments,
   // and the layout check plus the manifest digests are the real backstop.
   assertSafeDistributionArchiveEntries(archive.entries);

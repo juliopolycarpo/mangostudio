@@ -15,8 +15,6 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { tarCreationCommand } from '../lib/archive-creation';
-
 const INSTALL_SH = join(import.meta.dir, '..', 'install', 'install.sh');
 const IS_WINDOWS = process.platform === 'win32';
 const BASH = fixtureBash();
@@ -244,8 +242,11 @@ function makeFixtureBin(dir: string, printedVersion: string, execPath = 'mangost
 
 /** Preserve fixture members and modes, e.g. createFixtureTar(archive, source, ['mangostudio']). */
 function createFixtureTar(archivePath: string, directory: string, members: string[]): string {
-  const { command, cwd } = tarCreationCommand(archivePath, [{ directory, members }]);
-  const result = Bun.spawnSync({ cmd: [...command], cwd });
+  // By full path on Windows: Git's GNU tar can come first on PATH, and it reads `C:` as a host name.
+  const tar = IS_WINDOWS
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+    : 'tar';
+  const result = Bun.spawnSync({ cmd: [tar, '-czf', archivePath, '-C', directory, ...members] });
   if (result.exitCode !== 0) throw new Error(`tar failed: ${result.stderr.toString()}`);
   return archivePath;
 }

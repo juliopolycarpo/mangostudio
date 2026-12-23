@@ -236,86 +236,65 @@ Two limits:
 An evaluation on 2026-08-13 (Elysia 2.0.0-beta.4, Bun 1.3.14) rejected the plugin: that hub ran on a JIT,
 so it only made the binary larger.
 
-## `Bun.Archive` — adopted for reading, rejected for writing
+## `Bun.Archive` — adopted for reading and writing
 
-Every archive this repository _reads_ is read in-process by `Bun.Archive`
-(`scripts/lib/archive.ts`). Every archive it _writes_ still shells out to `tar`
-or `zip`. Release asset creation on Windows uses the system's native bsdtar and
-PowerShell ZIP support rather than MSYS tar or an external zip utility. Tar
-commands write a local filename from the output directory, so Windows drive
-prefixes cannot be interpreted as remote hosts. `scripts/lib/archive-creation.ts`
-owns these commands. Native bsdtar on macOS and Windows omits the gzip creation
-timestamp so identical inputs keep identical compressed bytes; archived file
-mtimes and modes are preserved. The split is not a staged migration: creation cannot convert until
-`Bun.Archive` can store a file mode.
+Release and bundle archives are written and read in-process
+(`scripts/lib/archive-creation.ts`, `scripts/lib/archive.ts`); no release script
+runs `tar`, `zip`, `unzip`, PowerShell or bsdtar for them. Writing waited for Bun
+1.5.0, which records a file mode (`{ data, mode }`, or a `Bun.file()`'s mode on
+disk) and creates and reads zip. Platform archives set `0755` on both binaries
+and `0644` on the README explicitly, so a build host without an executable bit
+produces the same modes. `scripts/test-build.ts` asserts the bit after
+extraction.
 
-### The blocker
+Measured 2026-12-22 on Linux, medians of three runs, over a real two-binary
+payload (99 MB hub, 134 MB runtime, 233 MB in total), on an 18-CPU machine shared
+with other work (load 8 to 17):
 
-`Bun.Archive` writes every entry `0644` and offers no way to say otherwise.
-Re-verified on `1.4.2`: a `mode` passed in the options object or
-per-entry is accepted and ignored, and unknown options are accepted silently, so
-there is no error to notice. (Per-entry, `{ data, mode }` is worse than ignored —
-the object itself gets serialized instead of the blob.) A natively created
-platform archive therefore ships a hub binary that will not run:
+| Operation      |             Before |     `Bun.Archive` |
+| -------------- | -----------------: | ----------------: |
+| create, gzip 6 | 12.85 s → 75.12 MB | 1.75 s → 74.98 MB |
+| create, gzip 1 |  4.39 s → 82.44 MB | 1.72 s → 76.85 MB |
+| create, stored |             0.27 s |            0.45 s |
+| create, zip    | 14.51 s → 75.09 MB | 0.43 s → 74.98 MB |
+| extract tar.gz |             1.86 s |            0.70 s |
+| extract zip    |             2.59 s |            0.38 s |
 
-- `scripts/test-build.ts` fails the build on it directly, asserting `mode & 0o111`
-  on both binaries in the extracted archive.
-- The Homebrew formula does `libexec.install Dir["*"]` with no chmod, so the
-  mode in the tarball is the mode users get. Its own `test do` block would fail.
-- `tar -xzf mangostudio-*.tar.gz && ./mangostudio` is a documented install path.
-- The npm platform packages are published from an extracted distribution bundle,
-  so a `0644` binary inside that bundle reaches the registry.
+"Before" is GNU tar, `gzip` and `unzip`; the zip creation baseline is Python's
+`zipfile` at level 6, because the Linux machine had no `zip`. The Windows lane
+wrote its ZIP with .NET's `ZipFile`: on a Windows 11 host (28 logical CPUs,
+three runs, same payload) that took 13.2 to 13.7 s for 75.09 MB against 0.29 to
+0.36 s for 74.98 MB.
 
-`scripts/install/install.sh` and `stage-docker-ctx.ts`
-both chmod after extracting and would not have noticed.
+What the writer guarantees and what it does not:
 
-### What the conversion is worth
+- **Identical inputs give identical bytes**, in all three formats. Every member
+  is a lazy `Bun.file()`, so it carries the file's mtime and the gzip header has
+  no timestamp. A string or byte entry would be stamped with the current time.
+- **Symlinks are refused.** `Bun.file()` follows one and stores its target, so
+  `archiveMembers` throws instead.
+- **Owners are `0/0`**, not the build user's.
 
-Measured 2026-08-20 on this machine against a two-binary, 160 MB payload — the
-shape of a real platform archive:
+Reading limits, all verified against the pinned Bun:
 
-| Operation      |           GNU tar |                                       Bun.Archive |
-| -------------- | ----------------: | ------------------------------------------------: |
-| create, gzip 6 | 9755 ms → 73.3 MB | 3634 ms → 72.8 MB — _faster and smaller, blocked_ |
-| create, gzip 1 |                 — |                                 2313 ms → 77.3 MB |
-| extract        |   1352 ms–1419 ms |                                     617 ms–993 ms |
-| list           |           1299 ms |                                           1203 ms |
+- **tar, gzipped tar and zip.** `.tar.xz` and `.tar.bz2` throw
+  `Unrecognized archive format` where GNU tar auto-detects them. Each reader
+  names its `format`, so a zip cannot open as a tar.
+- **A tar listing omits symlink and directory entries** (`files()` returns
+  regular files only).
+- **A zip listing from `files()` is sanitized**: `../a` and `/a` come back as
+  `a`, and `\` as `/`, so a path guard over it would pass anything.
+  `openZipArchive` lists with `node:zlib`'s `ZipFile`, which reports stored
+  names. That API is experimental and prints an `ExperimentalWarning` once per
+  process.
+- `extract()` preserves modes and mtimes. It strips leading `..` segments and
+  drops symlinks that point outside the destination, and skips every symlink on
+  Windows. Safety guards still run first, because silent sanitization in a
+  release lane is worse than a named error.
 
-So the adopted half is worth roughly 1.8× on extraction, and the rejected half —
-the larger prize, 2.7× on creation _with_ a smaller artifact — stays on the
-table until upstream stores modes.
-
-### Other limits found while probing
-
-All verified against the Bun the repository pins, not inherited from docs:
-
-- **gzip and stored tar, both directions.** `.tar.xz` and `.tar.bz2` throw
-  `Unrecognized archive format` where GNU tar auto-detects them. Zip is not
-  readable at all, so the Windows targets keep
-  their `unzip`/PowerShell/bsdtar subprocesses. Stored tar is detected from the
-  bytes rather than the name, which is what lets the target distribution
-  bundles ship uncompressed. See
-  [`releasing.md`](./releasing.md#distribution-bundle-compression).
-- `files()` is an async method returning `Promise<Map<string, File>>`, and it
-  **omits symlink and directory entries**. Anything guarding on that listing sees
-  fewer entries than `tar -tzf` reports.
-- `extract()` does preserve modes and, on POSIX, in-tree symlinks. It silently
-  strips leading `..` segments and drops symlinks pointing outside the
-  destination. On Windows it skips every symlink regardless of privilege
-  (upstream's documented extract contract). Safety guards still run first,
-  because silent sanitization in a release lane is worse than a named error.
-- Passing a lazy `Bun.file()` handle as an entry value writes a **0-byte entry**
-  with no error, and passing one to the constructor throws
-  `Unrecognized archive format`. Read the bytes first.
-- The extension is ignored: `Bun.Archive.write('x.tar.gz', files)` with no
-  `compress` option writes an uncompressed tar named `.tar.gz`.
-
-Revisit when `Bun.Archive` gains a mode option; `archive-assets.ts` and
-`bundle-distribution.ts` carry the pointer at their creation functions. Upstream
-tracks it as [oven-sh/bun#33212](https://github.com/oven-sh/bun/issues/33212),
-with an unmerged PR at
-[#33213](https://github.com/oven-sh/bun/pull/33213) — check whether that landed
-before re-probing the option parser.
+The workflow consumers that run `unzip -p` on a GitHub artifact
+(`scripts/ci/load-canary-approval.ts`, `freeze-canary-source.ts`,
+`download-approved-distribution.ts`) are unchanged.
 
 ## Runtime startup budgets
 

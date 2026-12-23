@@ -13,14 +13,12 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
-import { tarCreationCommand, zipCreationCommand } from '../lib/archive-creation';
+import { openTarArchive } from '../lib/archive';
+import { archiveMembers, writeArchive } from '../lib/archive-creation';
 import { captureCommand } from '../lib/exec';
-import { zipArchiveCommands } from '../lib/zip-archive';
+import { createBundle } from '../release/bundle-distribution';
 import { assertMaterializedMembers, extractTargetArchive } from '../release/extract-target';
-import { zipCreationUnavailable } from './support/host-tools';
-
-// Skipped on a developer machine without `zip`; CI throws instead (see host-tools.ts).
-const ZIP_UNAVAILABLE = zipCreationUnavailable();
+import { handBuiltZip } from './support/hand-built-zip';
 
 let tempDirs: string[] = [];
 
@@ -162,42 +160,38 @@ describe('assertMaterializedMembers', () => {
 });
 
 describe('distribution extraction', () => {
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'materializes tar.gz and zip archives into the same target layout',
-    async () => {
-      const rootDir = makeTempDir();
-      const expectedMembers = ['README.md', 'mangostudio'];
-      const sourceDir = join(rootDir, 'source');
-      stageTarget(sourceDir, 'mangostudio');
+  test('materializes tar.gz and zip archives into the same target layout', async () => {
+    const rootDir = makeTempDir();
+    const expectedMembers = ['README.md', 'mangostudio'];
+    const sourceDir = join(rootDir, 'source');
+    stageTarget(sourceDir, 'mangostudio');
 
-      const tarArchive = join(rootDir, 'target.tar.gz');
-      const zipArchive = join(rootDir, 'target.zip');
-      const tar = tarCreationCommand(tarArchive, [{ directory: sourceDir, members: ['.'] }]);
-      const zip = zipCreationCommand(zipArchive, sourceDir);
-      await runOrThrow(tar.command, tar.cwd);
-      await runOrThrow(zip.command, zip.cwd);
+    const tarArchive = join(rootDir, 'target.tar.gz');
+    const zipArchive = join(rootDir, 'target.zip');
+    const members = archiveMembers(sourceDir, '');
+    await writeArchive(tarArchive, members, { format: 'tar.gz' });
+    await writeArchive(zipArchive, members, { format: 'zip' });
 
-      const tarDestination = join(rootDir, '.mango', 'out', 'linux-x64');
-      const zipDestination = join(rootDir, '.mango', 'out', 'windows-x64');
-      await extractTargetArchive({
-        archivePath: tarArchive,
-        archiveFormat: 'tar.gz',
-        destination: tarDestination,
-        expectedMembers,
-        rootDir,
-      });
-      await extractTargetArchive({
-        archivePath: zipArchive,
-        archiveFormat: 'zip',
-        destination: zipDestination,
-        expectedMembers,
-        rootDir,
-      });
+    const tarDestination = join(rootDir, '.mango', 'out', 'linux-x64');
+    const zipDestination = join(rootDir, '.mango', 'out', 'windows-x64');
+    await extractTargetArchive({
+      archivePath: tarArchive,
+      archiveFormat: 'tar.gz',
+      destination: tarDestination,
+      expectedMembers,
+      rootDir,
+    });
+    await extractTargetArchive({
+      archivePath: zipArchive,
+      archiveFormat: 'zip',
+      destination: zipDestination,
+      expectedMembers,
+      rootDir,
+    });
 
-      expect(fileSnapshot(tarDestination)).toEqual(fileSnapshot(sourceDir));
-      expect(fileSnapshot(zipDestination)).toEqual(fileSnapshot(sourceDir));
-    }
-  );
+    expect(fileSnapshot(tarDestination)).toEqual(fileSnapshot(sourceDir));
+    expect(fileSnapshot(zipDestination)).toEqual(fileSnapshot(sourceDir));
+  });
 
   // The whole release lane rests on this: a hub binary that arrives without its
   // executable bit is a broken install, and native extraction is what restores
@@ -211,8 +205,7 @@ describe('distribution extraction', () => {
       stageTarget(sourceDir, 'mangostudio');
 
       const archivePath = join(rootDir, 'target.tar.gz');
-      const tar = tarCreationCommand(archivePath, [{ directory: sourceDir, members: ['.'] }]);
-      await runOrThrow(tar.command, tar.cwd);
+      await writeArchive(archivePath, archiveMembers(sourceDir, ''), { format: 'tar.gz' });
 
       const destination = join(rootDir, '.mango', 'out', 'linux-x64');
       await extractTargetArchive({
@@ -239,8 +232,8 @@ describe('distribution extraction', () => {
       symlinkSync('mangostudio', join(sourceDir, 'mangostudio-link'));
 
       const archivePath = join(rootDir, 'target.tar.gz');
-      const tar = tarCreationCommand(archivePath, [{ directory: sourceDir, members: ['.'] }]);
-      await runOrThrow(tar.command, tar.cwd);
+      // `archiveMembers` refuses symlinks, so the hostile archive comes from tar.
+      await runOrThrow(['tar', '-czf', archivePath, '-C', sourceDir, '.']);
 
       const destination = join(rootDir, '.mango', 'out', 'linux-x64');
       await expect(
@@ -282,29 +275,19 @@ describe('distribution extraction', () => {
 
   test('rejects unsafe zip entries before writing to the output tree', async () => {
     const rootDir = makeTempDir();
-    const destination = join(rootDir, '.mango', 'out', 'windows-x64');
-    let commandCount = 0;
+    const archivePath = join(rootDir, 'target.zip');
+    writeFileSync(archivePath, handBuiltZip([{ name: '../outside', content: 'x', method: 0 }]));
 
     await expect(
-      extractTargetArchive(
-        {
-          archivePath: join(rootDir, 'target.zip'),
-          archiveFormat: 'zip',
-          destination,
-          expectedMembers: ['mangostudio.exe'],
-          rootDir,
-        },
-        {
-          unzipCommand: 'unzip',
-          runCommand: () => {
-            commandCount += 1;
-            return Promise.resolve({ stdout: '../outside\n', stderr: '', exitCode: 0 });
-          },
-        }
-      )
-    ).rejects.toThrow(/Unsafe distribution archive entry/);
+      extractTargetArchive({
+        archivePath,
+        archiveFormat: 'zip',
+        destination: join(rootDir, '.mango', 'out', 'windows-x64'),
+        expectedMembers: ['mangostudio.exe'],
+        rootDir,
+      })
+    ).rejects.toThrow('Unsafe distribution archive entry: ../outside');
 
-    expect(commandCount).toBe(1);
     expect(existsSync(join(rootDir, '.mango'))).toBe(false);
   });
 
@@ -323,29 +306,35 @@ describe('distribution extraction', () => {
       })
     ).rejects.toThrow(/Failed to read archive .*target\.tar\.gz/);
   });
+});
 
-  test('uses unzip when available and PowerShell when it is absent on Windows', () => {
-    expect(
-      zipArchiveCommands(
-        'D:\\tmp\\target.zip',
-        'D:\\a\\mangostudio',
-        'C:\\tools\\unzip.exe',
-        'win32'
-      )
-    ).toEqual({
-      list: ['C:\\tools\\unzip.exe', '-Z1', 'D:/tmp/target.zip'],
-      extract: ['C:\\tools\\unzip.exe', '-q', 'D:/tmp/target.zip', '-d', 'D:/a/mangostudio'],
-    });
+describe('createBundle', () => {
+  test.each(['store', 'gzip'] as const)(
+    'writes a %s bundle of files and directories that keeps permissions from disk',
+    async (compression) => {
+      const rootDir = makeTempDir();
+      stageTarget(join(rootDir, 'dist-npm', 'linux-x64'), 'mangostudio');
+      writeFileSync(join(rootDir, 'distribution-manifest.json'), '{}');
+      const bundle = join(rootDir, 'npm.bundle');
 
-    const fallback = zipArchiveCommands(
-      "D:\\tmp\\target's.zip",
-      'D:\\a\\mangostudio',
-      null,
-      'win32'
-    );
-    expect(fallback.list.slice(0, 3)).toEqual(['powershell', '-NoProfile', '-Command']);
-    expect(fallback.list[3]).toContain("target''s.zip");
-    expect(fallback.extract.slice(0, 3)).toEqual(['powershell', '-NoProfile', '-Command']);
-    expect(fallback.extract[3]).toContain('Expand-Archive');
-  });
+      await createBundle(bundle, ['distribution-manifest.json', 'dist-npm'], compression, rootDir);
+
+      const gzipMagic = [...readFileSync(bundle).subarray(0, 2)];
+      expect(gzipMagic[0] === 0x1f && gzipMagic[1] === 0x8b).toBe(compression === 'gzip');
+      const archive = await openTarArchive(bundle);
+      expect(archive.entries).toEqual([
+        'distribution-manifest.json',
+        'dist-npm/linux-x64/README.md',
+        'dist-npm/linux-x64/mangostudio',
+      ]);
+      const destination = join(rootDir, 'out');
+      await archive.extract(destination);
+      expect(fileSnapshot(join(destination, 'dist-npm'))).toEqual(
+        fileSnapshot(join(rootDir, 'dist-npm'))
+      );
+      if (process.platform === 'win32') return;
+      const binary = join(destination, 'dist-npm', 'linux-x64', 'mangostudio');
+      expect(statSync(binary).mode & 0o111).not.toBe(0);
+    }
+  );
 });

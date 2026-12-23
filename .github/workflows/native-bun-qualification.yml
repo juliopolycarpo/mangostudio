@@ -31,9 +31,9 @@ on:
       - scripts/tests/native-bun-compiler-helpers.unit.test.ts
       - scripts/lib/native-windows-job*.ps1
       - scripts/lib/actions-lint/**
-      - scripts/lib/zip-archive.ts
+      - scripts/lib/archive.ts
       - scripts/tests/actions-lint.unit.test.ts
-      - scripts/tests/zip-archive.unit.test.ts
+      - scripts/tests/archive.unit.test.ts
   schedule:
     - cron: "43 8 * * *"
   workflow_dispatch:

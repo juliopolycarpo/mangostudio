@@ -13,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { zipCreationCommand } from '../lib/archive-creation';
+import { archiveMembers, writeArchive } from '../lib/archive-creation';
 import { ROOT_DIR } from '../lib/config';
 import { ARTIFACT_DOWNLOAD_RETRY_POLICY, GitHubRetry } from '../lib/github-retry';
 import {
@@ -29,12 +29,8 @@ import {
   runBounded,
   selectRunArtifact,
 } from '../lib/run-artifact';
-import { zipCreationUnavailable } from './support/host-tools';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 import { extractStepBlocksUsing } from './support/workflow-blocks';
-
-// Skipped on a developer machine without `zip`; CI throws instead (see host-tools.ts).
-const ZIP_UNAVAILABLE = zipCreationUnavailable();
 
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 const RUN_ID = 42;
@@ -311,15 +307,13 @@ describe('downloadRunArtifact', () => {
   });
   afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
-  function writeZip(zipPath: string, files: Record<string, string>): string {
+  async function writeZip(zipPath: string, files: Record<string, string>): Promise<string> {
     const staging = join(directory, 'zip-staging');
     rmSync(staging, { recursive: true, force: true });
     mkdirSync(staging);
     for (const [name, text] of Object.entries(files)) writeFileSync(join(staging, name), text);
     rmSync(zipPath, { force: true });
-    const { command, cwd } = zipCreationCommand(zipPath, staging);
-    const result = Bun.spawnSync([...command], { cwd });
-    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    await writeArchive(zipPath, archiveMembers(staging, ''), { format: 'zip' });
     return `sha256:${createHash('sha256').update(readFileSync(zipPath)).digest('hex')}`;
   }
 
@@ -338,15 +332,36 @@ describe('downloadRunArtifact', () => {
     });
   }
 
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'bundle mode retries a stalled transfer, then keeps only the verified tar',
-    async () => {
-      const zipPath = join(directory, 'served.zip');
-      const digest = writeZip(zipPath, { 'linux-x64.tar': 'bundle bytes' });
-      const { run, commands } = ghFake(zipPath, digest, 1);
-      const logs: string[] = [];
-      const environment = new RecordedRetryEnvironment();
-      await downloadRunArtifact({
+  test('bundle mode retries a stalled transfer, then keeps only the verified tar', async () => {
+    const zipPath = join(directory, 'served.zip');
+    const digest = await writeZip(zipPath, { 'linux-x64.tar': 'bundle bytes' });
+    const { run, commands } = ghFake(zipPath, digest, 1);
+    const logs: string[] = [];
+    const environment = new RecordedRetryEnvironment();
+    await downloadRunArtifact({
+      repository: 'o/r',
+      runId: RUN_ID,
+      name: 'distribution-x',
+      destination: join(directory, 'out'),
+      mode: 'bundle',
+      scratchRoot: directory,
+      run,
+      retry: new GitHubRetry(ARTIFACT_DOWNLOAD_RETRY_POLICY, environment),
+      log: (message) => logs.push(message),
+    });
+    // The retry waits 2 s instead of starting at once.
+    expect(environment.waits).toEqual([2_000]);
+    expect(readFileSync(join(directory, 'out', 'linux-x64.tar'), 'utf8')).toBe('bundle bytes');
+    expect(commands.filter((command) => !command.includes('--method'))).toHaveLength(2);
+    expect(logs.join('\n')).toContain('attempt 1/2 failed: Artifact');
+  });
+
+  test('refuses a ZIP whose digest differs from the one recorded at upload', async () => {
+    const zipPath = join(directory, 'served.zip');
+    await writeZip(zipPath, { 'linux-x64.tar': 'bundle bytes' });
+    const { run } = ghFake(zipPath, DIGEST, 0);
+    await expect(
+      downloadRunArtifact({
         repository: 'o/r',
         runId: RUN_ID,
         name: 'distribution-x',
@@ -354,84 +369,51 @@ describe('downloadRunArtifact', () => {
         mode: 'bundle',
         scratchRoot: directory,
         run,
-        retry: new GitHubRetry(ARTIFACT_DOWNLOAD_RETRY_POLICY, environment),
-        log: (message) => logs.push(message),
-      });
-      // The retry waits 2 s instead of starting at once.
-      expect(environment.waits).toEqual([2_000]);
-      expect(readFileSync(join(directory, 'out', 'linux-x64.tar'), 'utf8')).toBe('bundle bytes');
-      expect(commands.filter((command) => !command.includes('--method'))).toHaveLength(2);
-      expect(logs.join('\n')).toContain('attempt 1/2 failed: Artifact');
-    }
-  );
+        log: () => {},
+      })
+    ).rejects.toThrow(`ZIP digest: expected ${DIGEST} | received sha256:`);
+    expect(existsSync(join(directory, 'out', 'linux-x64.tar'))).toBe(false);
+  });
 
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'refuses a ZIP whose digest differs from the one recorded at upload',
-    async () => {
-      const zipPath = join(directory, 'served.zip');
-      writeZip(zipPath, { 'linux-x64.tar': 'bundle bytes' });
-      const { run } = ghFake(zipPath, DIGEST, 0);
-      await expect(
-        downloadRunArtifact({
-          repository: 'o/r',
-          runId: RUN_ID,
-          name: 'distribution-x',
-          destination: join(directory, 'out'),
-          mode: 'bundle',
-          scratchRoot: directory,
-          run,
-          log: () => {},
-        })
-      ).rejects.toThrow(`ZIP digest: expected ${DIGEST} | received sha256:`);
-      expect(existsSync(join(directory, 'out', 'linux-x64.tar'))).toBe(false);
-    }
-  );
+  test('tree mode overwrites existing files and leaves no scratch behind', async () => {
+    const zipPath = join(directory, 'served.zip');
+    const digest = await writeZip(zipPath, { 'a.txt': 'fresh' });
+    const { run } = ghFake(zipPath, digest, 0);
+    const destination = join(directory, 'out');
+    mkdirSync(destination);
+    writeFileSync(join(destination, 'a.txt'), 'stale');
+    await downloadRunArtifact({
+      repository: 'o/r',
+      runId: RUN_ID,
+      name: 'distribution-x',
+      destination,
+      mode: 'tree',
+      scratchRoot: directory,
+      run,
+      log: () => {},
+    });
+    expect(readFileSync(join(destination, 'a.txt'), 'utf8')).toBe('fresh');
+    const leftovers = Array.from(
+      new Bun.Glob('run-artifact-*').scanSync({ cwd: directory, onlyFiles: false })
+    );
+    expect(leftovers, 'scratch directories left under the scratch root').toEqual([]);
+  });
 
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'tree mode overwrites existing files and leaves no scratch behind',
-    async () => {
-      const zipPath = join(directory, 'served.zip');
-      const digest = writeZip(zipPath, { 'a.txt': 'fresh' });
-      const { run } = ghFake(zipPath, digest, 0);
-      const destination = join(directory, 'out');
-      mkdirSync(destination);
-      writeFileSync(join(destination, 'a.txt'), 'stale');
-      await downloadRunArtifact({
+  test('bundle mode rejects a ZIP that holds anything but one flat tar', async () => {
+    const zipPath = join(directory, 'served.zip');
+    const digest = await writeZip(zipPath, { 'a.tar': '1', 'b.tar': '2' });
+    const { run } = ghFake(zipPath, digest, 0);
+    await expect(
+      downloadRunArtifact({
         repository: 'o/r',
         runId: RUN_ID,
         name: 'distribution-x',
-        destination,
-        mode: 'tree',
+        destination: join(directory, 'out'),
+        mode: 'bundle',
         scratchRoot: directory,
         run,
         log: () => {},
-      });
-      expect(readFileSync(join(destination, 'a.txt'), 'utf8')).toBe('fresh');
-      const leftovers = Array.from(
-        new Bun.Glob('run-artifact-*').scanSync({ cwd: directory, onlyFiles: false })
-      );
-      expect(leftovers, 'scratch directories left under the scratch root').toEqual([]);
-    }
-  );
-
-  test.skipIf(ZIP_UNAVAILABLE)(
-    'bundle mode rejects a ZIP that holds anything but one flat tar',
-    async () => {
-      const zipPath = join(directory, 'served.zip');
-      const digest = writeZip(zipPath, { 'a.tar': '1', 'b.tar': '2' });
-      const { run } = ghFake(zipPath, digest, 0);
-      await expect(
-        downloadRunArtifact({
-          repository: 'o/r',
-          runId: RUN_ID,
-          name: 'distribution-x',
-          destination: join(directory, 'out'),
-          mode: 'bundle',
-          scratchRoot: directory,
-          run,
-          log: () => {},
-        })
-      ).rejects.toThrow('expected one flat .tar or .tar.gz bundle');
-    }
-  );
+      })
+    ).rejects.toThrow('expected one flat .tar or .tar.gz bundle');
+  });
 });

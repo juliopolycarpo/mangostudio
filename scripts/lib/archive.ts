@@ -1,34 +1,29 @@
-// Native gzipped-tar reading. `Bun.Archive` replaces the `tar -tzf` / `tar -xzf`
-// subprocess pair everywhere this repository *reads* an archive, which also
-// retires the Windows path rewriting those calls needed (MSYS tar cannot open a
-// backslash path, so every call site carried a `--force-local` plus a
-// backslash-to-slash rewrite; libarchive takes the path as given).
+// Native archive reading. `Bun.Archive` replaces the `tar`, `unzip`, PowerShell
+// and bsdtar subprocesses everywhere this repository reads an archive; writing is
+// in `archive-creation.ts`.
 //
-// Reading only. Archive *creation* stays on `tar` and `zip` — see
-// `docs/reference/tooling.md` for the measurements and the reason.
-//
-// Two limits of the native reader, first found on `1.4.0-canary.1+32e87032b`
-// and unchanged on the pinned `1.4.2+744846f84`:
-//
-// - **gzip or stored only.** A plain `.tar` and a `.tar.gz` are both detected
-//   from the bytes, but `.tar.xz` and `.tar.bz2` throw `Unrecognized archive
-//   format` where GNU tar would have auto-detected them. Callers that ingest
-//   third-party assets have to pin gzipped or uncompressed tarballs.
-// - **zip is not readable at all**, so the zip halves of the release lane keep
-//   their `unzip`/PowerShell subprocesses. Canary `1.4.6-canary.1+c275db7d8`
-//   started reading zip while stable `1.4.5` still refuses it, so this module
-//   rejects zip bytes itself: a tar reader that opens zip on one Bun and not on
-//   another would let a caller depend on behavior the pinned Bun lacks.
-//
-// The constructor takes bytes, not a `BunFile`: a lazy `Bun.file()` handle is
-// accepted by the `Blob` overload and then fails with `Unrecognized archive
-// format`, so every caller here reads the file first.
+// Each reader names the format it accepts, so a caller cannot be handed the
+// other one. `.tar.xz` and `.tar.bz2` are not readable: callers that ingest
+// third-party assets have to pin gzipped or stored tarballs, or zip.
 
-/** An opened archive: its entry listing, and extraction of the same instance. */
+import { ZipFile } from 'node:zlib';
+
+// Bun 1.5 implements Node's experimental `ZipFile` before the pinned
+// `@types/node` declares it. Only what this module calls is declared.
+declare module 'node:zlib' {
+  export class ZipFile {
+    static open(path: string): Promise<ZipFile>;
+    keys(): IterableIterator<string>;
+    close(): Promise<void>;
+  }
+}
+
+/** An opened archive: its entry listing, and extraction of the same file. */
 export interface ArchiveReader {
   /**
-   * File entries, in archive order. Symlink and directory entries are absent —
-   * `Bun.Archive#files()` reports regular files only.
+   * Entry names as the archive stores them, so a caller can refuse an unsafe
+   * one. A tar lists regular files only (`Bun.Archive#files()` reports no
+   * symlinks or directories); a zip lists every entry.
    */
   readonly entries: readonly string[];
   extract(destination: string): Promise<void>;
@@ -45,7 +40,7 @@ export async function openTarArchive(archivePath: string): Promise<ArchiveReader
   let entries: string[];
   let archive: Bun.Archive;
   try {
-    archive = new Bun.Archive(tarBytesOrThrow(await Bun.file(archivePath).bytes()));
+    archive = await readTar(archivePath);
     entries = [...(await archive.files()).keys()];
   } catch (caught) {
     throw new Error(`Failed to read archive ${archivePath}: ${describe(caught)}`);
@@ -53,9 +48,8 @@ export async function openTarArchive(archivePath: string): Promise<ArchiveReader
 
   return {
     entries,
-    extract: async (destination: string): Promise<void> => {
-      await extractOrThrow(archive, archivePath, destination);
-    },
+    extract: (destination: string): Promise<void> =>
+      extractOrThrow(archive, archivePath, destination),
   };
 }
 
@@ -68,11 +62,50 @@ export async function openTarArchive(archivePath: string): Promise<ArchiveReader
 export async function extractTarArchive(archivePath: string, destination: string): Promise<void> {
   let archive: Bun.Archive;
   try {
-    archive = new Bun.Archive(tarBytesOrThrow(await Bun.file(archivePath).bytes()));
+    archive = await readTar(archivePath);
   } catch (caught) {
     throw new Error(`Failed to read archive ${archivePath}: ${describe(caught)}`);
   }
   await extractOrThrow(archive, archivePath, destination);
+}
+
+/**
+ * List a ZIP before extraction so the caller can reject unsafe entry paths.
+ * The listing comes from `node:zlib`, which reports names verbatim:
+ * `Bun.Archive#files()` has already rewritten `../a` to `a`.
+ * // Usage: const zip = await openZipArchive('tools.zip')
+ */
+export async function openZipArchive(archivePath: string): Promise<ArchiveReader> {
+  let entries: string[];
+  try {
+    const zip = await ZipFile.open(archivePath);
+    try {
+      entries = [...zip.keys()];
+    } finally {
+      await zip.close();
+    }
+  } catch (caught) {
+    throw new Error(`Failed to read archive ${archivePath}: ${describe(caught)}`);
+  }
+
+  return {
+    entries,
+    extract: (destination: string): Promise<void> => extractZipArchive(archivePath, destination),
+  };
+}
+
+/**
+ * Extract a ZIP whose entries the caller has already judged, without listing it again.
+ * // Usage: await extractZipArchive('tools.zip', 'tools')
+ */
+export async function extractZipArchive(archivePath: string, destination: string): Promise<void> {
+  // A `Bun.file` rather than bytes: Bun reads the index and streams the entries.
+  const archive = new Bun.Archive(Bun.file(archivePath), { format: 'zip' });
+  await extractOrThrow(archive, archivePath, destination);
+}
+
+async function readTar(archivePath: string): Promise<Bun.Archive> {
+  return new Bun.Archive(await Bun.file(archivePath).bytes(), { format: 'tar' });
 }
 
 async function extractOrThrow(
@@ -85,22 +118,6 @@ async function extractOrThrow(
   } catch (caught) {
     throw new Error(`Failed to extract archive ${archivePath}: ${describe(caught)}`);
   }
-}
-
-/**
- * Return `bytes` unless they open with a zip signature (`PK` followed by a local
- * file header, an empty-archive end record, or a spanning marker). Throws the
- * same `Unrecognized archive format` message older Bun releases raise for zip.
- * // Usage: new Bun.Archive(tarBytesOrThrow(bytes))
- */
-export function tarBytesOrThrow(bytes: Uint8Array): Uint8Array {
-  const isZip =
-    bytes[0] === 0x50 &&
-    bytes[1] === 0x4b &&
-    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07) &&
-    bytes[3] === bytes[2] + 1;
-  if (isZip) throw new Error('Unrecognized archive format: zip is not a tar archive');
-  return bytes;
 }
 
 function describe(caught: unknown): string {

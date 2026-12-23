@@ -1,15 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
-import { hostToolMissing, type HostToolProbe, zipCreationUnavailable } from './host-tools';
+import { hostToolMissing, type HostToolProbe } from './host-tools';
 
-/** A host with a fixed PATH content, CI flag and platform that records its warnings. */
+/** A host with a fixed PATH content and CI flag that records its warnings. */
 class FakeHost implements HostToolProbe {
   readonly warnings: string[] = [];
 
   constructor(
     private readonly installed: readonly string[],
-    readonly ci: boolean,
-    readonly platform: NodeJS.Platform = 'linux'
+    readonly ci: boolean
   ) {}
 
   which = (tool: string): string | null =>
@@ -44,18 +43,5 @@ describe('hostToolMissing', () => {
       'host tool (archive tests): expected `zip` on PATH | received: not found; CI must install it'
     );
     expect(host.warnings).toEqual([]);
-  });
-});
-
-describe('zipCreationUnavailable', () => {
-  test('Windows creates ZIPs through PowerShell and never asks for zip', () => {
-    const host = new FakeHost([], true, 'win32');
-
-    expect(zipCreationUnavailable(host)).toBe(false);
-  });
-
-  test('other platforms need the zip binary', () => {
-    expect(zipCreationUnavailable(new FakeHost([], false, 'darwin'))).toBe(true);
-    expect(zipCreationUnavailable(new FakeHost(['zip'], false, 'linux'))).toBe(false);
   });
 });

@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, createReadStream, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { archiveMembers, writeArchive } from '../lib/archive-creation';
 import { ROOT_DIR } from '../lib/config';
 import {
   DISTRIBUTION_MANIFEST_FILE,
   distributionArtifactName,
   readDistributionManifest,
 } from '../lib/distribution-manifest';
-import { archiveConcurrency, captureCommand, mapWithConcurrency } from '../lib/exec';
+import { archiveConcurrency, mapWithConcurrency } from '../lib/exec';
 import { assertSafeToDelete } from '../lib/fs-assert';
 import { error, header, success } from '../lib/runner';
 
@@ -62,32 +63,27 @@ export function bundleFileName(name: string, compression: BundleCompression): st
  *   78.6 MB gzipped, so level 6 bought 0.3% for a full pass over 79 MB. Stored.
  * - A **scoped** bundle carries uncompressed hub and runtime binaries
  *   (`assets`), the npm platform packages (`npm`), or plain text (`checksums`),
- *   so gzip does real work — but not at level 6. Level 1 halves the CPU for
- *   3.8% more bytes (12.87 s → 6.62 s, 159.17 MB → 165.24 MB per target's
- *   worth), and artifact upload measured at ~117 MB/s makes those bytes far
- *   cheaper than the seconds.
+ *   so gzip does real work. Level 1: on a 233 MB two-binary payload level 6
+ *   took 1.61 s against 1.25 s to save 1.9 MB, which uploads in under 20 ms at
+ *   the measured ~117 MB/s.
  *
  * Every upload runs at `compression-level: 0`, so this is the only compression
  * in the path either way; storing moves no work into the artifact zip.
  *
- * Stays on `tar` rather than `Bun.Archive` in both cases: bundles carry the raw
- * binaries and the npm bundle is published from its extracted copy, so the
- * `0644` entries `Bun.Archive` writes would reach users. See the comment in
- * `archive-assets.ts`.
+ * Members keep their permissions from disk, which the npm bundle depends on: its
+ * binaries are published from the extracted copy.
  */
-async function createBundle(
+export async function createBundle(
   path: string,
   members: readonly string[],
-  compression: BundleCompression
+  compression: BundleCompression,
+  rootDir: string = ROOT_DIR
 ): Promise<void> {
-  // GNU tar; this script has exactly one call site, on ubuntu-latest.
-  const compressionArgs = compression === 'store' ? [] : ['--use-compress-program', 'gzip -1'];
-  const result = await captureCommand(['tar', ...compressionArgs, '-cf', path, ...members], {
-    cwd: ROOT_DIR,
-  });
-  if (result.exitCode !== 0) {
-    throw new Error(`Failed to create ${path}: ${result.stderr || result.stdout}`);
-  }
+  await writeArchive(
+    path,
+    members.flatMap((member) => archiveMembers(join(rootDir, member), member)),
+    compression === 'store' ? { format: 'tar' } : { format: 'tar.gz', level: 1 }
+  );
 }
 
 export function targetBundleMembers(target: { readonly archive: string }): readonly string[] {
