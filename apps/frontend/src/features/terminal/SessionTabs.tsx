@@ -102,7 +102,11 @@ export function SessionTabs({
               onBlur={commitEditing}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') commitEditing();
-                if (event.key === 'Escape') setEditingId(null);
+                if (event.key === 'Escape') {
+                  // Answered here, so the drawer the tabs may sit in stays open.
+                  event.preventDefault();
+                  setEditingId(null);
+                }
               }}
               className={cn(FIELD_CLASS, 'h-7 w-32 px-2')}
             />

@@ -120,6 +120,15 @@ function invalidateTerminals(queryClient: ReturnType<typeof useQueryClient>): Pr
   return queryClient.invalidateQueries({ queryKey: terminalKeys.all });
 }
 
+/**
+ * What a surface showing a live terminal passes as `onExit`: nothing else
+ * observes the process ending, and it frees a seat under the per-user cap.
+ */
+export function useRefreshTerminals(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return () => invalidateTerminals(queryClient);
+}
+
 export function useOpenTerminalMutation() {
   const queryClient = useQueryClient();
   return useMutation({

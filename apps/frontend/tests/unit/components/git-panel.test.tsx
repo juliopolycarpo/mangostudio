@@ -610,6 +610,38 @@ describe('GitPanel', () => {
     expect(await within(diff).findByText('1234567')).toHaveAttribute('title', '1234567890abcdef');
   });
 
+  it('goes back to the commit list from a commit that failed to load', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.historyPages = [
+      {
+        commits: [
+          {
+            hash: '1234567890abcdef',
+            shortHash: '1234567',
+            subject: 'Ship repository navigation',
+            author: 'Mango Maintainer',
+            authoredAt: '2026-07-21T12:00:00.000Z',
+            refs: [],
+            changedFiles: 1,
+            additions: 4,
+            deletions: 2,
+          },
+        ],
+      },
+    ];
+    // What a failed request leaves behind: no details, and no longer loading.
+    hooks.commitDetails = undefined;
+
+    render(<Panel />);
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('button', { name: /Ship repository navigation/ }));
+    expect(screen.getByText('Commit history could not be loaded.')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Back to history' }));
+    expect(screen.getByRole('button', { name: /Ship repository navigation/ })).toBeVisible();
+  });
+
   it('sizes a commit on one grouped, signed line instead of three spelled-out clauses', async () => {
     const user = userEvent.setup();
     const base = {

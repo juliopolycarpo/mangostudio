@@ -19,6 +19,7 @@ import { openFailureMessage } from './open-failure-message';
 import {
   useCloseTerminalMutation,
   useOpenTerminalMutation,
+  useRefreshTerminals,
   useTerminalSessionsQuery,
 } from './services/terminal-service';
 import { TerminalUnavailableNotice } from './TerminalUnavailableNotice';
@@ -57,6 +58,7 @@ export function TerminalIndexPage() {
   // may well open a terminal.
   const showEnvironment = !(unavailable && unavailableReason === 'disabled');
   const noSessions = sessionsQuery.isSuccess && sessions.length === 0;
+  const refreshTerminals = useRefreshTerminals();
   const openMutation = useOpenTerminalMutation();
   const closeMutation = useCloseTerminalMutation();
   const closingSession = sessions.find((session) => session.id === closingId) ?? null;
@@ -216,7 +218,7 @@ export function TerminalIndexPage() {
 
       {activeId ? (
         <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-stroke">
-          <LazyTerminalView key={activeId} sessionId={activeId} />
+          <LazyTerminalView key={activeId} sessionId={activeId} onExit={refreshTerminals} />
         </div>
       ) : null}
     </div>

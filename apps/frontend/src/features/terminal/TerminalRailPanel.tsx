@@ -1,5 +1,4 @@
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
-import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Plus, TerminalSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -14,9 +13,9 @@ import { CloseTerminalDialog } from './CloseTerminalDialog';
 import { LazyTerminalView } from './LazyTerminalView';
 import { openFailureMessage } from './open-failure-message';
 import {
-  terminalKeys,
   useCloseTerminalMutation,
   useOpenTerminalMutation,
+  useRefreshTerminals,
   useRenameTerminalMutation,
   useTerminalSessionsQuery,
 } from './services/terminal-service';
@@ -45,7 +44,7 @@ export interface TerminalRailPanelProps {
 export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelProps) {
   const { t } = useI18n();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
+  const refreshTerminals = useRefreshTerminals();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
 
@@ -109,12 +108,6 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
 
   function popOut(id: string): void {
     window.open(`/terminal/${id}`, '_blank', 'noopener');
-  }
-
-  // The exited process is still an open row in the tab strip until this
-  // refetches: nothing else observes the socket's own exit event.
-  function refreshAfterExit(): Promise<void> {
-    return queryClient.invalidateQueries({ queryKey: terminalKeys.all });
   }
 
   // The rail body is edge-to-edge, so the notice brings its own gutter and sits
@@ -197,7 +190,7 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
           wrapper paints `canvas` so the extra strip matches the view. */}
       <div className="min-h-0 flex-1 bg-canvas pl-2">
         {activeId ? (
-          <LazyTerminalView key={activeId} sessionId={activeId} onExit={refreshAfterExit} />
+          <LazyTerminalView key={activeId} sessionId={activeId} onExit={refreshTerminals} />
         ) : null}
       </div>
       {closingSession ? (

@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/Button';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
 import { Spinner } from '@/components/ui/Spinner';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
+import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { preloadWhenIdle } from '@/lib/idle-preload';
@@ -125,15 +126,12 @@ export function WorkspaceRail({
     mobileTriggerRef.current?.focus();
   }, []);
 
+  // Escape and Tab go through the shared trap, so a dialog opened from a panel
+  // answers its own Escape instead of taking the drawer (and any draft) with it.
+  const mobileDrawerRef = useFocusTrap(closeMobile);
   useEffect(() => {
-    if (!mobileOpen) return;
-    mobileCloseRef.current?.focus();
-    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') closeMobile();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeMobile, mobileOpen]);
+    if (mobileOpen) mobileCloseRef.current?.focus();
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (isDesktop) setMobileOpen(false);
@@ -315,11 +313,13 @@ export function WorkspaceRail({
         <>
           <div aria-hidden="true" onClick={closeMobile} className="fixed inset-0 z-[45] bg-scrim" />
           <aside
+            ref={mobileDrawerRef}
             // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- This custom dialog owns its focus and dismissal behavior.
             role="dialog"
             aria-modal="true"
             aria-label={t.workspace.sidePanelTitle}
-            className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,24rem)] border-l border-stroke bg-surface"
+            tabIndex={-1}
+            className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,24rem)] border-l border-stroke bg-surface outline-none"
           >
             <PanelDock
               panels={availablePanels}
