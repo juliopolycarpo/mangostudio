@@ -53,6 +53,41 @@ describe('encodeFrameBytes', () => {
   });
 });
 
+describe('a lone surrogate', () => {
+  const textOf = (value: string): string =>
+    encodeLine({ type: 'err', id: 'r-1', error: { code: 'DENIED', message: value } });
+
+  it('is encoded as U+FFFD wherever it stands in the frame', () => {
+    const frame: Frame = {
+      type: 'res',
+      id: 'r-1',
+      result: { 'key\ud800': ['high \ud83e', '\udd6d low', '\ud800\ud800', '\udfff\ud83e\udd6d'] },
+    };
+    expect(decodeLine(encodeFrameBytes(frame))).toEqual({
+      type: 'res',
+      id: 'r-1',
+      result: { 'key\ufffd': ['high \ufffd', '\ufffd low', '\ufffd\ufffd', '\ufffd\ud83e\udd6d'] },
+    });
+    expect(measureFrameBytes(frame)).toBe(encodeFrameBytes(frame).byteLength);
+  });
+
+  it('leaves no surrogate escape in an error message', () => {
+    expect(textOf('cut \ud83e')).not.toMatch(/\\ud[89a-f]/);
+  });
+
+  it('does not touch a whole pair or text that only looks like an escape', () => {
+    for (const text of ['mango \ud83e\udd6d', 'C:\\ud800', '\\\\ud800', '\n\\ud800"\\']) {
+      expect(decodeLine(textOf(text).trimEnd())).toMatchObject({ error: { message: text } });
+    }
+  });
+
+  it('is replaced next to text that only looks like an escape', () => {
+    expect(decodeLine(textOf('\\ud800 \\\ud800').trimEnd())).toMatchObject({
+      error: { message: '\\ud800 \\\ufffd' },
+    });
+  });
+});
+
 describe('a member JSON drops', () => {
   const dropped: [string, unknown][] = [
     ['undefined', undefined],

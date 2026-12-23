@@ -114,11 +114,31 @@ function assertNothingDropped(frame: Frame): void {
   );
 }
 
+/**
+ * One JSON escape: a lone surrogate's, which is captured, or any other. Taking
+ * the others too keeps the second half of an escaped backslash from being read
+ * as the start of a `\u` that is plain text.
+ */
+const JSON_ESCAPE = /\\(?:(ud[89a-f][0-9a-f]{2})|[^])/g;
+
+/**
+ * Replaces lone surrogates in JSON text with U+FFFD. A frame is UTF-8 (§3),
+ * which cannot carry one, and a peer whose strings are UTF-8 refuses the escape
+ * `JSON.stringify` writes for it, which closes the session. A whole pair is
+ * never escaped, so every such escape left in the text is a lone one.
+ */
+function replaceLoneSurrogates(json: string): string {
+  if (!json.includes('\\ud')) return json;
+  return json.replace(JSON_ESCAPE, (escape: string, surrogate: string | undefined) =>
+    surrogate === undefined ? escape : '\ufffd'
+  );
+}
+
 /** Compact JSON, or a `schema` refusal when the frame holds a value JSON cannot carry. */
 function serialise(frame: Frame): string {
   try {
     assertNothingDropped(frame);
-    return JSON.stringify(frame);
+    return replaceLoneSurrogates(JSON.stringify(frame));
   } catch (cause) {
     if (cause instanceof CodecError) throw cause;
     throw new CodecError(

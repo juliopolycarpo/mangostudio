@@ -718,6 +718,17 @@ describe('Session requests', () => {
     session.closeNow();
   });
 
+  it('settles a request whose id prefix holds a lone surrogate', async () => {
+    const { hub, runtime } = pair({ requestIdPrefix: 'cut\ud83e' });
+    const answer = await Promise.race([
+      hub.request('test.echo', 'answered'),
+      tick(1000).then(() => 'no answer'),
+    ]);
+    expect(answer).toBe('answered');
+    hub.closeNow();
+    runtime.closeNow();
+  });
+
   it('ignores a response for an unknown id', async () => {
     const ports = createInProcessPortPair();
     const session = new Session(ports.a, { peer: HUB, livenessIntervalMs: false });
