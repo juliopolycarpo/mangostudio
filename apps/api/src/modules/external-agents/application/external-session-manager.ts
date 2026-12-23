@@ -443,12 +443,7 @@ export interface ExternalSessionManagerOptions {
   readonly db?: () => Kysely<Database>;
   readonly now?: () => number;
   readonly newSessionId?: () => string;
-  readonly openTimeoutMs?: number;
   readonly callTimeoutMs?: number;
-  /** How long a reap waits for the runtime's close. Defaults to {@link CLOSE_WAIT_MS}. */
-  readonly closeWaitMs?: number;
-  /** The same wait during hub shutdown. Defaults to {@link SHUTDOWN_CLOSE_WAIT_MS}. */
-  readonly shutdownCloseWaitMs?: number;
   /** How long an open retries a runtime at its session cap. Defaults to {@link CAPACITY_RETRY_MS}. */
   readonly capacityRetryMs?: number;
   /** Pause between those retries. Defaults to one second. */
@@ -510,10 +505,7 @@ export function createExternalSessionManager(
   const resolveDb = options.db ?? getDb;
   const now = options.now ?? Date.now;
   const newSessionId = options.newSessionId ?? generateId;
-  const openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
   const callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
-  const closeWaitMs = options.closeWaitMs ?? CLOSE_WAIT_MS;
-  const shutdownCloseWaitMs = options.shutdownCloseWaitMs ?? SHUTDOWN_CLOSE_WAIT_MS;
   const capacityRetryMs = options.capacityRetryMs ?? CAPACITY_RETRY_MS;
   const capacityRetryIntervalMs = options.capacityRetryIntervalMs ?? CAPACITY_RETRY_INTERVAL_MS;
 
@@ -752,7 +744,7 @@ export function createExternalSessionManager(
     reason: ExternalTurnTerminalReason,
     keepContinuation: boolean,
     explicit = false,
-    waitMs = closeWaitMs
+    waitMs = CLOSE_WAIT_MS
   ): Promise<void> {
     reapGenerations.set(chatId, (reapGenerations.get(chatId) ?? 0) + 1);
     const record = teardown(chatId, reason);
@@ -885,17 +877,19 @@ export function createExternalSessionManager(
       // fails rather than silently handing back an empty one; every open
       // after the vendor confirms the resume is an ordinary turn again.
       resumeMode: resumeModeFor(input.targetId, resumable?.pendingAdoption === true),
-      timeoutMs: openTimeoutMs,
+      timeoutMs: OPEN_TIMEOUT_MS,
       ...toolchain,
     } satisfies Parameters<typeof client.externalAgents.open>[0];
     const opened = await openRetryingAtCapacity(
-      () => client.externalAgents.open(openParams, { timeoutMs: openTimeoutMs }),
+      () => client.externalAgents.open(openParams, { timeoutMs: OPEN_TIMEOUT_MS }),
       reaped,
       input.chatId,
       input.signal
     );
     const closeOpened = () =>
-      client.externalAgents.close({ sessionId }, { timeoutMs: closeWaitMs }).catch(() => undefined);
+      client.externalAgents
+        .close({ sessionId }, { timeoutMs: CLOSE_WAIT_MS })
+        .catch(() => undefined);
     // The stop landed while the vendor was starting: nothing is registered or written yet, so
     // closing the session is the whole cleanup and the stored continuation stays as it was.
     if (input.signal?.aborted) {
@@ -1103,7 +1097,7 @@ export function createExternalSessionManager(
         // Shutdown keeps continuation: the vendor conversation is still the one
         // this chat resumes when the hub comes back.
         [...new Set([...sessions.keys(), ...holds.keys()])].map((chatId) =>
-          reap(chatId, reason, true, false, shutdownCloseWaitMs)
+          reap(chatId, reason, true, false, SHUTDOWN_CLOSE_WAIT_MS)
         )
       );
       const failures = results.flatMap((result) =>

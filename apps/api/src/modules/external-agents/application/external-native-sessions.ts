@@ -167,7 +167,6 @@ export interface ExternalNativeSessionDependencies {
   readonly sessions?: Pick<ExternalSessionManager, 'holdsNativeSession'>;
   readonly db?: () => Kysely<Database>;
   readonly now?: () => number;
-  readonly newMessageId?: () => string;
 }
 
 export interface ExternalNativeSessionService {
@@ -184,7 +183,6 @@ export function createExternalNativeSessionService(
   const sessions = dependencies.sessions ?? externalSessionManager;
   const resolveDb = dependencies.db ?? getDb;
   const now = dependencies.now ?? Date.now;
-  const newMessageId = dependencies.newMessageId ?? generateId;
 
   /**
    * Everything both operations need before a vendor is asked anything.
@@ -443,7 +441,7 @@ export function createExternalNativeSessionService(
 
           await insertMessage(
             {
-              id: newMessageId(),
+              id: generateId(),
               chatId: chat.id,
               role: 'ai',
               text: '',

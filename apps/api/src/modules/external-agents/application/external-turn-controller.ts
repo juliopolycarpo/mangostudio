@@ -87,7 +87,6 @@ import { turnErrorRemedyFor } from '../domain/external-turn-error-remedy';
 import {
   classifySubmissionFailure,
   DEFAULT_RETRY_POLICY,
-  type RetryPolicy,
 } from '../domain/external-turn-retry-policy';
 import { ExternalTurnTranscript } from '../domain/external-turn-transcript';
 import { sealAttemptsForMessage } from '../infrastructure/external-turn-attempt-repository';
@@ -339,8 +338,6 @@ export interface ExternalTurnControllerDependencies {
   readonly steerTerminationGraceMs?: number;
   /** Overrides {@link DEFAULT_UNRECOGNIZED_EVENT_POLICY} field by field; a test's only hook for it. */
   readonly unrecognizedEventPolicy?: Partial<UnrecognizedEventPolicy>;
-  /** Backoff, cap and per-attempt deadline for resubmitting a turn. */
-  readonly retryPolicy?: RetryPolicy;
   /** The backoff wait; a test injects a fake clock here. */
   readonly sleep?: CancellableSleep;
   /** Jitter source in [0, 1). */
@@ -619,7 +616,6 @@ export function createExternalTurnController(
     ...DEFAULT_UNRECOGNIZED_EVENT_POLICY,
     ...dependencies.unrecognizedEventPolicy,
   };
-  const retryPolicy = dependencies.retryPolicy ?? DEFAULT_RETRY_POLICY;
   const sleep = dependencies.sleep ?? sleepUnlessAborted;
   const random = dependencies.random ?? Math.random;
   const isTerminalConnectFailure =
@@ -1334,7 +1330,7 @@ export function createExternalTurnController(
             environmentId: context.chat.environmentId,
           }),
         signal: stop.signal,
-        policy: retryPolicy,
+        policy: DEFAULT_RETRY_POLICY,
         now,
         newId,
         random,
