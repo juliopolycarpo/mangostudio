@@ -158,4 +158,47 @@ describe('ResultPanel', () => {
       en.library.skipReason['already-in-sync']
     );
   });
+
+  it('names the machine of each skipped copy', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => `Machine ${id}`}
+        result={{
+          ...applied,
+          skipped: ['local', 'wsl-ubuntu'].map((environmentId) => ({
+            resourceKey: 'skill:tdd',
+            environmentId,
+            locationId: 'codex-skills',
+            reason: 'already-in-sync' as const,
+          })),
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    const [local, remote] = screen.getAllByTestId('skipped-row');
+    expect(local).toHaveTextContent('Machine local');
+    expect(remote).toHaveTextContent('Machine wsl-ubuntu');
+  });
+
+  it('names no machine for a divergence kept everywhere', () => {
+    render(
+      <ResultPanel
+        environmentName={(id: string) => `Machine ${id}`}
+        result={{
+          ...applied,
+          skipped: [
+            {
+              resourceKey: 'skill:tdd',
+              environmentId: 'local',
+              reason: 'divergence-acknowledged',
+            },
+          ],
+        }}
+        backupUndo={backupUndoIn()}
+      />
+    );
+
+    expect(screen.getByTestId('skipped-row')).not.toHaveTextContent('Machine');
+  });
 });
