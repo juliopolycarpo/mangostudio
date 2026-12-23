@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Aggregate-gate evaluator for the workflow fan-in jobs named "Gate". GitHub
+// Aggregate-gate evaluator for the workflow fan-in jobs ("CI Gate" etc.). GitHub
 // exposes dependency outcomes only through the `needs` context, and encoding
 // the accept/reject rules in a YAML `if:` expression is fragile and
 // untestable, so the gate jobs feed that context to this script instead.

@@ -564,11 +564,10 @@ Releases são orientadas por tag. A partir de um `main` atualizado:
 Uma tag cujo commit não tenha a seção de changelog ou uma versão em lockstep
 falha no job `prepare` antes de qualquer artefato ser produzido, apontando a
 correção (`bun run release:prepare`). O mesmo job recusa liberar um commit que
-não seja ancestral de `origin/main` ou cujo **job `Gate` agregado do `ci.yml`**
+não seja ancestral de `origin/main` ou cujo **job `CI Gate` agregado do `ci.yml`**
 não tenha concluído com `success`. A verificação resolve a própria run de push em
-`main` do `ci.yml` para o commit e lê seu job `Gate`. O contexto simples da API
-`Gate` também é emitido por Cargo Shim e Protocol CI, então o contexto sozinho não
-identifica o produtor. Push de tag não pode pular esse gate de proveniência, e um gate
+`main` do `ci.yml` para o commit e lê seu job `CI Gate`: o nome de um check sozinho
+não identifica o workflow que o reportou. Push de tag não pode pular esse gate de proveniência, e um gate
 ainda em execução também bloqueia —
 espere o CI ficar verde em `main` antes de empurrar a tag. Só
 **`workflow_dispatch`** pode definir `allow_unverified_source=true` como escape
