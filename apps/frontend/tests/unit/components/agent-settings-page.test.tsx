@@ -155,16 +155,34 @@ describe('AgentSettingsPage', () => {
 
     render(<AgentSettingsPage />);
 
-    const hint = /No instructions: the model gets only the working folder, skills and to-dos/;
+    const hint =
+      /No instructions: the model gets only your rule files, the working folder, skills and to-dos/;
     await screen.findByLabelText('System prompt');
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('radio', { name: /default/i }));
+    await user.click(screen.getByRole('radio', { name: /researcher/i }));
     const prompt = screen.getByLabelText('System prompt');
+    await user.clear(prompt);
     expect(prompt).toHaveValue('');
     expect(screen.getByText(hint)).toBeInTheDocument();
 
     await user.type(prompt, 'Be brief.');
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
+  it('says that an empty Default agent prompt uses the text system prompt setting', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+
+    render(<AgentSettingsPage />);
+    await user.click(await screen.findByRole('radio', { name: /default/i }));
+
+    const hint = /uses the "Default text system prompt" from the Prompts settings/;
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(screen.queryByText(/No instructions/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('System prompt'), 'Be brief.');
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
   });
 

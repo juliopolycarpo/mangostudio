@@ -13,7 +13,7 @@ import { requireAuth } from '../../../plugins/auth-middleware';
 import {
   createAgentProfile,
   deleteAgentProfile,
-  getAgentProfile,
+  getEditableAgentProfile,
   listAgentProfiles,
   previewAgentProfileMarkdown,
   updateAgentProfile,
@@ -50,7 +50,7 @@ export const agentRoutes = new Elysia()
     },
     async ({ params, set, user }) => {
       try {
-        return await getAgentProfile(getDb(), user?.id ?? '', params.agentId);
+        return await getEditableAgentProfile(getDb(), user?.id ?? '', params.agentId);
       } catch (error) {
         return handleAgentSettingsError(error, set);
       }

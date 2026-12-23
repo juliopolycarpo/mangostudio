@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import type { PromptSettings } from '@mangostudio/shared/prompt-rules';
 
-import { composePrompt } from '../../../../src/modules/prompt-rules/application/prompt-composer';
+import {
+  composePrompt,
+  composeTextTurnRules,
+} from '../../../../src/modules/prompt-rules/application/prompt-composer';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 
 const mockModule = moduleMockerFor(import.meta.dir);
@@ -375,5 +378,75 @@ describe('composePrompt', () => {
     expect(a.effectiveSystemPrompt).toBe(b.effectiveSystemPrompt);
     expect(a.effectivePrompt).toBe(b.effectivePrompt);
     expect(a.appliedRuleFiles).toEqual(b.appliedRuleFiles);
+  });
+});
+
+describe('composeTextTurnRules', () => {
+  const rule = (
+    name: string,
+    injectionRole: 'system' | 'user',
+    sendFrequency: 'first-turn' | 'every-turn'
+  ) => {
+    fileContents.set(`/${name}.md`, `${name} text`);
+    return {
+      id: name,
+      label: name,
+      path: `/${name}.md`,
+      enabled: true,
+      injectionRole,
+      sendFrequency,
+    };
+  };
+  const block = (name: string) =>
+    `<mangostudio-rule-file label="${name}" path="/${name}.md">\n${name} text\n</mangostudio-rule-file label="${name}" path="/${name}.md">`;
+
+  it('keeps first-turn rules apart from the stable system prompt', () => {
+    const settings = makeSettings({
+      customRules: [rule('once', 'system', 'first-turn'), rule('always', 'system', 'every-turn')],
+    });
+    const first = composeTextTurnRules({ settings, baseSystemPrompt: 'Base.', isFirstTurn: true });
+    const second = composeTextTurnRules({
+      settings,
+      baseSystemPrompt: 'Base.',
+      isFirstTurn: false,
+    });
+
+    expect(first.stableSystemPrompt).toBe(`Base.\n\n${block('always')}`);
+    expect(first.firstTurnSystemRules).toBe(block('once'));
+    expect(second.stableSystemPrompt).toBe(first.stableSystemPrompt);
+    expect(second.firstTurnSystemRules).toBeUndefined();
+  });
+
+  it('sends every user rule and keeps only the first-turn ones for replay', () => {
+    const rules = composeTextTurnRules({
+      settings: makeSettings({
+        customRules: [rule('once', 'user', 'first-turn'), rule('always', 'user', 'every-turn')],
+      }),
+      baseSystemPrompt: undefined,
+      isFirstTurn: true,
+    });
+
+    const wrapped = (blocks: string) =>
+      `<mangostudio-rule-context>\n${blocks}\n</mangostudio-rule-context>\n\nHello`;
+    expect(rules.toProviderPrompt('Hello')).toBe(wrapped(`${block('once')}\n\n${block('always')}`));
+    expect(rules.toReplayPrompt('Hello')).toBe(wrapped(block('once')));
+    expect(rules.stableSystemPrompt).toBeUndefined();
+  });
+
+  it('changes nothing without settings or with an unreadable file', () => {
+    const unreadable = rule('gone', 'system', 'every-turn');
+    fileContents.delete('/gone.md');
+    for (const settings of [undefined, makeSettings({ customRules: [unreadable] })]) {
+      const rules = composeTextTurnRules({
+        settings,
+        baseSystemPrompt: 'Base.',
+        isFirstTurn: true,
+      });
+
+      expect(rules.stableSystemPrompt).toBe('Base.');
+      expect(rules.firstTurnSystemRules).toBeUndefined();
+      expect(rules.toProviderPrompt('Hello')).toBe('Hello');
+      expect(rules.toReplayPrompt('Hello')).toBe('Hello');
+    }
   });
 });

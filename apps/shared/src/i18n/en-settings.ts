@@ -99,6 +99,12 @@ export const messages: Pick<Messages, 'settings'> = {
       customRulesDescription:
         'Add paths to custom .md files to be included in generation requests.',
       textSystemPromptLabel: 'Default text system prompt',
+      textSystemPromptHint:
+        'Used by the Default agent in text chats while it has no system prompt of its own. Other agents use only their own.',
+      defaultAgentOwnPromptTitle: 'The Default agent has a system prompt of its own',
+      defaultAgentOwnPromptHint:
+        'Its chats use that one, so changes here do not reach them. Clear the prompt of the Default agent to use this one.',
+      openAgents: 'Open agents',
       textSystemPromptPlaceholder:
         'e.g. You are a helpful creative partner. Be concise and insightful…',
       imageSystemPromptLabel: 'Default image system prompt',
@@ -139,7 +145,9 @@ export const messages: Pick<Messages, 'settings'> = {
       },
       systemPrompt: 'System prompt',
       systemPromptEmptyHint:
-        'No instructions: the model gets only the working folder, skills and to-dos. Text here goes before them.',
+        'No instructions: the model gets only your rule files, the working folder, skills and to-dos. Text here goes before them.',
+      systemPromptDefaultAgentHint:
+        'While this is empty, the agent uses the "Default text system prompt" from the Prompts settings.',
       model: 'Model override',
       modelDefaultOption: 'Use the agent default model',
       thinking: 'Enable thinking',

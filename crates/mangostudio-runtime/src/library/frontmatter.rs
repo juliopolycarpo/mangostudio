@@ -84,7 +84,7 @@ fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
                 Some(FrontmatterValue::Array(items)) => items,
                 _ => Vec::new(),
             };
-            items.push(unquote(js_trim(item)).to_string());
+            items.push(unquote(js_trim(item)));
             frontmatter.insert(key.clone(), FrontmatterValue::Array(items));
             continue;
         }
@@ -111,7 +111,7 @@ fn parse_scalar(raw: &str) -> FrontmatterValue {
     if raw.len() >= 2 && raw.starts_with('[') && raw.ends_with(']') {
         let items = raw[1..raw.len() - 1]
             .split(',')
-            .map(|item| unquote(js_trim(item)).to_string())
+            .map(|item| unquote(js_trim(item)))
             .filter(|item| !item.is_empty())
             .collect();
         return FrontmatterValue::Array(items);
@@ -124,21 +124,27 @@ fn parse_scalar(raw: &str) -> FrontmatterValue {
     if let Some(value) = js_finite_number(raw) {
         return FrontmatterValue::Number(value);
     }
-    FrontmatterValue::Text(unquote(raw).to_string())
+    FrontmatterValue::Text(unquote(raw))
 }
 
-/// `unquote`: strips one matching pair of `"` or `'`. A lone quote character
-/// both starts and ends with itself, and `slice(1, -1)` makes it empty.
-fn unquote(value: &str) -> &str {
-    let quoted = (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''));
-    if !quoted {
-        return value;
+/// `unquote`: reads a double-quoted scalar as `JSON.parse` does, and strips one
+/// matching pair of `"` or `'` from anything else. A lone quote character both
+/// starts and ends with itself, and `slice(1, -1)` makes it empty.
+///
+/// An escaped lone surrogate, which `JSON.parse` accepts, has no Rust `String`
+/// and keeps its escapes here.
+fn unquote(value: &str) -> String {
+    let double_quoted = value.starts_with('"') && value.ends_with('"');
+    if double_quoted && let Ok(text) = serde_json::from_str(value) {
+        return text;
     }
-    if value.len() < 2 {
-        return "";
+    if !double_quoted && !(value.starts_with('\'') && value.ends_with('\'')) {
+        return value.to_string();
     }
-    &value[1..value.len() - 1]
+    value
+        .get(1..value.len() - 1)
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -150,6 +156,39 @@ mod tests {
         assert_eq!(unquote("\""), "");
         assert_eq!(unquote("'a'"), "a");
         assert_eq!(unquote("\"a'"), "\"a'");
+    }
+
+    /// The same table as `apps/shared/tests/unit/markdown-frontmatter.test.ts`.
+    #[test]
+    fn double_quoted_scalars_are_unescaped_like_json_parse() {
+        for (raw, expected) in [
+            (r#""say \"hi\"""#, r#"say "hi""#),
+            (r#""a\\b""#, r"a\b"),
+            (r#""one\ntwo\tthree""#, "one\ntwo\tthree"),
+            (
+                r#""key: value # not a comment""#,
+                "key: value # not a comment",
+            ),
+            (r#""caf\u00e9 \ud83e\udd6d""#, "café 🥭"),
+            (r#""café 🥭""#, "café 🥭"),
+            (r#""C:\Users\me""#, r"C:\Users\me"),
+            (r#""yes" and "no""#, r#"yes" and "no"#),
+            (r#""ends with \""#, r"ends with \"),
+            (r"'a\nb'", r"a\nb"),
+            (r"a\nb", r"a\nb"),
+        ] {
+            let parsed = parse_frontmatter(&format!("---\nvalue: {raw}\nitems:\n  - {raw}\n---\n"));
+            assert_eq!(
+                parsed.get("value"),
+                Some(&FrontmatterValue::Text(expected.into())),
+                "value: {raw}"
+            );
+            assert_eq!(
+                parsed.get("items"),
+                Some(&FrontmatterValue::Array(vec![expected.into()])),
+                "- {raw}"
+            );
+        }
     }
 
     #[test]

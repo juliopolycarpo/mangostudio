@@ -41,6 +41,28 @@ describe('parseMarkdownFrontmatter', () => {
     expect(frontmatter).toEqual({ inline: ['a', 'b', 'c'], block: ['one', 'two'] });
   });
 
+  // crates/mangostudio-runtime/src/library/frontmatter.rs has the same table.
+  it.each([
+    [String.raw`"say \"hi\""`, 'say "hi"'],
+    [String.raw`"a\\b"`, String.raw`a\b`],
+    [String.raw`"one\ntwo\tthree"`, 'one\ntwo\tthree'],
+    ['"key: value # not a comment"', 'key: value # not a comment'],
+    [String.raw`"caf\u00e9 \ud83e\udd6d"`, 'café 🥭'],
+    ['"café 🥭"', 'café 🥭'],
+    // Not a valid escaped string, so the text between the quotes stays as written.
+    [String.raw`"C:\Users\me"`, String.raw`C:\Users\me`],
+    ['"yes" and "no"', 'yes" and "no'],
+    ['"ends with \\"', 'ends with \\'],
+    // Single quotes and bare text have no escapes.
+    [String.raw`'a\nb'`, String.raw`a\nb`],
+    [String.raw`a\nb`, String.raw`a\nb`],
+  ])('reads the scalar %s', (raw, expected) => {
+    const { frontmatter } = parseMarkdownFrontmatter(
+      `---\nvalue: ${raw}\nitems:\n  - ${raw}\n---\n`
+    );
+    expect(frontmatter).toEqual({ value: expected, items: [expected] });
+  });
+
   it('skips blank lines, comments, and keyless lines', () => {
     const { frontmatter } = parseMarkdownFrontmatter(
       '---\n# comment\n\nname: demo\nnot a mapping\n: empty-key\n---\nbody'

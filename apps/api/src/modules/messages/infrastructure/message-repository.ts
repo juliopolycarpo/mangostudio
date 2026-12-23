@@ -426,6 +426,18 @@ export async function loadHistory(
   }));
 }
 
+/** Whether the user has already sent a message in the chat, an image request included. */
+export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): Promise<boolean> {
+  const row = await db
+    .selectFrom('messages')
+    .select('id')
+    .where('chatId', '=', chatId)
+    .where('role', '=', 'user')
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /** Same text-history predicate as {@link loadHistory}, and the same fold of a generating row. */
 export async function loadRichHistory(
   chatId: string,

@@ -110,6 +110,25 @@ Controlam prompts de sistema e configuração de arquivos de regra:
 - `claudeMd` — conteúdo de `CLAUDE.md` usado como injeção no prompt
 - `customRules` — arquivos de regra definidos pelo usuário com path, estado habilitado, papel de injeção e frequência de envio
 
+Em um chat de texto, a base é o prompt de sistema do agente selecionado. O agente embutido Default
+usa `textSystemPrompt` enquanto o prompt próprio dele está vazio. O valor é lido a cada turno, então
+uma mudança chega à próxima mensagem, não importa o que mais foi salvo no agente. Um prompt escrito
+no agente Default substitui `textSystemPrompt` até ser limpo, e a página de Prompts avisa isso. Os
+endpoints de agentes devolvem só o prompt próprio: `systemPrompt` vazio em `default` significa que
+ele segue a configuração. Nenhum outro agente usa `textSystemPrompt`.
+
+Versões anteriores a esta regra copiavam `textSystemPrompt` para o agente Default sempre que ele era
+salvo. Essa cópia conta como prompt próprio; limpe-a uma vez para voltar a seguir a configuração.
+
+Os arquivos de regras habilitados são somados ao agente que estiver no chat. "Primeiro prompt" é a
+primeira mensagem do usuário no chat, contando pedidos de imagem.
+
+Os arquivos de regras não são somados a:
+
+- agentes externos (Claude Code, Codex e os demais), que leem os próprios arquivos de instruções;
+- subagentes, que recebem o próprio prompt e a tarefa escrita pelo agente principal;
+- `POST /api/respond`, que não aceita `promptSettings`.
+
 ### Context Settings (subobjeto)
 
 Controlam o comportamento da janela de contexto:

@@ -79,7 +79,10 @@ interface MessagesTable {
   interactionMode: InteractionMode;
   parts: string | null; // JSON-serialized MessagePart[]
   providerState: string | null; // opaque provider continuity JSON
-  /** What the model received in place of `text` for a slash-command user message; never sent to clients. */
+  /**
+   * What history replays in place of `text`: an expanded slash command, a
+   * first-turn rule file sent with the user prompt, or both. Never sent to clients.
+   */
   expandedText: string | null;
 }
 

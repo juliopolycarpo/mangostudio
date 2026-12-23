@@ -18,6 +18,11 @@ import type { WorkdirPolicy } from '../../../services/tools/types';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { getOwnedChatOrThrow } from '../../chats/domain/chat-ownership';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
+import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
+import {
+  composeTextTurnRules,
+  type TextTurnPromptRules,
+} from '../../prompt-rules/application/prompt-composer';
 import { appendSkillsPromptSection } from '../../skills/application/skills-prompt-section';
 import { appendTodosPromptSection } from '../../todos/application/todos-prompt-section';
 import {
@@ -40,6 +45,7 @@ export interface TurnContextInput {
   prompt: string;
   attachmentIds?: string[];
   model?: string;
+  /** Clients still send it; the agent's own prompt is the base, so it is not read. */
   systemPrompt?: string;
   promptSettings?: PromptSettings;
   thinkingEnabled?: boolean;
@@ -68,11 +74,15 @@ export interface TurnContext {
   allowedToolNames: Set<string>;
   effectiveSystemPrompt: string | undefined;
   /**
-   * The system prompt before the per-turn todo section is appended. Used for
-   * the continuation hash: the todo list changes nearly every turn during
-   * agent work, and hashing it would degrade stateful continuation to replay.
+   * The system prompt before the sections that differ between turns: the
+   * first-turn rule files, the Create images hint and the todo list. Used for
+   * the continuation hash, because hashing them would degrade stateful
+   * continuation to replay on the second turn, around every turn that asks for
+   * an image, and on nearly every turn of agent work.
    */
   continuationSystemPrompt: string | undefined;
+  /** The user's rule files for this turn; the caller wraps the user prompt with them. */
+  promptRules: TextTurnPromptRules;
 }
 
 export async function resolveTurnContext(
@@ -121,18 +131,15 @@ export async function resolveTurnContext(
     db
   );
 
-  let effectiveSystemPrompt = agentRuntime.effectiveSystemPrompt;
-  if (
-    provider.generateAgentTurnStream &&
-    input.toolIntent === 'image_generation_requested' &&
-    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
-  ) {
-    const hint =
-      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
-    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
-  }
-  effectiveSystemPrompt = appendWorkdirPromptSection(
-    effectiveSystemPrompt,
+  const promptRules = composeTextTurnRules({
+    settings: input.promptSettings,
+    baseSystemPrompt: agentRuntime.effectiveSystemPrompt,
+    // Without settings there is no rule whose frequency this could decide.
+    isFirstTurn:
+      input.promptSettings !== undefined && !(await chatHasUserMessage(input.chatId, db)),
+  });
+  let effectiveSystemPrompt = appendWorkdirPromptSection(
+    promptRules.stableSystemPrompt,
     workdir,
     Boolean(workdirPolicy?.restricted)
   );
@@ -143,6 +150,20 @@ export async function resolveTurnContext(
     allowedToolNames
   );
   const continuationSystemPrompt = effectiveSystemPrompt;
+  if (promptRules.firstTurnSystemRules) {
+    effectiveSystemPrompt = effectiveSystemPrompt
+      ? `${effectiveSystemPrompt}\n\n${promptRules.firstTurnSystemRules}`
+      : promptRules.firstTurnSystemRules;
+  }
+  if (
+    provider.generateAgentTurnStream &&
+    input.toolIntent === 'image_generation_requested' &&
+    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
+  ) {
+    const hint =
+      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
+    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
+  }
   effectiveSystemPrompt = await appendTodosPromptSection(
     db,
     input.userId,
@@ -166,6 +187,7 @@ export async function resolveTurnContext(
     allowedToolNames,
     effectiveSystemPrompt,
     continuationSystemPrompt,
+    promptRules,
   };
 }
 

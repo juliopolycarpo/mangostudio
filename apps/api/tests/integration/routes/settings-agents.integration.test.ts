@@ -9,6 +9,7 @@ import {
   type AgentProfileListResponse,
   AgentProfileListResponseSchema,
   AgentProfileSchema,
+  type AgentProfileUpsertBody,
 } from '@mangostudio/shared/agents';
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import { sql } from 'kysely';
@@ -16,6 +17,11 @@ import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
+import {
+  createAgentProfile,
+  getAgentProfile,
+} from '../../../src/modules/agents/application/agent-settings-service';
+import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
 import { settingsRoutes } from '../../../src/routes/settings';
 import { makeTestIdentity, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
@@ -170,13 +176,90 @@ describe('settings agents routes', () => {
     expect(Value.Check(AgentProfileSchema, payload)).toBe(true);
     expect(payload).toMatchObject({
       id: 'default',
-      systemPrompt: 'Legacy chat prompt',
+      // The settings page shows only the agent's own prompt; turns get the setting.
+      systemPrompt: '',
       thinkingEnabled: true,
       reasoningEffort: 'high',
       maxToolIterations: 4,
     });
+    expect((await getAgentProfile(getDb(), testUser.id, 'default')).systemPrompt).toBe(
+      'Legacy chat prompt'
+    );
     expect(payload.toolNames).not.toContain('generate_image');
     expect(payload.toolNames.length).toBeGreaterThan(0);
+  });
+
+  describe('Default agent system prompt', () => {
+    async function setTextSystemPrompt(textSystemPrompt: string): Promise<void> {
+      await updateAppSettings(getDb(), testUser.id, {
+        promptSettings: { ...DEFAULT_APP_SETTINGS.promptSettings, textSystemPrompt },
+      });
+    }
+
+    /** Opens the Default agent, applies the edit and saves, as the agents page does. */
+    async function editDefaultAgent(edit: Partial<AgentProfileUpsertBody>): Promise<AgentProfile> {
+      restoreAuth?.();
+      const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
+      restoreAuth = restore;
+      const opened = (await (
+        await app.handle(new Request('http://localhost/settings/agents/default'))
+      ).json()) as AgentProfile;
+      const { id: _id, kind: _kind, source: _source, ...fields } = opened;
+      const saved = await app.handle(
+        new Request('http://localhost/settings/agents/default', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...fields, ...edit }),
+        })
+      );
+      expect(saved.status).toBe(200);
+      return (await saved.json()) as AgentProfile;
+    }
+
+    async function promptOfTurns(): Promise<string> {
+      return (await getAgentProfile(getDb(), testUser.id, 'default')).systemPrompt;
+    }
+
+    it('keeps following the text system prompt setting after another field is saved', async () => {
+      await setTextSystemPrompt('First prompt');
+      await editDefaultAgent({ toolNames: ['read_file'] });
+      expect(await promptOfTurns()).toBe('First prompt');
+
+      await setTextSystemPrompt('Second prompt');
+
+      expect(await promptOfTurns()).toBe('Second prompt');
+      expect((await getAgentProfile(getDb(), testUser.id, 'default')).toolNames).toEqual([
+        'read_file',
+      ]);
+    });
+
+    it('uses its own prompt instead of the setting until that prompt is cleared', async () => {
+      await setTextSystemPrompt('Setting prompt');
+      const saved = await editDefaultAgent({ systemPrompt: 'Own prompt' });
+      expect(saved.systemPrompt).toBe('Own prompt');
+      expect(await promptOfTurns()).toBe('Own prompt');
+
+      const cleared = await editDefaultAgent({ systemPrompt: '  ' });
+
+      expect(cleared.systemPrompt.trim()).toBe('');
+      expect(await promptOfTurns()).toBe('Setting prompt');
+    });
+
+    it('does not lend the setting to another agent with an empty prompt', async () => {
+      await setTextSystemPrompt('Setting prompt');
+      createAgentProfile({
+        name: 'Blank',
+        description: '',
+        role: 'primary',
+        systemPrompt: '',
+        toolNames: [],
+        toolsEnabled: false,
+        subagentIds: [],
+        metadata: {},
+      });
+
+      expect((await getAgentProfile(getDb(), testUser.id, 'user:blank')).systemPrompt).toBe('');
+    });
   });
 
   it('updates built-in default settings per user', async () => {
