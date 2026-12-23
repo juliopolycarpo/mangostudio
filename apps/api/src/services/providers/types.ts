@@ -134,8 +134,9 @@ export interface AgentTurnRequest {
   systemPrompt?: string;
   /**
    * Stable subset of `systemPrompt` used for the continuation-envelope hash.
-   * Excludes per-turn injected sections (the chat todo list) whose churn would
-   * otherwise degrade stateful continuation to replay on every write.
+   * Excludes the sections that differ between turns (first-turn rule files and
+   * the chat todo list), which would otherwise degrade stateful continuation to
+   * replay.
    */
   continuationSystemPrompt?: string;
   /** Full persisted chat history (used when no valid cursor is available). */

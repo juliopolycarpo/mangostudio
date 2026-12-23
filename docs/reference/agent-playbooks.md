@@ -742,6 +742,10 @@ Open these first:
 - `apps/frontend/src/components/settings/PromptSettings.tsx`
 - `apps/frontend/src/components/settings/RuleFileCard.tsx`
 
+Text turns compose the rules in `apps/api/src/modules/generation/application/resolve-turn-context.ts`
+(`composeTextTurnRules`), images in `generate-image.ts` (`composePrompt`). What a rule does to provider
+continuation is in [continuation.md](../architecture/continuation.md#what-the-system-prompt-hash-covers).
+
 Prompt rules keep no table of paths. The built-in `agents` and `claude` files are the library registry's
 `mango-instructions` and `claude-instructions` locations (`FIXED_RULE_FILE_LOCATIONS` holds ids only), so
 `CLAUDE_CONFIG_DIR` and `MANGOSTUDIO_CONFIG_HOME` move them here as they move the matrix. The composer reads a

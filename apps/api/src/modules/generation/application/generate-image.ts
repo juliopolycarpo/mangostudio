@@ -12,6 +12,7 @@ import {
 } from '../../../services/providers/core/provider-registry';
 import { generateId } from '../../../utils/id';
 import { assertChatOwnership } from '../../chats/domain/chat-ownership';
+import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
 import { composePrompt } from '../../prompt-rules/application/prompt-composer';
 import { persistImageTurn } from '../infrastructure/conversation-persistence';
 import { resolveModel } from './resolve-model';
@@ -88,14 +89,7 @@ export async function generateImage(
   const aiMsgId = generateId();
   const startTime = Date.now();
 
-  const priorUserMsg = await db
-    .selectFrom('messages')
-    .select('id')
-    .where('chatId', '=', input.chatId)
-    .where('role', '=', 'user')
-    .limit(1)
-    .executeTakeFirst();
-  const isFirstTurn = !priorUserMsg;
+  const isFirstTurn = !(await chatHasUserMessage(input.chatId, db));
 
   const composition = composePrompt({
     settings: input.promptSettings,

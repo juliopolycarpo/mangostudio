@@ -155,7 +155,8 @@ describe('AgentSettingsPage', () => {
 
     render(<AgentSettingsPage />);
 
-    const hint = /No instructions: the model gets only the working folder, skills and to-dos/;
+    const hint =
+      /No instructions: the model gets only your rule files, the working folder, skills and to-dos/;
     await screen.findByLabelText('System prompt');
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
 

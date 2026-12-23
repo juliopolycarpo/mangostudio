@@ -95,7 +95,7 @@ export interface StreamTextTurnSession {
   toolDefs: ToolDefinition[];
   allowedToolNames: Set<string>;
   effectiveSystemPrompt: string | undefined;
-  /** Pre-todo-injection prompt used for the continuation hash (see TurnContext). */
+  /** The part of the system prompt that is stable across turns (see TurnContext). */
   continuationSystemPrompt: string | undefined;
   effectivePrompt: string;
   thinkingEnabled: boolean;
@@ -181,6 +181,7 @@ export async function prepareStreamTextTurn(
     allowedToolNames,
     effectiveSystemPrompt,
     continuationSystemPrompt,
+    promptRules,
     attachmentIds,
     workdir,
     workdirPolicy,
@@ -218,9 +219,10 @@ export async function prepareStreamTextTurn(
   // typed, and the expansion is stored beside it so later turns replay what
   // the model actually acted on. A resumed turn's prompt is the internal
   // recovery text, never a user command, so it is not looked up.
-  const effectivePrompt = input.preparedTurn
+  const expandedPrompt = input.preparedTurn
     ? input.prompt
     : await expandNativeSlashCommand(db, userId, input.prompt);
+  const effectivePrompt = promptRules.toProviderPrompt(expandedPrompt);
 
   if (!input.preparedTurn) {
     await persistTextTurnStart(
@@ -231,7 +233,7 @@ export async function prepareStreamTextTurn(
         assistantMessageId: aiMsgId,
         chatId: input.chatId,
         displayPrompt: input.prompt,
-        effectivePrompt,
+        replayPrompt: promptRules.toReplayPrompt(expandedPrompt),
         attachmentIds,
         timestamp: now,
         interactionMode: 'agent',
@@ -391,10 +393,10 @@ async function* prepareAgentContinuation(
     modelName: modelId,
     agentId: agentRuntime.profile.id,
     agentRuntimeHash: agentRuntime.runtimeHash,
-    // Hashes the pre-todo-injection prompt: the todo section changes nearly
-    // every turn during agent work, and hashing it in would degrade stateful
-    // continuation to replay constantly. Providers hash the same base via
-    // AgentTurnRequest.continuationSystemPrompt, keeping both sides aligned.
+    // Leaves out the first-turn rules and the todo section: both differ between
+    // turns, and hashing them in would degrade stateful continuation to replay.
+    // Providers hash the same base via AgentTurnRequest.continuationSystemPrompt,
+    // keeping both sides aligned.
     systemPromptHash: computeSystemPromptHash(continuationSystemPrompt),
     toolsetHash: computeToolsetHash(toolDefs),
   });

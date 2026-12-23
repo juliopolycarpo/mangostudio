@@ -129,6 +129,25 @@ The fallback lifecycle has four phases.
    cursor (for stateful providers). Subsequent turns resume cursor-based
    continuation.
 
+### What the system prompt hash covers
+
+The hash covers only the text that is the same on every turn
+(`continuationSystemPrompt`): the agent's prompt, the rule files sent every turn, the
+Create images hint, the working folder and the skills. Two sections are sent but not hashed,
+because they differ between turns by design:
+
+- rule files set to "Send only in first prompt" with the system role;
+- the chat's todo list.
+
+Hashing a first-turn rule would drop the cursor on the second turn of every chat. Editing a
+rule file that is sent every turn does change the hash, so the next turn replays with the
+new text. The runner and every provider adapter hash the same base through
+`computeContinuationPromptHash`.
+
+A rule file with the user role is put ahead of the user's message and never touches the
+hash. A first-turn one is also stored with the message (`messages.expandedText`), so a
+replay still carries it; an every-turn one is not, since each new prompt brings it again.
+
 ### Cursor-loss during active tool loop
 
 When a cursor expires mid-turn (between tool iterations), the safety

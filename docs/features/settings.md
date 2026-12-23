@@ -112,6 +112,17 @@ Controls system prompts and rule file configuration:
 - `claudeMd` — Content from `CLAUDE.md` used as prompt injection.
 - `customRules` — User-defined rule files with path, enabled state, injection role, and send frequency.
 
+In a text chat the base is the selected agent's own system prompt. `textSystemPrompt` is the
+prompt of the built-in Default agent until that agent is saved with a prompt of its own. The
+enabled rule files are added to whichever agent runs the chat. "First prompt" means the first
+user message of the chat, image requests included.
+
+Rule files are not added to:
+
+- external agents (Claude Code, Codex and the others), which read their own instruction files;
+- subagents, which get their own prompt and the task the main agent wrote for them;
+- `POST /api/respond`, which takes no `promptSettings`.
+
 ### Context Settings (sub-object)
 
 Controls context window behavior:

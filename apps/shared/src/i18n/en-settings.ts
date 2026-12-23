@@ -139,7 +139,7 @@ export const messages: Pick<Messages, 'settings'> = {
       },
       systemPrompt: 'System prompt',
       systemPromptEmptyHint:
-        'No instructions: the model gets only the working folder, skills and to-dos. Text here goes before them.',
+        'No instructions: the model gets only your rule files, the working folder, skills and to-dos. Text here goes before them.',
       model: 'Model override',
       modelDefaultOption: 'Use the agent default model',
       thinking: 'Enable thinking',

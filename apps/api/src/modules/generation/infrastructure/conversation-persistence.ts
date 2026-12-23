@@ -107,8 +107,8 @@ export interface PersistTextTurnStartInput {
   assistantMessageId: string;
   chatId: string;
   displayPrompt: string;
-  /** The prompt the model receives when `displayPrompt` is a slash command; see `expandedText`. */
-  effectivePrompt?: string;
+  /** The prompt later turns replay when it differs from `displayPrompt`; see `expandedText`. */
+  replayPrompt?: string;
   attachmentIds?: string[];
   timestamp: number;
   interactionMode: Exclude<InteractionMode, 'image'>;
@@ -131,7 +131,7 @@ export function persistTextTurnStart(
         chatId: input.chatId,
         role: 'user',
         text: input.displayPrompt,
-        expandedText: expandedTextFor(input.displayPrompt, input.effectivePrompt),
+        expandedText: expandedTextFor(input.displayPrompt, input.replayPrompt),
         timestamp: input.timestamp,
         isGenerating: false,
         interactionMode: input.interactionMode,

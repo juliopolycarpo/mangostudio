@@ -711,7 +711,7 @@ export const messages = {
       },
       systemPrompt: 'System prompt',
       systemPromptEmptyHint:
-        'Sem instruções: o modelo recebe só a pasta de trabalho, as skills e as tarefas. O texto daqui vem antes delas.',
+        'Sem instruções: o modelo recebe só os seus arquivos de regras, a pasta de trabalho, as skills e as tarefas. O texto daqui vem antes delas.',
       model: 'Modelo sobrescrito',
       modelDefaultOption: 'Usar o modelo padrão do agente',
       thinking: 'Ativar raciocínio',
