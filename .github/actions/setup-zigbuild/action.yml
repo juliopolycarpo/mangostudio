@@ -16,7 +16,9 @@ runs:
       run: |
         set -euo pipefail
         archive="zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+        # Without the stall limits a dead connection holds the job until its timeout.
         curl --fail --silent --show-error --location --retry 3 \
+          --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
           "https://ziglang.org/download/${ZIG_VERSION}/${archive}" -o "${RUNNER_TEMP}/${archive}"
         echo "${ZIG_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
         tar -xJf "${RUNNER_TEMP}/${archive}" -C "$RUNNER_TEMP"

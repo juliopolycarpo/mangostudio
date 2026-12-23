@@ -243,7 +243,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+          status=$(curl -sS --retry 3 --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' \
             -A 'mango-protocol release workflow (github.com/juliopolycarpo/mangostudio)' \
             "https://crates.io/api/v1/crates/mango-protocol/$VERSION")
           if [ "$status" = "200" ]; then

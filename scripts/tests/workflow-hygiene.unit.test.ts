@@ -624,3 +624,31 @@ describe('workflow policy tests scope their assertions', () => {
     ).toEqual([]);
   });
 });
+
+/** Each `curl` command of a file, with its backslash-continued lines joined. */
+function curlCommands(text: string): string[] {
+  return text
+    .replace(/\\\n\s*/g, ' ')
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#') && /\bcurl -/.test(line))
+    .map((line) => line.trim());
+}
+
+describe('CI downloads', () => {
+  // A connection that stays open without sending held a job for its whole 20 minutes.
+  test('every curl gives up on a connection that stalls', () => {
+    const commands = [...workflowFiles(), ...compositeActionFiles()].flatMap((file) =>
+      curlCommands(readText(file)).map((command) => ({ file, command }))
+    );
+    expect(commands.length, 'expected the scan to find curl commands').toBeGreaterThan(0);
+
+    const unbounded = commands.filter(
+      ({ command }) =>
+        !command.includes('--connect-timeout ') || !/--(?:max-time|speed-time) \d+/.test(command)
+    );
+    expect(
+      unbounded,
+      'expected --connect-timeout, and --max-time or --speed-time, on every CI curl'
+    ).toEqual([]);
+  });
+});
