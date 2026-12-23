@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
-import { render, screen, within } from '../../support/harness/render';
+import { fireEvent, render, screen, within } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
@@ -179,6 +179,33 @@ describe('discovery uncertainty outside the runner selector', () => {
       environmentId: null,
       claimsNoneDetected: false,
     });
+  });
+
+  it('reports a failed discovery as a failure and retries it on request', async () => {
+    const path = '/api/external-agents?environmentId=local';
+    scenario.respondWithJson('GET', path, {
+      status: 503,
+      body: { error: 'The environment is unavailable.', code: 'ENVIRONMENT_UNAVAILABLE' },
+    });
+    render(<AgentsCard environmentId="local" />);
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(
+      screen.getByText('Could not check this environment for agent CLIs.')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('No agent CLI detected in this environment.')
+    ).not.toBeInTheDocument();
+
+    scenario.respondWithJson('GET', path, {
+      body: { environmentId: 'local', agents: [UNDETERMINED] },
+    });
+    fireEvent.click(retry);
+
+    expect(await screen.findByTestId('hub-agent-pill')).toHaveAttribute('data-target', 'claude');
+    expect(
+      screen.queryByText('Could not check this environment for agent CLIs.')
+    ).not.toBeInTheDocument();
   });
 
   it('explains a cut-off discovery in Settings and retains its probe diagnostics', async () => {
