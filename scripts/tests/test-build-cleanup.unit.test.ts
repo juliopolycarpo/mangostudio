@@ -12,6 +12,7 @@ import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { isAlive } from './support/process-liveness';
 import { readText } from './support/read-text';
 import { useScratchDirs } from './support/scratch-dirs';
 import { assertSignalablePid, signalPid } from './support/signal-pid';
@@ -27,7 +28,7 @@ const spawnedServers = new Set<number>();
 afterEach(() => {
   const pids = [...spawnedServers];
   spawnedServers.clear();
-  // signalPid refuses pid 0 (this test's own group) and 1: `isAlive(0)` is true.
+  // signalPid refuses pid 0 (this test's own group) and 1.
   for (const pid of pids) if (isAlive(pid)) signalPid(pid, 'SIGKILL');
 });
 
@@ -71,15 +72,6 @@ describe('readSmokeEvents', () => {
     ]);
   });
 });
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function stageBuildSmoke(executable = true): Promise<{
   script: string;

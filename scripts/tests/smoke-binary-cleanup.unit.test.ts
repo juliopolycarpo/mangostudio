@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
+import { isAlive } from './support/process-liveness';
 import { useScratchDirs } from './support/scratch-dirs';
 import { assertSignalablePid, signalPid } from './support/signal-pid';
 
@@ -40,27 +41,12 @@ const spawnedServers = new Set<number>();
 afterEach(() => {
   const pids = [...spawnedServers];
   spawnedServers.clear();
-  // signalPid refuses pid 0 (this test's own group) and 1: `isAlive(0)` is true.
+  // signalPid refuses pid 0 (this test's own group) and 1.
   for (const pid of pids) if (isAlive(pid)) signalPid(pid, 'SIGKILL');
 });
 
 // After the hook that kills the servers: hooks of one scope run in registration order.
 const makeScratchDir = useScratchDirs();
-
-/**
- * Whether a process with this pid exists.
- *
- * @example
- * isAlive(process.pid); // true
- */
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 /**
  * Read the occurrences the fake server recorded so far.

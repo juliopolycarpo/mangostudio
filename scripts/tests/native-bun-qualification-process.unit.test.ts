@@ -15,6 +15,7 @@ import {
   snapshotNativeProcesses,
   WINDOWS_CENSUS_TIMEOUT_MS,
 } from '../lib/native-bun-qualification-process';
+import { isAlive } from './support/process-liveness';
 import { useScratchDirs } from './support/scratch-dirs';
 import { signalPid } from './support/signal-pid';
 
@@ -343,16 +344,6 @@ function briefFixtureCommand(pidFile: string): readonly string[] {
     'const { rename } = await import("node:fs/promises"); await Bun.write(process.argv[1] + ".tmp", String(process.pid)); await rename(process.argv[1] + ".tmp", process.argv[1]); await Bun.sleep(300);',
     pidFile,
   ];
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
 }
 
 async function aliveAfterGrace(pid: number): Promise<boolean> {
