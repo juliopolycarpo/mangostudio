@@ -8,13 +8,7 @@ import type {
   RuntimeStatus,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
-import { environmentDisplayNamesEn } from '@mangostudio/shared/environments';
 
-import {
-  environmentProbingService,
-  LOCAL_PROBE_SCOPE,
-  type ProbeOptions,
-} from '../modules/environments/application/probing-service';
 import {
   resolveWslExecutable,
   type WslExecutable,
@@ -23,23 +17,18 @@ import {
 import type { CheckResult } from './doctor-checks';
 import { keyedCheck } from './doctor-checks';
 import {
+  displayName,
   findingParams,
   findingSeverity,
   renderFinding,
   runtimeHealthToCheckStatus,
 } from './finding-renderer';
+import { type EnvironmentProbes, localEnvironmentProbes } from './local-environment-probes';
 
-export interface EnvironmentDoctorDeps {
-  readonly listRuntimes: (options?: ProbeOptions) => Promise<RuntimeStatus[]>;
-  readonly listVersionManagers: (options?: ProbeOptions) => Promise<VersionManagerStatus[]>;
-  readonly listAgents: (options?: ProbeOptions) => Promise<AgentCliStatus[]>;
+export interface EnvironmentDoctorDeps extends EnvironmentProbes {
   /** Windows only; the row this produces is skipped everywhere else. */
   readonly platform: NodeJS.Platform;
   readonly resolveWslExecutable: () => WslExecutable;
-}
-
-function displayName(id: string): string {
-  return (environmentDisplayNamesEn as Record<string, string | undefined>)[id] ?? id;
 }
 
 /** The tool's product name, which reads the same in every language, so it is a param. */
@@ -208,15 +197,9 @@ export async function collectEnvironmentDoctorSection(
 
 function resolveDeps(deps: Partial<EnvironmentDoctorDeps>): EnvironmentDoctorDeps {
   return {
-    listRuntimes:
-      deps.listRuntimes ??
-      ((opts) => environmentProbingService.listRuntimeStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listVersionManagers:
-      deps.listVersionManagers ??
-      ((opts) => environmentProbingService.listVersionManagerStatuses(LOCAL_PROBE_SCOPE, opts)),
-    listAgents:
-      deps.listAgents ??
-      ((opts) => environmentProbingService.listAgentCliStatuses(LOCAL_PROBE_SCOPE, opts)),
+    listRuntimes: deps.listRuntimes ?? localEnvironmentProbes.listRuntimes,
+    listVersionManagers: deps.listVersionManagers ?? localEnvironmentProbes.listVersionManagers,
+    listAgents: deps.listAgents ?? localEnvironmentProbes.listAgents,
     platform: deps.platform ?? process.platform,
     resolveWslExecutable: deps.resolveWslExecutable ?? resolveWslExecutable,
   };
