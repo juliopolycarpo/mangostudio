@@ -57,6 +57,7 @@ import { recordWrittenBackup } from './backup-inventory';
 import { assertBoundedHashes, recordDivergenceAck } from './conflict-resolution';
 import { resetLibraryCachesForEnvironments } from './environment-library-service';
 import { previewLibraryPropagation } from './propagation-preview';
+import { unconfirmedBatchFailures } from './unconfirmed-batch';
 
 /** Matches library reads: hub deadline sits above runtime write work. */
 const LIBRARY_WRITE_TIMEOUT_MS = 60_000;
@@ -238,7 +239,8 @@ async function runApply(
   // Ahead of the bookkeeping below, which can throw on its own: once bytes
   // have landed, the cached location health for those machines is wrong no
   // matter what the backup index or the acknowledgements do next.
-  deps.resetCaches([...writeResult.applied, ...writeResult.backups]);
+  // Failed machines count too: one that never confirmed may hold new files.
+  deps.resetCaches([...writeResult.applied, ...writeResult.failed, ...writeResult.backups]);
 
   // Indexed even when the apply was partial: a partial apply is precisely the
   // one whose backup handles the user needs to find again later, and a failure
@@ -326,6 +328,10 @@ async function runPreparedWrites(
  * Machines are written one after another rather than in parallel: an apply that
  * fails partway should leave as few machines touched as possible, and the
  * per-machine engine already compensates its own writes.
+ *
+ * A batch that throws is rethrown only while nothing has been written. After
+ * that it becomes failure rows, so the finished machines keep their backup
+ * handles in the result.
  */
 async function runWriteEngineAcrossEnvironments(
   userId: string,
@@ -338,11 +344,27 @@ async function runWriteEngineAcrossEnvironments(
   const backups: PropagationApply['backups'] = [];
   let partial = false;
 
+  // Every batch is measured before the first write, so an oversized one is
+  // refused while no machine has changed.
+  for (const operations of batches.values()) collectBatchContents(operations);
+
   for (const [environmentId, operations] of batches) {
-    const batch = await runWriteEngine(userId, operations, deps.pathEnv(environmentId), {
-      ...deps,
-      environmentId,
-    });
+    let batch: PropagationApply;
+    try {
+      batch = await runWriteEngine(userId, operations, deps.pathEnv(environmentId), {
+        ...deps,
+        environmentId,
+      });
+    } catch (error) {
+      if (applied.length === 0 && backups.length === 0) throw error;
+      batch = {
+        partial: true,
+        applied: [],
+        skipped: [],
+        failed: unconfirmedBatchFailures(environmentId, operations, 'write-failed', error),
+        backups: [],
+      };
+    }
     applied.push(...batch.applied);
     skipped.push(...batch.skipped);
     failed.push(...batch.failed);
@@ -432,29 +454,29 @@ function backupEnvelopeFrom(deps: PropagationApplyDeps): {
  */
 const LIBRARY_APPLY_MAX_CONTENT_BYTES = 8 * 1024 * 1024;
 
-function toRuntimeApplyParams(
-  prepared: readonly PreparedPropagationOperation[],
-  env: PathEnv,
-  deps: PropagationApplyDeps,
-  envelope: { backupRoot: string; retentionCount: number; retentionBytes: number }
-): RuntimeLibraryApplyParams {
+/**
+ * The distinct payloads of one batch, refused when they exceed what one frame
+ * may carry.
+ */
+function collectBatchContents(
+  prepared: readonly PreparedPropagationOperation[]
+): ReadonlyMap<string, Uint8Array> {
   // Keyed by content hash so a resource fanned out to many destinations travels
   // once. `expectedContentHash` is the hash of exactly these bytes by
   // construction — `prepareOperation` recomputes it whenever adaptation or an
   // edit changes them — so equal keys mean equal payloads.
-  const contents: Record<string, string> = {};
+  const contents = new Map<string, Uint8Array>();
   let contentBytes = 0;
   const carry = (key: string, bytes: Uint8Array): void => {
-    if (contents[key] !== undefined) return;
-    const buffer = Buffer.from(bytes);
-    contentBytes += buffer.byteLength;
+    if (contents.has(key)) return;
+    contentBytes += bytes.byteLength;
     if (contentBytes > LIBRARY_APPLY_MAX_CONTENT_BYTES) {
       throw new LibraryRequestError(
         422,
         'This apply carries more content than one write can send. Apply fewer resources at a time.'
       );
     }
-    contents[key] = buffer.toString('base64');
+    contents.set(key, bytes);
   };
 
   for (const operation of prepared) {
@@ -470,7 +492,15 @@ function toRuntimeApplyParams(
       carry(treeFileKey(operation.expectedContentHash, file.relativePath), file.contents);
     }
   }
+  return contents;
+}
 
+function toRuntimeApplyParams(
+  prepared: readonly PreparedPropagationOperation[],
+  env: PathEnv,
+  deps: PropagationApplyDeps,
+  envelope: { backupRoot: string; retentionCount: number; retentionBytes: number }
+): RuntimeLibraryApplyParams {
   return {
     ...envelope,
     environmentId: deps.environmentId,
@@ -485,7 +515,12 @@ function toRuntimeApplyParams(
         })),
       }),
     })),
-    contents,
+    contents: Object.fromEntries(
+      [...collectBatchContents(prepared)].map(([key, bytes]) => [
+        key,
+        Buffer.from(bytes).toString('base64'),
+      ])
+    ),
   };
 }
 
