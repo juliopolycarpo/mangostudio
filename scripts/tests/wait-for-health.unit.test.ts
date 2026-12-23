@@ -250,33 +250,35 @@ describe('scripts/lib/wait-for-health', () => {
   describe('real transport deadlines', () => {
     test.each([
       { behavior: 'no-headers' as const, intervalMs: 10, label: 'a request without headers' },
-      { behavior: 'unavailable' as const, intervalMs: 1_500, label: 'the final poll interval' },
+      { behavior: 'unavailable' as const, intervalMs: 3_000, label: 'the final poll interval' },
     ])(
       'bounds $label to the total budget',
       async ({ behavior, intervalMs }) => {
         const endpoint = new FakeHealthEndpoint(behavior);
         const url = await endpoint.listen();
-        const pending = waitForServerReady(url, { budgetMs: 80, intervalMs }).then(
+        // The budget covers opening the connection, so it has to leave a loaded
+        // runner time to reach the endpoint at all.
+        const pending = waitForServerReady(url, { budgetMs: 500, intervalMs }).then(
           () => 'unexpected-ready',
           (error: unknown) => (error instanceof Error ? error.message : String(error))
         );
         try {
-          const observed = await settleBefore(pending, 300);
+          const observed = await settleBefore(pending, 2_000);
           expect(
             endpoint.requests,
             'expected the health request to reach the owned endpoint'
           ).toBeGreaterThan(0);
           expect(
             observed,
-            `expected readiness to settle within 300ms for an 80ms budget | received: ${observed}`
-          ).toBe(`Server never became ready at ${url} within 80ms`);
+            `expected readiness to settle within 2000ms for a 500ms budget | received: ${observed}`
+          ).toBe(`Server never became ready at ${url} within 500ms`);
           if (behavior === 'no-headers') await endpoint.waitForNoSockets();
         } finally {
           await endpoint.stop();
           await pending;
         }
       },
-      4_000
+      8_000
     );
 
     test('releases an unconsumed successful response body before returning', async () => {

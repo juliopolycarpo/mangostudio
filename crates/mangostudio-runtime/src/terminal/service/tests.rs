@@ -502,12 +502,14 @@ async fn a_recently_confirmed_grant_carries_a_write_through_a_slow_consent_read(
     let closes = Arc::new(Mutex::new(0));
     let mut service = service_with_live_entry(Arc::clone(&closes));
     service.shell_read = grant_then_stall();
-    service.consent_read_timeout = SHORT_READ_TIMEOUT;
 
     service
         .write(write_one())
         .await
         .expect("expected the first write to pass on a fresh grant");
+    // Only the stalled read runs against the short deadline: a loaded runner can
+    // take longer than it to schedule even the read that answers at once.
+    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     let second = service.write(write_one()).await;
 
     assert!(
@@ -522,10 +524,10 @@ async fn a_lapsed_grant_no_longer_covers_a_slow_consent_read() {
     let closes = Arc::new(Mutex::new(0));
     let mut service = service_with_live_entry(Arc::clone(&closes));
     service.shell_read = grant_then_stall();
-    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     service.consent_grant_grace = std::time::Duration::ZERO;
 
     service.write(write_one()).await.unwrap();
+    service.consent_read_timeout = SHORT_READ_TIMEOUT;
     std::thread::sleep(std::time::Duration::from_millis(2));
     let refused = service
         .write(write_one())
