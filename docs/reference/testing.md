@@ -1276,7 +1276,7 @@ base. `scripts/qa-gate/policy/verdict.unit.test.ts` is its truth table.
 
 ### Randomized order
 
-`randomized-order-nightly.yml` runs three lanes under
+`randomized-order-nightly.yml` runs four lanes under
 `--randomize --seed=<run number>` every night. It exists for the one class the
 merge gate cannot see: a test that passes only because of what the file before it
 left behind, which is a live hazard here while `bun test` shares one module graph
@@ -1295,6 +1295,7 @@ which is why the matrix carries it per entry:
 | `api`             | `--parallel=1 --isolate=modules` over the whole workspace | order dependence _within_ a file, unrestored `globalThis` patches |
 | `api-integration` | no `--parallel`, over `tests/integration`                 | _cross-file_ leakage                                              |
 | `shared`          | `--parallel=1`                                            | order dependence within a file                                    |
+| `frontend`        | as `api`, plus `--tsconfig-override=./tsconfig.test.json` | order dependence within a file, leaked DOM and `globalThis` state |
 
 `--parallel=1` means "one worker, _isolated_" (see [Parallelism](#parallelism)),
 so a fresh module graph per file is exactly what hides cross-file leakage. The

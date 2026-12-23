@@ -45,15 +45,17 @@ const { mockCreateChat, mockUpdateChat, mockDeleteChat, mockLoadChats, mockChats
   })),
 };
 
-const mockChatDetailQuery = jest.fn(
-  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined } => ({ data: undefined })
-);
-const mockChatSearch = jest.fn((_text: string): ChatSearchResult => ({
+const NO_SEARCH_RESULTS: ChatSearchResult = {
   chats: [],
   paging: NO_MORE_CHATS,
   isPending: false,
   isError: false,
-}));
+};
+
+const mockChatDetailQuery = jest.fn(
+  (_chatId: string | null, _enabled: boolean): { data: Chat | undefined } => ({ data: undefined })
+);
+const mockChatSearch = jest.fn((_text: string): ChatSearchResult => NO_SEARCH_RESULTS);
 
 void mock.module('../../../src/features/chat/queries', () => ({
   useChatsQuery: () => mockChatsQueryResult(),
@@ -79,6 +81,10 @@ describe('useChats', () => {
       error: null,
       refetch: mockLoadChats,
     });
+    // `clearAllMocks` below keeps return values, so the two mocks single cases
+    // override are set back here.
+    mockChatDetailQuery.mockReturnValue({ data: undefined });
+    mockChatSearch.mockReturnValue(NO_SEARCH_RESULTS);
     mockCreateChat.mockResolvedValue({
       ...CHAT_A,
       id: 'chat-new',

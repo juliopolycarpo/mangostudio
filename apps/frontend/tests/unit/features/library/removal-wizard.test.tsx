@@ -47,13 +47,7 @@ const preview: RemovalPreview = {
   staleStagedRemovals: [],
 };
 
-const scenario = createFetchScenario()
-  .respondWithJson('GET', '/api/environments', { body: [] })
-  .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
-  .respondWithJson('POST', '/api/library/removal/apply', {
-    status: 409,
-    body: { error: 'The library changed since this preview was taken.', code: 'VALIDATION' },
-  });
+const scenario = createFetchScenario();
 
 afterEach(() => {
   scenario.restore();
@@ -61,7 +55,16 @@ afterEach(() => {
 
 describe('RemovalWizard after a stale rejection', () => {
   it('puts Remove out of reach until a fresh preview arrives', async () => {
-    scenario.install();
+    // Registered here and not at module level: `restore()` after any earlier
+    // test forgets the answers.
+    scenario
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
+      .respondWithJson('POST', '/api/library/removal/apply', {
+        status: 409,
+        body: { error: 'The library changed since this preview was taken.', code: 'VALIDATION' },
+      })
+      .install();
     const user = userEvent.setup();
 
     await renderWithRouter(

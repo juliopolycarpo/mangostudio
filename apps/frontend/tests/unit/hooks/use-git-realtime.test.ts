@@ -199,14 +199,23 @@ describe('useGitRealtimeInvalidation repo topic', () => {
     });
   });
 
-  async function deliver(topic: string, scopes: ReadonlyArray<'state' | 'branches'>) {
-    const topicListener = listeners.get(topic);
-    if (!topicListener) throw new Error(`(listeners): expected a listener on ${topic}`);
+  /**
+   * Delivers one write to every topic at once. All topics share a single `act`:
+   * overlapping async `act` calls leave React's act queue open, and every later
+   * test in the file then renders without its effects.
+   */
+  async function deliver(topics: readonly string[], scopes: ReadonlyArray<'state' | 'branches'>) {
+    const deliveries = topics.map((topic) => {
+      const topicListener = listeners.get(topic);
+      if (!topicListener) throw new Error(`(listeners): expected a listener on ${topic}`);
+      return () =>
+        topicListener({
+          type: 'invalidate',
+          message: { type: 'invalidate', topic, scopes: [...scopes] },
+        });
+    });
     await act(async () => {
-      await topicListener({
-        type: 'invalidate',
-        message: { type: 'invalidate', topic, scopes: [...scopes] },
-      });
+      await Promise.all(deliveries.map((send) => send()));
     });
   }
 
@@ -239,7 +248,7 @@ describe('useGitRealtimeInvalidation repo topic', () => {
   it('refreshes the panel on a write from a sibling chat announced on the repo topic', async () => {
     const refetchState = mountPanel(stateWithKey());
 
-    await deliver('repo:sharedRepoKey', ['state']);
+    await deliver(['repo:sharedRepoKey'], ['state']);
 
     await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
   });
@@ -276,7 +285,7 @@ describe('useGitRealtimeInvalidation repo topic', () => {
 
     // The hub publishes the chat frame first and the repo frame right after it,
     // so the tab receives both before either has been applied.
-    await Promise.all([deliver('git:chat-1', ['state']), deliver('repo:sharedRepoKey', ['state'])]);
+    await deliver(['git:chat-1', 'repo:sharedRepoKey'], ['state']);
 
     await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
     await Bun.sleep(100);
