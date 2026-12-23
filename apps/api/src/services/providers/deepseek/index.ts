@@ -1,6 +1,6 @@
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
-import { parseStringArray } from '../../../utils/json';
+import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { withModelCache } from '../core/model-cache';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { createProviderSecretService } from '../core/secret-service';
@@ -37,10 +37,7 @@ async function resolveClientConfig(
   await secretService.syncConfigFileConnectors(userId);
   const rows = await secretService.listMeta('deepseek', userId);
 
-  for (const row of rows) {
-    if (!row.configured) continue;
-    const enabled = parseStringArray(row.enabledModels);
-    if (modelName && enabled.length > 0 && !enabled.includes(modelName)) continue;
+  for (const row of selectConnectorRowsForModel(rows, modelName)) {
     const apiKey = await secretService.resolveSecretValue(row);
     if (!apiKey) continue;
     return { apiKey, baseUrl: normalizeDeepSeekBaseUrl(row.baseUrl) };

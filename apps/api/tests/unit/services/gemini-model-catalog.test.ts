@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 
-import {
-  createGeminiModelCatalogService,
-  GeminiApiKeyMissingError,
-} from '../../../src/services/gemini';
+import { createGeminiModelCatalogService } from '../../../src/services/providers/gemini/model-catalog';
+import { GeminiApiKeyMissingError } from '../../../src/services/providers/gemini/secret';
 import { createMockModel } from '../../support/mocks/mock-gemini-client';
 
 const TEST_USER = 'test-user';

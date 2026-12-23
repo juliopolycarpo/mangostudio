@@ -91,7 +91,6 @@ max-files-changed: 2999
   - changed-files:
       - any-glob-to-any-file:
           - "apps/api/src/services/providers/**"
-          - "apps/api/src/services/gemini/**"
           - "apps/frontend/src/hooks/use-model-catalog.ts"
           - "apps/shared/src/catalog/**"
 

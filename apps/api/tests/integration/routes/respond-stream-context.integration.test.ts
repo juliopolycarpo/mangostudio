@@ -41,7 +41,7 @@ afterEach(() => {
 
 describe('POST /respond/stream — context and continuation', () => {
   it('returns 503 when model catalog is not configured', async () => {
-    await mockModule('../../../src/services/gemini', () => ({
+    await mockModule('../../../src/services/providers/gemini/model-catalog', () => ({
       getGeminiModelCatalog: () =>
         Promise.resolve({
           configured: false,

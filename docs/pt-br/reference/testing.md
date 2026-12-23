@@ -359,18 +359,18 @@ describe('settingsRoutes', () => {
 
 ```typescript
 import { describe, expect, it } from 'bun:test';
-import { createGeminiSecretService } from '../../../src/services/gemini-secret';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
+import {
+  InvalidGeminiApiKeyError,
+  validateGeminiApiKey,
+} from '../../../src/services/providers/gemini/secret';
 
-describe('createGeminiSecretService', () => {
-  it('returns environment fallback when no stored key exists', async () => {
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      getEnvironmentKey: () => 'env-key-5678',
-    });
+describe('validateGeminiApiKey', () => {
+  it('rejects the key when Gemini answers 401', async () => {
+    const fakeRejectingFetch = () => Promise.resolve(new Response('{}', { status: 401 }));
 
-    const status = await service.getGeminiSecretStatus();
-    expect(status.source).toBe('environment');
+    await expect(validateGeminiApiKey('bad-key', fakeRejectingFetch)).rejects.toBeInstanceOf(
+      InvalidGeminiApiKeyError
+    );
   });
 });
 ```

@@ -32,6 +32,7 @@ afterEach(async () => {
   delete process.env.DEEPSEEK_API_KEY;
   delete process.env.DEEPSEEK_API_KEY_CHAT;
   delete process.env.DEEPSEEK_API_KEY_REASONER;
+  delete process.env.DEEPSEEK_API_KEY_NEW;
   await deleteSecretMetadata(ROW_EMPTY, TEST_USER);
   await deleteSecretMetadata(ROW_CHAT, TEST_USER);
   await deleteSecretMetadata(ROW_REASONER, TEST_USER);
@@ -90,6 +91,17 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
 
     await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-reasoner')).resolves.toBe(
       'sk-deepseek-reasoner'
+    );
+  });
+
+  it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
+    process.env.DEEPSEEK_API_KEY_NEW = 'sk-deepseek-new';
+    process.env.DEEPSEEK_API_KEY_CHAT = 'sk-deepseek-chat';
+    await seedDeepSeekConnector({ id: ROW_EMPTY, name: 'new', enabledModels: [] });
+    await seedDeepSeekConnector({ id: ROW_CHAT, name: 'chat', enabledModels: ['deepseek-chat'] });
+
+    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-chat')).resolves.toBe(
+      'sk-deepseek-chat'
     );
   });
 

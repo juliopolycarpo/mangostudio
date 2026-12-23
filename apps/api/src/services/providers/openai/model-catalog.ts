@@ -2,8 +2,8 @@
  * OpenAI model listing with TTL cache.
  */
 
-import { parseStringArray } from '../../../utils/json';
 import { isImageModelId, isReasoningModel } from '../core/capability-detector';
+import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { getModelContextLimit } from '../core/context-policy';
 import { withModelCache } from '../core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
@@ -66,7 +66,7 @@ export const secretService = createProviderSecretService({
 
 /**
  * Resolves the full OpenAI auth context (key + optional org/project) from the
- * first configured connector that matches the optional model filter.
+ * configured connector that best matches the optional model filter.
  */
 export async function resolveAuthContext(
   userId: string,
@@ -74,11 +74,7 @@ export async function resolveAuthContext(
 ): Promise<OpenAIAuthContext> {
   const rows = await secretService.listMeta('openai', userId);
 
-  for (const row of rows) {
-    if (!row.configured) continue;
-    const enabled = parseStringArray(row.enabledModels);
-    if (modelName && enabled.length > 0 && !enabled.includes(modelName)) continue;
-
+  for (const row of selectConnectorRowsForModel(rows, modelName)) {
     const apiKey = await secretService.resolveSecretValue(row);
     if (apiKey) {
       return {

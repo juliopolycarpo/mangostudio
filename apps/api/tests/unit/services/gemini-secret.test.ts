@@ -1,173 +1,58 @@
 import { describe, expect, it } from 'bun:test';
-import { join } from 'node:path';
 
-import type { SecretMetadataRow } from '@mangostudio/shared/types';
+import {
+  GeminiValidationUnavailableError,
+  InvalidGeminiApiKeyError,
+  validateGeminiApiKey,
+} from '../../../src/services/providers/gemini/secret';
 
-import { createGeminiSecretService, InvalidGeminiApiKeyError } from '../../../src/services/gemini';
-import type { SecretMetadataInput } from '../../../src/services/secret-store/metadata';
-import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
-
-const TEST_USER = 'test-user';
-const NO_TOML = join(import.meta.dir, '.mangostudio-test-nonexistent-config.toml');
-
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
+/** Answers every validation request with `status`, recording what was sent. */
+function fakeGeminiValidationFetch(status: number) {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
   return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    getMetadataById: (id: string, _userId: string) =>
-      Promise.resolve(rows.find((r) => r.id === id) ?? null),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const idx = rows.findIndex((r) => r.id === input.id);
-      const row: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-      };
-      if (idx >= 0) {
-        rows[idx] = row;
-      } else {
-        rows.push(row);
-      }
-      return Promise.resolve();
+    requests,
+    fetchImpl: (input: string | URL | Request, init?: RequestInit) => {
+      requests.push({ url: input instanceof Request ? input.url : String(input), init });
+      return Promise.resolve(new Response('{}', { status }));
     },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((r) => r.id !== id);
-      return Promise.resolve();
-    },
-    getCurrentRows: () => rows,
   };
 }
 
-describe('createGeminiSecretService', () => {
-  it('returns empty connectors when no keys are configured', async () => {
-    const metadata = createMetadataHarness();
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
-      tomlFilePath: NO_TOML,
-      listMetadata: metadata.listMetadata,
-      getMetadataById: metadata.getMetadataById,
-      upsertMetadata: metadata.upsertMetadata,
-      deleteMetadata: metadata.deleteMetadata,
-    });
+describe('validateGeminiApiKey', () => {
+  it('sends the candidate key in the header with an abort signal', async () => {
+    const { requests, fetchImpl } = fakeGeminiValidationFetch(200);
 
-    const status = await service.getGeminiSecretStatus(TEST_USER);
+    await validateGeminiApiKey('valid-key-1234', fetchImpl);
 
-    expect(status.connectors).toEqual([]);
+    expect(requests).toHaveLength(1);
+    expect(new URL(requests[0]?.url ?? '').hostname).toBe('generativelanguage.googleapis.com');
+    expect(requests[0]?.url).not.toContain('valid-key-1234');
+    expect(requests[0]?.init?.headers).toEqual({ 'x-goog-api-key': 'valid-key-1234' });
+    expect(requests[0]?.init?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('adds a bun-secrets connector after successful validation', async () => {
-    const metadata = createMetadataHarness();
-    const secretStore = new InMemorySecretStore();
-    const service = createGeminiSecretService({
-      secretStore,
-      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
-      tomlFilePath: NO_TOML,
-      listMetadata: metadata.listMetadata,
-      getMetadataById: metadata.getMetadataById,
-      upsertMetadata: metadata.upsertMetadata,
-      deleteMetadata: metadata.deleteMetadata,
-    });
+  it.each([400, 401, 403])('rejects the key when Gemini answers %d', async (status) => {
+    const { fetchImpl } = fakeGeminiValidationFetch(status);
 
-    const connector = await service.addGeminiConnector(TEST_USER, {
-      name: 'my-key',
-      apiKey: 'valid-key-1234',
-      source: 'bun-secrets',
-    });
-
-    expect(connector.name).toBe('my-key');
-    expect(connector.source).toBe('bun-secrets');
-    expect(connector.configured).toBe(true);
-    expect(connector.maskedSuffix).toBe('****...1234');
-
-    const status = await service.getGeminiSecretStatus(TEST_USER);
-    expect(status.connectors).toHaveLength(1);
-    expect(status.connectors[0]?.name).toBe('my-key');
+    await expect(validateGeminiApiKey('bad-key-0000', fetchImpl)).rejects.toBeInstanceOf(
+      InvalidGeminiApiKeyError
+    );
   });
 
-  it('rejects an invalid API key and does not persist it', async () => {
-    const metadata = createMetadataHarness();
-    const service = createGeminiSecretService({
-      secretStore: new InMemorySecretStore(),
-      fetchImpl: () => Promise.resolve(new Response('{}', { status: 401 })),
-      tomlFilePath: NO_TOML,
-      listMetadata: metadata.listMetadata,
-      getMetadataById: metadata.getMetadataById,
-      upsertMetadata: metadata.upsertMetadata,
-      deleteMetadata: metadata.deleteMetadata,
-    });
+  it('reports an outage, not a bad key, when Gemini answers 503', async () => {
+    const { fetchImpl } = fakeGeminiValidationFetch(503);
 
-    let thrownError: unknown = null;
-    try {
-      await service.addGeminiConnector(TEST_USER, {
-        name: 'bad-key',
-        apiKey: 'bad-key-0000',
-        source: 'bun-secrets',
-      });
-    } catch (error) {
-      thrownError = error;
-    }
-
-    expect(thrownError).toBeInstanceOf(InvalidGeminiApiKeyError);
-    expect(metadata.getCurrentRows()).toHaveLength(0);
+    await expect(validateGeminiApiKey('some-key-1234', fetchImpl)).rejects.toBeInstanceOf(
+      GeminiValidationUnavailableError
+    );
   });
 
-  it('deletes a connector and removes it from the secret store', async () => {
-    const secretStore = new InMemorySecretStore();
-    const metadata = createMetadataHarness();
-    let nowValue = 1_700_000_000_000;
+  it('keeps the network error message when Gemini cannot be reached', async () => {
+    const validation = validateGeminiApiKey('some-key-1234', () =>
+      Promise.reject(new Error('fake network failure'))
+    );
 
-    const service = createGeminiSecretService({
-      secretStore,
-      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
-      now: () => nowValue,
-      tomlFilePath: NO_TOML,
-      listMetadata: metadata.listMetadata,
-      getMetadataById: metadata.getMetadataById,
-      upsertMetadata: metadata.upsertMetadata,
-      deleteMetadata: metadata.deleteMetadata,
-    });
-
-    const connector = await service.addGeminiConnector(TEST_USER, {
-      name: 'temp-key',
-      apiKey: 'temp-key-5678',
-      source: 'bun-secrets',
-    });
-
-    nowValue += 50;
-    await service.deleteGeminiConnector(TEST_USER, connector.id);
-
-    const status = await service.getGeminiSecretStatus(TEST_USER);
-    expect(status.connectors).toHaveLength(0);
-    expect(metadata.getCurrentRows()).toHaveLength(0);
-  });
-
-  it('returns empty connectors when secret store is unavailable and no keys are configured', async () => {
-    const secretStore = new InMemorySecretStore();
-    secretStore.available = false;
-    const metadata = createMetadataHarness();
-    const service = createGeminiSecretService({
-      secretStore,
-      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
-      tomlFilePath: NO_TOML,
-      listMetadata: metadata.listMetadata,
-      getMetadataById: metadata.getMetadataById,
-      upsertMetadata: metadata.upsertMetadata,
-      deleteMetadata: metadata.deleteMetadata,
-    });
-
-    const status = await service.getGeminiSecretStatus(TEST_USER);
-
-    expect(status.connectors).toEqual([]);
+    await expect(validation).rejects.toBeInstanceOf(GeminiValidationUnavailableError);
+    await expect(validation).rejects.toThrow('fake network failure');
   });
 });
