@@ -90,19 +90,13 @@ export async function* generateGeminiTextStream(
   if (req.signal) config.abortSignal = req.signal;
 
   if (req.generationConfig) {
-    const { thinkingEnabled, reasoningEffort, structuredOutput, maxOutputTokens } =
-      req.generationConfig;
+    const { thinkingEnabled, reasoningEffort, maxOutputTokens } = req.generationConfig;
     const thinkingConfig = buildTextThinkingConfig(req.modelName, thinkingEnabled, reasoningEffort);
     if (thinkingConfig) {
       config.thinkingConfig = thinkingConfig;
     }
 
     if (maxOutputTokens) config.maxOutputTokens = maxOutputTokens;
-
-    if (structuredOutput) {
-      config.responseMimeType = 'application/json';
-      config.responseSchema = structuredOutput.schema;
-    }
   }
 
   try {

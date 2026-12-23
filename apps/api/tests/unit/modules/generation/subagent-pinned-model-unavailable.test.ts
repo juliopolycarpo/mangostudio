@@ -46,8 +46,7 @@ class ModelRecordingProvider implements AIProvider {
 
   generateText: AIProvider['generateText'] = () => Promise.resolve({ text: '' });
   listModels: AIProvider['listModels'] = () => Promise.resolve([]);
-  validateApiKey: AIProvider['validateApiKey'] = () => Promise.resolve();
-  resolveApiKey: AIProvider['resolveApiKey'] = () => Promise.resolve('fake-api-key');
+  healthcheck: AIProvider['healthcheck'] = () => Promise.resolve();
 
   generateAgentTurnStream = (request: AgentTurnRequest): AsyncIterable<AgentEvent> =>
     this.streamAnswer(request);

@@ -26,13 +26,12 @@ Every provider must implement the `AIProvider` interface
 | `generateText`            | yes      | Single-turn text generation             |
 | `generateTextStream`      | no       | Simple text streaming (no tool loop)    |
 | `generateImage`           | no       | Image generation                        |
-| `generateAgentTurnStream` | no       | **Full agentic turn** with tool calling |
+| `generateAgentTurnStream` | yes      | **Full agentic turn** with tool calling |
 | `listModels`              | yes      | Model catalog                           |
-| `validateApiKey`          | yes      | Key validation                          |
-| `resolveApiKey`           | yes      | Key resolution                          |
+| `healthcheck`             | yes      | Checks a connector's credentials        |
 
-The capability flags in `ModelInfo.capabilities` determine how the
-orchestrator selects the provider path in `stream-text-turn.ts`:
+Every chat turn runs through `generateAgentTurnStream`. The capability flags in
+`ModelInfo.capabilities` tell the catalog and the adapters what a model accepts:
 
 ```typescript
 capabilities: {

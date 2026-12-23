@@ -125,7 +125,6 @@ O async generator principal que dirige o turno:
    - Mapeia eventos do provedor para eventos públicos em `stream-text-turn-stages.ts`; `tool_call_arguments_delta` e `assistant_text_delta` internos não são tipos wire públicos.
    - Ao receber tool calls, executa tools e devolve os resultados.
    - Em `turn_completed`, calcula o snapshot de contexto, persiste o estado e produz `done`.
-4. **Fallback** — Se o provedor não suportar streaming agentic, cai para `generateTextStream()` ou `generateText()`.
 
 ## Consumo No Frontend
 

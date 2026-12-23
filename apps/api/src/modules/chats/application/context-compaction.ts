@@ -100,7 +100,6 @@ async function generateSummary(params: {
   providerType?: ProviderType;
   userId: string;
   chatId: string;
-  environmentId: string;
   signal?: AbortSignal;
   db: Kysely<Database>;
 }): Promise<string> {
@@ -115,8 +114,6 @@ async function generateSummary(params: {
   // silence rather than by a whole-response deadline.
   const result = await generateTextWithIdleDeadline(provider, {
     userId: params.userId,
-    environmentId: params.environmentId,
-    chatId: params.chatId,
     history: [],
     prompt: formatSummaryPrompt(history),
     systemPrompt: SUMMARY_SYSTEM_PROMPT,
@@ -197,7 +194,6 @@ export async function compactChatUseCase(
     providerType: resolvedModel.providerType,
     userId: input.userId,
     chatId: input.chatId,
-    environmentId: chat.environmentId,
     signal: input.signal,
     db,
   });
@@ -229,7 +225,6 @@ export async function summarizeToNewChatUseCase(
     providerType: resolvedModel.providerType,
     userId: input.userId,
     chatId: input.chatId,
-    environmentId: sourceChat.environmentId,
     signal: input.signal,
     db,
   });

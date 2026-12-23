@@ -1,6 +1,5 @@
 /**
- * The streaming turn against a MangoStudio-owned provider, in both shapes it
- * supports: a plain text stream, and an agent-turn provider that emits
+ * The streaming turn against a MangoStudio-owned provider, which emits
  * `AgentEvent`s while MangoStudio runs the tool loop.
  *
  * These were written against Cursor, which is now deprecated and refuses every
@@ -17,11 +16,7 @@ import Value from 'typebox/value';
 
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import * as realCatalogNs from '../../../src/services/providers/catalog';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  StreamingChunk,
-} from '../../../src/services/providers/types';
+import type { AgentEvent, AgentTurnRequest } from '../../../src/services/providers/types';
 import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
@@ -60,39 +55,6 @@ beforeAll(async () => {
 });
 
 let restoreAuth: (() => void) | null = null;
-
-async function mockLegacyStreamProvider(
-  streamFactory: () => AsyncIterable<StreamingChunk>,
-  insertedMessages: Array<Record<string, unknown>>
-): Promise<void> {
-  await mockVerifiedChatOwnership();
-  await mockNoopTools();
-
-  await mockModule('../../../src/modules/messages/infrastructure/message-repository', () => ({
-    loadHistory: () => Promise.resolve([]),
-    loadRichHistory: () => Promise.resolve([]),
-    insertMessage: (message: Record<string, unknown>) => {
-      insertedMessages.push({ ...message });
-      return Promise.resolve();
-    },
-    updateMessage: () => Promise.resolve(),
-    listByChatId: () => Promise.resolve([]),
-    verifyMessageOwnership: () => Promise.resolve(true),
-    listLegacyGalleryImages: () => Promise.resolve([]),
-  }));
-
-  await mockModule('../../../src/services/providers/core/provider-registry', () => ({
-    getProviderForModel: () =>
-      Promise.resolve({
-        providerType: 'openai',
-        generateText: () => Promise.resolve({ text: '' }),
-        generateTextStream: streamFactory,
-        listModels: () => Promise.resolve([]),
-        validateApiKey: () => Promise.resolve(),
-        resolveApiKey: () => Promise.resolve('provider-test-key'),
-      }),
-  }));
-}
 
 function mockStreamDb(insertedMessages: Array<Record<string, unknown>>) {
   const dbMock = createTestStreamDb({
@@ -144,8 +106,7 @@ async function mockAgentTurnProvider(
     generateText: () => Promise.resolve({ text: '' }),
     generateAgentTurnStream: streamFactory,
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('provider-test-key'),
+    healthcheck: () => Promise.resolve(),
   };
   await mockModule('../../../src/services/providers/core/provider-registry', () => ({
     getProvider: () => provider,
@@ -157,107 +118,6 @@ afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   resetStreamTestState();
-});
-
-describe('POST /respond/stream — legacy text-stream provider', () => {
-  it('streams provider text chunks and completes the turn', async () => {
-    const insertedMessages: Array<Record<string, unknown>> = [];
-
-    await mockLegacyStreamProvider(async function* () {
-      await Promise.resolve();
-      yield { type: 'text', text: 'Hi from the provider', done: false };
-      yield { type: 'text', text: '', done: true };
-    }, insertedMessages);
-    await mockModule('../../../src/db/database', mockStreamDb(insertedMessages));
-
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'stream-chat',
-        prompt: 'Hello',
-        model: 'gpt-5.2',
-      })
-    );
-
-    expect(response.status).toBe(200);
-    const sseEvents = parseSseEvents(await response.text());
-
-    expect(sseEvents.find((event) => event.type === 'text')).toMatchObject({
-      type: 'text',
-      text: 'Hi from the provider',
-    });
-    expect(sseEvents.find((event) => event.type === 'done')).toBeDefined();
-  });
-
-  it('surfaces provider internal tool calls and error chunks', async () => {
-    const insertedMessages: Array<Record<string, unknown>> = [];
-
-    await mockLegacyStreamProvider(async function* () {
-      await Promise.resolve();
-      yield {
-        type: 'tool_call',
-        toolCallId: 'tool-1',
-        name: 'read_file',
-        done: false,
-      };
-      yield { type: 'error', content: 'The provider run failed.', done: true };
-    }, insertedMessages);
-    await mockModule('../../../src/db/database', mockStreamDb(insertedMessages));
-
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'stream-chat-error',
-        prompt: 'Inspect the repo',
-        model: 'gpt-5.2',
-      })
-    );
-
-    expect(response.status).toBe(200);
-    // The failure travels as an event-stream frame, not as an HTTP error: the
-    // status is already committed by the time a provider fails mid-turn, so the
-    // transport headers and the `data: `/blank-line framing are as much of the
-    // public contract as the payload is.
-    expect(response.headers.get('content-type')).toBe('text/event-stream');
-    expect(response.headers.get('cache-control')).toBe('no-cache');
-    const rawStream = await response.text();
-    expect(rawStream).toContain('data: ');
-    expect(rawStream).toContain('\n\n');
-    const sseEvents = parseSseEvents(rawStream);
-
-    expect(sseEvents.find((event) => event.type === 'system_event')).toMatchObject({
-      type: 'system_event',
-      event: 'openai_internal_tool_call',
-      detail: 'read_file',
-    });
-    const errorEvent = sseEvents.find((event) => event.type === 'error');
-    expect(errorEvent).toMatchObject({
-      type: 'error',
-      error: 'The provider run failed.',
-    });
-    // `SSEErrorEvent` is one of the two error shapes the API is allowed to
-    // emit, and the terminal `done: true` is what tells a client to stop
-    // reading. Checked against the shared schema so a drift in either is caught
-    // here rather than in a browser.
-    expect(Value.Check(SSEErrorEventSchema, errorEvent)).toBe(true);
-    expect(errorEvent).toMatchObject({ done: true });
-    expect(sseEvents.find((event) => event.type === 'done')).toBeUndefined();
-
-    const aiMessage = insertedMessages.find((message) => message.role === 'ai');
-    if (aiMessage) {
-      const parts = parsePersistedParts(aiMessage.parts);
-      expect(parts).toContainEqual({
-        type: 'system_event',
-        event: 'openai_internal_tool_call',
-        detail: 'read_file',
-      });
-      expect(parts.some((part) => part.type === 'error')).toBe(true);
-    }
-  });
 });
 
 describe('POST /respond/stream — agent-turn provider', () => {
@@ -324,7 +184,6 @@ describe('POST /respond/stream — agent-turn provider', () => {
     // Two iterations: the first has no results, the second carries the executed call's output.
     expect(receivedRequests).toHaveLength(2);
     expect(receivedRequests[0]?.toolResults).toBeUndefined();
-    expect(receivedRequests[0]?.chatId).toBe('stream-agent-chat');
     expect(receivedRequests[1]?.toolResults).toHaveLength(1);
 
     const aiMessage = insertedMessages.find((message) => message.role === 'ai');
@@ -415,11 +274,27 @@ describe('POST /respond/stream — agent-turn provider', () => {
     );
 
     expect(response.status).toBe(200);
-    const sseEvents = parseSseEvents(await response.text());
+    // The failure travels as an event-stream frame, not as an HTTP error: the
+    // status is already committed by the time a provider fails mid-turn, so the
+    // transport headers and the `data: `/blank-line framing are as much of the
+    // public contract as the payload is.
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+    const rawStream = await response.text();
+    expect(rawStream).toContain('data: ');
+    expect(rawStream).toContain('\n\n');
+    const sseEvents = parseSseEvents(rawStream);
 
-    expect(sseEvents.find((event) => event.type === 'error')).toMatchObject({
+    const errorEvent = sseEvents.find((event) => event.type === 'error');
+    // The terminal `done: true` is what tells a client to stop reading.
+    expect(errorEvent).toMatchObject({
       error: 'The model exceeded the maximum number of tool interactions.',
+      done: true,
     });
+    // `SSEErrorEvent` is one of the two error shapes the API is allowed to
+    // emit. Checked against the shared schema so a drift is caught here rather
+    // than in a browser.
+    expect(Value.Check(SSEErrorEventSchema, errorEvent)).toBe(true);
     expect(sseEvents.find((event) => event.type === 'done')).toBeUndefined();
 
     const aiMessage = insertedMessages.find((message) => message.role === 'ai');

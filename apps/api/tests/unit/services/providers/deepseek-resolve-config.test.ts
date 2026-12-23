@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../../src/db/database';
-import { deepSeekProvider } from '../../../../src/services/providers/deepseek/index';
+import { resolveClientConfig } from '../../../../src/services/providers/deepseek/index';
 import {
   deleteSecretMetadata,
   upsertSecretMetadata,
@@ -61,7 +61,7 @@ async function seedDeepSeekConnector(input: {
   }
 }
 
-describe('deepSeekProvider.resolveApiKey enabledModels', () => {
+describe('DeepSeek resolveClientConfig enabledModels', () => {
   it('allows any requested model when enabledModels is empty', async () => {
     await seedDeepSeekConnector({
       id: ROW_EMPTY,
@@ -70,9 +70,9 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       envVar: 'sk-deepseek-empty-enabled',
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-chat')).resolves.toBe(
-      'sk-deepseek-empty-enabled'
-    );
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).resolves.toMatchObject({
+      apiKey: 'sk-deepseek-empty-enabled',
+    });
   });
 
   it('selects the connector that explicitly enables the requested model', async () => {
@@ -89,9 +89,9 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       enabledModels: ['deepseek-reasoner'],
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-reasoner')).resolves.toBe(
-      'sk-deepseek-reasoner'
-    );
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-reasoner')).resolves.toMatchObject({
+      apiKey: 'sk-deepseek-reasoner',
+    });
   });
 
   it('prefers the connector that enables the model over an earlier one without an allowlist', async () => {
@@ -100,9 +100,9 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
     await seedDeepSeekConnector({ id: ROW_EMPTY, name: 'new', enabledModels: [] });
     await seedDeepSeekConnector({ id: ROW_CHAT, name: 'chat', enabledModels: ['deepseek-chat'] });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-chat')).resolves.toBe(
-      'sk-deepseek-chat'
-    );
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-chat')).resolves.toMatchObject({
+      apiKey: 'sk-deepseek-chat',
+    });
   });
 
   it('skips connectors that do not enable the requested model', async () => {
@@ -113,7 +113,7 @@ describe('deepSeekProvider.resolveApiKey enabledModels', () => {
       envVar: 'sk-deepseek-chat-only',
     });
 
-    await expect(deepSeekProvider.resolveApiKey(TEST_USER, 'deepseek-reasoner')).rejects.toThrow(
+    await expect(resolveClientConfig(TEST_USER, 'deepseek-reasoner')).rejects.toThrow(
       'No DeepSeek API key is configured for the requested model.'
     );
   });

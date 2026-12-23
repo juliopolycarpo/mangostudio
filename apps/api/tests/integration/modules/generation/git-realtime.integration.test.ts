@@ -43,12 +43,8 @@ class ScriptedFileMutationProvider implements AIProvider {
     return Promise.resolve([]);
   }
 
-  validateApiKey(): Promise<void> {
+  healthcheck(): Promise<void> {
     return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
   }
 
   async *generateAgentTurnStream(_request: AgentTurnRequest): AsyncIterable<AgentEvent> {

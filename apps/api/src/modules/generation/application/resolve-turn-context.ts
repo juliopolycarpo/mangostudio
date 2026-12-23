@@ -156,7 +156,6 @@ export async function resolveTurnContext(
       : promptRules.firstTurnSystemRules;
   }
   if (
-    provider.generateAgentTurnStream &&
     input.toolIntent === 'image_generation_requested' &&
     allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
   ) {

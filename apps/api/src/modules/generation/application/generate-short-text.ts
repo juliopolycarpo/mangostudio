@@ -6,7 +6,7 @@ import { resolveModel } from './resolve-model';
 
 export interface GenerateShortTextInput extends Pick<
   TextGenerationRequest,
-  'userId' | 'chatId' | 'environmentId' | 'prompt' | 'systemPrompt' | 'signal'
+  'userId' | 'prompt' | 'systemPrompt' | 'signal'
 > {
   /** The user's text model when omitted. */
   readonly requestedModel?: string;
@@ -36,11 +36,7 @@ export async function generateShortText({
   const resolvedModel = await resolveModel({ requestedModel, userId, type: 'text' });
   const { modelId, capabilities } = resolvedModel;
   const provider = await getProviderForResolvedModel(resolvedModel, userId);
-  await warmProviderForRequest(provider.providerType, {
-    userId,
-    modelName: modelId,
-    purpose: 'text',
-  });
+  await warmProviderForRequest(provider.providerType, { userId, modelName: modelId });
   const { text } = await provider.generateText({
     ...request,
     history: [],

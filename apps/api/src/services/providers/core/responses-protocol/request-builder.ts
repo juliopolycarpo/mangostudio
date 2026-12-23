@@ -98,7 +98,6 @@ export interface BuildResponsesCreateParamsOptions {
   reasoningEffort?: ResponsesReasoningEffort;
   reasoningSummary?: ResponsesReasoningSummary;
   parallelToolCalls?: boolean;
-  textFormat?: Record<string, unknown>;
   maxOutputTokens?: number;
   enableCompaction?: boolean;
   providerCompactionThreshold?: number;
@@ -160,7 +159,6 @@ export function buildResponsesCreateParams(
     reasoningEffort = 'medium',
     reasoningSummary = 'concise',
     parallelToolCalls,
-    textFormat,
     maxOutputTokens,
     enableCompaction = true,
     providerCompactionThreshold,
@@ -201,27 +199,6 @@ export function buildResponsesCreateParams(
     ...(useReasoning ? { reasoning: { effort: reasoningEffort, summary: reasoningSummary } } : {}),
     ...outputLimit,
     ...contextManagement,
-    ...(textFormat ?? {}),
-  };
-}
-
-/**
- * Builds the `text.format` segment for structured output (JSON Schema) mode.
- * Returns an empty object when no structured output is requested.
- */
-export function buildStructuredTextFormat(
-  structured: { name: string; schema: Record<string, unknown>; strict?: boolean } | undefined
-): Record<string, unknown> {
-  if (!structured) return {};
-  return {
-    text: {
-      format: {
-        type: 'json_schema' as const,
-        name: structured.name,
-        schema: structured.schema,
-        strict: structured.strict ?? true,
-      },
-    },
   };
 }
 

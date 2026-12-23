@@ -46,8 +46,6 @@ describe('generateShortText', () => {
 
     const result = await generateShortText({
       userId: user.id,
-      chatId: 'chat-1',
-      environmentId: 'local',
       requestedModel: 'short-model',
       prompt: 'Name this chat',
       systemPrompt: 'Reply with a title',
@@ -59,8 +57,6 @@ describe('generateShortText', () => {
     expect(events).toEqual(['warm short-model', 'generate short-model']);
     expect(requests[0]).toMatchObject({
       userId: user.id,
-      chatId: 'chat-1',
-      environmentId: 'local',
       history: [],
       prompt: 'Name this chat',
       systemPrompt: 'Reply with a title',

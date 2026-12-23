@@ -379,7 +379,6 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
           const settings = await getAppSettings(db, userId);
           return await generateCommitMessageUseCase({
             userId,
-            chatId: chat.id,
             environmentId: chat.environmentId,
             repoRoot: repoState.root,
             status: repoState.status,

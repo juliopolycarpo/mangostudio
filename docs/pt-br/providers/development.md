@@ -23,12 +23,11 @@ Todo provedor precisa implementar a interface `AIProvider` em `apps/api/src/serv
 | `generateText`            | sim         | Geração de texto em turno único             |
 | `generateTextStream`      | não         | Streaming simples de texto, sem tool loop   |
 | `generateImage`           | não         | Geração de imagem                           |
-| `generateAgentTurnStream` | não         | **Turno agentic completo** com tool calling |
+| `generateAgentTurnStream` | sim         | **Turno agentic completo** com tool calling |
 | `listModels`              | sim         | Catálogo de modelos                         |
-| `validateApiKey`          | sim         | Validação da chave                          |
-| `resolveApiKey`           | sim         | Resolução da chave                          |
+| `healthcheck`             | sim         | Verifica as credenciais de um connector     |
 
-As capability flags em `ModelInfo.capabilities` determinam como o orquestrador escolhe o caminho do provedor em `stream-text-turn.ts`:
+Todo turno de chat passa por `generateAgentTurnStream`. As capability flags em `ModelInfo.capabilities` informam ao catálogo e aos adapters o que um modelo aceita:
 
 ```typescript
 capabilities: {

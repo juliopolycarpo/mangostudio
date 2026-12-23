@@ -18,6 +18,7 @@ import {
 import type { AIProvider } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
 const PROVIDER_DETAIL = 'secret-vendor-host text generation';
 
@@ -33,8 +34,8 @@ function registerRejectingProvider(failure: Error): void {
     warmup: () => Promise.resolve(),
     generateText: () => Promise.reject(failure),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 
@@ -143,8 +144,8 @@ describe('POST /respond when the provider call fails', () => {
           });
         }),
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('test-key'),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
     });
 
     await app.handle(postRespond(clientDisconnect.signal));

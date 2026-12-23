@@ -2,7 +2,8 @@
  * OpenAI model listing with TTL cache.
  */
 
-import { isImageModelId, isReasoningModel } from '../core/capability-detector';
+import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
+
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { getModelContextLimit } from '../core/context-policy';
 import { IncompleteModelListError, withModelCache } from '../core/model-cache';
@@ -10,7 +11,7 @@ import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeo
 import { recordProviderProbeTimeout } from '../core/provider-observability';
 import { createProviderSecretService } from '../core/secret-service';
 import type { ModelInfo } from '../types';
-import { createOpenAIClient, type OpenAIAuthContext, validateOpenAIAuthContext } from './client';
+import { createOpenAIClient, type OpenAIAuthContext } from './client';
 
 const KNOWN_OPENAI_IMAGE_MODEL_IDS = [
   'gpt-image-2',
@@ -65,9 +66,6 @@ export const secretService = createProviderSecretService({
   provider: 'openai',
   tomlSection: 'openai_api_keys',
   envVarPrefix: 'OPENAI_API_KEY',
-  validateFn: async (apiKey) => {
-    await validateOpenAIAuthContext({ apiKey });
-  },
 });
 
 /**

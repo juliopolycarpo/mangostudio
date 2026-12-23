@@ -3,14 +3,6 @@ import type { ProviderType } from '@mangostudio/shared/types';
 import type { ProviderHealthcheckRequest, ProviderWarmupRequest } from '../types';
 import { getProvider } from './provider-registry';
 
-function requireApiKey(provider: ProviderType, request: ProviderHealthcheckRequest): string {
-  if (!request.apiKey?.trim()) {
-    throw new Error(`${provider} healthcheck requires an API key.`);
-  }
-
-  return request.apiKey.trim();
-}
-
 export async function warmProviderForRequest(
   providerType: ProviderType,
   request: ProviderWarmupRequest
@@ -32,11 +24,8 @@ export async function healthcheckProviderConnection(
   providerType: ProviderType,
   request: ProviderHealthcheckRequest
 ): Promise<void> {
-  const provider = getProvider(providerType);
-  if (provider.healthcheck) {
-    await provider.healthcheck(request);
-    return;
-  }
+  const apiKey = request.apiKey.trim();
+  if (!apiKey) throw new Error(`${providerType} healthcheck requires an API key.`);
 
-  await provider.validateApiKey(requireApiKey(providerType, request));
+  await getProvider(providerType).healthcheck({ ...request, apiKey });
 }

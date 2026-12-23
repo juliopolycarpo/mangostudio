@@ -43,13 +43,6 @@ function fakeWarn(...args: unknown[]): void {
   warnings.push(args);
 }
 
-/** Fail if a malformed-file test accidentally attempts network access.
- * @example createProviderSecretService(config, { fetchImpl: fakeUnexpectedFetch });
- */
-function fakeUnexpectedFetch(): Promise<Response> {
-  throw new Error('Unexpected network request; expected malformed TOML rejection before I/O.');
-}
-
 /** Fail if a malformed-file test reaches metadata persistence.
  * @example createProviderSecretService(config, { listMetadata: fakeUnexpectedMetadata });
  */
@@ -201,12 +194,10 @@ describe('TOML parser errors', () => {
         provider: 'gemini',
         tomlSection: 'gemini_api_keys',
         envVarPrefix: 'GEMINI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: configPath,
-        fetchImpl: fakeUnexpectedFetch,
         listMetadata: fakeUnexpectedMetadata,
         upsertMetadata: fakeUnexpectedMetadata,
         deleteMetadata: fakeUnexpectedMetadata,

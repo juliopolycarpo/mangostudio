@@ -15,8 +15,6 @@ export const LONG_TEXT_GENERATION_MAX_MS =
   HUB_HANDLER_IDLE_TIMEOUT_SECONDS * 1_000 - HANDLER_LIMIT_MARGIN_MS;
 
 export interface IdleDeadlineOptions {
-  /** Longest silence between two chunks, and before the first. {@link TEXT_GENERATION_TIMEOUT_MS} when omitted. */
-  readonly idleTimeoutMs?: number;
   /** Hard cap on the whole reply. {@link LONG_TEXT_GENERATION_MAX_MS} when omitted. */
   readonly maxDurationMs?: number;
 }
@@ -27,8 +25,8 @@ export interface IdleDeadlineOptions {
  *
  * A whole-response deadline would cut a long reply that is still arriving, so
  * the budget is the silence instead: the idle timer restarts on every chunk
- * (thinking included), and a vendor that goes quiet for `idleTimeoutMs` ends
- * the call with {@link GenerationDeadlineError} even if its stream ignores its
+ * (thinking included), and a vendor that goes quiet for
+ * {@link TEXT_GENERATION_TIMEOUT_MS} ends the call with {@link GenerationDeadlineError} even if its stream ignores its
  * signal. `maxDurationMs` still caps the whole reply under Bun's handler limit.
  * The caller's own abort rejects with its reason and aborts the vendor call.
  * A provider with no stream falls back to `generateText` under the hard cap.
@@ -41,7 +39,6 @@ export async function generateTextWithIdleDeadline(
   req: TextGenerationRequest,
   options: IdleDeadlineOptions = {}
 ): Promise<TextGenerationResult> {
-  const idleTimeoutMs = options.idleTimeoutMs ?? TEXT_GENERATION_TIMEOUT_MS;
   const maxDurationMs = options.maxDurationMs ?? LONG_TEXT_GENERATION_MAX_MS;
   const call = `${provider.providerType} text generation`;
 
@@ -70,8 +67,8 @@ export async function generateTextWithIdleDeadline(
   const restartIdleTimer = () => {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(
-      () => expire(new GenerationDeadlineError(`${call} (no output)`, idleTimeoutMs)),
-      idleTimeoutMs
+      () => expire(new GenerationDeadlineError(`${call} (no output)`, TEXT_GENERATION_TIMEOUT_MS)),
+      TEXT_GENERATION_TIMEOUT_MS
     );
   };
   const maxTimer = setTimeout(

@@ -76,7 +76,6 @@ export async function generateImage(
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: 'image',
   });
 
   const now = Date.now();

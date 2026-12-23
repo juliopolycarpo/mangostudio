@@ -10,6 +10,7 @@ import {
 } from '../../../../src/modules/activity/infrastructure/activity-repository';
 import { recordTurnCompletedActivity } from '../../../../src/modules/chats/application/record-turn-activity';
 import { respondStreamRoutes } from '../../../../src/modules/generation/http/respond-stream-routes';
+import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
 import { ActivityInsertCapture } from '../../../support/activity-insert-capture';
 import { createAuthenticatedApiTestApp } from '../../../support/harness/create-api-test-app';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
@@ -128,12 +129,14 @@ describe('respond-stream abort signal', () => {
         Promise.resolve({
           providerType: 'openai-compatible',
           generateText: () => Promise.resolve({ text: '' }),
-          generateTextStream: async function* (req: { signal?: AbortSignal }) {
+          generateAgentTurnStream: async function* (
+            req: AgentTurnRequest
+          ): AsyncIterable<AgentEvent> {
             await Promise.resolve();
             receivedSignal = req.signal;
             signalAbortedDuringStream = req.signal?.aborted ?? false;
-            yield { text: 'hello', done: false };
-            yield { text: '', done: true };
+            yield { type: 'assistant_text_delta', text: 'hello' };
+            yield { type: 'turn_completed' };
           },
         }),
     }));
@@ -172,15 +175,17 @@ describe('respond-stream abort signal', () => {
         Promise.resolve({
           providerType: 'openai-compatible',
           generateText: () => Promise.resolve({ text: '' }),
-          generateTextStream: async function* (req: { signal?: AbortSignal }) {
+          generateAgentTurnStream: async function* (
+            req: AgentTurnRequest
+          ): AsyncIterable<AgentEvent> {
             await Promise.resolve();
             // Yield slowly so there's time to cancel
             for (let i = 0; i < 10; i++) {
               aborted.push(req.signal?.aborted ?? false);
               if (req.signal?.aborted) break;
-              yield { text: `chunk-${i}`, done: false };
+              yield { type: 'assistant_text_delta', text: `chunk-${i}` };
             }
-            yield { text: '', done: true };
+            yield { type: 'turn_completed' };
           },
         }),
     }));

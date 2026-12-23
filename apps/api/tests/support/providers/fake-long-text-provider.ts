@@ -17,6 +17,7 @@ import type {
   StreamingChunk,
   TextGenerationRequest,
 } from '../../../src/services/providers/types';
+import { refuseAgentTurn } from './refuse-agent-turn';
 
 export interface FakeLongTextProviderOptions {
   /** The reply, one text chunk each. */
@@ -79,8 +80,8 @@ export function createFakeLongTextProvider(
       return streamReply(req);
     },
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   };
 
   return { provider, generateTextRequests, generateTextStreamRequests };

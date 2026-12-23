@@ -1,5 +1,4 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
-import type { ProviderRuntimeSettings } from '@mangostudio/shared/provider-settings';
 import type { SubagentTracePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
@@ -219,23 +218,6 @@ async function findConnectorNamesForModel(
     .map((row) => row.name);
 }
 
-/**
- * Stream text from a provider that lacks `generateAgentTurnStream`. Returns the
- * raw text; the orchestrator is responsible for enforcing a non-empty summary.
- */
-export async function runPlainSubagentText(session: SubagentTurnSession): Promise<string> {
-  return await generatePlainSubagentText({
-    provider: session.provider,
-    userId: session.input.userId,
-    environmentId: session.input.environmentId,
-    prompt: session.prompt,
-    modelName: session.resolvedModel.modelId,
-    systemPrompt: session.runtime.effectiveSystemPrompt,
-    settings: session.runtime.runtimeSettings,
-    signal: session.input.signal,
-  });
-}
-
 /** Provider state after the stream loop completes, for downstream recovery. */
 export interface SubagentStreamLoopResult {
   readonly providerState: string | null;
@@ -250,8 +232,6 @@ export async function runSubagentStreamLoop(
   session: SubagentTurnSession
 ): Promise<SubagentStreamLoopResult> {
   const { input, resolvedModel, runtime, toolDefinitions, provider } = session;
-  const generateAgentTurnStream = provider.generateAgentTurnStream;
-  if (!generateAgentTurnStream) return { providerState: null };
   const maxTurns = Math.min(
     input.request.maxTurns ?? input.settings.defaultMaxTurns,
     input.settings.defaultMaxTurns
@@ -267,13 +247,8 @@ export async function runSubagentStreamLoop(
     // Scoped to the iteration: a tool round between two thoughts separates them.
     let openReasoningEntry: { role: 'system'; text: string } | undefined;
 
-    for await (const event of generateAgentTurnStream({
+    for await (const event of provider.generateAgentTurnStream({
       userId: input.userId,
-      environmentId: input.environmentId,
-      chatId: input.chatId,
-      assistantMessageId: input.assistantMessageId,
-      workdir: input.workdir,
-      workdirPolicy: input.workdirPolicy,
       modelName: resolvedModel.modelId,
       agentId: runtime.profile.id,
       agentRuntimeHash: runtime.runtimeHash,
@@ -288,7 +263,6 @@ export async function runSubagentStreamLoop(
       generationConfig: {
         thinkingEnabled: runtime.runtimeSettings.thinkingEnabled ?? true,
         reasoningEffort: runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxToolIterations: maxTurns,
         maxOutputTokens: runtime.runtimeSettings.maxOutputTokens,
         promptCachePreference: runtime.runtimeSettings.promptCachePreference,
         parallelToolCallsEnabled: runtime.runtimeSettings.parallelToolCallsEnabled,
@@ -381,7 +355,6 @@ export async function recoverSubagentSummary(
   const followUpText = await streamSubagentSummarizeTurn({
     provider,
     userId: input.userId,
-    environmentId: input.environmentId,
     modelName: resolvedModel.modelId,
     runtime,
     providerState,
@@ -559,58 +532,6 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
   return sections.join('\n\n');
 }
 
-async function generatePlainSubagentText(input: {
-  readonly provider: AIProvider;
-  readonly userId: string;
-  readonly environmentId: string;
-  readonly prompt: string;
-  readonly modelName: string;
-  readonly systemPrompt?: string;
-  readonly settings: ProviderRuntimeSettings;
-  readonly signal: AbortSignal;
-}): Promise<string> {
-  if (input.provider.generateTextStream) {
-    let text = '';
-    for await (const chunk of input.provider.generateTextStream({
-      userId: input.userId,
-      environmentId: input.environmentId,
-      history: [],
-      prompt: input.prompt,
-      systemPrompt: input.systemPrompt,
-      modelName: input.modelName,
-      signal: input.signal,
-      generationConfig: {
-        thinkingEnabled: input.settings.thinkingEnabled ?? true,
-        reasoningEffort: input.settings.reasoningEffort ?? 'medium',
-      },
-    })) {
-      if (chunk.type === 'text' && chunk.text) text += chunk.text;
-      if (chunk.type === 'error') {
-        throw new SubagentDelegationError(
-          chunk.content ?? 'Subagent provider stream failed.',
-          SUBAGENT_FAILED_CODE
-        );
-      }
-    }
-    return text;
-  }
-
-  const result = await input.provider.generateText({
-    userId: input.userId,
-    environmentId: input.environmentId,
-    history: [],
-    prompt: input.prompt,
-    systemPrompt: input.systemPrompt,
-    modelName: input.modelName,
-    signal: input.signal,
-    generationConfig: {
-      thinkingEnabled: input.settings.thinkingEnabled ?? true,
-      reasoningEffort: input.settings.reasoningEffort ?? 'medium',
-    },
-  });
-  return result.text;
-}
-
 /**
  * One follow-up streaming turn that forces the subagent to emit a final text
  * summary. The model is given NO tool definitions so it cannot dodge into
@@ -620,7 +541,6 @@ async function generatePlainSubagentText(input: {
 async function streamSubagentSummarizeTurn(input: {
   readonly provider: AIProvider;
   readonly userId: string;
-  readonly environmentId: string;
   readonly modelName: string;
   readonly runtime: ResolvedAgentRuntime;
   readonly providerState: string | null;
@@ -628,12 +548,10 @@ async function streamSubagentSummarizeTurn(input: {
   readonly modelCapabilities?: ModelCapabilities;
   readonly onTextDelta?: (text: string) => void;
 }): Promise<string> {
-  if (!input.provider.generateAgentTurnStream) return '';
   let text = '';
   try {
     for await (const event of input.provider.generateAgentTurnStream({
       userId: input.userId,
-      environmentId: input.environmentId,
       modelName: input.modelName,
       agentId: input.runtime.profile.id,
       agentRuntimeHash: input.runtime.runtimeHash,
@@ -648,7 +566,6 @@ async function streamSubagentSummarizeTurn(input: {
       generationConfig: {
         thinkingEnabled: input.runtime.runtimeSettings.thinkingEnabled ?? true,
         reasoningEffort: input.runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxToolIterations: 1,
         maxOutputTokens: input.runtime.runtimeSettings.maxOutputTokens,
         promptCachePreference: input.runtime.runtimeSettings.promptCachePreference,
         parallelToolCallsEnabled: false,

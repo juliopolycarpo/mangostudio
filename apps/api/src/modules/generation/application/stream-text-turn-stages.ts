@@ -29,7 +29,6 @@ import type {
   AgentTurnRequest,
   AIProvider,
   ChatTurnContext,
-  GenerationConfig,
   ToolDefinition,
 } from '../../../services/providers/types';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../services/tools/builtin/generate-image';
@@ -38,7 +37,7 @@ import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { recordTurnCompletedActivity } from '../../chats/application/record-turn-activity';
 import { expandNativeSlashCommand } from '../../library/application/native-command-expansion';
-import { loadHistory, loadRichHistory } from '../../messages/infrastructure/message-repository';
+import { loadRichHistory } from '../../messages/infrastructure/message-repository';
 import {
   finalizeCheckpointedAiResponse,
   type PersistedGeneratedImageInput,
@@ -131,36 +130,6 @@ interface AgentLoopState {
   degradedThisTurn: boolean;
 }
 
-function buildLegacyGenerationConfig(session: StreamTextTurnSession): GenerationConfig {
-  const runtimeSettings = session.agentRuntime.runtimeSettings;
-  return {
-    thinkingEnabled: session.thinkingEnabled,
-    reasoningEffort: session.reasoningEffort,
-    tools: session.toolDefs,
-    toolSettings: serializeToolSettings(session.agentRuntime.toolSettingsByName),
-    maxOutputTokens: runtimeSettings.maxOutputTokens,
-    promptCachePreference: runtimeSettings.promptCachePreference,
-    parallelToolCallsEnabled: runtimeSettings.parallelToolCallsEnabled,
-    enableProviderCompaction: runtimeSettings.providerCompactionEnabled,
-    providerCompactionThreshold: session.input.contextSettings?.warningThreshold,
-  };
-}
-
-function serializeToolSettings(
-  settingsByName: ResolvedAgentRuntime['toolSettingsByName'] | undefined
-): GenerationConfig['toolSettings'] | undefined {
-  if (!settingsByName?.size) return undefined;
-
-  const serialized: NonNullable<GenerationConfig['toolSettings']> = {};
-  for (const [name, settings] of settingsByName) {
-    serialized[name] = {
-      enabled: settings.enabled,
-      parameters: settings.parameters,
-    };
-  }
-  return serialized;
-}
-
 /**
  * Resolve turn context, persist the user message, start provider warmup, and
  * assemble the mutable session used by later stages. Attachment resolution and
@@ -195,7 +164,6 @@ export async function prepareStreamTextTurn(
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: provider.generateAgentTurnStream ? 'agent-turn' : 'stream-text',
   });
 
   const now = Date.now();
@@ -445,9 +413,8 @@ export async function* emitAgentStreamEvent(
       // first delta rather than announced by the provider, unlike an external
       // turn's `reasoning_started`. Opening a segment for it stored an empty
       // `thinking` part that rendered as "reasoning not shared", claiming the
-      // model withheld reasoning it never produced. The legacy arm below has
-      // always guarded its text this way; two adapters already drop these at
-      // the source, and the two that do not pass the vendor's value verbatim.
+      // model withheld reasoning it never produced. Two adapters already drop
+      // these at the source; two others pass the vendor's value verbatim.
       if (!event.text) break;
       if (!loop.inThinkingSegment) {
         loop.inThinkingSegment = true;
@@ -668,7 +635,6 @@ export async function* runAgentToolLoop(
     runtimeAttachments,
     chatId,
     userId,
-    environmentId,
     signal,
     input,
   } = session;
@@ -683,12 +649,6 @@ export async function* runAgentToolLoop(
   );
   const initialProviderState = yield* prepareAgentContinuation(session);
 
-  const generateAgentTurnStream = provider.generateAgentTurnStream;
-  if (!generateAgentTurnStream) {
-    return { exhausted: false, pendingCallCount: 0 };
-  }
-  const boundAgentTurnStream = generateAgentTurnStream.bind(provider);
-
   const loop = createAgentLoopState(initialProviderState);
 
   for (let iteration = 0; iteration < maxIter; iteration++) {
@@ -696,11 +656,6 @@ export async function* runAgentToolLoop(
 
     const req: AgentTurnRequest = {
       userId,
-      chatId,
-      environmentId,
-      assistantMessageId: session.aiMsgId,
-      workdir: session.workdir,
-      workdirPolicy: session.workdirPolicy,
       modelName: modelId,
       agentId: agentRuntime.profile.id,
       agentRuntimeHash: agentRuntime.runtimeHash,
@@ -717,8 +672,6 @@ export async function* runAgentToolLoop(
       generationConfig: {
         thinkingEnabled: session.thinkingEnabled,
         reasoningEffort: session.reasoningEffort,
-        toolSettings: serializeToolSettings(agentRuntime.toolSettingsByName),
-        maxToolIterations: maxIter,
         maxOutputTokens: runtimeSettings.maxOutputTokens,
         promptCachePreference: runtimeSettings.promptCachePreference,
         parallelToolCallsEnabled: runtimeSettings.parallelToolCallsEnabled,
@@ -731,7 +684,7 @@ export async function* runAgentToolLoop(
     loop.turnCompleted = false;
     loop.degradedThisTurn = false;
 
-    for await (const event of boundAgentTurnStream(req)) {
+    for await (const event of provider.generateAgentTurnStream(req)) {
       if (signal?.aborted) break;
       yield* emitAgentStreamEvent(session, event, loop, richHistory);
     }
@@ -749,132 +702,6 @@ export async function* runAgentToolLoop(
 
   const exhausted = loop.pendingCalls.size > 0 && !signal?.aborted;
   return { exhausted, pendingCallCount: loop.pendingCalls.size };
-}
-
-/**
- * Stream text from a legacy provider that exposes generateTextStream.
- */
-export async function* runLegacyTextStream(
-  session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent> {
-  const {
-    provider,
-    chatId,
-    userId,
-    effectivePrompt,
-    effectiveSystemPrompt,
-    resolvedModel,
-    signal,
-  } = session;
-  const { modelId, capabilities } = resolvedModel;
-
-  const history = await loadHistory(
-    chatId,
-    { excludeIds: [session.userMsgId, session.aiMsgId] },
-    session.db
-  );
-  let legacyInThinking = false;
-
-  const generateTextStream = provider.generateTextStream;
-  if (!generateTextStream) return;
-
-  for await (const chunk of generateTextStream({
-    userId,
-    environmentId: session.environmentId,
-    chatId,
-    assistantMessageId: session.aiMsgId,
-    workdir: session.workdir,
-    workdirPolicy: session.workdirPolicy,
-    history,
-    prompt: effectivePrompt,
-    systemPrompt: effectiveSystemPrompt,
-    modelName: modelId,
-    signal,
-    generationConfig: buildLegacyGenerationConfig(session),
-    attachments: session.runtimeAttachments,
-    modelCapabilities: capabilities,
-  })) {
-    if (signal?.aborted) break;
-
-    if (chunk.type === 'error') {
-      throw new Error(chunk.content ?? 'Stream generation failed');
-    }
-
-    if (chunk.type === 'thinking' && chunk.text) {
-      if (!legacyInThinking) {
-        legacyInThinking = true;
-        yield { type: 'thinking_start' };
-      }
-      appendMergedMessagePart(session.allParts, { type: 'thinking', text: chunk.text });
-      yield { type: 'thinking', text: chunk.text };
-      await checkpointTurn(session);
-    } else if (chunk.type === 'text' && chunk.text && !chunk.done) {
-      legacyInThinking = false;
-      session.fullText += chunk.text;
-      appendMergedMessagePart(session.allParts, { type: 'text', text: chunk.text });
-      yield { type: 'text', text: chunk.text };
-      await checkpointTurn(session);
-    } else if (chunk.type === 'tool_call') {
-      // Coarse marker for legacy-path providers without generateAgentTurnStream;
-      // agent-turn providers surface real tool_call/tool_result parts instead.
-      const detail = chunk.name ?? 'tool';
-      const eventName = `${provider.providerType}_internal_tool_call`;
-      legacyInThinking = false;
-      session.allParts.push({ type: 'system_event', event: eventName, detail });
-      yield { type: 'system_event', event: eventName, detail };
-      await checkpointTurn(session, true);
-    }
-  }
-}
-
-/**
- * Generate a single non-streaming text response from the provider.
- */
-export async function* runSingleShotTextGeneration(
-  session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent> {
-  const {
-    provider,
-    chatId,
-    userId,
-    effectivePrompt,
-    effectiveSystemPrompt,
-    resolvedModel,
-    signal,
-  } = session;
-  const { modelId, capabilities } = resolvedModel;
-
-  const history = await loadHistory(
-    chatId,
-    { excludeIds: [session.userMsgId, session.aiMsgId] },
-    session.db
-  );
-
-  const generateText = provider.generateText;
-  if (!generateText) return;
-
-  const result = await generateText({
-    userId,
-    environmentId: session.environmentId,
-    chatId,
-    workdir: session.workdir,
-    workdirPolicy: session.workdirPolicy,
-    history,
-    prompt: effectivePrompt,
-    systemPrompt: effectiveSystemPrompt,
-    modelName: modelId,
-    signal,
-    generationConfig: buildLegacyGenerationConfig(session),
-    attachments: session.runtimeAttachments,
-    modelCapabilities: capabilities,
-  });
-
-  if (!signal?.aborted) {
-    session.fullText = result.text;
-    appendMergedMessagePart(session.allParts, { type: 'text', text: result.text });
-    yield { type: 'text', text: session.fullText };
-    await checkpointTurn(session, true);
-  }
 }
 
 /**

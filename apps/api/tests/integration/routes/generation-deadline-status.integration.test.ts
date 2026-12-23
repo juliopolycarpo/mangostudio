@@ -25,6 +25,7 @@ import {
 import type { AIProvider, TextGenerationRequest } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
 const PROVIDER_DETAIL = 'secret-vendor-host text generation';
 
@@ -46,8 +47,8 @@ function createDeadlineExpiredProvider(): AIProvider {
       [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(expired()) }),
     }),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   };
 }
 

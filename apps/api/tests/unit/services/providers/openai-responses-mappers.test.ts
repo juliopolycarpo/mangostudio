@@ -6,12 +6,12 @@ import type { Responses } from 'openai/resources/responses/responses';
 
 import { CheckpointPlanner } from '../../../../src/modules/generation/application/turn-checkpoint-delta';
 import { foldCheckpointDeltas } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
+import { createResponsesAgentAccumulator } from '../../../../src/services/providers/core/responses-protocol/agent-accumulator';
+import { createResponsesReasoningTracker } from '../../../../src/services/providers/core/responses-protocol/reasoning-tracker';
 import {
   extractReasoningFromCompleted,
   type ResponseStreamEvent,
 } from '../../../../src/services/providers/openai/normalizers';
-import { createResponsesAgentAccumulator } from '../../../../src/services/providers/openai/responses-agent-accumulator';
-import { createResponsesReasoningTracker } from '../../../../src/services/providers/openai/responses-reasoning-tracker';
 import type { AgentEvent } from '../../../../src/services/providers/types';
 
 /** Casts a plain fake chunk to the SDK stream-event union for replay. */

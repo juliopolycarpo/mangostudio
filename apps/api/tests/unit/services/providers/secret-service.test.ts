@@ -124,7 +124,6 @@ describe('createProviderSecretService config path resolution', () => {
       provider: 'openai',
       tomlSection: 'openai_api_keys',
       envVarPrefix: 'OPENAI_API_KEY',
-      validateFn: () => Promise.resolve(),
     });
 
     expect(await service.resolveSecretValue(connector)).toBe('sk-live-aaaa');
@@ -151,7 +150,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           provider: 'openai',
           tomlSection: 'openai_api_keys',
           envVarPrefix: 'OPENAI_API_KEY',
-          validateFn: () => Promise.resolve(),
         },
         {
           secretStore: new InMemorySecretStore(),
@@ -196,7 +194,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -227,7 +224,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -262,7 +258,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -305,7 +300,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         tomlSection: 'openai_compatible_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
         shouldSyncConfigEntry: ({ existing }) => Boolean(existing?.baseUrl?.trim()),
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -334,7 +328,6 @@ describe('runExclusiveConfigFileWork', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),

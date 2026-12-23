@@ -125,7 +125,6 @@ The main async generator that drives the turn:
    - Maps provider events to public wire events in `stream-text-turn-stages.ts`; internal `tool_call_arguments_delta` and `assistant_text_delta` are not public wire types.
    - On tool calls: executes tools, feeds results back.
    - On `turn_completed`: computes context snapshot, persists state, yields `done`.
-4. **Fallback** — If the provider does not support agentic streaming, falls back to `generateTextStream()` or `generateText()`.
 
 ## Frontend Consumption
 

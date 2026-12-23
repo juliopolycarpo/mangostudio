@@ -73,7 +73,6 @@ const geminiSecretService = createProviderSecretService({
   provider: 'gemini',
   tomlSection: 'gemini_api_keys',
   envVarPrefix: 'GEMINI_API_KEY',
-  validateFn: validateGeminiApiKey,
 });
 
 export const syncGeminiConfigFileConnectors = geminiSecretService.syncConfigFileConnectors;

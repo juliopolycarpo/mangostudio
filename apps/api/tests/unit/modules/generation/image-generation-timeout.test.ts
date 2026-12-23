@@ -20,6 +20,7 @@ import {
 import { startToolTimeout } from '../../../../src/services/tools/execution-timeout';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 const USER_ID = 'user-generate-image-timeout';
 const MODEL_ID = 'fake-timeout-image-model';
@@ -42,8 +43,8 @@ class HangingImageProvider implements AIProvider {
 
   generateText: AIProvider['generateText'] = () => Promise.resolve({ text: '' });
   listModels: AIProvider['listModels'] = () => Promise.resolve([]);
-  validateApiKey: AIProvider['validateApiKey'] = () => Promise.resolve();
-  resolveApiKey: AIProvider['resolveApiKey'] = () => Promise.resolve('fake-api-key');
+  generateAgentTurnStream = refuseAgentTurn;
+  healthcheck: AIProvider['healthcheck'] = () => Promise.resolve();
 
   get callCount(): number {
     return this.observedSignals.length;

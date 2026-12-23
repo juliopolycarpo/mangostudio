@@ -168,8 +168,7 @@ export class KeyRejectingProviderFake {
       providerType: this.providerType,
       generateText: () => Promise.resolve({ text: '' }),
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve(FAKE_API_KEY),
+      healthcheck: () => Promise.resolve(),
       generateAgentTurnStream: (req) => this.streamAgentTurn(req),
     };
   }

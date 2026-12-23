@@ -25,6 +25,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 let TEST_USER!: UserFixture;
@@ -66,8 +67,8 @@ function registerSummaryProvider(summaryText: string) {
     providerType: 'openai-compatible',
     generateText: () => Promise.resolve({ text: summaryText }),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 
