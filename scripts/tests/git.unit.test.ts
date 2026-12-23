@@ -8,6 +8,8 @@ import {
   getStagedFiles,
   getWorkingTreeChanges,
   resolveMergeBase,
+  type ScopedFiles,
+  selectScopedFiles,
 } from '../lib/git';
 
 /**
@@ -183,6 +185,48 @@ describe('a file moved between workspaces', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('selectScopedFiles', () => {
+  /** One file committed after `main`, and another staged on top. */
+  function scopedRepo(): string {
+    const dir = repoWith(['kept.ts']);
+    run(dir, 'checkout', '--quiet', '-b', 'feature');
+    writeFileSync(join(dir, 'committed.ts'), 'new\n');
+    commitAll(dir, 'feature');
+    writeFileSync(join(dir, 'staged.ts'), 'new\n');
+    run(dir, 'add', 'staged.ts');
+    return dir;
+  }
+
+  it('reads the index for --staged, even beside --changed', () => {
+    const dir = scopedRepo();
+    try {
+      const staged: ScopedFiles = { files: ['staged.ts'], label: 'staged' };
+      expect(selectScopedFiles({ '--staged': true }, {}, dir)).toEqual(staged);
+      expect(
+        selectScopedFiles({ '--staged': true, '--changed': true }, { '--base': 'main' }, dir)
+      ).toEqual(staged);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads the commits since --base for --changed, or since the default base', () => {
+    const dir = scopedRepo();
+    try {
+      const changed: ScopedFiles = { files: ['committed.ts'], label: 'changed' };
+      expect(selectScopedFiles({ '--changed': true }, { '--base': 'main' }, dir)).toEqual(changed);
+      // No origin/main in this repository, so the default base is HEAD~1.
+      expect(selectScopedFiles({ '--changed': true }, {}, dir)).toEqual(changed);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('is null for a run with neither flag', () => {
+    expect(selectScopedFiles({}, { '--base': 'main' })).toBeNull();
   });
 });
 
