@@ -148,6 +148,9 @@ impl WindowsJobChild {
         Ok(())
     }
 
+    /// Nothing to close: a target that was never released stays suspended until its Job ends it.
+    pub(super) fn abort_start(&mut self) {}
+
     pub(super) async fn wait_exec(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -184,6 +187,12 @@ impl WindowsJobChild {
         terminate_job(&self.job)
     }
 
+    /// [`Self::finalize`]. The Job already ends every member, escaped or not, so there are no
+    /// escapees left for the flag to name.
+    pub(super) fn finalize_with(&mut self, _sweep_escapees: bool) -> io::Result<()> {
+        self.finalize()
+    }
+
     /// Waits until the Job is empty, which proves every descendant has exited.
     pub(super) async fn wait_guardian(&mut self) -> io::Result<()> {
         let job = Arc::clone(&self.job);
@@ -199,6 +208,14 @@ impl WindowsJobChild {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "graceful interruption is unsupported for Windows Job-contained processes",
+        ))
+    }
+
+    /// The SIGINT-style stop has no console port to travel through either.
+    pub(super) fn interrupt_gracefully(&mut self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "graceful interruption needs a console port Windows Job children do not have",
         ))
     }
 
