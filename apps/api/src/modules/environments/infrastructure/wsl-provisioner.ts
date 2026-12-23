@@ -65,14 +65,13 @@ import {
   VERSION_SCRIPT,
   WRITE_CONFIG_SCRIPT,
 } from '../domain/wsl-runtime-release';
+import { runPipedCommand } from './piped-command';
 import { resolveWslExecutable } from './wsl-executable';
 
 /** Booting a stopped distribution is part of the first command's cost. */
 const DISTRO_COMMAND_TIMEOUT_MS = 120_000;
 /** A ~95 MB push to a cold distro needs more than the default probe timeout. */
 const DISTRO_INSTALL_TIMEOUT_MS = 600_000;
-const MAX_DISTRO_OUTPUT_BYTES = 64 * 1024;
-const STDIN_CHUNK_BYTES = 64 * 1024;
 
 const logger = createDiagnosticLogger('wsl-provisioner');
 
@@ -565,149 +564,32 @@ function describe(result: DistroCommandResult, timeoutMs: number): string {
  * argv entry and the script is a constant, so nothing user-supplied is ever
  * parsed as shell. Positional arguments land as `$1`, `$2`, … after the `$0`
  * that names the runtime in anything the shell reports.
- *
- * Large stdin payloads are written in chunks that honour backpressure, with an
- * optional progress callback — a ~95 MB push that does a single write stalls
- * the event loop and has no progress to surface.
  */
-function runInDistroWithWsl(
+async function runInDistroWithWsl(
   distro: string,
   script: string,
   options: RuntimeCommandOptions = {}
 ): Promise<DistroCommandResult> {
-  return new Promise((resolve, reject) => {
-    if (options.signal?.aborted) {
-      resolve({ stdout: '', stderr: '', exitCode: -1, signal: 'SIGKILL' });
-      return;
-    }
+  const argv = ['-d', distro, '--exec', 'sh', '-c', script];
+  if (options.args?.length) argv.push('mangostudio-runtime', ...options.args);
+  const wslExecutable = resolveWslExecutable();
 
-    const argv = ['-d', distro, '--exec', 'sh', '-c', script];
-    if (options.args?.length) argv.push('mangostudio-runtime', ...options.args);
-    const timeoutMs = options.timeoutMs ?? DISTRO_COMMAND_TIMEOUT_MS;
-    const wslExecutable = resolveWslExecutable();
-    const child = spawn(wslExecutable.path, argv, {
-      stdio: 'pipe',
-      ...HIDDEN_WINDOW,
-      timeout: timeoutMs,
-    });
-
-    let stdout = '';
-    let stderr = '';
-    const onAbort = () => {
-      child.kill('SIGKILL');
-    };
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout = appendBounded(stdout, chunk);
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr = appendBounded(stderr, chunk);
-    });
+  try {
+    return await runPipedCommand(
+      () => spawn(wslExecutable.path, argv, { stdio: 'pipe', ...HIDDEN_WINDOW }),
+      { ...options, defaultTimeoutMs: DISTRO_COMMAND_TIMEOUT_MS }
+    );
+  } catch (error) {
     // Every other failure here arrives as a `WslProvisioningError` carrying
     // something the user can act on, and a host with WSL support but no
     // `wsl.exe` on the hub's PATH is the one spawn failure worth naming.
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      reject(
-        new WslProvisioningError(
-          error.code === 'ENOENT'
-            ? `Could not run WSL at "${wslExecutable.path}". Install WSL, or set MANGO_WSL_EXE to the wsl.exe path if it is installed somewhere else.`
-            : `Could not run "${wslExecutable.path}": ${error.message}`
-        )
-      );
-    });
-    child.on('close', (code, signal) => {
-      options.signal?.removeEventListener('abort', onAbort);
-      resolve({ stdout, stderr, exitCode: code ?? -1, ...(signal ? { signal } : {}) });
-    });
-
-    // The archive is written before stdin closes, which is the end-of-input tar
-    // waits for. An early exit surfaces as EPIPE and is already reported by the
-    // exit code, so it must not also become an unhandled error.
-    child.stdin.on('error', () => undefined);
-    void writeStdinChunked(
-      child.stdin,
-      options.stdin,
-      options.onStdinProgress,
-      options.signal
-    ).then(
-      () => child.stdin.end(),
-      () => child.stdin.end()
+    const { code, message } = error as NodeJS.ErrnoException;
+    throw new WslProvisioningError(
+      code === 'ENOENT'
+        ? `Could not run WSL at "${wslExecutable.path}". Install WSL, or set MANGO_WSL_EXE to the wsl.exe path if it is installed somewhere else.`
+        : `Could not run "${wslExecutable.path}": ${message}`
     );
-  });
-}
-
-async function writeStdinChunked(
-  stdin: NodeJS.WritableStream,
-  bytes: Uint8Array | undefined,
-  onProgress: ((bytesWritten: number) => void) | undefined,
-  signal?: AbortSignal
-): Promise<void> {
-  if (!bytes || bytes.byteLength === 0) return;
-
-  // One `error` listener for the whole loop, and a `close` listener beside it:
-  // a distribution that exits mid-transfer never emits `drain` again, so a wait
-  // that only listens for `drain` parks forever holding the payload.
-  const settled = waitForStdinEnd(stdin);
-  try {
-    let offset = 0;
-    while (offset < bytes.byteLength) {
-      if (signal?.aborted) return;
-      const end = Math.min(offset + STDIN_CHUNK_BYTES, bytes.byteLength);
-      const chunk = bytes.subarray(offset, end);
-      const canContinue = stdin.write(chunk);
-      offset = end;
-      onProgress?.(offset);
-      if (!canContinue) {
-        await Promise.race([
-          new Promise<void>((resolve) => stdin.once('drain', resolve)),
-          settled.promise,
-        ]);
-        if (settled.done) return;
-      }
-    }
-  } finally {
-    settled.dispose();
   }
-}
-
-/**
- * Resolves when the pipe can no longer take bytes, whichever way that happens.
- * `dispose` is what keeps this from leaking a listener per drain wait.
- */
-function waitForStdinEnd(stdin: NodeJS.WritableStream): {
-  readonly promise: Promise<void>;
-  readonly dispose: () => void;
-  readonly done: boolean;
-} {
-  const emitter = stdin as unknown as NodeJS.EventEmitter;
-  let done = false;
-  let settle: (() => void) | undefined;
-  const promise = new Promise<void>((resolve) => {
-    settle = () => {
-      done = true;
-      resolve();
-    };
-  });
-  const onEnd = () => settle?.();
-  emitter.on('error', onEnd);
-  emitter.on('close', onEnd);
-  return {
-    promise,
-    dispose: () => {
-      emitter.off('error', onEnd);
-      emitter.off('close', onEnd);
-    },
-    get done() {
-      return done;
-    },
-  };
-}
-
-function appendBounded(current: string, chunk: Buffer): string {
-  if (current.length >= MAX_DISTRO_OUTPUT_BYTES) return current;
-  return (current + chunk.toString('utf8')).slice(0, MAX_DISTRO_OUTPUT_BYTES);
 }
 
 const defaultDeps: WslProvisionerDeps = {
