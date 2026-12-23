@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::blocking::run_blocking;
+use crate::ports::audit::lock;
 use crate::ports::exclusivity::{
     CallExclusivity, EffectClaim, ProcessBlockingEffects, UpdateActivity, UpdateExclusivityTracker,
 };
@@ -86,9 +87,7 @@ impl AnswerWatch {
     }
 
     fn lock(&self) -> MutexGuard<'_, AnswerState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// Waits for the answer to `request_id` before firing the restart, or fires
@@ -361,9 +360,7 @@ impl UpdateService {
         static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Weak<UpdateService>>>> = OnceLock::new();
         let services = SERVICES.get_or_init(|| Mutex::new(HashMap::new()));
         let key = slot_dir(slot, &mango_home);
-        let mut services = services
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut services = lock(services);
         if let Some(existing) = services.get(&key).and_then(Weak::upgrade) {
             return existing;
         }
@@ -515,9 +512,7 @@ impl UpdateService {
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
-        self.session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.session)
     }
 }
 

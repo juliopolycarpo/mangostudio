@@ -51,6 +51,7 @@ use crate::diagnostics::{DiagnosticSink, StderrDiagnostics, diagnostic_line};
 use mangostudio_runtime_core::executable_path::{shell_path_candidates, which_in};
 
 use crate::file_identity::fingerprint;
+use crate::ports::audit::lock;
 use crate::probe_cache::ProbeCache;
 use crate::registry::Registry;
 use crate::runtime_home::{
@@ -788,9 +789,7 @@ impl BackgroundProbes {
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<InFlightProbe>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 
     /// Registers a run for this executable file, unless one is already in
@@ -1008,9 +1007,7 @@ impl ProbeFailureLog {
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<LoggedFailure>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 
     /// Records `failure` for `executable` (the file `fingerprint` describes)
@@ -1237,10 +1234,7 @@ async fn run_version_probe(
 /// that shortened it to exercise a hang without waiting two seconds.
 fn version_probe_timeout() -> std::time::Duration {
     #[cfg(test)]
-    if let Some(shortened) = *VERSION_PROBE_TIMEOUT_OVERRIDE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
+    if let Some(shortened) = *lock(&VERSION_PROBE_TIMEOUT_OVERRIDE) {
         return shortened;
     }
     GIT_PROBE_TIMEOUT
@@ -2119,9 +2113,7 @@ mod tests {
     #[cfg(unix)]
     impl ShortenedProbeTimeout {
         fn to(timeout: std::time::Duration) -> Self {
-            *super::VERSION_PROBE_TIMEOUT_OVERRIDE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(timeout);
+            *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = Some(timeout);
             Self
         }
     }
@@ -2129,9 +2121,7 @@ mod tests {
     #[cfg(unix)]
     impl Drop for ShortenedProbeTimeout {
         fn drop(&mut self) {
-            *super::VERSION_PROBE_TIMEOUT_OVERRIDE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = None;
         }
     }
 

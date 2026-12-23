@@ -14,7 +14,7 @@
 //! same synchronisation point (see [`crate::supervisor`]'s module docs for
 //! why that matters).
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mango_protocol::close::close_codes;
@@ -32,6 +32,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::ports::audit::lock;
 use crate::registry::Registry;
 use crate::runtime_home::RuntimeSlot;
 use crate::supervisor::{OwnedTasks, join_owned};
@@ -447,7 +448,7 @@ impl ServeState {
     /// Tolerates a poisoned lock: [`AdmittedGeneration`] calls this from
     /// `Drop`, possibly while unwinding, where a second panic would abort.
     fn clear_if_current(&self, generation: u64) {
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = lock(&self.inner);
         if inner.active.as_ref().map(|active| active.generation) == Some(generation) {
             inner.active = None;
         }
