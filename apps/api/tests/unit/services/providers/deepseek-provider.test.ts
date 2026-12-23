@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import { AddConnectorBodySchema } from '@mangostudio/shared/connectors';
 import Value from 'typebox/value';
@@ -118,7 +118,26 @@ describe('DeepSeek provider foundation', () => {
   });
 
   it('validates API keys through the DeepSeek models endpoint', async () => {
-    await validateDeepSeekApiKey({ apiKey: 'sk-test-key', fetchImpl: createModelListFetch() });
+    const fetchModels = mock(createModelListFetch());
+
+    await validateDeepSeekApiKey({ apiKey: 'sk-test-key', fetchImpl: fetchModels });
+
+    expect(fetchModels).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchModels.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.deepseek.com/models');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer sk-test-key');
+  });
+
+  it('rejects an API key the DeepSeek models endpoint refuses', async () => {
+    const validation = validateDeepSeekApiKey({
+      apiKey: 'sk-test-key',
+      fetchImpl: createModelListFetch(401),
+    });
+
+    await expect(validation).rejects.toMatchObject({
+      name: 'DeepSeekValidationError',
+      message: 'DeepSeek API key validation failed for https://api.deepseek.com.',
+    });
   });
 
   it('maps discovered models to DeepSeek capabilities', async () => {
