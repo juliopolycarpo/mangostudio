@@ -11,11 +11,13 @@
 
 use std::io;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use mangostudio_runtime_contract::strings::binding;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+use crate::ports::audit::lock;
 
 /// Most bytes of the upgrade request kept for [`binding_header`]: the same
 /// 64 KiB bound tungstenite puts on the request head it will accept, so no
@@ -56,7 +58,7 @@ pub(crate) struct RecordedHead(Arc<Mutex<Vec<u8>>>);
 impl RecordedHead {
     /// The binding key the recorded request carried. See [`binding_header`].
     pub(crate) fn binding(&self) -> BindingHeader {
-        let head = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let head = lock(&self.0);
         binding_header(&head)
     }
 }
@@ -75,7 +77,7 @@ impl<S> RecordingStream<S> {
     }
 
     fn record(&mut self, bytes: &[u8]) {
-        let mut head = self.head.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut head = lock(&self.head);
         let room = MAX_RECORDED_HEAD_BYTES.saturating_sub(head.len());
         head.extend_from_slice(&bytes[..bytes.len().min(room)]);
         if head.len() >= MAX_RECORDED_HEAD_BYTES || head_end(&head).is_some() {

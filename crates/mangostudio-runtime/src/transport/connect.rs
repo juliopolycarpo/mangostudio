@@ -344,7 +344,7 @@ async fn run_one_connection(
             // `closure()`) because teardown may not have published the
             // closure yet at the instant `ready()` failed.
             let closure = session.closed().await;
-            let base = classify_closure(Some(&closure), false);
+            let base = classify_closure(&closure, false);
             if base.retry {
                 ConnectionAttempt {
                     message: format!("Protocol handshake failed: {error}"),
@@ -367,7 +367,7 @@ async fn run_one_connection(
             let closure = session.closed().await;
             heartbeat_cancel.cancel();
             join_owned_with_grace(heartbeat, log).await;
-            classify_closure(Some(&closure), true)
+            classify_closure(&closure, true)
         }
     };
 
@@ -381,15 +381,7 @@ async fn run_one_connection(
 /// `classifyClosure` exactly, `closure.fatal` standing in for its
 /// `isFatalCloseCode(closure.code)` check — the two are the same table,
 /// this crate's own [`SessionClosure::fatal`] having already computed it.
-fn classify_closure(closure: Option<&SessionClosure>, served: bool) -> ConnectionAttempt {
-    let Some(closure) = closure else {
-        return ConnectionAttempt {
-            retry: true,
-            served,
-            close_code: None,
-            message: "The connection to the hub ended without a reason.".to_string(),
-        };
-    };
+fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt {
     let detail = closure
         .reason
         .as_deref()
@@ -515,13 +507,6 @@ mod tests {
         assert_ne!(first, second, "two calls must not repeat the same value");
     }
 
-    #[test]
-    fn no_closure_at_all_is_retryable() {
-        let attempt = classify_closure(None, false);
-        assert!(attempt.retry);
-        assert!(!attempt.served);
-    }
-
     #[tokio::test]
     async fn a_fatal_close_code_refuses_and_names_the_remediation() {
         let (a, _b) = port_pair();
@@ -529,7 +514,7 @@ mod tests {
         let closure = session
             .close(close_codes::UNAUTHORIZED, Some("token revoked"))
             .await;
-        let attempt = classify_closure(Some(&closure), false);
+        let attempt = classify_closure(&closure, false);
         assert!(
             !attempt.retry,
             "UNAUTHORIZED must never be retried automatically"
@@ -542,7 +527,7 @@ mod tests {
         let (a, _b) = port_pair();
         let (session, _driver) = Session::spawn(a, SessionOptions::new(peer()));
         let closure = session.close(close_codes::SUPERSEDED, None).await;
-        let attempt = classify_closure(Some(&closure), true);
+        let attempt = classify_closure(&closure, true);
         assert!(!attempt.retry);
         assert!(attempt.message.contains("Another runtime took over"));
     }
@@ -552,7 +537,7 @@ mod tests {
         let (a, _b) = port_pair();
         let (session, _driver) = Session::spawn(a, SessionOptions::new(peer()));
         let closure = session.close(close_codes::RATE_LIMITED, None).await;
-        let attempt = classify_closure(Some(&closure), false);
+        let attempt = classify_closure(&closure, false);
         assert!(attempt.retry);
         assert_eq!(attempt.close_code, Some(close_codes::RATE_LIMITED));
         assert!(attempt.message.contains("rate limiting"));
@@ -565,7 +550,7 @@ mod tests {
         let closure = session
             .close(close_codes::RELEASED, Some("Runtime stopping"))
             .await;
-        let attempt = classify_closure(Some(&closure), true);
+        let attempt = classify_closure(&closure, true);
         assert!(attempt.retry);
         assert!(attempt.message.contains("4000"));
     }

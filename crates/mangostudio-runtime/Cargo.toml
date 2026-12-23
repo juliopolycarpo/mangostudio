@@ -95,13 +95,6 @@ mangostudio-runtime-core.workspace = true
 # and counts the lines skipped. Already in the graph at this version through
 # `aho-corasick` and `regex`.
 memchr = { version = "2.8.3", default-features = false, features = ["std"] }
-# Already pulled in transitively by `jsonschema`'s own `pattern` keyword
-# support, so a direct dependency costs nothing new in the dependency graph
-# (`cargo deny`'s `multiple-versions = "deny"` would catch it otherwise).
-# This crate uses it for version and output parsing in `probing` and
-# `commands`, and for the audit log's credential-shape redaction, which needs
-# the same fixed set of patterns `apps/runtime/src/audit-log.ts` masks with.
-regex = { version = "1.13", default-features = false, features = ["std", "unicode-perl"] }
 # `fs.grep` needs ECMAScript's non-Unicode RegExp semantics, including UTF-16
 # code units, named captures, and an engine interrupt hook for its hard deadline.
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }

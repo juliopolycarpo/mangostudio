@@ -302,45 +302,13 @@ impl SetupOutcome {
     }
 }
 
-/// Why a non-interactive setup call did not write anything.
-#[derive(Debug)]
-pub enum SetupError {
-    /// Neither a flag nor an environment variable named a profile, and
-    /// there is no interactive fallback in this build.
-    NoProfileSource,
-    /// The write to `runtime.json` itself failed.
-    Write(WriteError),
-}
-
-impl std::fmt::Display for SetupError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SetupError::NoProfileSource => write!(
-                formatter,
-                "no profile was named by a flag or by MANGOSTUDIO_RUNTIME_SETUP, and this build \
-                 cannot prompt for one."
-            ),
-            SetupError::Write(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for SetupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            SetupError::NoProfileSource => None,
-            SetupError::Write(error) => Some(error),
-        }
-    }
-}
-
 /// Runs one non-interactive setup call: merges `request`'s preset with its
 /// `--allow` overrides and writes the result (plus a `setup.state` record
 /// stamped `configured`, `wall_clock.now()`, and `request`'s authority) to
 /// `slot`'s `runtime.json` under `mango_home`.
 ///
 /// # Errors
-/// See [`SetupError`].
+/// The [`WriteError`] that kept the answer from reaching `runtime.json`.
 ///
 /// # Example
 ///
@@ -375,7 +343,7 @@ pub fn run_non_interactive_setup(
     request: &NonInteractiveSetupRequest<'_>,
     mango_home: &Path,
     wall_clock: &dyn WallClock,
-) -> Result<SetupOutcome, SetupError> {
+) -> Result<SetupOutcome, WriteError> {
     run_non_interactive_setup_with_audit(request, mango_home, wall_clock, None)
 }
 
@@ -389,7 +357,7 @@ pub fn run_non_interactive_setup_with_audit(
     mango_home: &Path,
     wall_clock: &dyn WallClock,
     audit: Option<bool>,
-) -> Result<SetupOutcome, SetupError> {
+) -> Result<SetupOutcome, WriteError> {
     let (chosen_profile, by) = request.profile;
     let base = consent_preset(chosen_profile);
     let allow = apply_allow_overrides(base, request.allow_overrides);
@@ -410,8 +378,7 @@ pub fn run_non_interactive_setup_with_audit(
     if let Some(enabled) = audit {
         updates.push(("audit", Some(serde_json::json!({"enabled":enabled}))));
     }
-    let write =
-        write_runtime_slot_config(request.slot, mango_home, &updates).map_err(SetupError::Write)?;
+    let write = write_runtime_slot_config(request.slot, mango_home, &updates)?;
 
     Ok(SetupOutcome {
         profile,

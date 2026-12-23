@@ -83,16 +83,7 @@ pub fn publish_slot_binary(
     require_directory(&version_dir)?;
     let destination = version_dir.join(binary_name());
     match fs::symlink_metadata(&destination) {
-        Ok(meta) if meta.file_type().is_file() => return compare_existing(source, &destination),
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "version binary {} must be a regular file",
-                    destination.display()
-                ),
-            ));
-        }
+        Ok(_) => return compare_existing(source, &destination),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
@@ -402,16 +393,6 @@ pub fn prune_slot_versions(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            if is_abandoned_stage(name, &meta) {
-                let _ = fs::remove_file(path);
-            }
-            continue;
-        }
-        if is_abandoned_stage(name, &meta) {
-            let _ = fs::remove_file(path);
-            continue;
-        }
         if meta.file_type().is_dir()
             && name != current
             && Some(name) != previous
@@ -476,35 +457,25 @@ fn is_abandoned_binary_stage(name: &str) -> bool {
     if name == format!("{}.incoming", binary_name()) {
         return true;
     }
-    let Some(suffix) = name.strip_prefix(&format!(".{}.", binary_name())) else {
-        return false;
-    };
-    let Some((pid, sequence)) = suffix.split_once('.') else {
-        return false;
-    };
-    !pid.is_empty()
-        && !sequence.is_empty()
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
+    is_stage_of(name, &binary_name())
+}
+
+/// Whether `name` is one [`unique_stage_path`] gives `final_name`: `.<final_name>.<pid>.<sequence>`.
+///
+/// Usage: `is_stage_of(".current.41.0", "current")` is `true`.
+fn is_stage_of(name: &str, final_name: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(final_name))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|suffix| suffix.split_once('.'))
+        .is_some_and(|(pid, sequence)| is_number(pid) && is_number(sequence))
 }
 
 fn is_abandoned_stage(name: &str, meta: &fs::Metadata) -> bool {
     (meta.file_type().is_symlink() && name.starts_with(&format!(".{CURRENT_LINK_NAME}.")))
-        || (cfg!(windows) && meta.file_type().is_file() && is_windows_shim_stage(name))
+        || (cfg!(windows) && meta.file_type().is_file() && is_stage_of(name, WINDOWS_SHIM_NAME))
         || (meta.file_type().is_file() && name.starts_with(".mangostudio-runtime.incoming-"))
-}
-
-fn is_windows_shim_stage(name: &str) -> bool {
-    let Some(suffix) = name.strip_prefix(&format!(".{WINDOWS_SHIM_NAME}.")) else {
-        return false;
-    };
-    let Some((pid, sequence)) = suffix.split_once('.') else {
-        return false;
-    };
-    !pid.is_empty()
-        && !sequence.is_empty()
-        && pid.bytes().all(|byte| byte.is_ascii_digit())
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn compare_existing(source: &Path, destination: &Path) -> io::Result<BinaryPublication> {
@@ -539,7 +510,6 @@ fn compare_existing(source: &Path, destination: &Path) -> io::Result<BinaryPubli
     }
 }
 
-#[cfg(unix)]
 fn write_pointer(slot_dir: &Path, version: &str) -> io::Result<()> {
     write_pointer_with_sync(slot_dir, version, sync_slot_dir)
 }
@@ -586,11 +556,6 @@ fn write_pointer_with_sync(
     }
     result?;
     sync(slot_dir)
-}
-
-#[cfg(windows)]
-fn write_pointer(slot_dir: &Path, version: &str) -> io::Result<()> {
-    write_pointer_with_sync(slot_dir, version, sync_slot_dir)
 }
 
 #[cfg(windows)]
@@ -663,6 +628,29 @@ fn retry_windows_sharing_with_sleep<T>(
 mod prune_tests {
     use super::*;
     use crate::test_support::scratch_dir;
+
+    #[test]
+    fn stage_sweep_recognizes_only_generated_names() {
+        let generated = unique_stage_path(Path::new("slot"), WINDOWS_SHIM_NAME);
+        let generated = generated.file_name().unwrap().to_str().unwrap();
+        for (name, expected) in [
+            (generated, true),
+            (".mangostudio-runtime.cmd.42.7", true),
+            (".mangostudio-runtime.cmd.backup", false),
+            (".mangostudio-runtime.cmd.42.other", false),
+            (".mangostudio-runtime.cmd.42.", false),
+            (".mangostudio-runtime.cmd..7", false),
+            (".mangostudio-runtime.exe.42.7", false),
+            ("mangostudio-runtime.cmd.42.7", false),
+        ] {
+            assert_eq!(
+                is_stage_of(name, WINDOWS_SHIM_NAME),
+                expected,
+                "({name}): expected a stage of {WINDOWS_SHIM_NAME}: {expected} | received: {}",
+                !expected
+            );
+        }
+    }
 
     /// Another process weighing whether our update lock is abandoned holds
     /// `runtime-update.lock.reclaim` while it decides; pruning inside a
@@ -1125,12 +1113,5 @@ mod windows_tests {
         );
         assert_eq!(read_slot_current(&dir).unwrap().as_deref(), Some("1.0.0"));
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn stage_sweep_recognizes_only_generated_shim_names() {
-        assert!(is_windows_shim_stage(".mangostudio-runtime.cmd.42.7"));
-        assert!(!is_windows_shim_stage(".mangostudio-runtime.cmd.backup"));
-        assert!(!is_windows_shim_stage(".mangostudio-runtime.cmd.42.other"));
     }
 }

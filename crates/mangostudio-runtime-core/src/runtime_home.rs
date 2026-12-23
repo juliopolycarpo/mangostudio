@@ -560,7 +560,12 @@ fn read_raw_document(path: &Path) -> RawDocument {
 /// default or rewriting the file, matching `readRuntimeSlotState` in
 /// `runtime-home.ts`.
 fn read_schema_checked(path: &Path, document: RuntimeHomeDocument) -> SlotFileState {
-    match read_raw_document(path) {
+    schema_checked(path, document, read_raw_document(path))
+}
+
+/// [`read_schema_checked`] over a document already read from `path`.
+fn schema_checked(path: &Path, document: RuntimeHomeDocument, raw: RawDocument) -> SlotFileState {
+    match raw {
         RawDocument::Absent => SlotFileState::default(),
         RawDocument::Unreadable(error) => SlotFileState {
             stored: None,
@@ -635,10 +640,7 @@ pub fn read_runtime_slot_credentials(slot: RuntimeSlot, mango_home: &Path) -> Sl
 /// ```
 #[must_use]
 pub fn credentials_refusal(slot: RuntimeSlot, mango_home: &Path) -> Option<String> {
-    match credentials_write_gate(&slot_credentials_path(slot, mango_home)) {
-        CredentialsWriteGate::Refuse(reason) => Some(reason),
-        CredentialsWriteGate::Proceed(_) => None,
-    }
+    credentials_write_gate(&slot_credentials_path(slot, mango_home)).err()
 }
 
 /// Why a merged write to a runtime-home document failed.
@@ -808,21 +810,6 @@ fn unsupported_credentials_schema_version(parsed: &Value) -> Option<f64> {
     (version != f64::from(CREDENTIALS_SCHEMA_VERSION)).then_some(version)
 }
 
-/// Whether an existing `credentials.json` may be replaced outright, or must
-/// be refused instead.
-enum CredentialsWriteGate {
-    /// Absent, fully valid, or unusable in a way a rewrite may repair
-    /// (corrupt JSON, or a schema violation that is not a version
-    /// mismatch). Carries the exact read this decision was made from, so
-    /// [`merge_write_from_state`] merges over what the gate actually saw
-    /// rather than reading the file again and risking a different answer.
-    Proceed(SlotFileState),
-    /// This process cannot see what a replace would destroy: the file
-    /// could not be read at all, or it names a `schemaVersion` this build
-    /// does not speak. Carries the message for [`WriteError::Refused`].
-    Refuse(String),
-}
-
 /// Inspects `path` before a credentials write touches it, mirroring the
 /// `refused` half of `readRuntimeSlotCredentialsState` in
 /// `runtime-home.ts`. The single read this and the eventual merge both
@@ -833,41 +820,29 @@ enum CredentialsWriteGate {
 /// this one read: a second, independent read here would let the file
 /// change underneath the decision this makes, between this call and the
 /// merge that trusts it.
-fn credentials_write_gate(path: &Path) -> CredentialsWriteGate {
-    match read_raw_document(path) {
-        RawDocument::Absent => CredentialsWriteGate::Proceed(SlotFileState::default()),
+///
+/// # Errors
+/// The message for [`WriteError::Refused`], when this process cannot see what
+/// a replace would destroy: the file could not be read at all, or it names a
+/// `schemaVersion` this build does not speak. Every other unusable file
+/// (corrupt JSON, a wrong-shaped token) is one a rewrite may repair.
+fn credentials_write_gate(path: &Path) -> Result<SlotFileState, String> {
+    let raw = read_raw_document(path);
+    match &raw {
         RawDocument::Unreadable(error) => {
-            CredentialsWriteGate::Refuse(format!("{} could not be read ({error}).", path.display()))
+            return Err(format!("{} could not be read ({error}).", path.display()));
         }
-        RawDocument::Malformed(error) => CredentialsWriteGate::Proceed(SlotFileState {
-            stored: None,
-            error: Some(SlotFileError::Malformed {
-                path: path.to_path_buf(),
-                source: error,
-            }),
-        }),
         RawDocument::Parsed(value) => {
-            match validate_runtime_home(RuntimeHomeDocument::Credentials, &value) {
-                Ok(()) => CredentialsWriteGate::Proceed(SlotFileState {
-                    stored: Some(value),
-                    error: None,
-                }),
-                Err(violation) => match unsupported_credentials_schema_version(&value) {
-                    Some(version) => CredentialsWriteGate::Refuse(format!(
-                        "{} is schemaVersion {version}, which this build of the runtime does not understand.",
-                        path.display()
-                    )),
-                    None => CredentialsWriteGate::Proceed(SlotFileState {
-                        stored: None,
-                        error: Some(SlotFileError::SchemaInvalid {
-                            path: path.to_path_buf(),
-                            source: violation,
-                        }),
-                    }),
-                },
+            if let Some(version) = unsupported_credentials_schema_version(value) {
+                return Err(format!(
+                    "{} is schemaVersion {version}, which this build of the runtime does not understand.",
+                    path.display()
+                ));
             }
         }
+        RawDocument::Absent | RawDocument::Malformed(_) => {}
     }
+    Ok(schema_checked(path, RuntimeHomeDocument::Credentials, raw))
 }
 
 /// Merges `update` into `slot`'s `runtime.json` under its lock and
@@ -975,15 +950,10 @@ fn write_runtime_slot_credentials_with(
         // `credentials_write_gate` performs the one read this decision and
         // the merge below both need; see its own doc comment for why
         // reading again here would defeat it.
-        let state = match credentials_write_gate(&path) {
-            CredentialsWriteGate::Refuse(reason) => {
-                return Err(WriteError::Refused {
-                    path: path.clone(),
-                    reason,
-                });
-            }
-            CredentialsWriteGate::Proceed(state) => state,
-        };
+        let state = credentials_write_gate(&path).map_err(|reason| WriteError::Refused {
+            path: path.clone(),
+            reason,
+        })?;
         // `Some(OWNER_ONLY_MODE)`, not `None`: opened owner-only at creation
         // (see `merge_write`'s doc comment), with `restrict` below as the
         // belt-and-braces re-assertion `runtime-home.ts` also runs after
@@ -1010,9 +980,9 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CredentialsWriteGate, DefaultSetupState, RuntimeHomeDocument, RuntimeSlot, SlotFileError,
-        WriteError, bootstrap_serve_token, credentials_write_gate, default_setup_state_for_slot,
-        home_dir, merge_write_from_state, read_runtime_slot_config, read_runtime_slot_credentials,
+        DefaultSetupState, RuntimeHomeDocument, RuntimeSlot, SlotFileError, WriteError,
+        bootstrap_serve_token, credentials_write_gate, default_setup_state_for_slot, home_dir,
+        merge_write_from_state, read_runtime_slot_config, read_runtime_slot_credentials,
         resolve_runtime_slot, resolve_runtime_source, slot_config_path, slot_credentials_path,
         slot_current_binary_path, slot_dir, slot_for_path, write_runtime_slot_config,
         write_runtime_slot_credentials,
@@ -1469,12 +1439,9 @@ mod tests {
         )
         .unwrap();
 
-        let state = match credentials_write_gate(&path) {
-            CredentialsWriteGate::Proceed(state) => state,
-            CredentialsWriteGate::Refuse(reason) => {
-                panic!("expected the gate to proceed on a valid file, got Refuse({reason})")
-            }
-        };
+        let state = credentials_write_gate(&path).unwrap_or_else(|reason| {
+            panic!("expected the gate to proceed on a valid file | received: refused: {reason}")
+        });
 
         // Simulate the file changing after the gate's read but before the
         // merge — a schemaVersion this build refuses outright, so a fresh

@@ -11,25 +11,16 @@ use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::ExitStatus;
-#[cfg(all(not(unix), not(windows)))]
-use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use mango_protocol::RemoteError;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-#[cfg(all(not(unix), not(windows)))]
-use tokio::process::{Child, Command};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::MAX_CONCURRENT_CHILD_PROCESSES;
+use super::{MAX_CONCURRENT_CHILD_PROCESSES, PlatformChild, platform};
 use crate::blocking::run_blocking;
-
-#[cfg(unix)]
-use super::unix_guardian;
-#[cfg(windows)]
-use super::windows_job;
 
 /// The object-safe future returned by process ports.
 pub type ProcessFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -477,11 +468,6 @@ impl ProcessControl {
         self.request_stop(StopRequest::Interrupt)
     }
 
-    /// Requests forceful tree termination and resolves only with terminal cleanup.
-    pub fn force_kill(&self) -> ProcessFuture<'_, ProcessStop> {
-        self.request_stop(StopRequest::Force)
-    }
-
     /// Records post-launch request cancellation and forcibly stops the owned tree.
     pub fn cancel(&self) -> ProcessFuture<'_, ProcessStop> {
         self.request_stop(StopRequest::Cancel)
@@ -632,7 +618,6 @@ async fn supervise_start(
             return;
         }
     };
-    let guardian_pid = child.id();
     let pre_launch_error = tokio::select! {
         biased;
         () = cancel.cancelled() => Some(ProcessStartError::CancelledBeforeStart),
@@ -640,17 +625,17 @@ async fn supervise_start(
         ready = child.wait_ready() => ready.err().map(ProcessStartError::SpawnFailed),
     };
     if let Some(error) = pre_launch_error {
-        cleanup_failed_start(&mut child, guardian_pid).await;
+        cleanup_failed_start(&mut child).await;
         let _ = result_tx.send(Err(error));
         return;
     }
     if let Err(error) = check_before_effect(&cancel, deadline) {
-        cleanup_failed_start(&mut child, guardian_pid).await;
+        cleanup_failed_start(&mut child).await;
         let _ = result_tx.send(Err(error));
         return;
     }
     if let Err(error) = child.release_start() {
-        cleanup_failed_start(&mut child, guardian_pid).await;
+        cleanup_failed_start(&mut child).await;
         let _ = result_tx.send(Err(ProcessStartError::SpawnFailed(error)));
         return;
     }
@@ -663,7 +648,7 @@ async fn supervise_start(
         () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => true,
         result = child.wait_exec() => {
             if let Err(error) = result {
-                cleanup_failed_start(&mut child, guardian_pid).await;
+                cleanup_failed_start(&mut child).await;
                 let _ = result_tx.send(Err(ProcessStartError::SpawnFailed(error)));
                 return;
             }
@@ -752,13 +737,13 @@ fn vanished_worker_terminal() -> ProcessTerminal {
 /// its parent acknowledges group cleanup. Every failed-start path therefore performs that final
 /// handshake as well as waiting, so an `execve` error cannot strand a guardian behind a closed
 /// start-result channel.
-async fn cleanup_failed_start(child: &mut OwnedChild, pid: Option<u32>) {
+async fn cleanup_failed_start(child: &mut PlatformChild) {
     // A Unix target is held behind a private start gate until the public control is returned.
     // Closing that gate first lets a target which has already created its own process group exit
     // even when readiness has not reached the supervisor yet. The Windows equivalent keeps its
     // suspended primary thread stopped and relies on Job termination below.
     child.abort_start();
-    let _ = force_tree_for_child(child, pid);
+    let _ = child.force();
     // Both waits are bounded for the reason [`CLEANUP_TIMEOUT`] documents: this path runs while
     // the admission and child permits are still held, so a cleanup owner that never concludes
     // would retire a slot from the process-wide pool rather than merely delaying one caller.
@@ -772,54 +757,13 @@ async fn launch_child(
     check: Arc<dyn LaunchCheck>,
     cancel: CancellationToken,
     deadline: Instant,
-) -> Result<OwnedChild, ProcessStartError> {
+) -> Result<PlatformChild, ProcessStartError> {
     run_blocking(move || {
         check_before_effect(&cancel, deadline)?;
         check.check().map_err(ProcessStartError::LaunchDenied)?;
         check_before_effect(&cancel, deadline)?;
 
-        #[cfg(unix)]
-        {
-            unix_guardian::spawn(&request)
-                .map(OwnedChild::Guardian)
-                .map_err(ProcessStartError::SpawnFailed)
-        }
-
-        #[cfg(windows)]
-        {
-            windows_job::spawn(&request)
-                .map(OwnedChild::WindowsJob)
-                .map_err(ProcessStartError::SpawnFailed)
-        }
-
-        #[cfg(all(not(unix), not(windows)))]
-        {
-            let mut command = Command::new(&request.program);
-            command
-                .args(&request.args)
-                .kill_on_drop(true)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            match request.stdin {
-                ProcessStdin::Null => {
-                    command.stdin(Stdio::null());
-                }
-                ProcessStdin::Bytes(_) => {
-                    command.stdin(Stdio::piped());
-                }
-            }
-            if let Some(cwd) = request.cwd {
-                command.current_dir(cwd);
-            }
-            if let Some(env) = request.env {
-                command.env_clear().envs(env);
-            }
-            configure_containment(&mut command)?;
-            command
-                .spawn()
-                .map(OwnedChild::Tokio)
-                .map_err(ProcessStartError::SpawnFailed)
-        }
+        platform::spawn(&request).map_err(ProcessStartError::SpawnFailed)
     })
     .await
 }
@@ -837,183 +781,9 @@ fn check_before_effect(
     Ok(())
 }
 
-enum OwnedChild {
-    #[cfg(unix)]
-    Guardian(unix_guardian::GuardianChild),
-    #[cfg(windows)]
-    WindowsJob(windows_job::WindowsJobChild),
-    #[cfg(all(not(unix), not(windows)))]
-    Tokio(Child),
-}
-
-impl OwnedChild {
-    fn id(&self) -> Option<u32> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.id(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.id(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child.id(),
-        }
-    }
-
-    async fn wait_ready(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.wait_ready().await,
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.wait_ready().await,
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Ok(()),
-        }
-    }
-
-    fn release_start(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.release_start(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.release_start(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Ok(()),
-        }
-    }
-
-    fn abort_start(&mut self) {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.abort_start(),
-            #[cfg(windows)]
-            Self::WindowsJob(_) => {}
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => {}
-        }
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn AsyncRead + Send + Unpin>> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.take_stdout(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.take_stdout(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child
-                .stdout
-                .take()
-                .map(|stdout| Box::new(stdout) as Box<dyn AsyncRead + Send + Unpin>),
-        }
-    }
-
-    fn take_stderr(&mut self) -> Option<Box<dyn AsyncRead + Send + Unpin>> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.take_stderr(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.take_stderr(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child
-                .stderr
-                .take()
-                .map(|stderr| Box::new(stderr) as Box<dyn AsyncRead + Send + Unpin>),
-        }
-    }
-
-    fn take_stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.take_stdin(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.take_stdin(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child
-                .stdin
-                .take()
-                .map(|stdin| Box::new(stdin) as Box<dyn tokio::io::AsyncWrite + Send + Unpin>),
-        }
-    }
-
-    async fn wait_exec(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.wait_exec().await,
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.wait_exec().await,
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Ok(()),
-        }
-    }
-
-    async fn wait_target(&mut self) -> io::Result<ExitStatus> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.wait_target().await,
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.wait_target().await,
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child.wait().await,
-        }
-    }
-
-    fn finalize(&mut self) -> io::Result<()> {
-        self.finalize_with(false)
-    }
-
-    /// Finalizes, asking the Unix guardian to also sweep adopted escapees when `sweep_escapees`.
-    /// A Windows Job already kills every member, escaped or not, so the flag is not needed there.
-    fn finalize_with(&mut self, sweep_escapees: bool) -> io::Result<()> {
-        #[cfg(not(unix))]
-        let _ = sweep_escapees;
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.finalize_with(sweep_escapees),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.finalize(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Ok(()),
-        }
-    }
-
-    async fn wait_guardian(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.wait_guardian().await,
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.wait_guardian().await,
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Ok(()),
-        }
-    }
-
-    fn interrupt(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.interrupt(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.interrupt(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "graceful interruption is unsupported on Windows",
-            )),
-        }
-    }
-
-    fn force(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Guardian(child) => child.force(),
-            #[cfg(windows)]
-            Self::WindowsJob(child) => child.force(),
-            #[cfg(all(not(unix), not(windows)))]
-            Self::Tokio(child) => child.start_kill(),
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 async fn supervise_child(
-    mut child: OwnedChild,
+    mut child: PlatformChild,
     budget: ProcessBudget,
     stdin: Option<Vec<u8>>,
     output_tap: Option<ProcessOutputTap>,
@@ -1025,7 +795,6 @@ async fn supervise_child(
     _permit: tokio::sync::OwnedSemaphorePermit,
     _admission: tokio::sync::OwnedSemaphorePermit,
 ) {
-    let pid = child.id();
     let stdout = child.take_stdout().expect("stdout is piped");
     let stderr = child.take_stderr().expect("stderr is piped");
     let stdout_stop = CancellationToken::new();
@@ -1056,7 +825,7 @@ async fn supervise_child(
     let mut stopped_capture = StoppedCapture::default();
     if let Some(request) = initial_stop {
         let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-        let dispatched = dispatch_stop(&mut child, pid, request).is_ok();
+        let dispatched = dispatch_stop(&mut child, request).is_ok();
         // Only a dispatched stop latches: `force_requested` is what disables the deadline arm
         // below, so latching it on a *failed* dispatch would retire this worker's only remaining
         // bound and leave the target running with nothing left to stop it.
@@ -1070,7 +839,7 @@ async fn supervise_child(
             status = child.wait_target() => break status.ok(),
             () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)), if stops.deadline_armed() => {
                 let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-                let dispatch = dispatch_stop(&mut child, pid, StopRequest::Force);
+                let dispatch = dispatch_stop(&mut child, StopRequest::Force);
                 stops.record(StopRequest::Timeout);
                 stopped_capture.record(capture_was_open);
                 if let Err(error) = dispatch {
@@ -1094,7 +863,7 @@ async fn supervise_child(
                     continue;
                 }
                 let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-                match dispatch_stop(&mut child, pid, command.request) {
+                match dispatch_stop(&mut child, command.request) {
                     Ok(()) => {
                         stops.record(command.request);
                         if command.request.is_forceful() {
@@ -1422,24 +1191,12 @@ async fn wait_for_terminal(
     }
 }
 
-#[cfg(all(not(unix), not(windows)))]
-fn configure_containment(_command: &mut Command) -> Result<(), ProcessStartError> {
-    Err(ProcessStartError::SpawnFailed(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "process-tree containment is unavailable on this platform",
-    )))
-}
-
-fn dispatch_stop(child: &mut OwnedChild, pid: Option<u32>, request: StopRequest) -> io::Result<()> {
+fn dispatch_stop(child: &mut PlatformChild, request: StopRequest) -> io::Result<()> {
     if request.is_forceful() {
-        force_tree_for_child(child, pid)
+        child.force()
     } else {
         child.interrupt()
     }
-}
-
-fn force_tree_for_child(child: &mut OwnedChild, _pid: Option<u32>) -> io::Result<()> {
-    child.force()
 }
 
 fn process_exit(status: ExitStatus) -> ProcessExit {
@@ -2092,7 +1849,7 @@ mod tests {
     /// Force signals only the target group, leaving the guardian alive to report SIGKILL before
     /// it performs its final descendant cleanup.
     #[tokio::test]
-    async fn force_kill_reports_the_target_sigkill() {
+    async fn close_reports_the_target_sigkill() {
         let _guard = process_test_guard().await;
         let dir = scratch_dir("process-force-signal");
         let control = DefaultProcessSpawner
@@ -2104,7 +1861,7 @@ mod tests {
             .await
             .expect("script starts");
 
-        let terminal = observed(control.force_kill().await);
+        let terminal = observed(control.close().await);
         assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
         assert_eq!(
             terminal
@@ -2136,7 +1893,7 @@ mod tests {
         let interrupted = tokio::spawn(async move { interrupter.interrupt().await });
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        let terminal = observed(control.force_kill().await);
+        let terminal = observed(control.close().await);
         assert_eq!(terminal.cause, ProcessTerminalCause::Forced);
         assert_eq!(
             terminal

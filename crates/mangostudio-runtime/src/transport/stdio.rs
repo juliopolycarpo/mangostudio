@@ -29,21 +29,10 @@ use crate::transport::{
 pub const STDIO_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs one stdio session end to end: consent, handshake, serve, and a
-/// clean shutdown on `SIGINT`/`SIGTERM` — returning the process exit code
-/// `cli.rs` should use.
-///
-/// # Errors
-/// [`std::io::Error`] only from registering the platform's own signal
-/// handlers (`tokio::signal::ctrl_c`/`signal::unix::signal`) before the
-/// session is built — see the module docs on why that registration happens
-/// first.
-pub async fn run(runtime_version: &str, mango_home: &std::path::Path) -> std::io::Result<i32> {
-    run_with_signals(runtime_version, mango_home, ShutdownSignals::install()?).await
-}
-
-/// Runs one stdio session with signal handlers that the synchronous CLI
-/// installed before entering the async runtime.
-pub(crate) async fn run_with_signals(
+/// clean shutdown on `SIGINT`/`SIGTERM`, returning the process exit code
+/// `cli.rs` should use. The synchronous CLI installs `signals` before it
+/// enters the async runtime, so a signal that arrives early is not lost.
+pub(crate) async fn run(
     runtime_version: &str,
     mango_home: &std::path::Path,
     mut signals: ShutdownSignals,

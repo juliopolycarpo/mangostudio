@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::ports::audit::lock;
+
 /// How many `install.cancel` ids for not-yet-seen runs are remembered.
 ///
 /// The hub may send `install.cancel` before `install.run` (an abort while it is still resolving
@@ -198,11 +200,7 @@ impl InstallRuns {
     fn interleave(&self) {
         #[cfg(test)]
         {
-            let hook = self
-                .interleave
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = lock(&self.interleave).take();
             if let Some(hook) = hook {
                 hook();
             }
@@ -210,9 +208,7 @@ impl InstallRuns {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

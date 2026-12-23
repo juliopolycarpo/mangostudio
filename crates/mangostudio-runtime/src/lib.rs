@@ -64,7 +64,6 @@
 //!
 //! let registry = Registry::new();
 //! assert!(registry.implemented_methods().is_empty());
-//! assert!(!registry.unimplemented_methods().is_empty());
 //! ```
 //!
 //! # Runtime home
@@ -145,6 +144,7 @@ mod host_wiring_tests;
 mod install;
 mod library;
 pub mod release_stamp;
+mod slot_activation;
 pub mod supervisor;
 pub mod terminal;
 #[cfg(test)]

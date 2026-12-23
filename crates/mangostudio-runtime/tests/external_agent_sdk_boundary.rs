@@ -32,6 +32,7 @@ const ADAPTER_DIR: &str = "mangostudio-runtime-cold/src/external_agents/adapter/
 const FIXTURES: &[&str] = &[
     "mangostudio-runtime/examples/fake_antigravity_agent.rs",
     "mangostudio-runtime/examples/fake_cursor_agent.rs",
+    "mangostudio-runtime/examples/support/fake_acp_stdio.rs",
 ];
 
 fn allowed(path: &str) -> bool {

@@ -24,7 +24,7 @@ use crate::abandoned_call::{AbandonAudit, AbandonedCall, CallParts};
 use mango_protocol::contract::{Contract, ContractHandlers};
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
-use mangostudio_runtime_contract::catalog::{catalog, method};
+use mangostudio_runtime_contract::catalog::method;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -427,28 +427,6 @@ impl Registry {
         methods
     }
 
-    /// Every catalog method this registry has not implemented, sorted. For
-    /// diagnostics (e.g. a future `runtime.health` report) — never used to
-    /// decide the wire error a call to one of them gets, which is always
-    /// `METHOD_UNSUPPORTED` regardless of whether this list, or no catalog
-    /// at all, is why.
-    #[must_use]
-    pub fn unimplemented_methods(&self) -> Vec<&'static str> {
-        let mut methods: Vec<&'static str> = catalog()
-            .methods
-            .iter()
-            .map(|declared| declared.name.as_str())
-            .filter(|name| {
-                !self
-                    .implemented
-                    .iter()
-                    .any(|implemented| implemented == name)
-            })
-            .collect();
-        methods.sort_unstable();
-        methods
-    }
-
     /// Whether `method` is implemented, known but unimplemented, or unknown
     /// to the embedded catalog. See the type's own docs for why every case
     /// but [`Classification::Implemented`] answers the same wire error.
@@ -639,7 +617,6 @@ mod tests {
     fn an_empty_registry_implements_nothing() {
         let registry = Registry::new();
         assert!(registry.implemented_methods().is_empty());
-        assert!(!registry.unimplemented_methods().is_empty());
         assert_eq!(
             registry.classify("runtime.health"),
             Classification::KnownUnimplemented
@@ -647,13 +624,12 @@ mod tests {
     }
 
     #[test]
-    fn implementing_a_method_moves_it_out_of_the_unimplemented_list() {
+    fn implementing_a_method_classifies_it_as_implemented() {
         let registry =
             Registry::new().implement("runtime.health", |_params: Value, _context| async move {
                 Ok::<_, mango_protocol::RemoteError>(health_result())
             });
         assert_eq!(registry.implemented_methods(), vec!["runtime.health"]);
-        assert!(!registry.unimplemented_methods().contains(&"runtime.health"));
         assert_eq!(
             registry.classify("runtime.health"),
             Classification::Implemented

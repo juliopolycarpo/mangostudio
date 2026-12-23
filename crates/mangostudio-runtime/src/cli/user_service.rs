@@ -5,24 +5,16 @@ use std::fs::{self, OpenOptions};
 use std::io;
 #[cfg(unix)]
 use std::io::Write;
-use std::path::Path;
-#[cfg(any(unix, windows))]
-use std::path::PathBuf;
-#[cfg(any(unix, windows))]
-use std::process::{Command, Stdio};
-#[cfg(any(unix, windows))]
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
-#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-#[cfg(any(unix, windows))]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::{ServiceAction, ServiceMode};
 #[cfg(unix)]
 use crate::runtime_home::home_dir;
-#[cfg(any(unix, windows))]
 use crate::runtime_home::{
     RuntimeSlot, read_runtime_slot_config, read_runtime_slot_credentials, slot_current_binary_path,
 };
@@ -40,6 +32,32 @@ const UNIT: &str = "mangostudio-runtime.service";
 const LABEL: &str = "com.mangostudio.runtime";
 #[cfg(unix)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits for a service manager command, killing and reaping it once `timeout` has passed.
+/// `describe` names the command in that failure.
+///
+/// Usage: `wait_bounded(&mut child, COMMAND_TIMEOUT, || "systemctl --user stop".to_owned())?`.
+fn wait_bounded(
+    child: &mut Child,
+    timeout: Duration,
+    describe: impl FnOnce() -> String,
+) -> io::Result<ExitStatus> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{} exceeded {timeout:?}", describe()),
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
 
 #[cfg(unix)]
 trait Exec {
@@ -60,21 +78,10 @@ impl Exec for ProcessExec {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok(status.success());
-            }
-            if Instant::now() >= deadline {
-                child.kill()?;
-                let _ = child.wait();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{program} {args:?} exceeded 30 seconds"),
-                ));
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
+        let status = wait_bounded(&mut child, COMMAND_TIMEOUT, || {
+            format!("{program} {args:?}")
+        })?;
+        Ok(status.success())
     }
 
     #[cfg(target_os = "macos")]
@@ -91,25 +98,13 @@ impl Exec for ProcessExec {
             use std::io::Read as _;
             stdout.read_to_string(&mut output).map(|_| output)
         });
-        let deadline = Instant::now() + COMMAND_TIMEOUT;
-        let success = loop {
-            if let Some(status) = child.try_wait()? {
-                break status.success();
-            }
-            if Instant::now() >= deadline {
-                child.kill()?;
-                let _ = child.wait();
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!("{program} {args:?} exceeded 30 seconds"),
-                ));
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
+        let status = wait_bounded(&mut child, COMMAND_TIMEOUT, || {
+            format!("{program} {args:?}")
+        })?;
         let output = reader
             .join()
             .map_err(|_| io::Error::other("launchctl output reader panicked"))??;
-        Ok((success, output))
+        Ok((status.success(), output))
     }
 }
 
@@ -126,7 +121,6 @@ fn unit_path(home: &Path) -> PathBuf {
     }
 }
 
-#[cfg(any(unix, windows))]
 fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<ServiceMode> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -152,23 +146,6 @@ fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<Se
             io::ErrorKind::InvalidInput,
             "neither connect nor serve is configured; expected one configured mode",
         )),
-    }
-}
-
-/// The mode `config` alone implies: connect when only `hubUrl` is set,
-/// serve when only `serveListen` is, otherwise none. Mirrors
-/// `runtime-service.ts`'s `inferConfiguredMode`; an unusable config
-/// implies none.
-#[cfg(any(unix, windows))]
-fn inferred_mode(home: &Path) -> Option<ServiceMode> {
-    let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
-    match (
-        config.stored_string("hubUrl").is_some(),
-        config.stored_string("serveListen").is_some(),
-    ) {
-        (true, false) => Some(ServiceMode::Connect),
-        (false, true) => Some(ServiceMode::Serve),
-        _ => None,
     }
 }
 
@@ -206,14 +183,12 @@ fn mode_from_unit_body(body: &str) -> Option<ServiceMode> {
 /// Adds the shared `RuntimeServiceStatusSchema`'s required `mode` to a
 /// status report: the installed unit's own mode when it names one, else
 /// what the slot's config implies, else `null`.
-#[cfg(any(unix, windows))]
 fn with_mode(mut status: Value, unit_mode: Option<ServiceMode>, home: &Path) -> Value {
-    let mode = unit_mode.or_else(|| inferred_mode(home));
+    let mode = unit_mode.or_else(|| configured_mode(None, home).ok());
     status["mode"] = mode.map_or(Value::Null, |mode| json!(mode.as_str()));
     status
 }
 
-#[cfg(any(unix, windows))]
 fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
     let config = read_runtime_slot_config(RuntimeSlot::Remote, home);
     if let Some(error) = config.error {
@@ -649,35 +624,24 @@ mod windows {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()?;
-            let deadline = Instant::now() + timeout;
-            loop {
-                if child.try_wait()?.is_some() {
-                    let output = child.wait_with_output()?;
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    return Ok((
-                        output.status.success(),
-                        if output.status.success() {
-                            stdout.trim().to_owned()
-                        } else {
-                            // Operators read this in `service` errors: a leftover CLIXML
-                            // envelope becomes the message it carries.
-                            super::powershell_output::decode_clixml(&stderr)
-                                .trim()
-                                .to_owned()
-                        },
-                    ));
-                }
-                if Instant::now() >= deadline {
-                    child.kill()?;
-                    let _ = child.wait();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("PowerShell Scheduled Task command exceeded {timeout:?}"),
-                    ));
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
+            wait_bounded(&mut child, timeout, || {
+                "PowerShell Scheduled Task command".to_owned()
+            })?;
+            let output = child.wait_with_output()?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Ok((
+                output.status.success(),
+                if output.status.success() {
+                    stdout.trim().to_owned()
+                } else {
+                    // Operators read this in `service` errors: a leftover CLIXML
+                    // envelope becomes the message it carries.
+                    super::powershell_output::decode_clixml(&stderr)
+                        .trim()
+                        .to_owned()
+                },
+            ))
         }
     }
 
@@ -689,19 +653,12 @@ mod windows {
         STANDARD.encode(utf16)
     }
 
-    fn mode_arg(mode: ServiceMode) -> &'static str {
-        match mode {
-            ServiceMode::Connect => "connect",
-            ServiceMode::Serve => "serve",
-        }
-    }
-
     pub(super) fn task_runner(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
             "$ErrorActionPreference = 'Stop'\n$env:MANGO_HOME = {}\nwhile ($true) {{\n  $global:LASTEXITCODE = $null\n  & {} {}\n  if ($null -eq $LASTEXITCODE) {{ exit 1 }}\n  if ($LASTEXITCODE -ne 75) {{ exit $LASTEXITCODE }}\n  Start-Sleep -Milliseconds 250\n}}",
             ps_quote(&home.to_string_lossy()),
             ps_quote(&shim.to_string_lossy()),
-            ps_quote(mode_arg(mode))
+            ps_quote(mode.as_str())
         )
     }
 
@@ -2107,34 +2064,40 @@ mod windows_tests {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-pub(super) fn run(
-    _action: ServiceAction,
-    _mode: Option<ServiceMode>,
-    _force: bool,
-    _home: &Path,
-) -> io::Result<Value> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "per-user service management requires Linux systemd or macOS launchd",
-    ))
-}
-
-#[cfg(all(test, not(any(unix, windows))))]
-mod unsupported_tests {
-    use super::*;
-
-    #[test]
-    fn service_operation_reports_unsupported_until_a_native_backend_exists() {
-        let error = run(ServiceAction::Status, None, false, Path::new(".")).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("Linux systemd or macOS launchd"));
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_manager_command_past_its_timeout_is_killed_and_named() {
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .expect("spawn sleep");
+        let error = wait_bounded(&mut child, Duration::from_millis(100), || {
+            "sleep 60".to_owned()
+        })
+        .expect_err("sleep 60 outlives the timeout");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            error.to_string() == "sleep 60 exceeded 100ms",
+            "expected the command and its timeout named | received: {error}"
+        );
+        let status = child.try_wait().expect("the child was reaped");
+        assert!(
+            status.is_some_and(|status| !status.success()),
+            "expected the child killed and reaped | received: {status:?}"
+        );
+    }
+
+    #[test]
+    fn a_manager_command_that_ends_in_time_reports_its_own_status() {
+        let mut child = Command::new("false").spawn().expect("spawn false");
+        let status =
+            wait_bounded(&mut child, COMMAND_TIMEOUT, String::new).expect("false ends in time");
+        assert_eq!(status.code(), Some(1));
+    }
+
     #[cfg(target_os = "linux")]
     use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
     #[cfg(target_os = "linux")]

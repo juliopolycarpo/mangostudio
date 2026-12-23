@@ -9,7 +9,7 @@
 //! before a Tokio runtime is ever built — never inside one, which is what
 //! keeps every `std::fs` call in this module off a Tokio executor thread
 //! without a single `spawn_blocking`. Only the transport itself
-//! ([`crate::transport::stdio::run`], [`crate::transport::serve::run`],
+//! (`crate::transport::stdio::run`, [`crate::transport::serve::run`],
 //! [`crate::transport::connect::run`]) runs inside the runtime this module
 //! builds for it.
 
@@ -106,7 +106,6 @@ enum ServiceMode {
     Serve,
 }
 
-#[cfg(any(unix, windows))]
 impl ServiceMode {
     fn as_str(self) -> &'static str {
         match self {
@@ -161,327 +160,245 @@ fn parse_token_source(value: &str) -> Option<TokenSource> {
     }
 }
 
-fn parse_slot(value: &str) -> Option<RuntimeSlot> {
-    value.parse().ok()
+fn parse(args: &[String]) -> Invocation {
+    parse_command(args).unwrap_or_else(|refusal| refusal)
 }
 
-fn parse(args: &[String]) -> Invocation {
-    let Some(first) = args.first() else {
-        return Invocation::Empty;
+/// `Err` carries the [`Invocation::Unknown`] or [`Invocation::Invalid`] that
+/// ended the parse early, so a command parser can use `?` for each flag.
+fn parse_command(args: &[String]) -> Result<Invocation, Invocation> {
+    let Some((first, rest)) = args.split_first() else {
+        return Ok(Invocation::Empty);
     };
     match first.as_str() {
-        "--version" | "-v" => Invocation::Version,
-        "--help" | "-h" => Invocation::Help,
-        "setup" => parse_setup(&args[1..]),
-        "install" => parse_install(&args[1..]),
-        "health" => parse_report(&args[1..], false),
-        "doctor" => parse_report(&args[1..], true),
-        "service" => parse_service(&args[1..]),
-        "audit" => parse_audit(&args[1..]),
+        "--version" | "-v" => Ok(Invocation::Version),
+        "--help" | "-h" => Ok(Invocation::Help),
+        "setup" => parse_setup(rest),
+        "install" => parse_install(rest),
+        "health" => Ok(Invocation::Health {
+            json: parse_json_flag(rest)?,
+        }),
+        "doctor" => Ok(Invocation::Doctor {
+            json: parse_json_flag(rest)?,
+        }),
+        "service" => parse_service(rest),
+        "audit" => parse_audit(rest),
         // Both spellings are accepted: `spawnRuntimeChild` always appends
         // `--stdio` (`[launch.command, ...launch.args, '--stdio']`), so a
         // hub launching this binary never sends the bare word at all —
         // without this, no production stdio launch reaches this binary.
-        "--stdio" | "stdio" => {
-            if args.len() > 1 {
-                return Invocation::Unknown(args[1].clone());
-            }
-            Invocation::Stdio
-        }
-        "serve" => parse_serve(&args[1..]),
-        "connect" => parse_connect(&args[1..]),
-        other => Invocation::Unknown(other.to_string()),
+        "--stdio" | "stdio" => match rest.first() {
+            Some(extra) => Err(unknown(extra)),
+            None => Ok(Invocation::Stdio),
+        },
+        "serve" => parse_serve(rest),
+        "connect" => parse_connect(rest),
+        other => Err(unknown(other)),
     }
 }
 
-fn parse_install(args: &[String]) -> Invocation {
-    let mut slot = RuntimeSlot::Remote;
-    let mut json = false;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--slot" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--slot needs host, wsl, or remote.".into());
-                };
-                let Some(parsed) = parse_slot(value) else {
-                    return Invocation::Invalid(format!(
-                        "--slot takes host, wsl, or remote, not {value:?}."
-                    ));
-                };
-                slot = parsed;
-                index += 2;
-            }
-            "--json" => {
-                json = true;
-                index += 1;
-            }
-            other => return Invocation::Unknown(other.into()),
-        }
-    }
-    Invocation::Install(InstallArgs { slot, json })
+/// The arguments a command parser has not consumed yet.
+type RemainingArgs<'a> = std::slice::Iter<'a, String>;
+
+fn unknown(argument: &str) -> Invocation {
+    Invocation::Unknown(argument.to_owned())
 }
 
-fn parse_report(args: &[String], doctor: bool) -> Invocation {
-    let mut json = false;
-    for arg in args {
-        if arg != "--json" {
-            return Invocation::Unknown(arg.clone());
-        }
-        json = true;
-    }
-    if doctor {
-        Invocation::Doctor { json }
-    } else {
-        Invocation::Health { json }
-    }
+fn invalid(reason: impl Into<String>) -> Invocation {
+    Invocation::Invalid(reason.into())
 }
 
-fn parse_service(args: &[String]) -> Invocation {
-    let Some(action) = args.first() else {
-        return Invocation::Invalid(
-            "service needs install, uninstall, status, start, stop, or restart.".into(),
-        );
+/// The argument after a flag, or a refusal reading `missing` when the flag
+/// came last.
+///
+/// Usage: `"--hub" => hub = Some(flag_value(&mut args, "--hub needs a value.")?.to_owned())`.
+fn flag_value<'a>(args: &mut RemainingArgs<'a>, missing: &str) -> Result<&'a str, Invocation> {
+    args.next()
+        .map(String::as_str)
+        .ok_or_else(|| invalid(missing))
+}
+
+/// The value of `--slot`.
+fn slot_value(args: &mut RemainingArgs<'_>) -> Result<RuntimeSlot, Invocation> {
+    let value = flag_value(args, "--slot needs host, wsl, or remote.")?;
+    value
+        .parse()
+        .map_err(|_| invalid(format!("--slot takes host, wsl, or remote, not {value:?}.")))
+}
+
+/// The value of `--token`.
+fn token_value(args: &mut RemainingArgs<'_>) -> Result<TokenSource, Invocation> {
+    let value = flag_value(args, "--token needs a value.")?;
+    parse_token_source(value)
+        .ok_or_else(|| invalid(format!("--token takes - or env, not {value:?}.")))
+}
+
+fn parse_install(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut parsed = InstallArgs {
+        slot: RuntimeSlot::Remote,
+        json: false,
     };
-    let action = match action.as_str() {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--slot" => parsed.slot = slot_value(&mut args)?,
+            "--json" => parsed.json = true,
+            other => return Err(unknown(other)),
+        }
+    }
+    Ok(Invocation::Install(parsed))
+}
+
+/// Whether `--json` was given, for a command that takes nothing else.
+fn parse_json_flag(args: &[String]) -> Result<bool, Invocation> {
+    match args.iter().find(|arg| *arg != "--json") {
+        Some(other) => Err(unknown(other)),
+        None => Ok(!args.is_empty()),
+    }
+}
+
+fn parse_service(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut args = args.iter();
+    let action = match flag_value(
+        &mut args,
+        "service needs install, uninstall, status, start, stop, or restart.",
+    )? {
         "install" => ServiceAction::Install,
         "uninstall" => ServiceAction::Uninstall,
         "status" => ServiceAction::Status,
         "start" => ServiceAction::Start,
         "stop" => ServiceAction::Stop,
         "restart" => ServiceAction::Restart,
-        other => return Invocation::Unknown(other.into()),
+        other => return Err(unknown(other)),
     };
-    let mut mode = None;
-    let mut json = false;
-    let mut force = false;
-    let mut index = 1;
-    while index < args.len() {
-        match args[index].as_str() {
+    let mut parsed = ServiceArgs {
+        action,
+        mode: None,
+        json: false,
+        force: false,
+    };
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
             "--mode" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--mode needs connect or serve.".into());
-                };
-                mode = match value.as_str() {
+                parsed.mode = match flag_value(&mut args, "--mode needs connect or serve.")? {
                     "connect" => Some(ServiceMode::Connect),
                     "serve" => Some(ServiceMode::Serve),
-                    _ => {
-                        return Invocation::Invalid(format!(
-                            "--mode takes connect or serve, not {value:?}."
-                        ));
+                    other => {
+                        return Err(invalid(format!(
+                            "--mode takes connect or serve, not {other:?}."
+                        )));
                     }
                 };
-                index += 2;
             }
-            "--json" => {
-                json = true;
-                index += 1;
-            }
-            "--force" if action == ServiceAction::Stop => {
-                force = true;
-                index += 1;
-            }
-            other => return Invocation::Unknown(other.into()),
+            "--json" => parsed.json = true,
+            "--force" if action == ServiceAction::Stop => parsed.force = true,
+            other => return Err(unknown(other)),
         }
     }
-    Invocation::Service(ServiceArgs {
-        action,
-        mode,
-        json,
-        force,
-    })
+    Ok(Invocation::Service(parsed))
 }
 
-fn parse_audit(args: &[String]) -> Invocation {
-    let mut slot = None;
-    let mut since = None;
-    let mut denied = false;
-    let mut json = false;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--slot" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--slot needs host, wsl, or remote.".into());
-                };
-                slot = match parse_slot(value) {
-                    Some(slot) => Some(slot),
-                    None => {
-                        return Invocation::Invalid(format!(
-                            "--slot takes host, wsl, or remote, not {value:?}."
-                        ));
-                    }
-                };
-                index += 2;
-            }
-            "--since" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid(
-                        "--since needs an ISO-8601 instant or relative duration like 24h.".into(),
-                    );
-                };
-                since = Some(value.clone());
-                index += 2;
-            }
-            "--denied" => {
-                denied = true;
-                index += 1;
-            }
-            "--json" => {
-                json = true;
-                index += 1;
-            }
-            other => return Invocation::Unknown(other.into()),
-        }
-    }
-    Invocation::Audit(AuditArgs {
-        slot,
-        since,
-        denied,
-        json,
-    })
-}
-
-fn parse_setup(args: &[String]) -> Invocation {
-    let mut slot = None;
-    let mut profile = None;
-    let mut allow_raw: Option<&str> = None;
-    let mut audit = None;
-    let mut yes = false;
-    let mut json = false;
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--slot" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--slot needs a value.".to_string());
-                };
-                let Some(parsed) = parse_slot(value) else {
-                    return Invocation::Invalid(format!(
-                        "--slot takes host, wsl, or remote, not \"{value}\"."
-                    ));
-                };
-                slot = Some(parsed);
-                index += 2;
-            }
-            "--profile" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--profile needs a value.".to_string());
-                };
-                let Some(parsed) = setup::parse_setup_profile(value) else {
-                    return Invocation::Invalid(format!(
-                        "--profile takes full, readonly, or none, not \"{value}\"."
-                    ));
-                };
-                profile = Some(parsed);
-                index += 2;
-            }
-            "--allow" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--allow needs a value.".to_string());
-                };
-                allow_raw = Some(value);
-                index += 2;
-            }
-            "--audit" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--audit takes on or off.".into());
-                };
-                let Some(parsed) = setup::parse_boolean(value) else {
-                    return Invocation::Invalid(format!("--audit takes on or off, not {value:?}."));
-                };
-                audit = Some(parsed);
-                index += 2;
-            }
-            "--yes" | "-y" => {
-                yes = true;
-                index += 1;
-            }
-            "--json" => {
-                json = true;
-                index += 1;
-            }
-            other => return Invocation::Unknown(other.to_string()),
-        }
-    }
-    let allow = match allow_raw.map(parse_allow_overrides) {
-        Some(Ok(parsed)) => parsed,
-        Some(Err(reason)) => return Invocation::Invalid(reason),
-        None => Vec::new(),
+fn parse_audit(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut parsed = AuditArgs {
+        slot: None,
+        since: None,
+        denied: false,
+        json: false,
     };
-    Invocation::Setup(SetupArgs {
-        slot,
-        profile,
-        allow,
-        audit,
-        yes,
-        json,
-    })
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--slot" => parsed.slot = Some(slot_value(&mut args)?),
+            "--since" => {
+                let since = flag_value(
+                    &mut args,
+                    "--since needs an ISO-8601 instant or relative duration like 24h.",
+                )?;
+                parsed.since = Some(since.to_owned());
+            }
+            "--denied" => parsed.denied = true,
+            "--json" => parsed.json = true,
+            other => return Err(unknown(other)),
+        }
+    }
+    Ok(Invocation::Audit(parsed))
 }
 
-fn parse_serve(args: &[String]) -> Invocation {
-    let mut listen = None;
-    let mut token_source = TokenSource::default();
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
+fn parse_setup(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut parsed = SetupArgs {
+        slot: None,
+        profile: None,
+        allow: Vec::new(),
+        audit: None,
+        yes: false,
+        json: false,
+    };
+    let mut allow_raw = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--slot" => parsed.slot = Some(slot_value(&mut args)?),
+            "--profile" => {
+                let value = flag_value(&mut args, "--profile needs a value.")?;
+                let profile = setup::parse_setup_profile(value).ok_or_else(|| {
+                    invalid(format!(
+                        "--profile takes full, readonly, or none, not {value:?}."
+                    ))
+                })?;
+                parsed.profile = Some(profile);
+            }
+            "--allow" => allow_raw = Some(flag_value(&mut args, "--allow needs a value.")?),
+            "--audit" => {
+                let value = flag_value(&mut args, "--audit takes on or off.")?;
+                let audit = setup::parse_boolean(value)
+                    .ok_or_else(|| invalid(format!("--audit takes on or off, not {value:?}.")))?;
+                parsed.audit = Some(audit);
+            }
+            "--yes" | "-y" => parsed.yes = true,
+            "--json" => parsed.json = true,
+            other => return Err(unknown(other)),
+        }
+    }
+    if let Some(raw) = allow_raw {
+        parsed.allow = parse_allow_overrides(raw).map_err(Invocation::Invalid)?;
+    }
+    Ok(Invocation::Setup(parsed))
+}
+
+fn parse_serve(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut parsed = ServeArgs {
+        listen: None,
+        token_source: TokenSource::default(),
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
             "--listen" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--listen needs a value.".to_string());
-                };
-                listen = Some(value.clone());
-                index += 2;
+                parsed.listen = Some(flag_value(&mut args, "--listen needs a value.")?.to_owned());
             }
-            "--token" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--token needs a value.".to_string());
-                };
-                let Some(parsed) = parse_token_source(value) else {
-                    return Invocation::Invalid(format!(
-                        "--token takes - or env, not \"{value}\"."
-                    ));
-                };
-                token_source = parsed;
-                index += 2;
-            }
-            other => return Invocation::Unknown(other.to_string()),
+            "--token" => parsed.token_source = token_value(&mut args)?,
+            other => return Err(unknown(other)),
         }
     }
-    Invocation::Serve(ServeArgs {
-        listen,
-        token_source,
-    })
+    Ok(Invocation::Serve(parsed))
 }
 
-fn parse_connect(args: &[String]) -> Invocation {
-    let mut hub = None;
-    let mut token_source = TokenSource::default();
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
+fn parse_connect(args: &[String]) -> Result<Invocation, Invocation> {
+    let mut parsed = ConnectArgs {
+        hub: None,
+        token_source: TokenSource::default(),
+    };
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
             "--hub" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--hub needs a value.".to_string());
-                };
-                hub = Some(value.clone());
-                index += 2;
+                parsed.hub = Some(flag_value(&mut args, "--hub needs a value.")?.to_owned());
             }
-            "--token" => {
-                let Some(value) = args.get(index + 1) else {
-                    return Invocation::Invalid("--token needs a value.".to_string());
-                };
-                let Some(parsed) = parse_token_source(value) else {
-                    return Invocation::Invalid(format!(
-                        "--token takes - or env, not \"{value}\"."
-                    ));
-                };
-                token_source = parsed;
-                index += 2;
-            }
-            other => return Invocation::Unknown(other.to_string()),
+            "--token" => parsed.token_source = token_value(&mut args)?,
+            other => return Err(unknown(other)),
         }
     }
-    Invocation::Connect(ConnectArgs { hub, token_source })
+    Ok(Invocation::Connect(parsed))
 }
 
 /// Runs the CLI over `args` (excluding `argv[0]`) with the manifest version,
@@ -579,7 +496,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
     let config = match RuntimeConfig::from_env(env) {
         Ok(config) => config,
         Err(error) => {
-            return setup_fail(args.json, &format!("could not resolve MANGO_HOME: {error}"));
+            return report_error(args.json, &format!("could not resolve MANGO_HOME: {error}"));
         }
     };
     let home = config.mango_home;
@@ -593,23 +510,16 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
     {
         let state = read_runtime_slot_config(slot, &home);
         if let Some(error) = state.error.as_ref() {
-            return setup_fail(args.json, &error.to_string());
+            return report_error(args.json, &error.to_string());
         }
-        let pending_without_answer = state
-            .stored
-            .as_ref()
-            .and_then(|value| value.pointer("/setup/state"))
-            .and_then(serde_json::Value::as_str)
-            != Some("configured")
-            && state.stored.is_none();
-        if pending_without_answer {
-            return setup_fail(
+        if state.stored.is_none() {
+            return report_error(
                 args.json,
                 "Nothing to answer with: pass --profile full|readonly|none before toggling audit, or set MANGOSTUDIO_RUNTIME_SETUP.",
             );
         }
         if !args.yes && !args.json {
-            return setup_fail(
+            return report_error(
                 args.json,
                 "Pass --yes with --audit on|off to change the audit log without re-answering consent.",
             );
@@ -626,7 +536,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
         ];
         match write_runtime_slot_config(slot, &home, &updates) {
             Ok(outcome) => report_replaced_unusable(outcome.replaced_unusable.as_ref()),
-            Err(error) => return setup_fail(args.json, &error.to_string()),
+            Err(error) => return report_error(args.json, &error.to_string()),
         }
         if args.json {
             return setup_health_json(slot, &home, version);
@@ -645,12 +555,12 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
     ) {
         Ok(Some(profile)) => profile,
         Ok(None) => {
-            return setup_fail(
+            return report_error(
                 args.json,
                 "Nothing to answer with: pass --profile full|readonly|none, or set MANGOSTUDIO_RUNTIME_SETUP.",
             );
         }
-        Err(error) => return setup_fail(args.json, &error),
+        Err(error) => return report_error(args.json, &error),
     };
     let request = NonInteractiveSetupRequest {
         slot,
@@ -670,7 +580,7 @@ fn run_setup(args: SetupArgs, env: &impl EnvSource, version: &str) -> i32 {
             );
             i32::from(outcome.exit_code())
         }
-        Err(error) => setup_fail(args.json, &error.to_string()),
+        Err(error) => report_error(args.json, &error.to_string()),
     }
 }
 
@@ -680,11 +590,13 @@ fn setup_health_json(slot: RuntimeSlot, home: &std::path::Path, version: &str) -
             println!("{report}");
             0
         }
-        Err(error) => setup_fail(true, &error.to_string()),
+        Err(error) => report_error(true, &error.to_string()),
     }
 }
 
-fn setup_fail(json: bool, message: &str) -> i32 {
+/// Prints `message` the way the command was asked to answer, and returns the
+/// failing exit code.
+fn report_error(json: bool, message: &str) -> i32 {
     if json {
         println!("{}", serde_json::json!({"error":message}));
     } else {
@@ -822,9 +734,7 @@ fn run_stdio(env: &impl EnvSource, version: &str) -> i32 {
         eprintln!("mangostudio-runtime: could not install signal handlers.");
         return 1;
     };
-    let result = runtime.block_on(crate::transport::stdio::run_with_signals(
-        version, &home, signals,
-    ));
+    let result = runtime.block_on(crate::transport::stdio::run(version, &home, signals));
     shut_down(runtime);
     match result {
         Ok(code) => code,
@@ -1338,12 +1248,37 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_hub_flag_is_refused() {
-        let reason = invalid_reason(&["connect", "--hub"]);
-        assert!(
-            reason == "--hub needs a value.",
-            "expected: --hub needs a value. | received: {reason:?}"
-        );
+    fn a_flag_that_came_last_names_what_it_needs() {
+        for (args, expected) in [
+            (&["connect", "--hub"][..], "--hub needs a value."),
+            (&["connect", "--token"], "--token needs a value."),
+            (&["serve", "--listen"], "--listen needs a value."),
+            (&["serve", "--token"], "--token needs a value."),
+            (&["install", "--slot"], "--slot needs host, wsl, or remote."),
+            (&["audit", "--slot"], "--slot needs host, wsl, or remote."),
+            (
+                &["audit", "--since"],
+                "--since needs an ISO-8601 instant or relative duration like 24h.",
+            ),
+            (&["setup", "--slot"], "--slot needs host, wsl, or remote."),
+            (&["setup", "--profile"], "--profile needs a value."),
+            (&["setup", "--allow"], "--allow needs a value."),
+            (&["setup", "--audit"], "--audit takes on or off."),
+            (
+                &["service", "install", "--mode"],
+                "--mode needs connect or serve.",
+            ),
+            (
+                &["service"],
+                "service needs install, uninstall, status, start, stop, or restart.",
+            ),
+        ] {
+            let reason = invalid_reason(args);
+            assert!(
+                reason == expected,
+                "expected {args:?} to be refused with {expected:?} | received: {reason:?}"
+            );
+        }
     }
 
     #[test]

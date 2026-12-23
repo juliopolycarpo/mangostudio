@@ -23,7 +23,7 @@
 //!   as a workspace entry executed through `bun run` — detected by
 //!   checking whether the running executable's own basename is `bun`. This
 //!   crate is always a compiled binary; there is no "run from source
-//!   without compiling" mode for it to detect. `resolve_source` answers
+//!   without compiling" mode for it to detect. `resolve_runtime_source_for_current_exe` answers
 //!   `"provisioned"` when [`crate::runtime_home::slot_for_path`] places the
 //!   current executable inside a slot directory, `"bundled"` otherwise.
 //! - **`platform`/`arch` are mapped to Node's own naming**, not Rust's:
@@ -51,10 +51,12 @@ use crate::diagnostics::{DiagnosticSink, StderrDiagnostics, diagnostic_line};
 use mangostudio_runtime_core::executable_path::{shell_path_candidates, which_in};
 
 use crate::file_identity::fingerprint;
+use crate::ports::audit::lock;
 use crate::probe_cache::ProbeCache;
 use crate::registry::Registry;
 use crate::runtime_home::{
-    RuntimeSlot, SlotFileState, home_dir, read_runtime_slot_config, slot_for_path,
+    RuntimeSlot, SlotFileState, home_dir, read_runtime_slot_config,
+    resolve_runtime_source_for_current_exe,
 };
 use crate::subprocess::{ChildBudget, ChildRunError, run_bounded_child};
 
@@ -154,7 +156,7 @@ pub(crate) async fn build_health_report(
     let resolved_home_dir = home_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let terminal = resolved.allow.shell && !shells.is_empty() && cfg!(any(unix, windows));
+    let terminal = resolved.allow.shell && !shells.is_empty();
 
     let mut report = json!({
         "schemaVersion": resolved.schema_version,
@@ -273,10 +275,9 @@ pub(crate) async fn build_capability_manifest(
     // `terminal::register` installs these methods together with the consent watcher. Its
     // close handler remains callable after shell consent is revoked. Attest that invariant
     // independently of current consent or shell discovery, which can change after hello.
-    let terminal_implementation = cfg!(any(unix, windows))
-        && crate::terminal::TERMINAL_METHODS.iter().all(|method| {
-            registry.classify(method) == crate::registry::Classification::Implemented
-        });
+    let terminal_implementation = crate::terminal::TERMINAL_METHODS
+        .iter()
+        .all(|method| registry.classify(method) == crate::registry::Classification::Implemented);
     manifest.terminal_close_after_revocation = terminal_implementation.then_some(true);
     manifest.terminal_login_argv = terminal_implementation.then_some(true);
     manifest.terminal = Some(allow.shell && !manifest.shells.is_empty() && terminal_implementation);
@@ -441,7 +442,7 @@ fn wire_allow(
 /// `source` fallback, off the executor thread.
 ///
 /// Both [`build_health_report`] and [`build_capability_manifest`] used to
-/// call [`read_runtime_slot_config`] and [`resolve_source`] bare — a
+/// call [`read_runtime_slot_config`] and [`resolve_runtime_source_for_current_exe`] bare — a
 /// synchronous `std::fs::read_to_string`, a JSON parse, and a full schema
 /// validation, followed by `std::env::current_exe()` — directly on the
 /// async task calling them, which is exactly the "synchronous filesystem
@@ -457,7 +458,7 @@ async fn read_slot_state_and_source(
     let mango_home = mango_home.to_path_buf();
     run_blocking(move || {
         let state = read_runtime_slot_config(slot, &mango_home);
-        let source = resolve_source(&mango_home);
+        let source = resolve_runtime_source_for_current_exe(&mango_home);
         (state, source)
     })
     .await
@@ -493,20 +494,6 @@ fn resolve_slot_config_fail_closed(
         allow: consent_preset(ManifestProfile::None),
         profile: ManifestProfile::None,
         ..resolved
-    }
-}
-
-/// `"provisioned"` when the running executable sits inside `mango_home`'s
-/// slot layout, `"bundled"` otherwise. See the module docs for why
-/// `"source-checkout"` is never produced here.
-fn resolve_source(mango_home: &Path) -> &'static str {
-    let current_exe = std::env::current_exe().ok();
-    match current_exe
-        .as_deref()
-        .and_then(|exe| slot_for_path(exe, mango_home))
-    {
-        Some(_) => "provisioned",
-        None => "bundled",
     }
 }
 
@@ -735,9 +722,6 @@ async fn gh_without_waiting(
     }
 }
 
-/// The channel a background `--version` run reports its outcome on.
-type ProbeOutcome = tokio::sync::watch::Receiver<Option<GitAvailability>>;
-
 /// One `--version` run started without anyone waiting for it.
 struct InFlightProbe {
     executable: PathBuf,
@@ -745,30 +729,15 @@ struct InFlightProbe {
     /// a caller that saw the same file: a binary replaced mid-run would
     /// otherwise hand the old version to the new one.
     fingerprint: Option<String>,
-    outcome: ProbeOutcome,
-    /// Callers blocked on `outcome` right now.
-    waiting: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The run's own sender, cloned: a caller subscribes to wait on it. The
+    /// entry leaves with its task ([`BackgroundProbeEntry`]), so this clone
+    /// cannot keep the channel open for a run that ended without reporting.
+    outcome: tokio::sync::watch::Sender<Option<GitAvailability>>,
 }
 
 impl InFlightProbe {
     fn is_for(&self, executable: &Path, fingerprint: Option<&str>) -> bool {
         self.executable == executable && self.fingerprint.as_deref() == fingerprint
-    }
-}
-
-/// Counts one caller as waiting on a run for as long as it lives.
-struct Waiting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-impl Waiting {
-    fn begin(counter: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Self {
-        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Self(counter)
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -788,9 +757,7 @@ impl BackgroundProbes {
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, Vec<InFlightProbe>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 
     /// Registers a run for this executable file, unless one is already in
@@ -807,14 +774,13 @@ impl BackgroundProbes {
         {
             return None;
         }
-        let (sender, outcome) = tokio::sync::watch::channel(None);
+        let outcome = tokio::sync::watch::Sender::new(None);
         entries.push(InFlightProbe {
             executable: executable.to_path_buf(),
             fingerprint: fingerprint.map(str::to_owned),
-            outcome,
-            waiting: std::sync::Arc::default(),
+            outcome: outcome.clone(),
         });
-        Some(sender)
+        Some(outcome)
     }
 
     fn remove(&self, executable: &Path, fingerprint: Option<&str>) {
@@ -839,13 +805,8 @@ impl BackgroundProbes {
             .entries()
             .iter()
             .find(|probe| probe.is_for(executable, fingerprint))
-            .map(|probe| {
-                (
-                    probe.outcome.clone(),
-                    Waiting::begin(std::sync::Arc::clone(&probe.waiting)),
-                )
-            });
-        let Some((mut outcome, _waiting)) = joined else {
+            .map(|probe| probe.outcome.subscribe());
+        let Some(mut outcome) = joined else {
             return Ok(None);
         };
         tokio::select! {
@@ -864,7 +825,7 @@ impl BackgroundProbes {
         self.entries()
             .iter()
             .find(|probe| probe.is_for(executable, fingerprint))
-            .map(|probe| probe.waiting.load(std::sync::atomic::Ordering::SeqCst))
+            .map(|probe| probe.outcome.receiver_count())
     }
 }
 
@@ -1008,9 +969,7 @@ impl ProbeFailureLog {
     }
 
     fn entries(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<LoggedFailure>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 
     /// Records `failure` for `executable` (the file `fingerprint` describes)
@@ -1237,10 +1196,7 @@ async fn run_version_probe(
 /// that shortened it to exercise a hang without waiting two seconds.
 fn version_probe_timeout() -> std::time::Duration {
     #[cfg(test)]
-    if let Some(shortened) = *VERSION_PROBE_TIMEOUT_OVERRIDE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-    {
+    if let Some(shortened) = *lock(&VERSION_PROBE_TIMEOUT_OVERRIDE) {
         return shortened;
     }
     GIT_PROBE_TIMEOUT
@@ -1489,7 +1445,7 @@ mod tests {
 
     /// Regression test for blocker 3: `read_slot_state_and_source` used to
     /// call `read_runtime_slot_config` (a synchronous `read_to_string`, a
-    /// JSON parse, and a full schema validation) and `resolve_source` (a
+    /// JSON parse, and a full schema validation) and `resolve_runtime_source_for_current_exe` (a
     /// `std::env::current_exe()` call) bare, directly on whatever task
     /// called it — exactly the "synchronous filesystem call on a Tokio
     /// executor thread" `crate::blocking`'s own module docs forbid, in the
@@ -2119,9 +2075,7 @@ mod tests {
     #[cfg(unix)]
     impl ShortenedProbeTimeout {
         fn to(timeout: std::time::Duration) -> Self {
-            *super::VERSION_PROBE_TIMEOUT_OVERRIDE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(timeout);
+            *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = Some(timeout);
             Self
         }
     }
@@ -2129,9 +2083,7 @@ mod tests {
     #[cfg(unix)]
     impl Drop for ShortenedProbeTimeout {
         fn drop(&mut self) {
-            *super::VERSION_PROBE_TIMEOUT_OVERRIDE
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            *super::lock(&super::VERSION_PROBE_TIMEOUT_OVERRIDE) = None;
         }
     }
 

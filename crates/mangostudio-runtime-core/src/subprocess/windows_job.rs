@@ -148,6 +148,9 @@ impl WindowsJobChild {
         Ok(())
     }
 
+    /// Nothing to close: a target that was never released stays suspended until its Job ends it.
+    pub(super) fn abort_start(&mut self) {}
+
     pub(super) async fn wait_exec(&mut self) -> io::Result<()> {
         Ok(())
     }
@@ -184,6 +187,12 @@ impl WindowsJobChild {
         terminate_job(&self.job)
     }
 
+    /// [`Self::finalize`]. The Job already ends every member, escaped or not, so there are no
+    /// escapees left for the flag to name.
+    pub(super) fn finalize_with(&mut self, _sweep_escapees: bool) -> io::Result<()> {
+        self.finalize()
+    }
+
     /// Waits until the Job is empty, which proves every descendant has exited.
     pub(super) async fn wait_guardian(&mut self) -> io::Result<()> {
         let job = Arc::clone(&self.job);
@@ -199,6 +208,14 @@ impl WindowsJobChild {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "graceful interruption is unsupported for Windows Job-contained processes",
+        ))
+    }
+
+    /// The SIGINT-style stop has no console port to travel through either.
+    pub(super) fn interrupt_gracefully(&mut self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "graceful interruption needs a console port Windows Job children do not have",
         ))
     }
 
@@ -225,7 +242,7 @@ pub(super) fn spawn(request: &ProcessRequest) -> io::Result<WindowsJobChild> {
     let pipes = ChildPipes::from_request(request)?;
     // A batch file is run by cmd.exe, which does not understand the MSVC quoting below; it gets
     // its own interpreter path and cmd.exe-safe command line (see `super::batch`).
-    let (application, mut command_line) = if super::batch::is_batch(&request.program) {
+    let (application, command_line) = if super::batch::is_batch(&request.program) {
         let inherited = inherited_windows_directory(request)?;
         let launch = super::batch::BatchLaunch::new(request, inherited.as_deref())?;
         (
@@ -238,82 +255,14 @@ pub(super) fn spawn(request: &ProcessRequest) -> io::Result<WindowsJobChild> {
             command_line(request)?,
         )
     };
-    let current_directory = request.cwd.as_deref().map(path_wide_nul).transpose()?;
-    let environment = request.env.as_ref().map(environment_block).transpose()?;
-
-    let jobs = [job.raw()];
-    let inherited_handles = pipes.inherited_handles();
-    let mut attributes = AttributeList::new(2)?;
-    attributes.update(
-        PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-        jobs.as_ptr().cast(),
-        size_of_val(&jobs),
+    let created = create_in_job(
+        request,
+        application.as_deref(),
+        command_line,
+        &job,
+        &ChildStdio::Pipes(&pipes),
+        creation_flags(request),
     )?;
-    attributes.update(
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-        inherited_handles.as_ptr().cast(),
-        size_of_val(&inherited_handles),
-    )?;
-
-    let mut startup = STARTUPINFOEXW::default();
-    startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>())
-        .expect("STARTUPINFOEXW size fits in a Win32 u32");
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = inherited_handles[0];
-    startup.StartupInfo.hStdOutput = inherited_handles[1];
-    startup.StartupInfo.hStdError = inherited_handles[2];
-    startup.lpAttributeList = attributes.as_mut_ptr();
-
-    let environment_pointer = environment
-        .as_ref()
-        .map_or(ptr::null(), |block| block.as_ptr().cast::<c_void>());
-    let current_directory_pointer = current_directory.as_ref().map_or(ptr::null(), Vec::as_ptr);
-    let mut information = PROCESS_INFORMATION::default();
-    let flags = creation_flags(request);
-
-    // Inheritance is enabled here and revoked immediately below, so the three endpoints are
-    // capturable by an unrelated `CreateProcessW` for this call alone rather than for the whole
-    // of pipe creation, command-line encoding, and attribute-list setup. See
-    // `ChildPipes::set_child_inheritable`.
-    pipes.set_child_inheritable(true)?;
-    // SAFETY: every UTF-16 buffer is NUL-terminated and remains live for this call; the command
-    // line is writable; the Job and stdio backing handles remain owned by `job` and `pipes`; and
-    // `attributes` owns the initialized attribute list plus its aligned backing storage. The
-    // startup pointer is derived from the whole `STARTUPINFOEXW`, not from its first field,
-    // because EXTENDED_STARTUPINFO_PRESENT makes the API read `lpAttributeList` past
-    // `STARTUPINFOW`.
-    let created = unsafe {
-        CreateProcessW(
-            application.as_ref().map_or(ptr::null(), Vec::as_ptr),
-            command_line.as_mut_ptr(),
-            ptr::null(),
-            ptr::null(),
-            1,
-            flags,
-            environment_pointer,
-            current_directory_pointer,
-            (&raw const startup).cast(),
-            &mut information,
-        )
-    };
-    // Captured before the revoke below, which would otherwise overwrite the thread's last error.
-    let create_error = io::Error::last_os_error();
-    // Best effort: these endpoints are closed a few statements below in either outcome, and a
-    // failure to revoke must not mask why the spawn itself failed.
-    let _ = pipes.set_child_inheritable(false);
-    if created == 0 {
-        return Err(create_error);
-    }
-
-    // SAFETY: a successful CreateProcessW transfers one owned process and primary-thread handle.
-    // The primary thread remains suspended until the supervisor has completed its last pre-effect
-    // cancellation check, so retain it until `release_start` resumes it.
-    let (process, thread) = unsafe {
-        (
-            Handle::from_raw(information.hProcess),
-            Handle::from_raw(information.hThread),
-        )
-    };
     let ParentPipes {
         stdin,
         stdout,
@@ -321,10 +270,10 @@ pub(super) fn spawn(request: &ProcessRequest) -> io::Result<WindowsJobChild> {
     } = pipes.into_parent();
 
     Ok(WindowsJobChild {
-        pid: information.dwProcessId,
-        process: Arc::new(process),
+        pid: created.pid,
+        process: Arc::new(created.process),
         job,
-        thread: Some(thread),
+        thread: Some(created.thread),
         stdin,
         stdout: Some(stdout),
         stderr: Some(stderr),
@@ -372,11 +321,147 @@ fn inherited_windows_directory(request: &ProcessRequest) -> io::Result<Option<St
 ///
 /// Usage: `let flags = creation_flags(&ProcessRequest::new("git", ["--version"]));`
 fn creation_flags(request: &ProcessRequest) -> u32 {
-    let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
     if request.hide_window {
-        return flags | CREATE_NO_WINDOW;
+        return SUSPENDED_IN_JOB_FLAGS | CREATE_NO_WINDOW;
     }
-    flags
+    SUSPENDED_IN_JOB_FLAGS
+}
+
+/// What [`create_in_job`] always needs: a target that waits for `release_start`, a UTF-16
+/// environment block, and `lpAttributeList` read from the extended startup information.
+const SUSPENDED_IN_JOB_FLAGS: u32 =
+    CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+
+/// Where a child's standard streams come from.
+enum ChildStdio<'a> {
+    /// The three endpoints it inherits, and nothing else.
+    Pipes(&'a ChildPipes),
+    /// The pseudo-console it attaches to. It inherits no handle.
+    PseudoConsole(&'a PseudoConsole),
+}
+
+/// A child `CreateProcessW` started, still suspended.
+struct CreatedChild {
+    pid: u32,
+    process: Handle,
+    thread: Handle,
+}
+
+/// Creates a suspended child that is a member of `job` from its first instant.
+///
+/// `application` and `command_line` are NUL-terminated UTF-16; `flags` includes
+/// [`SUSPENDED_IN_JOB_FLAGS`]. The caller keeps the parent ends of `stdio`.
+///
+/// ```ignore
+/// let created = create_in_job(request, None, command_line(request)?, &job, &stdio, flags)?;
+/// ```
+fn create_in_job(
+    request: &ProcessRequest,
+    application: Option<&[u16]>,
+    mut command_line: Vec<u16>,
+    job: &Handle,
+    stdio: &ChildStdio<'_>,
+    flags: u32,
+) -> io::Result<CreatedChild> {
+    let current_directory = request.cwd.as_deref().map(path_wide_nul).transpose()?;
+    let environment = request.env.as_ref().map(environment_block).transpose()?;
+
+    let jobs = [job.raw()];
+    // A pseudo-console supplies its own handles, so the null ones keep this process's standard
+    // console handles out of the child.
+    let standard_handles = match stdio {
+        ChildStdio::Pipes(pipes) => pipes.inherited_handles(),
+        ChildStdio::PseudoConsole(_) => [ptr::null_mut(); 3],
+    };
+    let mut attributes = AttributeList::new(2)?;
+    attributes.update(
+        PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+        jobs.as_ptr().cast(),
+        size_of_val(&jobs),
+    )?;
+    match stdio {
+        ChildStdio::Pipes(_) => attributes.update(
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+            standard_handles.as_ptr().cast(),
+            size_of_val(&standard_handles),
+        )?,
+        // The ConPTY attribute takes the opaque HPCON value as lpValue, unlike the list
+        // attributes, which take a pointer to an array of HANDLEs.
+        ChildStdio::PseudoConsole(pty) => attributes.update(
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            pty.0 as *const c_void,
+            size_of::<HPCON>(),
+        )?,
+    }
+
+    let mut startup = STARTUPINFOEXW::default();
+    startup.StartupInfo.cb = u32::try_from(size_of::<STARTUPINFOEXW>())
+        .expect("STARTUPINFOEXW size fits in a Win32 u32");
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    let [stdin, stdout, stderr] = standard_handles;
+    startup.StartupInfo.hStdInput = stdin;
+    startup.StartupInfo.hStdOutput = stdout;
+    startup.StartupInfo.hStdError = stderr;
+    startup.lpAttributeList = attributes.as_mut_ptr();
+
+    let environment_pointer = environment
+        .as_ref()
+        .map_or(ptr::null(), |block| block.as_ptr().cast::<c_void>());
+    let current_directory_pointer = current_directory.as_ref().map_or(ptr::null(), Vec::as_ptr);
+    let mut information = PROCESS_INFORMATION::default();
+
+    // Inheritance is enabled here and revoked immediately below, so the three endpoints are
+    // capturable by an unrelated `CreateProcessW` for this call alone rather than for the whole
+    // of pipe creation, command-line encoding, and attribute-list setup. See
+    // `ChildPipes::set_child_inheritable`.
+    if let ChildStdio::Pipes(pipes) = stdio {
+        pipes.set_child_inheritable(true)?;
+    }
+    // SAFETY: every UTF-16 buffer is NUL-terminated and remains live for this call; the command
+    // line is writable; `job` and `stdio` keep the Job, pipe, and pseudo-console handles open; and
+    // `attributes` owns the initialized attribute list plus its aligned backing storage. The
+    // startup pointer is derived from the whole `STARTUPINFOEXW`, not from its first field,
+    // because EXTENDED_STARTUPINFO_PRESENT makes the API read `lpAttributeList` past
+    // `STARTUPINFOW`.
+    let created = unsafe {
+        CreateProcessW(
+            application.map_or(ptr::null(), <[u16]>::as_ptr),
+            command_line.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            i32::from(matches!(stdio, ChildStdio::Pipes(_))),
+            flags,
+            environment_pointer,
+            current_directory_pointer,
+            (&raw const startup).cast(),
+            &mut information,
+        )
+    };
+    // Captured before the revoke below, which would otherwise overwrite the thread's last error.
+    let create_error = io::Error::last_os_error();
+    if let ChildStdio::Pipes(pipes) = stdio {
+        // Best effort: the caller closes these endpoints in either outcome, and a failure to
+        // revoke must not mask why the spawn itself failed.
+        let _ = pipes.set_child_inheritable(false);
+    }
+    if created == 0 {
+        return Err(create_error);
+    }
+
+    // SAFETY: a successful CreateProcessW transfers one owned process and primary-thread handle.
+    // The primary thread remains suspended until the supervisor has completed its last pre-effect
+    // cancellation check, so it is retained until `release_start` resumes it.
+    let (process, thread) = unsafe {
+        (
+            Handle::from_raw(information.hProcess),
+            Handle::from_raw(information.hThread),
+        )
+    };
+    Ok(CreatedChild {
+        pid: information.dwProcessId,
+        process,
+        thread,
+    })
 }
 
 /// Starts a ConPTY target atomically inside the same kill-on-close Job used by bounded children.
@@ -402,75 +487,24 @@ pub(super) fn spawn_pty(
         &conpty_input,
         &conpty_output,
     )?);
+    let created = create_in_job(
+        request,
+        application_name(request.program.as_os_str())?.as_deref(),
+        command_line(request)?,
+        &job,
+        &ChildStdio::PseudoConsole(&pty),
+        SUSPENDED_IN_JOB_FLAGS,
+    );
     // The child creation still needs these handles live. Microsoft closes the originals only
     // after CreateProcessW has attached the pseudo-console to the target.
-    let application = application_name(request.program.as_os_str())?;
-    let mut command_line = command_line(request)?;
-    let current_directory = request.cwd.as_deref().map(path_wide_nul).transpose()?;
-    let environment = request.env.as_ref().map(environment_block).transpose()?;
-    let jobs = [job.raw()];
-    let mut attributes = AttributeList::new(2)?;
-    attributes.update(
-        PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-        jobs.as_ptr().cast(),
-        size_of_val(&jobs),
-    )?;
-    // The ConPTY attribute takes the opaque HPCON value as lpValue, unlike the Job-list
-    // attribute, which takes a pointer to an array of HANDLEs.
-    attributes.update(
-        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
-        pty.0 as *const c_void,
-        size_of::<HPCON>(),
-    )?;
-    let mut startup = STARTUPINFOEXW::default();
-    startup.StartupInfo.cb =
-        u32::try_from(size_of::<STARTUPINFOEXW>()).expect("STARTUPINFOEXW fits u32");
-    // Keep the inherited standard console handles out of the child. ConPTY supplies its own.
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.lpAttributeList = attributes.as_mut_ptr();
-    let environment_pointer = environment
-        .as_ref()
-        .map_or(ptr::null(), |block| block.as_ptr().cast::<c_void>());
-    let current_directory_pointer = current_directory.as_ref().map_or(ptr::null(), Vec::as_ptr);
-    let mut information = PROCESS_INFORMATION::default();
-    let flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
-    // SAFETY: all UTF-16 buffers and both process attributes remain live throughout CreateProcessW;
-    // the Job and ConPTY are owned by this scope and move to the child wrapper on success. The
-    // startup pointer is derived from the whole `STARTUPINFOEXW`, not from its first field,
-    // because EXTENDED_STARTUPINFO_PRESENT makes the API read `lpAttributeList` past
-    // `STARTUPINFOW`.
-    let created = unsafe {
-        CreateProcessW(
-            application.as_ref().map_or(ptr::null(), Vec::as_ptr),
-            command_line.as_mut_ptr(),
-            ptr::null(),
-            ptr::null(),
-            0,
-            flags,
-            environment_pointer,
-            current_directory_pointer,
-            (&raw const startup).cast(),
-            &mut information,
-        )
-    };
-    let create_error = io::Error::last_os_error();
     drop(conpty_input);
     drop(conpty_output);
-    if created == 0 {
-        return Err(create_error);
-    }
-    // SAFETY: a successful CreateProcessW transfers one process and primary-thread handle.
-    let (process, thread) = unsafe {
-        (
-            Handle::from_raw(information.hProcess),
-            Handle::from_raw(information.hThread),
-        )
-    };
+    let created = created?;
     Ok(WindowsJobChild {
-        pid: information.dwProcessId,
-        process: Arc::new(process),
+        pid: created.pid,
+        process: Arc::new(created.process),
         job,
-        thread: Some(thread),
+        thread: Some(created.thread),
         stdin: Some(tokio::fs::File::from_std(stdin.into_file())),
         stdout: Some(tokio::fs::File::from_std(stdout.into_file())),
         stderr: None,

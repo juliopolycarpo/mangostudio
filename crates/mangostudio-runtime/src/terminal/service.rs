@@ -25,6 +25,7 @@ use crate::blocking::run_blocking;
 use crate::commands::{environment, toolchain};
 use crate::consent::read::{CONSENT_READ_TIMEOUT, ConsentRead, ConsentReader, read_consent};
 use crate::consent::source::ConsentSource;
+use crate::ports::audit::lock;
 use crate::ports::authorization::consent_denial;
 use crate::probing::detection::path_env::PathEnv;
 use crate::registry::Registry;
@@ -116,26 +117,16 @@ struct Entry {
 
 impl Entry {
     fn accepts_effects(&self) -> bool {
-        let expired = self
-            .flow
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .login_expired();
+        let expired = lock(&self.flow).login_expired();
         !expired && !self.closed.load(Ordering::Acquire)
     }
 
     fn snapshot(&self) -> Value {
         let size = {
-            let guard = self
-                .size
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let guard = lock(&self.size);
             *guard
         };
-        let flow = self
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let flow = lock(&self.flow);
         let exit = flow.exit();
         json!({
             "sessionId": self.session_id,
@@ -227,10 +218,7 @@ impl Service {
         let (spawned, handoff) = watch::channel(None);
         let reservation_id = self.next_reservation.fetch_add(1, Ordering::Relaxed);
         {
-            let mut sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut sessions = lock(&self.sessions);
             if sessions.contains_key(&id) {
                 return Err(invalid_argument(
                     &format!("sessionId={id:?}"),
@@ -280,9 +268,7 @@ impl Service {
             let id = id.clone();
             Arc::new(move |bytes: &[u8]| {
                 let mut emit = |frame| publish(&session, &id, frame);
-                flow.lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .on_data(bytes, &mut emit);
+                lock(&flow).on_data(bytes, &mut emit);
             })
         };
         let consent_revoked = Arc::new(AtomicBool::new(false));
@@ -297,9 +283,7 @@ impl Service {
                     signal: exit.signal.map(|signal| signal.name.to_string()),
                 };
                 let mut emit = |frame| publish(&session, &id, frame);
-                flow.lock()
-                    .unwrap_or_else(|poison| poison.into_inner())
-                    .on_exit(native, exit_reason.load(Ordering::Acquire), &mut emit);
+                lock(&flow).on_exit(native, exit_reason.load(Ordering::Acquire), &mut emit);
             })
         };
         let handle = self
@@ -322,7 +306,7 @@ impl Service {
             _shell_init: prepared.shell_init.take(),
         });
         {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut sessions = lock(&self.sessions);
             // The live reservation guard is the only owner that can remove
             // this opening marker. Close and revocation cancel it in place.
             let slot = sessions.get_mut(&id).expect("terminal opening reservation");
@@ -354,7 +338,7 @@ impl Service {
             return Err(open_cancelled());
         }
         let admitted = {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let mut sessions = lock(&self.sessions);
             if matches!(sessions.get(&id), Some(Slot::Starting { entry: current, .. }) if Arc::ptr_eq(current, &entry))
                 && !entry.closed.load(Ordering::Acquire)
             {
@@ -380,19 +364,13 @@ impl Service {
     fn attach(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let entry = self.require(&params.session_id)?;
         let state = {
-            let mut flow = entry
-                .flow
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut flow = lock(&entry.flow);
             if entry.closed.load(Ordering::Acquire) || flow.login_expired() {
                 return Err(not_found(&params.session_id));
             }
             flow.attach()
         };
-        let size = *entry
-            .size
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let size = *lock(&entry.size);
         // The scrollback can be up to 256 KiB; it moves into the answer instead of being copied.
         Ok(object([
             ("sessionId", json!(entry.session_id)),
@@ -424,11 +402,7 @@ impl Service {
 
     fn detach(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let entry = self.require(&params.session_id)?;
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .detach();
+        lock(&entry.flow).detach();
         Ok(json!({ "ok": true }))
     }
 
@@ -447,13 +421,7 @@ impl Service {
         if entry.closed.load(Ordering::Acquire) {
             return Err(not_found(&params.session_id));
         }
-        if entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .exit()
-            .is_some()
-        {
+        if lock(&entry.flow).exit().is_some() {
             return Err(exited(&params.session_id));
         }
         self.recheck(&entry, "terminal.write").await?;
@@ -477,10 +445,7 @@ impl Service {
             return Err(not_found(&params.session_id));
         }
         entry.handle.resize(cols, rows).await.map_err(pty_io)?;
-        *entry
-            .size
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = (cols, rows);
+        *lock(&entry.size) = (cols, rows);
         Ok(json!({ "ok": true }))
     }
 
@@ -488,20 +453,13 @@ impl Service {
         let entry = self.require(&params.session_id)?;
         let bytes = count(params.bytes, "ack bytes")?;
         let mut emit = |frame| publish(session, &entry.session_id, frame);
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .ack(bytes, &mut emit);
+        lock(&entry.flow).ack(bytes, &mut emit);
         Ok(json!({ "ok": true }))
     }
 
     async fn close(&self, params: SessionParams) -> Result<Value, RemoteError> {
         let (entry, handoff) = {
-            let sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let sessions = lock(&self.sessions);
             match sessions.get(&params.session_id) {
                 Some(Slot::Starting { entry, .. } | Slot::Live(entry)) => {
                     entry.closed.store(true, Ordering::Release);
@@ -538,10 +496,7 @@ impl Service {
 
     fn list(&self) -> Result<Value, RemoteError> {
         let entries = {
-            let sessions = self
-                .sessions
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let sessions = lock(&self.sessions);
             sessions
                 .values()
                 .filter_map(|slot| match slot {
@@ -556,10 +511,7 @@ impl Service {
     }
 
     fn require(&self, id: &str) -> Result<Arc<Entry>, RemoteError> {
-        let sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let sessions = lock(&self.sessions);
         match sessions.get(id) {
             Some(Slot::Live(entry)) if !entry.closed.load(Ordering::Acquire) => {
                 Ok(Arc::clone(entry))
@@ -569,10 +521,7 @@ impl Service {
     }
 
     fn remove_settled(&self, entry: &Arc<Entry>) {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut sessions = lock(&self.sessions);
         if sessions
             .get(&entry.session_id)
             .and_then(Slot::entry)
@@ -593,11 +542,7 @@ impl Service {
 
     async fn close_entry(&self, entry: &Arc<Entry>) -> std::io::Result<()> {
         entry.closed.store(true, Ordering::Release);
-        entry
-            .flow
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .stop_login_output();
+        lock(&entry.flow).stop_login_output();
         let mut settled = entry.close_result.lock().await;
         let result = if let Some(result) = &*settled {
             result.clone()
@@ -630,10 +575,7 @@ impl Service {
     /// Records what a fresh read proved: a grant stamps the time, a denial forgets it, and an
     /// unknown answer leaves the last proof as it was.
     fn note_shell_read(&self, outcome: &ConsentRead) {
-        let mut last = self
-            .last_shell_grant
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut last = lock(&self.last_shell_grant);
         match outcome {
             ConsentRead::Granted => *last = Some(Instant::now()),
             ConsentRead::Denied => *last = None,
@@ -643,10 +585,7 @@ impl Service {
 
     /// Whether a grant confirmed recently enough still stands for an unanswered read.
     fn grant_still_fresh(&self) -> bool {
-        self.last_shell_grant
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .is_some_and(|at| at.elapsed() <= self.consent_grant_grace)
+        lock(&self.last_shell_grant).is_some_and(|at| at.elapsed() <= self.consent_grant_grace)
     }
 
     /// The coalesced read the watcher and live-session rechecks share, so a hung consent store
@@ -688,20 +627,12 @@ impl Service {
     }
 
     fn schedule_closes(self: &Arc<Self>, closes: &mut JoinSet<()>) {
-        let entries: Vec<_> = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
+        let entries: Vec<_> = lock(&self.sessions)
             .values()
             .filter_map(|slot| slot.entry().map(Arc::clone))
             .collect();
         for entry in entries {
-            let pending = entry.closed.load(Ordering::Acquire)
-                || entry
-                    .flow
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .login_expired();
+            let pending = entry.closed.load(Ordering::Acquire) || lock(&entry.flow).login_expired();
             if pending && !entry.close_scheduled.swap(true, Ordering::AcqRel) {
                 let service = Arc::clone(self);
                 closes.spawn(async move {
@@ -714,11 +645,7 @@ impl Service {
 
     /// Whether any terminal is opening, live or still being cleaned up.
     fn has_sessions(&self) -> bool {
-        !self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .is_empty()
+        !lock(&self.sessions).is_empty()
     }
 
     fn start_watcher(self: &Arc<Self>, session: Session) {
@@ -730,10 +657,7 @@ impl Service {
     }
 
     fn revoke_entries(&self, consent_revoked: bool) {
-        let sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let sessions = lock(&self.sessions);
         for slot in sessions.values() {
             match slot {
                 Slot::Starting { entry, .. } | Slot::Live(entry) => {
@@ -805,11 +729,7 @@ impl Drop for Reservation {
         if self.committed {
             return;
         }
-        let mut sessions = self
-            .service
-            .sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut sessions = lock(&self.service.sessions);
         match sessions.get(&self.id) {
             Some(Slot::Opening { reservation_id, .. })
                 if *reservation_id == self.reservation_id =>

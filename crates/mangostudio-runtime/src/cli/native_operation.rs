@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs};
+use super::{AuditArgs, EnvSource, InstallArgs, ServiceAction, ServiceArgs, report_error};
 use crate::hex::hex;
 use crate::ports::wall_clock::{
     EARLIEST_RFC3339_SECONDS_BEFORE_EPOCH, SystemWallClock, WallClock, parse_rfc3339_instant,
@@ -16,11 +16,11 @@ use crate::ports::wall_clock::{
 use crate::runtime_home::{
     RuntimeSlot, read_runtime_slot_config, resolve_runtime_slot_for_current_exe,
     slot_audit_log_path, slot_current_binary_path, slot_dir, slot_for_path,
-    slot_version_binary_path, write_runtime_slot_config,
+    slot_version_binary_path,
 };
+use crate::slot_activation::{PublishedVersion, activate_and_record};
 use crate::slot_publish::{
-    BinaryPublication, activate_slot_current, prune_slot_versions, publish_slot_binary,
-    read_slot_current, restore_slot_current, validate_slot_version,
+    BinaryPublication, publish_slot_binary, read_slot_current, validate_slot_version,
 };
 use crate::slot_update_lock::SlotUpdateLock;
 
@@ -93,21 +93,12 @@ fn install_source(
                 ),
             ));
         }
-        let activated = activate_slot_current(&root, version)?;
-        let binary = slot_version_binary_path(slot, version, home);
-        let update = [
-            ("version", Some(Value::String(version.to_owned()))),
-            (
-                "binaryPath",
-                Some(Value::String(binary.to_string_lossy().into_owned())),
-            ),
-            ("digest", Some(Value::String(digest.clone()))),
-        ];
-        if let Err(error) = write_runtime_slot_config(slot, home, &update) {
-            restore_slot_current(&root, activated.as_deref())?;
-            return Err(io::Error::other(error));
-        }
-        let _ = prune_slot_versions(&root, version, previous.as_deref());
+        let published = PublishedVersion {
+            version,
+            digest: &digest,
+            source_sha: None,
+        };
+        activate_and_record(slot, home, &published).map_err(io::Error::other)?;
     }
     let binary = slot_version_binary_path(slot, version, home);
     Ok(InstallResult {
@@ -538,18 +529,10 @@ pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
     }
 }
 
-fn report_error(json_output: bool, message: &str) -> i32 {
-    if json_output {
-        println!("{}", json!({"error":message}));
-    } else {
-        eprintln!("mangostudio-runtime: {message}");
-    }
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime_home::write_runtime_slot_config;
     use crate::test_support::scratch_dir;
 
     #[cfg(unix)]
@@ -578,6 +561,28 @@ mod tests {
         assert_eq!(
             fs::read(&first.current_binary_path).unwrap(),
             b"tampered bytes"
+        );
+    }
+
+    /// A bootstrap install has no source commit to name, so the one a hub push recorded for the
+    /// previous binary must not stay beside the new one.
+    #[test]
+    fn self_install_clears_the_source_commit_of_the_binary_it_replaces() {
+        let home = scratch_dir("native-install-source-sha");
+        let pushed = json!("0123456789abcdef0123456789abcdef01234567");
+        write_runtime_slot_config(RuntimeSlot::Remote, &home, &[("sourceSha", Some(pushed))])
+            .unwrap();
+        let source = home.join("downloaded-runtime");
+        fs::write(&source, b"runtime bytes").unwrap();
+
+        install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
+
+        let stored = read_runtime_slot_config(RuntimeSlot::Remote, &home);
+        assert_eq!(stored.stored_string("version").as_deref(), Some("1.2.3"));
+        assert_eq!(
+            stored.stored_string("sourceSha"),
+            None,
+            "(runtime.json): expected no sourceSha after a bootstrap install | received the value above"
         );
     }
 

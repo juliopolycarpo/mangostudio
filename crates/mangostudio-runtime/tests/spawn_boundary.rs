@@ -14,12 +14,6 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime-core/src/subprocess/supervisor.rs",
-        "Command::new(",
-        1,
-        "portable fallback compiled only on targets that are neither Unix nor Windows",
-    ),
-    (
-        "mangostudio-runtime-core/src/subprocess/supervisor.rs",
         "hide_window:",
         1,
         "the one default every request starts from: hidden",
@@ -27,8 +21,8 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "mangostudio-runtime-core/src/subprocess/windows_job.rs",
         "CreateProcessW(",
-        2,
-        "the bounded spawn takes its flags from the request; the ConPTY spawn must not hide",
+        1,
+        "create_in_job: a bounded spawn passes the request's flags; a ConPTY spawn must not hide",
     ),
     (
         "mangostudio-runtime-cold/src/external_agents/adapter/launcher.rs",
@@ -41,12 +35,6 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "Command::new(",
         3,
         "operator CLI service verbs: systemctl/launchctl on the operator's console, powershell.exe hidden with CREATE_NO_WINDOW",
-    ),
-    (
-        "mangostudio-runtime-core/src/subprocess/supervisor.rs",
-        PROCESS_COMMAND_IMPORT,
-        1,
-        "tokio's Command for the portable fallback above",
     ),
     (
         "mangostudio-runtime/src/cli/user_service.rs",

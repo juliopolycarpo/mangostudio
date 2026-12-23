@@ -56,9 +56,9 @@ pub fn implemented_features(registry: &Registry) -> RuntimeImplementationFeature
         fs_read: capability_ready(registry, "fsRead"),
         fs_write: capability_ready(registry, "fsWrite"),
         shell: capability_ready(registry, "shell"),
-        update: cfg!(any(unix, windows)) && capability_ready(registry, "update"),
+        update: capability_ready(registry, "update"),
         external_agents: capability_ready(registry, "externalAgents"),
-        terminal: cfg!(any(unix, windows)) && family_ready(registry, TERMINAL_PREFIX),
+        terminal: family_ready(registry, TERMINAL_PREFIX),
     }
 }
 

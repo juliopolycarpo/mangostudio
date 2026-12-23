@@ -16,6 +16,8 @@
 
 use std::ffi::{CString, OsStr};
 use std::io;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::ops::ControlFlow;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
@@ -1168,6 +1170,63 @@ unsafe fn find_own_children_with_budget(
     out: &mut [libc::pid_t],
     mut expired: impl FnMut(usize) -> bool,
 ) -> Option<usize> {
+    let mut count = 0;
+    let scan = unsafe {
+        scan_proc(|event| {
+            let ProcScan::Process { pid, .. } = event else {
+                if expired(count) {
+                    // Stop scanning, but retain authority already confirmed in this batch. The
+                    // caller signals these children before its separately budgeted reap loop.
+                    return ControlFlow::Break((count > 0).then_some(count));
+                }
+                return ControlFlow::Continue(());
+            };
+            if pid > 1
+                && pid != watchdog
+                && is_own_child(pid)
+                && let Some(slot) = out.get_mut(count)
+            {
+                *slot = pid;
+                count += 1;
+            }
+            if count == out.len() {
+                return ControlFlow::Break(Some(count));
+            }
+            ControlFlow::Continue(())
+        })
+    }?;
+    match scan {
+        ControlFlow::Break(found) => found,
+        ControlFlow::Continue(()) => Some(count),
+    }
+}
+
+/// What [`scan_proc`] shows its visitor.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+enum ProcScan<'a> {
+    /// Another batch of entries is about to be read.
+    Batch,
+    /// One process entry: `name` is its NUL-terminated directory name under `directory`.
+    Process {
+        directory: RawFd,
+        name: &'a [u8],
+        pid: libc::pid_t,
+    },
+}
+
+/// Walks the processes in `/proc` until `visit` breaks. `None` when the directory cannot be
+/// opened or read to its end.
+///
+/// Runs in the guardian after `fork`: it must stay async-signal-safe, so neither it nor `visit`
+/// may allocate. `directory` is valid only during a visit; the walk closes it.
+///
+/// ```ignore
+/// let scan = unsafe { scan_proc(|event| visit(event)) }?;
+/// ```
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn scan_proc<T>(
+    visit: impl FnMut(ProcScan<'_>) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
     let directory = unsafe {
         libc::open(
             c"/proc".as_ptr(),
@@ -1177,14 +1236,20 @@ unsafe fn find_own_children_with_budget(
     if directory < 0 {
         return None;
     }
-    let mut count = 0;
+    let scan = unsafe { scan_proc_entries(directory, visit) };
+    unsafe { libc::close(directory) };
+    scan
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn scan_proc_entries<T>(
+    directory: RawFd,
+    mut visit: impl FnMut(ProcScan<'_>) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
     let mut buffer = [0_u8; 8192];
     loop {
-        if expired(count) {
-            unsafe { libc::close(directory) };
-            // Stop scanning, but retain authority already confirmed in this batch. The
-            // caller signals these children before its separately budgeted reap loop.
-            return (count > 0).then_some(count);
+        if let stop @ ControlFlow::Break(_) = visit(ProcScan::Batch) {
+            return Some(stop);
         }
         let size = unsafe {
             libc::syscall(
@@ -1194,21 +1259,18 @@ unsafe fn find_own_children_with_budget(
                 buffer.len(),
             )
         };
-        if size == 0 || count == out.len() {
-            unsafe { libc::close(directory) };
-            return Some(count);
+        if size == 0 {
+            return Some(ControlFlow::Continue(()));
         }
         if size < 0 {
             if unsafe { errno_raw() } == libc::EINTR {
                 continue;
             }
-            unsafe { libc::close(directory) };
             return None;
         }
         let mut offset = 0;
         while offset < size as usize {
             if offset + 19 > size as usize {
-                unsafe { libc::close(directory) };
                 return None;
             }
             let length = usize::from(u16::from_ne_bytes([
@@ -1216,20 +1278,17 @@ unsafe fn find_own_children_with_budget(
                 buffer[offset + 17],
             ]));
             if length < 20 || offset + length > size as usize {
-                unsafe { libc::close(directory) };
                 return None;
             }
-            if let Some(pid) = parse_proc_pid(&buffer[offset + 19..offset + length])
-                && pid > 1
-                && pid != watchdog
-                && unsafe { is_own_child(pid) }
+            let name = &buffer[offset + 19..offset + length];
+            if let Some(pid) = parse_proc_pid(name)
+                && let stop @ ControlFlow::Break(_) = visit(ProcScan::Process {
+                    directory,
+                    name,
+                    pid,
+                })
             {
-                out[count] = pid;
-                count += 1;
-                if count == out.len() {
-                    unsafe { libc::close(directory) };
-                    return Some(count);
-                }
+                return Some(stop);
             }
             offset += length;
         }
@@ -1821,125 +1880,90 @@ unsafe fn kill_session_members(session: libc::pid_t) -> bool {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 unsafe fn kill_session_members_once(session: libc::pid_t) -> Option<bool> {
-    let directory = unsafe {
-        libc::open(
-            c"/proc".as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
-    if directory < 0 {
-        return None;
-    }
     let mut live = false;
-    let mut buffer = [0_u8; 8192];
-    loop {
-        let size = unsafe {
-            libc::syscall(
-                libc::SYS_getdents64,
+    let scan = unsafe {
+        scan_proc(|event| {
+            let ProcScan::Process {
                 directory,
-                buffer.as_mut_ptr(),
-                buffer.len(),
-            )
-        };
-        if size == 0 {
-            break;
-        }
-        if size < 0 {
-            if unsafe { errno_raw() } == libc::EINTR {
-                continue;
+                name,
+                pid,
+            } = event
+            else {
+                return ControlFlow::Continue(());
+            };
+            if pid == session || libc::getsid(pid) != session {
+                return ControlFlow::Continue(());
             }
-            unsafe { libc::close(directory) };
-            return None;
-        }
-        let mut offset = 0;
-        while offset < size as usize {
-            if offset + 19 > size as usize {
-                unsafe { libc::close(directory) };
-                return None;
-            }
-            let length = usize::from(u16::from_ne_bytes([
-                buffer[offset + 16],
-                buffer[offset + 17],
-            ]));
-            if length < 20 || offset + length > size as usize {
-                unsafe { libc::close(directory) };
-                return None;
-            }
-            let name = &buffer[offset + 19..offset + length];
-            if let Some(pid) = parse_proc_pid(name)
-                && pid != session
-                && unsafe { libc::getsid(pid) } == session
-            {
-                let pinned = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-                if pinned < 0 {
-                    let error = unsafe { errno_raw() };
-                    if matches!(error, libc::ENOSYS | libc::EPERM) {
-                        // Older kernels and seccomp profiles can lack pidfds. Recheck the
-                        // process birth time and session immediately before signaling it.
-                        let Some(state) = (unsafe { proc_pid_state(directory, name) }) else {
-                            unsafe { libc::close(directory) };
-                            return None;
-                        };
-                        if state.running {
-                            live = true;
-                            if !unsafe {
-                                kill_unpinned_linux_pid(
-                                    directory,
-                                    name,
-                                    pid,
-                                    session,
-                                    state.start_time,
-                                )
-                            } {
-                                unsafe { libc::close(directory) };
-                                return None;
-                            }
-                        }
-                    } else if error != libc::ESRCH {
-                        unsafe { libc::close(directory) };
-                        return None;
-                    }
-                } else {
-                    let pinned = pinned as RawFd;
-                    let member = unsafe { libc::getsid(pid) } == session;
-                    let state = if member {
-                        unsafe { proc_pid_state(directory, name) }
-                    } else {
-                        Some(ProcPidState {
-                            running: false,
-                            start_time: 0,
-                        })
-                    };
-                    let Some(state) = state else {
-                        unsafe { libc::close(pinned) };
-                        unsafe { libc::close(directory) };
-                        return None;
-                    };
-                    if state.running {
-                        live = true;
-                        if !unsafe {
-                            finish_pidfd_signal(
-                                kill_pinned_linux_pid(pinned),
-                                directory,
-                                name,
-                                pid,
-                                session,
-                                state.start_time,
-                            )
-                        } {
-                            unsafe { libc::close(pinned) };
-                            unsafe { libc::close(directory) };
-                            return None;
-                        }
-                    }
-                    unsafe { libc::close(pinned) };
-                }
-            }
-            offset += length;
-        }
+            let Some(running) = kill_session_member(directory, name, pid, session) else {
+                return ControlFlow::Break(());
+            };
+            live |= running;
+            ControlFlow::Continue(())
+        })
+    }?;
+    scan.is_continue().then_some(live)
+}
+
+/// Kills one session member, answering whether it was still running. `None` when its state could
+/// not be read or it could not be signalled.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn kill_session_member(
+    directory: RawFd,
+    name: &[u8],
+    pid: libc::pid_t,
+    session: libc::pid_t,
+) -> Option<bool> {
+    let pinned = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if pinned >= 0 {
+        let pinned = pinned as RawFd;
+        let running = unsafe { kill_pinned_session_member(pinned, directory, name, pid, session) };
+        unsafe { libc::close(pinned) };
+        return running;
     }
-    unsafe { libc::close(directory) };
-    Some(live)
+    match unsafe { errno_raw() } {
+        libc::ESRCH => Some(false),
+        // Older kernels and seccomp profiles can lack pidfds. Recheck the process birth time and
+        // session immediately before signaling it.
+        libc::ENOSYS | libc::EPERM => {
+            let state = unsafe { proc_pid_state(directory, name) }?;
+            let settled = !state.running
+                || unsafe {
+                    kill_unpinned_linux_pid(directory, name, pid, session, state.start_time)
+                };
+            settled.then_some(state.running)
+        }
+        _ => None,
+    }
+}
+
+/// [`kill_session_member`] through a pidfd, which the caller closes.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+unsafe fn kill_pinned_session_member(
+    pinned: RawFd,
+    directory: RawFd,
+    name: &[u8],
+    pid: libc::pid_t,
+    session: libc::pid_t,
+) -> Option<bool> {
+    // The pid may have been recycled between the first session check and the pin.
+    if unsafe { libc::getsid(pid) } != session {
+        return Some(false);
+    }
+    let state = unsafe { proc_pid_state(directory, name) }?;
+    if !state.running {
+        return Some(false);
+    }
+    unsafe {
+        finish_pidfd_signal(
+            kill_pinned_linux_pid(pinned),
+            directory,
+            name,
+            pid,
+            session,
+            state.start_time,
+        )
+    }
+    .then_some(true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -2475,6 +2499,45 @@ mod tests {
         assert!(
             !owned.contains(&unsafe { libc::getpid() }),
             "the guardian cannot list itself"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_proc_scan_visits_this_process_and_stops_when_the_visitor_breaks() {
+        use std::ops::ControlFlow;
+
+        let own = unsafe { libc::getpid() };
+        let mut after_break = 0;
+        let mut found = false;
+        let scan = unsafe {
+            super::scan_proc(|event| {
+                if found {
+                    after_break += 1;
+                }
+                if let super::ProcScan::Process { pid, .. } = event
+                    && pid == own
+                {
+                    found = true;
+                    return ControlFlow::Break(pid);
+                }
+                ControlFlow::Continue(())
+            })
+        };
+        assert_eq!(
+            scan,
+            Some(ControlFlow::Break(own)),
+            "(proc scan): expected a break at this process | received {scan:?}"
+        );
+        assert_eq!(
+            after_break, 0,
+            "(proc scan): expected no visit after the break | received {after_break}"
+        );
+        let whole = unsafe { super::scan_proc(|_| ControlFlow::<()>::Continue(())) };
+        assert_eq!(
+            whole,
+            Some(ControlFlow::Continue(())),
+            "(proc scan): expected a scan nobody stops to reach the end | received {whole:?}"
         );
     }
 

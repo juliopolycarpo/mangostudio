@@ -422,7 +422,7 @@ async fn cancellation_releases_the_active_connection_before_run_returns() {
     cancel.cancel();
     // `run` itself must complete, and by releasing the connection rather
     // than outwaiting it: had the active connection never been released,
-    // `owned.join_all_or_abort` would have waited out its whole grace period
+    // `join_or_abort` would have waited out its whole grace period
     // and then aborted the task, which `run` logs. So the proof is that log
     // line's absence once `run` returns, not how long `run` took.
     until("run to return once cancelled", server)

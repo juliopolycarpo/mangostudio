@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use jsonschema::Validator;
+use mango_protocol::Catalog;
 use serde_json::Value;
 
 use crate::catalog::catalog;
@@ -83,7 +84,7 @@ pub(crate) fn compile(schema: &Value) -> Validator {
 
 /// Runs `validator` against `value` for `subject`, reporting the first
 /// violation without ever touching `value` itself in the result.
-pub(crate) fn check(
+fn check(
     validator: &Validator,
     subject: impl Into<String>,
     value: &Value,
@@ -99,28 +100,71 @@ pub(crate) fn check(
 }
 
 /// One method's compiled `params` and `result` validators.
-struct MethodValidators {
+struct CompiledMethod {
     params: Validator,
     result: Validator,
 }
 
-fn method_validators() -> &'static HashMap<&'static str, MethodValidators> {
-    static VALIDATORS: OnceLock<HashMap<&'static str, MethodValidators>> = OnceLock::new();
-    VALIDATORS.get_or_init(|| {
-        catalog()
+/// Every method of one catalog, compiled. `subject_prefix` names the catalog in a [`Violation`]:
+/// `method` for the runtime contract, `hub-method` for the hub's.
+pub(crate) struct MethodValidators {
+    subject_prefix: &'static str,
+    methods: HashMap<&'static str, CompiledMethod>,
+}
+
+impl MethodValidators {
+    /// Compiles every method `catalog` declares.
+    ///
+    /// ```ignore
+    /// let validators = MethodValidators::compile(hub_catalog(), "hub-method");
+    /// validators.check_params("hub.workspace.authorize", &params)?;
+    /// ```
+    pub(crate) fn compile(catalog: &'static Catalog, subject_prefix: &'static str) -> Self {
+        let methods = catalog
             .methods
             .iter()
             .map(|method| {
                 (
                     method.name.as_str(),
-                    MethodValidators {
+                    CompiledMethod {
                         params: compile(&method.params),
                         result: compile(&method.result),
                     },
                 )
             })
-            .collect()
-    })
+            .collect();
+        Self {
+            subject_prefix,
+            methods,
+        }
+    }
+
+    pub(crate) fn check_params(&self, method: &str, params: &Value) -> Result<(), Violation> {
+        self.check(method, "params", |compiled| &compiled.params, params)
+    }
+
+    pub(crate) fn check_result(&self, method: &str, result: &Value) -> Result<(), Violation> {
+        self.check(method, "result", |compiled| &compiled.result, result)
+    }
+
+    fn check(
+        &self,
+        method: &str,
+        side: &str,
+        select: impl FnOnce(&CompiledMethod) -> &Validator,
+        value: &Value,
+    ) -> Result<(), Violation> {
+        let subject = format!("{}:{method}:{side}", self.subject_prefix);
+        match self.methods.get(method) {
+            Some(compiled) => check(select(compiled), subject, value),
+            None => Err(unknown_subject(subject)),
+        }
+    }
+}
+
+fn method_validators() -> &'static MethodValidators {
+    static VALIDATORS: OnceLock<MethodValidators> = OnceLock::new();
+    VALIDATORS.get_or_init(|| MethodValidators::compile(catalog(), "method"))
 }
 
 fn event_validators() -> &'static HashMap<&'static str, Validator> {
@@ -154,14 +198,7 @@ fn event_validators() -> &'static HashMap<&'static str, Validator> {
 /// assert!(validate_params("fs.read-file", &json!({})).is_err());
 /// ```
 pub fn validate_params(method: &str, params: &Value) -> Result<(), Violation> {
-    match method_validators().get(method) {
-        Some(validators) => check(
-            &validators.params,
-            format!("method:{method}:params"),
-            params,
-        ),
-        None => Err(unknown_subject(format!("method:{method}:params"))),
-    }
+    method_validators().check_params(method, params)
 }
 
 /// Validates `result` against `method`'s declared schema. See
@@ -170,14 +207,7 @@ pub fn validate_params(method: &str, params: &Value) -> Result<(), Violation> {
 /// # Errors
 /// A [`Violation`] as documented on [`validate_params`].
 pub fn validate_result(method: &str, result: &Value) -> Result<(), Violation> {
-    match method_validators().get(method) {
-        Some(validators) => check(
-            &validators.result,
-            format!("method:{method}:result"),
-            result,
-        ),
-        None => Err(unknown_subject(format!("method:{method}:result"))),
-    }
+    method_validators().check_result(method, result)
 }
 
 /// Validates `payload` against `topic`'s declared schema. See
@@ -192,7 +222,7 @@ pub fn validate_event(topic: &str, payload: &Value) -> Result<(), Violation> {
     }
 }
 
-pub(crate) fn unknown_subject(subject: String) -> Violation {
+fn unknown_subject(subject: String) -> Violation {
     Violation {
         subject,
         schema_path: String::new(),
@@ -378,7 +408,8 @@ mod tests {
 
     #[test]
     fn validate_result_checks_the_result_schema_not_params() {
-        assert!(validate_result("runtime.health", &json!({})).is_err());
+        let violation = validate_result("runtime.health", &json!({})).expect_err("no fields");
+        assert_eq!(violation.subject, "method:runtime.health:result");
     }
 
     #[test]

@@ -20,17 +20,14 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::blocking::run_blocking;
+use crate::ports::audit::lock;
 use crate::ports::exclusivity::{
     CallExclusivity, EffectClaim, ProcessBlockingEffects, UpdateActivity, UpdateExclusivityTracker,
 };
 use crate::registry::Registry;
-use crate::runtime_home::{
-    RuntimeSlot, slot_dir, slot_version_binary_path, write_runtime_slot_config,
-};
-use crate::slot_publish::{
-    activate_slot_current, prune_slot_versions, publish_slot_binary, restore_slot_current,
-    sweep_abandoned_stages,
-};
+use crate::runtime_home::{RuntimeSlot, slot_dir};
+use crate::slot_activation::{ActivationError, PublishedVersion, activate_and_record};
+use crate::slot_publish::{publish_slot_binary, sweep_abandoned_stages};
 use crate::slot_update_lock::SlotUpdateLock;
 use crate::update_transfer::{
     BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin, refusal,
@@ -86,9 +83,7 @@ impl AnswerWatch {
     }
 
     fn lock(&self) -> MutexGuard<'_, AnswerState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// Waits for the answer to `request_id` before firing the restart, or fires
@@ -361,9 +356,7 @@ impl UpdateService {
         static SERVICES: OnceLock<Mutex<HashMap<PathBuf, Weak<UpdateService>>>> = OnceLock::new();
         let services = SERVICES.get_or_init(|| Mutex::new(HashMap::new()));
         let key = slot_dir(slot, &mango_home);
-        let mut services = services
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut services = lock(services);
         if let Some(existing) = services.get(&key).and_then(Weak::upgrade) {
             return existing;
         }
@@ -452,36 +445,19 @@ impl UpdateService {
         let slot_dir = slot_dir(self.slot, &self.mango_home);
         publish_slot_binary(&slot_dir, &begin.version, verified.path())
             .map_err(|error| io_error("publish runtime update binary", error))?;
-        let previous = activate_slot_current(&slot_dir, &begin.version)
-            .map_err(|error| io_error("activate runtime update version", error))?;
-        let binary = slot_version_binary_path(self.slot, &begin.version, &self.mango_home);
-        let updates = [
-            ("version", Some(Value::String(begin.version.clone()))),
-            (
-                "binaryPath",
-                Some(Value::String(binary.to_string_lossy().into_owned())),
-            ),
-            ("digest", Some(Value::String(begin.digest.clone()))),
-            ("sourceSha", begin.source_sha.clone().map(Value::String)),
-        ];
-        if let Err(error) = write_runtime_slot_config(self.slot, &self.mango_home, &updates) {
-            if let Err(restore_error) = restore_slot_current(&slot_dir, previous.as_deref()) {
-                return Err(RemoteError::new(
-                    codes::INTERNAL,
-                    format!(
-                        "Runtime update {id} could not write runtime.json ({error}) and could not restore current ({restore_error}); inspect {} before retrying.",
-                        slot_dir.display()
-                    ),
-                ));
-            }
-            return Err(RemoteError::new(
-                codes::INTERNAL,
-                format!(
-                    "Runtime update {id} could not write runtime.json ({error}); restored the previous current pointer."
-                ),
-            ));
-        }
-        let _ = prune_slot_versions(&slot_dir, &begin.version, previous.as_deref());
+        let published = PublishedVersion {
+            version: &begin.version,
+            digest: &begin.digest,
+            source_sha: begin.source_sha.as_deref(),
+        };
+        activate_and_record(self.slot, &self.mango_home, &published).map_err(
+            |error| match error {
+                ActivationError::Activate(error) => {
+                    io_error("activate runtime update version", error)
+                }
+                error => RemoteError::new(codes::INTERNAL, format!("Runtime update {id} {error}")),
+            },
+        )?;
         if supervised {
             self.restart_pending.store(true, Ordering::SeqCst);
         }
@@ -515,9 +491,7 @@ impl UpdateService {
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Session>> {
-        self.session
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.session)
     }
 }
 
@@ -584,7 +558,8 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
             ),
         ));
     }
-    let bytes = STANDARD.decode(encoded).map_err(|_| {
+    // `STANDARD` refuses missing padding and stray trailing bits, so what decodes is canonical.
+    STANDARD.decode(encoded).map_err(|_| {
         refusal(
             "invalid_base64",
             format!(
@@ -592,17 +567,7 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
                 encoded.len()
             ),
         )
-    })?;
-    if STANDARD.encode(&bytes) != encoded {
-        return Err(refusal(
-            "invalid_base64",
-            format!(
-                "Runtime update chunk of {} encoded bytes is not canonical base64.",
-                encoded.len()
-            ),
-        ));
-    }
-    Ok(bytes)
+    })
 }
 
 fn session_id() -> io::Result<String> {
@@ -637,6 +602,8 @@ mod tests {
     use crate::ports::audit::NoopAudit;
     use crate::ports::authorization::Authorization;
     use crate::ports::clock::SystemClock;
+    #[cfg(unix)]
+    use crate::slot_publish::activate_slot_current;
     use crate::slot_publish::read_slot_current;
 
     struct GrantsUpdate;

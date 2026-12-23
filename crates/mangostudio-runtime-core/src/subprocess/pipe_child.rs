@@ -11,19 +11,14 @@ use std::process::ExitStatus;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use super::{ProcessRequest, ProcessStdin};
+use super::{PlatformChild, ProcessRequest, ProcessStdin, platform};
 
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
 /// A guardian- or Job-owned child whose stdin, stdout, and stderr are pipes.
 #[doc(hidden)]
-pub enum PipeChild {
-    #[cfg(unix)]
-    Unix(super::unix_guardian::GuardianChild),
-    #[cfg(windows)]
-    Windows(super::windows_job::WindowsJobChild),
-}
+pub struct PipeChild(PlatformChild);
 
 #[doc(hidden)]
 impl PipeChild {
@@ -58,22 +53,7 @@ impl PipeChild {
         } else {
             ProcessStdin::Null
         };
-        #[cfg(unix)]
-        {
-            super::unix_guardian::spawn(&request).map(Self::Unix)
-        }
-        #[cfg(windows)]
-        {
-            super::windows_job::spawn(&request).map(Self::Windows)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = request;
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "an owned stdio child requires Unix or Windows",
-            ))
-        }
+        platform::spawn(&request).map(Self)
     }
 
     /// Whether `request`'s program exists as a non-directory where the launch would look for it:
@@ -99,137 +79,64 @@ impl PipeChild {
     }
 
     pub async fn wait_ready(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_ready().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_ready().await,
-        }
+        self.0.wait_ready().await
     }
 
     pub fn release_start(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.release_start(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.release_start(),
-        }
+        self.0.release_start()
     }
 
     pub async fn wait_exec(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_exec().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_exec().await,
-        }
+        self.0.wait_exec().await
     }
 
     pub fn abort_start(&mut self) {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.abort_start(),
-            #[cfg(windows)]
-            Self::Windows(_) => {}
-        }
+        self.0.abort_start();
     }
 
     pub fn take_stdin(&mut self) -> Option<Writer> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.take_stdin(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.take_stdin(),
-        }
+        self.0.take_stdin()
     }
 
     pub fn take_stdout(&mut self) -> Option<Reader> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.take_stdout(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.take_stdout(),
-        }
+        self.0.take_stdout()
     }
 
     pub fn take_stderr(&mut self) -> Option<Reader> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.take_stderr(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.take_stderr(),
-        }
+        self.0.take_stderr()
     }
 
     /// Asks the target group to exit (SIGTERM); Windows Jobs report `Unsupported`.
     pub fn interrupt(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.interrupt(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.interrupt(),
-        }
+        self.0.interrupt()
     }
 
     /// The target's pid once [`Self::wait_ready`] has returned; on Unix it is also the target's
     /// process-group id. Before readiness a Unix child reports its guardian's pid instead.
     pub fn id(&self) -> Option<u32> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.id(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.id(),
-        }
+        self.0.id()
     }
 
     /// Asks the target group to stop gracefully (SIGINT), the signal a CLI traps to end its
     /// current turn. Windows has no console port here, so it reports `Unsupported`.
     pub fn interrupt_gracefully(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.interrupt_gracefully(),
-            #[cfg(windows)]
-            Self::Windows(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "graceful interruption needs a console port Windows Job children do not have",
-            )),
-        }
+        self.0.interrupt_gracefully()
     }
 
     pub fn force(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.force(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.force(),
-        }
+        self.0.force()
     }
 
     pub async fn wait_target(&mut self) -> io::Result<ExitStatus> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_target().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_target().await,
-        }
+        self.0.wait_target().await
     }
 
     pub fn finalize(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.finalize(),
-            #[cfg(windows)]
-            Self::Windows(child) => child.finalize(),
-        }
+        self.0.finalize()
     }
 
     /// Waits until the platform owner reports the whole tree gone.
     pub async fn wait_tree(&mut self) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            Self::Unix(child) => child.wait_guardian().await,
-            #[cfg(windows)]
-            Self::Windows(child) => child.wait_guardian().await,
-        }
+        self.0.wait_guardian().await
     }
 }
