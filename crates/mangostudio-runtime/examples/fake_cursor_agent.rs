@@ -22,72 +22,22 @@
 //! 2026.09.10-fd3934a
 //! ```
 
-use std::path::PathBuf;
-
 use mango_agent_acp::testing::{Approval, FakeAcpAgent};
-use mango_external_agents::testing::FakeLauncher;
-use mango_external_agents::{LaunchSpec, ProcessLauncher};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+#[path = "support/fake_acp_stdio.rs"]
+mod fake_acp_stdio;
 
 /// The version the qualification suite expects discovery to report.
 const VERSION: &str = "2026.09.10-fd3934a";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("{VERSION}");
-        return std::process::ExitCode::SUCCESS;
-    }
-    match serve().await {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("fake_cursor_agent: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
-}
-
-/// Relays stdin lines into the scripted agent and its output to stdout until
-/// the client closes stdin.
-async fn serve() -> Result<(), Box<dyn std::error::Error>> {
-    let launcher = FakeLauncher::new();
-    launcher.push(
-        FakeAcpAgent::new()
-            .asking_for_approval(Approval::Once)
-            .process(),
-    );
-    let child = launcher
-        .spawn(LaunchSpec {
-            argv: vec!["cursor-agent".to_owned(), "acp".to_owned()],
-            cwd: PathBuf::from("."),
-            env: Default::default(),
-            stdin: true,
-            hide_window: false,
-        })
-        .await?;
-    let mut agent_stdin = child.stdin.ok_or("the scripted agent has no stdin")?;
-    let mut agent_stdout = child.stdout;
-
-    let input = tokio::spawn(async move {
-        let mut lines = BufReader::new(tokio::io::stdin()).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if agent_stdin
-                .write_all(format!("{line}\n").as_bytes())
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
-        let _ = agent_stdin.close().await;
-    });
-
-    let mut stdout = tokio::io::stdout();
-    while let Some(chunk) = agent_stdout.next_chunk().await? {
-        stdout.write_all(&chunk).await?;
-        stdout.flush().await?;
-    }
-    input.abort();
-    let _ = input.await;
-    Ok(())
+    let agent = FakeAcpAgent::new().asking_for_approval(Approval::Once);
+    fake_acp_stdio::run(
+        "fake_cursor_agent",
+        VERSION,
+        &["cursor-agent", "acp"],
+        agent,
+    )
+    .await
 }
