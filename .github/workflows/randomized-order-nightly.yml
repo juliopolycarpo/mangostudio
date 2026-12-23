@@ -183,8 +183,12 @@ jobs:
           # two flags, so it is split on spaces: as one argument, Bun rejects
           # `--parallel` with the value "1 --isolate=modules".
           args=(--timeout 15000 --randomize "--seed=${SEED}")
-          read -ra isolation_flags <<<"${ISOLATION}"
-          args+=("${isolation_flags[@]}")
+          # bash 3.2, which runs this block on macOS in its test, refuses to
+          # expand an empty array under `set -u`.
+          if [ -n "${ISOLATION}" ]; then
+            read -ra isolation_flags <<<"${ISOLATION}"
+            args+=("${isolation_flags[@]}")
+          fi
           if [ -n "${LANE_CONFIG}" ]; then args+=("${LANE_CONFIG}"); fi
           if [ -n "${LANE_PATH}" ]; then args+=("${LANE_PATH}"); fi
           # Carries the env the job sets, not just the flags: a paste that
