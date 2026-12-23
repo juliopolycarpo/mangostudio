@@ -63,6 +63,19 @@ export async function listAttachmentsByMessageIds(
   return attachmentsByMessageId;
 }
 
+/** Uploads-relative paths of every file attached to the chat, linked to a message or not. */
+export async function listChatAttachmentPaths(
+  db: Kysely<Database>,
+  chatId: string
+): Promise<string[]> {
+  const rows = await db
+    .selectFrom('chat_attachments')
+    .select('relativePath')
+    .where('chatId', '=', chatId)
+    .execute();
+  return rows.map((row) => row.relativePath);
+}
+
 export async function linkAttachmentsToMessage(
   input: {
     attachmentIds: string[];

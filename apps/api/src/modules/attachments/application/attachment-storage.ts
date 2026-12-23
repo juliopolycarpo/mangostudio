@@ -1,8 +1,12 @@
 import { mkdirSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { join, parse } from 'node:path';
+import { rm, rmdir } from 'node:fs/promises';
+import { dirname, join, parse } from 'node:path';
 
 import { getConfig } from '../../../lib/config';
+import { createDiagnosticLogger } from '../../../lib/logger';
+import { resolveContainedPath } from '../../../utils/paths';
+
+const logger = createDiagnosticLogger('attachment-storage');
 
 const FALLBACK_CHAT_TITLE = 'chat';
 const FALLBACK_FILE_BASENAME = 'attachment';
@@ -61,6 +65,53 @@ export async function writeAttachmentFile(path: string, buffer: ArrayBuffer): Pr
  */
 export async function removeAttachmentFile(path: string): Promise<void> {
   await rm(path, { force: true });
+}
+
+/**
+ * Removes the files of deleted attachment rows, and the directories they leave
+ * empty. Paths are uploads-relative, as stored in the row; one that points
+ * outside the uploads directory is refused. A file that cannot be removed is
+ * logged and does not stop the rest.
+ *
+ * Every attachment row has a file of its own, so no other row can need these.
+ *
+ * @example
+ * const paths = await listChatAttachmentPaths(db, chatId);
+ * await deleteChat(chatId, userId, db);
+ * await releaseAttachmentFiles(paths);
+ */
+export async function releaseAttachmentFiles(relativePaths: Iterable<string>): Promise<void> {
+  const uploadsDir = getConfig().uploads.dir;
+  for (const relativePath of relativePaths) {
+    const path = resolveContainedPath(uploadsDir, relativePath);
+    if (path === null) {
+      logger.warn('release_refused', { relativePath });
+      continue;
+    }
+    try {
+      await removeAttachmentFile(path);
+    } catch (error) {
+      logger.warn('release_failed', {
+        relativePath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+    await removeEmptyParents(uploadsDir, path);
+  }
+}
+
+/** Walks up from `path`, stopping at the uploads directory or the first one still in use. */
+async function removeEmptyParents(uploadsDir: string, path: string): Promise<void> {
+  let directory = dirname(path);
+  while (resolveContainedPath(uploadsDir, directory) !== null) {
+    try {
+      await rmdir(directory);
+    } catch {
+      return;
+    }
+    directory = dirname(directory);
+  }
 }
 
 export function sanitizePathSegment(value: string): string {

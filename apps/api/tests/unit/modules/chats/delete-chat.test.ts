@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import type { KyselyPlugin } from 'kysely';
 
 import { getDb } from '../../../../src/db/database';
+import { loadConfigForTest } from '../../../../src/lib/config';
+import {
+  buildAttachmentStoragePath,
+  writeAttachmentFile,
+} from '../../../../src/modules/attachments/application/attachment-storage';
+import { insertChatAttachment } from '../../../../src/modules/attachments/infrastructure/attachment-repository';
 import { deleteChatUseCase } from '../../../../src/modules/chats/application/delete-chat';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../../support/diagnostic-warn-capture';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
@@ -16,6 +25,7 @@ import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 afterEach(() => {
   restoreRealtimeBus();
@@ -143,6 +153,99 @@ describe('deleteChatUseCase generated images', () => {
     expectHubLogEntry(lines, 'release_failed', {
       fields: { chatId: chat.id },
       fragment: 'image reference lookup unavailable',
+    });
+  });
+});
+
+describe('deleteChatUseCase attachments', () => {
+  let root: string;
+  let uploadsDir: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'mango-delete-chat-attachments-'));
+    uploadsDir = join(root, 'uploads');
+    loadConfigForTest({ uploads: { dir: uploadsDir } });
+  });
+
+  afterEach(() => {
+    removeFixtureDirSync({ role: 'delete-chat-attachments', path: root });
+  });
+
+  /** Stores a file and its row as an upload does; `relativePath` overrides only the row. */
+  async function attach(
+    chat: { id: string; userId: string },
+    relativePath?: string
+  ): Promise<string> {
+    const id = crypto.randomUUID();
+    const createdAt = Date.now();
+    const stored = buildAttachmentStoragePath({
+      chatId: chat.id,
+      chatTitle: 'Notes',
+      attachmentId: id,
+      originalName: 'notes.txt',
+      extension: 'txt',
+      uploadedAt: createdAt,
+    });
+    await writeAttachmentFile(stored.absolutePath, new TextEncoder().encode('notes').buffer);
+    await insertChatAttachment(
+      {
+        id,
+        userId: chat.userId,
+        chatId: chat.id,
+        originalName: 'notes.txt',
+        storedName: stored.storedName,
+        relativePath: relativePath ?? stored.relativePath,
+        url: stored.url,
+        mimeType: 'text/plain',
+        sizeBytes: 5,
+        kind: 'text',
+        createdAt,
+      },
+      getDb()
+    );
+    return stored.absolutePath;
+  }
+
+  it('removes the files and empty folders of the deleted chat only', async () => {
+    const user = await insertTestUser();
+    const doomed = await insertTestChat(user.id);
+    const surviving = await insertTestChat(user.id);
+    const doomedFiles = [await attach(doomed), await attach(doomed)];
+    const survivingFile = await attach(surviving);
+
+    await deleteChatUseCase({ chatId: doomed.id, userId: user.id }, getDb());
+
+    expect(doomedFiles.filter((path) => existsSync(path))).toEqual([]);
+    expect(existsSync(survivingFile)).toBe(true);
+    expect(readdirSync(uploadsDir)).toHaveLength(1);
+  });
+
+  it('keeps the files when the caller does not own the chat', async () => {
+    const owner = await insertTestUser();
+    const intruder = await insertTestUser();
+    const chat = await insertTestChat(owner.id);
+    const file = await attach(chat);
+
+    await deleteChatUseCase({ chatId: chat.id, userId: intruder.id }, getDb());
+
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('never removes a file outside the uploads directory, and says so', async () => {
+    const user = await insertTestUser();
+    const chat = await insertTestChat(user.id);
+    const outside = join(root, 'outside.txt');
+    await Bun.write(outside, 'keep');
+    await attach(chat, '../outside.txt');
+
+    const lines = await new DiagnosticWarnCapture().during(() =>
+      deleteChatUseCase({ chatId: chat.id, userId: user.id }, getDb())
+    );
+
+    expect(existsSync(outside)).toBe(true);
+    expectHubLogEntry(lines, 'release_refused', {
+      fields: { relativePath: '../outside.txt' },
+      fragment: 'outside.txt',
     });
   });
 });
