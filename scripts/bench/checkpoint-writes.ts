@@ -31,28 +31,18 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import {
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { createServer } from 'node:net';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
-import { childEnd } from '../lib/child-end';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
+import { BenchHubClient, type BenchHubOptions, startBenchHub } from './bench-hub';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
 const MODEL_ID = 'checkpoint-bench-model';
 const SETTLE_MS = 500;
-const AUTH_SECRET = 'checkpoint-writes-bench-secret-at-least-32-characters';
 const TOOL_FIXTURE_FILE = 'fixture.txt';
 const TOOL_FINAL_ANSWER_CHARS = 200;
 /** One answer: the fake provider's chunk size, matching a model's few-character tokens. */
@@ -465,163 +455,27 @@ export function countSqliteWrites(
 // Hub and client
 // ---------------------------------------------------------------------------
 
-interface HubOptions {
-  readonly hubDir: string;
-  readonly hubBinary: string | undefined;
-  readonly homeParent: string;
-  readonly runtimeBinary: string | undefined;
-  readonly trace: boolean;
+/** strace writes the hub's database writes and syncs to `<home>/strace.log`. */
+const STRACE_LOG = 'strace.log';
+
+function straceArgv(hubArgv: readonly string[], home: string): string[] {
+  return [
+    'strace',
+    '-f',
+    '-ttt',
+    '-y',
+    '-xx',
+    '-s',
+    '8',
+    '-o',
+    join(home, STRACE_LOG),
+    '-e',
+    'trace=pwrite64,fsync,fdatasync',
+    ...hubArgv,
+  ];
 }
 
-interface RunningHub {
-  readonly pid: number;
-  readonly base: string;
-  readonly home: string;
-  readonly databasePath: string;
-  readonly traceLog: string;
-  stop(): Promise<void>;
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((done) => server.close(() => done()));
-  return port;
-}
-
-async function startHub(options: HubOptions): Promise<RunningHub> {
-  mkdirSync(options.homeParent, { recursive: true });
-  const home = mkdtempSync(join(options.homeParent, 'hub-'));
-  const port = await freePort();
-  const databasePath = join(home, 'database.sqlite');
-  const traceLog = join(home, 'strace.log');
-  const hubArgv = options.hubBinary
-    ? [options.hubBinary, 'serve', String(port)]
-    : ['bun', join(options.hubDir, 'apps/api/src/index.ts'), 'serve', String(port)];
-  const argv = options.trace
-    ? [
-        'strace',
-        '-f',
-        '-ttt',
-        '-y',
-        '-xx',
-        '-s',
-        '8',
-        '-o',
-        traceLog,
-        '-e',
-        'trace=pwrite64,fsync,fdatasync',
-        ...hubArgv,
-      ]
-    : hubArgv;
-  const output = openSync(join(home, 'hub.log'), 'a');
-  const child = Bun.spawn(argv, {
-    cwd: options.hubDir,
-    env: {
-      PATH: process.env.PATH ?? '/usr/bin:/bin',
-      HOME: home,
-      USERPROFILE: home,
-      NODE_ENV: 'production',
-      MANGO_HOME: home,
-      API_PORT: String(port),
-      API_HOST: '127.0.0.1',
-      AUTH_SECRET: AUTH_SECRET,
-      BETTER_AUTH_SECRET: AUTH_SECRET,
-      DATABASE_PATH: databasePath,
-      UPLOADS_DIR: join(home, 'uploads'),
-      IMAGES_DIR: join(home, 'images'),
-      TOOL_IMAGES_DIR: join(home, 'tool-images'),
-      MANGOSTUDIO_DIAGNOSTIC_LOGS: '0',
-      ...(options.runtimeBinary ? { MANGOSTUDIO_RUNTIME_BINARY: options.runtimeBinary } : {}),
-    },
-    stdin: 'ignore',
-    stdout: output,
-    stderr: output,
-  });
-  const base = `http://127.0.0.1:${port}`;
-  const deadline = performance.now() + 120_000;
-  while (performance.now() < deadline && childEnd(child) === null) {
-    try {
-      const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(1000) });
-      await response.text();
-      if (response.status === 200) break;
-    } catch {
-      // Still starting.
-    }
-    await Bun.sleep(50);
-  }
-  if (childEnd(child) !== null || performance.now() >= deadline) {
-    child.kill('SIGKILL');
-    fatal(
-      `hub did not become healthy within 120 s | received: ${childEnd(child) ?? 'still starting'}; see ${join(home, 'hub.log')}`
-    );
-  }
-  // Under strace the hub is strace's child: measure and stop the tracee, not the tracer.
-  const hubPid = options.trace ? tracedChildPid(child.pid) : child.pid;
-  return {
-    pid: hubPid,
-    base,
-    home,
-    databasePath,
-    traceLog,
-    async stop() {
-      try {
-        process.kill(hubPid, 'SIGTERM');
-      } catch {
-        // Already gone.
-      }
-      const exited = await Promise.race([
-        child.exited.then(() => true),
-        Bun.sleep(30_000).then(() => false),
-      ]);
-      if (!exited) child.kill('SIGKILL');
-    },
-  };
-}
-
-function tracedChildPid(tracerPid: number): number {
-  const out = Bun.spawnSync(['pgrep', '-P', String(tracerPid)])
-    .stdout.toString()
-    .trim();
-  const pid = Number(out.split('\n')[0]);
-  if (!pid)
-    fatal(`strace (pid ${tracerPid}) has no traced hub child | received pgrep output: ${out}`);
-  return pid;
-}
-
-class HubClient {
-  private cookies = new Map<string, string>();
-  constructor(readonly base: string) {}
-
-  headers(extra: Record<string, string> = {}): Record<string, string> {
-    return {
-      Origin: this.base,
-      Cookie: [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
-      ...extra,
-    };
-  }
-
-  async call(method: string, path: string, body?: unknown): Promise<unknown> {
-    const response = await fetch(`${this.base}${path}`, {
-      method,
-      headers: this.headers(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    for (const line of response.headers.getSetCookie()) {
-      const pair = (line.split(';')[0] as string).trim();
-      const equals = pair.indexOf('=');
-      this.cookies.set(pair.slice(0, equals), pair.slice(equals + 1));
-    }
-    const text = await response.text();
-    if (!response.ok) {
-      fatal(`${method} ${path}: expected 2xx | received ${response.status}: ${text.slice(0, 400)}`);
-    }
-    return text ? JSON.parse(text) : null;
-  }
-}
-
-async function configureHub(client: HubClient, provider: FakeProvider): Promise<void> {
+async function configureHub(client: BenchHubClient, provider: FakeProvider): Promise<void> {
   await client.call('POST', '/api/auth/sign-up/email', {
     email: 'bench@example.test',
     password: 'checkpoint-bench-password-123',
@@ -665,7 +519,7 @@ interface TurnOutcome {
 }
 
 async function streamTurn(
-  client: HubClient,
+  client: BenchHubClient,
   chatId: string,
   scenario: Scenario
 ): Promise<TurnOutcome> {
@@ -753,15 +607,18 @@ async function writeToolFixture(directory: string, chars: number): Promise<void>
 
 async function runScenarios(
   scenarios: readonly Scenario[],
-  options: HubOptions,
+  options: BenchHubOptions & { readonly trace: boolean },
   providerHost: string
 ): Promise<ScenarioRun[]> {
   const provider = startFakeProvider(providerHost);
-  const hub = await startHub(options);
+  const hub = await startBenchHub({
+    ...options,
+    wrap: options.trace ? straceArgv : undefined,
+  });
   const results: ScenarioRun[] = [];
   const windows = new Map<string, { startSeconds: number; endSeconds: number }>();
   try {
-    const client = new HubClient(hub.base);
+    const client = new BenchHubClient(hub.base);
     await configureHub(client, provider);
     for (const scenario of scenarios) {
       const workdir = join(hub.home, 'workdir');
@@ -804,11 +661,11 @@ async function runScenarios(
     provider.stop();
   }
   if (!options.trace) {
-    rmSync(hub.home, { recursive: true, force: true });
+    hub.removeHome();
     return results;
   }
-  const straceLog = readFileSync(hub.traceLog, 'utf8');
-  rmSync(hub.home, { recursive: true, force: true });
+  const straceLog = readFileSync(join(hub.home, STRACE_LOG), 'utf8');
+  hub.removeHome();
   return results.map((result) => ({
     ...result,
     counts: countSqliteWrites(
@@ -971,7 +828,7 @@ async function main(): Promise<void> {
   const counts = parsed.flags['--counts'] === true;
   if (counts && !Bun.which('strace')) fatal('--counts needs strace on PATH');
   const hubDir = resolve(parsed.values['--hub-dir'] ?? REPO_ROOT);
-  const base: Omit<HubOptions, 'trace'> = {
+  const base: Omit<BenchHubOptions, 'trace'> = {
     hubDir,
     hubBinary: parsed.values['--hub-binary'] ? resolve(parsed.values['--hub-binary']) : undefined,
     homeParent: resolve(parsed.values['--home-parent'] ?? join(REPO_ROOT, '.mango/bench')),

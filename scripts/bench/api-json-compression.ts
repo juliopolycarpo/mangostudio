@@ -25,23 +25,21 @@
 
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
-import { childEnd } from '../lib/child-end';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
+import { type BenchHub, BenchHubClient, startBenchHub } from './bench-hub';
+import { parseProcessCpuMs } from './hub-footprint';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
-const AUTH_SECRET = 'api-json-compression-bench-secret-at-least-32-chars';
 const EMAIL = 'bench@example.test';
 const PASSWORD = 'api-json-bench-password-123';
-const CLOCK_TICKS_PER_SECOND = 100;
 
 /** The `limit` the frontend asks for (`MESSAGES_PAGE_SIZE`), and the route's maximum (`PAGE_LIMIT_MAX`). */
 const FRONTEND_PAGE = 50;
@@ -162,142 +160,6 @@ async function loadCorpus(limit: number): Promise<string[]> {
   }
   if (files.length === 0) fatal('no source files found to build a transcript from');
   return files;
-}
-
-interface HubOptions {
-  readonly hubDir: string;
-  readonly homeParent: string;
-  readonly runtimeBinary: string | undefined;
-}
-
-interface RunningHub {
-  readonly pid: number;
-  readonly port: number;
-  readonly home: string;
-  readonly databasePath: string;
-  stop(): Promise<void>;
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((done) => server.listen(0, '0.0.0.0', done));
-  const { port } = server.address() as { port: number };
-  await new Promise<void>((done) => server.close(() => done()));
-  return port;
-}
-
-/** Starts the hub on every interface, so the host's own LAN address reaches it as a remote peer. */
-async function startHub(options: HubOptions): Promise<RunningHub> {
-  mkdirSync(options.homeParent, { recursive: true });
-  const home = mkdtempSync(join(options.homeParent, 'compression-'));
-  const port = await freePort();
-  const databasePath = join(home, 'database.sqlite');
-  const logPath = join(home, 'hub.log');
-  const child = Bun.spawn(
-    ['bun', join(options.hubDir, 'apps/api/src/index.ts'), 'serve', String(port)],
-    {
-      cwd: options.hubDir,
-      env: {
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
-        HOME: home,
-        USERPROFILE: home,
-        NODE_ENV: 'production',
-        MANGO_HOME: home,
-        API_PORT: String(port),
-        API_HOST: '0.0.0.0',
-        AUTH_SECRET,
-        BETTER_AUTH_SECRET: AUTH_SECRET,
-        DATABASE_PATH: databasePath,
-        UPLOADS_DIR: join(home, 'uploads'),
-        IMAGES_DIR: join(home, 'images'),
-        TOOL_IMAGES_DIR: join(home, 'tool-images'),
-        MANGOSTUDIO_DIAGNOSTIC_LOGS: '0',
-        ...(options.runtimeBinary ? { MANGOSTUDIO_RUNTIME_BINARY: options.runtimeBinary } : {}),
-      },
-      stdin: 'ignore',
-      stdout: Bun.file(logPath),
-      stderr: Bun.file(logPath),
-    }
-  );
-  const deadline = performance.now() + 120_000;
-  while (performance.now() < deadline && childEnd(child) === null) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
-        signal: AbortSignal.timeout(1000),
-      });
-      await response.text();
-      if (response.status === 200) break;
-    } catch {
-      // Still starting.
-    }
-    await Bun.sleep(50);
-  }
-  if (childEnd(child) !== null || performance.now() >= deadline) {
-    child.kill('SIGKILL');
-    fatal(
-      `hub did not become healthy within 120 s | received: ${childEnd(child) ?? 'still starting'}; see ${logPath}`
-    );
-  }
-  return {
-    pid: child.pid,
-    port,
-    home,
-    databasePath,
-    async stop() {
-      child.kill('SIGTERM');
-      const exited = await Promise.race([
-        child.exited.then(() => true),
-        Bun.sleep(30_000).then(() => false),
-      ]);
-      if (!exited) child.kill('SIGKILL');
-    },
-  };
-}
-
-/** A signed-in client; `base` picks which of the host's addresses the hub sees as the peer. */
-class HubClient {
-  private cookie = '';
-  constructor(
-    readonly base: string,
-    private readonly origin: string
-  ) {}
-
-  withBase(base: string): HubClient {
-    const copy = new HubClient(base, this.origin);
-    copy.cookie = this.cookie;
-    return copy;
-  }
-
-  async signUp(): Promise<void> {
-    const response = await fetch(`${this.base}/api/auth/sign-up/email`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: this.origin },
-      body: JSON.stringify({ email: EMAIL, password: PASSWORD, name: 'Bench' }),
-    });
-    const text = await response.text();
-    if (!response.ok)
-      fatal(`sign-up: expected 2xx | received ${response.status}: ${text.slice(0, 300)}`);
-    this.cookie = response.headers
-      .getSetCookie()
-      .map((line) => (line.split(';')[0] as string).trim())
-      .join('; ');
-  }
-
-  /** GET with an exact `Accept-Encoding` and no transparent decoding of the size we report. */
-  async get(
-    path: string,
-    acceptEncoding: string
-  ): Promise<{ status: number; headers: Headers; body: Bytes }> {
-    const response = await fetch(`${this.base}${path}`, {
-      headers: { Cookie: this.cookie, Origin: this.origin, 'Accept-Encoding': acceptEncoding },
-      decompress: false,
-    } as RequestInit);
-    return {
-      status: response.status,
-      headers: response.headers,
-      body: new Uint8Array(await response.arrayBuffer()),
-    };
-  }
 }
 
 function seedDatabase(
@@ -427,7 +289,7 @@ interface SizeResult {
 }
 
 async function runSizes(
-  client: HubClient,
+  client: BenchHubClient,
   endpoints: readonly Endpoint[],
   runs: number
 ): Promise<SizeResult[]> {
@@ -469,13 +331,8 @@ function printSizes(results: readonly SizeResult[], runs: number): void {
   }
 }
 
-/** Own utime + stime of `pid` in seconds, from `/proc`. */
-function cpuSeconds(pid: number): number {
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  // Fields after the parenthesised command name; utime and stime are the 14th and 15th overall.
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-  return (Number(fields[11]) + Number(fields[12])) / CLOCK_TICKS_PER_SECOND;
-}
+const processCpuMs = (pid: number): number =>
+  parseProcessCpuMs(readFileSync(`/proc/${pid}/stat`, 'utf8'));
 
 function firstLanAddress(): string | undefined {
   for (const entries of Object.values(networkInterfaces())) {
@@ -488,7 +345,7 @@ function firstLanAddress(): string | undefined {
 
 interface ServeCase {
   readonly label: string;
-  readonly client: HubClient;
+  readonly client: BenchHubClient;
   readonly acceptEncoding: string;
 }
 
@@ -500,7 +357,7 @@ interface ServeSample {
 }
 
 async function runServe(
-  hub: RunningHub,
+  hub: BenchHub,
   cases: readonly ServeCase[],
   path: string,
   runs: number,
@@ -514,7 +371,7 @@ async function runServe(
       const latencyMs: number[] = [];
       let wireBytes = 0;
       let contentEncoding = 'identity';
-      const cpuBefore = cpuSeconds(hub.pid);
+      const cpuBefore = processCpuMs(hub.pid);
       for (let request = 0; request < requests; request += 1) {
         const start = performance.now();
         const response = await entry.client.get(path, entry.acceptEncoding);
@@ -527,7 +384,7 @@ async function runServe(
         wireBytes = response.body.byteLength;
         contentEncoding = response.headers.get('content-encoding') ?? 'identity';
       }
-      const cpuMs = ((cpuSeconds(hub.pid) - cpuBefore) * 1000) / requests;
+      const cpuMs = (processCpuMs(hub.pid) - cpuBefore) / requests;
       samples
         .get(entry.label)
         ?.push({ latencyMs, cpuMsPerRequest: cpuMs, wireBytes, contentEncoding });
@@ -610,14 +467,20 @@ async function main(): Promise<void> {
   const requests = positiveInt('--requests', 20);
   const chats = positiveInt('--chats', 1000);
 
-  const hub = await startHub({
+  const hub = await startBenchHub({
+    // Every interface, so the host's own LAN address reaches the hub as a remote peer.
+    listenHost: '0.0.0.0',
     hubDir: resolve(parsed.values['--hub-dir'] ?? REPO_ROOT),
     homeParent: resolve(parsed.values['--home-parent'] ?? join(REPO_ROOT, '.mango/bench')),
     runtimeBinary: parsed.values['--runtime-binary'] ?? process.env.MANGOSTUDIO_RUNTIME_BINARY,
   });
   try {
-    const loopback = new HubClient(`http://127.0.0.1:${hub.port}`, `http://127.0.0.1:${hub.port}`);
-    await loopback.signUp();
+    const loopback = new BenchHubClient(hub.base);
+    await loopback.call('POST', '/api/auth/sign-up/email', {
+      email: EMAIL,
+      password: PASSWORD,
+      name: 'Bench',
+    });
     const corpus = await loadCorpus(400);
     const transcript = buildTranscriptRows(corpus, LARGE_PAGE, 0x5eed);
     const { chatId } = seedDatabase(hub.databasePath, chats, transcript);
@@ -660,7 +523,7 @@ async function main(): Promise<void> {
     printServe(await runServe(hub, cases, path, runs, requests), path, runs, requests);
   } finally {
     await hub.stop();
-    rmSync(hub.home, { recursive: true, force: true });
+    hub.removeHome();
   }
 }
 
