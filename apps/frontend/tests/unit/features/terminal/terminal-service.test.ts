@@ -1,7 +1,5 @@
 /**
- * Terminal HTTP service: query hooks, mutation hooks, and the error path a
- * raw `fetch` module has to reproduce by hand (`ApiError`, a 401 redirect,
- * a bodyless 204).
+ * Terminal HTTP service: query hooks, mutation hooks, and the `ApiError` path.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -378,8 +376,8 @@ describe('terminal-service', () => {
   });
 
   describe('useCloseTerminalMutation', () => {
-    it('resolves a bodyless 204 without throwing', async () => {
-      fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { status: 204 });
+    it('resolves once the hub confirms the session is closed', async () => {
+      fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { body: { ok: true } });
 
       const { result } = renderHook(() => useCloseTerminalMutation());
       result.current.mutate('term-1');

@@ -4553,9 +4553,7 @@ export const messages = {
 
   errors: {
     unknown: 'Ocorreu um erro desconhecido',
-    referenceImageUploadFailed: 'Falha ao enviar a imagem de referência. Tente novamente.',
     textGenerationFailed: 'Falha ao obter uma resposta. Tente novamente.',
-    imageGenerationFailed: 'Falha ao gerar imagem. Tente novamente.',
     imageGenerationInterrupted: 'O turno foi interrompido antes desta imagem ser gerada.',
     // Autosave can fail from any page that toggles a setting, so these stay out of the
     // deferred `settings` namespace.

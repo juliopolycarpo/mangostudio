@@ -1,40 +1,14 @@
-/* global console */
-
 import type { ExternalReviewTarget } from '@mangostudio/shared/external-agents';
-import type {
-  GenerateImageBody,
-  GenerateImageResponse,
-  RespondStreamBody,
-} from '@mangostudio/shared/generation';
+import type { RespondStreamBody } from '@mangostudio/shared/generation';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
-import { SSE_FRAME_MAX_CHARS } from '@mangostudio/shared/streaming/limits';
-import { DelimitedTextSplitter } from '@mangostudio/shared/utils/delimited-text-splitter';
 
 import { getApiBaseUrl } from '../lib/api-base-url';
 import { client } from '../lib/api-client';
 import { ExternalRefusalError, type ExternalRefusalFields } from '../lib/external-refusal-error';
-import { ApiError, unwrapApi } from '../lib/utils';
+import { readSseChunks } from '../lib/sse';
+import { ApiError } from '../lib/utils';
 
-export type GenerateImageRequest = Omit<GenerateImageBody, 'model'> & { model: string };
 export type RespondTextRequest = RespondStreamBody;
-
-export async function uploadReferenceImage(file: File): Promise<string | null> {
-  try {
-    const { data, error } = await client.api.upload.post({ image: file });
-    if (error) {
-      console.error('Failed to upload reference image', error);
-      return null;
-    }
-    return (data as { imageUrl?: string } | null | undefined)?.imageUrl ?? null;
-  } catch (error) {
-    console.error('Failed to upload reference image', error);
-    return null;
-  }
-}
-
-export function generateImage(request: GenerateImageRequest): Promise<GenerateImageResponse> {
-  return unwrapApi(client.api.generate.post(request));
-}
 
 export type { StreamChunk };
 
@@ -89,7 +63,7 @@ export async function retryToolCallStream(
  * Calls POST /api/respond/stream and invokes onChunk for each SSE event.
  * Throws if the HTTP request fails or the response has no body; error events
  * carried inside the stream are delivered through onChunk like any other chunk.
- * Exceptions from onChunk propagate to the caller after releasing the reader.
+ * Exceptions from onChunk propagate to the caller after cancelling the response body.
  *
  * @param request - Text generation request payload sent as the POST body.
  * @param onChunk - Called for every parsed SSE data event.
@@ -177,37 +151,25 @@ async function postStream(
   // No server payload to unwrap; the render layer localizes the neutral message.
   if (!response.body) throw new ApiError(null);
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  // A line over the cap makes `push` (or `finish`, after the last read) throw,
-  // so the call rejects like any other failed read. A final line without its
-  // `\n` is never delivered.
-  const splitter = new DelimitedTextSplitter('\n', {
-    maxRecordLength: SSE_FRAME_MAX_CHARS,
-    onOverflow: 'refuse',
-  });
-
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-
-      for (const line of splitter.push(decoder.decode(value, { stream: true }))) {
-        if (line.startsWith('data: ')) {
-          let chunk: StreamChunk;
-          try {
-            chunk = JSON.parse(line.slice(6)) as StreamChunk;
-          } catch {
-            // Ignore malformed SSE lines
-            continue;
-          }
-          onChunk(chunk);
+    // A final line without its `\n` is never delivered.
+    for await (const payloads of readSseChunks(reader)) {
+      for (const payload of payloads) {
+        let chunk: StreamChunk;
+        try {
+          chunk = JSON.parse(payload) as StreamChunk;
+        } catch {
+          // Ignore malformed SSE lines
+          continue;
         }
+        onChunk(chunk);
       }
     }
-    // Raises a refusal that came with the last read's lines, which `push` held
-    // back to return them. The caller must not report success for a body whose
-    // last line was dropped; the unterminated line `finish` returns is discarded.
-    splitter.finish();
+  } catch (error) {
+    // An over-limit line or a throwing `onChunk` leaves the response running;
+    // cancelling closes the request. Not awaited: the caller gets the failure now.
+    void reader.cancel(error).catch(() => undefined);
+    throw error;
   } finally {
     reader.releaseLock();
   }

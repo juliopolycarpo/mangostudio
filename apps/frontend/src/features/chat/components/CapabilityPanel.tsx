@@ -36,23 +36,6 @@ import { DisclosureChevron } from './DisclosureChevron';
 
 type CapabilityLabels = Messages['chat']['capabilities'];
 
-const REASON_LABEL_KEY: Record<CapabilityReasonCode, keyof CapabilityLabels['reasons']> = {
-  'agent-tools-disabled': 'agent-tools-disabled',
-  'agent-allowlist': 'agent-allowlist',
-  'tool-setting-disabled': 'tool-setting-disabled',
-  'name-over-provider-limit': 'name-over-provider-limit',
-  'environment-unsupported': 'environment-unsupported',
-  'runtime-denied': 'runtime-denied',
-  'server-disabled': 'server-disabled',
-  'server-unavailable': 'server-unavailable',
-  'delegation-disabled': 'delegation-disabled',
-  'skill-invalid': 'skill-invalid',
-  'skill-disabled': 'skill-disabled',
-  'skill-shadowed': 'skill-shadowed',
-  'skill-precedence-unverified': 'skill-precedence-unverified',
-  'skill-tool-disabled': 'skill-tool-disabled',
-};
-
 /**
  * Only the states that need explaining get a dot. `enabled` is the normal case:
  * a column of eighteen green dots said nothing the header's `18/21 enabled`
@@ -441,7 +424,7 @@ function reasonText(
   environment?: { name?: string; id?: string }
 ): string | undefined {
   if (!reason) return undefined;
-  const template = labels.reasons[REASON_LABEL_KEY[reason]];
+  const template = labels.reasons[reason];
   // The hub reports its own machine under a fixed English name, the same way
   // it reports any environment's name. Printing it inside a translated
   // sentence would leave "recusada por Local" for a pt-BR reader, so the one

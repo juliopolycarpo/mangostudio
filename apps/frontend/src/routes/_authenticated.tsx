@@ -203,21 +203,21 @@ function AuthenticatedLayout() {
         chats={app.chats}
         chatPaging={app.chatPaging}
         chatSearch={app.chatSearch}
-        onChatSearchTextChange={app.setChatSearchText}
+        onSearchTextChange={app.setChatSearchText}
         pinnedChat={app.pinnedChat}
         currentChatId={app.currentChatId}
         onSelectChat={app.handleSelectChat}
-        onUpdateChatTitle={(chatId, title) => void app.handleUpdateChatTitle(chatId, title)}
-        onDeleteChat={app.handleDeleteChat}
+        onUpdateChatTitle={(chatId, title) => void app.updateChat(chatId, { title })}
+        onDeleteChat={app.deleteChat}
         onNewChat={() => void app.handleNewChat()}
         contextCache={app.contextCache}
         gitSummaries={gitSummaries}
         onGitRowsInViewChange={setGitChatIdsInView}
         environmentAlertCount={environmentAlertCount}
-        isMobileSidebarOpen={isMobileSidebarOpen}
-        onMobileSidebarClose={() => setIsMobileSidebarOpen(false)}
-        chatSidebarWidth={app.settings.workspaceSettings.chatSidebarWidth}
-        onChatSidebarWidthChange={app.settings.setChatSidebarWidth}
+        isMobileOpen={isMobileSidebarOpen}
+        onMobileClose={() => setIsMobileSidebarOpen(false)}
+        width={app.settings.workspaceSettings.chatSidebarWidth}
+        onWidthChange={app.settings.setChatSidebarWidth}
       >
         <Header
           currentPage={activePage}
@@ -233,7 +233,7 @@ function AuthenticatedLayout() {
                 environmentId={app.currentEnvironmentId}
                 locked={app.isGenerating || chatHasTurns}
                 onEnvironmentChange={(environmentId) =>
-                  app.updateChatEnvironment(app.currentChatId as string, environmentId)
+                  app.updateChat(app.currentChatId as string, { environmentId })
                 }
               />
             ) : undefined

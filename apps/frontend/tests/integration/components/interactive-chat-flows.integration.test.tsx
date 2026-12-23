@@ -157,7 +157,7 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
       currentChatId: chatId,
       currentChat: { id: chatId, title: 'Existing chat', createdAt: 1, updatedAt: 1 },
       createChat: jest.fn(),
-      updateChatTitle: jest.fn(),
+      updateChat: jest.fn(),
       loadChats: jest.fn(),
     } as unknown as GenerationOptions['chats'],
     getActiveModel: () => 'test-model',

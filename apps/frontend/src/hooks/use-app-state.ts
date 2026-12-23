@@ -30,10 +30,8 @@ export function useAppState() {
   const runnerSelection = useRunnerSelection({
     currentChatId: chats.currentChatId,
     currentChat,
-    updateChatRunner: chats.updateChatRunner,
-    updateChatRunnerPermissions: chats.updateChatRunnerPermissions,
+    updateChat: chats.updateChat,
     defaultWorkdir: settings.workspaceSettings.defaultWorkdir,
-    updateChatWorkdir: chats.updateChatWorkdir,
     addRecentWorkdir: settings.addRecentWorkdir,
   });
 
@@ -51,7 +49,7 @@ export function useAppState() {
     // Handed the chat the pick was made in, and allowed to reject: the hook
     // coalesces a pick into one write and takes the selection back when that
     // write fails.
-    persist: chats.updateChatRunnerModelSelection,
+    persist: (chatId, runnerModelSelection) => chats.updateChat(chatId, { runnerModelSelection }),
   });
 
   // Read through a ref for the same reason the vendor options are: the send
@@ -148,15 +146,12 @@ export function useAppState() {
     openWorkdirPicker: runnerSelection.openWorkdirPicker,
     closeWorkdirPicker: runnerSelection.closeWorkdirPicker,
     selectWorkdir: runnerSelection.selectWorkdir,
-    updateChatEnvironment: chats.updateChatEnvironment,
+    updateChat: chats.updateChat,
+    deleteChat: chats.deleteChat,
     restrictToolsToWorkdirOverride: currentChat?.restrictToolsToWorkdir ?? null,
-    updateChatRestrictToolsToWorkdir: chats.updateChatRestrictToolsToWorkdir,
     handleNewChat: chatActions.handleNewChat,
     handleNewChatWithRunner: chatActions.handleNewChatWithRunner,
     handleNewChatInWorkdir: chatActions.handleNewChatInWorkdir,
-    handleUpdateChatModel: chatActions.handleUpdateChatModel,
-    handleUpdateChatTitle: chatActions.handleUpdateChatTitle,
-    handleDeleteChat: chatActions.handleDeleteChat,
     handleSelectChat: chatActions.handleSelectChat,
     handleNavigate: chatActions.handleNavigate,
     handleSubmit: generationControls.handleSubmit,

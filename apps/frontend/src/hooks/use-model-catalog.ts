@@ -1,5 +1,4 @@
-import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
-import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { client } from '../lib/api-client';
@@ -36,20 +35,11 @@ export const catalogQueryOptions = () =>
  * const canSend = isResolved && catalog.textModels.length > 0;
  */
 export function useModelCatalog() {
-  const queryClient = useQueryClient();
-
   const { data, isLoading, isPending, refetch } = useQuery(catalogQueryOptions());
 
   const refreshCatalog = useCallback(async () => {
     await refetch();
   }, [refetch]);
-
-  const setCatalog = useCallback(
-    (newData: ModelCatalogResponse) => {
-      queryClient.setQueryData(catalogKeys.all, newData);
-    },
-    [queryClient]
-  );
 
   return {
     catalog: data ?? (isPending ? LOADING_MODEL_CATALOG : EMPTY_MODEL_CATALOG),
@@ -57,6 +47,5 @@ export function useModelCatalog() {
     isResolved: data !== undefined,
     isLoading,
     refreshCatalog,
-    setCatalog,
   };
 }

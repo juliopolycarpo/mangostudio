@@ -228,7 +228,6 @@ Abra estes arquivos primeiro:
 - `apps/api/src/services/providers/gemini/image-generation.ts`
 - `apps/api/src/services/providers/openai/image-generation.ts`
 - `apps/frontend/src/features/gallery/GalleryPage.tsx`
-- `apps/frontend/src/features/generation/hooks/use-image-generation.ts`
 
 ## Feed De Atividade
 

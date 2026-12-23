@@ -200,7 +200,6 @@ describe('a tool row on a phone', () => {
             args: { path: '/a/b' },
             status: 'succeeded',
             result: null,
-            isPending: false,
           },
           {
             toolCallId: 'c2',
@@ -208,7 +207,6 @@ describe('a tool row on a phone', () => {
             args: { path: '/a/c' },
             status: 'succeeded',
             result: null,
-            isPending: false,
           },
         ]}
       />

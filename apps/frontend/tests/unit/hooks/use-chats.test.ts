@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { Chat, UpdateChatBody } from '@mangostudio/shared/chat';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import { NO_MORE_CHATS } from '../../../src/features/chat/chat-list-pages';
@@ -249,81 +249,47 @@ describe('useChats', () => {
     });
   });
 
-  describe('updateChatTitle', () => {
-    it('calls the update mutation with the new title', async () => {
+  describe('updateChat', () => {
+    it('sends the fields it is given to the update mutation', async () => {
       const { result } = renderHook(() => useChats());
 
       await act(async () => {
-        await result.current.updateChatTitle(CHAT_A.id, 'Renamed');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({ id: CHAT_A.id, updates: { title: 'Renamed' } });
-    });
-  });
-
-  describe('updateChatModel', () => {
-    it('calls the update mutation for textModel', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatModel(CHAT_A.id, 'textModel', 'gpt-4o');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { textModel: 'gpt-4o' },
-      });
-    });
-
-    it('calls the update mutation for imageModel', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatModel(CHAT_A.id, 'imageModel', 'dall-e-3');
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { imageModel: 'dall-e-3' },
-      });
-    });
-  });
-
-  describe('updateChatRunner', () => {
-    it('calls the update mutation with a mangostudio runner', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatRunner(CHAT_A.id, {
-          kind: 'mangostudio',
-          agentId: 'user:my-agent',
-        });
-      });
-
-      expect(mockUpdateChat).toHaveBeenCalledWith({
-        id: CHAT_A.id,
-        updates: { runner: { kind: 'mangostudio', agentId: 'user:my-agent' } },
-      });
-    });
-  });
-
-  describe('updateChatWorkdir', () => {
-    it('sets and clears the chat workdir through the update mutation', async () => {
-      const { result } = renderHook(() => useChats());
-
-      await act(async () => {
-        await result.current.updateChatWorkdir(CHAT_A.id, '/srv/projects/mango');
-        await result.current.updateChatWorkdir(CHAT_A.id, null);
+        await result.current.updateChat(CHAT_A.id, { title: 'Renamed' });
+        await result.current.updateChat(CHAT_A.id, { workdir: null });
       });
 
       expect(mockUpdateChat).toHaveBeenNthCalledWith(1, {
         id: CHAT_A.id,
-        updates: { workdir: '/srv/projects/mango' },
+        updates: { title: 'Renamed' },
       });
       expect(mockUpdateChat).toHaveBeenNthCalledWith(2, {
         id: CHAT_A.id,
         updates: { workdir: null },
       });
+    });
+
+    it.each([
+      { runner: { kind: 'external', targetId: 'codex' }, environmentId: 'env-remote' },
+      { workdir: '/srv/projects/mango', environmentId: 'env-remote' },
+    ] satisfies UpdateChatBody[])('writes %j in one request', async (updates) => {
+      const { result } = renderHook(() => useChats());
+
+      await act(async () => {
+        await result.current.updateChat(CHAT_A.id, updates);
+      });
+
+      expect(mockUpdateChat).toHaveBeenCalledTimes(1);
+      expect(mockUpdateChat).toHaveBeenCalledWith({ id: CHAT_A.id, updates });
+    });
+
+    it('is the same function on every render', () => {
+      const { result, rerender } = renderHook(() => useChats());
+      const { updateChat, createChat } = result.current;
+
+      rerender();
+
+      expect(result.current.updateChat).toBe(updateChat);
+      expect(result.current.createChat).toBe(createChat);
     });
   });
 

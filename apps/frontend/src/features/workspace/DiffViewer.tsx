@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
 import { useTheme } from '@/hooks/use-theme';
+import { resolveLanguageId } from '@/lib/code-languages';
 import type { CodeThemeId } from '@/lib/code-themes';
 import { retryStoppedHighlights } from '@/lib/highlight-retry';
 import { ICON_LG } from '@/lib/icon-sizes';
@@ -65,7 +66,7 @@ export function DiffViewer({
   const { t } = useI18n();
   const { resolvedCodeTheme } = useTheme();
   const query = useGitDiff(chatId, selection);
-  const language = inferLanguage(selection.path);
+  const language = resolveLanguageId(selection.path.split('.').at(-1) ?? '');
   // What the highlighter has actually loaded: the grammar and the theme the rows
   // may colour with. A newly chosen theme leaves the previous one in place until
   // its chunk arrives, so rows keep their colours instead of each throwing
@@ -240,46 +241,6 @@ function diffLineKey(lines: readonly GitDiffLine[], index: number): string {
 function tokenColor(color: string | undefined, tinted: boolean): string | undefined {
   if (!color || !tinted) return color;
   return `color-mix(in srgb, ${color} ${TINTED_TOKEN_SHARE}, var(--color-fg))`;
-}
-
-function inferLanguage(path: string): string | null {
-  const extension = path.split('.').at(-1)?.toLowerCase();
-  return (
-    (
-      {
-        bash: 'bash',
-        c: 'c',
-        cpp: 'cpp',
-        cs: 'csharp',
-        css: 'css',
-        diff: 'diff',
-        go: 'go',
-        htm: 'html',
-        html: 'html',
-        java: 'java',
-        js: 'javascript',
-        json: 'json',
-        jsonc: 'json',
-        jsx: 'jsx',
-        md: 'markdown',
-        php: 'php',
-        ps1: 'powershell',
-        py: 'python',
-        rb: 'ruby',
-        rs: 'rust',
-        sh: 'bash',
-        sql: 'sql',
-        svelte: 'svelte',
-        swift: 'swift',
-        ts: 'typescript',
-        tsx: 'tsx',
-        vue: 'vue',
-        xml: 'xml',
-        yaml: 'yaml',
-        yml: 'yaml',
-      } as const
-    )[extension ?? ''] ?? null
-  );
 }
 
 export type { DiffSelection };

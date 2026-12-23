@@ -274,7 +274,7 @@ async function renameChatFromPrompt({
 }): Promise<void> {
   const promptTitle = await createAutoChatTitle(prompt, chatTitleSettings, currentModel);
   if (promptTitle) {
-    await chats.updateChatTitle(chatId, promptTitle);
+    await chats.updateChat(chatId, { title: promptTitle });
   }
 }
 

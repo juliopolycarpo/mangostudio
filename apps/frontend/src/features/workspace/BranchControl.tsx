@@ -4,6 +4,7 @@ import { Check, ChevronDown, GitBranch, MoreHorizontal, Plus } from 'lucide-reac
 import { type FormEvent, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { FIELD_CLASS, Input } from '@/components/ui/Input';
 import { Menu, MenuItem } from '@/components/ui/Menu';
@@ -370,33 +371,23 @@ export function BranchControl({
       ) : null}
 
       {deleteTarget ? (
-        <Dialog
-          size="sm"
+        <ConfirmDialog
           title={
             deleteTarget.notMerged
               ? labels.deleteNotMergedTitle
               : labels.deleteTitle.replace('{branch}', deleteTarget.name)
           }
           description={deleteTarget.notMerged ? labels.deleteNotMergedHint : labels.deleteHint}
-          onClose={() => setDeleteTarget(null)}
-          footer={
-            <>
-              <Button type="button" variant="secondary" onClick={() => setDeleteTarget(null)}>
-                {labels.deleteCancel}
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                loading={deleteMutation.isPending}
-                onClick={() => void remove(deleteTarget.notMerged)}
-              >
-                {deleteTarget.notMerged ? labels.deleteNotMergedConfirm : labels.deleteConfirm}
-              </Button>
-            </>
+          confirmLabel={
+            deleteTarget.notMerged ? labels.deleteNotMergedConfirm : labels.deleteConfirm
           }
+          cancelLabel={labels.deleteCancel}
+          isPending={deleteMutation.isPending}
+          onConfirm={() => void remove(deleteTarget.notMerged)}
+          onCancel={() => setDeleteTarget(null)}
         >
           <DialogCodeBlock className="truncate">{deleteTarget.name}</DialogCodeBlock>
-        </Dialog>
+        </ConfirmDialog>
       ) : null}
 
       {blockedSwitch ? (

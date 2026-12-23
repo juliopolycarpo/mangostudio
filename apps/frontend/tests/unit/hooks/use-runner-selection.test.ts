@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
+import type { UpdateChatBody } from '@mangostudio/shared/chat';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import type { ChatWithContext } from '../../../src/features/chat/queries';
@@ -25,6 +26,35 @@ const CHAT: ChatWithContext = createMockChat({
   workdir: null,
 });
 
+type FieldWrite = (chatId: string, value: unknown) => Promise<void>;
+
+/**
+ * Stands in for `updateChat`, handing each write to the fake of the one field it
+ * carries. This hook never writes two fields together, so any other body fails.
+ */
+function fakeUpdateChat(writes: {
+  updateChatRunner: FieldWrite;
+  updateChatRunnerPermissions: FieldWrite;
+  updateChatWorkdir: FieldWrite;
+}) {
+  return (chatId: string, updates: UpdateChatBody): Promise<void> => {
+    const fields = Object.keys(updates);
+    const [field] = fields;
+    if (fields.length === 1 && field === 'runner') {
+      return writes.updateChatRunner(chatId, updates.runner);
+    }
+    if (fields.length === 1 && field === 'runnerPermissions') {
+      return writes.updateChatRunnerPermissions(chatId, updates.runnerPermissions);
+    }
+    if (fields.length === 1 && field === 'workdir') {
+      return writes.updateChatWorkdir(chatId, updates.workdir);
+    }
+    throw new Error(
+      `(updateChat): expected one of: runner, runnerPermissions, workdir | received: ${fields.join(', ')}`
+    );
+  };
+}
+
 describe('useRunnerSelection workdir binding', () => {
   const updateChatRunner = jest.fn(() => Promise.resolve());
   const updateChatRunnerPermissions = jest.fn(() => Promise.resolve());
@@ -41,9 +71,11 @@ describe('useRunnerSelection workdir binding', () => {
         currentChatId: CHAT.id,
         currentChat: CHAT,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -60,9 +92,11 @@ describe('useRunnerSelection workdir binding', () => {
         currentChatId: CHAT.id,
         currentChat: CHAT,
         defaultWorkdir: '',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -84,9 +118,11 @@ describe('useRunnerSelection workdir binding', () => {
         currentChatId: remote.id,
         currentChat: remote,
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -103,9 +139,11 @@ describe('useRunnerSelection workdir binding', () => {
         currentChatId: CHAT.id,
         currentChat: CHAT,
         defaultWorkdir: '',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -136,9 +174,11 @@ describe('useRunnerSelection workdir binding', () => {
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: { currentChat: null as ChatWithContext | null } }
@@ -177,9 +217,11 @@ describe('useRunnerSelection workdir binding', () => {
           currentChatId: CHAT.id,
           currentChat: props.currentChat,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: { currentChat: null as ChatWithContext | null } }
@@ -218,9 +260,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
         useRunnerSelection({
           ...props,
           defaultWorkdir,
-          updateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -260,9 +304,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
         useRunnerSelection({
           ...props,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner: rejectingUpdateChatRunner,
-          updateChatRunnerPermissions,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner: rejectingUpdateChatRunner,
+            updateChatRunnerPermissions,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -320,9 +366,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
         useRunnerSelection({
           ...props,
           defaultWorkdir: '/srv/projects/default',
-          updateChatRunner,
-          updateChatRunnerPermissions: rejecting,
-          updateChatWorkdir,
+          updateChat: fakeUpdateChat({
+            updateChatRunner,
+            updateChatRunnerPermissions: rejecting,
+            updateChatWorkdir,
+          }),
           addRecentWorkdir,
         }),
       { initialProps: EMPTY_STATE }
@@ -400,9 +448,11 @@ describe('useRunnerSelection agent selection', () => {
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -424,9 +474,11 @@ describe('useRunnerSelection agent selection', () => {
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );
@@ -454,9 +506,11 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
         currentChatId: CHAT.id,
         currentChat: { ...CHAT, workdir: '/srv/projects/bound' },
         defaultWorkdir: '/srv/projects/default',
-        updateChatRunner,
-        updateChatRunnerPermissions,
-        updateChatWorkdir,
+        updateChat: fakeUpdateChat({
+          updateChatRunner,
+          updateChatRunnerPermissions,
+          updateChatWorkdir,
+        }),
         addRecentWorkdir,
       })
     );

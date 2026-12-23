@@ -8,6 +8,7 @@ import { describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import { RevertFileChangesDialog } from '@/features/chat/components/RevertFileChangesDialog';
 
@@ -76,6 +77,15 @@ describe('RevertFileChangesDialog', () => {
     // The sentence would be false here: no row came from a before/after comparison.
     expect(document.body.textContent ?? '').not.toContain(labels.shellCaptureNote);
     expect(document.body.textContent ?? '').not.toMatch(/another program/i);
+  });
+
+  it('cannot be dismissed while the revert is running', async () => {
+    const onCancel = jest.fn();
+    render(<RevertFileChangesDialog isReverting onConfirm={jest.fn()} onCancel={onCancel} />);
+
+    expect(screen.getByRole('button', { name: labels.cancel })).toBeDisabled();
+    await userEvent.setup().keyboard('{Escape}');
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it('renders no warning when the caller has no preview to pass', () => {

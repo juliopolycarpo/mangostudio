@@ -24,9 +24,7 @@ describe('i18n provider-neutral copy', () => {
 
   it('provides generation error fallback labels', () => {
     expect(en.errors.textGenerationFailed).toBe('Failed to get a response. Please try again.');
-    expect(en.errors.imageGenerationFailed).toBe('Failed to generate image. Please try again.');
     expect(ptBR.errors.textGenerationFailed).toBe('Falha ao obter uma resposta. Tente novamente.');
-    expect(ptBR.errors.imageGenerationFailed).toBe('Falha ao gerar imagem. Tente novamente.');
   });
 
   it('provides accessibility labels', () => {

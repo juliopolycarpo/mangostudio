@@ -1,11 +1,11 @@
 # Image Generation
 
-MangoStudio supports image generation through two paths: the `generate_image` tool (called by models during text chats) and direct generation from the UI.
+MangoStudio supports image generation through two paths: the `generate_image` tool (called by models during text chats) and direct generation through `POST /api/generate`, for API clients. The Studio UI uses only the first.
 
 ## Architecture
 
 ```
-Frontend (GalleryPage, useImageGeneration)
+Frontend (chat turns, GalleryPage)
     │
     ▼
 API Routes
@@ -47,9 +47,9 @@ When the `generate_image` tool is invoked during a text chat turn:
 6. **Persistence** — `insertGeneratedImageArtifact()` stores each image's metadata in the `generated_images` table.
 7. **UI rendering** — The `GeneratedImagePart` component in the chat feed renders completed images.
 
-### 2. Direct Generation (UI-initiated)
+### 2. Direct Generation (API clients)
 
-When the user clicks "Generate Image" directly:
+When a client calls the endpoint directly:
 
 1. **Route** — `POST /api/generate` with required `chatId` and `prompt`; optional `model`, `imageQuality`, `referenceImageUrl`, `systemPrompt` and `promptSettings` (`GenerateImageBodySchema`).
 2. **Prompt composition** — System prompt rules are applied via `prompt-composer.ts`.

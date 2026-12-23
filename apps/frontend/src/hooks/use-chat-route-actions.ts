@@ -75,9 +75,9 @@ export function useChatRouteActions({
         const chat = await chats.createChat();
         try {
           if (environmentId !== undefined && environmentId !== chat.environmentId) {
-            await chats.updateChatRunnerOnEnvironment(chat.id, runner, environmentId);
+            await chats.updateChat(chat.id, { runner, environmentId });
           } else {
-            await chats.updateChatRunner(chat.id, runner);
+            await chats.updateChat(chat.id, { runner });
           }
           return true;
         } catch {
@@ -126,9 +126,9 @@ export function useChatRouteActions({
         const chat = await chats.createChat();
         try {
           if (environmentId !== chat.environmentId) {
-            await chats.updateChatWorkdirOnEnvironment(chat.id, workdir, environmentId);
+            await chats.updateChat(chat.id, { workdir, environmentId });
           } else {
-            await chats.updateChatWorkdir(chat.id, workdir);
+            await chats.updateChat(chat.id, { workdir });
           }
           return chat.id;
         } catch {
@@ -149,33 +149,12 @@ export function useChatRouteActions({
     [addRecentWorkdir, chats, holdWorkdirDefault, navigate, t, toast]
   );
 
-  const handleUpdateChatModel = useCallback(
-    async (chatId: string, model: string) => {
-      await chats.updateChatModel(chatId, 'textModel', model);
-    },
-    [chats]
-  );
-
   const handleSelectChat = useCallback(
     (chatId: string) => {
       chats.selectChat(chatId);
       void navigate({ to: '/' });
     },
     [chats, navigate]
-  );
-
-  const handleUpdateChatTitle = useCallback(
-    async (chatId: string, title: string) => {
-      await chats.updateChatTitle(chatId, title);
-    },
-    [chats]
-  );
-
-  const handleDeleteChat = useCallback(
-    async (chatId: string) => {
-      await chats.deleteChat(chatId);
-    },
-    [chats]
   );
 
   const handleNavigate = useCallback(
@@ -200,10 +179,7 @@ export function useChatRouteActions({
     handleNewChat,
     handleNewChatWithRunner,
     handleNewChatInWorkdir,
-    handleUpdateChatModel,
     handleSelectChat,
-    handleUpdateChatTitle,
-    handleDeleteChat,
     handleNavigate,
   };
 }

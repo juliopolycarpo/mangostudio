@@ -1,13 +1,11 @@
 /**
- * Confirmation dialog for reverting one assistant message's file mutations
- * (mirrors the settings delete dialogs).
+ * Confirmation dialog for reverting one assistant message's file mutations.
  */
 
 import type { UncheckpointedWriteSource } from '@mangostudio/shared/file-checkpoints';
 
-import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { Dialog } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useI18n } from '@/hooks/use-i18n';
 
 import { uncheckpointedWarning } from '../lib/uncheckpointed-copy';
@@ -38,24 +36,17 @@ export function RevertFileChangesDialog({
   const warning = uncheckpointedWarning(uncheckpointedSources ?? [], labels);
 
   return (
-    <Dialog
-      size="sm"
+    <ConfirmDialog
       title={labels.confirmTitle}
       description={labels.confirmBody}
-      onClose={onCancel}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onCancel}>
-            {labels.cancel}
-          </Button>
-          <Button variant="danger" loading={isReverting} onClick={onConfirm}>
-            {labels.confirmAction}
-          </Button>
-        </>
-      }
+      confirmLabel={labels.confirmAction}
+      cancelLabel={labels.cancel}
+      isPending={isReverting}
+      onConfirm={onConfirm}
+      onCancel={onCancel}
     >
       {warning && <Callout tone="warning" title={warning} />}
       {includesShellCapture && <Callout tone="warning" title={labels.shellCaptureNote} />}
-    </Dialog>
+    </ConfirmDialog>
   );
 }
