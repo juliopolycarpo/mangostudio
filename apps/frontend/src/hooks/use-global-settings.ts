@@ -674,15 +674,11 @@ export function useGlobalSettings() {
   }, [saveSettings]);
 
   const globalTextSystemPrompt = settings.promptSettings.textSystemPrompt;
-  const globalImageSystemPrompt = settings.promptSettings.imageSystemPrompt;
 
   return {
     isLoading,
     error,
     globalTextSystemPrompt,
-    setGlobalTextSystemPrompt: setTextSystemPrompt,
-    globalImageSystemPrompt,
-    setGlobalImageSystemPrompt: setImageSystemPrompt,
     promptSettings: settings.promptSettings,
     setTextSystemPrompt,
     setImageSystemPrompt,

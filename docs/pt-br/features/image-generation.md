@@ -1,11 +1,11 @@
 # Geração De Imagem
 
-O MangoStudio suporta geração de imagem por dois caminhos: a tool `generate_image`, chamada por modelos durante chats de texto, e a geração direta iniciada pela UI.
+O MangoStudio suporta geração de imagem por dois caminhos: a tool `generate_image`, chamada por modelos durante chats de texto, e a geração direta por `POST /api/generate`, para clientes da API. A UI do Studio usa só o primeiro.
 
 ## Arquitetura
 
 ```
-Frontend (GalleryPage, useImageGeneration)
+Frontend (turnos de chat, GalleryPage)
     │
     ▼
 Rotas da API
@@ -47,9 +47,9 @@ Quando a tool `generate_image` é invocada em um turno de chat de texto:
 6. **Persistência** — `insertGeneratedImageArtifact()` armazena os metadados de cada imagem na tabela `generated_images`.
 7. **Renderização na UI** — O componente `GeneratedImagePart` no feed do chat renderiza as imagens concluídas.
 
-### 2. Geração direta (iniciada pela UI)
+### 2. Geração direta (clientes da API)
 
-Quando o usuário clica em "Generate Image" diretamente:
+Quando um cliente chama o endpoint diretamente:
 
 1. **Rota** — `POST /api/generate` com `chatId` e `prompt` obrigatórios; `model`, `imageQuality`, `referenceImageUrl`, `systemPrompt` e `promptSettings` opcionais (`GenerateImageBodySchema`).
 2. **Composição do prompt** — System prompt rules são aplicadas via `prompt-composer.ts`.

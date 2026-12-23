@@ -79,42 +79,6 @@ describe('appendOptimisticMessages', () => {
   });
 });
 
-describe('replaceOptimisticMessages', () => {
-  it('replaces matching ids with new messages on a warm cache', () => {
-    const old = makeMessage('m-old', 'Old');
-    const { result } = renderOptimistic();
-
-    act(() => {
-      result.current.queryClient.setQueryData(messageKeys.list('test-chat'), makeCache([old]));
-    });
-
-    const replacement = makeMessage('m-new', 'New');
-    act(() => {
-      result.current.replaceOptimisticMessages('test-chat', ['m-old'], [replacement]);
-    });
-
-    const cache = result.current.queryClient.getQueryData<MessagesCache>(
-      messageKeys.list('test-chat')
-    );
-    expect(cache?.pages[0]?.messages).toHaveLength(1);
-    expect(cache?.pages[0]?.messages[0]?.id).toBe('m-new');
-  });
-
-  it('seeds a cold cache with the replacement messages', () => {
-    const { result } = renderOptimistic();
-
-    const replacement = makeMessage('m-seed', 'Seeded');
-    act(() => {
-      result.current.replaceOptimisticMessages('test-chat', ['m-missing'], [replacement]);
-    });
-
-    const cache = result.current.queryClient.getQueryData<MessagesCache>(
-      messageKeys.list('test-chat')
-    );
-    expect(cache?.pages[0]?.messages[0]?.id).toBe('m-seed');
-  });
-});
-
 describe('updateOptimisticMessage', () => {
   it('applies partial updates to a matching message in the cache', () => {
     const msg = makeMessage('m-upd', 'Original');

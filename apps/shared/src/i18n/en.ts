@@ -1908,9 +1908,7 @@ export const messages: CoreMessages = {
 
   errors: {
     unknown: 'An unknown error occurred',
-    referenceImageUploadFailed: 'Failed to upload reference image. Please try again.',
     textGenerationFailed: 'Failed to get a response. Please try again.',
-    imageGenerationFailed: 'Failed to generate image. Please try again.',
     imageGenerationInterrupted: 'The turn was interrupted before this image was generated.',
     // Autosave can fail from any page that toggles a setting, so these stay out of the
     // deferred `settings` namespace.

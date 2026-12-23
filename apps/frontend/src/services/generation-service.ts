@@ -1,11 +1,5 @@
-/* global console */
-
 import type { ExternalReviewTarget } from '@mangostudio/shared/external-agents';
-import type {
-  GenerateImageBody,
-  GenerateImageResponse,
-  RespondStreamBody,
-} from '@mangostudio/shared/generation';
+import type { RespondStreamBody } from '@mangostudio/shared/generation';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import { SSE_FRAME_MAX_CHARS } from '@mangostudio/shared/streaming/limits';
 import { DelimitedTextSplitter } from '@mangostudio/shared/utils/delimited-text-splitter';
@@ -13,28 +7,9 @@ import { DelimitedTextSplitter } from '@mangostudio/shared/utils/delimited-text-
 import { getApiBaseUrl } from '../lib/api-base-url';
 import { client } from '../lib/api-client';
 import { ExternalRefusalError, type ExternalRefusalFields } from '../lib/external-refusal-error';
-import { ApiError, unwrapApi } from '../lib/utils';
+import { ApiError } from '../lib/utils';
 
-export type GenerateImageRequest = Omit<GenerateImageBody, 'model'> & { model: string };
 export type RespondTextRequest = RespondStreamBody;
-
-export async function uploadReferenceImage(file: File): Promise<string | null> {
-  try {
-    const { data, error } = await client.api.upload.post({ image: file });
-    if (error) {
-      console.error('Failed to upload reference image', error);
-      return null;
-    }
-    return (data as { imageUrl?: string } | null | undefined)?.imageUrl ?? null;
-  } catch (error) {
-    console.error('Failed to upload reference image', error);
-    return null;
-  }
-}
-
-export function generateImage(request: GenerateImageRequest): Promise<GenerateImageResponse> {
-  return unwrapApi(client.api.generate.post(request));
-}
 
 export type { StreamChunk };
 

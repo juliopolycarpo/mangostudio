@@ -38,30 +38,6 @@ export function useOptimisticMessages() {
     [queryClient]
   );
 
-  const replaceOptimisticMessages = useCallback(
-    (chatId: string, oldIds: string[], newMessages: Message[]) => {
-      queryClient.setQueryData<MessagesCache>(messageKeys.list(chatId), (oldData) => {
-        if (!oldData) {
-          return {
-            pages: [{ messages: newMessages, nextCursor: null }],
-            pageParams: [null],
-          };
-        }
-
-        const newPages = oldData.pages.map((page) => {
-          const filtered = page.messages.filter((m) => !oldIds.includes(m.id));
-          return {
-            ...page,
-            messages: page === oldData.pages[0] ? [...filtered, ...newMessages] : filtered,
-          };
-        });
-
-        return { ...oldData, pages: newPages };
-      });
-    },
-    [queryClient]
-  );
-
   const updateOptimisticMessage = useCallback(
     (chatId: string, msgId: string, updates: Partial<Message>) => {
       queryClient.setQueryData<MessagesCache>(messageKeys.list(chatId), (oldData) =>
@@ -71,5 +47,5 @@ export function useOptimisticMessages() {
     [queryClient]
   );
 
-  return { appendOptimisticMessages, replaceOptimisticMessages, updateOptimisticMessage };
+  return { appendOptimisticMessages, updateOptimisticMessage };
 }
