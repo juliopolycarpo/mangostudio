@@ -70,7 +70,7 @@ futures-util = { workspace = true, features = ["alloc"] }
 # The CSPRNG behind `generate_serve_token` (see the `base64` comment above).
 # Shares 0.4 with rand 0.10 (tungstenite's frame-masking key), so it
 # adds no new version for `cargo deny`'s duplicate check to catch either. The
-# graph still holds three majors: ring 0.17's RNG shim pins 0.2 and
+# graph still holds three majors: ring 0.17 (via the mango-agent crates) pins 0.2 and
 # jsonschema's `ahash` pins 0.3 — see `deny.toml`.
 getrandom = { version = "0.4", default-features = false }
 # `fs.glob` uses its brace, character-class, and recursive-wildcard parser,
