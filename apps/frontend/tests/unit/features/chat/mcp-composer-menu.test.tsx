@@ -172,7 +172,8 @@ describe('McpComposerMenu', () => {
     renderMenu();
     await openMenu();
 
-    expect(screen.getByRole('status')).toHaveTextContent('Loading…');
+    // Awaited: the panel body is a lazy chunk, still cold when this case runs first.
+    expect(await screen.findByRole('status')).toHaveTextContent('Loading…');
     expect(screen.queryByText('Your MCP servers expose no prompts or resources.')).toBeNull();
 
     release();

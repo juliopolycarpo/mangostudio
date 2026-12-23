@@ -108,9 +108,11 @@ describe('ChatPage folder picker', () => {
   it('draws the picker once its chunk arrives, when it is open', async () => {
     // Rendered and settled inside `act`: the chunk arrives and the dialog's
     // directory listing resolves after the synchronous render, and updates
-    // outside `act` print a warning on a green test.
+    // outside `act` print a warning on a green test. The chunk is awaited by
+    // name: when this case runs first, evaluating it can outlast the 50 ms.
     await act(async () => {
       renderChatPage({ isWorkdirPickerOpen: true, workdir: '/srv/projects' });
+      await import('../../../src/features/workspace/WorkdirPickerDialog');
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
 

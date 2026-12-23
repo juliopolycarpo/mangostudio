@@ -5,7 +5,7 @@
  * keeps its console.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { InstallStreamEvent } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -110,13 +110,13 @@ describe('InstallAction', () => {
   }
 
   beforeEach(() => {
+    // Reset here and not in an `afterEach`: that one runs while the previous
+    // test's card is still mounted, and a request the card makes before
+    // `bun.setup.ts` unmounts it would be counted against this test.
+    fetchMock.mockReset();
     // `vi.stubGlobal` has no Bun equivalent. `bun.setup.ts` reinstates its
     // unreachable `fetch` after every test, so a plain assignment cannot leak.
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-  });
-
-  afterEach(() => {
-    fetchMock.mockReset();
   });
 
   it('renders the copyable command and issues no request when a guard refuses', async () => {

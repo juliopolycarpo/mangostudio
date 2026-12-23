@@ -68,10 +68,7 @@ export function createFetchScenario() {
   const originalFetch = globalThis.fetch;
   const responses = new Map<FetchScenarioKey, FetchScenarioResponse>();
   const networkFailures = new Set<FetchScenarioKey>();
-  // `jest.fn` is generic over the implementation it wraps, so it satisfies the
-  // declared surface structurally but not nominally. `FetchScenarioMock` is
-  // what the scenario's consumers are held to.
-  const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+  const respondFromRegistry: FetchImplementation = (input, init) => {
     const method = getRequestMethod(input, init);
     const url = getRequestUrl(input);
     const key = `${method} ${url.pathname}${url.search}` as FetchScenarioKey;
@@ -100,7 +97,11 @@ export function createFetchScenario() {
         },
       })
     );
-  }) as unknown as FetchScenarioMock;
+  };
+  // `jest.fn` is generic over the implementation it wraps, so it satisfies the
+  // declared surface structurally but not nominally. `FetchScenarioMock` is
+  // what the scenario's consumers are held to.
+  const fetchMock = jest.fn(respondFromRegistry) as unknown as FetchScenarioMock;
 
   return {
     fetchMock,
@@ -140,7 +141,9 @@ export function createFetchScenario() {
     },
 
     /**
-     * Restores the previous global fetch implementation.
+     * Restores the previous global fetch implementation and forgets everything
+     * one test gave the scenario: its responses, its recorded calls, and an
+     * implementation it swapped in through `fetchMock.mockImplementation`.
      */
     restore() {
       responses.clear();
@@ -148,8 +151,10 @@ export function createFetchScenario() {
       // `mockClear`, not `mockReset`: under `bun test` a reset strips the
       // implementation `jest.fn(impl)` was given, so the second test in a file
       // would get a `fetch` that returns `undefined` and every request after
-      // it fails.
+      // it fails. Clearing alone keeps a swapped implementation, which would
+      // then answer for whichever test runs next, so the registry goes back in.
       fetchMock.mockClear();
+      fetchMock.mockImplementation(respondFromRegistry);
       globalThis.fetch = originalFetch;
     },
   };
