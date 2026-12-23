@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { link, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -13,6 +13,7 @@ import {
   writeRuntimeCacheFile,
 } from '../../../../src/modules/environments/domain/runtime-release-fetch';
 import { resolveRuntimeRelease } from '../../../../src/modules/environments/domain/runtime-release-resolution';
+import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 import { FAKE_RUNTIME_CACHE_ROOT, recordingCacheFs } from '../../../support/runtime-cache-fs';
 
 /**
@@ -435,7 +436,7 @@ describe('the default runtime cache writer', () => {
       expect((await stat(path)).mode).toBe((await stat(oldFile)).mode);
       expect((await readdir(root)).sort()).toEqual(['mangostudio-runtime', 'old-file']);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeFixtureDir({ role: 'runtime-cache-writer', path: root });
     }
   });
 
@@ -447,7 +448,7 @@ describe('the default runtime cache writer', () => {
       expect(await readRuntimeCacheFile(path)).toEqual(new TextEncoder().encode('bytes'));
       expect(await readRuntimeCacheFile(join(root, 'absent'))).toBeNull();
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeFixtureDir({ role: 'runtime-cache-writer', path: root });
     }
   });
 });
