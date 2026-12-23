@@ -33,18 +33,18 @@ import { streamAnthropicAgentTurn } from './stream';
 import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
 
 /**
- * Canonical fallback model IDs confirmed against the installed @anthropic-ai/sdk types.
- * Update here when Anthropic releases newer stable snapshots.
+ * Models offered when the vendor's list cannot be read, so each must still be
+ * served: https://platform.claude.com/docs/en/about-claude/model-deprecations
  */
 const ANTHROPIC_FALLBACK_MODELS = {
-  primaryText: 'claude-sonnet-4-5-20250929',
-  fastText: 'claude-haiku-4-5-20251001',
+  primaryText: 'claude-sonnet-5-6',
+  fastText: 'claude-haiku-5-5',
 } as const;
 
 const FALLBACK_MODELS: ModelInfo[] = [
   {
     modelId: ANTHROPIC_FALLBACK_MODELS.primaryText,
-    displayName: 'Claude Sonnet 4.5',
+    displayName: 'Claude Sonnet 5.6',
     provider: 'anthropic',
     capabilities: {
       text: true,
@@ -61,18 +61,18 @@ const FALLBACK_MODELS: ModelInfo[] = [
   },
   {
     modelId: ANTHROPIC_FALLBACK_MODELS.fastText,
-    displayName: 'Claude Haiku 4.5',
+    displayName: 'Claude Haiku 5.5',
     provider: 'anthropic',
     capabilities: {
       text: true,
       image: false,
       streaming: true,
-      reasoning: false,
+      reasoning: true,
       tools: true,
       statefulContinuation: false,
       promptCaching: true,
       parallelToolCalls: false,
-      reasoningWithTools: false,
+      reasoningWithTools: true,
       structuredOutput: false,
     },
   },

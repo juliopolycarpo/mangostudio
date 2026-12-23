@@ -109,6 +109,27 @@ describe('a provider lists its models again soon after a failed listing', () => 
     expect(recovered.map((model) => model.modelId)).toContain('listed-by-vendor');
   });
 
+  it('stands in for the Anthropic list with served models that offer reasoning', async () => {
+    const user = await insertTestUser();
+    await insertConnector('anthropic', user.id, 'only');
+    // SDK clients are cached by key and keep the fetch they were built with.
+    process.env.ANTHROPIC_API_KEY_LISTING_RECOVERY = 'sk-listing-stand-ins';
+    const hosts = createFakeModelHosts({ 'api.anthropic.com': [] });
+    globalThis.fetch = hosts.fetch;
+    hosts.down.add('api.anthropic.com');
+
+    const standIns = await anthropicProvider.listModels(user.id);
+
+    // `claude-sonnet-4-5` was retired on 2026-11-30: a request to it gets a 404.
+    expect(standIns.map((model) => model.modelId)).toEqual([
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+    ]);
+    for (const { modelId, capabilities } of standIns) {
+      expect(capabilities, modelId).toMatchObject({ reasoning: true, reasoningWithTools: true });
+    }
+  });
+
   it('recovers the Gemini list', async () => {
     const user = await insertTestUser();
     await insertConnector('gemini', user.id, 'only');

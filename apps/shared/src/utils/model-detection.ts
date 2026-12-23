@@ -34,7 +34,7 @@ const REASONING_MODEL_PATTERNS: RegExp[] = [
   /^gpt-oss/, // OpenAI open-weight reasoning models
   /^codex-/, // OpenAI Codex models (codex-mini-latest, ...)
   /^claude-3-[57]-sonnet/, // Anthropic Claude 3.5 / 3.7 Sonnet (extended thinking)
-  /^claude-(?:sonnet|opus|haiku|fable)-(?:[4-9]|\d{2,})/, // Anthropic Sonnet/Opus/Haiku/Fable 4+
+  /^claude-(?:sonnet|opus|haiku|fable|mythos)-(?:[4-9]|\d{2,})/, // Anthropic named families 4+
   /^gemini-(?:2\.[5-9]|[3-9]\.)/, // Google Gemini 2.5+ (thinking models)
   /^deepseek-v4/, // DeepSeek V4 thinking-capable models
   /^deepseek-r1/, // DeepSeek R1
