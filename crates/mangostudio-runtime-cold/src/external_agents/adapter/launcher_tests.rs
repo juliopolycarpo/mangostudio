@@ -819,10 +819,10 @@ mod unix {
     async fn interrupt_delivers_sigint_to_a_running_child() {
         let directory = scratch_dir("agent-launcher-interrupt");
         let ready = directory.join("ready");
-        let body = format!(
-            "trap 'exit 42' INT\ntouch {}\nwhile :; do sleep 0.05; done",
-            ready.display()
-        );
+        // No trap and no foreground child of the shell: macOS's `/bin/sh` is bash 3.2, which can
+        // drop a trapped SIGINT that arrives between two foreground commands and then run on.
+        // `exec` leaves one process whose default action is to die of the signal.
+        let body = format!(": > {}\nexec sleep 60", ready.display());
         let program = script(&directory, &body);
         let process = start(
             &launcher(),
@@ -837,9 +837,9 @@ mod unix {
         );
         let status = wait(&process).await;
         assert_eq!(
-            status.code,
-            Some(42),
-            "expected the SIGINT trap's exit code 42 | received {status:?}"
+            status.signal,
+            Some(libc::SIGINT),
+            "expected the child ended by SIGINT | received {status:?}"
         );
     }
 
@@ -861,7 +861,7 @@ mod unix {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success() && stdout.contains("1 passed"),
-            "expected a child to trap the SIGINT sent while the runtime ignores it | received {}:\n{stdout}\n{stderr}",
+            "expected SIGINT to end a child when sent while the runtime ignores it | received {}:\n{stdout}\n{stderr}",
             output.status,
         );
     }
