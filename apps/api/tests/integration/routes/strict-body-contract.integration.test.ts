@@ -263,14 +263,31 @@ const allBodyRoutes = bodyRoutes();
 const routes = allBodyRoutes.filter((route) => !containsFile(route.schema));
 const openKeys = new Set(Object.values(OPEN_BODY_ROUTES).flatMap((group) => group.routes));
 
-/** What the form-encoded cases judged, for the coverage floor asserted after them. */
-const formCoverage: Record<
-  (typeof FORM_ENCODINGS)[number],
-  { covered: string[]; skipped: string[] }
-> = {
-  urlencoded: { covered: [], skipped: [] },
-  multipart: { covered: [], skipped: [] },
-};
+const formSupport = new Map<string, Promise<boolean>>();
+
+/**
+ * Whether the route takes its baseline body in this form encoding. A baseline
+ * the encoding cannot carry (a nested value the schema wants as an object, a
+ * field the parser does not take) is refused by validation or by the parser
+ * regardless of any unknown field, so a 422 or 415 for it proves nothing.
+ *
+ * Asked once per route and encoding, by whichever test needs it first, so the
+ * coverage floor holds in any test order.
+ */
+function carriesBaseline(
+  route: BodyRoute,
+  encoding: (typeof FORM_ENCODINGS)[number]
+): Promise<boolean> {
+  const key = `${encoding} ${route.key}`;
+  let answer = formSupport.get(key);
+  if (!answer) {
+    answer = send(route, baselineFor(route), encoding).then(
+      ({ status }) => status !== 422 && status !== 415
+    );
+    formSupport.set(key, answer);
+  }
+  return answer;
+}
 
 /**
  * Closed routes whose baseline survives being written as a form, measured when
@@ -370,20 +387,10 @@ describe('request bodies reject unknown fields (route table contract)', () => {
 
       for (const encoding of FORM_ENCODINGS) {
         it(`answers the unknown field in a ${encoding} body the same way`, async () => {
-          const baseline = baselineFor(route);
-          const accepted = await send(route, baseline, encoding);
-          // A baseline this encoding cannot carry (a nested value the schema
-          // wants as an object, a field the parser does not take) is refused
-          // by validation or by the parser regardless of any unknown field, so
-          // a 422 or 415 for it proves nothing and the route is left out.
-          if (accepted.status === 422 || accepted.status === 415) {
-            formCoverage[encoding].skipped.push(route.key);
-            return;
-          }
-          formCoverage[encoding].covered.push(route.key);
+          if (!(await carriesBaseline(route, encoding))) return;
           await expectRejectedAsInvalidBody(
             route,
-            withUnknownFieldAt(baseline, []),
+            withUnknownFieldAt(baselineFor(route), []),
             `top level, ${encoding}`,
             encoding
           );
@@ -392,12 +399,15 @@ describe('request bodies reject unknown fields (route table contract)', () => {
     });
   }
 
-  it('reaches both form encodings on a meaningful share of the closed routes', () => {
-    // Filled by the per-route cases above, which run first in file order. A
-    // route is only skipped when its baseline cannot be written as a form; if
+  it('reaches both form encodings on a meaningful share of the closed routes', async () => {
+    // A route is only skipped when its baseline cannot be written as a form; if
     // that became most routes the matrix would pass while proving nothing.
     for (const encoding of FORM_ENCODINGS) {
-      const { covered, skipped } = formCoverage[encoding];
+      const covered: string[] = [];
+      const skipped: string[] = [];
+      for (const route of closedRoutes) {
+        ((await carriesBaseline(route, encoding)) ? covered : skipped).push(route.key);
+      }
       expect(
         covered.length,
         `${encoding}: expected at least ${MIN_FORM_COVERAGE} closed routes judged | covered ${covered.length}, skipped ${skipped.join(', ')}`
