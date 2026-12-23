@@ -1,7 +1,11 @@
 import { type Dirent, readdirSync, rmSync } from 'node:fs';
 import { basename, extname, relative, resolve } from 'node:path';
 
-import type { AgentProfile, UserAgentId } from '@mangostudio/shared/agents';
+import {
+  type AgentProfile,
+  serializeAgentMarkdown,
+  type UserAgentId,
+} from '@mangostudio/shared/agents';
 
 import { getConfig } from '../../../lib/config';
 import {
@@ -11,7 +15,7 @@ import {
   writeFileAtomic,
 } from '../../../lib/safe-file';
 import { AgentSettingsError, slugFromAgentId, userAgentIdFromSlug } from '../domain/agent-profile';
-import { parseAgentMarkdownProfile, serializeAgentMarkdown } from './agent-markdown-parser';
+import { parseAgentMarkdownProfile } from './agent-markdown-parser';
 
 const MAX_AGENT_MARKDOWN_BYTES = 256 * 1024;
 

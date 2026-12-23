@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 
-import type { AgentId, AgentProfile } from '@mangostudio/shared/agents';
-
 import {
-  parseAgentMarkdownProfile,
+  type AgentId,
+  type AgentProfile,
   serializeAgentMarkdown,
-} from '../../../agents/application/agent-markdown-parser';
+} from '@mangostudio/shared/agents';
+
+import { parseAgentMarkdownProfile } from '../../../agents/application/agent-markdown-parser';
 
 export class AgentProfileDbAdapterError extends Error {
   constructor(
