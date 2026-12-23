@@ -3,7 +3,8 @@
  * Wraps a provider's listModels() call with TTL caching, deduplication of concurrent
  * fetches, and a fallback value for when the fetch fails.
  */
-import { setBounded } from '../../../lib/bounded-map';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
+
 import type { ModelInfo } from '../types';
 import { ProviderApiKeyMissingError } from './secret-service';
 

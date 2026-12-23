@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { setBounded } from '../../../src/lib/bounded-map';
+import { setBounded } from '../../src/utils/bounded-map';
 
 /**
  * The eviction shared by the external command catalog and the account-limits

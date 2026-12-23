@@ -7,8 +7,8 @@
 import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
 import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 import type { ProviderType } from '@mangostudio/shared/types';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
-import { setBounded } from '../../lib/bounded-map';
 import { parseStringArray } from '../../utils/json';
 import { listAllSecretMetadata } from '../secret-store/metadata';
 import { MODEL_LIST_RETRY_MS } from './core/model-cache';

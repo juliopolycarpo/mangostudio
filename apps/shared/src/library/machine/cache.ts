@@ -1,3 +1,4 @@
+import { setBounded } from '../../utils/bounded-map';
 import type { LibraryInvalidReason } from '../index';
 
 export interface CachedInstanceDisplay {
@@ -33,16 +34,6 @@ export const LIBRARY_SCAN_CACHE_TTL_MS = 2_000;
  */
 const MAX_INSTANCE_HASH_ENTRIES = 4_096;
 const MAX_SCAN_ENTRIES = 32;
-
-function setBounded<K, V>(entries: Map<K, V>, key: K, value: V, maxEntries: number): void {
-  entries.delete(key);
-  entries.set(key, value);
-  while (entries.size > maxEntries) {
-    const oldest = entries.keys().next();
-    if (oldest.done) break;
-    entries.delete(oldest.value);
-  }
-}
 
 /**
  * Keeps byte hashes stable across scans and coalesces concurrent matrix loads.

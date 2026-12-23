@@ -18,8 +18,8 @@
 import { createHash } from 'node:crypto';
 
 import { REPO_KEY_MAX_LENGTH } from '@mangostudio/shared/realtime';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
-import { setBounded } from '../../../lib/bounded-map';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import type { GitRuntimeSelection } from '../infrastructure/git-cli';
 import { resolveRepoLockScope as resolveRepoLockScopeDefault } from './git-mutation-lock';
