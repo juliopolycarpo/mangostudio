@@ -24,6 +24,10 @@ test.skipIf(!platform || platform.startsWith('windows') || platform.endsWith('-m
       const result = Bun.spawnSync([hub], { stdout: 'pipe', stderr: 'pipe', timeout: 5000 });
       expect(result.exitCode, result.stderr.toString()).toBe(0);
       expect(result.stdout.toString().trim()).toBe('root-config');
+      expect(
+        existsSync(fake.leakedEnvironment),
+        "expected the app to be captured without this machine's environment | received: NATIVE_BUILD_FAKE_SECRET"
+      ).toBe(false);
       const receipt = JSON.parse(
         readFileSync(join(fake.root, '.mango/hub-builds', `${platform}.json`), 'utf8')
       );

@@ -273,7 +273,8 @@ Six producers run directly on matching Linux glibc, macOS and Windows x64/arm64
 runners. Two more run in Alpine on matching Linux x64/arm64 runners for musl.
 `scripts/compile-hub.ts` compiles the hub with `Bun.build`: AOT, trim with the
 features of `scripts/lib/hub-trim.ts` removed, ESM, external source maps, and
-minification in production; Elysia AOT is not enabled. A foreign native target fails before
+minification in production, with the app's routes compiled by
+[Elysia's build plugin](tooling.md#elysia-build-time-aot). A foreign native target fails before
 frontend or runtime work. Shipping builds require native compiler records.
 Bytecode remains an explicit fallback for standalone builds.
 

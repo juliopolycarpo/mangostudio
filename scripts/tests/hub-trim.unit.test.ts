@@ -51,6 +51,13 @@ describe('findTrimmedFeatureUses', () => {
     ['intl-segmenter', 'new Intl.Segmenter("en");'],
     ['s3', 'fetch("s3://bucket/key");'],
     ['html-rewriter', 'new HTMLRewriter().transform(page);'],
+    ['interpreter', 'const add = new Function("a", "b", "return a + b");'],
+    ['interpreter', 'return new globalThis.Function(...args);'],
+    ['interpreter', 'return Function("d", source)(d);'],
+    ['interpreter', 'eval(source);'],
+    ['interpreter', 'const F = Function;'],
+    ['interpreter', 'const run = globalThis.eval;'],
+    ['interpreter', 'new Worker(source, { eval: true });'],
   ] as const)('reports %s for: %s', (feature, line) => {
     expect(findTrimmedFeatureUses(`// src/used.ts\n${line}`, [feature])).toEqual([
       { feature, module: 'src/used.ts', line },
@@ -66,6 +73,9 @@ describe('findTrimmedFeatureUses', () => {
     ['image', 'const { Image } = window;'],
     ['ffi', 'console.log("bun:ffi is not loaded");'],
     ['profiler', 'import x from "v8-tools";'],
+    ['interpreter', 'function Function(args) {} type.Function([]); fn.function(args);'],
+    ['interpreter', 'canEvaluate(); regexp.eval(); value instanceof Function;'],
+    ['interpreter', 'if (kind === Function) return; const type = Functional;'],
   ] as const)('does not report %s for: %s', (feature, line) => {
     expect(findTrimmedFeatureUses(line, [feature])).toEqual([]);
   });
@@ -91,6 +101,20 @@ describe('findTrimmedFeatureUses', () => {
     expect(findTrimmedFeatureUses(bundle, ['sql']).map(({ module }) => module)).toEqual([
       '../../node_modules/.bun/a@1.0.0/node_modules/a/index.js',
       'src/b.ts',
+    ]);
+  });
+
+  test('lets the packages the Elysia build captures keep their code generators', () => {
+    const generator = 'return new Function(source);';
+    const bundle = ['elysia', 'typebox', 'exact-mirror', 'elysia-lookalike']
+      .map(
+        (name) =>
+          `// ../../node_modules/.bun/${name}@1.0.0/node_modules/${name}/index.mjs\n${generator}`
+      )
+      .join('\n');
+
+    expect(findTrimmedFeatureUses(bundle, ['interpreter']).map(({ module }) => module)).toEqual([
+      '../../node_modules/.bun/elysia-lookalike@1.0.0/node_modules/elysia-lookalike/index.mjs',
     ]);
   });
 

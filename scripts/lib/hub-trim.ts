@@ -20,6 +20,8 @@ interface TrimmedFeature {
   readonly modules?: readonly string[];
   /** Any other spelling. */
   readonly pattern?: RegExp;
+  /** Modules that name the feature and work without it. */
+  readonly toleratedIn?: RegExp;
 }
 
 /**
@@ -48,6 +50,18 @@ const TRIMMED_HUB_FEATURES: readonly TrimmedFeature[] = [
   { feature: 'plugin', bunMembers: ['plugin'] },
   { feature: 'ffi', modules: ['bun:ffi'] },
   { feature: 'native-addons', pattern: /\bprocess\.dlopen\b|\.node["'`]/ },
+  {
+    // The machine code an AOT hub runs needs no interpreter; code built from a string does. Elysia's
+    // build plugin captures the route handlers and validators these three packages would generate,
+    // and TypeBox falls back to checking a schema without generated code.
+    feature: 'interpreter',
+    pattern:
+      /\bnew\s+(?:globalThis\s*\.\s*)?Function\s*\(|(?<![\w$.]|\bfunction\s)(?:Function|eval)\s*\(|(?<![=!<>])=\s*(?:globalThis\s*\.\s*)?(?:Function|eval)\s*[;,)\n]|\beval\s*:\s*true\b/,
+    // Zod probes for generated code and falls back too. The Anthropic SDK's grep tool, which starts a
+    // worker from a string, is bundled and never called.
+    toleratedIn:
+      /(?:^|\/)node_modules\/(?:(?:elysia|typebox|exact-mirror|zod)\/|@anthropic-ai\/sdk\/tools\/agent-toolset\/)/,
+  },
 ];
 
 /** Features the Windows hub needs: `apps/api/src/lib/windows-process-times.ts` calls `kernel32`. */
@@ -118,7 +132,7 @@ export function findTrimmedFeatureUses(
   features: readonly Bun.Build.TrimFeature[]
 ): TrimmedFeatureUse[] {
   const searched = TRIMMED_HUB_FEATURES.filter(({ feature }) => features.includes(feature)).map(
-    (entry) => ({ feature: entry.feature, patterns: usagePatterns(entry) })
+    (entry) => ({ ...entry, patterns: usagePatterns(entry) })
   );
   const unknown = features.filter((name) => !searched.some(({ feature }) => feature === name));
   if (unknown.length > 0) {
@@ -129,7 +143,8 @@ export function findTrimmedFeatureUses(
 
   const uses: TrimmedFeatureUse[] = [];
   for (const { module, source } of bundledModules(bundle)) {
-    for (const { feature, patterns } of searched) {
+    for (const { feature, patterns, toleratedIn } of searched) {
+      if (toleratedIn?.test(module)) continue;
       for (const pattern of patterns) {
         const found = pattern.exec(source);
         if (!found) continue;

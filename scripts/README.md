@@ -201,10 +201,11 @@ hash cache in `.mango/pass-stamps` means unchanged files are not read again. The
 
 ## Hub compiler and prepared frontend
 
-`bun run build:binary` uses the running Bun with `--aot --trim --format=esm
---sourcemap=external` and production `--minify`. It does not enable Elysia AOT.
-`--compiler bytecode` uses `--bytecode --trim` with the same ESM, source maps and
-production minification, and retains all 8 cross-compilation targets.
+`bun run build:binary` runs `scripts/compile-hub.ts` in a child of the running Bun: AOT,
+trim with the features of `scripts/lib/hub-trim.ts` removed, ESM, external source maps and
+production minification. Elysia's build plugin compiles the app's routes in the same build.
+`--compiler bytecode` compiles to bytecode with the same ESM, source maps and production
+minification, without Elysia's plugin, and retains all 8 cross-compilation targets.
 
 On a Linux host a native build with `--production` (given explicitly) or `--require-aot-order`
 compiles twice: once with `aotRecordOrder`, then — after `scripts/lib/aot-order.ts` has run that

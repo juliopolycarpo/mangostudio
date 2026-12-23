@@ -172,7 +172,8 @@ Seis produtores executam diretamente em runners Linux glibc, macOS e Windows
 x64/arm64 correspondentes. Outros dois executam em Alpine nos runners Linux
 x64/arm64 para musl. O `scripts/compile-hub.ts` compila o hub com
 `Bun.build`: AOT, trim com os recursos de `scripts/lib/hub-trim.ts` removidos,
-ESM, source maps externos e minificação em produção; o AOT do Elysia não é habilitado. Um alvo nativo
+ESM, source maps externos e minificação em produção, com as rotas do app compiladas pelo plugin
+de build do Elysia. Um alvo nativo
 diferente do host falha antes do trabalho de frontend ou runtime. Builds de
 distribuição exigem registros de produtores nativos; bytecode é um fallback
 explícito e nunca os substitui silenciosamente.

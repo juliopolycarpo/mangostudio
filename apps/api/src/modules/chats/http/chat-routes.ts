@@ -21,7 +21,6 @@ import { WorkspacePathError } from '@mangostudio/shared/runtime-contract';
 import { type Elysia, status, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
-import { createJsonResponseEncoder } from '../../../lib/compiled-json-response';
 import { generationDeadlineResponse } from '../../../lib/generation-deadline-response';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
@@ -46,7 +45,7 @@ import {
 } from '../application/generate-chat-title';
 import { getChatUseCase } from '../application/get-chat';
 import { getChatMessagesUseCase } from '../application/get-chat-messages';
-import { type ListChatsInput, listChatsUseCase } from '../application/list-chats';
+import { listChatsUseCase } from '../application/list-chats';
 import { EnvironmentSelectionError, updateChatUseCase } from '../application/update-chat';
 import {
   type ChatListCursor,
@@ -55,18 +54,6 @@ import {
 } from '../domain/chat-list-cursor';
 import { ChatNotFoundError } from '../domain/chat-ownership';
 import { RunnerKindImmutableError } from '../infrastructure/chat-repository';
-
-/**
- * The chat list is the largest response on the first screen, so a page is
- * encoded through a compiled validator rather than the framework's per-item
- * interpreted check. The route still declares `ChatListPageSchema` for OpenAPI
- * and client types.
- */
-const encodeChatList = createJsonResponseEncoder(ChatListPageSchema);
-
-async function encodeChatListPage(input: ListChatsInput): Promise<Response> {
-  return encodeChatList(await listChatsUseCase(input, getDb()));
-}
 
 function apiError(error: string, code: string): ApiErrorResponse {
   return { error, code };
@@ -125,12 +112,15 @@ export const chatRoutes = (app: Elysia) =>
             }
             throw err;
           }
-          return encodeChatListPage({
-            userId: user?.id ?? '',
-            after,
-            limit: query.limit,
-            search: query.q,
-          });
+          return listChatsUseCase(
+            {
+              userId: user?.id ?? '',
+              after,
+              limit: query.limit,
+              search: query.q,
+            },
+            getDb()
+          );
         }
       )
 

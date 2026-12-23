@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -23,6 +31,8 @@ export class FakeNativeBuildInputs {
   readonly runtimeCommand = join(this.root, 'scripts/lib/build-runtime.mjs');
   readonly fakeBin = join(this.root, 'fake-bin');
   readonly runtime = join(this.root, 'fake-runtime');
+  /** Written when the app is imported with this machine's environment. */
+  readonly leakedEnvironment = join(this.root, 'leaked-environment');
   readonly version = '1.2.3';
   readonly sourceSha = SOURCE_SHA;
 
@@ -56,9 +66,30 @@ export class FakeNativeBuildInputs {
       })
     );
     this.write('apps/api/api-value.ts', "export const value = 'api-config';\n");
+    // A real Elysia app: the native build runs Elysia's plugin on this path. It prints the answer of
+    // one captured route, which it could not give if the plugin had stripped the route compiler
+    // without capturing the route. `MANGO_HOME` is read at import, as the hub's configuration is.
+    symlinkSync(join(ROOT_DIR, 'apps/api/node_modules'), join(this.root, 'apps/api/node_modules'));
+    this.write('apps/api/.env', 'NATIVE_BUILD_FAKE_DOTENV=not for the captured app\n');
+    this.write(
+      'apps/api/src/app.ts',
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { Elysia, t } from 'elysia';",
+        "import { value } from '#build-value';",
+        `if (process.env.NATIVE_BUILD_FAKE_SECRET || process.env.NATIVE_BUILD_FAKE_DOTENV) writeFileSync(${JSON.stringify(this.leakedEnvironment)}, 'leaked');`,
+        "export const app = new Elysia().get('/value', { response: t.Object({ value: t.String() }) }, () => ({ value }));",
+        '',
+      ].join('\n')
+    );
     this.write(
       'apps/api/src/index.ts',
-      "import { value } from '#build-value';\nconsole.log(value);\n"
+      [
+        "import { app } from './app';",
+        "const response = await app.handle(new Request('http://localhost/value'));",
+        'console.log((await response.json()).value);',
+        '',
+      ].join('\n')
     );
     this.write(
       'apps/api/src/server/embedded-frontend.ts',
@@ -170,6 +201,7 @@ export class FakeNativeBuildInputs {
         PATH: `${this.fakeBin}:${process.env.PATH ?? ''}`,
         VERSION: this.version,
         SOURCE_SHA: this.sourceSha,
+        NATIVE_BUILD_FAKE_SECRET: 'not for the captured app',
         CARGO_TARGET_DIR: join(this.root, 'target'),
         RUNTIME_DIR: '',
         DRY_RUN: '',

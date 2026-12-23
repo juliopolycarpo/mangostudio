@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { type RunResult, runSequential } from '../lib/exec';
+import { captureCommand, type RunResult, runSequential } from '../lib/exec';
 
 // `runSequential` exists because some task pairs share a tree — formatters, or
 // two cargo lanes writing the same target/ — and running them concurrently
@@ -52,5 +52,29 @@ describe('runSequential', () => {
 
   test('answers with an empty list for no tasks', async () => {
     expect(await runSequential([])).toEqual([]);
+  });
+});
+
+describe('captureCommand', () => {
+  const printVariables = [
+    process.execPath,
+    '-e',
+    'console.log(JSON.stringify([process.env.CAPTURE_GIVEN, process.env.CAPTURE_INHERITED]))',
+  ];
+
+  test.each([
+    [undefined, '["given","inherited"]'],
+    [false, '["given",null]'],
+  ])('with inheritEnv %p the child sees %s', async (inheritEnv, seen) => {
+    process.env.CAPTURE_INHERITED = 'inherited';
+    try {
+      const { stdout, exitCode } = await captureCommand(printVariables, {
+        env: { CAPTURE_GIVEN: 'given' },
+        inheritEnv,
+      });
+      expect({ stdout: stdout.trim(), exitCode }).toEqual({ stdout: seen, exitCode: 0 });
+    } finally {
+      delete process.env.CAPTURE_INHERITED;
+    }
   });
 });
