@@ -64,6 +64,7 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
   const setup = useRuntimeSetupMutation(environment.id);
   const [runId, setRunId] = useState<string | null>(null);
   const [consentOpen, setConsentOpen] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const streamPath = runId
@@ -169,7 +170,10 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
               variant="secondary"
               size="sm"
               disabled={busy}
-              onClick={() => setConsentOpen(true)}
+              onClick={() => {
+                setConsentError(null);
+                setConsentOpen(true);
+              }}
             >
               <Shield size={ICON_MD} />
               {labels.actions.setup}
@@ -184,16 +188,19 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
           initialProfile={data.health?.profile ?? 'full'}
           initialAllow={data.health?.allow}
           isPending={setup.isPending}
+          error={consentError}
           onCancel={() => setConsentOpen(false)}
           onConfirm={(input) => {
-            setActionError(null);
+            setConsentError(null);
             void setup
               .mutateAsync(input)
               .then(() => {
                 setConsentOpen(false);
                 void view.refetch();
               })
-              .catch((error) => setActionError(resolveApiErrorMessage(error, labels.actionFailed)));
+              .catch((error) =>
+                setConsentError(resolveApiErrorMessage(error, labels.actionFailed))
+              );
           }}
         />
       ) : null}
@@ -212,8 +219,13 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
         <InstallConsole
           stream={stream}
           onCancel={() => {
-            void cancelInstall.mutateAsync(runId).catch(() => undefined);
-            setRunId(null);
+            // The console stays until the hub confirms: a failed cancel means
+            // the install is still running, and the hub refuses a second one.
+            setActionError(null);
+            void cancelInstall
+              .mutateAsync(runId)
+              .then(() => setRunId(null))
+              .catch((error) => setActionError(resolveApiErrorMessage(error, labels.actionFailed)));
           }}
           onClose={() => {
             setRunId(null);

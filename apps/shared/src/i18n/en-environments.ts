@@ -217,6 +217,8 @@ export const messages: FeatureMessages<'environments'> = {
           done: 'Done',
           todo: 'To do',
           optional: 'Optional',
+          /** The check behind the row is still running, or it failed. */
+          unknown: 'Not checked',
         },
         git: {
           label: 'Git',
@@ -329,6 +331,7 @@ export const messages: FeatureMessages<'environments'> = {
       description: 'Everything that is wrong or worth knowing, with what needs action first.',
       empty: 'Nothing needs attention.',
       emptyHint: 'Every runtime, version manager, and agent CLI is healthy.',
+      incomplete: 'Some checks failed, so this list may be missing findings.',
       scope: {
         runtime: 'Runtime',
         'version-manager': 'Version manager',

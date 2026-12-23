@@ -24,6 +24,9 @@ const WORKSPACE_TRUST_KEY = ['external-workspace-trust'] as const;
 export interface ExternalWorkspaceTrustView {
   readonly grants: readonly ExternalWorkspaceTrust[];
   readonly isLoading: boolean;
+  /** Whether the record could not be read. An empty list is then not an answer. */
+  readonly isError: boolean;
+  readonly retry: () => void;
   /** Resolves once the server has dropped the grant, and rejects when it has not. */
   revoke: (grant: ExternalWorkspaceTrustRevokeBody) => Promise<void>;
 }
@@ -45,6 +48,8 @@ export function useExternalWorkspaceTrust(): ExternalWorkspaceTrustView {
   return {
     grants: query.data ?? [],
     isLoading: query.isLoading,
+    isError: query.isError,
+    retry: () => void query.refetch(),
     revoke: async (grant) => {
       await revokeMutation.mutateAsync(grant);
     },

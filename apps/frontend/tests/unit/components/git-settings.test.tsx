@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_GIT_SETTINGS } from '@mangostudio/shared/app-settings';
+import { COMMIT_MESSAGE_MAX_DIFF_KB_MIN } from '@mangostudio/shared/git';
 import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -101,9 +102,13 @@ describe('GitSettingsPage', () => {
 
     fireEvent.change(maxDiff, { target: { value: '' } });
     fireEvent.blur(maxDiff);
-    expect(setCommitMessageMaxDiffKb).toHaveBeenLastCalledWith(
-      DEFAULT_GIT_SETTINGS.commitMessage.maxDiffKb
-    );
+    expect(maxDiff).toHaveValue(DEFAULT_GIT_SETTINGS.commitMessage.maxDiffKb);
+    // Restoring the saved value is not a change to save.
+    expect(setCommitMessageMaxDiffKb).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(maxDiff, { target: { value: '1' } });
+    fireEvent.blur(maxDiff);
+    expect(setCommitMessageMaxDiffKb).toHaveBeenLastCalledWith(COMMIT_MESSAGE_MAX_DIFF_KB_MIN);
   });
 
   it('allows replacing the full prompt and restores the default for blank input', () => {

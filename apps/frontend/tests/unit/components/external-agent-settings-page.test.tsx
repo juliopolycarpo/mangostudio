@@ -130,6 +130,26 @@ describe('ExternalAgentSettingsPage', () => {
     expect(screen.queryByText(/stops any turn running now/i)).toBeNull();
   });
 
+  it('reports a failed load instead of claiming there is no consent, and retries', async () => {
+    const refused = { status: 500, body: { error: 'injected failure', code: 'INTERNAL' } };
+    fetchScenario
+      .respondWithJson('GET', '/api/external-agents/disclosures', refused)
+      .respondWithJson('GET', '/api/external-agents/workspace-trust', refused);
+
+    render(<ExternalAgentSettingsPage />);
+
+    expect(await screen.findByText(/acknowledgements could not be loaded/i)).toBeInTheDocument();
+    expect(await screen.findByText(/trusted folders could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByText(/No external agents acknowledged yet/i)).toBeNull();
+    expect(screen.queryByText(/No trusted folders yet/i)).toBeNull();
+
+    respondWithDisclosures(fetchScenario, []);
+    const [retryDisclosures] = screen.getAllByRole('button', { name: /retry|try again/i });
+    if (!retryDisclosures) throw new Error('Expected a retry button for the acknowledgements.');
+    await userEvent.click(retryDisclosures);
+    expect(await screen.findByText(/No external agents acknowledged yet/i)).toBeInTheDocument();
+  });
+
   describe('trusted folders', () => {
     const GRANT: TrustGrantFixture = {
       targetId: 'cursor',

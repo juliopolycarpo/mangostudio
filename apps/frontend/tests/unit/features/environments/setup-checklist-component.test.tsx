@@ -11,7 +11,13 @@ import { en } from '@mangostudio/shared/i18n';
 import { SetupChecklist } from '../../../../src/features/environments/components/SetupChecklist';
 import { screen, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { agentCliStatus, installation, installRecipe, runtimeStatus } from './fixtures';
+import {
+  agentCliStatus,
+  installation,
+  installRecipe,
+  machineStatus,
+  runtimeStatus,
+} from './fixtures';
 
 describe('SetupChecklist', () => {
   it('renders done, todo, and optional rows with the affordance each state needs', async () => {
@@ -41,7 +47,12 @@ describe('SetupChecklist', () => {
     ];
 
     await renderWithRouter(
-      <SetupChecklist runtimes={runtimes} agents={agents} recipes={recipes} machine={undefined} />
+      <SetupChecklist
+        runtimes={runtimes}
+        agents={agents}
+        recipes={recipes}
+        machine={machineStatus()}
+      />
     );
 
     const rows = screen.getAllByTestId('setup-row');

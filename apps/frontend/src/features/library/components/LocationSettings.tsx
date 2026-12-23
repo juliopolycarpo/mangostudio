@@ -14,12 +14,14 @@ import { Lock } from 'lucide-react';
 
 import { Badge } from '@/components/ui/Badge';
 import { SectionCard } from '@/components/ui/SectionCard';
+import { useToast } from '@/components/ui/Toast';
 import { Toggle } from '@/components/ui/Toggle';
 import { EnvironmentScopeNotice } from '@/features/environments/components/EnvironmentScopeNotice';
 import { useEnvironmentScope } from '@/features/environments/use-environment-scope';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { type LocationSetting, useLocationSettings } from '../hooks/use-location-settings';
 import { LibraryPageState } from './LibraryPageState';
@@ -27,8 +29,11 @@ import { LibraryPageState } from './LibraryPageState';
 export function LocationSettings() {
   const { t } = useI18n();
   const l = t.library;
+  const { toast } = useToast();
   const scope = useEnvironmentScope();
-  const settings = useLocationSettings(scope.environmentId);
+  const settings = useLocationSettings(scope.environmentId, (error) =>
+    toast(resolveApiErrorMessage(error, l.locationSettings.saveError), 'error')
+  );
 
   if (scope.environment && !scope.permitsLibrary) {
     return (

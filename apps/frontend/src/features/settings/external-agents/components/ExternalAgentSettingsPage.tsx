@@ -24,6 +24,7 @@ import { useState } from 'react';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { SettingsLoadError } from '@/components/settings/SettingsStates';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -72,6 +73,10 @@ export function ExternalAgentSettingsPage() {
           >
             <Skeleton className="h-8 w-full" />
             <span className="sr-only">{t.common.loading}</span>
+          </div>
+        ) : disclosures.isError && disclosures.records.length === 0 ? (
+          <div className="p-4">
+            <SettingsLoadError message={labels.manageLoadFailed} onRetry={disclosures.retry} />
           </div>
         ) : disclosures.records.length === 0 ? (
           <EmptyState
@@ -133,6 +138,10 @@ function WorkspaceTrustSection({ locale }: { readonly locale: string }) {
         >
           <Skeleton className="h-8 w-full" />
           <span className="sr-only">{t.common.loading}</span>
+        </div>
+      ) : trust.isError && trust.grants.length === 0 ? (
+        <div className="p-4">
+          <SettingsLoadError message={labels.manageLoadFailed} onRetry={trust.retry} />
         </div>
       ) : trust.grants.length === 0 ? (
         <EmptyState

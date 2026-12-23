@@ -11,12 +11,14 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsLoading } from '@/components/settings/SettingsStates';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import {
   useToolSettings,
   useUpdateToolSetting,
 } from '@/features/settings/tools/hooks/use-tool-settings';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { mcpServerToolsQueryOptions } from '../queries';
 
@@ -30,6 +32,7 @@ function buildToolSettingsName(serverSlug: string, toolName: string): string {
 
 export function McpServerTools({ server }: McpServerToolsProps) {
   const { t } = useI18n('settings');
+  const { toast } = useToast();
   const s = t.settings.mcp;
 
   const toolsQuery = useQuery(mcpServerToolsQueryOptions(server.id));
@@ -68,7 +71,13 @@ export function McpServerTools({ server }: McpServerToolsProps) {
                 checked={enabled}
                 disabled={isPending}
                 onChange={() =>
-                  updateToolSetting({ toolName: settingsName, body: { enabled: !enabled } })
+                  updateToolSetting(
+                    { toolName: settingsName, body: { enabled: !enabled } },
+                    {
+                      onError: (error) =>
+                        toast(resolveApiErrorMessage(error, t.settings.tools.saveError), 'error'),
+                    }
+                  )
                 }
                 aria-label={tool.name}
               />

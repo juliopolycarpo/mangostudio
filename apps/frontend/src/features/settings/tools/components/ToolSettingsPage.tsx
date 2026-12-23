@@ -7,6 +7,7 @@ import type { ToolSettingsCategory } from '@mangostudio/shared/tool-settings';
 import { Wrench } from 'lucide-react';
 import { useMemo } from 'react';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
@@ -18,7 +19,6 @@ import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { useToolSettings } from '../hooks/use-tool-settings';
-import { CommitNumberInput } from './CommitNumberInput';
 import { ToolSettingsRow } from './ToolSettingsRow';
 
 interface ToolSettingsPageProps {

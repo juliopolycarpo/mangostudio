@@ -15,6 +15,7 @@ import { ChevronRight, Columns2 } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { Button, buttonClassName } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
@@ -120,7 +121,22 @@ export function HealthPage() {
       {entries.length === 0 ? (
         <EnvironmentPageState variant="empty" title={e.health.empty} hint={e.health.emptyHint} />
       ) : (
-        <HealthGroups entries={entries} environmentId={scope.environmentId} />
+        <>
+          {error ? (
+            <Callout
+              tone="warning"
+              data-testid="health-incomplete"
+              action={
+                <Button variant="secondary" size="sm" onClick={refetch}>
+                  {e.actions.retry}
+                </Button>
+              }
+            >
+              {e.health.incomplete}
+            </Callout>
+          ) : null}
+          <HealthGroups entries={entries} environmentId={scope.environmentId} complete={!error} />
+        </>
       )}
     </div>
   );
@@ -132,14 +148,16 @@ export function HealthPage() {
  * tool that is simply not there) asks for nothing at all, so it sits last
  * under its own heading with the neutral glyph. When nothing asks for action
  * the page says so in one muted line rather than an empty state, because the
- * list below it is not empty.
+ * list below it is not empty. It does not say so while a source is missing.
  */
 function HealthGroups({
   entries,
   environmentId,
+  complete,
 }: {
   readonly entries: readonly HealthEntry[];
   readonly environmentId: string;
+  readonly complete: boolean;
 }) {
   const { t } = useI18n(environmentsMessages);
   const e = t.environments;
@@ -149,7 +167,7 @@ function HealthGroups({
 
   return (
     <div className="space-y-6">
-      {needsAction.length === 0 && canWait.length === 0 && (
+      {complete && needsAction.length === 0 && canWait.length === 0 && (
         <p className="text-sm text-fg-muted" data-testid="health-nothing-needs-action">
           {e.health.nothingNeedsAction}
         </p>

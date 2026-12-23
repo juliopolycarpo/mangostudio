@@ -26,8 +26,9 @@ import { InstallAction } from './InstallAction';
 import { TOOL_CARD_SURFACE } from './ToolCard';
 
 interface SetupChecklistProps {
-  readonly runtimes: readonly RuntimeStatus[];
-  readonly agents: readonly AgentCliStatus[];
+  /** `undefined` while the check is running, or after it failed. */
+  readonly runtimes: readonly RuntimeStatus[] | undefined;
+  readonly agents: readonly AgentCliStatus[] | undefined;
   readonly recipes: readonly InstallRecipePreview[];
   readonly machine: MachineStatus | undefined;
 }
@@ -36,6 +37,7 @@ const STATUS_VARIANT: Record<SetupRowStatus, 'success' | 'warning' | 'neutral'> 
   done: 'success',
   todo: 'warning',
   optional: 'neutral',
+  unknown: 'neutral',
 };
 
 export function SetupChecklist({ runtimes, agents, recipes, machine }: SetupChecklistProps) {

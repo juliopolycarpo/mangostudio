@@ -45,6 +45,23 @@ describe('discovery uncertainty outside the runner selector', () => {
     expect(pill.textContent).not.toContain('undefined');
   });
 
+  it('reports a failed discovery in the log instead of an environment with no agents', async () => {
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      status: 500,
+      body: { error: 'injected failure', code: 'INTERNAL' },
+    });
+    render(<ExternalAgentDiscoveryLog />);
+
+    expect(await screen.findByText(/could not be checked for external agents/)).toBeInTheDocument();
+    expect(screen.queryByText(/No external agents were described/)).toBeNull();
+
+    scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+      body: { environmentId: 'local', agents: [UNDETERMINED] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
+    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
+  });
+
   it('says in words why an agent is unusable and keeps its identity colour', async () => {
     const MISSING: ExternalAgentDescriptor = {
       ...UNDETERMINED,

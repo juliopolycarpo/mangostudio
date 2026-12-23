@@ -100,7 +100,7 @@ describe('ProviderSettingsPage integration', () => {
           new URL(url, 'http://localhost').pathname === '/api/settings/providers/deepseek'
         );
       });
-      expect(putCalls.length).toBeGreaterThanOrEqual(1);
+      expect(putCalls.length).toBe(1);
     });
 
     // The PUT resolves *after* the call is recorded and writes the saved

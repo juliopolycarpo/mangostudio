@@ -6,20 +6,20 @@ import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings'
 import { Pencil, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
+import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Textarea } from '@/components/ui/Textarea';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
-import { CommitNumberInput } from './CommitNumberInput';
+import { StringListInput } from './StringListInput';
 
 interface ToolParameterFieldProps {
   descriptor: ToolParameterDescriptor;
@@ -38,6 +38,12 @@ function toSafeString(value: unknown): string {
     return String(value);
   }
   return '';
+}
+
+function toStringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  const text = toSafeString(value);
+  return text === '' ? [] : [text];
 }
 
 /**
@@ -389,23 +395,13 @@ export function ToolParameterField({
     }
 
     case 'string_list': {
-      const listValue = Array.isArray(descriptorValue)
-        ? descriptorValue.join('\n')
-        : toSafeString(descriptorValue);
       return (
         <SettingsField label={label} htmlFor={`${fieldId}-list`} hint={description}>
-          <Textarea
+          <StringListInput
             id={`${fieldId}-list`}
-            value={listValue}
-            onChange={(e) => {
-              const lines = e.target.value
-                .split('\n')
-                .map((s) => s.trim())
-                .filter((s) => s.length > 0);
-              onChange(lines);
-            }}
+            value={toStringList(descriptorValue)}
+            onChange={onChange}
             disabled={disabled}
-            rows={4}
           />
         </SettingsField>
       );

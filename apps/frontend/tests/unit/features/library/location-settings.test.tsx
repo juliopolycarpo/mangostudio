@@ -271,4 +271,17 @@ describe('LocationSettings', () => {
       expect(locationsCalls.length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  it('says so when the server refuses the switch', async () => {
+    fetchScenario.respondWithJson('GET', '/api/library/locations', {
+      body: [location({ id: 'claude-skills', path: '/home/dev/.claude/skills' })],
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { status: 500, body: {} });
+
+    await renderWithRouter(<LocationSettings />);
+    await userEvent.click(await screen.findByRole('switch'));
+
+    expect(await screen.findByText(l.saveError)).toBeInTheDocument();
+  });
 });

@@ -66,7 +66,10 @@ export interface LocationSettingsState {
 
 const LOCKED_LOCATIONS: ReadonlySet<LibraryLocationId> = new Set(ALWAYS_ENABLED_LIBRARY_LOCATIONS);
 
-export function useLocationSettings(environmentId?: string): LocationSettingsState {
+export function useLocationSettings(
+  environmentId?: string,
+  onSaveError?: (error: unknown) => void
+): LocationSettingsState {
   const queryClient = useQueryClient();
   const locationsQuery = useQuery(libraryLocationsQueryOptions(environmentId));
   const { query: settingsQuery, defaultsPending } = useLibraryDefaultsDetection();
@@ -94,7 +97,10 @@ export function useLocationSettings(environmentId?: string): LocationSettingsSta
       );
     },
     onMutate: () => ({ write: beginAppSettingsWrite(queryClient) }),
-    onError: (error, _variables, context) => context?.write.reject(error),
+    onError: async (error, _variables, context) => {
+      onSaveError?.(error);
+      await context?.write.reject(error);
+    },
     onSuccess: async (saved, _variables, context) => {
       await context.write.publish(saved);
       // The scan answer changes with the enabled set, so every matrix built on
@@ -115,7 +121,7 @@ export function useLocationSettings(environmentId?: string): LocationSettingsSta
     groups,
     isPending: locationsQuery.isPending || settingsQuery.isPending,
     defaultsPending,
-    error: save.error ?? locationsQuery.error ?? settingsQuery.error,
+    error: locationsQuery.error ?? settingsQuery.error,
     isSaving: save.isPending,
     setEnabled: (locationId, enabled) => save.mutate({ locationId, enabled }),
     refetch: () => {

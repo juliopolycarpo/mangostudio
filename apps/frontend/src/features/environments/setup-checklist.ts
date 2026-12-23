@@ -29,7 +29,11 @@ import {
 } from './format';
 import type { InstallChainStep } from './install-chain';
 
-export type SetupRowStatus = 'done' | 'todo' | 'optional';
+/**
+ * `unknown` is a check still running or one that failed. It carries no remedy:
+ * offering to install a tool nobody managed to look for would be a guess.
+ */
+export type SetupRowStatus = 'done' | 'todo' | 'optional' | 'unknown';
 type SetupRowId = 'git' | 'node' | 'bun' | 'agent' | 'hub-service';
 
 /** A route this checklist links out to; every value is an existing tab. */
@@ -232,24 +236,31 @@ function hubServiceRow(
 
 /**
  * Every row of the Overview's setup checklist, in the order a newcomer would
- * clear them. `platform` decides the Git remedy's shape and defaults to the
+ * clear them. An `undefined` source is a check without an answer, and its rows
+ * are `unknown`. `platform` decides the Git remedy's shape and defaults to the
  * machine status's own report — its absence (a still-loading query) reads as
  * an unknown platform, which degrades to the Linux "your package manager"
  * text rather than guessing.
  */
 export function buildSetupRows(
   t: LoadedMessages<'environments'>,
-  runtimes: readonly RuntimeStatus[],
-  agents: readonly AgentCliStatus[],
+  runtimes: readonly RuntimeStatus[] | undefined,
+  agents: readonly AgentCliStatus[] | undefined,
   recipes: readonly InstallRecipePreview[],
   machine: MachineStatus | undefined
 ): readonly SetupRow[] {
   const platform = machine?.platform ?? '';
+  const detected = runtimes ?? [];
   return [
-    gitRow(t, runtimes, recipes, platform),
-    nodeRow(t, runtimes, recipes),
-    bunRow(t, runtimes),
-    agentRow(t, agents),
-    hubServiceRow(t, machine),
+    onceAnswered(runtimes, gitRow(t, detected, recipes, platform)),
+    onceAnswered(runtimes, nodeRow(t, detected, recipes)),
+    onceAnswered(runtimes, bunRow(t, detected)),
+    onceAnswered(agents, agentRow(t, agents ?? [])),
+    onceAnswered(machine, hubServiceRow(t, machine)),
   ];
+}
+
+/** `row`, or its `unknown` form while the check behind it has given no `answer`. */
+function onceAnswered(answer: unknown, row: SetupRow): SetupRow {
+  return answer === undefined ? { ...row, status: 'unknown', remedy: { kind: 'none' } } : row;
 }

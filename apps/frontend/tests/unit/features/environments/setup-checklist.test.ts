@@ -14,7 +14,13 @@ import { en } from '@mangostudio/shared/i18n';
 import type { MachineStatus } from '@mangostudio/shared/machine';
 
 import { buildSetupRows } from '../../../../src/features/environments/setup-checklist';
-import { agentCliStatus, installation, installRecipe, runtimeStatus } from './fixtures';
+import {
+  agentCliStatus,
+  installation,
+  installRecipe,
+  machineStatus,
+  runtimeStatus,
+} from './fixtures';
 
 const GIT_WIN_RECIPE = installRecipe({
   id: 'git.install.windows',
@@ -34,35 +40,6 @@ const NVM_NODE_SET_DEFAULT = installRecipe({
   action: 'set-default',
   inputKind: 'node-version',
 });
-
-function machineStatus(overrides: Partial<MachineStatus> = {}): MachineStatus {
-  return {
-    hub: { running: true },
-    service: {
-      schemaVersion: 1,
-      platform: 'linux',
-      unitName: 'mangostudio.service',
-      installed: false,
-      enabled: false,
-      running: false,
-    },
-    runtimeBinary: { path: null, present: false, version: null, versionMatches: null, error: null },
-    hostSlot: { present: false, profile: 'full', directory: '/tmp', error: null },
-    platform: 'linux',
-    standalone: true,
-    container: false,
-    homeDir: '/home/dev',
-    logsDir: '/home/dev/.mango/logs',
-    configFile: null,
-    actions: {
-      guard: { allowed: true, reasons: [] },
-      restart: { available: true, command: 'mangostudio restart' },
-      installService: { available: true, command: 'mangostudio service install' },
-      uninstallService: { available: false, command: 'mangostudio service uninstall' },
-    },
-    ...overrides,
-  };
-}
 
 function rowFor(
   id: string,
@@ -295,7 +272,19 @@ describe('buildSetupRows — hub-service', () => {
     });
   });
 
-  it('defaults to todo when the machine query has not resolved yet', () => {
-    expect(rowFor('hub-service').status).toBe('todo');
+  it('is unknown, with nothing to do, until the machine query answers', () => {
+    expect(rowFor('hub-service')).toMatchObject({ status: 'unknown', remedy: { kind: 'none' } });
   });
+});
+
+describe('buildSetupRows — a check without an answer', () => {
+  for (const id of ['git', 'node', 'bun', 'agent', 'hub-service'] as const) {
+    // "To do" here would offer to install a tool the machine may already have.
+    it(`reports ${id} as unknown and offers no remedy`, () => {
+      const row = buildSetupRows(en, undefined, undefined, [NVM_NODE_INSTALL], undefined).find(
+        (candidate) => candidate.id === id
+      );
+      expect(row).toMatchObject({ status: 'unknown', remedy: { kind: 'none' } });
+    });
+  }
 });

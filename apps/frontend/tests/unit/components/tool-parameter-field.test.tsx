@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 
 import { ToolParameterField } from '../../../src/features/settings/tools/components/ToolParameterField';
 import { fireEvent, render, screen } from '../../support/harness/render';
@@ -226,5 +228,59 @@ describe('ToolParameterField number editing', () => {
     fireEvent.blur(input);
     expect(input.value).toBe('60');
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+const STRING_LIST_DESCRIPTOR: ToolParameterDescriptor = {
+  name: 'deniedEnvVars',
+  label: 'Blocked variables',
+  type: 'string_list',
+  required: false,
+};
+
+describe('ToolParameterField list editing', () => {
+  function StringListHarness({ onChange }: { onChange: (value: unknown) => void }) {
+    const [value, setValue] = useState<unknown>(['PATH']);
+    return (
+      <>
+        <button type="button" onClick={() => setValue(['REMOTE'])}>
+          remote change
+        </button>
+        <ToolParameterField
+          descriptor={STRING_LIST_DESCRIPTOR}
+          value={value}
+          onChange={(next) => {
+            onChange(next);
+            setValue(next);
+          }}
+          disabled={false}
+        />
+      </>
+    );
+  }
+
+  it('keeps entries typed one per line apart', async () => {
+    const onChange = jest.fn();
+    render(<StringListHarness onChange={onChange} />);
+    const list = screen.getByRole('textbox', { name: 'Blocked variables' });
+
+    await userEvent.clear(list);
+    await userEvent.type(list, 'AWS_KEY{Enter}  GH_TOKEN {Enter}');
+
+    expect(list).toHaveValue('AWS_KEY\n  GH_TOKEN \n');
+    expect(onChange).toHaveBeenLastCalledWith(['AWS_KEY', 'GH_TOKEN']);
+    fireEvent.blur(list);
+    expect(list).toHaveValue('AWS_KEY\nGH_TOKEN');
+  });
+
+  it('shows a value changed elsewhere instead of the text being typed', () => {
+    render(<StringListHarness onChange={jest.fn()} />);
+    const list = screen.getByRole('textbox', { name: 'Blocked variables' });
+    fireEvent.change(list, { target: { value: 'AWS_KEY\n' } });
+    expect(list).toHaveValue('AWS_KEY\n');
+
+    fireEvent.click(screen.getByRole('button', { name: 'remote change' }));
+
+    expect(list).toHaveValue('REMOTE');
   });
 });

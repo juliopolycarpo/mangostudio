@@ -19,11 +19,17 @@ export const connectorQueryOptions = () =>
   });
 
 export function useConnectors() {
-  const { data: connectorStatus, refetch } = useQuery(connectorQueryOptions());
+  const { data: connectorStatus, isPending, refetch } = useQuery(connectorQueryOptions());
 
   const reload = useCallback(async () => {
     await refetch();
   }, [refetch]);
 
-  return { connectorStatus, connectors: connectorStatus?.connectors ?? [], reload };
+  return {
+    connectorStatus,
+    connectors: connectorStatus?.connectors ?? [],
+    /** `ready` once a list was read; until then an empty `connectors` is not an answer. */
+    status: connectorStatus ? 'ready' : isPending ? 'loading' : 'error',
+    reload,
+  } as const;
 }
