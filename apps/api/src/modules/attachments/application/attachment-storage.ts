@@ -51,27 +51,19 @@ export function buildAttachmentStoragePath(
   };
 }
 
-export async function writeAttachmentFile(path: string, buffer: ArrayBuffer): Promise<void> {
+export async function writeAttachmentFile(
+  path: string,
+  data: ArrayBuffer | Uint8Array
+): Promise<void> {
   mkdirSync(parse(path).dir, { recursive: true });
-  await Bun.write(path, buffer);
+  await Bun.write(path, data);
 }
 
 /**
- * Remove a file written by {@link writeAttachmentFile}. A file that is already
- * gone is not an error; any other failure rejects.
- *
- * @example
- * await removeAttachmentFile(storagePath.absolutePath);
- */
-export async function removeAttachmentFile(path: string): Promise<void> {
-  await rm(path, { force: true });
-}
-
-/**
- * Removes the files of deleted attachment rows, and the directories they leave
+ * Removes files no attachment row owns any more, and the directories they leave
  * empty. Paths are uploads-relative, as stored in the row; one that points
- * outside the uploads directory is refused. A file that cannot be removed is
- * logged and does not stop the rest.
+ * outside the uploads directory is refused. A file that is already gone counts
+ * as removed; one that cannot be removed is logged and does not stop the rest.
  *
  * Every attachment row has a file of its own, so no other row can need these.
  *
@@ -89,7 +81,7 @@ export async function releaseAttachmentFiles(relativePaths: Iterable<string>): P
       continue;
     }
     try {
-      await removeAttachmentFile(path);
+      await rm(path, { force: true });
     } catch (error) {
       logger.warn('release_failed', {
         relativePath,
