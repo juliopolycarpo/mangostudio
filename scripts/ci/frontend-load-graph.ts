@@ -22,7 +22,7 @@
 //
 // Usage: bun ./scripts/ci/frontend-load-graph.ts [--dist <dir>] [--metafile <file>] [--modules <n>] [--json] [--budget <file>]
 
-import { dirname, join, posix } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { compress } from '../lib/precompress-assets';
@@ -395,8 +395,6 @@ function resolveImport(
       `scenario "${scenarioId}": module ${request.from} is not in the metafile; expected an input path such as src/...`
     );
   }
-  const callerOutput = outputsContaining(metafile, from)[0];
-  const callerDir = callerOutput === undefined ? '' : posix.dirname(callerOutput);
 
   let rounds = 0;
   for (const target of request.to) {
@@ -418,7 +416,8 @@ function resolveImport(
       }
       continue;
     }
-    const depth = fetchStatic(metafile, posix.join(callerDir, edge.path), loaded, fetched);
+    // Relative to the output directory, like the keys of `outputs`, not to the caller's chunk.
+    const depth = fetchStatic(metafile, edge.path, loaded, fetched);
     rounds = Math.max(rounds, depth);
   }
   return rounds;

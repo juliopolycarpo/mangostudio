@@ -48,8 +48,16 @@ function fixtureMetafile(): LoadGraphMetafile {
   return {
     inputs: {
       'src/main.tsx': input([
-        { path: './chunk-Lazy-aaaaaaaa.js', kind: 'dynamic-import', entryPoint: 'src/Lazy.tsx' },
-        { path: './chunk-tiny-dddddddd.js', kind: 'dynamic-import', entryPoint: 'src/Second.tsx' },
+        {
+          path: './assets/chunk-Lazy-aaaaaaaa.js',
+          kind: 'dynamic-import',
+          entryPoint: 'src/Lazy.tsx',
+        },
+        {
+          path: './assets/chunk-tiny-dddddddd.js',
+          kind: 'dynamic-import',
+          entryPoint: 'src/Second.tsx',
+        },
       ]),
       'src/Second.tsx': input(),
       'src/Eager.tsx': input(),
