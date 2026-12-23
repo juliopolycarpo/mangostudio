@@ -33,10 +33,9 @@ describe('shared package manifest', () => {
     expect(() => Bun.resolveSync(SHARED_ROOT, SHARED_DIR)).toThrow('Cannot find package');
   });
 
-  it('resolves every retained subpath, including the compatibility contracts barrel', async () => {
+  it('resolves every exported subpath', async () => {
     const manifest = await readSharedManifest();
 
-    expect(manifest.exports?.['./contracts']).toBe('./src/contracts/index.ts');
     expect(manifest.exports?.['./generation']).toBe('./src/generation/index.ts');
     expect(Object.keys(manifest.exports ?? {}).length).toBeGreaterThan(30);
     for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {

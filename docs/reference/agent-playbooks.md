@@ -32,7 +32,7 @@ Open these first:
 
 - `apps/api/src/app.ts`
 - the target file under `apps/api/src/modules/*/http/`
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - the matching frontend hook, service, or route
 - the relevant API and frontend tests
 
@@ -99,7 +99,7 @@ Open these first:
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`
 - `apps/frontend/src/features/chat/hooks/use-chat-stream.ts`
 - `apps/frontend/src/services/generation-service.ts`
-- `apps/shared/src/contracts/index.ts`
+- `apps/shared/src/chat/schemas.ts`
 
 ## Connectors, Providers, And Secret Storage
 
@@ -915,7 +915,7 @@ for the test harness. Read both before editing anything here.
 
 Open these first:
 
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - `apps/shared/src/errors/contracts.ts`
 - `apps/shared/src/types/index.ts`
 - `apps/shared/src/i18n/pt-BR.ts`
