@@ -1560,8 +1560,9 @@ mod windows_tests {
 
     /// The regression for #2776's second gap: with the shared `$deadline` already spent,
     /// the survivor check ran once right after an asynchronous `Stop-Process`. The seam
-    /// makes each kill land `KILL_GRACE / 2` after its request, so only a check that
-    /// waits out the grace sees the tree gone and the verb does not throw.
+    /// lands the kill on the second check after the request, halfway through a grace that
+    /// it counts in checks, so only a check that repeats within the grace sees the tree
+    /// gone and the verb does not throw, however slow one poll is.
     #[test]
     fn a_tree_is_terminated_when_the_deadline_is_spent_before_the_kill_lands() {
         use super::scheduled_task::{KILL_GRACE, terminate_runner_tree};
@@ -1574,10 +1575,14 @@ mod windows_tests {
             dot_sourced_report_fixtures("win-service-expired-deadline");
         script_lines.extend(record_runner_tree_lines(pid));
         script_lines.extend([
-            format!("Use-ServiceTestDelayedKill {}", KILL_GRACE.as_millis() / 2),
+            format!(
+                "Use-ServiceTestDelayedKill 2 {}",
+                KILL_GRACE.as_millis() / 4
+            ),
             // The stop wait and the snapshot have used the whole budget by now.
             "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
             terminate_runner_tree(),
+            "Restore-ServiceTestClock".to_owned(),
             "Get-ServiceTestReceipt $serviceTestCaptured | ConvertTo-Json -Compress -Depth 5"
                 .to_owned(),
         ]);
@@ -1611,7 +1616,7 @@ mod windows_tests {
         let (_fixture, mut script_lines) = dot_sourced_report_fixtures("win-service-late-survivor");
         script_lines.extend(record_runner_tree_lines(pid));
         script_lines.extend([
-            "Use-ServiceTestDelayedKill -1".to_owned(),
+            "Use-ServiceTestDelayedKill 0".to_owned(),
             "$deadline = (Get-Date).AddSeconds(-5)".to_owned(),
             "$failure = $null; $clock = [Diagnostics.Stopwatch]::StartNew()".to_owned(),
             "try {".to_owned(),
