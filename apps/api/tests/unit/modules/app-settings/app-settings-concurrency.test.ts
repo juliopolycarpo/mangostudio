@@ -20,13 +20,20 @@ import { grantWorkspaceTrust } from '../../../../src/modules/external-agents/app
 import { holdFirstAppSettingsRead } from '../../../support/app-settings-read-barrier';
 import { makeTestIdentity } from '../../../support/factories';
 
+/** A stored preference no write in these cases touches. */
+const COMPACT_DISPLAY = { diffPreviewsEnabled: false, diffPreviewMode: 'collapsed' } as const;
+
 describe('atomic app-settings patches', () => {
   it('rejects an older client token after preferences return to the same value', async () => {
     const user = makeTestIdentity('settings-client-aba', 'Settings client ABA');
     const db = getDb();
-    const initial = await patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: false });
-    await patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: true });
-    const returned = await patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: false });
+    const initial = await patchAppSettingsSnapshot(db, user.id, {
+      externalApiSettings: { enabled: false },
+    });
+    await patchAppSettingsSnapshot(db, user.id, { externalApiSettings: { enabled: true } });
+    const returned = await patchAppSettingsSnapshot(db, user.id, {
+      externalApiSettings: { enabled: false },
+    });
     expect(returned.settings).toEqual(initial.settings);
     expect(returned.revision).not.toBe(initial.revision);
     await expect(
@@ -43,8 +50,11 @@ describe('atomic app-settings patches', () => {
   it('keeps a legacy row revision stable without writing and rejects it after a change', async () => {
     const user = makeTestIdentity('settings-legacy-revision', 'Settings legacy revision');
     const db = getDb();
-    await patchAppSettings(db, user.id, { thinkingEnabled: false });
-    const legacy = JSON.stringify({ ...DEFAULT_APP_SETTINGS, thinkingEnabled: false });
+    await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
+    const legacy = JSON.stringify({
+      ...DEFAULT_APP_SETTINGS,
+      externalApiSettings: { enabled: false },
+    });
     await db
       .updateTable('user_app_settings')
       .set({ settingsJson: legacy })
@@ -63,7 +73,12 @@ describe('atomic app-settings patches', () => {
     ).toBe(legacy);
     await db
       .updateTable('user_app_settings')
-      .set({ settingsJson: JSON.stringify({ ...DEFAULT_APP_SETTINGS, thinkingEnabled: true }) })
+      .set({
+        settingsJson: JSON.stringify({
+          ...DEFAULT_APP_SETTINGS,
+          externalApiSettings: { enabled: true },
+        }),
+      })
       .where('userId', '=', user.id)
       .execute();
     await expect(
@@ -87,25 +102,31 @@ describe('atomic app-settings patches', () => {
     const saved = await patchAppSettingsSnapshot(
       db,
       user.id,
-      { thinkingEnabled: true },
+      { externalApiSettings: { enabled: true } },
       undefined,
       initial.revision
     );
     expect(saved.revision).not.toBe(initial.revision);
     await expect(
-      patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: false }, undefined, initial.revision)
+      patchAppSettingsSnapshot(
+        db,
+        user.id,
+        { externalApiSettings: { enabled: false } },
+        undefined,
+        initial.revision
+      )
     ).rejects.toMatchObject({ name: 'AppSettingsConflict' });
-    expect((await getSavedAppSettings(db, user.id)).thinkingEnabled).toBe(true);
+    expect((await getSavedAppSettings(db, user.id)).externalApiSettings.enabled).toBe(true);
   });
 
   for (const existing of [false, true]) {
     it(`reports a disjoint writer conflict on ${existing ? 'an existing' : 'a new'} row and permits a fresh patch`, async () => {
       const user = makeTestIdentity('settings-concurrency', 'Settings concurrency');
       const db = getDb();
-      if (existing) await patchAppSettings(db, user.id, { reasoningEffort: 'high' });
+      if (existing) await patchAppSettings(db, user.id, { chatDisplaySettings: COMPACT_DISPLAY });
       const barrier = holdFirstAppSettingsRead();
       const stale = patchAppSettings(db.withPlugin(barrier.plugin), user.id, {
-        thinkingEnabled: true,
+        externalApiSettings: { enabled: true },
       }).then(
         () => null,
         (error: unknown) => error
@@ -120,15 +141,17 @@ describe('atomic app-settings patches', () => {
       expect(await stale).toMatchObject({ message: expect.stringContaining('Settings changed') });
       const winner = await getSavedAppSettings(db, user.id);
       expect(winner.globalImageQuality).toBe('4K');
-      expect(winner.thinkingEnabled).toBe(false);
+      expect(winner.externalApiSettings.enabled).toBe(false);
 
       // A new invocation re-reads the winner and applies only the requested
       // field. Replaying a normalized whole settings object would lose 4K.
-      const retried = await patchAppSettings(db, user.id, { thinkingEnabled: true });
+      const retried = await patchAppSettings(db, user.id, {
+        externalApiSettings: { enabled: true },
+      });
       expect(retried.globalImageQuality).toBe('4K');
-      expect(retried.thinkingEnabled).toBe(true);
-      expect(retried.reasoningEffort).toBe(
-        existing ? 'high' : DEFAULT_APP_SETTINGS.reasoningEffort
+      expect(retried.externalApiSettings.enabled).toBe(true);
+      expect(retried.chatDisplaySettings).toEqual(
+        existing ? COMPACT_DISPLAY : DEFAULT_APP_SETTINGS.chatDisplaySettings
       );
     });
   }
@@ -188,7 +211,7 @@ describe('atomic app-settings patches', () => {
     const barrier = holdFirstAppSettingsRead();
     let stale: Promise<unknown> | undefined;
     try {
-      await patchAppSettings(db, user.id, { thinkingEnabled: false });
+      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
       stale = patchAppSettings(db.withPlugin(barrier.plugin), user.id, {
         globalImageQuality: '4K',
       }).then(
@@ -196,8 +219,8 @@ describe('atomic app-settings patches', () => {
         (error: unknown) => error
       );
       await barrier.read;
-      await patchAppSettings(db, user.id, { thinkingEnabled: true });
-      await patchAppSettings(db, user.id, { thinkingEnabled: false });
+      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: true } });
+      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
     } finally {
       barrier.release();
       clock.mockRestore();
@@ -336,10 +359,10 @@ describe('atomic app-settings patches', () => {
         ...locations,
         home: { ...locations.home, 'claude-skills': true },
       }),
-      reasoningEffort: 'high',
+      chatDisplaySettings: COMPACT_DISPLAY,
     });
     const saved = await patchAppSettings(db, user.id, onboardingPatch(null));
-    expect(saved.reasoningEffort).toBe('high');
+    expect(saved.chatDisplaySettings).toEqual(COMPACT_DISPLAY);
     expect(onboardingFor(saved)).toEqual(onboardingFor(DEFAULT_APP_SETTINGS));
     expect(libraryLocationsFor(saved).home['claude-skills']).toBe(true);
     expect('_writeVersion' in saved).toBe(false);

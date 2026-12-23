@@ -20,12 +20,11 @@ Controlam preferências globais que valem para todos os provedores e tools.
 | -------------------- | --------------------------------- | ------------------------- |
 | `promptSettings`     | `PromptSettings`                  | Prompts padrão do sistema |
 | `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                    |
-| `thinkingEnabled`    | `boolean`                         | `false`                   |
-| `reasoningEffort`    | `ReasoningEffort`                 | `'medium'`                |
-| `maxToolIterations`  | `number` (1–1000)                 | `1000`                    |
 | `contextSettings`    | `ContextSettings`                 | Defaults de compactação   |
 
 Tema e idioma são preferências do frontend em `localStorage`, controladas por `apps/frontend/src/hooks/use-theme.tsx` e `use-i18n.tsx`. Não fazem parte de `AppSettings`. Outros grupos persistidos incluem multiagente, título de chat, workspace, Git, exibição de chat, API externa, agentes externos e perfis; consulte seus formatos no schema.
+
+`thinkingEnabled`, `reasoningEffort` e `maxToolIterations` foram aposentados aqui: ficam nas [configurações do provedor](#shape-das-runtime-settings). O `PUT` ainda os aceita de abas abertas antes da mudança e não armazena nada.
 
 **API:**
 

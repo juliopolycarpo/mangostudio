@@ -12,7 +12,7 @@ import { unwrapApi } from '@/lib/utils';
  * surfaces writing different settings stop overwriting one another.
  *
  * @example
- * await updateAppSettings({ thinkingEnabled: false }, snapshot.revision);
+ * await updateAppSettings({ globalImageQuality: '1K' }, snapshot.revision);
  */
 export function updateAppSettings(
   patch: AppSettingsPutBody,

@@ -150,12 +150,6 @@ const ExternalAgentSettingsPutSchema = Type.Object({
 const AppSettingsFieldsSchema = {
   promptSettings: PromptSettingsSchema,
   globalImageQuality: ImageQualitySchema,
-  thinkingEnabled: Type.Boolean(),
-  reasoningEffort: ReasoningEffortSchema,
-  maxToolIterations: Type.Integer({
-    minimum: MAX_TOOL_ITERATIONS_MIN,
-    maximum: MAX_TOOL_ITERATIONS_MAX,
-  }),
   multiAgentSettings: MultiAgentSettingsSchema,
   contextSettings: ContextSettingsSchema,
   chatTitleSettings: ChatTitleSettingsSchema,
@@ -164,6 +158,20 @@ const AppSettingsFieldsSchema = {
   chatDisplaySettings: ChatDisplaySettingsSchema,
   externalApiSettings: ExternalApiSettingsSchema,
   externalAgentSettings: ExternalAgentSettingsSchema,
+} as const;
+
+/**
+ * Fields no turn reads any more: the agent, the request and the provider's
+ * setting decide them. A tab opened before they were removed still sends all
+ * three with every save, so the body accepts them and nothing stores them.
+ */
+const RetiredAppSettingsFieldsSchema = {
+  thinkingEnabled: Type.Boolean(),
+  reasoningEffort: ReasoningEffortSchema,
+  maxToolIterations: Type.Integer({
+    minimum: MAX_TOOL_ITERATIONS_MIN,
+    maximum: MAX_TOOL_ITERATIONS_MAX,
+  }),
 } as const;
 
 export const AppSettingsSchema = Type.Object({
@@ -220,6 +228,7 @@ export const AppSettingsResponseSchema = Type.Object({
 export const AppSettingsPutBodySchema = Type.Partial(
   Type.Object({
     ...AppSettingsFieldsSchema,
+    ...RetiredAppSettingsFieldsSchema,
     externalAgentSettings: ExternalAgentSettingsPutSchema,
     profileSettings: ProfileSettingsMapPutSchema,
   })

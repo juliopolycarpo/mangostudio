@@ -120,13 +120,9 @@ describe('settings app settings routes', () => {
         body: JSON.stringify({
           ...DEFAULT_APP_SETTINGS,
           globalImageQuality: '4K',
-          thinkingEnabled: true,
-          reasoningEffort: 'high',
-          maxToolIterations: 1_000,
           contextSettings: {
             ...DEFAULT_APP_SETTINGS.contextSettings,
             compactionBehavior: 'off',
-            providerCompactionEnabled: false,
           },
           workspaceSettings: {
             ...DEFAULT_APP_SETTINGS.workspaceSettings,
@@ -163,12 +159,8 @@ describe('settings app settings routes', () => {
     expect(Value.Check(AppSettingsResponseSchema, payload)).toBe(true);
     expect(payload).toMatchObject({
       globalImageQuality: '4K',
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-      maxToolIterations: 1_000,
       contextSettings: {
         compactionBehavior: 'off',
-        providerCompactionEnabled: false,
       },
       workspaceSettings: {
         sidePanel: {
@@ -275,15 +267,48 @@ describe('settings app settings partial updates', () => {
     const user = makeTestIdentity('partial-app-settings-user', 'Partial App Settings User');
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
+    const chatDisplaySettings = {
+      diffPreviewsEnabled: false,
+      diffPreviewMode: 'expanded',
+    } as const;
 
-    await put(app, { globalImageQuality: '4K', reasoningEffort: 'high' });
-    const response = await put(app, { thinkingEnabled: true });
+    await put(app, { globalImageQuality: '4K', chatDisplaySettings });
+    const response = await put(app, { externalApiSettings: { enabled: true } });
     const payload = (await response.json()) as AppSettings;
 
     expect(response.status).toBe(200);
     expect(payload.globalImageQuality).toBe('4K');
-    expect(payload.reasoningEffort).toBe('high');
-    expect(payload.thinkingEnabled).toBe(true);
+    expect(payload.chatDisplaySettings).toEqual(chatDisplaySettings);
+    expect(payload.externalApiSettings.enabled).toBe(true);
+  });
+
+  // A tab opened before these fields were retired sends all of them on every save.
+  it('accepts the retired turn settings and stores none of them', async () => {
+    const user = makeTestIdentity('retired-app-settings-user', 'Retired App Settings User');
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
+    restoreAuth = restore;
+
+    const response = await put(app, {
+      globalImageQuality: '4K',
+      thinkingEnabled: true,
+      reasoningEffort: 'high',
+      maxToolIterations: 4,
+      contextSettings: {
+        ...DEFAULT_APP_SETTINGS.contextSettings,
+        providerCompactionEnabled: false,
+      },
+    });
+    const payload = (await response.json()) as AppSettings;
+
+    expect(response.status).toBe(200);
+    expect(payload.globalImageQuality).toBe('4K');
+    expect(payload.contextSettings).toEqual(DEFAULT_APP_SETTINGS.contextSettings);
+    const saved = await getSavedAppSettings(getDb(), user.id);
+    for (const settings of [payload, saved]) {
+      expect(settings).not.toHaveProperty('thinkingEnabled');
+      expect(settings).not.toHaveProperty('reasoningEffort');
+      expect(settings).not.toHaveProperty('maxToolIterations');
+    }
   });
 
   it('requires a supplied subtree to be complete', async () => {
@@ -356,7 +381,7 @@ describe('settings app settings partial updates', () => {
     // pre-completion object. Its next save must carry only what it edits.
     const { profileSettings: _staleProfiles, ...staleSnapshot } = {
       ...DEFAULT_APP_SETTINGS,
-      thinkingEnabled: true,
+      externalApiSettings: { enabled: true },
     };
 
     await put(app, {
@@ -367,7 +392,7 @@ describe('settings app settings partial updates', () => {
     const response = await put(app, staleSnapshot);
     const payload = (await response.json()) as AppSettings;
 
-    expect(payload.thinkingEnabled).toBe(true);
+    expect(payload.externalApiSettings.enabled).toBe(true);
     expect(onboardingFor(payload).completedAt).toBe(42);
   });
 
@@ -483,7 +508,7 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': first.revision },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const saved = (await response.json()) as AppSettingsResponse;
@@ -495,7 +520,7 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': saved.revision },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const repeatedSaved = (await repeated.json()) as AppSettingsResponse;
@@ -523,20 +548,22 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     const stale = await app.handle(
       new Request('http://localhost/settings/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': snapshot.revision },
-        body: JSON.stringify({ thinkingEnabled: false }),
+        body: JSON.stringify({ externalApiSettings: { enabled: false } }),
       })
     );
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ code: 'CONFLICT' });
     expect(invalidations).toHaveLength(1);
-    expect((await getSavedAppSettings(getDb(), testUser.id)).thinkingEnabled).toBe(true);
+    expect((await getSavedAppSettings(getDb(), testUser.id)).externalApiSettings.enabled).toBe(
+      true
+    );
   });
 
   it('returns a typed 409 instead of overwriting a winning patch', async () => {
@@ -551,7 +578,7 @@ describe('settings app settings conflict response', () => {
       new Request('http://localhost/app', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ thinkingEnabled: true }),
+        body: JSON.stringify({ externalApiSettings: { enabled: true } }),
       })
     );
     try {
@@ -567,7 +594,7 @@ describe('settings app settings conflict response', () => {
     expect(payload).toMatchObject({ code: 'CONFLICT' });
     const stored = await getSavedAppSettings(db, testUser.id);
     expect(stored.globalImageQuality).toBe('4K');
-    expect(stored.thinkingEnabled).toBe(false);
+    expect(stored.externalApiSettings.enabled).toBe(false);
   });
 });
 
@@ -650,7 +677,7 @@ describe('settings app settings server-owned workspace trust', () => {
     expect(withoutField.status).toBe(200);
     expect(await grantedPaths(user.id)).toEqual(['/work/omitted']);
 
-    const withoutSubtree = await putBody(app, { thinkingEnabled: true });
+    const withoutSubtree = await putBody(app, { externalApiSettings: { enabled: true } });
     expect(withoutSubtree.status).toBe(200);
     expect(await grantedPaths(user.id)).toEqual(['/work/omitted']);
     // The rest of the subtree is still the client's to change.

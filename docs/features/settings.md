@@ -20,12 +20,11 @@ Controls global preferences that apply across all providers and tools.
 | -------------------- | --------------------------------- | ---------------------- |
 | `promptSettings`     | `PromptSettings`                  | Default system prompts |
 | `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                 |
-| `thinkingEnabled`    | `boolean`                         | `false`                |
-| `reasoningEffort`    | `ReasoningEffort`                 | `'medium'`             |
-| `maxToolIterations`  | `number` (1–1000)                 | `1000`                 |
 | `contextSettings`    | `ContextSettings`                 | Compaction defaults    |
 
 Theme and language are frontend preferences stored in browser `localStorage`, owned by `apps/frontend/src/hooks/use-theme.tsx` and `use-i18n.tsx`. They are outside `AppSettings`. Other stored groups include multi-agent, chat-title, workspace, Git, chat-display, external API, external-agent and profile settings; use the schema for their shapes.
+
+`thinkingEnabled`, `reasoningEffort` and `maxToolIterations` are retired here: [provider settings](#runtime-settings-shape) hold them. `PUT` still accepts them from tabs opened before the change and stores nothing.
 
 **API:**
 

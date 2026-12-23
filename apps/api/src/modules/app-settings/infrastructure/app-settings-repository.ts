@@ -68,7 +68,7 @@ export async function getSavedAppSettingsSnapshot(
  * Internal callers (the trust and revoke endpoints) leave it unset.
  *
  * @example
- * await patchAppSettingsSnapshot(db, user.id, { thinkingEnabled: false }, undefined, revision);
+ * await patchAppSettingsSnapshot(db, user.id, { globalImageQuality: '1K' }, undefined, revision);
  */
 export async function patchAppSettingsSnapshot(
   db: Kysely<Database>,
@@ -145,7 +145,7 @@ export async function patchAppSettingsSnapshot(
 }
 
 /** Apply a patch for an internal caller without a client revision precondition.
- * @example await patchAppSettings(db, user.id, { thinkingEnabled: false });
+ * @example await patchAppSettings(db, user.id, { globalImageQuality: '1K' });
  */
 export async function patchAppSettings(
   db: Kysely<Database>,

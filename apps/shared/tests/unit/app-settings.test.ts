@@ -7,7 +7,6 @@ import {
   AppSettingsPutHeadersSchema,
   AppSettingsResponseSchema,
   AppSettingsSchema,
-  clampMaxToolIterations,
   DEFAULT_APP_SETTINGS,
   DEFAULT_CHAT_DISPLAY_SETTINGS,
   DEFAULT_CHAT_TITLE_SETTINGS,
@@ -24,9 +23,7 @@ import {
   libraryLocationsFor,
   MAX_SUBAGENT_CALLS_MAX,
   MAX_SUBAGENT_CALLS_MIN,
-  MAX_TOOL_ITERATIONS_DEFAULT,
   MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
   normalizeAppSettings,
   normalizeChatDisplaySettings,
   normalizeChatTitleSettings,
@@ -266,30 +263,6 @@ describe('normalizeChatDisplaySettings', () => {
     expect(
       normalizeChatDisplaySettings({ diffPreviewsEnabled: 'yes', diffPreviewMode: 'sometimes' })
     ).toEqual(DEFAULT_CHAT_DISPLAY_SETTINGS);
-  });
-});
-
-describe('clampMaxToolIterations', () => {
-  it('returns default for non-finite values', () => {
-    expect(clampMaxToolIterations(Number.NaN)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-    expect(clampMaxToolIterations(Number.POSITIVE_INFINITY)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-    expect(clampMaxToolIterations(Number.NEGATIVE_INFINITY)).toBe(MAX_TOOL_ITERATIONS_DEFAULT);
-  });
-
-  it('clamps to minimum', () => {
-    expect(clampMaxToolIterations(0)).toBe(MAX_TOOL_ITERATIONS_MIN);
-    expect(clampMaxToolIterations(-5)).toBe(MAX_TOOL_ITERATIONS_MIN);
-  });
-
-  it('clamps to maximum', () => {
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX + 100)).toBe(MAX_TOOL_ITERATIONS_MAX);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX + 1)).toBe(MAX_TOOL_ITERATIONS_MAX);
-  });
-
-  it('rounds and keeps values inside range', () => {
-    expect(clampMaxToolIterations(5.7)).toBe(6);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MIN)).toBe(MAX_TOOL_ITERATIONS_MIN);
-    expect(clampMaxToolIterations(MAX_TOOL_ITERATIONS_MAX)).toBe(MAX_TOOL_ITERATIONS_MAX);
   });
 });
 
@@ -710,17 +683,11 @@ describe('normalizeAppSettings', () => {
   it('falls back individual top-level fields when types are invalid', () => {
     const result = normalizeAppSettings({
       globalImageQuality: 'invalid',
-      thinkingEnabled: 'yes',
-      reasoningEffort: 'invalid',
-      maxToolIterations: 'many',
     });
     expect(result.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
-    expect(result.thinkingEnabled).toBe(DEFAULT_APP_SETTINGS.thinkingEnabled);
-    expect(result.reasoningEffort).toBe(DEFAULT_APP_SETTINGS.reasoningEffort);
-    expect(result.maxToolIterations).toBe(DEFAULT_APP_SETTINGS.maxToolIterations);
   });
 
-  it('accepts valid top-level fields', () => {
+  it('loads settings an older release stored, without the retired turn settings', () => {
     const result = normalizeAppSettings({
       globalImageQuality: IMAGE_QUALITY_OPTIONS[2],
       thinkingEnabled: true,
@@ -728,9 +695,9 @@ describe('normalizeAppSettings', () => {
       maxToolIterations: MAX_TOOL_ITERATIONS_MAX,
     });
     expect(result.globalImageQuality).toBe('2K');
-    expect(result.thinkingEnabled).toBe(true);
-    expect(result.reasoningEffort).toBe('high');
-    expect(result.maxToolIterations).toBe(MAX_TOOL_ITERATIONS_MAX);
+    expect(result).not.toHaveProperty('thinkingEnabled');
+    expect(result).not.toHaveProperty('reasoningEffort');
+    expect(result).not.toHaveProperty('maxToolIterations');
   });
 
   it('normalizes nested prompt and context settings', () => {

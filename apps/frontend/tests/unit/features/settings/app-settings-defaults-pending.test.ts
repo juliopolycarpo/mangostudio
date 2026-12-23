@@ -184,7 +184,7 @@ describe('app settings revision metadata', () => {
     };
     const optimistic = keepAppSettingsMetadata(source, {
       ...DEFAULT_APP_SETTINGS,
-      thinkingEnabled: true,
+      globalImageQuality: '4K',
     });
     expect(appSettingsRevision(optimistic)).toBe('"r1"');
     expect(libraryLocationDefaultsPending(optimistic)).toBe(true);
