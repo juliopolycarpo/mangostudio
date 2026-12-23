@@ -128,7 +128,7 @@ describe('CORS policy', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('http://localhost:3001');
     expect(response.headers.get('access-control-allow-credentials')).toBe('true');
     expect(response.headers.get('access-control-allow-methods')).toBe(
-      'GET, POST, PUT, DELETE, OPTIONS'
+      'GET, POST, PUT, PATCH, DELETE, OPTIONS'
     );
     expect(response.headers.get('access-control-allow-headers')).toBe(
       'Content-Type, Authorization, x-api-key, If-Match, x-mangostudio-writer-id'
@@ -154,6 +154,23 @@ describe('CORS policy', () => {
     expect(getConfig().server.allowedOrigins).toContain(SPLIT_DEPLOYMENT_TEST_ORIGIN);
     expect(response.headers.get('access-control-allow-origin')).toBe(SPLIT_DEPLOYMENT_TEST_ORIGIN);
     expect(response.headers.get('access-control-allow-credentials')).toBe('true');
+  });
+
+  // Renaming a terminal is a PATCH; the browser drops it at preflight when the
+  // verb is not listed.
+  it('allows the PATCH a split deployment sends to rename a terminal', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/terminals/terminal-1', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: SPLIT_DEPLOYMENT_TEST_ORIGIN,
+          'Access-Control-Request-Method': 'PATCH',
+        },
+      })
+    );
+
+    expect(response.headers.get('access-control-allow-origin')).toBe(SPLIT_DEPLOYMENT_TEST_ORIGIN);
+    expect(response.headers.get('access-control-allow-methods')?.split(', ')).toContain('PATCH');
   });
 
   it('withholds the allow-origin header from an origin that is not configured', async () => {
