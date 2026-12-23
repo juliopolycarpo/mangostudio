@@ -3,28 +3,20 @@
 // as a smaller complete total. Reads only files the test writes; nothing here
 // runs a test lane.
 
-import { afterAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { TEST_LANES } from '../lib/test-lanes';
 import type { TestMetricsFragment } from '../qa-gate/model/fragment';
 import { junitXml, passingCases, receiptJson } from '../qa-gate/testing/junit-fixture';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const script = join(import.meta.dir, '..', 'qa-gate', 'collect-test-metrics.ts');
 const SHARDS = 2;
 const COLLECT_TIMEOUT = 30_000;
 
-const temps: string[] = [];
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'collect-lanes-'));
-  temps.push(dir);
-  return dir;
-};
-afterAll(async () => {
-  await Promise.all(temps.map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs('all');
+const makeTemp = (): string => makeScratchDir('collect-lanes-');
 
 /** A complete SHARDS-shard run plus the unsharded lanes' own jobs, minus `lost` directories. */
 const writeRun = async (root: string, lost: readonly string[] = []): Promise<void> => {
@@ -78,7 +70,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'measures every lane of a complete run',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'));
 
       const fragment = await collect(dir, SHARDS);
@@ -96,7 +88,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'reports sharded lanes partial when one shard never uploaded, and the suite with them',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'), ['test-shard-2']);
 
       const fragment = await collect(dir, SHARDS);
@@ -115,7 +107,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'reports the unsharded lane unavailable when its own job never uploaded',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'), ['test-shard-frontend']);
 
       const fragment = await collect(dir, SHARDS);
@@ -128,7 +120,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'cannot verify the shard set without a count and says so',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       await writeRun(join(dir, 'shards'));
 
       const fragment = await collect(dir);
@@ -145,7 +137,7 @@ describe('collect-test-metrics per-lane results', () => {
   it(
     'rejects a shard count that is not a positive integer',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const proc = Bun.spawn({
         cmd: ['bun', script, join(dir, 'summary.json'), join(dir, 'shards'), 'eight'],
         stdout: 'pipe',

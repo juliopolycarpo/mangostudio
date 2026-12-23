@@ -2,9 +2,7 @@
 // took. A hang that a clean second attempt recovered exits 0, so without the
 // count the QA report cannot tell that the job ran twice.
 
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -12,6 +10,7 @@ import { runTestsWithWatchdog, type WatchdogOptions } from '../ci/run-tests-watc
 import { normalizeLogLine } from '../lib/log-lines';
 import { parseShardReceipt } from '../lib/shard-receipt';
 import { BUN_AGENT_MARKER_ENV, nestedBunTestEnvironment } from './support/child-supervision';
+import { useScratchDirs } from './support/scratch-dirs';
 
 /** Capture nested fixture findings without forwarding them to the enclosing test log. */
 class CaptureSink extends Writable {
@@ -27,15 +26,8 @@ class CaptureSink extends Writable {
   }
 }
 
-const temps: string[] = [];
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-watchdog-attempts-'));
-  temps.push(dir);
-  return dir;
-};
-afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+const makeTemp = (): string => makeScratchDir('mango-watchdog-attempts-');
 
 const optionsIn = (dir: string, overrides: Partial<WatchdogOptions>): WatchdogOptions => ({
   label: '3',
@@ -97,7 +89,7 @@ describe('shard-meta attempts', () => {
   );
 
   it('records one attempt for a run that needed no retry', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
 
     await runTestsWithWatchdog(optionsIn(dir, {}));
 
@@ -108,7 +100,7 @@ describe('shard-meta attempts', () => {
   });
 
   it('records two attempts when a hang was killed and the retry came back clean', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     // Hangs on its first attempt, exits 0 on the second.
     const script = `
@@ -146,7 +138,7 @@ describe('shard-meta attempts', () => {
   `;
 
   it('keeps exit 1 after a clean retry when the hung attempt log cannot be read', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const stdout = new CaptureSink();
     const readPaths: string[] = [];
 
@@ -177,7 +169,7 @@ describe('shard-meta attempts', () => {
 
   // Counter-case: a readable log that reports nothing still lets a clean retry pass.
   it('still exits 0 after a clean retry when the hung attempt log is readable and empty', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
 
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
@@ -192,7 +184,7 @@ describe('shard-meta attempts', () => {
   }, 30_000);
 
   it('keeps a single failing attempt its own exit code when its log cannot be read', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
 
     const result = await runTestsWithWatchdog(
       optionsIn(dir, { command: ['bun', '-e', 'process.exit(3)'], readAttemptLog: unreadableLog })
@@ -203,7 +195,7 @@ describe('shard-meta attempts', () => {
   });
 
   it('rejects a label the receipt cannot carry before running the suite', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'suite-ran');
     const run = runTestsWithWatchdog(
       optionsIn(dir, {
@@ -221,7 +213,7 @@ describe('shard-meta attempts', () => {
   });
 
   it('records retained findings when a failed hanging attempt is followed by a pass', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const stdout = new CaptureSink();
     const script = `

@@ -6,8 +6,7 @@
  * survive it.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -17,16 +16,18 @@ import { FAKE_LANE_MAIN } from './support/fake-lane-main';
 import { FAKE_ROOT_RUNNER } from './support/fake-root-runner';
 import { isAlive } from './support/process-liveness';
 import { forceKill } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
 import { readPidFile } from './support/signal-pid';
 
 const API_DIR = join(ROOT_DIR, 'apps', 'api');
-const dirs: string[] = [];
 const pidsToReap: number[] = [];
 
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   for (const pid of pidsToReap.splice(0)) forceKill(pid);
 });
+
+// After the hook that kills the leftover processes: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 async function until(ready: () => boolean, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
@@ -65,8 +66,7 @@ function startLane(
   mode: 'hang-tree' | 'hang-session-pipes' = 'hang-tree',
   ambient: NodeJS.ProcessEnv = process.env
 ) {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-cancel-'));
-  dirs.push(dir);
+  const dir = makeScratchDir('mangostudio-cancel-');
   mkdirSync(join(dir, 'pids'));
   // The lane's scratch directory lives in this one: a lane killed with SIGKILL
   // cannot remove its own, and `dir` is removed after the test.

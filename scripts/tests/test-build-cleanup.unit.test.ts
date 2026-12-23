@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -14,6 +13,7 @@ import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { assertSignalablePid, signalPid } from './support/signal-pid';
 import {
   describePortHolder,
@@ -22,16 +22,17 @@ import {
   type SmokeEvent,
 } from './support/smoke-stall-report';
 
-const scratchRoots: string[] = [];
 const spawnedServers = new Set<number>();
 
 afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
   const pids = [...spawnedServers];
   spawnedServers.clear();
   // signalPid refuses pid 0 (this test's own group) and 1: `isAlive(0)` is true.
   for (const pid of pids) if (isAlive(pid)) signalPid(pid, 'SIGKILL');
 });
+
+// After the hook that kills the servers: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 /**
  * The fake hub's event log; empty when the hub never ran its first line, which
@@ -61,8 +62,7 @@ describe('readSmokeEvents', () => {
   });
 
   test('parses one event per line', () => {
-    const root = mkdtempSync(join(tmpdir(), 'mango-build-smoke-events-'));
-    scratchRoots.push(root);
+    const root = makeScratchDir('mango-build-smoke-events-');
     const eventsPath = join(root, 'events.jsonl');
     writeFileSync(eventsPath, '{"event":"startup","pid":7}\n{"event":"exit","pid":7}\n');
     expect(readSmokeEvents(eventsPath)).toEqual([
@@ -86,8 +86,7 @@ async function stageBuildSmoke(executable = true): Promise<{
   eventsPath: string;
   tempDir: string;
 }> {
-  const root = mkdtempSync(join(tmpdir(), 'mango-build-smoke-cleanup-'));
-  scratchRoots.push(root);
+  const root = makeScratchDir('mango-build-smoke-cleanup-');
   const scripts = join(root, 'scripts');
   const target = join(root, '.mango', 'out', 'linux-x64');
   const tempDir = join(root, 'temp');

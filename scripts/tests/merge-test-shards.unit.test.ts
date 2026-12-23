@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import {
@@ -14,19 +12,11 @@ import {
 import { ROOT_DIR } from '../lib/config';
 import { SHARDED_LCOV_PATHS } from '../lib/test-lanes';
 import { parseLcovSummary } from '../qa-gate/parse-lcov';
+import { useScratchDirs } from './support/scratch-dirs';
 import { receiptText, shardReceipts } from './support/shard-receipt-fixtures';
 
-const temps: string[] = [];
-
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-shard-merge-'));
-  temps.push(dir);
-  return dir;
-};
-
-afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+const makeTemp = (): string => makeScratchDir('mango-shard-merge-');
 
 const lcov = (lines: ReadonlyArray<[number, number]>): string =>
   [
@@ -131,7 +121,7 @@ describe('summarizeShardMeta', () => {
 
 describe('listShardDirs', () => {
   it('lists only directories', async () => {
-    const root = await makeTemp();
+    const root = makeTemp();
     await Bun.write(join(root, 'shard-1', 'x'), '');
     await Bun.write(join(root, 'loose.json'), '{}');
     expect(await listShardDirs(root)).toEqual([join(root, 'shard-1')]);
@@ -141,7 +131,7 @@ describe('listShardDirs', () => {
   // `test-shard-<n>-log` failure artifacts. Those directories have no
   // shard-meta or coverage, and counting them inflates the merge.
   it('skips failure-log artifact directories', async () => {
-    const root = await makeTemp();
+    const root = makeTemp();
     await Bun.write(join(root, 'test-shard-1', 'shard-meta.json'), '{}');
     await Bun.write(join(root, 'test-shard-1-log', 'coverage-run.log'), 'log');
     expect(await listShardDirs(root)).toEqual([join(root, 'test-shard-1')]);
@@ -170,8 +160,8 @@ describe('mergeTestShards', () => {
   ])(
     'fails closed for %s evidence while leaving LCOV responsibilities intact',
     async (_name, receipt) => {
-      const root = await makeTemp();
-      const output = await makeTemp();
+      const root = makeTemp();
+      const output = makeTemp();
       await writeShards(root, [{ name: 'test-shard-1', lcovLines: [[1, 1]] }]);
       await Bun.write(join(root, 'test-shard-1/shard-meta.json'), receiptText(receipt));
       const summary = await mergeTestShards(root, output);
@@ -182,8 +172,8 @@ describe('mergeTestShards', () => {
   );
 
   it('retains earlier findings after a clean retry', async () => {
-    const root = await makeTemp();
-    const output = await makeTemp();
+    const root = makeTemp();
+    const output = makeTemp();
     await writeShards(root, [{ name: 'test-shard-1', lcovLines: [[1, 1]] }]);
     await Bun.write(
       join(root, 'test-shard-1/shard-meta.json'),
@@ -192,8 +182,8 @@ describe('mergeTestShards', () => {
     expect(await mergeTestShards(root, output)).toMatchObject({ exitCode: 1, durationSeconds: 42 });
   });
   it('merges coverage and folds run metadata', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -230,8 +220,8 @@ describe('mergeTestShards', () => {
   });
 
   it('merges the frontend from its own job only, never from the numbered shards', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -277,8 +267,8 @@ describe('mergeTestShards', () => {
     ];
 
     it('names the shard whose report is missing and leaves only that workspace unavailable', async () => {
-      const shards = await makeTemp();
-      const output = await makeTemp();
+      const shards = makeTemp();
+      const output = makeTemp();
       await writeShards(
         shards,
         twoShardsAndFrontend({ lcovOverrides: { [SHARDED_LCOV_PATHS.shared]: null } })
@@ -294,8 +284,8 @@ describe('mergeTestShards', () => {
     });
 
     it('names the shard whose report was truncated', async () => {
-      const shards = await makeTemp();
-      const output = await makeTemp();
+      const shards = makeTemp();
+      const output = makeTemp();
       await writeShards(
         shards,
         twoShardsAndFrontend({
@@ -311,8 +301,8 @@ describe('mergeTestShards', () => {
     });
 
     it('reports a frontend job that uploaded no report under its own name', async () => {
-      const shards = await makeTemp();
-      const output = await makeTemp();
+      const shards = makeTemp();
+      const output = makeTemp();
       await writeShards(shards, [
         {
           name: 'test-shard-1',
@@ -330,8 +320,8 @@ describe('mergeTestShards', () => {
     });
 
     it('removes a merged file a previous run left behind when this merge fails', async () => {
-      const shards = await makeTemp();
-      const output = await makeTemp();
+      const shards = makeTemp();
+      const output = makeTemp();
       await Bun.write(join(output, SHARDED_LCOV_PATHS.shared), lcov([[1, 1]]));
       await writeShards(
         shards,
@@ -344,8 +334,8 @@ describe('mergeTestShards', () => {
     });
 
     it('removes every staged file when the uploaded job set is itself incomplete', async () => {
-      const shards = await makeTemp();
-      const output = await makeTemp();
+      const shards = makeTemp();
+      const output = makeTemp();
       await Bun.write(join(output, SHARDED_LCOV_PATHS.api), lcov([[1, 1]]));
       await writeShards(shards, [{ name: 'test-shard-1', lcovLines: [[1, 1]] }]);
 
@@ -358,8 +348,8 @@ describe('mergeTestShards', () => {
   // The frontend job uploads the same artifact shape as a numbered shard, with
   // a string id in its meta; the fold must treat it like any other job.
   it('folds the frontend job meta alongside the numbered shards', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -380,8 +370,8 @@ describe('mergeTestShards', () => {
   });
 
   it('treats a shard that wrote no metadata as failed rather than green', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -394,16 +384,16 @@ describe('mergeTestShards', () => {
   });
 
   it('fails loudly when there are no shards at all', async () => {
-    const shards = await makeTemp();
-    await expect(mergeTestShards(shards, await makeTemp())).rejects.toThrow(/No shard directories/);
+    const shards = makeTemp();
+    await expect(mergeTestShards(shards, makeTemp())).rejects.toThrow(/No shard directories/);
   });
 
   // A shard job that dies before "Upload shard results" runs (runner OOM, a
   // cancelled/timed-out job) leaves its directory missing, not empty, so the
   // remaining shards can merge clean and green over an incomplete file set.
   it('fails loudly when fewer shards uploaded than expected', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -419,32 +409,32 @@ describe('mergeTestShards', () => {
   // Same count, wrong identities: shard 2 never uploaded and a stray shard 3
   // did. The count alone would wave that through.
   it('rejects a right-sized set with the wrong directories, naming both sides', async () => {
-    const shards = await makeTemp();
+    const shards = makeTemp();
     await writeShards(shards, [
       { name: 'test-shard-1', lcovLines: [[1, 1]] },
       { name: 'test-shard-3', lcovLines: [[1, 1]] },
       { name: 'test-shard-frontend', lcovLines: [[1, 1]] },
     ]);
-    await expect(mergeTestShards(shards, await makeTemp(), 3)).rejects.toThrow(
+    await expect(mergeTestShards(shards, makeTemp(), 3)).rejects.toThrow(
       /found 3; missing: test-shard-2; unexpected: test-shard-3\./
     );
   });
 
   it('names the job directories that never uploaded', async () => {
-    const shards = await makeTemp();
+    const shards = makeTemp();
     await writeShards(shards, [
       { name: 'test-shard-1', lcovLines: [[1, 1]] },
       { name: 'test-shard-3', lcovLines: [[1, 1]] },
       { name: 'test-shard-frontend', lcovLines: [[1, 1]] },
     ]);
-    await expect(mergeTestShards(shards, await makeTemp(), 4)).rejects.toThrow(
+    await expect(mergeTestShards(shards, makeTemp(), 4)).rejects.toThrow(
       /found 3; missing: test-shard-2\b/
     );
   });
 
   it('accepts a full shard set when an expected count is given', async () => {
-    const shards = await makeTemp();
-    const output = await makeTemp();
+    const shards = makeTemp();
+    const output = makeTemp();
     await writeShards(shards, [
       {
         name: 'test-shard-1',
@@ -473,7 +463,7 @@ const runMergeCli = async (
   receipt: string,
   shardOneUnhandled: ShardFiles['unhandledErrors'] = undefined
 ) => {
-  const root = await makeTemp();
+  const root = makeTemp();
   const script = 'scripts/ci/merge-test-shards.ts';
   for (const path of [
     script,
@@ -579,7 +569,7 @@ describe('merge of unhandled-error reports', () => {
     ] satisfies ShardFiles[];
 
   it('names every shard whose report is missing, empty or malformed, and never reads it as zero', async () => {
-    const shards = await makeTemp();
+    const shards = makeTemp();
     await writeShards(shards, [
       ...twoShards(null, ''),
       {
@@ -596,7 +586,7 @@ describe('merge of unhandled-error reports', () => {
       },
     ]);
 
-    const summary = await mergeTestShards(shards, await makeTemp());
+    const summary = await mergeTestShards(shards, makeTemp());
 
     expect(Object.keys(summary.unhandledErrorsUnavailable ?? {}).sort()).toEqual([
       'test-shard-1',
@@ -615,13 +605,13 @@ describe('merge of unhandled-error reports', () => {
   });
 
   it('reports no unavailable shards when every report is readable', async () => {
-    const shards = await makeTemp();
+    const shards = makeTemp();
     await writeShards(
       shards,
       twoShards({ errors: 0, headlines: [] }, { errors: 2, headlines: [] })
     );
 
-    const summary = await mergeTestShards(shards, await makeTemp());
+    const summary = await mergeTestShards(shards, makeTemp());
 
     expect(summary.unhandledErrorsUnavailable).toBeUndefined();
     expect(summary.unhandledErrors.errors).toBe(2);
@@ -664,7 +654,7 @@ describe('collect-test-metrics degradation', () => {
   ])(
     'reports a failing suite rather than throwing on a %s summary',
     async (_label, contents) => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       await Bun.write(summaryPath, contents);
 
@@ -686,7 +676,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'marks a workspace whose shard merge failed unavailable with the shard named',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       const reason = 'Merging api coverage failed: shard test-shard-3: missing report at x';
       await Bun.write(
@@ -720,7 +710,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'marks the suite partial with the shard named when a shard unhandled-error count is unknown',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       const reason =
         'shards/test-shard-2/unhandled-errors.json: expected {...} | received: an empty file';
@@ -748,7 +738,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'marks the unhandled-error count unknown when the summary lacks it entirely',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       await Bun.write(summaryPath, JSON.stringify({ shards: 2, exitCode: 0, durationSeconds: 12 }));
 
@@ -765,7 +755,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'names the summary path when it was never written',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const missing = join(dir, 'missing.json');
 
       const { tests } = JSON.parse((await collect(missing, join(dir, 'no-shards'))).stdout) as {
@@ -782,7 +772,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'rejects a summary whose coverageErrors is not a reason per workspace',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       await Bun.write(
         summaryPath,
@@ -804,7 +794,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'reports a failing suite when the summary was never written',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const { stdout, exitCode } = await collect(join(dir, 'missing.json'), join(dir, 'no-shards'));
       expect(exitCode).toBe(0);
       expect(
@@ -817,7 +807,7 @@ describe('collect-test-metrics degradation', () => {
   it(
     'accepts a complete summary rather than degrading it',
     async () => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       await Bun.write(
         summaryPath,
@@ -841,7 +831,7 @@ describe('collect-test-metrics degradation', () => {
   it.each([0, null])(
     'preserves duration %s in the metrics fragment',
     async (durationSeconds) => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const summaryPath = join(dir, 'shard-summary.json');
       await Bun.write(summaryPath, JSON.stringify({ shards: 8, exitCode: 0, durationSeconds }));
       const { stdout } = await collect(summaryPath);

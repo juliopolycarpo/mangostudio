@@ -4,14 +4,12 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+import { useScratchDirs } from './support/scratch-dirs';
 import { assertSignalablePid, signalPid } from './support/signal-pid';
 
 // scripts/release/smoke-binary.sh is a bash helper that boots a POSIX
@@ -37,16 +35,17 @@ type ServerEvent = {
 };
 type ServerState = 'running' | 'exited' | 'killed';
 
-const scratchRoots: string[] = [];
 const spawnedServers = new Set<number>();
 
 afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
   const pids = [...spawnedServers];
   spawnedServers.clear();
   // signalPid refuses pid 0 (this test's own group) and 1: `isAlive(0)` is true.
   for (const pid of pids) if (isAlive(pid)) signalPid(pid, 'SIGKILL');
 });
+
+// After the hook that kills the servers: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 /**
  * Whether a process with this pid exists.
@@ -150,8 +149,7 @@ type SmokeRoot = { root: string; binary: string; helper: string; eventsPath: str
  * const { helper, binary, eventsPath } = stageSmokeRoot();
  */
 function stageSmokeRoot(): SmokeRoot {
-  const root = mkdtempSync(join(tmpdir(), 'mango-smoke-cleanup-'));
-  scratchRoots.push(root);
+  const root = makeScratchDir('mango-smoke-cleanup-');
   const releaseDir = join(root, 'scripts', 'release');
   mkdirSync(releaseDir, { recursive: true });
   for (const name of ['smoke-binary.sh', 'wait-for-health.sh']) {

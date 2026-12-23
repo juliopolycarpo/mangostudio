@@ -1,32 +1,17 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, copyFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const WRAPPER_SOURCE = join(ROOT_DIR, 'packages', 'cli', 'bin', 'mangostudio.js');
 const HOST_KEY = `${process.platform}-${process.arch}`;
 const HOST_PACKAGE = `@mangostudio/cli-${HOST_KEY}`;
 const HOST_BINARY = process.platform === 'win32' ? 'mangostudio.exe' : 'mangostudio';
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) {
-    rmSync(dir, { force: true, recursive: true });
-  }
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 // Mirrors a real global install: the wrapper lives in
 // node_modules/mangostudio/bin and resolves the platform package through the
@@ -38,8 +23,7 @@ function stageInstall({
   withPlatformPackage?: boolean;
   binaryScript?: string;
 } = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'mangostudio-cli-wrapper-'));
-  tempDirs.push(root);
+  const root = makeScratchDir('mangostudio-cli-wrapper-');
 
   const wrapperDir = join(root, 'node_modules', 'mangostudio', 'bin');
   mkdirSync(wrapperDir, { recursive: true });

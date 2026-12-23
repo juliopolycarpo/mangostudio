@@ -1,17 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   cpSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { createWorkspaceCycleCommand } from '../lib/check';
@@ -36,13 +34,12 @@ import {
   workspaceLinks,
 } from '../lib/source-scan-stamp';
 import { canonicalPath } from './support/canonical-path';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const directories: string[] = [];
+const makeScratchDir = useScratchDirs();
 
 function createDirectory(prefix: string): string {
-  const directory = canonicalPath(mkdtempSync(join(tmpdir(), prefix)));
-  directories.push(directory);
-  return directory;
+  return canonicalPath(makeScratchDir(prefix));
 }
 
 /** A temporary Git repository holding `files`, nothing staged: every file is untracked. */
@@ -58,12 +55,6 @@ function write(root: string, path: string, content: string): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), content);
 }
-
-afterEach(() => {
-  for (const directory of directories.splice(0)) {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
 
 /** The smallest layout every scan can run on: three workspaces, a tsconfig, a lockfile. */
 const BASE_FILES = {

@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import {
@@ -21,6 +20,9 @@ import {
   renderLoadGraphReport,
   resolveScenario,
 } from '../ci/frontend-load-graph';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeScratchDir = useScratchDirs();
 
 type Output = LoadGraphMetafile['outputs'][string];
 type Input = LoadGraphMetafile['inputs'][string];
@@ -375,36 +377,24 @@ describe('scenarios against a recorded build', () => {
       title: 'Open the renamed view',
       steps: [{ from: 'src/features/terminal/LazyTerminalViewRenamed.tsx', to: ['src/x.tsx'] }],
     };
-    const dist = await mkdtemp(join(tmpdir(), 'frontend-load-graph-renamed-'));
-    try {
-      await writeFile(join(dist, 'index.html'), '<!doctype html>');
-      await expect(buildLoadGraphReport(dist, metafile, [renamed], 'throw')).rejects.toThrow(
-        'scenario "renamed": module src/features/terminal/LazyTerminalViewRenamed.tsx is not in the metafile'
-      );
-      const report = await buildLoadGraphReport(dist, metafile, [renamed], 'collect');
-      expect(report.scenarios).toEqual([]);
-      expect(report.scenarioProblems).toHaveLength(1);
-      const rendered = renderLoadGraphReport(report, 1);
-      expect(rendered).toContain('### Scenario problems');
-      expect(rendered).toContain('LOAD_SCENARIOS in scripts/ci/frontend-load-graph.ts');
-      expect(rendered).toContain('LazyTerminalViewRenamed.tsx');
-    } finally {
-      await rm(dist, { recursive: true, force: true });
-    }
+    const dist = makeScratchDir('frontend-load-graph-renamed-');
+    await writeFile(join(dist, 'index.html'), '<!doctype html>');
+    await expect(buildLoadGraphReport(dist, metafile, [renamed], 'throw')).rejects.toThrow(
+      'scenario "renamed": module src/features/terminal/LazyTerminalViewRenamed.tsx is not in the metafile'
+    );
+    const report = await buildLoadGraphReport(dist, metafile, [renamed], 'collect');
+    expect(report.scenarios).toEqual([]);
+    expect(report.scenarioProblems).toHaveLength(1);
+    const rendered = renderLoadGraphReport(report, 1);
+    expect(rendered).toContain('### Scenario problems');
+    expect(rendered).toContain('LOAD_SCENARIOS in scripts/ci/frontend-load-graph.ts');
+    expect(rendered).toContain('LazyTerminalViewRenamed.tsx');
   });
 });
 
 describe('measured dist', () => {
-  const directories: string[] = [];
-  afterEach(async () => {
-    await Promise.all(
-      directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))
-    );
-  });
-
   async function fixtureDist(): Promise<string> {
-    const dist = await mkdtemp(join(tmpdir(), 'frontend-load-graph-'));
-    directories.push(dist);
+    const dist = makeScratchDir('frontend-load-graph-');
     const files: Record<string, string> = {
       'index.html':
         '<!doctype html><link rel="preload" href="/fonts/body-latin.woff2"><script type="module" src="/assets/main-mmmmmmmm.js"></script>',

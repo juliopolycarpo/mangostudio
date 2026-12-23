@@ -1,16 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readFile, rm, symlink } from 'node:fs/promises';
 import { join, parse, sep } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { assertRustCostEnvironment, inspectRustCostCargoConfigs } from '../lib/rust-cost-inputs';
 import { OwnedCargoConfigFiles } from './support/owned-cargo-config-files';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratch: string[] = [];
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
 
 class CargoConfigFixture {
   readonly root: string;
@@ -37,8 +34,7 @@ class CargoConfigFixture {
 }
 
 async function fixture(): Promise<CargoConfigFixture> {
-  const directory = await mkdtemp(join(tmpdir(), 'rust-cost-config-'));
-  scratch.push(directory);
+  const directory = makeScratchDir('rust-cost-config-');
   const result = new CargoConfigFixture(directory);
   await mkdir(result.root, { recursive: true });
   return result;
@@ -136,8 +132,7 @@ describe('Rust cost Cargo configuration admission and seal', () => {
     expect((await files.inspect())[path]).not.toBe(firstInvalid[path]);
   });
   test('isolates unsupported ancestor configuration outside the owned fixture while production remains strict', async () => {
-    const container = await mkdtemp(join(tmpdir(), 'rust-cost-config-ancestor-'));
-    scratch.push(container);
+    const container = makeScratchDir('rust-cost-config-ancestor-');
     const files = new CargoConfigFixture(join(container, 'owned'));
     await mkdir(files.root, { recursive: true });
     const outside = join(container, '.cargo/config.toml');
@@ -335,8 +330,7 @@ describe('Owned Cargo configuration file reader', () => {
   test.each(['parent', 'sibling-prefix'])(
     'refuses an existing %s path outside the owned boundary',
     async (kind) => {
-      const container = await mkdtemp(join(tmpdir(), 'rust-cost-config-boundary-'));
-      scratch.push(container);
+      const container = makeScratchDir('rust-cost-config-boundary-');
       const directory = join(container, 'owned');
       await mkdir(join(directory, 'nested'), { recursive: true });
       const outside =
@@ -355,8 +349,7 @@ describe('Owned Cargo configuration file reader', () => {
   test.skipIf(process.platform === 'win32')(
     'refuses a file symlink that escapes the physical boundary',
     async () => {
-      const container = await mkdtemp(join(tmpdir(), 'rust-cost-config-symlink-'));
-      scratch.push(container);
+      const container = makeScratchDir('rust-cost-config-symlink-');
       const directory = join(container, 'owned');
       await mkdir(directory);
       const outside = join(container, 'outside.toml');
