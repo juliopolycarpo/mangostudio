@@ -4,10 +4,7 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
 import { assertChatAttachmentIdsAvailable } from '../../attachments/infrastructure/attachment-repository';
@@ -95,9 +92,7 @@ export async function sendTextMessage(
     userId: input.userId,
     type: 'text',
   });
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,

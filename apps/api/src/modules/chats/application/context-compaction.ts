@@ -12,10 +12,7 @@ import {
   computeContextSnapshot,
 } from '../../../services/providers/core/context-policy';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveModel } from '../../generation/application/resolve-model';
 import {
@@ -132,9 +129,10 @@ async function generateSummary(params: {
   const history = await loadHistory(params.chatId, {}, params.db);
   if (history.length === 0) throw new EmptyChatCompactionError(params.chatId);
 
-  const provider = params.providerType
-    ? getProvider(params.providerType)
-    : await getProviderForModel(params.modelName, params.userId);
+  const provider = await getProviderForResolvedModel(
+    { modelId: params.modelName, providerType: params.providerType },
+    params.userId
+  );
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
   const result = await generateTextWithIdleDeadline(provider, {

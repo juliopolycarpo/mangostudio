@@ -9,10 +9,7 @@ import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type { AIProvider, ToolDefinition } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
@@ -106,11 +103,7 @@ export async function resolveTurnContext(
       type: 'text',
     }));
 
-  const { modelId, providerType } = resolvedModel;
-
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const {
     workdir,
     workdirPolicy,

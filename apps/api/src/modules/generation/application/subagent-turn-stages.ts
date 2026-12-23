@@ -9,11 +9,8 @@ import { safeJsonParse } from '../../../lib/safe-parse';
 import { executeMcpTool } from '../../../services/mcp/tool-bridge';
 import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
-import {
-  getProvider as getRegisteredProvider,
-  getProviderForModel,
-  resolveProviderTypeForModel,
-} from '../../../services/providers/core/provider-registry';
+import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type {
   AgentTurnRequest,
   AIProvider,
@@ -104,9 +101,7 @@ export async function prepareSubagentTurn(
       throw new SubagentModelUnavailableError(input.targetProfile.id, resolvedModel.modelId);
     }
   }
-  const provider = resolvedModel.providerType
-    ? getRegisteredProvider(resolvedModel.providerType)
-    : await getProviderForModel(resolvedModel.modelId, input.userId);
+  const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const [runtimeClient, environmentName] = await Promise.all([
     getRuntimeClient(input.userId, input.environmentId),
     resolveEnvironmentDisplayName(input.userId, input.environmentId),

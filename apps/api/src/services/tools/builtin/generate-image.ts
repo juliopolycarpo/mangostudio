@@ -12,7 +12,7 @@ import {
 import { resolveModel } from '../../../modules/generation/application/resolve-model';
 import { generateId } from '../../../utils/id';
 import { warmProviderForRequest } from '../../providers/core/provider-readiness';
-import { getProvider, getProviderForModel } from '../../providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../providers/core/resolved-model-provider';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../../providers/types';
 import {
   getOptionalString,
@@ -146,9 +146,7 @@ export async function* generateImagesForToolPlan(
       type: 'image',
     });
     modelName = resolvedModel.modelId;
-    const provider = resolvedModel.providerType
-      ? getProvider(resolvedModel.providerType)
-      : await getProviderForModel(modelName, context.userId);
+    const provider = await getProviderForResolvedModel(resolvedModel, context.userId);
     if (!provider.generateImage) {
       throw new Error('The resolved provider does not support image generation.');
     }

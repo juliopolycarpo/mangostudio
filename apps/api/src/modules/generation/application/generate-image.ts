@@ -6,10 +6,7 @@ import { runDurably } from '../../../db/durability';
 import type { Database } from '../../../db/types';
 import { recordProviderTurn } from '../../../services/providers/core/provider-observability';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
-import {
-  getProvider,
-  getProviderForModel,
-} from '../../../services/providers/core/provider-registry';
+import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { assertChatOwnership } from '../../chats/domain/chat-ownership';
 import { composePrompt } from '../../prompt-rules/application/prompt-composer';
@@ -71,9 +68,7 @@ export async function generateImage(
     type: 'image',
   });
 
-  const provider = providerType
-    ? getProvider(providerType)
-    : await getProviderForModel(modelId, input.userId);
+  const provider = await getProviderForResolvedModel({ modelId, providerType }, input.userId);
   if (!provider.generateImage) {
     throw new ImageProviderNotSupportedError();
   }
