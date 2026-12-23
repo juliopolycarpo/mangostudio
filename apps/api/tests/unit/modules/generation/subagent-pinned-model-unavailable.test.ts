@@ -12,8 +12,6 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import { getDb } from '../../../../src/db/database';
 import { updateAgentProfile } from '../../../../src/modules/agents/application/agent-settings-service';
-import { ensureDelegationResult } from '../../../../src/modules/generation/application/delegation-retry';
-import { clearSubagentCache } from '../../../../src/modules/generation/application/subagent-response-cache';
 import {
   runSubagentTurn,
   type SubagentRuntimeInput,
@@ -30,6 +28,7 @@ import type {
   AIProvider,
 } from '../../../../src/services/providers/types';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { runDelegationCall } from '../../../support/run-delegation-call';
 
 const USER_ID = 'user-subagent-pinned-model-unavailable';
 const PARENT_MODEL = 'parent-chat-model';
@@ -118,7 +117,6 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  clearSubagentCache();
   previousProvider = getProvider('openai-compatible');
   provider = new ModelRecordingProvider();
   registerProvider(provider);
@@ -189,22 +187,18 @@ describe('subagent pinned to a model whose connector was revoked', () => {
 
   it('is a result the parent can recover from, delivered once without retries', async () => {
     await revokeConnector(pinnedConnectorId);
-    let attempts = 0;
 
-    const delivered = await ensureDelegationResult('call-pinned-model', delegationInput().request, {
-      timeoutMs: SETTINGS.timeoutMs,
-      executeDelegation: () => {
-        attempts += 1;
-        return runSubagentTurn(delegationInput());
-      },
+    const { execution, subagentCallCount } = await runDelegationCall(delegationInput());
+
+    expect(
+      subagentCallCount,
+      '(delegation attempts): expected 1, retries cannot restore a connector'
+    ).toBe(1);
+    expect(execution.isError).toBe(true);
+    expect(execution.result).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining(PINNED_MODEL),
     });
-
-    expect(attempts, '(delegation attempts): expected 1, retries cannot restore a connector').toBe(
-      1
-    );
-    expect(delivered.status).toBe('failed');
-    expect(delivered.error?.code).toBe(SUBAGENT_MODEL_UNAVAILABLE_CODE);
-    expect(delivered.summary).toContain(PINNED_MODEL);
   });
 
   it('leaves an unpinned subagent on the parent model', async () => {

@@ -45,13 +45,6 @@ import type {
 } from '../../../services/tools/types';
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
 import { shouldExposeDelegateTool } from './delegate-tool-availability';
-import { ensureDelegationResult, isSubagentRunResult, logDelegationWarn } from './delegation-retry';
-import {
-  getSubagentCachedEntry,
-  recordSubagentResult,
-  recordSubagentStatus,
-  recordSubagentText,
-} from './subagent-response-cache';
 import {
   type DelegateToSubagentRequest,
   runSubagentTurn,
@@ -59,6 +52,7 @@ import {
   type SubagentProgressEvent,
   type SubagentRunResult,
 } from './subagent-runner';
+import { isSubagentRunResult } from './subagent-turn-types';
 import {
   isAbortError,
   subagentStatusToTerminal,
@@ -254,8 +248,6 @@ async function executeStandardToolCall(
   let subagentTrace: Extract<MessagePart, { type: 'subagent_trace' }> | undefined;
   let mcpMedia: McpMediaPart[] | undefined;
   let mcpElicitations: McpElicitationPart[] | undefined;
-  const isDelegationTool =
-    name === DELEGATE_TO_AGENT_TOOL_NAME && Boolean(context.delegationRuntime);
 
   try {
     const prepared = await prepareStandardToolCall(name, context);
@@ -274,17 +266,11 @@ async function executeStandardToolCall(
       mcpMedia = mcpResult.mediaParts;
       mcpElicitations = mcpResult.elicitationParts;
     } else if (prepared.kind === 'delegation') {
-      const request = parseDelegationRequest(args);
-      // Retry/cache-recovery wraps each single-attempt delegation; the per-call
-      // runtime carries the abort signal, timeout, and the onEvent sink that
-      // streams subagent progress back to the caller.
-      result = await ensureDelegationResult(callId, request, {
-        signal: prepared.runtime.signal,
-        timeoutMs: prepared.runtime.settings.timeoutMs,
-        onEvent: prepared.runtime.onEvent,
-        executeDelegation: (delegationCallId, delegationRequest) =>
-          executeDelegationToolCall(delegationCallId, delegationRequest, prepared.runtime),
-      });
+      result = await executeDelegationToolCall(
+        callId,
+        parseDelegationRequest(args),
+        prepared.runtime
+      );
     } else {
       const timeoutController = new AbortController();
       const parentSignal = context.signal;
@@ -353,18 +339,6 @@ async function executeStandardToolCall(
     lifecycle.transition(isError ? 'failed' : 'succeeded', isError ? 'execution_error' : undefined);
   }
 
-  if (isDelegationTool) {
-    const entry = getSubagentCachedEntry(callId);
-    const summaryLength =
-      (isSubagentRunResult(result) ? result.summary.length : entry?.result?.summary.length) ?? 0;
-    logDelegationWarn('tool_result_ready', {
-      callId,
-      agentId: isSubagentRunResult(result) ? result.agentId : (entry?.agentId ?? ''),
-      isError,
-      summaryLength,
-      cachedPartialChars: entry?.partialText?.length ?? 0,
-    });
-  }
   return {
     callId,
     name,
@@ -621,22 +595,8 @@ async function executeDelegationToolCall(
     request,
     depth: 0,
     signal: runtime.signal,
-    onEvent: (event) => {
-      if (event.type === 'text') {
-        recordSubagentText(callId, event.agentId, event.text);
-      }
-      if (event.type === 'completed') {
-        recordSubagentStatus(callId, event.agentId, event.agentName, 'completed');
-      }
-      if (event.type === 'failed') {
-        if (event.agentName && isAgentId(event.agentId)) {
-          recordSubagentStatus(callId, event.agentId, event.agentName, 'failed');
-        }
-      }
-      runtime.onEvent?.(toSubagentStreamEvent(callId, event));
-    },
+    onEvent: (event) => runtime.onEvent?.(toSubagentStreamEvent(callId, event)),
   });
-  recordSubagentResult(callId, result);
 
   runtime.onEvent?.({
     type: 'system_event',

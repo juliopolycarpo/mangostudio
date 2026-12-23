@@ -52,6 +52,19 @@ export interface SubagentRunResult {
   readonly trace: SubagentTracePart;
 }
 
+/** Tells a delegation's result from any other tool result, which can be any shape. */
+export function isSubagentRunResult(value: unknown): value is SubagentRunResult {
+  if (typeof value !== 'object' || value === null) return false;
+  const result = value as Partial<SubagentRunResult>;
+  return (
+    typeof result.agentId === 'string' &&
+    typeof result.agentName === 'string' &&
+    typeof result.summary === 'string' &&
+    Boolean(result.trace) &&
+    typeof result.trace === 'object'
+  );
+}
+
 export interface SubagentRuntimeInput {
   readonly db: Kysely<Database>;
   readonly userId: string;

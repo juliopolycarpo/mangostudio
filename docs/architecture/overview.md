@@ -172,9 +172,8 @@ Subagent delegation is executed through the `delegate_to_agent` tool. The orches
 
 - **Response contract**: the delegation tool result must be a non-empty `SubagentRunResult` with a non-empty `summary`, `trace.lastMessage`, and at least one assistant message in `trace.messages`.
 - **Tool-only runs**: if a subagent executes tools but produces no assistant text, the runtime synthesizes a summary (including the tool names executed) and emits a `subagent_text` event for UI consistency.
-- **Main-agent verification**: the orchestrator validates that the delegation result satisfies the response contract; if it is missing or invalid, it retries up to 3 times with exponential backoff and stricter output requirements, then falls back to a standardized failure result.
-- **Response persistence**: subagent text deltas and final results are stored in an in-memory cache keyed by tool call id so the orchestrator can recover a usable result if the final payload is missing or invalid.
-- **Debug logging**: structured lifecycle logs are emitted with `[subagent]` and delegation enforcement logs with `[subagent-delegation]`, including call ids, tool counts, and summary lengths (without logging tool result contents).
+- **Failures**: a run that fails, is stopped or exceeds its time limit still returns a `SubagentRunResult`, with that status and the reason as its summary. A delegation refused before the run starts (an agent that was deleted or is not allowed, or a call limit reached) is an error tool result with the reason. The hub does not retry a delegation: the parent model decides.
+- **Debug logging**: structured lifecycle logs are emitted with `[subagent]`, including call ids, tool counts, and summary lengths (without logging tool result contents).
 
 ## Cross-Cutting Concerns
 

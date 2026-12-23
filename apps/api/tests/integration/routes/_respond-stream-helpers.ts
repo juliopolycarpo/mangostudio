@@ -7,7 +7,6 @@ import type { ProviderType } from '@mangostudio/shared/types';
 
 import * as agentSettings from '../../../src/modules/agents/application/agent-settings-service';
 import { AgentSettingsError } from '../../../src/modules/agents/domain/agent-profile';
-import { clearSubagentCache } from '../../../src/modules/generation/application/subagent-response-cache';
 import * as subagentRunner from '../../../src/modules/generation/application/subagent-runner';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import * as realToolsNs from '../../../src/services/tools';
@@ -39,11 +38,10 @@ export { AgentSettingsError };
 
 /**
  * Clears the state a suite's fakes leave behind that is not a module registration:
- * the subagent response cache and the two spies. The faked modules themselves are
+ * the two spies. The faked modules themselves are
  * restored by the global afterEach (support/mocks/module-mocks.ts).
  */
 export function resetStreamTestState(): void {
-  clearSubagentCache();
   agentProfileSpy?.mockRestore();
   agentProfileSpy = undefined;
   subagentRunnerSpy?.mockRestore();

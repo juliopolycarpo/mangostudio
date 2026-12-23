@@ -2,6 +2,7 @@ import type { AgentProfile } from '@mangostudio/shared/agents';
 
 import { raceAgainstAbort } from '../../../lib/abort-race';
 import { getAgentProfile } from '../../agents/application/agent-settings-service';
+import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import {
   assembleSubagentResult,
   attributeCredentialRejection,
@@ -46,7 +47,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
   assertDelegationAllowed(input);
 
   const startedAt = Date.now();
-  const targetProfile = await getAgentProfile(input.db, input.userId, input.request.agentId);
+  const targetProfile = await loadTargetProfile(input);
   assertTargetAllowed(input.parentAgentProfile, targetProfile);
   logSubagentEvent('start', {
     chatId: input.chatId,
@@ -80,11 +81,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     const result = await raceAgainstAbort(
       executeSubagentTurn({ ...input, targetProfile, signal: childAbort.controller.signal }),
       deadline.signal,
-      () =>
-        new SubagentDelegationError(
-          `Subagent timed out after ${input.settings.timeoutMs}ms.`,
-          'TIMEOUT'
-        )
+      () => new SubagentDelegationError(describeTimeout(input.settings.timeoutMs), 'TIMEOUT')
     );
     if (!result.summary.trim()) {
       logSubagentEvent('empty_response_synthesized', {
@@ -119,7 +116,11 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     });
     return enforced;
   } catch (error) {
-    const normalized = normalizeSubagentFailure(error, childAbort.controller.signal);
+    const normalized = normalizeSubagentFailure(
+      error,
+      childAbort.controller.signal,
+      input.settings.timeoutMs
+    );
     input.onEvent?.({
       type: 'failed',
       agentId: targetProfile.id,
@@ -156,6 +157,25 @@ function assertDelegationAllowed(input: SubagentRuntimeInput): void {
   }
   if (input.depth >= input.settings.maxDepth) {
     throw new SubagentDelegationError('Maximum delegation depth reached.', 'MAX_DEPTH');
+  }
+}
+
+/**
+ * Loads the agent to delegate to. A parent keeps the id of an agent that was
+ * deleted since, and the model needs to hear which one is gone to pick another.
+ */
+async function loadTargetProfile(input: SubagentRuntimeInput): Promise<AgentProfile> {
+  const { agentId } = input.request;
+  try {
+    return await getAgentProfile(input.db, input.userId, agentId);
+  } catch (error) {
+    if (error instanceof AgentSettingsError && error.code === 'NOT_FOUND') {
+      throw new SubagentDelegationError(
+        `Agent "${agentId}" does not exist. It may have been deleted.`,
+        'TARGET_NOT_FOUND'
+      );
+    }
+    throw error;
   }
 }
 
@@ -243,18 +263,20 @@ function createLinkedAbortController(parent?: AbortSignal): LinkedAbortControlle
   };
 }
 
+function describeTimeout(timeoutMs: number): string {
+  return `Subagent timed out after ${timeoutMs}ms.`;
+}
+
 function normalizeSubagentFailure(
   error: unknown,
-  signal: AbortSignal
+  signal: AbortSignal,
+  timeoutMs: number
 ): { status: Exclude<SubagentStatus, 'completed'>; code: string; message: string } {
   if (signal.aborted && signal.reason === SUBAGENT_TIMEOUT_CODE) {
-    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: 'Subagent timed out.' };
+    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: describeTimeout(timeoutMs) };
   }
   if (signal.aborted) {
     return { status: 'aborted', code: SUBAGENT_ABORT_CODE, message: 'Subagent aborted.' };
-  }
-  if (error instanceof SubagentDelegationError && error.code === 'TIMEOUT') {
-    return { status: 'timeout', code: SUBAGENT_TIMEOUT_CODE, message: error.message };
   }
   if (
     error instanceof SubagentModelUnavailableError ||
@@ -262,7 +284,8 @@ function normalizeSubagentFailure(
   ) {
     return { status: 'failed', code: error.code, message: error.message };
   }
-  if (error instanceof Error) {
+  // The message becomes the summary the parent model reads, so it is never blank.
+  if (error instanceof Error && error.message.trim()) {
     return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: error.message };
   }
   return { status: 'failed', code: SUBAGENT_FAILED_CODE, message: 'Subagent failed.' };
