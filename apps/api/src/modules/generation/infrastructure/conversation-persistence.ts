@@ -47,7 +47,6 @@ export interface PersistUserMessageInput {
   expandedPrompt?: string;
   attachmentIds?: string[];
   timestamp: number;
-  interactionMode?: InteractionMode;
 }
 
 /** The expansion worth storing: only a prompt that differs from what was typed. */
@@ -67,7 +66,7 @@ export async function persistUserMessage(
     expandedText: expandedTextFor(input.text, input.expandedPrompt),
     timestamp: input.timestamp,
     isGenerating: false,
-    interactionMode: input.interactionMode ?? 'chat',
+    interactionMode: 'chat',
   };
   const attachmentIds = input.attachmentIds ?? [];
 
@@ -175,7 +174,6 @@ export function persistTextTurnStart(
 
 export interface PersistAiResponseInput {
   id: string;
-  userId?: string;
   chatId: string;
   text: string;
   parts?: MessagePart[] | null;
@@ -183,8 +181,6 @@ export interface PersistAiResponseInput {
   timestamp: number;
   generationTime: string;
   modelName: string;
-  generatedImages?: PersistedGeneratedImageInput[];
-  interactionMode?: InteractionMode;
 }
 
 export interface PersistedGeneratedImageInput {
@@ -202,7 +198,7 @@ export async function persistAiResponse(
   input: PersistAiResponseInput,
   db: Kysely<Database>
 ): Promise<void> {
-  await insertAiMessageWithGeneratedImages(
+  await insertMessage(
     {
       id: input.id,
       chatId: input.chatId,
@@ -214,9 +210,8 @@ export async function persistAiResponse(
       isGenerating: false,
       generationTime: input.generationTime,
       modelName: input.modelName,
-      interactionMode: input.interactionMode ?? 'chat',
+      interactionMode: 'chat',
     },
-    input,
     db
   );
 }
@@ -258,24 +253,15 @@ export function finalizeCheckpointedAiResponse(
 
     if (result.numUpdatedRows === 0n) return false;
 
-    for (const generatedImage of input.generatedImages ?? []) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: input.userId,
-          chatId: input.chatId,
-          messageId: input.id,
-          prompt: generatedImage.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName ?? null,
-          generationTime: generatedImage.generationTime ?? null,
-          metadata: generatedImage.metadata ?? null,
-        },
-        trx
-      );
-    }
+    await insertGeneratedImageArtifacts(
+      {
+        userId: input.userId,
+        chatId: input.chatId,
+        messageId: input.id,
+        images: input.generatedImages ?? [],
+      },
+      trx
+    );
 
     return true;
   });
@@ -394,24 +380,15 @@ export async function persistImageTurn(
       trx
     );
 
-    for (const generatedImage of input.generatedImages) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: input.userId,
-          chatId: input.chatId,
-          messageId: input.aiMsgId,
-          prompt: input.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName,
-          generationTime: generatedImage.generationTime,
-          metadata: generatedImage.metadata ?? null,
-        },
-        trx
-      );
-    }
+    await insertGeneratedImageArtifacts(
+      {
+        userId: input.userId,
+        chatId: input.chatId,
+        messageId: input.aiMsgId,
+        images: input.generatedImages.map((image) => ({ ...image, prompt: input.prompt })),
+      },
+      trx
+    );
 
     await writeChatUpdatedAt(input.chatId, input.aiTimestamp, trx);
   });
@@ -421,47 +398,33 @@ export async function persistImageTurn(
   publishChatListInvalidation(input.userId);
 }
 
-async function insertAiMessageWithGeneratedImages(
-  message: CreateMessageData,
+/** Records a message's images. Pass the transaction that writes the message. */
+async function insertGeneratedImageArtifacts(
   input: {
-    id: string;
-    userId?: string;
+    userId: string;
     chatId: string;
-    generatedImages?: PersistedGeneratedImageInput[];
+    messageId: string;
+    images: readonly PersistedGeneratedImageInput[];
   },
-  db: Kysely<Database>
+  trx: Kysely<Database>
 ): Promise<void> {
-  const generatedImages = input.generatedImages ?? [];
-  if (generatedImages.length === 0) {
-    await insertMessage(message, db);
-    return;
+  const { userId, chatId, messageId } = input;
+  for (const image of input.images) {
+    await insertGeneratedImageArtifact(
+      {
+        id: image.id,
+        userId,
+        chatId,
+        messageId,
+        prompt: image.prompt,
+        imageUrl: image.imageUrl,
+        createdAt: image.createdAt,
+        toolCallId: image.toolCallId ?? null,
+        modelName: image.modelName ?? null,
+        generationTime: image.generationTime ?? null,
+        metadata: image.metadata ?? null,
+      },
+      trx
+    );
   }
-
-  if (!input.userId) {
-    throw new Error('userId is required to persist generated image artifacts.');
-  }
-  const artifactUserId = input.userId;
-
-  await db.transaction().execute(async (trx) => {
-    await insertMessage(message, trx);
-
-    for (const generatedImage of generatedImages) {
-      await insertGeneratedImageArtifact(
-        {
-          id: generatedImage.id,
-          userId: artifactUserId,
-          chatId: input.chatId,
-          messageId: input.id,
-          prompt: generatedImage.prompt,
-          imageUrl: generatedImage.imageUrl,
-          createdAt: generatedImage.createdAt,
-          toolCallId: generatedImage.toolCallId ?? null,
-          modelName: generatedImage.modelName ?? null,
-          generationTime: generatedImage.generationTime ?? null,
-          metadata: generatedImage.metadata ?? null,
-        },
-        trx
-      );
-    }
-  });
 }
