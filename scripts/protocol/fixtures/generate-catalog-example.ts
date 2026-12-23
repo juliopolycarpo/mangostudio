@@ -14,12 +14,10 @@
  * bun ./scripts/protocol/fixtures/generate-catalog-example.ts --check  # exit 1 when stale
  */
 
-import { fileURLToPath } from 'node:url';
-
 import { defineContract } from '@mangostudio/protocol';
 import Type from 'typebox';
 
-const OUTPUT = new URL('../../../spec/fixtures/1/catalog-example.json', import.meta.url);
+import { writeOrCheckFixture } from './write-or-check';
 
 const files = defineContract({
   name: 'example.files',
@@ -48,22 +46,9 @@ const files = defineContract({
 });
 
 const document = files.catalog();
-const text = `${JSON.stringify(document, null, 2)}\n`;
 
-if (process.argv.includes('--check')) {
-  const current = await Bun.file(OUTPUT)
-    .text()
-    .catch(() => '');
-  if (current !== text) {
-    console.error(
-      'spec/fixtures/1/catalog-example.json is stale; run bun ./scripts/protocol/fixtures/generate-catalog-example.ts'
-    );
-    process.exit(1);
-  }
-  console.log('catalog-example.json is up to date');
-} else {
-  await Bun.write(OUTPUT, text);
-  console.log(
-    `wrote ${fileURLToPath(OUTPUT)} (${document.methods.length} methods, ${document.events?.length ?? 0} events)`
-  );
-}
+process.exitCode = await writeOrCheckFixture(
+  'catalog-example',
+  document,
+  `${document.methods.length} methods, ${document.events?.length ?? 0} events`
+);
