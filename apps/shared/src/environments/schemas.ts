@@ -620,12 +620,8 @@ export type Environment = Static<typeof EnvironmentSchema>;
 /**
  * A version floor a runtime has to clear.
  *
- * Here rather than beside the analysis that applies it because the floors
- * travel: the hub decides them and a `probing.runtimes` call carries them to
- * whichever machine is being probed. `environments/detection` reaches for
- * `node:path` and cannot be imported by a wire contract, so the shape the wire
- * moves lives in this browser-safe module and the analysis derives its type
- * from here.
+ * The floors travel: the hub decides them and a `probing.runtimes` call carries
+ * them to whichever machine is being probed.
  */
 export const MinimumRuntimeVersionSchema = Type.Object({
   major: Type.Number(),

@@ -2,8 +2,7 @@
 //! `probing.agent-clis`.
 //!
 //! Four layers, each its own module:
-//! - [`detection`] — the pure algorithms, a method-by-method Rust port of
-//!   `apps/shared/src/environments/detection/`, behind small traits
+//! - [`detection`] — the pure algorithms, behind small traits
 //!   standing in for the filesystem/subprocess seams a real host adapter
 //!   implements. No filesystem access and no subprocess spawn anywhere in
 //!   this module.

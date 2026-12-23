@@ -1,10 +1,8 @@
-//! The core binary scan every runtime definition shares, mirroring
-//! `apps/shared/src/environments/detection/binary-scan.ts`'s `scanRuntime`:
-//! generate binary candidates (`PATH` entries, then well-known directories),
-//! probe each with a caller-supplied version probe, bounded by a
-//! per-candidate and a total deadline and a concurrency limit, resolve
-//! symlink aliases, and attribute each installation to a version manager or
-//! `bun`/`system` by path pattern.
+//! The core binary scan every runtime definition shares: generate binary
+//! candidates (`PATH` entries, then well-known directories), probe each with
+//! a caller-supplied version probe, bounded by a per-candidate and a total
+//! deadline and a concurrency limit, resolve symlink aliases, and attribute
+//! each installation to a version manager or `bun`/`system` by path pattern.
 //!
 //! # Concurrency
 //!
@@ -179,12 +177,9 @@ enum CandidateProbeResult {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProbeError;
 
-/// The filesystem/subprocess seams [`scan_runtime`] needs, mirroring
-/// `binary-scan.ts`'s `BinaryScanDeps` interface. The optional TypeScript
-/// fields (`maxConcurrency`, `probeTimeoutMs`, `totalTimeoutMs`) are not
-/// trait methods here — they carry no I/O, so they live in [`BinaryScanOptions`]
-/// instead,
-/// as plain data a caller constructs directly.
+/// The filesystem/subprocess seams [`scan_runtime`] needs. Its limits carry
+/// no I/O, so they live in [`BinaryScanOptions`] instead, as plain data a
+/// caller constructs directly.
 pub trait BinaryScanDeps: Send + Sync + 'static {
     /// This scan's platform, home directory and environment variables.
     fn path_env(&self) -> &PathEnv;
@@ -210,14 +205,12 @@ pub trait BinaryScanDeps: Send + Sync + 'static {
         timeout_ms: u64,
     ) -> BoxFuture<'a, Result<Option<String>, ProbeError>>;
     /// Resolves `path` through any symlinks. A failure here is not fatal —
-    /// [`scan_runtime`] falls back to the original path, mirroring
-    /// `binary-scan.ts`'s own `resolveRealpath`.
+    /// [`scan_runtime`] falls back to the original path.
     fn realpath<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<String, ()>>;
 }
 
-/// The scan-shaping knobs `binary-scan.ts` carries as optional fields on
-/// `BinaryScanDeps` itself. Split out here because none of them are I/O —
-/// see [`BinaryScanDeps`]'s own docs.
+/// The scan-shaping knobs, apart from [`BinaryScanDeps`] because none of
+/// them are I/O.
 pub struct BinaryScanOptions {
     /// How many candidates may be probed at once.
     pub max_concurrency: usize,
@@ -347,9 +340,7 @@ fn append_directory(
 /// `PATH`'s index counts *every* segment split from the raw string,
 /// including an empty one from a doubled separator (`/a::/b` gives `/b`
 /// index `2`) — the index is a position in the shell's own list, not a
-/// count of the directories that survived filtering, mirroring
-/// `binary-scan.ts`'s `pathEntries.entries()` running before its `if
-/// (!directory) continue`.
+/// count of the directories that survived filtering.
 fn iterate_binary_candidates(
     definition: &RuntimeDefinition,
     path_env: &PathEnv,
@@ -690,9 +681,7 @@ async fn probe_candidates_bounded(
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Scans for every installation of `definition`, mirroring
-/// `binary-scan.ts`'s `scanRuntime` exactly — same candidate order, same
-/// alias/version-manager attribution, same deadline behavior.
+/// Scans for every installation of `definition`.
 pub async fn scan_runtime(
     definition: &RuntimeDefinition,
     deps: Arc<dyn BinaryScanDeps>,
@@ -1841,6 +1830,98 @@ mod tests {
             probed,
             vec!["/a/bin/node".to_string(), "/b/bin/node".to_string()]
         );
+    }
+
+    #[test]
+    fn attributes_managed_node_paths_under_each_configured_or_default_root() {
+        let cases = [
+            (
+                "win32",
+                "C:\\Users\\x",
+                &[("FNM_DIR", "D:\\tools\\fnm")][..],
+                "D:\\tools\\fnm\\aliases\\default\\node.exe",
+                VersionManagerId::Fnm,
+            ),
+            (
+                "darwin",
+                "/Users/x",
+                &[][..],
+                "/Users/x/Library/Application Support/fnm/node-versions/v24.9.0/installation/bin/node",
+                VersionManagerId::Fnm,
+            ),
+            (
+                "linux",
+                "/home/tester",
+                &[("NVM_DIR", "/opt/custom-nvm")][..],
+                "/opt/custom-nvm/versions/node/v24.18.0/bin/node",
+                VersionManagerId::Nvm,
+            ),
+        ];
+        for (platform, home_dir, vars, node_path, expected) in cases {
+            let path_env = PathEnv {
+                platform: platform.to_string(),
+                home_dir: home_dir.to_string(),
+                env: env(vars),
+            };
+            assert_eq!(
+                detect_version_manager(node_path, node_path, &path_env),
+                Some(expected),
+                "{platform} with {vars:?}: expected {expected:?} for {node_path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bun_found_only_in_its_own_directory_is_attributed_but_not_effective() {
+        let definition = crate::probing::detection::runtime_definitions::BUN_RUNTIME_DEFINITION;
+        for (vars, bun_path) in [
+            (&[("PATH", "")][..], "/home/tester/.bun/bin/bun"),
+            (
+                &[("PATH", ""), ("BUN_INSTALL", "/opt/bun-custom")][..],
+                "/opt/bun-custom/bin/bun",
+            ),
+        ] {
+            let deps = Arc::new(FakeBinaryScanDeps {
+                path_env: PathEnv {
+                    platform: "linux".to_string(),
+                    home_dir: "/home/tester".to_string(),
+                    env: env(vars),
+                },
+                existing: HashSet::from([bun_path.to_string()]),
+                responses: HashMap::from([(bun_path.to_string(), "1.2.3".to_string())]),
+                ..Default::default()
+            });
+
+            let result = scan_runtime(&definition, deps, BinaryScanOptions::default()).await;
+
+            assert_eq!(result.installations.len(), 1, "for {bun_path}");
+            let bun = &result.installations[0];
+            assert_eq!(bun.raw_path, bun_path);
+            assert_eq!(bun.origin, RuntimeOrigin::WellKnown);
+            assert_eq!(bun.path_index, None);
+            assert!(!bun.effective, "{bun_path} is not on PATH");
+            assert_eq!(bun.path_source, Some(PathSource::Bun));
+        }
+    }
+
+    #[tokio::test]
+    async fn finds_cursor_under_the_legacy_name_when_it_is_the_only_one() {
+        let legacy = "/usr/local/bin/cursor-agent";
+        let deps = Arc::new(FakeBinaryScanDeps {
+            path_env: linux_env("/usr/local/bin"),
+            existing: HashSet::from([legacy.to_string()]),
+            responses: HashMap::from([(legacy.to_string(), "2026.07.16-899851b".to_string())]),
+            ..Default::default()
+        });
+
+        let result = scan_runtime(&cursor_definition(), deps, BinaryScanOptions::default()).await;
+
+        let found: Vec<&str> = result
+            .installations
+            .iter()
+            .map(|installation| installation.raw_path.as_str())
+            .collect();
+        assert_eq!(found, [legacy]);
     }
 
     /// A slow first candidate keeps its place in the result, and does not hold

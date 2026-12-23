@@ -1,6 +1,4 @@
-//! Node LTS classification, mirroring
-//! `apps/shared/src/environments/detection/lts-policy.ts`'s
-//! `classifyNodeLtsStatus`: a date-driven read of a Node version against a
+//! Node LTS classification: a date-driven read of a Node version against a
 //! release schedule, with staleness rules for when the schedule itself is
 //! too old to trust.
 //!
@@ -596,5 +594,20 @@ mod tests {
             classify_node_lts_status("24.17.0", &schedule(), &options(at(0))),
             LtsStatus::LtsOutdatedPatch
         );
+    }
+
+    #[test]
+    fn a_live_latest_older_than_the_bundled_one_is_ignored() {
+        // nvm's alias cache can be older than the bundled table.
+        let mut opts = options(at(0));
+        opts.latest_by_major.insert(24, "24.17.0".to_string());
+        let status = classify_node_lts_status("24.17.0", &schedule(), &opts);
+        assert_eq!(status, LtsStatus::LtsOutdatedPatch);
+    }
+
+    #[test]
+    fn a_major_below_an_oldest_line_still_supported_is_unknown() {
+        let status = classify_node_lts_status("14.21.3", &schedule(), &options(at(0)));
+        assert_eq!(status, LtsStatus::Unknown);
     }
 }

@@ -1,5 +1,6 @@
-//! The five agent-CLI definitions, mirroring
-//! `apps/shared/src/environments/detection/agent-cli-definitions.ts`:
+//! The five agent-CLI definitions (the hub's shorter list, ids and auth
+//! kinds only, is
+//! `apps/shared/src/environments/detection/agent-cli-definitions.ts`):
 //! MangoStudio itself (`kind: 'self'`, no runtime scan of its own — it is
 //! the process running this code) and Claude, Codex, Cursor and Antigravity
 //! (`kind: 'cli'`, each with its own version-parse regex and an auth

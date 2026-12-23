@@ -1,5 +1,4 @@
-//! `detect_nvm`, mirroring
-//! `apps/shared/src/environments/detection/nvm.ts`: root discovery, reading
+//! `detect_nvm`: root discovery, reading
 //! `nvm.sh` for the manager's own version, the `lts/*` alias cache
 //! (including its pointer chain), and the installed-version scan.
 
@@ -240,7 +239,7 @@ fn merge_latest_versions(
     latest_by_major
 }
 
-/// Detects nvm, mirroring `nvm.ts`'s `detectNvm` exactly: root discovery,
+/// Detects nvm: root discovery,
 /// the manager's own version from `nvm.sh`, the `lts/*` alias chain, and
 /// the installed-version scan.
 pub async fn detect_nvm(
@@ -552,5 +551,110 @@ esac
         let script = r#""--version" | "-v") nvm_echo "0.40.1" ;;"#;
         assert_eq!(parse_nvm_version(script), Some("0.40.1".to_string()));
         assert_eq!(parse_nvm_version("nothing here"), None);
+    }
+
+    /// An nvm install at `root` holding `versions`, each with its binary.
+    fn nvm_install(root: &str, versions: &[&str]) -> FakeNvmFs {
+        let versions_root = format!("{root}/versions/node");
+        let mut existing = std::collections::HashSet::from([format!("{root}/nvm.sh")]);
+        existing.extend(
+            versions
+                .iter()
+                .map(|version| format!("{versions_root}/{version}/bin/node")),
+        );
+        FakeNvmFs {
+            existing,
+            directories: StdHashMap::from([(
+                versions_root,
+                versions.iter().map(ToString::to_string).collect(),
+            )]),
+            ..Default::default()
+        }
+    }
+
+    fn version_names(status: &VersionManagerStatus) -> Vec<&str> {
+        status
+            .versions
+            .iter()
+            .map(|version| version.version.as_str())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn lists_versions_newest_first_and_marks_the_running_one() {
+        let fs = nvm_install("/home/t/.nvm", &["v22.23.1", "v24.18.0", "v26.5.0"]);
+        let schedule = schedule();
+        let mut options = options(&schedule);
+        options.current_node_path =
+            Some("/home/t/.nvm/versions/node/v24.18.0/bin/node".to_string());
+        let status = detect_nvm(Arc::new(fs), &linux_env("/home/t"), options).await;
+
+        assert_eq!(version_names(&status), ["26.5.0", "24.18.0", "22.23.1"]);
+        assert_eq!(status.current_version.as_deref(), Some("24.18.0"));
+        let current: Vec<bool> = status.versions.iter().map(|v| v.is_current).collect();
+        assert_eq!(current, [false, true, false]);
+    }
+
+    #[tokio::test]
+    async fn a_default_nothing_on_path_provides_is_marked_and_reported() {
+        let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+        fs.files.insert(
+            "/home/t/.nvm/alias/default".to_string(),
+            "24.18.0\n".to_string(),
+        );
+        let schedule = schedule();
+        let status = detect_nvm(Arc::new(fs), &linux_env("/home/t"), options(&schedule)).await;
+
+        assert_eq!(status.default_version.as_deref(), Some("24.18.0"));
+        assert!(status.versions[0].is_default);
+        let finding = status
+            .findings
+            .iter()
+            .find(|finding| {
+                finding.code == super::super::types::RuntimeFindingCode::ManagedButNotOnPath
+            })
+            .expect("a managed-but-not-on-path finding");
+        assert_eq!(
+            finding.params,
+            Some(BTreeMap::from([
+                ("manager".to_string(), "nvm".to_string()),
+                ("defaultAlias".to_string(), "24.18.0".to_string()),
+                ("defaultVersion".to_string(), "24.18.0".to_string()),
+            ]))
+        );
+    }
+
+    #[tokio::test]
+    async fn nvm_dir_wins_over_the_home_directory_root() {
+        let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+        let custom = nvm_install("/opt/nvm", &["v22.23.1"]);
+        fs.existing.extend(custom.existing);
+        fs.directories.extend(custom.directories);
+        let mut path_env = linux_env("/home/t");
+        path_env
+            .env
+            .insert("NVM_DIR".to_string(), "/opt/nvm".to_string());
+        let schedule = schedule();
+        let status = detect_nvm(Arc::new(fs), &path_env, options(&schedule)).await;
+
+        assert_eq!(status.root.as_deref(), Some("/opt/nvm"));
+        assert_eq!(version_names(&status), ["22.23.1"]);
+    }
+
+    #[tokio::test]
+    async fn the_posix_layout_is_not_read_on_windows() {
+        // The same files answer `installed` on Linux, so only the platform
+        // can be what refuses them here.
+        let mut path_env = linux_env("/home/t");
+        let schedule = schedule();
+        for (platform, installed) in [("linux", true), ("win32", false)] {
+            path_env.platform = platform.to_string();
+            // `join_path` writes backslashes on win32: offer both spellings.
+            let mut fs = nvm_install("/home/t/.nvm", &["v24.18.0"]);
+            fs.existing
+                .insert(join_path("win32", &["/home/t", ".nvm", "nvm.sh"]));
+            let status = detect_nvm(Arc::new(fs), &path_env, options(&schedule)).await;
+            assert_eq!(status.installed, installed, "on {platform}");
+        }
     }
 }

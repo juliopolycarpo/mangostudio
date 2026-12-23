@@ -1,6 +1,5 @@
 //! What [`crate::probing::detection::nvm::detect_nvm`] and
-//! [`crate::probing::detection::fnm::detect_fnm`] genuinely share, mirroring
-//! `apps/shared/src/environments/detection/version-manager-support.ts`:
+//! [`crate::probing::detection::fnm::detect_fnm`] genuinely share:
 //! comparing and sorting the version strings both managers write as
 //! directory names, turning a raw installed-version scan into the
 //! [`crate::probing::detection::types::ManagedVersion`] shape the schema
@@ -562,5 +561,80 @@ mod tests {
         let ordered: Vec<&str> = versions.iter().map(|v| v.version.as_str()).collect();
         assert_eq!(ordered, vec!["22.13.0", "20.11.0"]);
         assert_eq!(fs.calls.lock().unwrap().len(), 2);
+    }
+
+    /// A versions root whose directory listing, binaries and links are set
+    /// per test. `entries: None` cannot be listed; a binary missing from
+    /// `links` fails its `realpath`.
+    struct FakeVersionsRoot {
+        entries: Option<Vec<&'static str>>,
+        binaries: Vec<&'static str>,
+        links: BTreeMap<&'static str, &'static str>,
+    }
+
+    impl ManagedVersionFileSystem for FakeVersionsRoot {
+        fn path_exists<'a>(&'a self, path: &'a str) -> BoxFuture<'a, bool> {
+            let exists = self.binaries.contains(&path);
+            Box::pin(async move { exists })
+        }
+
+        fn read_directory<'a>(&'a self, _path: &'a str) -> BoxFuture<'a, Result<Vec<String>, ()>> {
+            let entries = self
+                .entries
+                .as_ref()
+                .map(|entries| entries.iter().map(ToString::to_string).collect());
+            Box::pin(async move { entries.ok_or(()) })
+        }
+
+        fn realpath<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<String, ()>> {
+            let target = self.links.get(path).map(ToString::to_string);
+            Box::pin(async move { target.ok_or(()) })
+        }
+    }
+
+    async fn read_versions(fs: FakeVersionsRoot) -> Vec<(String, String)> {
+        read_managed_versions(
+            Arc::new(fs),
+            "/root",
+            Arc::new(|dir: &str| format!("/root/{dir}/bin/node")),
+        )
+        .await
+        .into_iter()
+        .map(|version| (version.version, version.path))
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn read_managed_versions_resolves_links_and_keeps_the_layout_path_when_it_cannot() {
+        let versions = read_versions(FakeVersionsRoot {
+            // v20 has a directory but no binary: an install that never finished.
+            entries: Some(vec!["v20.11.0", "v22.9.0", "v24.18.0"]),
+            binaries: vec!["/root/v22.9.0/bin/node", "/root/v24.18.0/bin/node"],
+            links: BTreeMap::from([("/root/v24.18.0/bin/node", "/opt/node-24.18.0/bin/node")]),
+        })
+        .await;
+
+        assert_eq!(
+            versions,
+            [
+                (
+                    "24.18.0".to_string(),
+                    "/opt/node-24.18.0/bin/node".to_string()
+                ),
+                ("22.9.0".to_string(), "/root/v22.9.0/bin/node".to_string()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn read_managed_versions_reads_an_unlistable_root_as_no_versions() {
+        let versions = read_versions(FakeVersionsRoot {
+            entries: None,
+            binaries: vec!["/root/v24.18.0/bin/node"],
+            links: BTreeMap::new(),
+        })
+        .await;
+
+        assert_eq!(versions, []);
     }
 }

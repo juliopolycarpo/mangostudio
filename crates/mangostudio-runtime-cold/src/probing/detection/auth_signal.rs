@@ -1,5 +1,4 @@
-//! `probe_auth_file`, `probe_config_key` and `directory_exists`, mirroring
-//! `apps/shared/src/environments/detection/auth-signal.ts`: presence-only
+//! `probe_auth_file`, `probe_config_key` and `directory_exists`: presence-only
 //! credential signals (a file exists, a config key exists), never a
 //! credential's value.
 //!
@@ -10,8 +9,7 @@
 //! transmits a credential value — only the boolean this module returns
 //! ever escapes, and the parsed document is unreachable the instant this
 //! function returns. Any change to this module must keep that property
-//! exactly; it is a stated product decision in the TypeScript source, not
-//! an implementation detail this port is free to relax.
+//! exactly; it is a product decision, not an implementation detail.
 //!
 //! # Why a permission error is never read as "absent"
 //!
@@ -426,5 +424,24 @@ mod tests {
         // `AuthSignalResult` has exactly two fields — a boolean and an
         // enum — so there is no field the credential value could have
         // ended up in even by accident.
+    }
+
+    /// Fails the test if a credential file is opened at all.
+    struct StatOnlyFs;
+
+    impl AuthSignalFs for StatOnlyFs {
+        fn stat(&self, _path: &str) -> Result<AuthSignalStat, Error> {
+            Ok(file_stat())
+        }
+
+        fn read_file(&self, path: &str, _max_bytes: usize) -> Result<String, Error> {
+            panic!("expected a stat-only probe | received a read of {path}");
+        }
+    }
+
+    #[test]
+    fn probe_auth_file_never_reads_the_credential_file() {
+        let result = probe_auth_file("/home/t/.codex/auth.json", false, &StatOnlyFs);
+        assert_eq!(result.auth_signal, AgentAuthSignal::FilePresent);
     }
 }
