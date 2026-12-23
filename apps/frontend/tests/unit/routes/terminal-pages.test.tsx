@@ -293,7 +293,7 @@ describe('/terminal route', () => {
         ],
       },
     });
-    fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { status: 204 });
+    fetchScenario.respondWithJson('DELETE', '/api/terminals/term-1', { body: { ok: true } });
 
     render(<TerminalIndexPage />);
     const row = (await screen.findAllByRole('listitem'))[0];
