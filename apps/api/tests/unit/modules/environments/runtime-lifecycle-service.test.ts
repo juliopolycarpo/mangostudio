@@ -9,6 +9,7 @@ import { RUNTIME_CAPABILITY_KEYS, RUNTIME_CONSENT_PRESETS } from '@mangostudio/s
 import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
 import {
   buildSetupCommand,
+  createRuntimeLifecycleService,
   failureLineFor,
   pushRuntimeOverSsh,
   restartBudgetMs,
@@ -21,11 +22,14 @@ import {
   RuntimePushError,
 } from '../../../../src/modules/environments/domain/runtime-push';
 import { RuntimeAssetLoadError } from '../../../../src/modules/environments/domain/runtime-release-fetch';
+import { environmentRepository } from '../../../../src/modules/environments/infrastructure/environment-repository';
 import {
   WslDevBuildError,
   WslProvisioningError,
 } from '../../../../src/modules/environments/infrastructure/wsl-provisioner';
+import type { RuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../../support/diagnostic-warn-capture';
+import { insertTestUser } from '../../../support/factories';
 
 function ok(stdout = ''): RuntimeCommandResult {
   return { stdout, stderr: '', exitCode: 0 };
@@ -222,6 +226,112 @@ describe('pushRuntimeOverSsh', () => {
     expect((failure as RuntimePushError).message).toBe(
       'Could not probe "example.test": it was stopped by SIGKILL'
     );
+  });
+});
+
+describe('an SSH install through the service', () => {
+  const originalVersion = process.env.VERSION;
+
+  beforeEach(() => {
+    process.env.VERSION = '9.9.9-test';
+  });
+
+  afterEach(() => {
+    if (originalVersion === undefined) delete process.env.VERSION;
+    else process.env.VERSION = originalVersion;
+  });
+
+  const BYTES = new TextEncoder().encode('the runtime binary');
+
+  /** A manager that has never connected and accepts the reconnect after an install. */
+  const manager = {
+    getCachedHealth: () => null,
+    getStatus: () => ({ state: 'disconnected' }),
+    connect: () => Promise.resolve(),
+    refreshManifest: () => Promise.resolve(),
+  } as unknown as RuntimeConnectionManager;
+
+  /** Installs on a fresh SSH environment whose machine answers with `respond`. */
+  async function install(respond: (script: string) => RuntimeCommandResult, cancel = false) {
+    const user = await insertTestUser();
+    await environmentRepository.create({
+      id: 'build-box',
+      userId: user.id,
+      name: 'Build box',
+      transportKind: 'ssh',
+      config: { host: 'build.example.test' },
+      enabled: true,
+    });
+    const pushed: Uint8Array[] = [];
+    let runId = '';
+    const service = createRuntimeLifecycleService({
+      manager,
+      commandRunner: () => (script, options) => {
+        if (options?.stdin) pushed.push(options.stdin);
+        return Promise.resolve(respond(script));
+      },
+      loadRuntimeAsset: async () => {
+        if (cancel) await service.cancel(runId, user.id);
+        return {
+          bytes: BYTES,
+          fromArchive: false,
+          digest: 'sha256:unused',
+          cached: true,
+          offlineCache: false,
+        };
+      },
+    });
+
+    ({ runId } = await service.startInstall(user.id, 'build-box', { action: 'install' }));
+    const lines: string[] = [];
+    let exit: { status: string; code: number | null } | undefined;
+    for await (const event of (await service.getRunStream(runId, user.id)) ?? []) {
+      if (event.type === 'log') lines.push(event.line);
+      if (event.type === 'exit') exit = { status: event.status, code: event.code };
+    }
+    return { exit, lines, pushed, active: service.hasActiveInstall(user.id, 'build-box') };
+  }
+
+  /** A Linux machine that reports the hub's version once something was pushed. */
+  function healthyMachine() {
+    let installed = false;
+    return (script: string): RuntimeCommandResult => {
+      if (isPlatformProbe(script)) return ok('Linux\nx86_64\nldd (GNU libc) 2.35\n');
+      if (script.includes('cat > ')) {
+        installed = true;
+        return ok();
+      }
+      return ok(installed ? '9.9.9-test' : '0.0.1-old');
+    };
+  }
+
+  it('pushes the loaded runtime through the injected runner', async () => {
+    const run = await install(healthyMachine());
+
+    expect(run.exit).toEqual({ status: 'succeeded', code: 0 });
+    expect(run.pushed).toEqual([BYTES]);
+    expect(run.lines).toContain('Runtime install finished for "build.example.test".');
+    expect(run.active).toBe(false);
+  });
+
+  it('ends failed when the platform probe hangs until its timeout', async () => {
+    const run = await install((script) =>
+      isPlatformProbe(script)
+        ? { stdout: '', stderr: '', exitCode: 1, signal: 'SIGKILL' }
+        : ok('0.0.1-old')
+    );
+
+    expect(run.exit).toEqual({ status: 'failed', code: 1 });
+    expect(run.pushed).toEqual([]);
+    expect(run.lines.some((line) => line.includes('install finished'))).toBe(false);
+  });
+
+  it('ends cancelled when the run is cancelled during the download', async () => {
+    const run = await install(healthyMachine(), true);
+
+    expect(run.exit).toEqual({ status: 'cancelled', code: null });
+    expect(run.pushed).toEqual([]);
+    expect(run.active).toBe(false);
   });
 });
 
