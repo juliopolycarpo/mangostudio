@@ -16,6 +16,7 @@ const PROFILE_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'reasoningEffort',
   'maxToolIterations',
   'tools',
+  'toolsEnabled',
   'role',
   'mode',
   'subagents',
@@ -102,7 +103,8 @@ export function parseAgentMarkdown(
   const toolNames = normalizeStringList(frontmatter.tools);
   const subagentIds = normalizeStringList(frontmatter.subagents).filter(isAgentId);
   const model = optionalString(frontmatter.model);
-  const thinkingEnabled = resolveThinkingEnabled(frontmatter.thinkingEnabled);
+  const toolsEnabled = resolveOptionalBoolean('toolsEnabled', frontmatter.toolsEnabled);
+  const thinkingEnabled = resolveOptionalBoolean('thinkingEnabled', frontmatter.thinkingEnabled);
   const reasoningEffort = resolveReasoningEffort(frontmatter.reasoningEffort);
   const maxToolIterations = resolveMaxToolIterations(frontmatter.maxToolIterations);
   const profile: AgentProfile = {
@@ -118,7 +120,7 @@ export function parseAgentMarkdown(
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(maxToolIterations !== undefined ? { maxToolIterations } : {}),
     toolNames,
-    toolsEnabled: toolNames.length > 0,
+    toolsEnabled: toolsEnabled ?? toolNames.length > 0,
     subagentIds,
     metadata: extractAgentMetadata(frontmatter),
   };
@@ -149,6 +151,11 @@ export function serializeAgentMarkdown(profile: AgentProfile): string {
     lines.push(`maxToolIterations: ${profile.maxToolIterations}`);
   }
   if (profile.toolNames.length > 0) lines.push(...serializeStringList('tools', profile.toolNames));
+  // Without the key a file with tools is enabled and one without is not, so only
+  // the other two combinations need it.
+  if (profile.toolsEnabled !== profile.toolNames.length > 0) {
+    lines.push(`toolsEnabled: ${profile.toolsEnabled}`);
+  }
   if (profile.subagentIds.length > 0) {
     lines.push(...serializeStringList('subagents', profile.subagentIds));
   }
@@ -183,10 +190,13 @@ function isStringArray(value: unknown): value is ReadonlyArray<string> {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-function resolveThinkingEnabled(value: MarkdownFrontmatterValue | undefined): boolean | undefined {
+function resolveOptionalBoolean(
+  field: 'thinkingEnabled' | 'toolsEnabled',
+  value: MarkdownFrontmatterValue | undefined
+): boolean | undefined {
   if (value === undefined || typeof value === 'boolean') return value;
   throw new AgentProfileValidationError(
-    `Agent thinkingEnabled must be true or false, received: ${String(value)}.`
+    `Agent ${field} must be true or false, received: ${String(value)}.`
   );
 }
 

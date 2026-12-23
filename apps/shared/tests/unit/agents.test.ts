@@ -151,6 +151,7 @@ Stay inside the allowed scope.
 
   it.each([
     ['thinkingEnabled: sometimes', 'thinkingEnabled must be true or false, received: sometimes'],
+    ['toolsEnabled: sometimes', 'toolsEnabled must be true or false, received: sometimes'],
     ['reasoningEffort: extreme', 'reasoningEffort must be one of low, medium'],
     ['maxToolIterations: many', 'whole number from 1 to 1000, received: many'],
     ['maxToolIterations: 0', 'whole number from 1 to 1000, received: 0'],
@@ -209,6 +210,25 @@ Stay inside the allowed scope.
       description: text,
       metadata: { note: text, tags: [text] },
     });
+  });
+
+  it.each<{ toolsEnabled: boolean; toolNames: string[]; lines: string[] }>([
+    { toolsEnabled: true, toolNames: [], lines: ['toolsEnabled: true'] },
+    { toolsEnabled: false, toolNames: ['read_file'], lines: ['toolsEnabled: false'] },
+    // The tool list alone already says these, so the file stays as it was.
+    { toolsEnabled: true, toolNames: ['read_file'], lines: [] },
+    { toolsEnabled: false, toolNames: [], lines: [] },
+  ])('keeps toolsEnabled $toolsEnabled with tools $toolNames', ({ lines, ...tools }) => {
+    const markdown = serializeAgentMarkdown({
+      ...parseAgentMarkdown('Prompt', { id: 'user:tools' }),
+      ...tools,
+    });
+
+    expect(parseAgentMarkdown(markdown, { id: 'user:tools' })).toMatchObject({
+      ...tools,
+      metadata: {},
+    });
+    expect(markdown.split('\n').filter((line) => line.startsWith('toolsEnabled'))).toEqual(lines);
   });
 
   it('writes a metadata entry named like a profile field nowhere', () => {
