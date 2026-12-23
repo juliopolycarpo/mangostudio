@@ -41,6 +41,22 @@ describe('chats.searchText write paths', () => {
     expect(await foundBy(owner.id, 'CONFIGURAÇÃO')).toEqual([chat.id]);
   });
 
+  it('createChat stores the runner and the workdir folder it is given', async () => {
+    const owner = await insertTestUser();
+
+    const chat = await createChat(
+      {
+        title: '',
+        userId: owner.id,
+        runner: { kind: 'external', targetId: 'codex' },
+        workdir: '/srv/Projetos',
+      },
+      getDb()
+    );
+
+    expect(await storedSearchText(chat.id)).toBe('\nprojetos\ncodex');
+  });
+
   it('a rename replaces the title part and keeps the workdir and runner parts', async () => {
     const owner = await insertTestUser();
     const chat = await createChat({ title: 'Antigo', userId: owner.id }, getDb());

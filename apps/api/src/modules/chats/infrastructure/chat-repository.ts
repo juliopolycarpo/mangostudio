@@ -194,6 +194,9 @@ export interface CreateChatData {
   model?: string | null;
   userId: string;
   environmentId?: string;
+  /** Defaults to MangoStudio's own default agent. */
+  runner?: ChatRunnerConfiguration;
+  workdir?: string | null;
 }
 
 export interface UpdateChatData {
@@ -445,10 +448,10 @@ export async function createChat(data: CreateChatData, db: Kysely<Database>): Pr
     model: data.model ?? null,
     textModel: null,
     imageModel: null,
-    runner: { kind: 'mangostudio', agentId: 'default' },
+    runner: data.runner ?? { kind: 'mangostudio', agentId: 'default' },
     runnerPermissions: {},
     runnerModelSelection: {},
-    workdir: null,
+    workdir: data.workdir ?? null,
     environmentId: data.environmentId ?? LOCAL_ENVIRONMENT_ID,
     restrictToolsToWorkdir: null,
     userId: data.userId,
