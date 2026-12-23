@@ -43,20 +43,12 @@ export class UnsafeBaseUrlError extends Error {
   }
 }
 
-const hostnameResolutionCache = new Map<string, Promise<ReadonlyArray<ResolvedAddress>>>();
-
-function resolveHostname(hostname: string): Promise<ReadonlyArray<ResolvedAddress>> {
-  const cached = hostnameResolutionCache.get(hostname);
-  if (cached) return cached;
-
-  const pending = lookup(hostname, { all: true }).catch((error) => {
-    hostnameResolutionCache.delete(hostname);
-    throw error;
-  });
-
-  hostnameResolutionCache.set(hostname, pending);
-  return pending;
-}
+/**
+ * Asks DNS on every call. The answer must not be kept: `fetch` resolves the
+ * name again to connect, so an old public answer would vouch for a name that
+ * points at a private address by then.
+ */
+const lookupEveryAddress: HostResolver = (hostname) => lookup(hostname, { all: true });
 
 export interface ValidateBaseUrlOptions {
   readonly resolveHostname?: HostResolver;
@@ -97,7 +89,7 @@ export async function validateBaseUrl(
   }
 
   try {
-    const results = await (options.resolveHostname ?? resolveHostname)(hostname);
+    const results = await (options.resolveHostname ?? lookupEveryAddress)(hostname);
     // `lookup({ all: true })` rejects on NXDOMAIN rather than returning [], but
     // `options.resolveHostname` is injectable and an empty array must not count
     // as "every address is public".
