@@ -1106,7 +1106,7 @@ fn external(code: &str, message: String, kind: &str) -> RemoteError {
 /// The outermost `Operation` wrapper's dispatch, when there is one. The SDK's
 /// own `Error::dispatch` defaults to `AcceptanceUnknown`, which would state a
 /// fact nobody observed.
-fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
+pub(super) fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
     match error {
         sdk::Error::Operation { dispatch, .. } => Some(*dispatch),
         sdk::Error::CleanupRequired { source, .. } => dispatch_of(source),

@@ -25,6 +25,7 @@ use sse_stream::Sse;
 
 use super::elicitation_order::SchemaOrder;
 use super::http::{MAX_SSE_EVENT_BYTES, bounded_sse, error_body, new_http_client};
+use mangostudio_runtime_core::ports::audit::lock;
 
 type Events = BoxStream<'static, Result<Sse, SseError>>;
 
@@ -137,10 +138,7 @@ impl LegacySse {
         let ServerResult::InitializeResult(result) = &response.result else {
             return;
         };
-        let mut protocol = self
-            .protocol
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut protocol = lock(&self.protocol);
         *protocol = Some(result.protocol_version.to_string());
     }
 }
@@ -182,11 +180,7 @@ impl Transport<RoleClient> for LegacySse {
         let client = self.client.clone();
         let endpoint = self.endpoint.clone();
         let headers = self.headers.clone();
-        let protocol = self
-            .protocol
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let protocol = lock(&self.protocol).clone();
         async move {
             let body = serde_json::to_vec(&item)
                 .map_err(|error| SseTransportError(format!("message is not JSON: {error}")))?;

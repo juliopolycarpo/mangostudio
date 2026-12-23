@@ -448,7 +448,6 @@ fn requested() -> TurnEvent {
     opened.mapped.opened = Some(PendingInteraction::Approval {
         request_id: "shown".into(),
         option_ids: vec!["decline".into()],
-        expires_at_ms: 1_900_000_000_000,
     });
     opened
 }

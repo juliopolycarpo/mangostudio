@@ -13,7 +13,6 @@ fn product_answers_keep_questions_separate_from_authority() {
     let permission = PendingInteraction::Approval {
         request_id: "approval".into(),
         option_ids: vec!["allow".into()],
-        expires_at_ms: 0,
     };
     assert_eq!(
         interactions::answer(&permission, "allow").unwrap(),
@@ -26,7 +25,6 @@ fn product_answers_keep_questions_separate_from_authority() {
         request_id: "question".into(),
         question_id: "branch".into(),
         choices: vec![("develop".into(), "choice-develop".into())],
-        expires_at_ms: 0,
     };
     assert_eq!(
         interactions::answer(&question, "develop").unwrap(),

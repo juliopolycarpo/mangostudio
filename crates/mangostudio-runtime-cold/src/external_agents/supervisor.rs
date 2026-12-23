@@ -57,6 +57,7 @@ use mangostudio_runtime_contract::errors::{
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
 use mangostudio_runtime_core::hex::hex;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
 /// How many sessions may be live or opening at once, as in the TS host.
@@ -260,10 +261,7 @@ struct Opening {
 
 impl Opening {
     fn cancel_with(&self, cause: CloseCause) {
-        let mut recorded = self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut recorded = lock(&self.close_cause);
         recorded.get_or_insert(cause);
         drop(recorded);
         self.cancel.cancel();
@@ -271,20 +269,13 @@ impl Opening {
 
     fn record_cleanup(&self, outcome: Result<(), String>) {
         if let Err(detail) = outcome {
-            *self
-                .cleanup_failure
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = Some(detail);
+            *lock(&self.cleanup_failure) = Some(detail);
         }
     }
 
     /// Whether everything this open produced was released.
     fn cleanup_outcome(&self) -> Result<(), RemoteError> {
-        let failure = self
-            .cleanup_failure
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let failure = lock(&self.cleanup_failure).clone();
         match failure {
             None => Ok(()),
             Some(detail) => Err(RemoteError::new(
@@ -295,10 +286,7 @@ impl Opening {
     }
 
     fn cause(&self) -> Option<CloseCause> {
-        *self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        *lock(&self.close_cause)
     }
 }
 
@@ -349,9 +337,7 @@ impl Supervisor {
     }
 
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
-        self.slots
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.slots)
     }
 
     /// The bound on one turn, from its start to its end.

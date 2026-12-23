@@ -431,7 +431,6 @@ fn approval_requested(request: &sdk::PermissionRequest) -> MappedEvent {
         opened: Some(PendingInteraction::Approval {
             request_id: request_id.clone(),
             option_ids: options.iter().map(|option| option.id.clone()).collect(),
-            expires_at_ms,
         }),
         ..MappedEvent::wire(wire::Event::ApprovalRequested {
             request: wire::ApprovalRequest {
@@ -587,7 +586,6 @@ fn question_asked(request: &sdk::QuestionRequest) -> MappedEvent {
                 .iter()
                 .map(|choice| (choice.id.as_str().to_owned(), choice.id.as_str().to_owned()))
                 .collect(),
-            expires_at_ms,
         }),
         ..MappedEvent::wire(wire::Event::ApprovalRequested {
             request: wire::ApprovalRequest {

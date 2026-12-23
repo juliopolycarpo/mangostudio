@@ -49,6 +49,7 @@ use mangostudio_runtime_contract::errors::{
 };
 use mangostudio_runtime_core::diagnostics::{DiagnosticSink, StderrDiagnostics, diagnostic_line};
 use mangostudio_runtime_core::json_size::serialized_len;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::ports::wall_clock::epoch_millis;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
@@ -798,12 +799,12 @@ impl Relay {
     }
 
     fn overflow(&mut self, message: &str) {
-        self.failed = true;
-        self.error(epoch_millis(SystemTime::now()), "adapter-stream", message);
-        let stopping = Arc::clone(&self.live);
-        self.tasks.spawn(async move {
-            let _ = stopping.session.cancel(CancelReason::Timeout).await;
-        });
+        self.fail(
+            epoch_millis(SystemTime::now()),
+            "adapter-stream",
+            message,
+            CancelReason::Timeout,
+        );
     }
 
     fn fail(&mut self, at: u64, code: &str, message: &str, reason: CancelReason) {
@@ -1037,10 +1038,6 @@ fn decoded_attachments(attachments: &[Attachment]) -> Result<Vec<OwnedAttachment
             })
         })
         .collect()
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 #[cfg(test)]

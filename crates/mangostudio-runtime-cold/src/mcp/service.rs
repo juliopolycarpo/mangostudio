@@ -34,6 +34,7 @@ use super::types::{
 use mangostudio_runtime_core::consent::read::{CONSENT_READ_TIMEOUT, ConsentRead, ConsentReader};
 use mangostudio_runtime_core::consent::source::ConsentSource;
 use mangostudio_runtime_core::hex::hex;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::registry::Registry;
 
 /// Live sessions one runtime connection may hold. The hub keeps one per enabled server row, so
@@ -114,7 +115,7 @@ struct KeyedLocks(Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>);
 
 impl KeyedLocks {
     fn get(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut locks = lock(&self.0);
         if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
             return lock;
         }
@@ -192,22 +193,15 @@ impl Service {
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Entry>>> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.sessions)
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
-        self.pending
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.pending)
     }
 
     fn events(&self) -> Option<Arc<dyn McpEvents>> {
-        self.events
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
+        lock(&self.events).clone()
     }
 
     fn entry(&self, server_id: &str) -> Result<Arc<Entry>, RemoteError> {
@@ -726,10 +720,7 @@ impl Service {
             return;
         }
         {
-            let mut events = self
-                .events
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut events = lock(&self.events);
             if events.is_none() {
                 *events = Some(Arc::new(SessionEvents(session.clone())));
             }
