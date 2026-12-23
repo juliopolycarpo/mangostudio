@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:
 import type { ProviderType } from '@mangostudio/shared/types';
 
 import { anthropicProvider } from '../../../../src/services/providers/anthropic';
+import { serializeAnthropicTurnState } from '../../../../src/services/providers/anthropic/loop-state';
+import { parseContinuationEnvelope } from '../../../../src/services/providers/core/continuation-envelope';
 import { deepSeekProvider } from '../../../../src/services/providers/deepseek';
 import { geminiProvider } from '../../../../src/services/providers/gemini';
 import { openAIProvider } from '../../../../src/services/providers/openai';
@@ -107,6 +109,56 @@ describe('a provider lists its models again soon after a failed listing', () => 
 
     const recovered = await provider.listModels(user.id);
     expect(recovered.map((model) => model.modelId)).toContain('listed-by-vendor');
+  });
+
+  it('stands in for the Anthropic list with served models that offer reasoning', async () => {
+    const user = await insertTestUser();
+    await insertConnector('anthropic', user.id, 'only');
+    // SDK clients are cached by key and keep the fetch they were built with.
+    process.env.ANTHROPIC_API_KEY_LISTING_RECOVERY = 'sk-listing-stand-ins';
+    const hosts = createFakeModelHosts({ 'api.anthropic.com': [] });
+    globalThis.fetch = hosts.fetch;
+    hosts.down.add('api.anthropic.com');
+
+    const standIns = await anthropicProvider.listModels(user.id);
+
+    // `claude-sonnet-4-5` was retired on 2026-11-30: a request to it gets a 404.
+    expect(standIns.map((model) => model.modelId)).toEqual([
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
+    ]);
+    for (const { modelId, capabilities } of standIns) {
+      expect(capabilities, modelId).toMatchObject({ reasoning: true, reasoningWithTools: true });
+    }
+  });
+
+  it('prefers the context window the Anthropic listing reports, in the catalog and in a turn', async () => {
+    const user = await insertTestUser();
+    await insertConnector('anthropic', user.id, 'only');
+    process.env.ANTHROPIC_API_KEY_LISTING_RECOVERY = 'sk-listing-windows';
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        Response.json({
+          data: [
+            { id: 'claude-reported-9', display_name: 'Reported', max_input_tokens: 750_000 },
+            { id: 'claude-unreported-9', display_name: 'Unreported', max_input_tokens: null },
+          ],
+          has_more: false,
+        })
+      )) as unknown as typeof fetch;
+
+    const listed = await anthropicProvider.listModels(user.id);
+
+    expect(listed.map(({ modelId, inputTokenLimit }) => ({ modelId, inputTokenLimit }))).toEqual([
+      { modelId: 'claude-reported-9', inputTokenLimit: 750_000 },
+      { modelId: 'claude-unreported-9', inputTokenLimit: 200_000 },
+    ]);
+    const turnState = serializeAnthropicTurnState(
+      { userId: user.id, modelName: 'claude-reported-9', history: [] },
+      [],
+      1000
+    );
+    expect(parseContinuationEnvelope(turnState)?.context?.contextLimit).toBe(750_000);
   });
 
   it('recovers the Gemini list', async () => {

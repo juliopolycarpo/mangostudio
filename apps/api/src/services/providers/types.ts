@@ -95,7 +95,7 @@ export interface GenerationConfig {
   toolSettings?: Record<string, { enabled: boolean; parameters: Record<string, unknown> }>;
   maxToolIterations?: number;
   /**
-   * Output limit for a streamed agent turn, thinking included where the vendor
+   * Output limit for a streamed reply, thinking included where the vendor
    * counts it. `generateText` calls ignore it: short call sites (a title, a
    * commit message) set limits that a model which always thinks would spend
    * before writing any text.
@@ -293,6 +293,8 @@ export interface AIProvider {
    */
   isModelListIncomplete?(userId: string): boolean;
   invalidateModelCache?(userId?: string): void;
+  /** Forgets which key each model runs on, and keeps the cached model list. */
+  invalidatePreparedRuntime?(userId?: string): void;
   syncConfigFileConnectors?(userId: string): Promise<void>;
   warmup?(req: ProviderWarmupRequest): Promise<void>;
   healthcheck?(req: ProviderHealthcheckRequest): Promise<void>;

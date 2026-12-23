@@ -139,24 +139,21 @@ function createChatCompletionsAgentStreamContext(): ChatCompletionsAgentStreamCo
   return {};
 }
 
-function mapChatCompletionsAgentStreamChunk(
+function* mapChatCompletionsAgentStreamChunk(
   rawChunk: unknown,
   accumulator: ChatCompletionsAccumulator,
   context: ChatCompletionsAgentStreamContext
-): AgentEvent[] {
+): Generator<AgentEvent> {
   const chunk = rawChunk as ChatCompletionsAgentStreamChunk;
   captureUsage(chunk.usage, context);
 
   const choice = chunk.choices?.[0];
-  if (!choice) return [];
+  if (!choice) return;
+
+  yield* accumulator.addDelta(choice.delta as ChatCompletionsDelta);
+  // Before the pending calls are finished: a cut-short one must not run.
   throwOnChatCompletionsFailure(choice.finish_reason);
-
-  const events = [...accumulator.addDelta(choice.delta as ChatCompletionsDelta)];
-  if (choice.finish_reason) {
-    events.push(...accumulator.finishToolCalls());
-  }
-
-  return events;
+  if (choice.finish_reason) yield* accumulator.finishToolCalls();
 }
 
 function captureUsage(

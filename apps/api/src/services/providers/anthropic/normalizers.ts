@@ -8,6 +8,8 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import { APIError as AnthropicAPIError } from '@anthropic-ai/sdk';
 
+import { describeCutShortReply } from '../core/cut-short-reply';
+
 // ---------------------------------------------------------------------------
 // SDK boundary cast — Anthropic Messages API
 //
@@ -35,6 +37,42 @@ export function narrowSdkError(err: unknown): { status?: number; message: string
     return { message: err.message };
   }
   return { message: String(err) };
+}
+
+// ---------------------------------------------------------------------------
+// Reply outcome — shared by the agentic, text and text streaming paths
+// ---------------------------------------------------------------------------
+
+/** The parts of a reply, or of its `message_delta`, that say why it ended. */
+interface AnthropicReplyOutcome {
+  // Not the SDK union: the API adds reasons before the SDK lists them.
+  readonly stop_reason?: string | null;
+  readonly stop_details?: Partial<Anthropic.RefusalStopDetails> | null;
+}
+
+/**
+ * Throws when Claude refused or its reply was cut short. Both arrive as HTTP 200,
+ * a refusal often with no content, so nothing else would tell the user.
+ */
+export function assertCompleteAnthropicReply({
+  stop_reason: reason,
+  stop_details: details,
+}: AnthropicReplyOutcome): void {
+  switch (reason) {
+    case undefined:
+    case null:
+    case 'end_turn':
+    case 'stop_sequence':
+    case 'tool_use':
+      return;
+    case 'refusal': {
+      const category = details?.category ? ` (${details.category})` : '';
+      const explanation = details?.explanation ? ` ${details.explanation}` : '';
+      throw new Error(`Claude declined to answer this request${category}.${explanation}`);
+    }
+    default:
+      throw new Error(describeCutShortReply(reason) ?? `Generation stopped: ${reason}`);
+  }
 }
 
 // ---------------------------------------------------------------------------

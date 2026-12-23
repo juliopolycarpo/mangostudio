@@ -56,6 +56,17 @@ export async function listSecretMetadata(
   }
 }
 
+/** Names of a provider's `config.toml` connectors, whichever user owns them. */
+export async function listConfigFileSecretNames(provider: string): Promise<string[]> {
+  const rows = await getDb()
+    .selectFrom('secret_metadata')
+    .select('name')
+    .where('provider', '=', provider)
+    .where('source', '=', 'config-file')
+    .execute();
+  return rows.map((row) => row.name);
+}
+
 /**
  * Loads all metadata records across all providers for a user.
  */

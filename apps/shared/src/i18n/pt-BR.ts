@@ -990,6 +990,8 @@ export const messages = {
       thinkingEnabled: 'Ativar raciocínio',
       thinkingEnabledHint:
         'Deixa o modelo raciocinar antes de responder. Mais lento, e usa mais tokens.',
+      thinkingAlwaysOnHint:
+        'Alguns modelos sempre raciocinam. Com isto desligado, eles usam o menor esforço de raciocínio.',
       reasoningEffort: 'Esforço de raciocínio',
       reasoningEffortHint: 'Quanto tempo o modelo raciocina antes de responder.',
       maxOutputTokens: 'Máx. tokens de saída',

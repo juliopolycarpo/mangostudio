@@ -27,6 +27,7 @@ interface ProviderRegistry {
   getProvider(type: ProviderType): AIProvider;
   listRegisteredProviderTypes(): ProviderType[];
   invalidateProviderModelCache(type: ProviderType, userId?: string): void;
+  invalidateProviderRuntimeCache(type: ProviderType, userId?: string): void;
   clearRegistry(): void;
   resolveProviderTypeForModel(modelName: string, userId: string): Promise<ProviderType | undefined>;
   getProviderForModel(modelName: string, userId: string): Promise<AIProvider>;
@@ -123,6 +124,11 @@ function createProviderRegistry(dbAccessor: typeof getDb = getDb): ProviderRegis
       this.invalidateProviderRoutingCache(userId);
     },
 
+    invalidateProviderRuntimeCache(type: ProviderType, userId?: string): void {
+      registry.get(type)?.invalidatePreparedRuntime?.(userId);
+      this.invalidateProviderRoutingCache(userId);
+    },
+
     clearRegistry(): void {
       registry.clear();
       providerRouteCache.clear();
@@ -212,6 +218,15 @@ export function listRegisteredProviderTypes(): ProviderType[] {
  */
 export function invalidateProviderModelCache(type: ProviderType, userId?: string): void {
   providerRegistry.invalidateProviderModelCache(type, userId);
+}
+
+/**
+ * Clears which connector and key each model of a provider runs on, for one user
+ * or for all. Unlike {@link invalidateProviderModelCache} it keeps the model
+ * listing, so the vendor is not asked again.
+ */
+export function invalidateProviderRuntimeCache(type: ProviderType, userId?: string): void {
+  providerRegistry.invalidateProviderRuntimeCache(type, userId);
 }
 
 /**

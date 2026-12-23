@@ -8,7 +8,6 @@ import Anthropic from '@anthropic-ai/sdk';
 
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { isReasoningModel } from '../core/capability-detector';
-import { getModelContextLimit } from '../core/context-policy';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
@@ -28,23 +27,29 @@ import type {
   TextGenerationResult,
 } from '../types';
 import { createAnthropicClient } from './client';
-import { narrowDelta, narrowSdkError, toMessageCreateParams } from './normalizers';
+import { getAnthropicContextLimit, recordReportedContextLimit } from './context-limit';
+import {
+  assertCompleteAnthropicReply,
+  narrowDelta,
+  narrowSdkError,
+  toMessageCreateParams,
+} from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
-import { buildAnthropicThinkingConfig, resolveAnthropicMaxTokens } from './thinking-config';
+import { buildAnthropicOutputParams, resolveUnstreamedMaxTokens } from './thinking-config';
 
 /**
- * Canonical fallback model IDs confirmed against the installed @anthropic-ai/sdk types.
- * Update here when Anthropic releases newer stable snapshots.
+ * Models offered when the vendor's list cannot be read, so each must still be
+ * served: https://platform.claude.com/docs/en/about-claude/model-deprecations
  */
 const ANTHROPIC_FALLBACK_MODELS = {
-  primaryText: 'claude-sonnet-4-5-20250929',
-  fastText: 'claude-haiku-4-5-20251001',
+  primaryText: 'claude-sonnet-5-6',
+  fastText: 'claude-haiku-5-5',
 } as const;
 
 const FALLBACK_MODELS: ModelInfo[] = [
   {
     modelId: ANTHROPIC_FALLBACK_MODELS.primaryText,
-    displayName: 'Claude Sonnet 4.5',
+    displayName: 'Claude Sonnet 5.6',
     provider: 'anthropic',
     capabilities: {
       text: true,
@@ -61,18 +66,18 @@ const FALLBACK_MODELS: ModelInfo[] = [
   },
   {
     modelId: ANTHROPIC_FALLBACK_MODELS.fastText,
-    displayName: 'Claude Haiku 4.5',
+    displayName: 'Claude Haiku 5.5',
     provider: 'anthropic',
     capabilities: {
       text: true,
       image: false,
       streaming: true,
-      reasoning: false,
+      reasoning: true,
       tools: true,
       statefulContinuation: false,
       promptCaching: true,
       parallelToolCalls: false,
-      reasoningWithTools: false,
+      reasoningWithTools: true,
       structuredOutput: false,
     },
   },
@@ -138,11 +143,12 @@ const listModelsWithCache = withModelCache(
       );
 
       for await (const model of modelPage) {
+        recordReportedContextLimit(model.id, model.max_input_tokens);
         models.push({
           modelId: model.id,
           displayName: model.display_name || model.id,
           provider: 'anthropic',
-          inputTokenLimit: getModelContextLimit(model.id),
+          inputTokenLimit: getAnthropicContextLimit(model.id),
           capabilities: {
             text: true,
             image: false,
@@ -212,13 +218,15 @@ export async function generateAnthropicText(
       client.messages.create(
         {
           model: req.modelName,
-          max_tokens: 8192,
+          max_tokens: resolveUnstreamedMaxTokens(req.modelName),
           ...(req.systemPrompt?.trim() ? { system: req.systemPrompt } : {}),
           messages: buildMessages(req),
         },
         { signal }
       )
   );
+
+  assertCompleteAnthropicReply(response);
 
   const text = response.content
     .filter((block): block is Anthropic.TextBlock => block.type === 'text')
@@ -245,21 +253,17 @@ const anthropicProvider: AIProvider = {
   async *generateTextStream(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
 
-    const thinkingEnabled = req.generationConfig?.thinkingEnabled ?? false;
-    const effort = req.generationConfig?.reasoningEffort ?? 'medium';
-    const maxOutputTokens = req.generationConfig?.maxOutputTokens;
-    const thinkingConfig = buildAnthropicThinkingConfig(thinkingEnabled, effort, maxOutputTokens);
-
     const params: Record<string, unknown> = {
       model: req.modelName,
-      max_tokens: resolveAnthropicMaxTokens(thinkingConfig, maxOutputTokens),
+      ...buildAnthropicOutputParams({
+        model: req.modelName,
+        thinkingEnabled: req.generationConfig?.thinkingEnabled ?? false,
+        effort: req.generationConfig?.reasoningEffort ?? 'medium',
+        maxOutputTokens: req.generationConfig?.maxOutputTokens,
+      }),
       ...(req.systemPrompt?.trim() ? { system: req.systemPrompt } : {}),
       messages: buildMessages(req),
     };
-
-    if (thinkingConfig) {
-      params.thinking = thinkingConfig;
-    }
 
     const stream = client.messages.stream(toMessageCreateParams(params), {
       signal: req.signal,
@@ -276,6 +280,7 @@ const anthropicProvider: AIProvider = {
           yield { type: 'text', text: nd.text, done: false };
         }
       }
+      if (event.type === 'message_delta') assertCompleteAnthropicReply(event.delta);
     }
 
     yield { type: 'text', text: '', done: true };
@@ -292,6 +297,7 @@ const anthropicProvider: AIProvider = {
   isModelListIncomplete: listModelsWithCache.isIncomplete,
 
   invalidateModelCache: lifecycle.invalidateModelCache,
+  invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
   syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 

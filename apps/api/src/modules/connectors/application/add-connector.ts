@@ -10,6 +10,7 @@ import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
+import { runExclusiveConfigFileWork } from '../../../services/providers/core/secret-service';
 import { maskSecret } from '../../../utils/secrets';
 import { toConnector } from '../domain/connector';
 import {
@@ -17,7 +18,11 @@ import {
   upsertSecretMetadata,
 } from '../infrastructure/connector-repository';
 import { validateProviderKey } from '../infrastructure/provider-validation';
-import { persistSecret } from '../infrastructure/secret-persistence';
+import {
+  isConfigFileKeyNameTaken,
+  persistSecret,
+  removeSecret,
+} from '../infrastructure/secret-persistence';
 
 export class ConnectorValidationError extends Error {
   constructor(
@@ -75,23 +80,42 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
   const id = randomUUID();
   const timestamp = Date.now();
 
-  await persistSecret(id, body.name, provider, body.source, apiKey);
+  const store = async () => {
+    // One config file serves every user, so writing a used name replaces its key.
+    if (body.source === 'config-file' && (await isConfigFileKeyNameTaken(provider, body.name))) {
+      throw new ConnectorValidationError(
+        `The config file already has a key named "${body.name}" for ${provider}. Choose another name.`,
+        ERROR_CODES.CONFLICT,
+        409
+      );
+    }
 
-  await upsertSecretMetadata({
-    id,
-    name: body.name,
-    provider,
-    configured: true,
-    source: body.source,
-    maskedSuffix: maskSecret(apiKey),
-    updatedAt: timestamp,
-    lastValidatedAt: timestamp,
-    enabledModels: [],
-    userId,
-    baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
-    organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
-    projectId: provider === 'openai' ? (body.projectId ?? null) : null,
-  });
+    await persistSecret(id, body.name, provider, body.source, apiKey);
+
+    try {
+      await upsertSecretMetadata({
+        id,
+        name: body.name,
+        provider,
+        configured: true,
+        source: body.source,
+        maskedSuffix: maskSecret(apiKey),
+        updatedAt: timestamp,
+        lastValidatedAt: timestamp,
+        enabledModels: [],
+        userId,
+        baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
+        organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
+        projectId: provider === 'openai' ? (body.projectId ?? null) : null,
+      });
+    } catch (error) {
+      // Without its row the name would stay taken, and the next sync would turn
+      // the key into a connector shared by every user.
+      if (body.source === 'config-file') await removeSecret(id, body.name, provider, body.source);
+      throw error;
+    }
+  };
+  await (body.source === 'config-file' ? runExclusiveConfigFileWork(provider, store) : store());
 
   invalidateProviderModelCache(provider, userId);
   invalidateUnifiedCatalog(userId);

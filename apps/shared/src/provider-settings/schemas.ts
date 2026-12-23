@@ -68,6 +68,8 @@ export const ReasoningPolicySchema = Type.Object({
   defaultEffort: ReasoningEffortSchema,
   maxEffort: Type.Optional(ReasoningEffortSchema),
   thinkingToggleSupported: Type.Boolean(),
+  /** Some models cannot stop thinking; with the toggle off they get the lowest effort. */
+  thinkingAlwaysOnForSomeModels: Type.Optional(Type.Boolean()),
   reasoningWithToolsSupported: Type.Boolean(),
 });
 

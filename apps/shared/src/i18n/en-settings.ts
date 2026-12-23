@@ -415,6 +415,8 @@ export const messages: Pick<Messages, 'settings'> = {
         'Runtime settings for {provider}. They override the global defaults for its turns.',
       thinkingEnabled: 'Enable thinking',
       thinkingEnabledHint: 'Let the model reason before it answers. Slower, and uses more tokens.',
+      thinkingAlwaysOnHint:
+        'Some models always think. With this off, they use the lowest reasoning effort.',
       reasoningEffort: 'Reasoning effort',
       reasoningEffortHint: 'How long the model reasons before it answers.',
       maxOutputTokens: 'Max output tokens',

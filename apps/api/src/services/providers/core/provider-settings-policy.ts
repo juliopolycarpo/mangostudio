@@ -74,7 +74,10 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
   },
   anthropic: {
     displayName: 'Anthropic',
-    reasoning: buildReasoningPolicy(['low', 'medium', 'high'], true, true),
+    reasoning: {
+      ...buildReasoningPolicy(['low', 'medium', 'high'], true, true),
+      thinkingAlwaysOnForSomeModels: true,
+    },
     promptCachingSupported: true,
     toolUseSupported: true,
     structuredOutputSupported: false,

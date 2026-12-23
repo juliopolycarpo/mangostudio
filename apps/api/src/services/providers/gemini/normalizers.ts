@@ -6,6 +6,8 @@
  */
 import type { Interactions } from '@google/genai/web';
 
+import { describeCutShortReply } from '../core/cut-short-reply';
+
 type StepStart = Interactions.StepStart;
 type StepDelta = Interactions.StepDelta;
 type FunctionCallStep = Interactions.FunctionCallStep;
@@ -62,17 +64,14 @@ export function extractInlineStepText(step: StepStart['step']): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Interaction statuses that end a turn with no usable result, and the reason to
- * report for each.
+ * Interaction statuses that end a turn without a finished reply, and the reason
+ * to report for each.
  *
- * Deliberately narrow. `incomplete` is absent because the API defines it as
- * "completed, but contains incomplete results (e.g. hitting max_tokens)" — the
- * output is real and the interaction is still chainable. `requires_action` is
- * absent because it is the ordinary terminal status of a turn that called a
- * tool and is waiting for its result. `budget_exceeded` is present because it
- * only ever arrives on `interaction.status_update`, never on
- * `interaction.completed`: the API halted the interaction rather than finishing
- * it.
+ * Deliberately narrow. `requires_action` is absent because it is the ordinary
+ * terminal status of a turn that called a tool and is waiting for its result.
+ * `budget_exceeded` is present because it only ever arrives on
+ * `interaction.status_update`, never on `interaction.completed`: the API halted
+ * the interaction rather than finishing it.
  */
 const ABANDONED_INTERACTION_REASONS = new Map<string, string>([
   ['budget_exceeded', 'Gemini halted the interaction: the token budget was exceeded.'],
@@ -83,13 +82,15 @@ const ABANDONED_INTERACTION_REASONS = new Map<string, string>([
 /**
  * Describe an interaction status that the turn must not treat as a success.
  *
- * Returns the reason to report, or `undefined` for any status the interaction
- * can still be continued from.
+ * Returns the reason to report, or `undefined` for any other status. The API
+ * defines `incomplete` as completed with incomplete results, such as at the
+ * output limit: the text stays, and the user is told that it was cut short.
  *
  * Usage: describeAbandonedInteraction('failed')
  *        -> 'Gemini reported that the interaction failed.'
  */
 export function describeAbandonedInteraction(status: string): string | undefined {
+  if (status === 'incomplete') return describeCutShortReply(status);
   return ABANDONED_INTERACTION_REASONS.get(status);
 }
 
@@ -157,7 +158,10 @@ export function assertGeminiResponse(response: GeminiResponseOutcome): void {
 
   const finishReason = formatGeminiFinishReason(response.candidates?.[0]?.finishReason);
   if (finishReason && finishReason !== 'STOP') {
-    throw new Error(`Generation stopped: ${finishReason}`);
+    // Gemini spells the reasons other vendors share in capitals, such as `MAX_TOKENS`.
+    throw new Error(
+      describeCutShortReply(finishReason.toLowerCase()) ?? `Generation stopped: ${finishReason}`
+    );
   }
 }
 

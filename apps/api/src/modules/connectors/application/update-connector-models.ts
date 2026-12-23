@@ -2,8 +2,10 @@
  * Use case: update the enabled-models list for a connector.
  */
 
+import type { ProviderType } from '@mangostudio/shared/types';
+
 import { recalculateUnifiedCatalog } from '../../../services/providers/catalog';
-import { invalidateProviderRoutingCache } from '../../../services/providers/core/provider-registry';
+import { invalidateProviderRuntimeCache } from '../../../services/providers/core/provider-registry';
 import {
   getSecretMetadataById,
   upsertSecretMetadata,
@@ -36,5 +38,6 @@ export async function updateConnectorModels(
   });
 
   recalculateUnifiedCatalog(userId);
-  invalidateProviderRoutingCache(userId);
+  // Every user runs on a shared connector, so its change reaches all of them.
+  invalidateProviderRuntimeCache(meta.provider as ProviderType, meta.userId ?? undefined);
 }

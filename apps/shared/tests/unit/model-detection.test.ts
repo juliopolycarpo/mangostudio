@@ -57,6 +57,7 @@ describe('isReasoningModel', () => {
     'claude-sonnet-5-5',
     'claude-opus-5-5',
     'claude-fable-5-1',
+    'claude-mythos-5-2',
     'claude-haiku-4-5-20251001',
     'claude-3-7-sonnet-20250219',
     'gpt-oss-120b',

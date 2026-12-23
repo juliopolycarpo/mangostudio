@@ -61,15 +61,34 @@ describe('getModelContextLimit', () => {
     expect(getModelContextLimit('gpt-image-2')).toBe(128_000);
   });
 
-  it('returns the documented 1M for claude fable 5.1, opus 5.5 and sonnet 5.5', () => {
-    expect(getModelContextLimit('claude-fable-5-1')).toBe(1_000_000);
-    expect(getModelContextLimit('claude-opus-5-5')).toBe(1_000_000);
-    expect(getModelContextLimit('claude-sonnet-5-5')).toBe(1_000_000);
+  it.each([
+    'claude-opus-4-6',
+    'claude-sonnet-4-6',
+    'claude-opus-4-7',
+    'claude-opus-4-8',
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-opus-5-6',
+    'claude-sonnet-5',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
+    'claude-haiku-5-5',
+    'claude-fable-5',
+    'claude-fable-5-1',
+    'claude-fable-5-2',
+    'claude-mythos-5',
+    'claude-mythos-5-2',
+  ])('returns the documented 1M for %s', (model) => {
+    expect(getModelContextLimit(model)).toBe(1_000_000);
   });
 
-  it('keeps the conservative 200k for claude fable variants without a documented window', () => {
-    expect(getModelContextLimit('claude-fable-5')).toBe(200_000);
-  });
+  // Too low only warns early; too high lets a chat run into the vendor's limit.
+  it.each(['claude-unreleased-7', 'claude-opus-9', 'claude-next'])(
+    'returns the conservative 200k for %s, whose window is not documented',
+    (model) => {
+      expect(getModelContextLimit(model)).toBe(200_000);
+    }
+  );
 
   it('returns 200k for claude-3 models', () => {
     expect(getModelContextLimit('claude-3-opus-20240229')).toBe(200_000);
@@ -78,7 +97,7 @@ describe('getModelContextLimit', () => {
 
   it('returns 200k for claude-sonnet/opus/haiku aliases', () => {
     expect(getModelContextLimit('claude-sonnet-4-5')).toBe(200_000);
-    expect(getModelContextLimit('claude-opus-4-6')).toBe(200_000);
+    expect(getModelContextLimit('claude-opus-4-5')).toBe(200_000);
     expect(getModelContextLimit('claude-haiku-4-5')).toBe(200_000);
   });
 

@@ -16,26 +16,23 @@ import type Anthropic from '@anthropic-ai/sdk';
 
 import { toPlainJsonSchema } from '../core/tool-mapper';
 import type { ToolDefinition } from '../types';
-import { type AnthropicThinkingConfig, resolveAnthropicMaxTokens } from './thinking-config';
+import type { AnthropicOutputParams } from './thinking-config';
 
 export interface BuildCachedRequestOpts {
   systemPrompt: string;
   toolDefinitions: ToolDefinition[];
   messages: Anthropic.MessageParam[];
-  thinkingConfig?: AnthropicThinkingConfig;
-  /** The user's output limit; a default applies when omitted. */
-  maxOutputTokens?: number;
+  /** `max_tokens`, thinking and effort, from `buildAnthropicOutputParams`. */
+  outputParams: AnthropicOutputParams;
 }
 
 type CacheControl = { type: 'ephemeral' };
 const EPHEMERAL: CacheControl = { type: 'ephemeral' };
 
-export function buildCachedAnthropicRequest(opts: BuildCachedRequestOpts): {
+export function buildCachedAnthropicRequest(opts: BuildCachedRequestOpts): AnthropicOutputParams & {
   system: Anthropic.MessageCreateParams['system'];
   tools: Anthropic.MessageCreateParams['tools'];
   messages: Anthropic.MessageParam[];
-  max_tokens: number;
-  thinking?: AnthropicThinkingConfig;
   cache_control: CacheControl;
 } {
   // System prompt with cache_control on the block
@@ -67,8 +64,7 @@ export function buildCachedAnthropicRequest(opts: BuildCachedRequestOpts): {
     system,
     tools,
     messages: opts.messages,
-    max_tokens: resolveAnthropicMaxTokens(opts.thinkingConfig, opts.maxOutputTokens),
+    ...opts.outputParams,
     cache_control: EPHEMERAL,
-    ...(opts.thinkingConfig ? { thinking: opts.thinkingConfig } : {}),
   };
 }

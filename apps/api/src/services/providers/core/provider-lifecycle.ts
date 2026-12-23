@@ -14,6 +14,7 @@ interface ProviderLifecycleConfig<TPreparedRuntime> {
 interface ProviderLifecycle<TPreparedRuntime> {
   prepareRuntime(userId: string, modelName?: string): Promise<TPreparedRuntime>;
   invalidateModelCache(userId?: string): void;
+  invalidatePreparedRuntime(userId?: string): void;
   syncConfigFileConnectors(userId: string): Promise<void>;
   warmup(req: ProviderWarmupRequest): Promise<void>;
 }
@@ -63,6 +64,7 @@ export function createProviderLifecycle<TPreparedRuntime>(
   return {
     prepareRuntime,
     invalidateModelCache,
+    invalidatePreparedRuntime,
     syncConfigFileConnectors,
     warmup,
   };

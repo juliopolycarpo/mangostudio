@@ -693,22 +693,26 @@ describe('processGeminiInteractionStream', () => {
     });
   });
 
-  it('still mints a cursor when the interaction completes with truncated output', async () => {
-    // `incomplete` is "completed, but contains incomplete results (e.g. hitting
-    // max_tokens)" — the output is real and the interaction is chainable.
+  it('reports a reply that was cut short, after its text', async () => {
     const events: AgentEvent[] = [];
 
     for await (const event of processGeminiInteractionStream(
-      completedInteractionEvent('int_truncated', 12, 'incomplete'),
+      chainEvents(
+        textDeltaEvent('Half an answer'),
+        completedInteractionEvent('int_truncated', 12, 'incomplete')
+      ),
       baseRequest()
     )) {
       events.push(event);
     }
 
-    expectTurnCompletedEnvelope(events, {
-      provider: 'gemini',
-      mode: 'interactions',
-      cursor: 'int_truncated',
-    });
+    expect(events).toEqual([
+      { type: 'assistant_text_delta', text: 'Half an answer' },
+      {
+        type: 'turn_error',
+        error:
+          'The reply was cut short before it was finished. The provider gave no reason; the output token limit is a common one.',
+      },
+    ]);
   });
 });

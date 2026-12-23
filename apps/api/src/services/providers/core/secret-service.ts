@@ -14,6 +14,7 @@ import { parseStringArray } from '../../../utils/json';
 import { maskSecret } from '../../../utils/secrets';
 import {
   deleteSecretMetadata,
+  listConfigFileSecretNames,
   listSecretMetadata,
   type SecretMetadataInput,
   upsertSecretMetadata,
@@ -26,11 +27,34 @@ const DEFAULT_SYNC_TTL_MS = 30_000;
 let syncTtlMsOverride: number | null = null;
 
 /**
- * Last config-file sync queued per provider. Each sync reads the rows and then
+ * Last config-file work queued per provider. Each sync reads the rows and then
  * inserts the missing ones, so overlapping runs would both insert. The queue is
  * per provider rather than per user because synced rows are shared by all users.
  */
-const configFileSyncTails = new Map<ProviderType, Promise<void>>();
+const configFileWorkTails = new Map<ProviderType, Promise<void>>();
+
+/**
+ * Runs `work` with no config-file sync of `provider` under way. Adding a key
+ * writes `config.toml` and then its owner's row; a sync in between would take
+ * the key for one edited in by hand and insert a shared row.
+ *
+ * @example await runExclusiveConfigFileWork('openai', () => storeKeyAndRow());
+ */
+export function runExclusiveConfigFileWork<T>(
+  provider: ProviderType,
+  work: () => Promise<T>
+): Promise<T> {
+  const run = (configFileWorkTails.get(provider) ?? Promise.resolve()).then(work);
+  // Settled either way, so one failure cannot block the work queued behind it.
+  configFileWorkTails.set(
+    provider,
+    run.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return run;
+}
 
 /**
  * Sets the config-file sync debounce used by provider secret services.
@@ -67,6 +91,7 @@ export interface ProviderSecretServiceDeps {
   fetchImpl?: FetchLike;
   now?: () => number;
   listMetadata?: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
+  listConfigFileNames?: (provider: string) => Promise<string[]>;
   upsertMetadata?: (input: SecretMetadataInput) => Promise<void>;
   deleteMetadata?: (id: string, userId: string) => Promise<void>;
   tomlFilePath?: string;
@@ -137,6 +162,7 @@ export function createProviderSecretService(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
   const listMeta = deps.listMetadata ?? listSecretMetadata;
+  const listConfigFileNames = deps.listConfigFileNames ?? listConfigFileSecretNames;
   const upsertMeta = deps.upsertMetadata ?? upsertSecretMetadata;
   const deleteMeta = deps.deleteMetadata ?? deleteSecretMetadata;
 
@@ -199,14 +225,10 @@ export function createProviderSecretService(
 
   const syncConfigFileConnectors = (userId: string): Promise<void> => {
     if (isRecentlySynced(userId)) return Promise.resolve();
-    const tail = (configFileSyncTails.get(config.provider) ?? Promise.resolve()).then(() =>
-      runConfigFileSync(userId)
-    );
-    configFileSyncTails.set(config.provider, tail);
-    return tail;
+    return runExclusiveConfigFileWork(config.provider, () => runConfigFileSync(userId));
   };
 
-  /** Never rejects, so one failed sync cannot block the ones queued behind it. */
+  /** Never rejects: a config file that cannot be read must not fail the caller's request. */
   const runConfigFileSync = async (userId: string): Promise<void> => {
     try {
       // The sync ahead in the queue may have been this user's.
@@ -217,6 +239,8 @@ export function createProviderSecretService(
       const tomlKeys = parsed[config.tomlSection] ?? {};
       const currentMeta = await listMeta(config.provider, userId);
       const configConnectors = currentMeta.filter((m) => m.source === 'config-file');
+      // Includes keys other users added in Settings: those stay theirs.
+      const knownNames = new Set(await listConfigFileNames(config.provider));
       const syncableEntries = new Map<string, { apiKey: string; existing?: SecretMetadataRow }>();
 
       for (const [name, key] of Object.entries(tomlKeys)) {
@@ -230,6 +254,7 @@ export function createProviderSecretService(
         syncableEntries.set(name, { apiKey: key, existing });
 
         if (!existing) {
+          if (knownNames.has(name)) continue;
           const { randomUUID } = await import('node:crypto');
           await upsertMeta({
             id: randomUUID(),
