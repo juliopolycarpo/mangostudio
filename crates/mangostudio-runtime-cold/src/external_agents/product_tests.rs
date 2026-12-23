@@ -620,6 +620,41 @@ async fn owned_session_fake_qualifies_product_admission_receipts_and_cleanup() {
     supervisor.close_all(CloseCause::Shutdown).await;
 }
 
+/// An open can stop waiting while its scratch leaf is being created on the blocking pool. Nobody
+/// receives that leaf, so it must remove itself.
+#[test]
+fn a_scratch_leaf_nobody_waited_for_is_removed() {
+    use futures_util::FutureExt as _;
+    // One blocking thread runs its queue in order, so the empty job below finishes after the
+    // abandoned creation did, and after its result was dropped.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let rig = owned_rig(Arc::new(OwnedSessionLog::default())).await;
+        let leaves = || {
+            std::fs::read_dir(rig.scratch.path().join("scratch"))
+                .unwrap()
+                .count()
+        };
+        assert_eq!(leaves(), 1, "expected only the live session's leaf");
+
+        drop(rig.supervisor.session_scratch("abandoned").now_or_never());
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+        assert_eq!(leaves(), 1, "expected the abandoned leaf removed");
+        rig.supervisor.close_all(CloseCause::Shutdown).await;
+        assert_eq!(
+            leaves(),
+            0,
+            "expected the live session's leaf removed on close"
+        );
+    });
+}
+
 /// Supplies recovery facts through the product's owned port, with no SDK error dependency.
 fn owned_refusal(cause: FailureCause) -> AgentFailure {
     AgentFailure {
