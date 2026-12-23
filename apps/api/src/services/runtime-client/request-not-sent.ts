@@ -16,6 +16,8 @@
 
 import { RemoteError, RESERVED_ERROR_CODES, type SessionClosure } from '@mangostudio/protocol';
 
+import { firstInCauseChain } from '../../lib/error-cause';
+
 export class RuntimeRequestNotSentError extends RemoteError {
   constructor(method: string, closure: SessionClosure | undefined) {
     super(
@@ -73,10 +75,7 @@ export class RuntimeRequestNoReplyError extends RemoteError {
  * noReplyOf(error)?.reason === 'connection-closed'; // the receipts are gone too
  */
 export function noReplyOf(error: unknown): RuntimeRequestNoReplyError | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
-    if (current instanceof RuntimeRequestNoReplyError) return current;
-    current = current.cause;
-  }
-  return undefined;
+  return firstInCauseChain(error, (link) =>
+    link instanceof RuntimeRequestNoReplyError ? link : undefined
+  );
 }
