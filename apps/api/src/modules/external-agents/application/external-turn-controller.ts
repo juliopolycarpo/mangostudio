@@ -578,6 +578,33 @@ function flushDeferredEvents(live: LiveExternalTurn | undefined): void {
   for (const emit of live.deferredEvents.splice(0)) emit();
 }
 
+/** Tells the live view which session runs the turn, and what it says about the conversation. */
+function announceSession(
+  observer: ExternalTurnObserver | undefined,
+  handle: ExternalSessionHandle,
+  conversationReset: ExternalConversationResetReason | undefined
+): void {
+  observer?.onSession?.({
+    sessionId: handle.sessionId,
+    targetId: handle.targetId,
+    resumed: handle.resumed,
+    ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
+    ...(conversationReset ? { conversationReset } : {}),
+  });
+}
+
+/**
+ * Asks the vendor to stop a turn the hub is done with, and only logs a refusal.
+ *
+ * Takes the handle rather than closing over the turn's: a reopen replaces that
+ * one, and the log must name the session the cancel was sent to.
+ */
+function cancelQuietly(handle: ExternalSessionHandle, nativeTurnId: string | undefined): void {
+  void handle.cancel(nativeTurnId).catch((error: unknown) => {
+    logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
+  });
+}
+
 export function createExternalTurnController(
   dependencies: ExternalTurnControllerDependencies = {}
 ): ExternalTurnController {
@@ -631,16 +658,7 @@ export function createExternalTurnController(
 
     const targetId = chat.runner.targetId;
     const handle = await sessions
-      .ensureSession({
-        userId: input.userId,
-        chatId: input.chatId,
-        environmentId: chat.environmentId,
-        targetId,
-        canonicalWorkspacePath: input.canonicalWorkspacePath,
-        vendorAccountFingerprint: input.vendorAccountFingerprint ?? null,
-        credentialHomeFingerprint: input.credentialHomeFingerprint,
-        configuration: input.configuration,
-      })
+      .ensureSession(sessionInputFor(input, chat.environmentId, targetId))
       .catch((error: unknown) => {
         // The open found the agent signed out, gone, outdated or denied: the cached descriptor is
         // stale, so tell the cache the way a turn that ended signed out does. The refusal itself
@@ -663,13 +681,7 @@ export function createExternalTurnController(
     // Taken, not read: the open's reset describes the send that first uses the session, and a
     // later turn on the same session continues the conversation this one started.
     const conversationReset = handle.takeConversationReset();
-    input.observer?.onSession?.({
-      sessionId: handle.sessionId,
-      targetId,
-      resumed: handle.resumed,
-      ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
-      ...(conversationReset ? { conversationReset } : {}),
-    });
+    announceSession(input.observer, handle, conversationReset);
 
     // The single-flight above can hand the same session to two sends that both
     // passed the check before either registered. Re-checking after the await is
@@ -679,7 +691,7 @@ export function createExternalTurnController(
     return runTurn({ input, db, chat, targetId, handle, conversationReset });
   }
 
-  /** The session inputs `start` opened with, so a resubmission reopens the same binding. */
+  /** What `start` opens with, and what a resubmission reopens, so both name the same binding. */
   function sessionInputFor(
     input: StartExternalTurnInput,
     environmentId: string,
@@ -807,9 +819,7 @@ export function createExternalTurnController(
      */
     function cancelVendorAfter(reason: ExternalTurnTerminalReason): void {
       if (reason !== 'limit-exceeded' && reason !== 'sequence-gap') return;
-      void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-        logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
-      });
+      cancelQuietly(handle, external.nativeTurnId);
     }
 
     /**
@@ -1046,9 +1056,7 @@ export function createExternalTurnController(
         lastSequence
       );
       if (!options.cancelVendor) return;
-      void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-        logger.warn('cancel_failed', { sessionId: handle.sessionId, error: String(error) });
-      });
+      cancelQuietly(handle, external.nativeTurnId);
     }
 
     /**
@@ -1153,18 +1161,16 @@ export function createExternalTurnController(
       },
     };
     let unsubscribe = handle.subscribe(consumer);
-    const releaseHold = submitting
-      ? sessions.holdChat(
-          {
-            chatId: input.chatId,
-            userId: input.userId,
-            environmentId: context.chat.environmentId,
-            targetId,
-            credentialHomeFingerprint: input.credentialHomeFingerprint,
-          },
-          (reason) => terminate(reason)
-        )
-      : () => undefined;
+    const releaseHold = sessions.holdChat(
+      {
+        chatId: input.chatId,
+        userId: input.userId,
+        environmentId: context.chat.environmentId,
+        targetId,
+        credentialHomeFingerprint: input.credentialHomeFingerprint,
+      },
+      (reason) => terminate(reason)
+    );
 
     /** The runtime said the stored conversation cannot take further turns, so the next open is new. */
     let replacedAsNonresumable = false;
@@ -1206,13 +1212,7 @@ export function createExternalTurnController(
       }
       // The first announcement named the session that has since been replaced. Naming the one that
       // runs the turn keeps the live view and a reload on the same session and the same notice.
-      input.observer?.onSession?.({
-        sessionId: handle.sessionId,
-        targetId,
-        resumed: handle.resumed,
-        ...(handle.fallbackReason ? { fallbackReason: handle.fallbackReason } : {}),
-        ...(conversationReset ? { conversationReset } : {}),
-      });
+      announceSession(input.observer, handle, conversationReset);
       return handle;
     }
 
@@ -1226,12 +1226,7 @@ export function createExternalTurnController(
         // pressed stop, and a cancel the vendor never answers must not leave the
         // transcript running.
         terminate(reason);
-        void handle.cancel(external.nativeTurnId).catch((error: unknown) => {
-          logger.warn('cancel_failed', {
-            sessionId: handle.sessionId,
-            error: String(error),
-          });
-        });
+        cancelQuietly(handle, external.nativeTurnId);
       },
     });
 
@@ -1358,14 +1353,7 @@ export function createExternalTurnController(
           void writer.write({ force: true });
           input.observer?.onWaiting?.(cause);
         },
-        onLateAcceptance: (lateHandle, nativeTurnId) => {
-          void lateHandle.cancel(nativeTurnId).catch((error: unknown) => {
-            logger.warn('cancel_failed', {
-              sessionId: lateHandle.sessionId,
-              error: String(error),
-            });
-          });
-        },
+        onLateAcceptance: cancelQuietly,
       });
       dependencies.observeSubmission?.(assistantMessageId, submission);
       submission.then(
