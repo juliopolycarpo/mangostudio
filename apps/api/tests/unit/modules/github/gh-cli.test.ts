@@ -12,6 +12,7 @@ import {
   type RuntimeHealthReport,
 } from '@mangostudio/shared/runtime-home';
 
+import { EnvironmentUnavailableError } from '../../../../src/lib/environment-unavailable';
 import {
   canMutateGh,
   createGhCli,
@@ -362,7 +363,7 @@ describe('hub gh CLI facade', () => {
     expect(runtime.calls.map((call) => call.method)).toEqual(['mutate', 'exec']);
   });
 
-  it('treats an unreachable runtime as not having gh', async () => {
+  it('rejects with the connect refusal when the runtime is unreachable, never "not installed"', async () => {
     setRuntimeConnectionManagerForTests(
       new RuntimeConnectionManager({
         resolveEnvironment: () => Promise.reject(new Error('environment is gone')),
@@ -370,7 +371,13 @@ describe('hub gh CLI facade', () => {
       })
     );
 
-    expect(await isGhAvailable({ userId: 'user-1', environmentId: 'devbox' })).toBe(false);
+    const outcome = await isGhAvailable({ userId: 'user-1', environmentId: 'devbox' }).catch(
+      (error: unknown) => error
+    );
+    expect(
+      outcome,
+      `(isGhAvailable): expected an EnvironmentUnavailableError | received: ${String(outcome)}`
+    ).toBeInstanceOf(EnvironmentUnavailableError);
   });
 });
 

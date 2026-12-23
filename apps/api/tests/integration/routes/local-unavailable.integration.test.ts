@@ -129,6 +129,9 @@ const LOCAL_REACHING_ROUTES: readonly LocalReachingRoute[] = [
   chatPost('/api/git/stage', { all: true }),
   chatPost('/api/git/commit-message'),
   chatPost('/api/git/fetch'),
+  get('/api/github/inbox'),
+  { method: 'GET', path: (id) => `/api/github/context?chatId=${id}` },
+  { method: 'GET', path: (id) => `/api/github/prs?chatId=${id}` },
 ];
 
 function request(route: LocalReachingRoute): Request {
