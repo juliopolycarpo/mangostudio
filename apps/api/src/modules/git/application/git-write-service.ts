@@ -75,8 +75,8 @@ function runSelectedGit(
 
 export async function requireRepoRoot(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<string> {
   if (!(await isGitAvailable(selection))) {
     throw new GitWriteError('Git is not available on this system.', 409, ERROR_CODES.CONFLICT);
@@ -536,8 +536,8 @@ function restoreStash(
 
 export async function stashList(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<StashListResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -549,8 +549,8 @@ export async function stashList(
 
 async function readStashList(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<StashListResponse> {
   const result = await runGit(['stash', 'list', '--format=%gd%x00%gs'], {
     cwd: root,
@@ -562,8 +562,8 @@ async function readStashList(
 
 export async function listBranches(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitBranchesResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -575,8 +575,8 @@ export async function listBranches(
 
 async function readBranches(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitBranchesResponse> {
   const [localResult, remoteResult] = await Promise.all([
     runGit(

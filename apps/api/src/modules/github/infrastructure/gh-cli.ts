@@ -10,7 +10,6 @@
  * the spawn moved to the runtime, exactly where `git` already runs, and this
  * file became the transport call and the error translation around it.
  */
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   RUNTIME_CONTRACT,
   type RuntimeCapabilityManifest,
@@ -37,13 +36,8 @@ import { createEnvironmentProbeCache, type ProbeEnvironmentKey } from './environ
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 60_000;
 
-/** Which machine a `gh` call runs on. Defaults to this user's local runtime. */
+/** Which machine a `gh` call runs on, and for which user. */
 export type GhRuntimeSelection = ProbeEnvironmentKey;
-
-export const LOCAL_GH_SELECTION: GhRuntimeSelection = {
-  userId: 'local',
-  environmentId: LOCAL_ENVIRONMENT_ID,
-};
 
 export interface RunGhOptions {
   readonly cwd: string;
@@ -261,9 +255,7 @@ async function readFreshManifest(
  * @example
  * if (!(await isGhAvailable({ userId, environmentId }))) return { state: 'gh-not-installed' };
  */
-export async function isGhAvailable(
-  selection: GhRuntimeSelection = LOCAL_GH_SELECTION
-): Promise<boolean> {
+export async function isGhAvailable(selection: GhRuntimeSelection): Promise<boolean> {
   try {
     return (await readFreshManifest(selection)).gh?.available ?? false;
   } catch {
@@ -302,9 +294,7 @@ export function grantsGhMutate(manifest: RuntimeCapabilityManifest): boolean {
  * @example
  * if (!(await canMutateGh({ userId, environmentId }))) hideWriteActions();
  */
-export async function canMutateGh(
-  selection: GhRuntimeSelection = LOCAL_GH_SELECTION
-): Promise<boolean> {
+export async function canMutateGh(selection: GhRuntimeSelection): Promise<boolean> {
   try {
     return grantsGhMutate(await readFreshManifest(selection));
   } catch {

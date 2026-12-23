@@ -1,4 +1,3 @@
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { RuntimeGitExecResult } from '@mangostudio/shared/runtime-contract';
 
 import { isEnvironmentUnavailable } from '../../../lib/environment-unavailable';
@@ -125,12 +124,7 @@ export async function runGit(
  * environment is reported unavailable rather than probed a second time: any
  * such probe would have to travel through the same connection that just failed.
  */
-export async function isGitAvailable(
-  selection: GitRuntimeSelection = {
-    userId: 'local',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-  }
-): Promise<boolean> {
+export async function isGitAvailable(selection: GitRuntimeSelection): Promise<boolean> {
   try {
     const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
     return runtime.manifest.git.available;

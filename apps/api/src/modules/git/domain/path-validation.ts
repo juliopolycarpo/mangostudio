@@ -63,11 +63,11 @@ export function validateRepoPaths(root: string, paths: readonly string[]): strin
 export async function resolveContainedPath(
   root: string,
   path: string,
-  selection?: GitRuntimeSelection
+  selection: GitRuntimeSelection
 ): Promise<string | null> {
   validateRepoPaths(root, [path]);
 
-  const runtime = await getRuntimeClient(selection?.userId, selection?.environmentId);
+  const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
   try {
     const { relativePath } = await runtime.workspace.resolveContained({ root, path });
     return relativePath;
