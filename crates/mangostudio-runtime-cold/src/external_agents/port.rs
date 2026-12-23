@@ -83,6 +83,13 @@ pub(crate) trait AgentBackend: Send + Sync {
         host: Host,
         request: &wire::OpenParams,
     ) -> AgentResult<Box<dyn AgentSession>>;
+    /// Whether a `target` listing only ever covers the workspace it is asked about, so a query
+    /// that names none has no answer.
+    ///
+    /// ```ignore
+    /// assert!(backend.lists_one_workspace(wire::TargetId::Cursor));
+    /// ```
+    fn lists_one_workspace(&self, target: wire::TargetId) -> bool;
     /// Lists vendor history within the authorized host and query.
     async fn list_sessions(
         &self,

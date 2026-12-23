@@ -50,7 +50,10 @@ use super::wire::{
     RefreshAccountUsageResult, TargetId,
 };
 use crate::probing::detection::path_env::PathEnv;
-use mangostudio_runtime_contract::errors::EXTERNAL_AGENT_SESSION_DETAIL;
+use mangostudio_runtime_contract::errors::{
+    EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+    EXTERNAL_AGENT_SESSION_DETAIL,
+};
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
 use mangostudio_runtime_core::hex::hex;
 use mangostudio_runtime_core::tool_argument::tool_argument;
@@ -908,7 +911,10 @@ impl Supervisor {
     ///
     /// Never opens a conversation: it asks the harness, which uses a bounded
     /// probe connection. A `workspacePath` is authorised exactly as `open`
-    /// authorises one, because a listing is a read of conversation titles.
+    /// authorises one, because a listing is a read of conversation titles. A target
+    /// that lists one workspace at a time is refused when neither the request nor a
+    /// live session names one: the probe directory holds no session, so its empty
+    /// page would read as "this machine has none".
     pub(crate) async fn list_sessions(
         &self,
         params: ListSessionsParams,
@@ -919,6 +925,19 @@ impl Supervisor {
         let deadline = Duration::from_millis(params.timeout_ms);
         let host_cancel = CancellationToken::new();
         let target = params.target_id;
+        if params.workspace_path.is_none()
+            && live.is_none()
+            && self.ports.harnesses.lists_one_workspace(target)
+        {
+            return Err(tool_argument(format!(
+                "External-agent target {:?} lists sessions one workspace at a time; expected a workspacePath | received: none.",
+                target.as_str()
+            ))
+            .with_detail(
+                EXTERNAL_AGENT_LISTING_DETAIL,
+                EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
+            ));
+        }
         let work = async {
             let workspace = match &params.workspace_path {
                 Some(path) => Some(self.authorized_workspace(hub, path).await?),

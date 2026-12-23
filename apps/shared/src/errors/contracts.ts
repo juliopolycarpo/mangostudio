@@ -93,6 +93,13 @@ export const ERROR_CODES = {
    */
   EXTERNAL_SESSION_HELD: 'EXTERNAL_SESSION_HELD',
   /**
+   * This agent lists its sessions one folder at a time and the request named none.
+   *
+   * Its own code because the remedy is neither a retry nor a refresh: the client
+   * asks for a folder, where an empty list would claim the machine has no sessions.
+   */
+  EXTERNAL_SESSIONS_NEED_WORKSPACE: 'EXTERNAL_SESSIONS_NEED_WORKSPACE',
+  /**
    * A native review was asked for on a workspace that is not a Git repository.
    *
    * MangoStudio's own precondition, not the vendor's: Codex runs the review

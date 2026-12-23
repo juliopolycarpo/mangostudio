@@ -14,8 +14,9 @@ import type {
   ExternalNativeSession,
 } from '@mangostudio/shared/external-agents';
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 
+import { ApiError } from '../../../../src/lib/utils';
 import { render } from '../../../support/harness/render';
 
 const listSessions = jest.fn();
@@ -117,6 +118,40 @@ describe('external session picker', () => {
     renderPicker();
 
     expect(await screen.findByText('add a migration for the lease table')).toBeInTheDocument();
+  });
+
+  describe('when an agent lists one folder at a time', () => {
+    beforeEach(() => {
+      listSessions.mockImplementation((query: { targetId: string; workspacePath?: string }) =>
+        query.targetId === 'cursor' && !query.workspacePath
+          ? Promise.reject(
+              new ApiError({
+                error: 'This agent lists its sessions one folder at a time.',
+                code: 'EXTERNAL_SESSIONS_NEED_WORKSPACE',
+              })
+            )
+          : Promise.resolve({ environmentId: 'local', sessions: [] })
+      );
+    });
+
+    it('asks for a folder instead of saying the machine has no sessions', async () => {
+      renderPicker({ workspacePath: undefined });
+
+      expect(await screen.findByText(/Choose a folder for this chat/)).toBeInTheDocument();
+      // Codex did answer for the whole machine, so its empty claim stands alone.
+      expect(await screen.findAllByText('No sessions found on this machine.')).toHaveLength(1);
+      expect(
+        screen.queryByText('Could not load sessions from this machine.')
+      ).not.toBeInTheDocument();
+    });
+
+    it('points at the folder filter when the chat has a folder but the filter is off', async () => {
+      renderPicker();
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Only this folder' }));
+
+      expect(await screen.findByText(/Turn on "Only this folder"/)).toBeInTheDocument();
+      expect(screen.queryByText(/Choose a folder for this chat/)).not.toBeInTheDocument();
+    });
   });
 
   it('explains why Claude has no picker instead of listing it as empty', async () => {

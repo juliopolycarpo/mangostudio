@@ -1376,6 +1376,12 @@ export const messages: CoreMessages = {
       loading: 'Looking for sessions…',
       empty: 'No sessions found on this machine.',
       emptyInWorkspace: 'No sessions for this folder. Turn off the filter to see the rest.',
+      /** For an agent that lists one folder at a time, in a chat that has none. */
+      needsFolder:
+        'This agent lists sessions one folder at a time. Choose a folder for this chat to see them.',
+      /** The same agent, in a chat whose folder filter was turned off. */
+      needsFolderFilter:
+        'This agent lists sessions one folder at a time. Turn on "Only this folder" to see them.',
       thisWorkspaceOnly: 'Only this folder',
       loadMore: 'Show more',
       noTitle: 'Untitled session',

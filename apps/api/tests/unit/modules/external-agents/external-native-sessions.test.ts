@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import { RemoteError } from '@mangostudio/protocol';
 import type {
   ExternalAgentDescriptor,
   ExternalNativeSession,
@@ -21,6 +22,7 @@ import {
 } from '../../../../src/modules/external-agents/application/external-session-manager';
 import { readAdoptionLease } from '../../../../src/modules/external-agents/infrastructure/external-session-adoption-lease-repository';
 import { readContinuation } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
+import { ToolArgumentError } from '../../../../src/services/tools/arg-parsing';
 import {
   createFakeExternalRuntime,
   type FakeExternalRuntimeOptions,
@@ -125,6 +127,13 @@ async function chatIds(): Promise<string[]> {
   return rows.map((row) => row.id);
 }
 
+/** A listing refusal the way the runtime client hands it over: the wire error is the cause. */
+function listingRefusal(details: Record<string, string>): ToolArgumentError {
+  return new ToolArgumentError('listing refused', {
+    cause: new RemoteError('INTERNAL', 'listing refused', details),
+  });
+}
+
 beforeEach(async () => {
   const user = await insertTestUser();
   userId = user.id;
@@ -178,6 +187,39 @@ describe('external native session listing', () => {
 
     expect(listing).toMatchObject({ ok: false, code: 'unsupported' });
     expect(runtime.calls.listSessions).toHaveLength(0);
+  });
+
+  it('passes on that an agent needs a folder to list, as its own refusal', async () => {
+    const { service } = serviceFor({
+      agents: [descriptor({ targetId: 'cursor' })],
+      runtime: {
+        listSessions: () => {
+          throw listingRefusal({ kind: 'tool_argument', listing: 'workspace-required' });
+        },
+      },
+    });
+
+    await expect(
+      service.list({ userId, environmentId: 'local', targetId: 'cursor' })
+    ).resolves.toEqual({
+      ok: false,
+      code: 'workspace-required',
+      message: 'This agent lists its sessions one folder at a time.',
+    });
+  });
+
+  it('does not read any other argument refusal as a missing folder', async () => {
+    const { service } = serviceFor({
+      runtime: {
+        listSessions: () => {
+          throw listingRefusal({ kind: 'tool_argument' });
+        },
+      },
+    });
+
+    await expect(
+      service.list({ userId, environmentId: 'local', targetId: 'codex' })
+    ).rejects.toThrow('listing refused');
   });
 
   it('answers one way for offline, deleted and somebody else"s machines', async () => {

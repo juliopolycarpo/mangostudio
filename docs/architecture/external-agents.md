@@ -859,7 +859,10 @@ in MangoStudio's part format, so importing means a lossy translation nobody aske
 Cursor advertises `sessionCapabilities.list` and answers `session/list` with cwd filtering, and the
 Antigravity CLI's `initialize` advertises the same capability, so it takes the same path through
 the SDK's ACP harness. The picker offers whatever the adapter's capabilities say it can list; no
-target name is checked. Claude Code has no
+target name is checked. The ACP harness lists only the workspace it is given, so the runtime refuses
+an ACP listing that names none (`details.listing: "workspace-required"`), the hub answers
+`EXTERNAL_SESSIONS_NEED_WORKSPACE`, and the picker asks for a folder. An older runtime still answers
+that request with an empty list. Claude Code has no
 usable listing — its history is internal JSONL under an encoded `~/.claude/projects/<cwd>/` path
 that the vendor's own documentation calls internal and subject to change — so its picker entry says
 that, rather than implying something is missing. "Continue the most recent session" is not offered
@@ -1454,7 +1457,7 @@ These product facts come from SDK operations inside the adapter:
 | `external-agent.start-review`          | `turns.rs` `start_review`               | `a_review_on_a_target_without_native_review_is_refused_before_any_reservation`                                                                                                                                                        |
 | `external-agent.cancel`                | `turns.rs` `cancel`                     | `cancelling_a_turn_ends_it_with_the_marker_before_completion_and_frees_the_session`, `a_cancel_for_a_turn_that_is_no_longer_running_never_stops_the_current_one`                                                                      |
 | `external-agent.close`                 | `supervisor.rs` `close_session`         | `closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch`, `closing_an_opening_session_cancels_it_and_waits_for_it_to_settle`                                                                                            |
-| `external-agent.list-sessions`         | `supervisor.rs` `list_sessions`         | `listing_sessions_never_opens_a_conversation_and_authorizes_its_workspace`                                                                                                                                                            |
+| `external-agent.list-sessions`         | `supervisor.rs` `list_sessions`         | `listing_sessions_never_opens_a_conversation_and_authorizes_its_workspace`, `listing_an_acp_target_without_a_workspace_is_refused_before_any_launch`                                                                                  |
 | `external-agent.refresh-account-usage` | `supervisor.rs` `refresh_account_usage` | `account_usage_without_a_live_session_is_nothing_to_report`, `account_usage_refuses_a_live_session_of_another_target`, `account_limits_carry_credits_spend_control_and_reset_credits_in_milliseconds`                                 |
 | `external-agent.event` topic           | `turns.rs` relay                        | `concurrent_emitters_never_reorder_or_skip_a_sequence`, `a_refused_frame_spends_no_sequence`, `a_turn_past_the_persisted_budget_ends_with_its_own_error_and_is_stopped`, `a_long_streaming_command_stays_inside_the_persisted_budget` |
 

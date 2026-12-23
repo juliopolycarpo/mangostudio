@@ -4038,6 +4038,10 @@ export const messages = {
       loading: 'Procurando sessões…',
       empty: 'Nenhuma sessão encontrada nesta máquina.',
       emptyInWorkspace: 'Nenhuma sessão para esta pasta. Desligue o filtro para ver as demais.',
+      needsFolder:
+        'Este agente lista sessões de uma pasta por vez. Escolha uma pasta para este chat para vê-las.',
+      needsFolderFilter:
+        'Este agente lista sessões de uma pasta por vez. Ligue "Somente esta pasta" para vê-las.',
       thisWorkspaceOnly: 'Somente esta pasta',
       loadMore: 'Mostrar mais',
       noTitle: 'Sessão sem título',

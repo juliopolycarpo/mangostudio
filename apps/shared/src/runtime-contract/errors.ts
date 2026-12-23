@@ -93,6 +93,23 @@ export const EXTERNAL_AGENT_SESSION_STATES = ['closed', 'nonresumable'] as const
 export type ExternalAgentSessionState = (typeof EXTERNAL_AGENT_SESSION_STATES)[number];
 
 /**
+ * The `details` key an `external-agent.list-sessions` refusal uses to say what the request lacks.
+ * The refusal keeps `kind: "tool_argument"`, so a hub that does not read this key still sees a
+ * failed listing and not an empty one.
+ */
+export const EXTERNAL_AGENT_LISTING_DETAIL = 'listing';
+
+/**
+ * The value under {@link EXTERNAL_AGENT_LISTING_DETAIL} for a target that lists the sessions of one
+ * workspace at a time and was asked without one.
+ *
+ * A refusal and not a capability flag, because the discover result is a closed shape that a
+ * released hub validates whole: a flag that hub has never heard of would drop every target's
+ * answer in the batch.
+ */
+export const EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED = 'workspace-required';
+
+/**
  * The error codes a Claude turn ends with when the vendor itself finished the turn and reported a
  * failure (a result record with `is_error`), as the External Agents SDK names them: the generic
  * `claude-error`, and `claude-<subtype>` for the four subtypes it recognises.

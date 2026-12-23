@@ -75,6 +75,7 @@ function statusFor(code: ExternalNativeSessionRefusalCode): 400 | 403 | 409 | 50
     case 'unsupported':
     case 'unavailable':
     case 'no-workspace':
+    case 'workspace-required':
       return 400;
     case 'stale':
     case 'held':
@@ -94,6 +95,8 @@ function errorCodeFor(code: ExternalNativeSessionRefusalCode): string {
       return ERROR_CODES.CONFLICT;
     case 'held':
       return ERROR_CODES.EXTERNAL_SESSION_HELD;
+    case 'workspace-required':
+      return ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE;
     default:
       return ERROR_CODES.VALIDATION;
   }

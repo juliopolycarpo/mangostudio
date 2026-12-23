@@ -103,6 +103,9 @@ impl AgentBackend for OwnedBackend {
     ) -> AgentResult<Box<dyn AgentSession>> {
         unreachable!("discovery never opens a session")
     }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
+    }
     async fn list_sessions(
         &self,
         _target: wire::TargetId,
@@ -439,6 +442,9 @@ impl AgentBackend for OwnedSessions {
         _request: &wire::OpenParams,
     ) -> AgentResult<Box<dyn AgentSession>> {
         Ok(Box::new(OwnedSession(Arc::clone(&self.0))))
+    }
+    fn lists_one_workspace(&self, _target: wire::TargetId) -> bool {
+        false
     }
     async fn list_sessions(
         &self,

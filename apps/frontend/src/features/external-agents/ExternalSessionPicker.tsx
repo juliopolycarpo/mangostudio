@@ -20,6 +20,7 @@
  * explicit choice rather than the default one.
  */
 
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   ExternalAgentDescriptor,
   ExternalAgentTargetId,
@@ -37,6 +38,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { ApiError } from '@/lib/utils';
 import { listExternalNativeSessions } from '@/services/external-agent-service';
 
 export interface ExternalSessionPickerProps {
@@ -60,6 +62,8 @@ interface TargetPage {
 type TargetState =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly page: TargetPage }
+  /** The agent lists one folder at a time, and this request named none. */
+  | { readonly status: 'needs-folder' }
   | { readonly status: 'failed' };
 
 export function ExternalSessionPicker({
@@ -116,8 +120,12 @@ export function ExternalSessionPicker({
             };
           });
         })
-        .catch(() => {
-          setStates((previous) => ({ ...previous, [targetId]: { status: 'failed' as const } }));
+        .catch((error: unknown) => {
+          const needsFolder =
+            error instanceof ApiError &&
+            error.code === ERROR_CODES.EXTERNAL_SESSIONS_NEED_WORKSPACE;
+          const status = needsFolder ? ('needs-folder' as const) : ('failed' as const);
+          setStates((previous) => ({ ...previous, [targetId]: { status } }));
         });
     },
     [environmentId, filter]
@@ -165,6 +173,7 @@ export function ExternalSessionPicker({
               state={states[targetId]}
               adoptingId={adoptingId}
               filtered={filter !== undefined}
+              hasWorkspace={workspacePath !== undefined}
               onAdopt={onAdopt}
               onLoadMore={(cursor) => void load(targetId, cursor)}
             />
@@ -181,6 +190,7 @@ function TargetGroup({
   state,
   adoptingId,
   filtered,
+  hasWorkspace,
   onAdopt,
   onLoadMore,
 }: {
@@ -189,6 +199,8 @@ function TargetGroup({
   state: TargetState | undefined;
   adoptingId?: string;
   filtered: boolean;
+  /** Whether the chat has a folder, so the filter is there to turn on. */
+  hasWorkspace: boolean;
   onAdopt: (session: ExternalNativeSession) => void;
   onLoadMore: (cursor: string) => void;
 }) {
@@ -210,6 +222,10 @@ function TargetGroup({
         </div>
       ) : state.status === 'failed' ? (
         <Callout tone="danger">{labels.loadFailed}</Callout>
+      ) : state.status === 'needs-folder' ? (
+        <p className="text-xs text-fg-muted">
+          {hasWorkspace ? labels.needsFolderFilter : labels.needsFolder}
+        </p>
       ) : state.page.sessions.length === 0 ? (
         <p className="text-xs text-fg-muted">{filtered ? labels.emptyInWorkspace : labels.empty}</p>
       ) : (

@@ -290,6 +290,13 @@ impl AgentBackend for Backend {
         })
         .await
     }
+    fn lists_one_workspace(&self, target: TargetId) -> bool {
+        match target {
+            // The SDK's ACP harness keeps only the rows whose `cwd` is the host's workspace.
+            TargetId::Cursor | TargetId::Antigravity => true,
+            TargetId::Codex | TargetId::Claude => false,
+        }
+    }
     async fn list_sessions(
         &self,
         target: TargetId,

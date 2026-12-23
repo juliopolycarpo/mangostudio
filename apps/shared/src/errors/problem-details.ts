@@ -91,6 +91,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   EXTERNAL_ISOLATION_UNPROVEN: 'Agent isolation unproven',
   EXTERNAL_DISCLOSURE_REQUIRED: 'Vendor disclosure required',
   EXTERNAL_SESSION_HELD: 'Vendor session already held',
+  EXTERNAL_SESSIONS_NEED_WORKSPACE: 'Session listing requires a folder',
   EXTERNAL_REVIEW_REQUIRES_GIT: 'Review requires a Git repository',
   MODEL_PROVIDER_DEPRECATED: 'Model provider no longer offered',
   TERMINAL_DISABLED: 'Terminals disabled',
