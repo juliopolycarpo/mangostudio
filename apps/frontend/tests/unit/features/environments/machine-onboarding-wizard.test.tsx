@@ -16,6 +16,7 @@ import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
@@ -26,18 +27,7 @@ const labels = en.environments.onboarding;
 const NO_WSL = { available: false, distributions: [], reason: 'not-windows' as const };
 const NO_CONTAINERS = { available: false, engines: [] };
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 const PAIRED: Environment = {
   id: 'vps',

@@ -11,11 +11,11 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_APP_SETTINGS, onboardingFor } from '@mangostudio/shared/app-settings';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
@@ -294,16 +294,11 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
             authState: 'signed-out',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -331,16 +326,12 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
+          externalAgentDescriptor({
             targetId: 'claude',
-            environmentId: 'local',
-            installed: true,
             discoveryState: 'determined',
             authState: 'unknown',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -368,27 +359,17 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
-            authState: 'signed-in',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
-          {
+          }),
+          externalAgentDescriptor({
             targetId: 'claude',
-            environmentId: 'local',
-            installed: true,
             discoveryState: 'determined',
             authState: 'signed-out',
             loginCommand: 'claude auth login',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });
@@ -433,16 +414,10 @@ describe('OnboardingWizard', () => {
       body: {
         environmentId: 'local',
         agents: [
-          {
-            targetId: 'codex',
-            environmentId: 'local',
-            installed: true,
+          externalAgentDescriptor({
             discoveryState: 'determined',
-            authState: 'signed-in',
-            capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-            supportedConfigurations: [],
             discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-          },
+          }),
         ],
       },
     });

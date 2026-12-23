@@ -12,6 +12,7 @@ import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
@@ -34,18 +35,7 @@ const WSL = {
   ],
 };
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 const CREATED: Environment = {
   id: 'build-host',

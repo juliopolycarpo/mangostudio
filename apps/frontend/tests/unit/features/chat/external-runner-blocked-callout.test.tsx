@@ -11,9 +11,9 @@
 import { describe, expect, it, mock } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { fireEvent, screen } from '@testing-library/react';
 
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
 import { routerWithLinkStub } from '../../../support/mocks/router';
 
@@ -25,15 +25,7 @@ const { onExternalDisclosurePrompt, settleExternalDisclosure } =
   await import('../../../../src/features/external-agents/disclosure-prompt');
 
 function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalAgentDescriptor {
-  return {
-    targetId: 'claude',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    ...overrides,
-  };
+  return externalAgentDescriptor({ targetId: 'claude', ...overrides });
 }
 
 describe('ExternalRunnerBlockedCallout', () => {

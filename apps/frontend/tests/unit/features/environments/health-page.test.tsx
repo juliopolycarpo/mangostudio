@@ -6,10 +6,10 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 
 import { HealthPage } from '../../../../src/features/environments/components/HealthPage';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -18,18 +18,7 @@ import { agentCliStatus, runtimeStatus, versionManagerStatus } from './fixtures'
 const scenario = installFetchScenario();
 const labels = en.environments;
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 /** Git missing blocks the setup; fnm and Codex are tools nobody requires. */
 function installHealthScenario() {

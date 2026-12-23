@@ -5,9 +5,8 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import type { Environment } from '@mangostudio/shared/environments';
-
 import { RuntimesPage } from '../../../../src/features/environments/components/RuntimesPage';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -15,16 +14,7 @@ import { installRecipe, runtimeStatus, versionManagerStatus } from './fixtures';
 
 const scenario = installFetchScenario();
 
-const LOCAL_ENVIRONMENT: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
+const LOCAL_ENVIRONMENT = localEnvironment({
   status: {
     state: 'connected',
     manifest: {
@@ -44,7 +34,7 @@ const LOCAL_ENVIRONMENT: Environment = {
       },
     },
   },
-};
+});
 
 const RUNTIMES = [runtimeStatus({ id: 'node' })];
 

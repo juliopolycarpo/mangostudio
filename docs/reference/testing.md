@@ -1729,6 +1729,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   as `bunfig.toml` `[test] preload` entries in that order
 - `harness/render.tsx` — minimal render surface with providers
 - `mocks/create-fetch-scenario.ts` — method-and-path fetch registry **for React hook tests only** (see scope below)
+- `fixtures/` — `localEnvironment(overrides)` and `externalAgentDescriptor(overrides)`, complete valid entities a test narrows to the fields it turns on
 
 #### Bun test runner facts
 

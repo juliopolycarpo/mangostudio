@@ -17,19 +17,12 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
 
-const BASE_DESCRIPTOR: ExternalAgentDescriptor = {
-  targetId: 'codex',
-  environmentId: 'local',
-  installed: true,
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
-};
+const BASE_DESCRIPTOR = externalAgentDescriptor();
 
 /** Mutable, so a test can put the server's verdict on the descriptor. */
 const descriptorState: { current: ExternalAgentDescriptor } = { current: BASE_DESCRIPTOR };

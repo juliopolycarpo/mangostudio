@@ -1,8 +1,8 @@
 import { describe, expect, it, mock } from 'bun:test';
 
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { fireEvent, render, screen, within } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
@@ -14,16 +14,11 @@ void mock.module('@/lib/app-context', () => ({ useApp: () => appState }));
 import { AgentsCard } from '../../../src/features/home/widgets/AgentsCard';
 import { ExternalAgentDiscoveryLog } from '../../../src/features/settings/observability/components/ExternalAgentDiscoveryLog';
 
-const UNDETERMINED: ExternalAgentDescriptor = {
+const UNDETERMINED = externalAgentDescriptor({
   targetId: 'claude',
-  environmentId: 'local',
-  installed: true,
   discoveryState: 'undetermined',
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
   discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-};
+});
 
 describe('discovery uncertainty outside the runner selector', () => {
   const scenario = installFetchScenario();

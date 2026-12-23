@@ -11,22 +11,12 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentSelector } from '../../../src/features/environments/components/EnvironmentSelector';
+import { localEnvironment } from '../../support/fixtures/local-environment';
 import { render } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const ENVIRONMENTS: Environment[] = [
-  {
-    id: 'local',
-    name: 'Local',
-    transportKind: 'in-process',
-    config: {},
-    enabled: true,
-    allowInstalls: false,
-    virtual: true,
-    createdAt: null,
-    updatedAt: null,
-    status: { state: 'connected' },
-  },
+  localEnvironment(),
   {
     id: 'remote-dev',
     name: 'Remote dev',

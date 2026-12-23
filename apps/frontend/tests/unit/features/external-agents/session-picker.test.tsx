@@ -16,6 +16,7 @@ import type {
 import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 
 import { ApiError } from '../../../../src/lib/utils';
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import {
   act,
   fireEvent,
@@ -40,14 +41,10 @@ function descriptor(
   targetId: ExternalAgentDescriptor['targetId'],
   sessionListing: boolean
 ): ExternalAgentDescriptor {
-  return {
+  return externalAgentDescriptor({
     targetId,
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
     capabilities: { ...NO_EXTERNAL_AGENT_CAPABILITIES, sessionListing },
-    supportedConfigurations: [],
-  };
+  });
 }
 
 function session(overrides: Partial<ExternalNativeSession> = {}): ExternalNativeSession {

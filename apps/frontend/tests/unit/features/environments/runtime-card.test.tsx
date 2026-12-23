@@ -10,6 +10,7 @@ import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { RuntimeCard } from '../../../../src/features/environments/components/RuntimeCard';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { installation, installRecipe, runtimeStatus } from './fixtures';
@@ -391,24 +392,10 @@ describe('RuntimeCard', () => {
       });
     }
 
-    function localEnvironment(toolchain?: Environment['toolchain']): Environment {
-      return {
-        id: 'local',
-        name: 'Local',
-        transportKind: 'in-process',
-        config: {},
-        enabled: true,
-        allowInstalls: false,
-        virtual: true,
-        createdAt: null,
-        updatedAt: null,
-        status: { state: 'connected' },
-        ...(toolchain && { toolchain }),
-      };
-    }
-
     function installEnvironmentsScenario(toolchain?: Environment['toolchain']) {
-      scenario.respondWithJson('GET', '/api/environments', { body: [localEnvironment(toolchain)] });
+      scenario.respondWithJson('GET', '/api/environments', {
+        body: [localEnvironment(toolchain && { toolchain })],
+      });
     }
 
     function putCalls(): RequestInit[] {

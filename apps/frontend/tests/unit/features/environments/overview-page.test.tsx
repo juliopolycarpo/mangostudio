@@ -15,6 +15,7 @@ import type { MachineStatus } from '@mangostudio/shared/machine';
 import userEvent from '@testing-library/user-event';
 
 import { OverviewPage } from '../../../../src/features/environments/components/OverviewPage';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
@@ -24,16 +25,7 @@ import { agentCliStatus, installation, runtimeStatus } from './fixtures';
 const scenario = installFetchScenario();
 
 const ENVIRONMENTS: Environment[] = [
-  {
-    id: 'local',
-    name: 'Local',
-    transportKind: 'in-process',
-    config: {},
-    enabled: true,
-    allowInstalls: false,
-    virtual: true,
-    createdAt: null,
-    updatedAt: null,
+  localEnvironment({
     status: {
       state: 'connected',
       manifest: {
@@ -53,7 +45,7 @@ const ENVIRONMENTS: Environment[] = [
         },
       },
     },
-  },
+  }),
   {
     id: 'remote-dev',
     name: 'Remote dev',

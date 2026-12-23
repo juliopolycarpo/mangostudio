@@ -313,6 +313,7 @@ O suporte do frontend vive em `apps/frontend/tests/support/`:
 - `setup/dom-setup.ts` + `setup/bun.setup.ts` — URL da janela do happy-dom e bootstrap de runtime (preloads do bunfig, nessa ordem)
 - `harness/render.tsx` — superfície mínima de render com providers
 - `mocks/create-fetch-scenario.ts` — registry de fetch por método/path **apenas para testes de hooks React**
+- `fixtures/` — `localEnvironment(overrides)` e `externalAgentDescriptor(overrides)`, entidades completas e válidas em que o teste informa só os campos que importam para ele
 
 ### Shared
 
