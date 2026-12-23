@@ -6,10 +6,10 @@ import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
 import {
   buildRuntimeLifecycleView,
   lifecycleActions,
-  manualRuntimeReleaseAssetName,
   releasePlatformIdFromHint,
   stagedRuntimeAsset,
 } from '../../../../src/modules/environments/domain/runtime-lifecycle-view';
+import { resolveRuntimeRelease } from '../../../../src/modules/environments/domain/runtime-release-resolution';
 
 // A resolved identity (present or not) is what tells `download` it can offer
 // itself; these fixtures cover unrelated gates and just need one to exist.
@@ -655,29 +655,32 @@ describe('manual install commands on a released hub', () => {
 });
 
 describe('manual release asset naming', () => {
+  const releaseAssetNameFor = (version: string, platformHint: string): string =>
+    resolveRuntimeRelease(version, releasePlatformIdFromHint(platformHint)).runtimeAssetName;
+
   it('maps Node win32 hints to windows-* release ids with .exe', () => {
     expect(releasePlatformIdFromHint('win32-x64')).toBe('windows-x64');
     expect(releasePlatformIdFromHint('win32-arm64')).toBe('windows-arm64');
-    expect(manualRuntimeReleaseAssetName('1.2.3', 'win32-x64')).toBe(
+    expect(releaseAssetNameFor('1.2.3', 'win32-x64')).toBe(
       'mangostudio-runtime-1.2.3-windows-x64.exe'
     );
   });
 
   it('passes through linux/darwin/musl release ids without an exe suffix', () => {
     expect(releasePlatformIdFromHint('linux-x64-musl')).toBe('linux-x64-musl');
-    expect(manualRuntimeReleaseAssetName('1.2.3', 'linux-x64-musl')).toBe(
+    expect(releaseAssetNameFor('1.2.3', 'linux-x64-musl')).toBe(
       'mangostudio-runtime-1.2.3-linux-x64-musl'
     );
-    expect(manualRuntimeReleaseAssetName('1.2.3', 'darwin-arm64')).toBe(
+    expect(releaseAssetNameFor('1.2.3', 'darwin-arm64')).toBe(
       'mangostudio-runtime-1.2.3-darwin-arm64'
     );
   });
 
   it("names a canary version's own asset, exe suffix included", () => {
-    expect(manualRuntimeReleaseAssetName('1.2.3-canary.abcdef0', 'linux-x64')).toBe(
+    expect(releaseAssetNameFor('1.2.3-canary.abcdef0', 'linux-x64')).toBe(
       'mangostudio-runtime-1.2.3-canary.abcdef0-linux-x64'
     );
-    expect(manualRuntimeReleaseAssetName('1.2.3-canary.abcdef0', 'win32-arm64')).toBe(
+    expect(releaseAssetNameFor('1.2.3-canary.abcdef0', 'win32-arm64')).toBe(
       'mangostudio-runtime-1.2.3-canary.abcdef0-windows-arm64.exe'
     );
   });

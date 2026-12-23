@@ -19,7 +19,6 @@ import { dirname, join } from 'node:path';
 import {
   type LinuxPlatformId,
   mangoHomeDir,
-  resolveLinuxPlatformId as resolveLinuxPlatformIdShared,
   RUNTIME_BINARY_BASENAME,
   RUNTIME_CONFIG_FILE_NAME,
   RUNTIME_CONFIG_LOCK_FILE_NAME,
@@ -32,12 +31,7 @@ import {
 import Value from 'typebox/value';
 
 import type { RuntimeLaunchCommand } from '../../../lib/runtime-paths';
-import {
-  runtimePushArchiveScript,
-  runtimePushBinaryScript,
-  runtimeSlotShellPath,
-  runtimeVersionScript,
-} from './runtime-push';
+import { runtimeSlotShellPath, runtimeVersionScript } from './runtime-push';
 
 export type { LinuxPlatformId };
 
@@ -69,16 +63,6 @@ const CURRENT_BINARY = distroPath(RUNTIME_CURRENT_LINK_NAME, RUNTIME_ARCHIVE_MEM
 const CONFIG_PATH = distroPath(RUNTIME_CONFIG_FILE_NAME);
 const STAGED_CONFIG_PATH = distroPath(`${RUNTIME_CONFIG_FILE_NAME}.incoming`);
 const CONFIG_LOCK_PATH = distroPath(RUNTIME_CONFIG_LOCK_FILE_NAME);
-
-/** Unpacks the one member that matters out of a release's platform archive. */
-export const INSTALL_ARCHIVE_SCRIPT = runtimePushArchiveScript('wsl');
-
-/**
- * Takes the binary whole, which is what a source checkout has to offer: it
- * builds a runtime, not a release archive. Also the preferred path for raw
- * release assets.
- */
-export const INSTALL_BINARY_SCRIPT = runtimePushBinaryScript('wsl');
 
 /**
  * Runs the installed runtime with whatever arguments follow. `"$@"` is what
@@ -212,8 +196,6 @@ export function distroRuntimeConfigAfterInstall(params: {
   readonly home: string;
   readonly version: string;
   readonly digest: string;
-  /** Source commit, when the caller has one to record beside the binary. */
-  readonly sourceSha?: string | undefined;
   readonly hubVersion: string;
   readonly hubHost: string;
   readonly at: string;
@@ -229,10 +211,9 @@ export function distroRuntimeConfigAfterInstall(params: {
       mangoHome: mangoHomeDir(params.home),
     }),
     digest: params.digest,
-    // Cleared, not carried, when this install has no commit to record: a
-    // stale sha left over from an earlier install would claim this slot holds
-    // a build it does not.
-    ...(params.sourceSha ? { sourceSha: params.sourceSha } : { sourceSha: undefined }),
+    // Cleared, not carried: an install records no commit, and a stale sha left
+    // over from an earlier one would claim this slot holds a build it does not.
+    sourceSha: undefined,
     installedBy: {
       hubVersion: params.hubVersion,
       host: params.hubHost,
@@ -312,19 +293,8 @@ export function wslLaunchCommand(distro: string, wslExecutable: string): Runtime
   };
 }
 
-export function resolveLinuxPlatformId(
-  probe: Pick<DistroSlotProbe, 'machine' | 'libc'>
-): LinuxPlatformId | null {
-  return resolveLinuxPlatformIdShared(probe);
-}
-
 export function releaseArchiveName(version: string, platformId: string): string {
   return `mangostudio-${version}-${platformId}.tar.gz`;
-}
-
-/** Raw runtime binary asset name published beside the platform archive. */
-export function releaseRuntimeBinaryName(version: string, platformId: string): string {
-  return `mangostudio-runtime-${version}-${platformId}`;
 }
 
 export function releaseAssetUrl(version: string, assetName: string): string {

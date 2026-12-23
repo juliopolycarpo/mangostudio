@@ -18,9 +18,11 @@ import { tmpdir, type } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  runtimePushArchiveScript,
+  runtimePushBinaryScript,
+} from '../../../../src/modules/environments/domain/runtime-push';
+import {
   CONFIG_LOCK_BUSY_EXIT,
-  INSTALL_ARCHIVE_SCRIPT,
-  INSTALL_BINARY_SCRIPT,
   parseDistroSlotProbe,
   PROBE_SLOT_SCRIPT,
   REMOVE_LEGACY_RUNTIME_SCRIPT,
@@ -29,6 +31,8 @@ import {
 } from '../../../../src/modules/environments/domain/wsl-runtime-release';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
+const INSTALL_ARCHIVE_SCRIPT = runtimePushArchiveScript('wsl');
+const INSTALL_BINARY_SCRIPT = runtimePushBinaryScript('wsl');
 const hasPosixShell = process.platform !== 'win32';
 const homes: string[] = [];
 

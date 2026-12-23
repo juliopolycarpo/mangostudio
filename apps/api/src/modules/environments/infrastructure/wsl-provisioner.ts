@@ -23,6 +23,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
+import { resolveLinuxPlatformId } from '@mangostudio/shared/runtime-home';
 
 import { getHomeMangoDir, getVersion, isDevelopmentVersion } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -60,7 +61,6 @@ import {
   PROBE_SLOT_SCRIPT,
   releaseAssetUrl,
   REMOVE_LEGACY_RUNTIME_SCRIPT,
-  resolveLinuxPlatformId,
   SETUP_FULL_SCRIPT,
   VERSION_SCRIPT,
   WRITE_CONFIG_SCRIPT,

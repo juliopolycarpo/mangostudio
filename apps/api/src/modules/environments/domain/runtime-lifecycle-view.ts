@@ -210,18 +210,6 @@ export function releasePlatformIdFromHint(platformHint: string): string {
 }
 
 /**
- * Raw runtime asset basename published for a release platform id — mirrors
- * `releaseRawRuntimeBinaryFileName` (`.exe` on Windows).
- *
- * Resolved through the channel resolver, not spliced from the running version,
- * so one module owns what a version implies about an asset name and nothing
- * here can hand somebody a command that 404s.
- */
-export function manualRuntimeReleaseAssetName(version: string, platformHint: string): string {
-  return resolveRuntimeRelease(version, releasePlatformIdFromHint(platformHint)).runtimeAssetName;
-}
-
-/**
  * Describes the runtime this hub would install and where a staged copy lives.
  *
  * Returns undefined when the hub cannot name one asset: a source checkout

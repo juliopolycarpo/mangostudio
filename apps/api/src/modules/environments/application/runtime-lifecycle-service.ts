@@ -911,10 +911,6 @@ async function updateOverLiveConnection(input: LiveUpdateInput): Promise<void> {
       client: client.update,
       version,
       digest: asset.digest,
-      // No `sourceSha`: every release is immutable and its version names one
-      // build, so the version is the identity. `streamRuntimeUpdate` sends an
-      // explicit null for it, which clears a commit a rolling install left
-      // beside an older binary rather than letting it claim these bytes.
       bytes: asset.bytes,
       signal: input.signal,
       onProgress: progress,
