@@ -240,10 +240,13 @@ the default. A new route whose component is imported statically from the route f
 the entry chunk on every page. Bundle size is tracked instead of controlled:
 
 ```bash
-bun ./scripts/ci/frontend-bundle-report.ts --baseline scripts/ci/frontend-bundle-baseline.json
+# On the base commit, after building the frontend:
+bun ./scripts/ci/frontend-bundle-report.ts --out /tmp/base-bundle.json
+# On your branch, after building it again:
+bun ./scripts/ci/frontend-bundle-report.ts --baseline /tmp/base-bundle.json
 ```
 
-The baseline is the pre-migration Vite output. Rows are keyed by hash-stripped chunk name, so
+Rows are keyed by hash-stripped chunk name, so
 a rebuild is not reported as wholesale churn. The report splits the bundle into **eager**
 (what a first paint downloads: `index.html`, its stylesheet and script tags, and the
 static-import closure of those scripts) and **lazy**, because a totals-only diff cannot tell
