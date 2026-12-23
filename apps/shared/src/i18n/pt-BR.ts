@@ -29,6 +29,7 @@ export const messages = {
     untitled: 'Novo chat',
     empty: 'Inicie um chat',
     deleted: 'Chat excluído',
+    newChatFailed: 'Não foi possível iniciar o chat. Sua mensagem voltou para o campo de texto.',
     newChatRunnerFailed: 'Não foi possível iniciar o chat nesse executor. Tente novamente.',
     newChatWorkdirFailed: 'Não foi possível iniciar o chat nessa pasta. Tente novamente.',
     editTitle: 'Editar título',

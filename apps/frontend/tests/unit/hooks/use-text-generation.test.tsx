@@ -3,7 +3,7 @@
  * Verifies that multiple thinking blocks are built correctly during SSE streaming.
  */
 
-import { beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 import type { MessagePart } from '@mangostudio/shared/types';
@@ -20,7 +20,7 @@ import {
 import { ExternalRefusalError } from '../../../src/lib/external-refusal-error';
 import { ApiError } from '../../../src/lib/utils';
 import type { respondTextStream } from '../../../src/services/generation-service';
-import { act, renderHook, waitFor } from '../../support/harness/render';
+import { act, renderHook, screen, waitFor } from '../../support/harness/render';
 
 // No Bun equivalent for `vi.mocked` — the `jest.fn()` handles created here are
 // what the factories below hand back, so keep them instead.
@@ -1259,6 +1259,97 @@ describe('useTextGeneration — toolIntent forwarding', () => {
     const firstCall = mockStream.mock.calls[0];
     const request = firstCall[0] as { toolIntent?: string };
     expect(request.toolIntent).toBeUndefined();
+  });
+});
+
+describe('useTextGeneration — a first message whose chat cannot be started', () => {
+  beforeEach(() => {
+    mockStream.mockReset();
+    mockStream.mockImplementation(
+      makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
+    );
+    setComposerDraft(null, '');
+    setComposerDraft('chat-new', '');
+    spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function propsWithoutChat(
+    createChat: jest.Mock,
+    overrides: Partial<TextGenerationProps> = {}
+  ): ReturnType<typeof makeProps> {
+    return makeProps({
+      chats: {
+        currentChatId: null,
+        currentChat: null,
+        createChat,
+        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        loadChats: jest.fn().mockResolvedValue(undefined),
+      } as unknown as TextGenerationProps['chats'],
+      currentChatId: null,
+      ...overrides,
+    });
+  }
+
+  it('gives the message back, says so once, and accepts the next send', async () => {
+    const createChat = jest
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({ id: 'chat-new' });
+    const props = propsWithoutChat(createChat);
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    let rejection: unknown;
+    await act(async () => {
+      await result.current.handleRespond('hello').catch((error: unknown) => {
+        rejection = error;
+      });
+    });
+
+    expect(result.current.isGenerating).toBe(false);
+    expect(rejection).toBeUndefined();
+    expect(getComposerDraft(null)).toBe('hello');
+    expect(screen.getAllByText(en.chat.newChatFailed)).toHaveLength(1);
+    expect(mockStream).not.toHaveBeenCalled();
+
+    await act(() => result.current.handleRespond('hello'));
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(result.current.isGenerating).toBe(false);
+  });
+
+  it('puts the message in the new chat when only its setup failed', async () => {
+    const props = propsWithoutChat(jest.fn().mockResolvedValue({ id: 'chat-new' }), {
+      onChatCreated: () => Promise.reject(new ApiError({ error: 'Unknown runner' })),
+    });
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(() => result.current.handleRespond('hello').catch(() => undefined));
+
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    expect(getComposerDraft(null)).toBe('');
+    expect(screen.getAllByText('Unknown runner')).toHaveLength(1);
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it('starts one chat when a second send arrives while it is being created', async () => {
+    const creation = createDeferred<{ id: string }>();
+    const createChat = jest.fn(() => creation.promise);
+    const props = propsWithoutChat(createChat);
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    await act(async () => {
+      const first = result.current.handleRespond('hello');
+      const second = result.current.handleRespond('hello again');
+      creation.resolve({ id: 'chat-new' });
+      await Promise.all([first, second]);
+    });
+
+    expect(createChat).toHaveBeenCalledTimes(1);
+    expect(mockStream).toHaveBeenCalledTimes(1);
   });
 });
 
