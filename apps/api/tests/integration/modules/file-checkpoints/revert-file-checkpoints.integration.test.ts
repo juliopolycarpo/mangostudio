@@ -14,13 +14,17 @@ import { PathAccessError } from '@mangostudio/shared/runtime-contract';
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
+import { getConfig } from '../../../../src/lib/config';
 import { deleteChatUseCase } from '../../../../src/modules/chats/application/delete-chat';
 import { listChatFileCheckpointSummaries } from '../../../../src/modules/file-checkpoints/application/list-chat-checkpoints';
 import {
   FileCheckpointConflictError,
   revertMessageFileCheckpoints,
 } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
-import { checkpointBlobSize } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
+import {
+  checkpointBlobSize,
+  hashCheckpointBytes,
+} from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import { executeApplyPatch } from '../../../../src/services/tools/builtin/apply-patch';
 import { executeCreateFile } from '../../../../src/services/tools/builtin/create-file';
 import { executeDeleteFile } from '../../../../src/services/tools/builtin/delete-file';
@@ -224,6 +228,20 @@ describe('revertMessageFileCheckpoints', () => {
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
     expect(await readText(path)).toBe('alpha\n');
     expect(existsSync(other)).toBe(false);
+  });
+
+  it('refuses to restore a stored blob that no longer matches its hash', async () => {
+    const original = `original ${messageId}\n`;
+    const path = await seedAndRead('notes.md', original);
+    await executeWriteFile({ path, content: 'rewritten\n' }, turnContext());
+    const blobKey = hashCheckpointBytes(new TextEncoder().encode(original));
+    await Bun.write(
+      join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey),
+      original.slice(0, 5)
+    );
+
+    await expect(revert()).rejects.toThrow(`Cannot revert "${path}": its stored content`);
+    expect(await readText(path)).toBe('rewritten\n');
   });
 
   it('refuses to revert a file changed on disk after the turn', async () => {

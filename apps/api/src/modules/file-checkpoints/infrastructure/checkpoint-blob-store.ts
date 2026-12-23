@@ -41,14 +41,25 @@ function blobPathForKey(blobKey: string): string {
   return join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
 }
 
-/** Persists bytes once per content hash; returns the blob key (sha256). */
+/**
+ * Whether a blob of this size is already stored at `path`. The size check is
+ * what lets a store replace a truncated file: older hubs wrote straight to the
+ * final path, so one that died mid-write left a short file under a valid name.
+ */
+async function isBlobStored(path: string, size: number): Promise<boolean> {
+  const file = Bun.file(path);
+  return (await file.exists()) && file.size === size;
+}
+
+/**
+ * Persists bytes once per content hash; returns the blob key (sha256). Goes
+ * through the stream store so an interrupted write never leaves a partial file
+ * under the blob's name.
+ */
 export async function storeCheckpointBlob(bytes: Uint8Array): Promise<string> {
   const blobKey = hashCheckpointBytes(bytes);
-  const path = blobPathForKey(blobKey);
-  if (await Bun.file(path).exists()) return blobKey;
-  await mkdir(dirname(path), { recursive: true });
-  await Bun.write(path, bytes);
-  return blobKey;
+  if (await isBlobStored(blobPathForKey(blobKey), bytes.byteLength)) return blobKey;
+  return (await storeCheckpointBlobStream([bytes], blobKey)).blobKey;
 }
 
 /**
@@ -85,7 +96,7 @@ export async function storeCheckpointBlobStream(
       throw new CheckpointBlobHashMismatchError(expectedHash, blobKey);
     }
     const path = blobPathForKey(blobKey);
-    if (await Bun.file(path).exists()) {
+    if (await isBlobStored(path, size)) {
       await rm(incomingPath, { force: true });
     } else {
       await mkdir(dirname(path), { recursive: true });
