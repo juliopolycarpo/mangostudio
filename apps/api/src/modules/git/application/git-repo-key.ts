@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 
 import { REPO_KEY_MAX_LENGTH } from '@mangostudio/shared/realtime';
 
+import { setBounded } from '../../../lib/bounded-map';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import type { GitRuntimeSelection } from '../infrastructure/git-cli';
 import { resolveRepoLockScope as resolveRepoLockScopeDefault } from './git-mutation-lock';
@@ -92,12 +93,8 @@ export function createRepoKeyResolver(options: RepoKeyResolverOptions = {}): Res
     try {
       const scope = await resolveLockScope(root, selection);
       const key = deriveRepoKey(selection.environmentId, scope);
-      cache.delete(cacheKey);
-      cache.set(cacheKey, { key, expiresAt: now() + REPO_KEY_TTL_MS });
-      if (cache.size > REPO_KEY_CACHE_LIMIT) {
-        const oldest = cache.keys().next();
-        if (!oldest.done) cache.delete(oldest.value);
-      }
+      const entry = { key, expiresAt: now() + REPO_KEY_TTL_MS };
+      setBounded(cache, cacheKey, entry, REPO_KEY_CACHE_LIMIT);
       return key;
     } catch (error) {
       logger.warn('repo_key_unavailable', {
