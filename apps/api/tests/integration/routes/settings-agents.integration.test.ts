@@ -318,6 +318,9 @@ describe('settings agents routes', () => {
           description: 'Finds context.',
           role: 'both',
           systemPrompt: 'Research and cite files.',
+          thinkingEnabled: true,
+          reasoningEffort: 'high',
+          maxToolIterations: 25,
           toolNames: ['read_file', 'list_directory'],
           toolsEnabled: true,
           subagentIds: [],
@@ -327,7 +330,12 @@ describe('settings agents routes', () => {
     );
     const updated = (await update.json()) as AgentProfile;
     expect(update.status).toBe(200);
-    expect(updated.systemPrompt).toBe('Research and cite files.');
+    expect(updated).toMatchObject({
+      systemPrompt: 'Research and cite files.',
+      thinkingEnabled: true,
+      reasoningEffort: 'high',
+      maxToolIterations: 25,
+    });
 
     // Eden Treaty percent-encodes path params; the route must resolve the decoded id.
     const deleted = await app.handle(

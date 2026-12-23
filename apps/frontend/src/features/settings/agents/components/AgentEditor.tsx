@@ -1,4 +1,4 @@
-import type { AgentProfile, AgentProfileUpsertBody } from '@mangostudio/shared/agents';
+import { type AgentProfileUpsertBody, serializeAgentMarkdown } from '@mangostudio/shared/agents';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Card } from '@/components/ui/Card';
@@ -184,21 +184,4 @@ function createUpsertBody(agent: EditableAgentProfile): AgentProfileUpsertBody {
     subagentIds: agent.subagentIds,
     metadata: agent.metadata,
   };
-}
-
-function serializeAgentMarkdown(agent: AgentProfile): string {
-  const lines = [
-    '---',
-    `name: ${JSON.stringify(agent.name)}`,
-    `description: ${JSON.stringify(agent.description)}`,
-    `role: ${agent.role}`,
-  ];
-  if (agent.model) lines.push(`model: ${JSON.stringify(agent.model)}`);
-  if (agent.toolNames.length > 0)
-    lines.push('tools:', ...agent.toolNames.map((name) => `  - ${JSON.stringify(name)}`));
-  if (agent.subagentIds.length > 0) {
-    lines.push('subagents:', ...agent.subagentIds.map((id) => `  - ${JSON.stringify(id)}`));
-  }
-  lines.push('---', '', agent.systemPrompt, '');
-  return lines.join('\n');
 }

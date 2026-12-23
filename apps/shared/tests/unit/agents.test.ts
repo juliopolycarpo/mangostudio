@@ -4,12 +4,14 @@ import Value from 'typebox/value';
 
 import {
   AgentMarkdownPreviewResponseSchema,
+  type AgentProfile,
   AgentProfileSchema,
   AgentProfileUpsertBodySchema,
   AgentProfileValidationError,
   BUILT_IN_AGENT_PROFILES,
   DeleteAgentProfileResponseSchema,
   parseAgentMarkdown,
+  serializeAgentMarkdown,
 } from '../../src/agents';
 
 describe('agent contracts', () => {
@@ -122,6 +124,76 @@ Stay inside the allowed scope.
     expect(() =>
       parseAgentMarkdown('---\nname: Valid\nrole: worker\n---\nPrompt', { id: 'user:bad-role' })
     ).toThrow(AgentProfileValidationError);
+  });
+
+  it('parses the reasoning fields', () => {
+    const profile = parseAgentMarkdown(
+      '---\nname: Deep\nthinkingEnabled: false\nreasoningEffort: xhigh\nmaxToolIterations: 40\n---\nPrompt',
+      { id: 'user:deep' }
+    );
+
+    expect(profile).toMatchObject({
+      thinkingEnabled: false,
+      reasoningEffort: 'xhigh',
+      maxToolIterations: 40,
+      metadata: {},
+    });
+    expect(Value.Check(AgentProfileSchema, profile)).toBe(true);
+  });
+
+  it('leaves the reasoning fields unset when the file does not name them', () => {
+    const profile = parseAgentMarkdown('---\nname: Plain\n---\nPrompt', { id: 'user:plain' });
+
+    expect(Object.keys(profile)).not.toContain('thinkingEnabled');
+    expect(Object.keys(profile)).not.toContain('reasoningEffort');
+    expect(Object.keys(profile)).not.toContain('maxToolIterations');
+  });
+
+  it.each([
+    ['thinkingEnabled: sometimes', 'thinkingEnabled must be true or false, received: sometimes'],
+    ['reasoningEffort: extreme', 'reasoningEffort must be one of low, medium'],
+    ['maxToolIterations: many', 'whole number from 1 to 1000, received: many'],
+    ['maxToolIterations: 0', 'whole number from 1 to 1000, received: 0'],
+    ['maxToolIterations: 1001', 'whole number from 1 to 1000, received: 1001'],
+    ['maxToolIterations: 2.5', 'whole number from 1 to 1000, received: 2.5'],
+  ])('rejects %s and names the value', (line, message) => {
+    expect(() =>
+      parseAgentMarkdown(`---\nname: Bad\n${line}\n---\nPrompt`, { id: 'user:bad' })
+    ).toThrow(message);
+  });
+
+  it('serializes every field the parser reads back', () => {
+    const profile: AgentProfile = {
+      id: 'user:writer',
+      name: 'Writer: notes',
+      description: 'Drafts release notes.',
+      kind: 'user',
+      role: 'both',
+      source: { type: 'markdown' },
+      systemPrompt: 'Write clearly.',
+      model: 'some-model',
+      thinkingEnabled: true,
+      reasoningEffort: 'low',
+      maxToolIterations: 1,
+      toolNames: ['read_file'],
+      toolsEnabled: true,
+      subagentIds: ['explore'],
+      metadata: { color: 'mango', tags: ['a', 'b'], temperature: 0.2 },
+    };
+
+    expect(parseAgentMarkdown(serializeAgentMarkdown(profile), { id: 'user:writer' })).toEqual(
+      profile
+    );
+  });
+
+  it('writes a metadata entry named like a profile field nowhere', () => {
+    const markdown = serializeAgentMarkdown({
+      ...parseAgentMarkdown('Prompt', { id: 'user:shadow' }),
+      reasoningEffort: 'low',
+      metadata: { reasoningEffort: 'max' },
+    });
+
+    expect(markdown.match(/reasoningEffort:.*/g)).toEqual(['reasoningEffort: low']);
   });
 
   it('keeps markdown without frontmatter as the system prompt', () => {

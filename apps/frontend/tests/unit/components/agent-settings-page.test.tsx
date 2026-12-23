@@ -193,6 +193,43 @@ describe('AgentSettingsPage', () => {
     expect(screen.getByDisplayValue('/home/user/.mango/agents/researcher.md')).toBeInTheDocument();
   });
 
+  it('shows the reasoning fields and metadata in the raw markdown of a user agent', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', {
+      body: {
+        agents: AGENTS_RESPONSE.agents.map((agent) =>
+          agent.id === 'user:researcher'
+            ? {
+                ...agent,
+                thinkingEnabled: true,
+                reasoningEffort: 'high',
+                maxToolIterations: 12,
+                metadata: { color: 'mango' },
+              }
+            : agent
+        ),
+      },
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+
+    render(<AgentSettingsPage />);
+    await user.click(await screen.findByRole('radio', { name: /researcher/i }));
+    await user.click(screen.getByRole('button', { name: 'Markdown' }));
+
+    // Preview parses this text back into the draft, so a line missing here is a
+    // setting the preview would clear.
+    // Matched on the element's value: display-value queries collapse newlines.
+    const raw = screen.getByDisplayValue<HTMLTextAreaElement>(/name: "Researcher"/);
+    expect(raw.value.split('\n')).toEqual(
+      expect.arrayContaining([
+        'thinkingEnabled: true',
+        'reasoningEffort: high',
+        'maxToolIterations: 12',
+        'color: "mango"',
+      ])
+    );
+  });
+
   it('exposes Primary, Subagent, and Both role options', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
