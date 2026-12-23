@@ -124,24 +124,9 @@ fn is_valid_segment(segment: &str) -> bool {
 /// ```
 #[must_use]
 pub fn is_valid_method_name(name: &str) -> bool {
-    if name.chars().count() > MAX_NAME_CHARS {
-        return false;
-    }
-    let mut segments = name.split('.');
-    let Some(first) = segments.next() else {
-        return false;
-    };
-    let mut count = 1;
-    if !is_valid_segment(first) {
-        return false;
-    }
-    for segment in segments {
-        if !is_valid_segment(segment) {
-            return false;
-        }
-        count += 1;
-    }
-    count >= 2
+    name.chars().count() <= MAX_NAME_CHARS
+        && name.contains('.')
+        && name.split('.').all(is_valid_segment)
 }
 
 /// True when `name` sits under the reserved `rpc.` segment.
@@ -234,7 +219,12 @@ pub fn is_valid_error_code(code: &str) -> bool {
 }
 
 /// Checks a string member's character count against an inclusive range.
-fn check_length(field: &str, value: &str, min: usize, max: usize) -> Result<(), ValidationError> {
+pub(crate) fn check_length(
+    field: &str,
+    value: &str,
+    min: usize,
+    max: usize,
+) -> Result<(), ValidationError> {
     let count = value.chars().count();
     if (min..=max).contains(&count) {
         return Ok(());
@@ -252,7 +242,7 @@ fn check_id(field: &str, value: &str) -> Result<(), ValidationError> {
 }
 
 /// Checks a `method` or a `topic` against the grammar of §6.1.
-fn check_method_name(field: &str, value: &str) -> Result<(), ValidationError> {
+pub(crate) fn check_method_name(field: &str, value: &str) -> Result<(), ValidationError> {
     if is_valid_method_name(value) {
         return Ok(());
     }
