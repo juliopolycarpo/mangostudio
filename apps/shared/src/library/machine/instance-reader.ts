@@ -3,7 +3,6 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, parse, relative, sep } from 'node:path';
 
 import { parseMarkdownFrontmatter } from '../../markdown';
-import { throwIfAborted } from '../../runtime-contract/cancellation';
 import type { LocationDefinition } from '../host';
 import {
   hashLibraryDirectory,
@@ -103,7 +102,6 @@ export interface ReadLibraryInstancesOptions {
   readonly cache: LibraryCache;
   readonly force: boolean;
   readonly fs?: LibraryInstanceReaderFs;
-  readonly signal?: AbortSignal;
 }
 
 export interface ReadLibraryInstance {
@@ -156,7 +154,6 @@ export async function readLocationInstances(
   options: ReadLibraryInstancesOptions
 ): Promise<ReadLocationInstancesResult> {
   const fs = options.fs ?? nodeFs;
-  throwIfAborted(options.signal);
   if (location.layout === 'single-file') {
     // The registry names the resource, so the vendor's filename never becomes
     // identity: CLAUDE.md and AGENTS.md are one `instruction:global` row, and
@@ -192,9 +189,8 @@ export async function readLocationInstances(
   );
 
   const described = await Promise.all(
-    matchingEntries.map((entry) => {
-      throwIfAborted(options.signal);
-      return readOneEntry(
+    matchingEntries.map((entry) =>
+      readOneEntry(
         location,
         fileSlug(entry.name),
         join(locationPath, entry.name),
@@ -202,8 +198,8 @@ export async function readLocationInstances(
         options,
         fs,
         canonicalLocationPath
-      );
-    })
+      )
+    )
   );
   return mergeResults(described);
 }
@@ -391,7 +387,7 @@ async function hashDirectory(
   options: ReadLibraryInstancesOptions,
   fs: LibraryInstanceReaderFs
 ): Promise<HashedInstance> {
-  const leaves = await collectLeafFiles(path, fs, options.signal);
+  const leaves = await collectLeafFiles(path, fs);
   assertWithinByteBudget(location, leaves);
   const fingerprint = [
     `.\0${rootMetadata.size}\0${rootMetadata.mtimeMs}\n`,
@@ -465,17 +461,14 @@ function assertWithinByteBudget(location: LocationDefinition, leaves: readonly L
 
 async function collectLeafFiles(
   rootPath: string,
-  fs: LibraryInstanceReaderFs,
-  signal?: AbortSignal
+  fs: LibraryInstanceReaderFs
 ): Promise<LeafFile[]> {
-  throwIfAborted(signal);
   const leaves: LeafFile[] = [];
   const visitedDirectories = new Set<string>();
   const canonicalRoot = await fs.realPath(rootPath);
   let totalBytes = 0;
 
   async function visit(directoryPath: string, depth: number): Promise<void> {
-    throwIfAborted(signal);
     if (depth > MAX_LIBRARY_INSTANCE_DEPTH) throw new InstanceTooLargeError();
     const canonicalDirectory = await fs.realPath(directoryPath);
     if (!isPathWithin(canonicalRoot, canonicalDirectory)) throw new PathEscapeError();
@@ -484,7 +477,6 @@ async function collectLeafFiles(
 
     const entries = await fs.readDirectory(directoryPath);
     for (const entry of entries) {
-      throwIfAborted(signal);
       const absolutePath = join(directoryPath, entry.name);
       const metadata = await fs.stat(absolutePath);
       if (metadata.isDirectory) {

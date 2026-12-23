@@ -4,7 +4,6 @@ export {
   type CachedInstanceHash,
   LIBRARY_SCAN_CACHE_TTL_MS,
   LibraryCache,
-  libraryCache,
 } from './cache';
 export {
   type LibraryScanOptions,

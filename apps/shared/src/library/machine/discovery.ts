@@ -7,7 +7,6 @@
  */
 
 import type { LibraryLocationSettings } from '../../app-settings';
-import { throwIfAborted } from '../../runtime-contract/cancellation';
 import type { PathEnv } from '../../runtime-env';
 import { LIBRARY_LOCATION_DEFINITIONS } from '../host';
 import {
@@ -16,15 +15,14 @@ import {
   type LibraryLocationId,
   type ResourceKind,
 } from '../index';
-import { type LibraryCache, libraryCache } from './cache';
+import type { LibraryCache } from './cache';
 import { readLocationInstances, type ReadLocationInstancesResult } from './instance-reader';
 
 export interface LibraryScanOptions {
   readonly locationSettings: LibraryLocationSettings;
   readonly pathEnv: PathEnv;
   readonly force?: boolean;
-  readonly now?: () => number;
-  readonly cache?: LibraryCache;
+  readonly cache: LibraryCache;
   readonly locationPathOverrides?: Partial<Record<LibraryLocationId, string>>;
   /**
    * Restricts the scan to these kinds. Scanning hashes every byte under every
@@ -32,13 +30,6 @@ export interface LibraryScanOptions {
    * adapter, on the turn hot path) must not pay for the other four.
    */
   readonly kinds?: readonly ResourceKind[];
-  /**
-   * When false, skip the scan-level memo and only use per-instance hash
-   * caching. The hub sets this so it can memoize the grouped resource list
-   * under the same signature itself.
-   */
-  readonly cacheScan?: boolean;
-  readonly signal?: AbortSignal;
 }
 
 export interface LibraryScanTarget {
@@ -73,94 +64,31 @@ export function resolveLibraryScanTargets(
  * coverage, and divergence are hub decisions over this result — they do not
  * need the filesystem.
  *
- * When `cacheScan` is false, only the per-instance hash memo is used. The hub
- * turns that off so it can memoize the *grouped* `LibraryResource[]` under the
- * same signature; two concurrent matrix loads still coalesce on the instance
- * hashes either way.
+ * Only the per-instance hashes are memoized here. The hub memoizes the grouped
+ * `LibraryResource[]` itself, with `LibraryCache.getOrComputeScan`.
  */
-export function scanLibraryInstances(
+export async function scanLibraryInstances(
   options: LibraryScanOptions
 ): Promise<ReadLocationInstancesResult> {
   const targets = resolveLibraryScanTargets(options.locationSettings, options.pathEnv, {
     kinds: options.kinds,
     locationPathOverrides: options.locationPathOverrides,
   });
-  // Scope joins the key alongside the resolved path, which is what carries the
-  // root: the same location under two workspace roots is two absolute paths and
-  // therefore two entries. Scope is redundant with that today and is in the key
-  // anyway, so a location that ever resolves to the same path at two scopes
-  // cannot silently share one memo entry.
-  const signature = `flat:\n${targets
-    .map((target) => `${target.scope}\0${target.locationId}\0${target.path}`)
-    .sort()
-    .join('\n')}`;
-  const cache = options.cache ?? libraryCache;
   const force = options.force ?? false;
   const locationById = new Map(
     LIBRARY_LOCATION_DEFINITIONS.map((location) => [location.id, location])
   );
 
-  const compute = async (signal?: AbortSignal): Promise<ReadLocationInstancesResult> => {
-    throwIfAborted(signal);
-    const scanned = await Promise.all(
-      targets.map((target) => {
-        throwIfAborted(signal);
-        const location = locationById.get(target.locationId);
-        if (!location) {
-          return Promise.resolve<ReadLocationInstancesResult>({
-            instances: [],
-            unreadableEntries: [],
-          });
-        }
-        return readLocationInstances(location, target.path, {
-          cache,
-          force,
-          signal,
-        });
-      })
-    );
-    return {
-      instances: scanned.flatMap((result) => result.instances),
-      unreadableEntries: scanned.flatMap((result) => result.unreadableEntries),
-      locationDiagnostics: scanned.flatMap((result) => result.locationDiagnostics ?? []),
-    };
-  };
-
-  // Cached scans are shared across callers. The walk must not close over one
-  // call's AbortSignal, or cancelling the first request rejects every other
-  // waiter and cancelling only a waiter is ignored. Each caller refuses on
-  // its own signal around the shared promise instead.
-  if (options.cacheScan === false) return compute(options.signal);
-  return settleUnlessAborted(
-    cache.getOrComputeScan(signature, (options.now ?? Date.now)(), force, () => compute()),
-    options.signal
+  const scanned = await Promise.all(
+    targets.map((target): Promise<ReadLocationInstancesResult> => {
+      const location = locationById.get(target.locationId);
+      if (!location) return Promise.resolve({ instances: [], unreadableEntries: [] });
+      return readLocationInstances(location, target.path, { cache: options.cache, force });
+    })
   );
-}
-
-async function settleUnlessAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  throwIfAborted(signal);
-  if (!signal) return promise;
-
-  let onAbort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      promise.then((value) => {
-        throwIfAborted(signal);
-        return value;
-      }),
-      new Promise<never>((_, reject) => {
-        onAbort = () => {
-          try {
-            throwIfAborted(signal);
-          } catch (error) {
-            reject(error);
-          }
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-        if (signal.aborted) onAbort();
-      }),
-    ]);
-  } finally {
-    if (onAbort) signal.removeEventListener('abort', onAbort);
-  }
+  return {
+    instances: scanned.flatMap((result) => result.instances),
+    unreadableEntries: scanned.flatMap((result) => result.unreadableEntries),
+    locationDiagnostics: scanned.flatMap((result) => result.locationDiagnostics ?? []),
+  };
 }
