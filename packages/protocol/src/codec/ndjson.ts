@@ -66,11 +66,61 @@ function reasonOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'unknown cause';
 }
 
+/** The required member of a frame whose value the application chooses freely. */
+function applicationMember(frame: Frame): readonly [name: string, value: unknown] | undefined {
+  switch (frame.type) {
+    case 'req':
+      return ['params', frame.params];
+    case 'res':
+      return ['result', frame.result];
+    case 'evt':
+      return ['payload', frame.payload];
+    default:
+      return undefined;
+  }
+}
+
+/** True when `JSON.stringify` leaves the member out instead of writing a value for it. */
+function isDroppedByJson(name: string, value: unknown): boolean {
+  switch (typeof value) {
+    case 'undefined':
+    case 'symbol':
+      return true;
+    case 'object':
+    case 'function': {
+      if (value === null) return false;
+      // A plain object is always written; only these are worth encoding twice.
+      const mayVanish = typeof value === 'function' || 'toJSON' in value;
+      return mayVanish && JSON.stringify({ [name]: value }) === '{}';
+    }
+    default:
+      return false;
+  }
+}
+
+/**
+ * Refuses a frame JSON would write without a member the schema requires. The
+ * schema check cannot see it: the member is there until it is encoded, and the
+ * peer would close the session over the frame that arrived.
+ */
+function assertNothingDropped(frame: Frame): void {
+  const member = applicationMember(frame);
+  if (member === undefined || !isDroppedByJson(...member)) return;
+  const [name, value] = member;
+  throw new CodecError(
+    'schema',
+    `${frame.type}.${name} is of type ${typeof value} and has no JSON encoding; expected a JSON value`,
+    { frameType: frame.type }
+  );
+}
+
 /** Compact JSON, or a `schema` refusal when the frame holds a value JSON cannot carry. */
 function serialise(frame: Frame): string {
   try {
+    assertNothingDropped(frame);
     return JSON.stringify(frame);
   } catch (cause) {
+    if (cause instanceof CodecError) throw cause;
     throw new CodecError(
       'schema',
       `frame is not JSON-serialisable: ${reasonOf(cause)}; expected a frame of plain JSON values`
