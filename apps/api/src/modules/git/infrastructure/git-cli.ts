@@ -120,15 +120,16 @@ export async function runGit(
  * connection manager already caches the connection and its manifest, so a
  * connected environment costs a map lookup here.
  *
- * A runtime the hub cannot reach has no Git the hub can run, so an unreachable
- * environment is reported unavailable rather than probed a second time: any
- * such probe would have to travel through the same connection that just failed.
+ * An environment the hub cannot reach rejects with the connect refusal instead
+ * of answering `false`: whether that machine has Git is unknown, and "Git is not
+ * available" or "not a repository" would send the user to fix the wrong thing.
  */
 export async function isGitAvailable(selection: GitRuntimeSelection): Promise<boolean> {
   try {
     const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
     return runtime.manifest.git.available;
-  } catch {
+  } catch (error) {
+    if (isEnvironmentUnavailable(error)) throw error;
     return false;
   }
 }
