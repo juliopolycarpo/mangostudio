@@ -21,7 +21,7 @@ use super::capability::{
     open_existing_file, verify_opened_file,
 };
 use super::grep_prefilter::LinePrefilter;
-use super::io::{check_cancel, io_error, path_error, read};
+use super::io::{check_cancel, detail_flag, io_error, path_error, read};
 use super::policy::{CompiledPolicy, PathPolicy, absolute};
 use crate::result_value::object;
 use crate::workspace::lexically_normalize;
@@ -1032,32 +1032,17 @@ fn walk_capability(
     cancel: &CancellationToken,
     visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
 ) -> Result<(), RemoteError> {
-    walk_capability_with_hook(
-        root,
-        missing_root_is_empty,
-        policy,
-        cancel,
-        &NoopSearchHook,
-        visit,
-    )
+    walk_capability_with_hook(root, missing_root_is_empty, policy, cancel, || {}, visit)
 }
 
-trait SearchHook {
-    fn after_root_open(&self);
-}
-
-struct NoopSearchHook;
-
-impl SearchHook for NoopSearchHook {
-    fn after_root_open(&self) {}
-}
-
+/// [`walk_capability`], with a step between opening the root and listing it so
+/// a test can swap the root there.
 fn walk_capability_with_hook(
     root: &Path,
     missing_root_is_empty: bool,
     policy: &CompiledPolicy,
     cancel: &CancellationToken,
-    hook: &dyn SearchHook,
+    after_root_open: impl FnOnce(),
     visit: impl FnMut(WalkEntry<'_>) -> Result<WalkControl, RemoteError>,
 ) -> Result<(), RemoteError> {
     let root_path = root.to_path_buf();
@@ -1066,7 +1051,7 @@ fn walk_capability_with_hook(
         None if missing_root_is_empty => return Ok(()),
         None => return Err(io_error(std::io::Error::from(std::io::ErrorKind::NotFound))),
     };
-    hook.after_root_open();
+    after_root_open();
     walk_opened_capability(&root_path, root, policy, cancel, visit)
 }
 
@@ -1191,12 +1176,7 @@ struct WalkFrame {
 }
 
 fn is_anchor_reopen_error(error: &RemoteError) -> bool {
-    error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("anchorReopen"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    detail_flag(error, "anchorReopen") == Some(true)
 }
 
 fn open_candidate_file(
@@ -1827,23 +1807,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct SwapSearchRoot {
-        root: PathBuf,
-        parked: PathBuf,
-        replacement: PathBuf,
-    }
-
-    #[cfg(unix)]
-    impl SearchHook for SwapSearchRoot {
-        fn after_root_open(&self) {
-            use std::os::unix::fs::symlink;
-
-            fs::rename(&self.root, &self.parked).unwrap();
-            symlink(&self.replacement, &self.root).unwrap();
-        }
-    }
-
-    #[cfg(unix)]
     #[test]
     fn restricted_walk_never_reads_through_a_root_swapped_after_authorization() {
         let sandbox = scratch_dir("filesystem-search-capability-swap");
@@ -1861,14 +1824,13 @@ mod tests {
         }
         .compile()
         .unwrap();
-        let hook = SwapSearchRoot {
-            root: root.clone(),
-            parked,
-            replacement: outside,
+        let swap_root = || {
+            fs::rename(&root, &parked).unwrap();
+            std::os::unix::fs::symlink(&outside, &root).unwrap();
         };
         let mut offered_file = false;
 
-        walk_capability_with_hook(&root, false, &policy, &token(), &hook, |entry| {
+        walk_capability_with_hook(&root, false, &policy, &token(), swap_root, |entry| {
             offered_file |= !entry.is_directory && entry.file.is_some();
             Ok(WalkControl::Continue)
         })

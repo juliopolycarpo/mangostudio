@@ -18,18 +18,6 @@
 //! never widen a runtime's authority by naming a path whose lexical shape
 //! looks contained but whose real target is not, because nothing here ever
 //! trusts the lexical shape at all.
-//!
-//! # Two checks, not one
-//!
-//! [`resolve_contained_workspace_path`] answers "is this path inside the
-//! root, right now". [`guard_mutation`] is the second, *later* check a
-//! mutation authorized by that root check needs on top of it: a
-//! request-time answer can go stale by the time a write actually happens
-//! (a symlink swapped in between the two), so such a caller re-runs the
-//! same containment decision immediately before the mutation, never
-//! relying on an earlier answer alone. Both draw on the same
-//! [`resolve_contained_workspace_path`] — there is no second policy to
-//! keep in sync, only two different moments to apply the one policy at.
 
 use std::path::{Path, PathBuf};
 
@@ -133,9 +121,8 @@ pub fn resolve_contained_workspace_path(
     // A root that does not itself resolve means the workspace directory has
     // vanished out from under this call — not a containment question about
     // `requested` at all, and never safe to read as "not found yet, so
-    // proceed": `guard_mutation` treats `Ok(None)` as "target absent, create
-    // is fine", which for a vanished *root* would let every mutation through
-    // instead of refusing.
+    // proceed": a caller reads `Ok(None)` as "target absent, create is fine",
+    // which is wrong for every target under a vanished *root*.
     let Ok(real_root) = std::fs::canonicalize(root) else {
         return Err(WorkspaceContainmentError::RootUnavailable {
             root: root.to_path_buf(),
@@ -399,57 +386,6 @@ pub(crate) fn lexically_normalize(path: &Path) -> PathBuf {
     stack.into_iter().collect()
 }
 
-/// Re-runs [`resolve_contained_workspace_path`] for every path `targets`
-/// names, immediately before calling `execute` — the re-check a mutation
-/// authorized by workspace-root containment needs on top of whatever
-/// containment check already passed at request time. See the module docs
-/// for why this is the same policy applied a second time, not a second
-/// policy.
-///
-/// # Errors
-/// The first [`WorkspaceContainmentError`] any of `targets` produces;
-/// `execute` never runs in that case. `targets` that do not yet exist
-/// (`resolve_contained_workspace_path` returning `Ok(None)`) do not block a
-/// mutation that is about to create them. A target that both escapes `root`
-/// *and* does not exist yet is still refused, not silently answered `None`
-/// — `resolve_contained_workspace_path` resolves through the nearest
-/// existing ancestor precisely so a symlinked directory (or a literal `..`
-/// past a component that was never created) cannot hide an escape behind
-/// "nothing there to judge".
-///
-/// # Example
-///
-/// ```
-/// use mangostudio_runtime::workspace::guard_mutation;
-///
-/// let root = std::env::temp_dir().join("mango-guard-mutation-doctest");
-/// std::fs::create_dir_all(&root).unwrap();
-/// std::fs::write(root.join("notes.txt"), b"before").unwrap();
-///
-/// let wrote = guard_mutation(&root, &["notes.txt"], || {
-///     std::fs::write(root.join("notes.txt"), b"after").unwrap();
-/// });
-/// assert!(wrote.is_ok());
-///
-/// // `..` resolves to something real (root's own parent), so this
-/// // exercises the escape check rather than the "does not exist yet" path.
-/// let refused = guard_mutation(&root, &[".."], || {
-///     panic!("must never run: the target is outside the root");
-/// });
-/// assert!(refused.is_err());
-/// # std::fs::remove_dir_all(&root).unwrap();
-/// ```
-pub fn guard_mutation<T>(
-    root: &Path,
-    targets: &[&str],
-    execute: impl FnOnce() -> T,
-) -> Result<T, WorkspaceContainmentError> {
-    for target in targets {
-        resolve_contained_workspace_path(root, target)?;
-    }
-    Ok(execute())
-}
-
 /// Case-insensitive, then case-sensitive, ordering for a directory entry
 /// name — mirrors `browseWorkspace`'s own `Intl.Collator`-based sort, though
 /// with a plain lowercase fold rather than the collator's locale-aware one:
@@ -479,8 +415,7 @@ pub(crate) fn compare_directory_entry_names(left: &str, right: &str) -> std::cmp
 #[cfg(test)]
 mod tests {
     use super::{
-        WorkspaceContainmentError, compare_directory_entry_names, guard_mutation,
-        resolve_contained_workspace_path,
+        WorkspaceContainmentError, compare_directory_entry_names, resolve_contained_workspace_path,
     };
     use crate::test_support::scratch_dir as scratch_root;
 
@@ -599,29 +534,6 @@ mod tests {
         assert!(matches!(error, WorkspaceContainmentError::Escaped { .. }));
     }
 
-    /// The exploit itself, at the layer a caller actually goes through: a
-    /// mutation naming a dangling symlink leaf that escapes the root must
-    /// never run, and must never have written through the link to wherever
-    /// it points.
-    #[cfg(unix)]
-    #[test]
-    fn guard_mutation_never_writes_through_a_dangling_symlink_leaf_escaping_the_root() {
-        let root = scratch_root("dangling-leaf-guard");
-        let outside = scratch_root("dangling-leaf-guard-target");
-        let victim = outside.join("victim.txt");
-        std::os::unix::fs::symlink(&victim, root.join("link")).unwrap();
-
-        let result = guard_mutation(&root, &["link"], || {
-            panic!("execute must never run for a dangling symlink leaf that escapes the root")
-        });
-
-        assert!(result.is_err());
-        assert!(
-            !victim.exists(),
-            "the mutation must never have written through the dangling link"
-        );
-    }
-
     /// The regression this guards: folding `..` lexically, ahead of
     /// symlink resolution, cancels `link/..` before ever checking whether
     /// `link` is a symlink — landing back inside `root` when the kernel's
@@ -661,31 +573,6 @@ mod tests {
 
         let error = resolve_contained_workspace_path(&root, "link").unwrap_err();
         assert!(matches!(error, WorkspaceContainmentError::Escaped { .. }));
-    }
-
-    /// The same defect at the layer a caller actually goes through,
-    /// mirroring the first shape above: a mutation naming a path that
-    /// escapes through `link/..` must never run, and must never have
-    /// written outside `root` through it.
-    #[cfg(unix)]
-    #[test]
-    fn guard_mutation_never_writes_outside_root_through_dot_dot_after_a_symlink() {
-        let root = scratch_root("dotdot-after-symlink-guard");
-        let outside = scratch_root("dotdot-after-symlink-guard-target");
-        let inner = outside.join("inner");
-        std::fs::create_dir_all(&inner).unwrap();
-        std::os::unix::fs::symlink(&inner, root.join("link")).unwrap();
-        let secret = outside.join("secret");
-
-        let result = guard_mutation(&root, &["link/../secret"], || {
-            panic!("execute must never run for a path that escapes root through link/..")
-        });
-
-        assert!(result.is_err());
-        assert!(
-            !secret.exists(),
-            "the mutation must never have written outside root through link/.."
-        );
     }
 
     /// A symlink cycle exists as real filesystem entries on both ends, so
@@ -774,55 +661,22 @@ mod tests {
     }
 
     #[test]
-    fn guard_mutation_runs_execute_when_every_target_is_contained() {
-        let root = scratch_root("guard-ok");
-        std::fs::write(root.join("a.txt"), b"").unwrap();
-        let ran = guard_mutation(&root, &["a.txt"], || true).unwrap();
-        assert!(ran);
-    }
-
-    #[test]
-    fn guard_mutation_never_calls_execute_when_a_target_escapes() {
-        let root = scratch_root("guard-refuse");
-        // The target must actually resolve to something real for this to
-        // exercise the escape check rather than the "does not exist yet"
-        // path — `..` always resolves, to `root`'s own parent.
-        let result = guard_mutation(&root, &[".."], || {
-            panic!("execute must never run for an escaping target")
-        });
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn guard_mutation_allows_a_target_that_does_not_exist_yet() {
-        let root = scratch_root("guard-create");
-        let ran = guard_mutation(&root, &["brand-new.txt"], || true).unwrap();
-        assert!(
-            ran,
-            "a not-yet-existing target must not block its own creation"
-        );
-    }
-
-    #[test]
-    fn guard_mutation_never_calls_execute_when_the_root_itself_has_vanished() {
-        // The containment bypass this guards: `Ok(None)` from
-        // `resolve_contained_workspace_path` is the same signal as "target
-        // does not exist yet, creating it is fine" — correct for a leaf
-        // under a live root, wrong for the root itself. A workspace whose
-        // directory was removed out from under it must refuse every
-        // mutation, not silently allow one against a root that is no
-        // longer there to contain anything.
-        let root = scratch_root("guard-vanished-root");
+    fn a_vanished_root_is_unavailable_not_an_absent_target() {
+        // `Ok(None)` means "the target does not exist yet, creating it is
+        // fine": correct for a leaf under a live root, wrong once the root
+        // directory itself was removed.
+        let root = scratch_root("vanished-root");
         std::fs::remove_dir_all(&root).unwrap();
 
-        let result = guard_mutation(&root, &["brand-new.txt"], || {
-            panic!("execute must never run once the root itself has vanished")
-        });
+        let result = resolve_contained_workspace_path(&root, "brand-new.txt");
 
-        assert!(matches!(
-            result,
-            Err(WorkspaceContainmentError::RootUnavailable { .. })
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(WorkspaceContainmentError::RootUnavailable { .. })
+            ),
+            "expected RootUnavailable for a removed root | received {result:?}"
+        );
     }
 
     // Windows path shapes this crate's other tests never exercise, since
@@ -929,7 +783,7 @@ mod tests {
         }
 
         #[test]
-        fn guard_mutation_never_runs_execute_for_a_symlink_to_a_rooted_no_prefix_target() {
+        fn a_symlink_to_a_rooted_no_prefix_target_is_refused_as_an_escape() {
             // The real gate for the predicate fix above, not just the split
             // assertion: a symlink whose stored target is rooted but
             // carries no prefix must replace the walk, not splice onto the
@@ -940,9 +794,7 @@ mod tests {
             let root = scratch_root("windows-rooted-no-prefix-target");
             std::os::windows::fs::symlink_dir(r"\Windows\System32", root.join("link")).unwrap();
 
-            let result = guard_mutation(&root, &[r"link\secret"], || {
-                panic!("execute must never run for a target this walk resolves outside root")
-            });
+            let result = resolve_contained_workspace_path(&root, r"link\secret");
 
             assert!(matches!(
                 result,

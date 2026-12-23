@@ -9,14 +9,14 @@
 //! after the caller's `real_path` check still cannot redirect the read.
 
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use mangostudio_runtime_core::verbatim_path::simplify_verbatim;
 
-use crate::filesystem::{ContainedOpenError, open_contained_file};
+use crate::filesystem::{ContainedOpenError, open_contained_file, open_read};
 
 /// What a scan needs from `stat` (symlinks followed, as Node's `stat`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,7 +129,7 @@ impl LibraryFs for NativeLibraryFs {
                 ContainedOpenError::Outside => ReadFailure::Outside,
                 ContainedOpenError::Unopenable(message) => ReadFailure::Unreadable(message),
             })?,
-            None => open_nonblocking(path)
+            None => open_read(path)
                 .map_err(|error| ReadFailure::Unreadable(format!("{}: {error}", path.display())))?,
         };
         read_regular_bounded(file, path, max_bytes)
@@ -168,19 +168,6 @@ pub(crate) fn join_relative(root: &Path, relative: &str) -> PathBuf {
     relative
         .split('/')
         .fold(root.to_path_buf(), |path, segment| path.join(segment))
-}
-
-/// Opens without blocking on a FIFO swapped in for a regular file; the
-/// caller's `fstat` check refuses anything that is not one.
-pub(crate) fn open_nonblocking(path: &Path) -> std::io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::libc::O_NONBLOCK);
-    }
-    options.open(path)
 }
 
 /// `fstat`s the open handle, refuses a non-regular file, and reads at most

@@ -15,7 +15,8 @@ use super::collation::locale_compare;
 use super::js::{cmp_utf16, strip_js_whitespace, text_decoder_decode, utf16_len};
 use crate::hex::hex;
 
-const FILE_HASH_DOMAIN: &[u8] = b"mangostudio/library/file\0";
+/// Shared with mutation verification, whose file hash must equal the scan's.
+pub(crate) const FILE_HASH_DOMAIN: &[u8] = b"mangostudio/library/file\0";
 /// `DIRECTORY_HASH_DOMAIN`. Versioned: v2 is the length-prefixed manifest.
 pub(crate) const DIRECTORY_HASH_DOMAIN: &[u8] = b"mangostudio/library/dir/v2\0";
 

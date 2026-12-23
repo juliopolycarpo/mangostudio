@@ -37,6 +37,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::super::collation::locale_compare;
@@ -102,38 +103,24 @@ pub(crate) struct BackupManifest {
 }
 
 impl BackupManifest {
-    /// The manifest as TypeScript writes it, member order included.
-    pub(crate) fn to_json(&self) -> Ordered {
-        let mut out = vec![
-            ("version", Ordered::scalar(json!(self.version))),
-            ("backupId", Ordered::scalar(json!(self.backup_id))),
-            ("createdAtMs", Ordered::scalar(number(self.created_at_ms))),
-            (
-                "entries",
-                Ordered::Array(
-                    self.entries
-                        .iter()
-                        .map(|entry| entry_json(entry, self.operation))
-                        .collect(),
-                ),
-            ),
-        ];
-        if let Some(operation) = self.operation {
-            out.push(("operation", Ordered::scalar(json!(operation.as_str()))));
-        }
-        if let Some(environment_id) = &self.environment_id {
-            out.push(("environmentId", Ordered::scalar(json!(environment_id))));
-        }
-        if let Some(pinned) = self.pinned {
-            out.push(("pinned", Ordered::scalar(json!(pinned))));
-        }
-        if let Some(keys) = &self.last_copy_resource_keys {
-            out.push((
-                "lastCopyResourceKeys",
-                Ordered::Array(keys.iter().map(|key| Ordered::scalar(json!(key))).collect()),
-            ));
-        }
-        Ordered::object(out)
+    /// The manifest text as TypeScript writes it,
+    /// `JSON.stringify(manifest, null, 2)`, without a trailing newline.
+    pub(crate) fn to_pretty(&self) -> String {
+        let text = ManifestText {
+            version: self.version,
+            backup_id: &self.backup_id,
+            created_at_ms: number(self.created_at_ms),
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| EntryText::new(entry, self.operation))
+                .collect(),
+            operation: self.operation.map(SetOperation::as_str),
+            environment_id: self.environment_id.as_deref(),
+            pinned: self.pinned,
+            last_copy_resource_keys: self.last_copy_resource_keys.as_deref(),
+        };
+        serde_json::to_string_pretty(&text).expect("strings, numbers and booleans always serialize")
     }
 
     /// `isManifest`, then the typed shape; `None` for anything it refuses.
@@ -205,111 +192,92 @@ fn optional<T>(
     }
 }
 
+/// [`BackupManifest`] as it is written. Members are serialized in declaration
+/// order, so the order here is part of the format TypeScript shares: both
+/// runtimes write the same bytes for the same set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestText<'a> {
+    version: u8,
+    backup_id: &'a str,
+    created_at_ms: Value,
+    entries: Vec<EntryText<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    environment_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pinned: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_copy_resource_keys: Option<&'a [String]>,
+}
+
 /// One entry, in the member order the flow that wrote it uses: the removal
 /// engine records the copy before the resource key and hash, the
 /// propagation engine after them.
-fn entry_json(entry: &BackupEntry, operation: Option<SetOperation>) -> Ordered {
-    let mut out = vec![
-        ("locationId", Ordered::scalar(json!(entry.location_id))),
-        ("slug", Ordered::scalar(json!(entry.slug))),
-        ("kind", Ordered::scalar(json!(entry.kind.as_str()))),
-        (
-            "destinationPath",
-            Ordered::scalar(json!(entry.destination_path)),
-        ),
-        ("resolvedPath", Ordered::scalar(json!(entry.resolved_path))),
-    ];
-    let backup_path = entry
-        .backup_path
-        .as_ref()
-        .map(|path| ("backupPath", Ordered::scalar(json!(path))));
-    let removal = operation == Some(SetOperation::Removal);
-    if removal {
-        out.extend(backup_path.clone());
-    }
-    let hash = (
-        "writtenContentHash",
-        Ordered::scalar(json!(entry.written_content_hash)),
-    );
-    let key = entry
-        .resource_key
-        .as_ref()
-        .map(|key| ("resourceKey", Ordered::scalar(json!(key))));
-    if removal {
-        out.extend(key);
-        out.push(hash);
-    } else {
-        out.push(hash);
-        out.extend(key);
-        out.extend(backup_path);
-    }
-    Ordered::object(out)
+#[derive(Serialize)]
+#[serde(untagged)]
+enum EntryText<'a> {
+    #[serde(rename_all = "camelCase")]
+    Removal {
+        location_id: &'a str,
+        slug: &'a str,
+        kind: &'static str,
+        destination_path: &'a str,
+        resolved_path: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        backup_path: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resource_key: Option<&'a str>,
+        written_content_hash: &'a str,
+    },
+    #[serde(rename_all = "camelCase")]
+    Propagation {
+        location_id: &'a str,
+        slug: &'a str,
+        kind: &'static str,
+        destination_path: &'a str,
+        resolved_path: &'a str,
+        written_content_hash: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resource_key: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        backup_path: Option<&'a str>,
+    },
 }
 
-/// A JSON value whose object members keep insertion order, printed the way
-/// `JSON.stringify(value, null, 2)` prints it. `serde_json`'s map sorts its
-/// keys in this build, and a manifest is easier to compare across runtimes
-/// when both write the same bytes.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Ordered {
-    Scalar(Value),
-    Array(Vec<Ordered>),
-    Object(Vec<(String, Ordered)>),
-}
-
-impl Ordered {
-    fn scalar(value: Value) -> Self {
-        Self::Scalar(value)
-    }
-
-    fn object(members: Vec<(&str, Ordered)>) -> Self {
-        Self::Object(
-            members
-                .into_iter()
-                .map(|(key, value)| (key.to_string(), value))
-                .collect(),
-        )
-    }
-
-    /// Two-space indented text, no trailing newline.
-    pub(crate) fn to_pretty(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out, 0);
-        out
-    }
-
-    fn write(&self, out: &mut String, depth: usize) {
-        let pad = |out: &mut String, depth: usize| out.push_str(&"  ".repeat(depth));
-        match self {
-            Self::Scalar(value) => out.push_str(&value.to_string()),
-            Self::Array(items) if items.is_empty() => out.push_str("[]"),
-            Self::Object(members) if members.is_empty() => out.push_str("{}"),
-            Self::Array(items) => {
-                out.push_str("[\n");
-                for (index, item) in items.iter().enumerate() {
-                    pad(out, depth + 1);
-                    item.write(out, depth + 1);
-                    out.push_str(if index + 1 < items.len() { ",\n" } else { "\n" });
-                }
-                pad(out, depth);
-                out.push(']');
-            }
-            Self::Object(members) => {
-                out.push_str("{\n");
-                for (index, (key, value)) in members.iter().enumerate() {
-                    pad(out, depth + 1);
-                    out.push_str(&Value::String(key.clone()).to_string());
-                    out.push_str(": ");
-                    value.write(out, depth + 1);
-                    out.push_str(if index + 1 < members.len() {
-                        ",\n"
-                    } else {
-                        "\n"
-                    });
-                }
-                pad(out, depth);
-                out.push('}');
-            }
+impl<'a> EntryText<'a> {
+    /// A set without an operation is written in the propagation order.
+    fn new(entry: &'a BackupEntry, operation: Option<SetOperation>) -> Self {
+        let location_id = entry.location_id.as_str();
+        let slug = entry.slug.as_str();
+        let kind = entry.kind.as_str();
+        let destination_path = entry.destination_path.as_str();
+        let resolved_path = entry.resolved_path.as_str();
+        let backup_path = entry.backup_path.as_deref();
+        let resource_key = entry.resource_key.as_deref();
+        let written_content_hash = entry.written_content_hash.as_str();
+        match operation {
+            Some(SetOperation::Removal) => Self::Removal {
+                location_id,
+                slug,
+                kind,
+                destination_path,
+                resolved_path,
+                backup_path,
+                resource_key,
+                written_content_hash,
+            },
+            Some(SetOperation::Propagation) | None => Self::Propagation {
+                location_id,
+                slug,
+                kind,
+                destination_path,
+                resolved_path,
+                written_content_hash,
+                resource_key,
+                backup_path,
+            },
         }
     }
 }
@@ -486,7 +454,7 @@ impl BackupStore {
     pub(crate) fn write_manifest(&self, manifest: &BackupManifest) -> Result<(), StoreError> {
         let set = self.set_path(&manifest.backup_id)?;
         self.fs.create_dir_all(&fs_path(&set)).map_err(io)?;
-        let text = manifest.to_json().to_pretty();
+        let text = manifest.to_pretty();
         self.fs
             .write_text(&Path::new(&set).join(MANIFEST_NAME), &format!("{text}\n"))
             .map_err(io)
@@ -706,23 +674,28 @@ impl BackupStore {
     }
 
     /// `pruneBackupSets(currentBackupId)`, or the standalone sweep when
-    /// `current` is `None` (`pruneBackupSetsAgainstBounds`).
-    pub(crate) fn prune(&self, current: Option<&str>) -> Result<(), StoreError> {
+    /// `current` is `None` (`pruneBackupSetsAgainstBounds`). Returns the ids it
+    /// removed, newest first.
+    pub(crate) fn prune(&self, current: Option<&str>) -> Result<Vec<String>, StoreError> {
         let sets = self.collect_sets()?;
         if sets.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.assert_retention_count()?;
         let retained = self.select_retained(&sets, current);
         // Every eviction is attempted, as `Promise.all` starts them all; the
         // first failure is what the caller hears about.
         let mut first_error = None;
-        for set in sets.iter().filter(|set| !retained.contains(&set.id)) {
-            if let Err(error) = self.fs.remove_all(&fs_path(&set.path)) {
-                first_error.get_or_insert(io(error));
+        let mut removed = Vec::new();
+        for set in sets.into_iter().filter(|set| !retained.contains(&set.id)) {
+            match self.fs.remove_all(&fs_path(&set.path)) {
+                Ok(()) => removed.push(set.id),
+                Err(error) => {
+                    first_error.get_or_insert(io(error));
+                }
             }
         }
-        first_error.map_or(Ok(()), Err)
+        first_error.map_or(Ok(removed), Err)
     }
 
     /// `listBackupSets`: read-only. A count too small to keep anything is
@@ -779,17 +752,8 @@ impl BackupStore {
             self.purge_set(backup_id)?;
             purged.push(backup_id.clone());
         }
-        let before = self.collect_sets()?;
-        self.prune(None)?;
-        let after: HashSet<String> = self.collect_sets()?.into_iter().map(|set| set.id).collect();
-        Ok(GcResult {
-            purged,
-            pruned: before
-                .into_iter()
-                .map(|set| set.id)
-                .filter(|id| !after.contains(id))
-                .collect(),
-        })
+        let pruned = self.prune(None)?;
+        Ok(GcResult { purged, pruned })
     }
 }
 
