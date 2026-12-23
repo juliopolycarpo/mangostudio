@@ -196,10 +196,7 @@ impl PtySpawner for DefaultPtySpawner {
         Box::pin(async move {
             let (tx, rx) = oneshot::channel();
             let abandoned = CancellationToken::new();
-            let mut drop_guard = CancelOnDrop {
-                token: abandoned.clone(),
-                armed: true,
-            };
+            let abandon = abandoned.clone().drop_guard();
             let cancel = StartupCancellation {
                 requested: cancel,
                 abandoned,
@@ -217,7 +214,7 @@ impl PtySpawner for DefaultPtySpawner {
                 (permit, owner),
             ));
             let result = rx.await.unwrap_or(Err(PtyError::SupervisorUnavailable));
-            drop_guard.armed = false;
+            let _ = abandon.disarm();
             result
         })
     }
@@ -238,19 +235,6 @@ impl StartupCancellation {
         tokio::select! {
             () = self.requested.cancelled() => {}
             () = self.abandoned.cancelled() => {}
-        }
-    }
-}
-
-struct CancelOnDrop {
-    token: CancellationToken,
-    armed: bool,
-}
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        if self.armed {
-            self.token.cancel();
         }
     }
 }
@@ -351,6 +335,19 @@ fn closed_error() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "terminal is already closed")
 }
 
+/// Ends a child nobody will own: closes its start gate, stops and reaps the whole tree, then
+/// drops the handles off the executor.
+///
+/// Usage: `discard(child).await;`
+async fn discard(mut child: PtyChild) {
+    child.abort_start();
+    let _ = child.force();
+    let _ = child.wait_target().await;
+    let _ = child.finalize();
+    let _ = child.wait_tree().await;
+    run_blocking(move || drop(child)).await;
+}
+
 async fn supervise_pty(
     request: PtyRequest,
     check: Arc<dyn LaunchCheck>,
@@ -413,12 +410,7 @@ async fn supervise_pty(
     }
     .await;
     if let Err(error) = start_result {
-        child.abort_start();
-        let _ = child.force();
-        let _ = child.wait_target().await;
-        let _ = child.finalize();
-        let _ = child.wait_tree().await;
-        run_blocking(move || drop(child)).await;
+        discard(child).await;
         #[cfg(test)]
         if let Some(gate) = &ready_gate {
             gate.settled.notify_one();
@@ -429,12 +421,7 @@ async fn supervise_pty(
     // Once the target is released, the service needs its handle even if
     // opening was cancelled. A dropped receiver still owns no handle.
     if cancel.abandoned.is_cancelled() {
-        child.abort_start();
-        let _ = child.force();
-        let _ = child.wait_target().await;
-        let _ = child.finalize();
-        let _ = child.wait_tree().await;
-        run_blocking(move || drop(child)).await;
+        discard(child).await;
         #[cfg(test)]
         if let Some(gate) = &ready_gate {
             gate.settled.notify_one();
@@ -443,11 +430,7 @@ async fn supervise_pty(
         return;
     }
     let Some(pid) = child.id() else {
-        let _ = child.force();
-        let _ = child.wait_target().await;
-        let _ = child.finalize();
-        let _ = child.wait_tree().await;
-        run_blocking(move || drop(child)).await;
+        discard(child).await;
         let _ = ready.send(Err(PtyError::Start(io::Error::other(
             "PTY child has no process ID",
         ))));
@@ -471,11 +454,7 @@ async fn supervise_pty(
         terminal: terminal_rx,
     });
     if ready.send(Ok(handle)).is_err() {
-        let _ = child.force();
-        let _ = child.wait_target().await;
-        let _ = child.finalize();
-        let _ = child.wait_tree().await;
-        run_blocking(move || drop(child)).await;
+        discard(child).await;
         return;
     }
     let reader = tokio::spawn(read_output(output, on_data));
@@ -540,19 +519,10 @@ async fn read_output(mut output: Box<dyn tokio::io::AsyncRead + Send + Unpin>, o
             Ok(0) => return,
             Ok(size) => on_data(&buffer[..size]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) if error.raw_os_error() == Some(libc_eio()) => return,
+            // Includes the `EIO` a Unix PTY master reports once its session is gone.
             Err(_) => return,
         }
     }
-}
-
-#[cfg(unix)]
-fn libc_eio() -> i32 {
-    libc::EIO
-}
-#[cfg(not(unix))]
-fn libc_eio() -> i32 {
-    -1
 }
 
 async fn write_input(
