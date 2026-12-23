@@ -112,13 +112,19 @@ function isStringArray(value: unknown): value is ReadonlyArray<string> {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
+/**
+ * Our writers quote with `JSON.stringify`, so a double-quoted scalar is read
+ * back the same way. Text that is not a valid JSON string, such as a
+ * hand-written `"C:\Users"`, only loses its quotes.
+ */
 function unquote(value: string): string {
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    return value.slice(1, -1);
+  if (value.startsWith('"') && value.endsWith('"')) {
+    try {
+      return JSON.parse(value) as string;
+    } catch {
+      return value.slice(1, -1);
+    }
   }
 
-  return value;
+  return value.startsWith("'") && value.endsWith("'") ? value.slice(1, -1) : value;
 }

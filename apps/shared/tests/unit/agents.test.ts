@@ -186,6 +186,31 @@ Stay inside the allowed scope.
     );
   });
 
+  it.each([
+    'Says "hello"',
+    String.raw`Reads C:\new\table`,
+    'First line\nSecond line',
+    'Scope: api # and docs',
+    '---',
+    'Revisão 🥭',
+  ])('keeps the text %j unchanged over repeated saves', (text) => {
+    let profile: AgentProfile = {
+      ...parseAgentMarkdown('Prompt', { id: 'user:quoted' }),
+      name: text,
+      description: text,
+      metadata: { note: text, tags: [text] },
+    };
+    for (let save = 0; save < 3; save += 1) {
+      profile = parseAgentMarkdown(serializeAgentMarkdown(profile), { id: 'user:quoted' });
+    }
+
+    expect(profile).toMatchObject({
+      name: text,
+      description: text,
+      metadata: { note: text, tags: [text] },
+    });
+  });
+
   it('writes a metadata entry named like a profile field nowhere', () => {
     const markdown = serializeAgentMarkdown({
       ...parseAgentMarkdown('Prompt', { id: 'user:shadow' }),
