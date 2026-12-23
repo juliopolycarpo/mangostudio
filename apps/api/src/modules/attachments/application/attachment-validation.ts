@@ -48,7 +48,6 @@ interface ValidatedAttachmentFile {
   mimeType: string;
   extension: string;
   kind: ChatAttachmentKind;
-  sizeBytes: number;
 }
 
 type SupportedMime =
@@ -76,7 +75,6 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: detectedType.mime,
       extension: preferredExtension(detectedType.mime),
       kind: 'image',
-      sizeBytes: bytes.byteLength,
     };
   }
 
@@ -87,7 +85,6 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: PDF_MIME,
       extension: 'pdf',
       kind: 'pdf',
-      sizeBytes: bytes.byteLength,
     };
   }
 
@@ -100,7 +97,6 @@ export async function validateChatAttachmentFile(file: File): Promise<ValidatedA
       mimeType: textMimeType,
       extension: preferredExtension(textMimeType),
       kind: 'text',
-      sizeBytes: bytes.byteLength,
     };
   }
 

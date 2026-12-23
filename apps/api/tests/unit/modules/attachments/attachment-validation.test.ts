@@ -25,7 +25,7 @@ describe('validateChatAttachmentFile', () => {
     expect(result.mimeType).toBe('image/png');
     expect(result.extension).toBe('png');
     expect(result.kind).toBe('image');
-    expect(result.sizeBytes).toBe(TINY_PNG.byteLength);
+    expect(result.buffer.byteLength).toBe(TINY_PNG.byteLength);
   });
 
   it('accepts markdown as UTF-8 text', async () => {

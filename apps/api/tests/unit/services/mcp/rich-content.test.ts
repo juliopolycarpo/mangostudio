@@ -203,9 +203,10 @@ describe('MCP files in attachment storage', () => {
     removeFixtureDirSync({ role: 'mcp-uploads', path: uploadsDir });
   });
 
-  async function storedFiles(): Promise<string[]> {
+  /** Every file and folder in the uploads directory, as names. */
+  async function storedEntries(): Promise<string[]> {
     const entries = await readdir(uploadsDir, { recursive: true, withFileTypes: true });
-    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    return entries.map((entry) => entry.name);
   }
 
   it('keeps the file of a chat that still exists', async () => {
@@ -219,10 +220,10 @@ describe('MCP files in attachment storage', () => {
     });
 
     expect(parts).toHaveLength(1);
-    expect(await storedFiles()).toEqual([expect.stringMatching(/-doc\.pdf$/)]);
+    expect(await storedEntries()).toContainEqual(expect.stringMatching(/-doc\.pdf$/));
   });
 
-  it('leaves no file when the chat is deleted before the attachment row is written', async () => {
+  it('leaves no file or folder when the chat is deleted before the attachment row is written', async () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
     // The chat lookup is the first query, so the delete lands right after it
@@ -243,6 +244,6 @@ describe('MCP files in attachment storage', () => {
     });
 
     expect(parts).toEqual([]);
-    expect(await storedFiles()).toEqual([]);
+    expect(await storedEntries()).toEqual([]);
   });
 });

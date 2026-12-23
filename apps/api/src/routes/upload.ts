@@ -12,12 +12,7 @@ import { type Elysia, status, t } from 'elysia';
 import { getDb } from '../db/database';
 import { getConfig } from '../lib/config';
 import { detectFileType, registerFileTypeDetector } from '../lib/file-type-detector';
-import { createDiagnosticLogger } from '../lib/logger';
-import {
-  buildAttachmentStoragePath,
-  removeAttachmentFile,
-  writeAttachmentFile,
-} from '../modules/attachments/application/attachment-storage';
+import { writeAttachmentFile } from '../modules/attachments/application/attachment-storage';
 import {
   CHAT_ATTACHMENT_MAX_SIZE,
   IMAGE_MIME_TYPES,
@@ -25,29 +20,15 @@ import {
   InvalidAttachmentError,
   validateChatAttachmentFile,
 } from '../modules/attachments/application/attachment-validation';
-import { insertChatAttachment } from '../modules/attachments/infrastructure/attachment-repository';
+import { storeChatAttachment } from '../modules/attachments/application/store-chat-attachment';
 import { getById } from '../modules/chats/infrastructure/chat-repository';
 import { requireAuth } from '../plugins/auth-middleware';
-import { generateId } from '../utils/id';
 
 // `t.File({ type })` below cannot verify bytes until Elysia has a detector,
 // and rejects every typed upload with 422 while it does not have one.
 registerFileTypeDetector();
 
 const UPLOADS_DIR = getConfig().uploads.dir;
-const uploadLogger = createDiagnosticLogger('upload');
-
-/** Remove the file this request wrote; a failure is logged, never thrown. */
-async function discardUploadedFile(absolutePath: string): Promise<void> {
-  try {
-    await removeAttachmentFile(absolutePath);
-  } catch (cleanupError) {
-    uploadLogger.error('orphan_cleanup_failed', {
-      path: absolutePath,
-      error: cleanupError instanceof Error ? cleanupError.message : String(cleanupError),
-    });
-  }
-}
 
 export const uploadRoutes = (app: Elysia) =>
   app.group('/upload', (app) =>
@@ -121,39 +102,13 @@ export const uploadRoutes = (app: Elysia) =>
           }
 
           try {
-            const attachmentId = generateId();
-            const uploadedAt = Date.now();
-            const validatedFile = await validateChatAttachmentFile(body.file);
-            const storagePath = buildAttachmentStoragePath({
-              chatId: chat.id,
-              chatTitle: chat.title,
-              attachmentId,
-              originalName: body.file.name,
-              extension: validatedFile.extension,
-              uploadedAt,
-            });
-
-            await writeAttachmentFile(storagePath.absolutePath, validatedFile.buffer);
-
-            const attachment = await insertChatAttachment(
-              {
-                id: attachmentId,
-                userId,
-                chatId: chat.id,
-                originalName: body.file.name,
-                storedName: storagePath.storedName,
-                relativePath: storagePath.relativePath,
-                url: storagePath.url,
-                mimeType: validatedFile.mimeType,
-                sizeBytes: validatedFile.sizeBytes,
-                kind: validatedFile.kind,
-                createdAt: uploadedAt,
-              },
-              db
-            ).catch(async (insertError: unknown) => {
-              await discardUploadedFile(storagePath.absolutePath);
-              throw insertError;
-            });
+            const { buffer, mimeType, extension, kind } = await validateChatAttachmentFile(
+              body.file
+            );
+            const attachment = await storeChatAttachment(
+              { data: buffer, mimeType, originalName: body.file.name, extension, kind },
+              { db, userId, chatId: chat.id, chatTitle: chat.title }
+            );
 
             return { attachment };
           } catch (err) {
