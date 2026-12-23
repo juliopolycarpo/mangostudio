@@ -1,20 +1,4 @@
-export {
-  assertBackupId,
-  type BackupEntry,
-  type BackupManifest,
-  type BackupStoreDeps,
-  backupExistingResource,
-  type CreateBackupStoreDepsOptions,
-  createBackupId,
-  createBackupStoreDeps,
-  discardBackupSet,
-  listBackupSets,
-  pruneBackupSets,
-  purgeBackupSet,
-  readBackupManifest,
-  restoreBackupEntry,
-  writeBackupManifest,
-} from './backup-store';
+export { assertBackupId, type BackupStoreDeps } from './backup-store';
 export {
   type CachedInstanceDisplay,
   type CachedInstanceHash,
@@ -43,22 +27,12 @@ export {
   readLocationInstances,
   readResourceFile,
 } from './instance-reader';
-export {
-  assertExpectedResourceEntry,
-  type ContainedResourcePath,
-  LibraryWriteError,
-  type LibraryWriteFailure,
-  resolveContainedResourcePath,
-} from './path-safety';
 export { libraryContentPath, MAX_LIBRARY_CONTENT_BYTES } from './read';
-export { readSettingsSources } from './settings-sources';
 export { isTomlTable } from './toml-nesting';
 export {
   findStagedRemovalLeftovers,
   findStagedRemovalsForLocations,
   nodeTreeRemovalFs,
-  type StagedRemoval,
   stagedRemovalDirectory,
-  stageResourceRemoval,
   type TreeRemovalFs,
 } from './tree-removal';

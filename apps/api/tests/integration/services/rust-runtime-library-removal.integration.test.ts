@@ -49,11 +49,7 @@ import type {
   RemovalPreview,
   RemovalPreviewRequest,
 } from '@mangostudio/shared/library';
-import {
-  createBackupStoreDeps,
-  hashResourceAt,
-  readBackupManifest,
-} from '@mangostudio/shared/library/machine';
+import { hashResourceAt } from '@mangostudio/shared/library/machine';
 
 import { undoLibraryPropagation } from '../../../src/modules/library/application/propagation-apply';
 import {
@@ -63,6 +59,7 @@ import {
 import { previewLibraryRemoval } from '../../../src/modules/library/application/removal-preview';
 import { createRemovalRoutes } from '../../../src/modules/library/http/removal-routes';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { readBackupManifest } from '../../support/library-backup-reader';
 import {
   type LibraryBox,
   type LibraryFleet,
@@ -209,7 +206,7 @@ function failingAt(target: LibraryFleet, index: number): Partial<RemovalApplyDep
 }
 
 function manifestOf(box: LibraryBox, backupId: string | undefined) {
-  return readBackupManifest(backupId ?? '', createBackupStoreDeps({ backupRoot: box.backupRoot }));
+  return readBackupManifest(backupId ?? '', { backupRoot: box.backupRoot });
 }
 
 describe('Rust runtime removal', () => {

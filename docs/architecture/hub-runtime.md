@@ -38,7 +38,7 @@ connect with the command that builds it (see [Local runtime](#local-runtime)).
 | Interactive terminal sessions (`terminal.*`)                                     | Runtime (`crates/mangostudio-runtime`) | The PTY, the shell, its env and its lifetime; output streams back on `terminal.output` under an ack window. See [terminal.md](../features/terminal.md).                                                                                                                          |
 | Terminal registry, limits, Local isolation gate, and the browser socket relay    | Hub (`apps/api`)                       | Who may open one, how many, for how long idle; `/api/terminal/:id` relays bytes with its own flow control because `/api/ws` is invalidation-only.                                                                                                                                |
 | Runtime contract: methods, capabilities, events, manifest, error vocabulary      | Shared (`apps/shared`)                 | `apps/shared/src/runtime-contract/` defines it once; the hub's typed client is derived from that definition, and the Rust runtime embeds the generated artifacts — see [runtime-contract.md](runtime-contract.md).                                                               |
-| Code both machines run on their own disk                                         | Shared (`apps/shared`)                 | The library engine, the per-user service supervisor, path containment, spawn hardening. Behind a host-only export subpath (`/library/machine`, `/machine/service`, `/workspaces/host`, `/process/host`) so the browser bundle never resolves `node:fs`.                          |
+| Host-only code the hub runs on its own disk                                      | Shared (`apps/shared`)                 | Library discovery and hashing, the per-user service supervisor, path containment, spawn hardening. Behind a host-only export subpath (`/library/machine`, `/machine/service`, `/workspaces/host`, `/process/host`) so the browser bundle never resolves `node:fs`.               |
 | Wire framing, negotiation, close codes, and liveness                             | `@mangostudio/protocol`                | The SDK owns the envelope and the transports. Both workspaces import it and neither restates it.                                                                                                                                                                                 |
 
 The runtime must not import API modules or persist product state. The hub must not bypass
@@ -47,11 +47,10 @@ the runtime client for execution that belongs to the runtime.
 **The hub does not import a runtime either.** Local spawns the Rust binary, and
 `runtime-module-allow-list.test.ts` walks `apps/api` to keep any in-process runtime out.
 Everything the two ends share is a contract in `@mangostudio/shared`, which is what lets the
-runtime be a process that is not a TypeScript module at all. Code that is not a
-contract but that _both machines genuinely run_ — the library engine, the service
-supervisor, path containment — lives in shared too, behind a host-only subpath: the hub runs
-it on the hub's disk, a runtime runs it on the runtime's, and neither borrows the other's
-copy.
+runtime be a process that is not a TypeScript module at all. Code the hub runs on its own
+disk — library discovery and hashing, the service supervisor, path containment — lives in
+shared too, behind a host-only subpath. A runtime never runs that copy: the Rust host has its
+own, and it alone writes, backs up and removes library resources.
 
 ## Protocol
 

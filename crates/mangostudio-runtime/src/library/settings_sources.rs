@@ -1,6 +1,5 @@
 //! `library.settings-sources`: the raw bytes of every settings and hook
-//! source on this machine — `readSettingsSources` from
-//! `apps/shared/src/library/machine/settings-sources.ts`.
+//! source on this machine.
 //!
 //! Only opening happens here; parsing, redaction and comparison are the
 //! hub's. A missing file is `present: false` (an ordinary state, not a
@@ -385,8 +384,7 @@ mod tests {
             .unwrap()
     }
 
-    /// `settings-sources-locations.test.ts`: a missing rules directory is
-    /// absent, an existing empty one is present with no rules.
+    /// A missing rules directory is absent, an existing empty one is present with no rules.
     #[test]
     fn a_rules_directory_is_absent_until_it_exists_then_present_even_empty() {
         let home = crate::test_support::scratch_dir("library-rules-dir");
@@ -402,8 +400,7 @@ mod tests {
         );
     }
 
-    /// `settings-sources.test.ts` "refuses a settings path that is a
-    /// symlink": a fixed vendor path pointing elsewhere is not followed.
+    /// A fixed vendor path pointing elsewhere is not followed.
     #[cfg(unix)]
     #[test]
     fn a_settings_path_that_is_a_symlink_is_refused() {
@@ -421,6 +418,37 @@ mod tests {
         assert_eq!(
             settings.content, None,
             "the symlink target must never be read"
+        );
+    }
+
+    /// The open is non-blocking, so a FIFO cannot wedge the worker while it
+    /// waits for a writer.
+    #[cfg(unix)]
+    #[test]
+    fn a_settings_path_that_is_a_fifo_is_refused_without_blocking() {
+        let home = crate::test_support::scratch_dir("library-settings-fifo");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        nix::unistd::mkfifo(
+            &home.join(".claude/settings.json"),
+            nix::sys::stat::Mode::S_IRWXU,
+        )
+        .unwrap();
+        let sources = read_settings_sources(&env_at(&home));
+        let settings = source(&sources, "claude-settings");
+        assert_eq!(settings.failure_reason, Some(ReadFailure::NotRegularFile));
+    }
+
+    #[test]
+    fn a_credential_file_beside_the_settings_is_never_read() {
+        let home = crate::test_support::scratch_dir("library-settings-credentials");
+        for (directory, name) in [(".claude", ".credentials.json"), (".codex", "auth.json")] {
+            std::fs::create_dir_all(home.join(directory)).unwrap();
+            std::fs::write(home.join(directory).join(name), "do-not-read-me").unwrap();
+        }
+        let sources = serde_json::to_string(&read_settings_sources(&env_at(&home))).unwrap();
+        assert!(
+            !sources.contains("do-not-read-me"),
+            "expected no credential content | received {sources}"
         );
     }
 

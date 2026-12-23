@@ -1,19 +1,13 @@
 /**
- * Removal staged as a rename.
+ * Finds what an interrupted removal left behind.
  *
- * A skill is a directory, and a partially-removed tree is worse than either
- * outcome: the destination still looks present to a scanner but fails to load.
- * So a removal never walks a tree deleting as it goes. It renames the whole
- * destination to a sibling temp path — one atomic operation — verifies the
- * destination is gone, and only then deletes the temp tree, or renames it back
- * if anything later in the apply fails.
- *
- * This is a staged write run backwards, and it buys
- * the same property: rollback is a rename, not a restore from a copy.
+ * The runtime removes a resource by renaming it to a sibling temp path first
+ * and deleting that tree last, so a crash in between leaves a staged tree that
+ * still holds the only copy (`crates/mangostudio-runtime/src/library/mutation/removal.rs`).
  */
 
 import type { Dirent, Stats } from 'node:fs';
-import { lstat, readdir, rename, rm, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 import type { PathEnv } from '../../runtime-env';
@@ -21,43 +15,17 @@ import type { LocationDefinition } from '../host';
 import type { LibraryLocationId, LibraryStagedRemoval } from '../index';
 
 export interface TreeRemovalFs {
-  lstat(path: string): Promise<Stats | null>;
   readdir(path: string): Promise<Dirent[]>;
-  rename(source: string, destination: string): Promise<void>;
-  remove(path: string): Promise<void>;
   stat(path: string): Promise<Stats>;
 }
 
 export const nodeTreeRemovalFs: TreeRemovalFs = {
-  async lstat(path) {
-    try {
-      return await lstat(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
-  },
   readdir: (path) => readdir(path, { withFileTypes: true }),
-  rename,
-  async remove(path) {
-    await rm(path, { recursive: true, force: true });
-  },
   stat,
 };
 
-/**
- * The suffix is what makes two concurrent applies of the same resource unable
- * to collide on one temp path, and the leading dot is what keeps the scanner
- * from ever reporting a staged tree as a resource: it skips dot entries.
- */
-const STAGED_SUFFIX = '.removing';
-
 /** Captures the destination basename, which is how a leftover is traced home. */
 const STAGED_PATTERN = /^\.(.+)\.[A-Za-z0-9_-]+\.removing$/;
-
-function stagedRemovalPath(resolvedPath: string, suffix: string): string {
-  return join(dirname(resolvedPath), `.${basename(resolvedPath)}.${suffix}${STAGED_SUFFIX}`);
-}
 
 /**
  * Where staged trees for a location land: beside the destination, which is the
@@ -68,62 +36,6 @@ export function stagedRemovalDirectory(location: LocationDefinition, env: PathEn
   const root = location.resolvePath(env);
   if (root === null) return null;
   return location.layout === 'single-file' ? dirname(root) : root;
-}
-
-/**
- * Not exported: `removal-apply.ts` recognizes it by `name`, the way it already
- * recognizes `LibraryWriteError`, so the failure code stays a property of the
- * error rather than an import cycle between apply and infrastructure.
- */
-class RemovalVerificationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'RemovalVerificationError';
-  }
-}
-
-export interface StagedRemoval {
-  readonly resolvedPath: string;
-  readonly stagePath: string;
-  /** Deletes the staged tree. Called once the whole apply is known to have landed. */
-  commit(): Promise<void>;
-  /** Puts the destination back exactly as it was, by renaming the tree home. */
-  rollback(): Promise<void>;
-}
-
-/**
- * Moves a destination aside and proves it is gone.
- *
- * Verification is not ceremony: a rename that reports success while the
- * destination still resolves — a stale directory handle, a case-insensitive
- * filesystem collision, a symlink loop — would otherwise be reported to the
- * user as a completed removal of a file that is still there.
- */
-export async function stageResourceRemoval(
-  input: { readonly resolvedPath: string; readonly suffix: string },
-  fs: TreeRemovalFs = nodeTreeRemovalFs
-): Promise<StagedRemoval> {
-  const stagePath = stagedRemovalPath(input.resolvedPath, input.suffix);
-  if (await fs.lstat(stagePath)) {
-    throw new RemovalVerificationError(
-      `A staged removal already exists at "${stagePath}"; refusing to overwrite it.`
-    );
-  }
-
-  await fs.rename(input.resolvedPath, stagePath);
-  if (await fs.lstat(input.resolvedPath)) {
-    // The destination survived its own removal. Put the tree back rather than
-    // leaving two copies and reporting success for neither.
-    await fs.rename(stagePath, input.resolvedPath).catch(() => undefined);
-    throw new RemovalVerificationError(`"${input.resolvedPath}" still exists after being removed.`);
-  }
-
-  return {
-    resolvedPath: input.resolvedPath,
-    stagePath,
-    commit: () => fs.remove(stagePath),
-    rollback: () => fs.rename(stagePath, input.resolvedPath),
-  };
 }
 
 /**
