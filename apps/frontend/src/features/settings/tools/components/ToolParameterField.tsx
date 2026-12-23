@@ -2,7 +2,7 @@
  * Parameter input field generated from a descriptor.
  */
 
-import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
+import type { PathListItem, ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 
@@ -26,11 +26,6 @@ interface ToolParameterFieldProps {
   value: unknown;
   onChange: (value: unknown) => void;
   disabled: boolean;
-}
-
-interface PathListItem {
-  path: string;
-  enabled: boolean;
 }
 
 function toSafeString(value: unknown): string {

@@ -42,10 +42,10 @@ import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { StatusDot } from '@/components/ui/StatusDot';
-import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
+import { impliedUnavailableReason } from '@/features/external-agents/external-unavailable-text';
+import { ExternalAccountLimitsChipFor } from '@/features/external-agents/ExternalAccountLimitsChip';
 import { ExternalRemedyLink } from '@/features/external-agents/ExternalRemedyLink';
 import { SignInCommand } from '@/features/external-agents/SignInCommand';
-import { useExternalAccountLimits } from '@/features/external-agents/use-external-account-limits';
 import {
   externalAgentSelectable,
   externalUnavailableText,
@@ -84,19 +84,6 @@ const UNAVAILABLE_TONE: Record<
   'environment-unreachable': 'error',
   'isolation-unproven': 'error',
 };
-
-/**
- * The reason a descriptor is unusable when it names none: discovery reports an
- * agent that is not there, or is signed out, without a typed `unavailableReason`.
- */
-function impliedUnavailableReason(
-  descriptor: ExternalAgentDescriptor
-): ExternalAgentUnavailableReason | undefined {
-  if (descriptor.unavailableReason) return descriptor.unavailableReason;
-  if (!descriptor.installed) return 'not-installed';
-  if (descriptor.authState === 'signed-out') return 'signed-out';
-  return undefined;
-}
 
 export interface RunnerSelectorProps {
   runner: ChatRunnerConfiguration;
@@ -640,10 +627,4 @@ function ExternalRow({
       ) : null}
     </div>
   );
-}
-
-/** Loads cached quota and offers a manual refresh — never polls. */
-function ExternalAccountLimitsChipFor({ descriptor }: { descriptor: ExternalAgentDescriptor }) {
-  const { limits, refreshing, refresh } = useExternalAccountLimits(descriptor);
-  return <ExternalAccountLimitsChip limits={limits} refreshing={refreshing} onRefresh={refresh} />;
 }

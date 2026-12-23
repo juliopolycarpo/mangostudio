@@ -1,12 +1,12 @@
-import type {
-  ExternalAgentDescriptor,
-  ExternalAgentUnavailableReason,
-} from '@mangostudio/shared/external-agents';
+import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { promptExternalDisclosure } from '@/features/external-agents/disclosure-prompt';
-import { externalUnavailableText } from '@/features/external-agents/external-unavailable-text';
+import {
+  externalUnavailableText,
+  impliedUnavailableReason,
+} from '@/features/external-agents/external-unavailable-text';
 import { ExternalRemedyLink } from '@/features/external-agents/ExternalRemedyLink';
 import { SignInCommand } from '@/features/external-agents/SignInCommand';
 import { useI18n } from '@/hooks/use-i18n';
@@ -14,23 +14,6 @@ import { useI18n } from '@/hooks/use-i18n';
 interface ExternalRunnerBlockedCalloutProps {
   /** The chat's runner as discovery last described it; absent while discovery has not answered. */
   descriptor: ExternalAgentDescriptor | undefined;
-}
-
-/**
- * Why a descriptor cannot host a turn when it does not say so itself.
- *
- * A signed-out or uninstalled agent is refused by `externalAgentSelectable`
- * whether or not the runtime also attached a reason to it, and the notice should
- * name the cause either way rather than fall back to a sentence about nothing in
- * particular.
- */
-function reasonFor(
-  descriptor: ExternalAgentDescriptor
-): ExternalAgentUnavailableReason | undefined {
-  if (descriptor.unavailableReason) return descriptor.unavailableReason;
-  if (!descriptor.installed) return 'not-installed';
-  if (descriptor.authState === 'signed-out') return 'signed-out';
-  return undefined;
 }
 
 /**
@@ -61,7 +44,7 @@ function reasonFor(
  */
 export function ExternalRunnerBlockedCallout({ descriptor }: ExternalRunnerBlockedCalloutProps) {
   const { t } = useI18n();
-  const reason = descriptor ? reasonFor(descriptor) : undefined;
+  const reason = descriptor ? impliedUnavailableReason(descriptor) : undefined;
   const remedy = descriptor?.remedy;
 
   const loginCommand =
