@@ -462,20 +462,29 @@ where
         self.closure = Some(closure);
     }
 
-    async fn expire_first_hello(&mut self) {
+    /// Ends the port from the receive side, unless a close was already elected:
+    /// hands the closure to the caller and writes `farewell`, if there is one.
+    async fn end_inbound(&mut self, closure: PortClosure, farewell: Option<Close>) {
         if !self.writer.elect_close(IpcClose::Inbound) {
             return;
         }
-        let close = FirstHelloDeadline::timeout_close();
-        // Persist before yielding so cancellation cannot lose the closure notification.
-        self.record_closure(PortClosure::Closed {
-            code: Some(close.code),
-            reason: close.reason.clone(),
-        });
+        // Recorded before the await, never after: `recv` is cancel-safe, and a
+        // closure written on the far side of an await is one a caller that
+        // lost a `select!` race would never be told about.
+        self.record_closure(closure);
         self.writer
             .clone()
-            .finish_close(Some(close), self.max_frame_bytes)
+            .finish_close(farewell, self.max_frame_bytes)
             .await;
+    }
+
+    async fn expire_first_hello(&mut self) {
+        let close = FirstHelloDeadline::timeout_close();
+        let closure = PortClosure::Closed {
+            code: Some(close.code),
+            reason: close.reason.clone(),
+        };
+        self.end_inbound(closure, Some(close)).await;
     }
 
     /// Decodes the first `count` bytes of the read buffer. A refused record
@@ -494,55 +503,31 @@ where
     /// a record without its terminator is an incomplete frame, not a refusal
     /// (stdio.md, Streams).
     async fn on_eof(&mut self) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
-        // Recorded before the await, never after: `recv` is cancel-safe, and a
-        // closure written on the far side of an await is one a caller that
-        // lost a `select!` race would never be told about.
-        self.record_closure(PortClosure::Closed {
+        let closure = PortClosure::Closed {
             code: None,
             reason: None,
-        });
-        self.writer
-            .clone()
-            .finish_close(None, self.max_frame_bytes)
-            .await;
+        };
+        self.end_inbound(closure, None).await;
     }
 
     /// The transport itself broke. The message is the only thing that tells an
     /// operator a broken pipe apart from a peer that left politely; both are a
     /// `4000` release to the session.
     async fn on_failure(&mut self, error: &std::io::Error) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
-        self.record_closure(PortClosure::Closed {
+        let closure = PortClosure::Closed {
             code: None,
             reason: Some(error.to_string()),
-        });
-        self.writer
-            .clone()
-            .finish_close(None, self.max_frame_bytes)
-            .await;
+        };
+        self.end_inbound(closure, None).await;
     }
 
     async fn refuse(&mut self, error: CodecError) {
-        if !self.writer.elect_close(IpcClose::Inbound) {
-            return;
-        }
         let code = close_code_for_codec_error(&error);
-        let reason = error.to_string();
-        self.record_closure(PortClosure::ProtocolError { error, code });
-        self.writer
-            .clone()
-            .finish_close(
-                Some(Close {
-                    code,
-                    reason: Some(reason),
-                }),
-                self.max_frame_bytes,
-            )
+        let farewell = Close {
+            code,
+            reason: Some(error.to_string()),
+        };
+        self.end_inbound(PortClosure::ProtocolError { error, code }, Some(farewell))
             .await;
     }
 }
