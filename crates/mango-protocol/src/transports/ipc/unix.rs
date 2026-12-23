@@ -63,9 +63,6 @@ pub(super) fn address_for(name: &str) -> PathBuf {
 pub struct IpcListener {
     listener: UnixListener,
     path: PathBuf,
-    /// Historical identity retained for diagnostics/tests only; never cleanup authority.
-    #[cfg(test)]
-    inode: u64,
     max_frame_bytes: Option<usize>,
     /// Weak handles to the ports handed out, so shutting down can tell the
     /// sessions still using them. Holding one never keeps a connection alive.
@@ -190,14 +187,11 @@ pub async fn listen_ipc(path: impl AsRef<Path>) -> io::Result<IpcListener> {
 
     // Creation, publication and handing the listener to the caller share one
     // poll. Cancellation must not leave a public socket without its listener.
-    let (listener, inode) = stage_and_publish(&path)?;
-    let _ = inode;
+    let listener = stage_and_publish(&path)?;
 
     Ok(IpcListener {
         listener,
         path,
-        #[cfg(test)]
-        inode,
         max_frame_bytes: None,
         accepted: Vec::new(),
     })
@@ -295,7 +289,7 @@ impl Drop for Staging {
 /// Finds short private staging on the destination device, then publishes without replacement.
 /// A valid public path may have too little room left in its parent for our private suffix.
 /// Try same-device ancestors; a mount boundary never justifies replacing rename.
-fn stage_and_publish(path: &Path) -> io::Result<(UnixListener, u64)> {
+fn stage_and_publish(path: &Path) -> io::Result<UnixListener> {
     let parent = path
         .parent()
         .filter(|value| !value.as_os_str().is_empty())
@@ -321,10 +315,8 @@ fn stage_and_publish(path: &Path) -> io::Result<(UnixListener, u64)> {
             }
             match stage(staging) {
                 Ok((listener, staging)) => {
-                    // The staged identity is diagnostic/test data, never unlink authority.
-                    let inode = fs::symlink_metadata(&staging.0.socket)?.ino();
                     publish(&staging.0.socket, path)?;
-                    return Ok((listener, inode));
+                    return Ok(listener);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     last_failure = Some(error);
@@ -480,8 +472,8 @@ async fn probe(path: &Path) -> ProbeVerdict {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConnectDeadline, IpcListener, SOCKET_MODE, STAGING_DIRECTORY_MODE, UnixListener,
-        connect_ipc, listen_ipc, publish, stage, staging_path,
+        ConnectDeadline, IpcListener, SOCKET_MODE, STAGING_DIRECTORY_MODE, connect_ipc, listen_ipc,
+        publish, stage, staging_path,
     };
     use crate::close::close_codes;
     use crate::frame::Frame;
@@ -1225,82 +1217,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recycled_inode_identity_is_not_cleanup_authority() {
-        let address = Address::new();
-        let successor = listening(&address).await;
-        let scratch = Address::new();
-        let late = IpcListener {
-            listener: UnixListener::bind(scratch.path()).unwrap(),
-            path: address.path(),
-            // Deterministically model inode reuse without depending on the filesystem allocator.
-            inode: successor.inode,
-            max_frame_bytes: None,
-            accepted: Vec::new(),
-        };
-        late.close().await;
-        assert!(
-            address.path().exists(),
-            "a recycled identity cannot authorize unlinking the successor"
-        );
-        successor.close().await;
-    }
-
-    #[tokio::test]
     async fn closing_leaves_a_replacement_address_alone() {
         let address = Address::new();
-        // A's inode has to stay distinct from B's for the rest of this test to
-        // mean anything, and unlinking A's socket frees its inode number for
-        // B's `bind` to be handed straight back — CI has done exactly that. A
-        // hard link elsewhere keeps A's link count above zero past the unlink,
-        // so the number cannot be reused while this test still needs it. The
-        // link lives under its own `Address` so nothing extra sits in the
-        // directory `listen_ipc` stages beside.
-        let pin = Address::new();
-        let a_inode = {
-            let a = listening(&address).await;
-            let inode = a.inode;
-            std::fs::hard_link(address.path(), pin.path()).expect("A's inode to be pinned");
-            // A crash: the file descriptor closes without the unlink `close`
-            // performs, leaving a stale file behind — the same shape
-            // `a_stale_socket_file_is_replaced` relies on.
-            drop(a);
-            inode
-        };
-
+        let replaced = listening(&address).await;
         std::fs::remove_file(address.path())
             .expect("fixture owns all listeners and coordinates replacement");
-        let b = listen_ipc(address.path())
+        let successor = listen_ipc(address.path())
             .await
             .expect("explicitly freed address");
-        assert_ne!(
-            a_inode, b.inode,
-            "B must be a different socket for this test to mean anything"
-        );
 
-        // A's own handle, as it looked right before the crash: what a caller
-        // holding a stale `IpcListener` and calling `close()` late on it is.
-        // The `listener` field itself is irrelevant to what `close` decides —
-        // only `path` and `inode` are — so a throwaway socket fills it.
-        let scratch = Address::new();
-        let throwaway = UnixListener::bind(scratch.path()).expect("a throwaway socket to bind");
-        let late = IpcListener {
-            listener: throwaway,
-            path: address.path(),
-            inode: a_inode,
-            max_frame_bytes: None,
-            accepted: Vec::new(),
-        };
-        late.close().await;
+        // The path now belongs to the successor, whatever the late closer knew.
+        replaced.close().await;
 
-        assert!(
-            address.path().exists(),
-            "expected B's address to survive A's close, received NotFound"
-        );
         connect_ipc(address.path(), &ConnectDeadline::default())
             .await
-            .expect("B still accepts a connection");
-
-        b.close().await;
+            .expect("the successor still accepts a connection");
+        successor.close().await;
     }
 
     #[tokio::test]
