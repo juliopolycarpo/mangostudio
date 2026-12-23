@@ -9,6 +9,7 @@ import { getConfig, loadConfigForTest } from '../../../../src/lib/config';
 import {
   createProviderSecretService,
   isPlaceholderConfigSecretValue,
+  runExclusiveConfigFileWork,
   setProviderSecretSyncTtlForTest,
 } from '../../../../src/services/providers/core/secret-service';
 import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
@@ -21,6 +22,7 @@ function createMetadataHarness(initial: SecretMetadataRow[] = []) {
 
   return {
     listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
+    listConfigFileNames: () => Promise.resolve(rows.map(({ name }) => name)),
     upsertMetadata: (input: SecretMetadataInput) => {
       const nextRow: SecretMetadataRow = {
         id: input.id,
@@ -155,6 +157,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           secretStore: new InMemorySecretStore(),
           tomlFilePath: tomlPath,
           listMetadata: metadata.listMetadata,
+          listConfigFileNames: metadata.listConfigFileNames,
           upsertMetadata: metadata.upsertMetadata,
           deleteMetadata: metadata.deleteMetadata,
         }
@@ -199,6 +202,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: writeTempToml('[openai_api_keys]\nshared = "sk-live-shared-value-1111"\n'),
         listMetadata: metadata.listMetadata,
+        listConfigFileNames: metadata.listConfigFileNames,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -231,6 +235,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_api_keys]\nopenai-for-list = "sk-list-test-key-aaaa"\n'
         ),
         listMetadata: metadata.listMetadata,
+        listConfigFileNames: metadata.listConfigFileNames,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -265,6 +270,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_api_keys]\nreal-openai = "sk-live-updated-value-9876"\n'
         ),
         listMetadata: metadata.listMetadata,
+        listConfigFileNames: metadata.listConfigFileNames,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -307,6 +313,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
           '[openai_compatible_api_keys]\nopenrouter-key = "sk-live-compat-value-1234"\n'
         ),
         listMetadata: metadata.listMetadata,
+        listConfigFileNames: metadata.listConfigFileNames,
         upsertMetadata: metadata.upsertMetadata,
         deleteMetadata: metadata.deleteMetadata,
       }
@@ -315,5 +322,64 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
     await service.syncConfigFileConnectors('test-user');
 
     expect(metadata.getRows()).toEqual([]);
+  });
+});
+
+describe('runExclusiveConfigFileWork', () => {
+  it('holds back a sync until the row of a newly written key exists', async () => {
+    const metadata = createMetadataHarness();
+    const tomlPath = writeTempToml('');
+    const service = createProviderSecretService(
+      {
+        provider: 'openai',
+        tomlSection: 'openai_api_keys',
+        envVarPrefix: 'OPENAI_API_KEY',
+        validateFn: () => Promise.resolve(),
+      },
+      {
+        secretStore: new InMemorySecretStore(),
+        tomlFilePath: tomlPath,
+        listMetadata: metadata.listMetadata,
+        listConfigFileNames: metadata.listConfigFileNames,
+        upsertMetadata: metadata.upsertMetadata,
+        deleteMetadata: metadata.deleteMetadata,
+      }
+    );
+    const rowInsertable = Promise.withResolvers<void>();
+
+    const adding = runExclusiveConfigFileWork('openai', async () => {
+      writeFileSync(tomlPath, '[openai_api_keys]\nadded = "sk-live-added-value-1111"\n');
+      await rowInsertable.promise;
+      await metadata.upsertMetadata({
+        id: 'added-row',
+        name: 'added',
+        provider: 'openai',
+        configured: true,
+        source: 'config-file',
+        maskedSuffix: maskSecret('sk-live-added-value-1111'),
+        updatedAt: 1,
+        enabledModels: [],
+        userId: 'owner',
+      });
+    });
+    const syncing = service.syncConfigFileConnectors('other-user');
+    // Long enough for an unqueued sync to have read the file and inserted its row.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    rowInsertable.resolve();
+    await Promise.all([adding, syncing]);
+
+    expect(metadata.getRows().map(({ id, userId }) => ({ id, userId }))).toEqual([
+      { id: 'added-row', userId: 'owner' },
+    ]);
+  });
+
+  it('reports a failure to its caller and still runs the work behind it', async () => {
+    const failing = runExclusiveConfigFileWork('openai', () =>
+      Promise.reject(new Error('disk full'))
+    );
+    const next = runExclusiveConfigFileWork('openai', () => Promise.resolve('ran'));
+
+    await (expect(failing).rejects.toThrow('disk full') as unknown as Promise<void>);
+    expect(await next).toBe('ran');
   });
 });

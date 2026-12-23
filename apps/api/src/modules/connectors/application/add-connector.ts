@@ -10,6 +10,7 @@ import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
+import { runExclusiveConfigFileWork } from '../../../services/providers/core/secret-service';
 import { maskSecret } from '../../../utils/secrets';
 import { toConnector } from '../domain/connector';
 import {
@@ -75,23 +76,26 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
   const id = randomUUID();
   const timestamp = Date.now();
 
-  await persistSecret(id, body.name, provider, body.source, apiKey);
+  const store = async () => {
+    await persistSecret(id, body.name, provider, body.source, apiKey);
 
-  await upsertSecretMetadata({
-    id,
-    name: body.name,
-    provider,
-    configured: true,
-    source: body.source,
-    maskedSuffix: maskSecret(apiKey),
-    updatedAt: timestamp,
-    lastValidatedAt: timestamp,
-    enabledModels: [],
-    userId,
-    baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
-    organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
-    projectId: provider === 'openai' ? (body.projectId ?? null) : null,
-  });
+    await upsertSecretMetadata({
+      id,
+      name: body.name,
+      provider,
+      configured: true,
+      source: body.source,
+      maskedSuffix: maskSecret(apiKey),
+      updatedAt: timestamp,
+      lastValidatedAt: timestamp,
+      enabledModels: [],
+      userId,
+      baseUrl: provider === 'deepseek' ? body.baseUrl?.trim() || null : (body.baseUrl ?? null),
+      organizationId: provider === 'openai' ? (body.organizationId ?? null) : null,
+      projectId: provider === 'openai' ? (body.projectId ?? null) : null,
+    });
+  };
+  await (body.source === 'config-file' ? runExclusiveConfigFileWork(provider, store) : store());
 
   invalidateProviderModelCache(provider, userId);
   invalidateUnifiedCatalog(userId);
