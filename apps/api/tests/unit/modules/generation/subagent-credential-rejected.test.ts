@@ -16,13 +16,9 @@ import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../../src/services/providers/types';
+import { invalidateProviderRoutingCache } from '../../../../src/services/providers/core/provider-registry';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
   KEY_REJECTING_PROVIDER_TYPES,
   KeyRejectingProviderFake,
@@ -77,14 +73,11 @@ async function pinSubagentModel(model: string | undefined): Promise<void> {
   });
 }
 
-const replacedProviders = new Map<string, AIProvider>();
+const overrideProvider = useProviderOverride();
 
-/** Registers the fake in place of the real adapter, remembering the adapter to restore. */
+/** Registers the fake in place of the real adapter. */
 function installProvider(fake: KeyRejectingProviderFake): void {
-  if (!replacedProviders.has(fake.providerType)) {
-    replacedProviders.set(fake.providerType, getProvider(fake.providerType));
-  }
-  registerProvider(fake.asAIProvider());
+  overrideProvider(fake.asAIProvider());
 }
 
 beforeAll(async () => {
@@ -96,8 +89,6 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  for (const original of replacedProviders.values()) registerProvider(original);
-  replacedProviders.clear();
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
   invalidateProviderRoutingCache(USER_ID);
 });

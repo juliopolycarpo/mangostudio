@@ -300,6 +300,8 @@ próprio home nos testes de contenção de caminho), então não ficam atrás do
 O suporte da API vive em `apps/api/tests/support/`:
 
 - `harness/create-api-test-app.ts` — envolve plugins de rota em uma app Elysia mínima para testes via `app.handle()`
+- `providers/fake-agent-provider.ts` — `FakeAgentProvider` executa turnos de agente roteirizados, e
+  `useProviderOverride()` registra um fake para um teste e devolve o provider real
 - `mocks/` — colaboradores fake, como secret stores
 
 ### Frontend

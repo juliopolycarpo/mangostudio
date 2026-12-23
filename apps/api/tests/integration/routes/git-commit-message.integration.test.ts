@@ -14,21 +14,19 @@ import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider, TextGenerationRequest } from '../../../src/services/providers/types';
+import { getProvider } from '../../../src/services/providers/core/provider-registry';
+import type { TextGenerationRequest } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
 import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
 const tempDirs: string[] = [];
 const capturedRequests: TextGenerationRequest[] = [];
 let restoreAuth: (() => void) | null = null;
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 let providerOutput = '';
 
 async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
@@ -68,9 +66,8 @@ async function seedCommit(workdir: string): Promise<void> {
 }
 
 function installFakeProvider(): void {
-  previousProvider = getProvider('openai-compatible');
-  registerProvider({
-    ...previousProvider,
+  installProvider({
+    ...getProvider('openai-compatible'),
     warmup: () => Promise.resolve(),
     generateText: (request) => {
       capturedRequests.push(request);
@@ -112,8 +109,6 @@ function generateMessage(
 afterEach(async () => {
   restoreAuth?.();
   restoreAuth = null;
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   providerOutput = '';
   capturedRequests.length = 0;
   await Promise.all(
