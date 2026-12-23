@@ -12,6 +12,7 @@ import {
   listChatGeneratedImageFilenames,
   releaseGeneratedImageFiles,
 } from '../../generated-images/application/reclaim-generated-images';
+import { abortChatTurns } from '../../generation/application/active-turn-registry';
 import { deleteChat, verifyChatOwnership } from '../infrastructure/chat-repository';
 
 const logger = createDiagnosticLogger('delete-chat');
@@ -49,6 +50,10 @@ export async function deleteChatUseCase(
     void externalSessionManager.reapChat(input.chatId, 'cancelled-by-user').catch(() => undefined);
   }
   await deleteChat(input.chatId, input.userId, db);
+  // After the delete, so a turn that registers while it runs is stopped too; one
+  // that starts later finds no chat. Without this the turn, and any subagent it
+  // started, keeps calling the model and running tools with no way to stop it.
+  if (owned) abortChatTurns(input.chatId, input.userId, 'user_cancelled');
   // Every other tab still lists the chat until told otherwise. Announced as soon
   // as the delete commits, ahead of the blob collection below, which is
   // housekeeping and can fail without changing what the list shows. Skipped when

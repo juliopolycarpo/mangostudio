@@ -85,6 +85,27 @@ export function findActiveTurnByChat(chatId: string): ActiveTurnSnapshot | undef
   return undefined;
 }
 
+/**
+ * Aborts every live MangoStudio turn of a chat and returns how many there were.
+ * External turns are skipped: the external session manager ends those together
+ * with their vendor process.
+ *
+ * // Usage: abortChatTurns(chatId, userId, 'user_cancelled')
+ */
+export function abortChatTurns(
+  chatId: string,
+  userId: string,
+  reasonCode: TurnInterruptionReasonCode
+): number {
+  let aborted = 0;
+  for (const turn of activeTurns.values()) {
+    if (turn.chatId !== chatId || turn.userId !== userId || turn.external) continue;
+    turn.abort(reasonCode);
+    aborted += 1;
+  }
+  return aborted;
+}
+
 export function cancelActiveTurn(
   messageId: string,
   userId: string,
