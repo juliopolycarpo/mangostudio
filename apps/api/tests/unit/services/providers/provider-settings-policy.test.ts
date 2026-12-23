@@ -6,6 +6,7 @@ import {
 } from '@mangostudio/shared/app-settings';
 
 import {
+  buildGenerationConfig,
   buildProviderSettingsDescriptor,
   mergeProviderRuntimeSettings,
   normalizeProviderRuntimeSettings,
@@ -79,6 +80,32 @@ describe('provider settings policy', () => {
     expect(
       normalizeProviderRuntimeSettings('anthropic', { maxOutputTokens: 1_000_000 }).maxOutputTokens
     ).toBe(64_000);
+  });
+
+  it('builds a generation config that carries every setting a provider call reads', () => {
+    const settings = normalizeProviderRuntimeSettings('openai', {
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 900,
+      providerCompactionEnabled: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    });
+
+    expect(buildGenerationConfig(settings)).toEqual({
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 900,
+      enableProviderCompaction: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    });
+    expect(
+      buildGenerationConfig(settings, {
+        parallelToolCallsEnabled: false,
+        providerCompactionThreshold: 0.8,
+      })
+    ).toMatchObject({ parallelToolCallsEnabled: false, providerCompactionThreshold: 0.8 });
   });
 
   it('normalizes unsupported cursor efforts to medium', () => {

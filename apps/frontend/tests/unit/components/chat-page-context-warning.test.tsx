@@ -62,11 +62,7 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
     disabled: false,
     isGenerating: false,
     onStop: jest.fn(),
-    thinkingEnabled: false,
-    reasoningEffort: 'medium',
-    onThinkingToggle: jest.fn(),
-    onReasoningEffortChange: jest.fn(),
-    reasoningVisible: false,
+    thinking: null,
     contextInfo: {
       estimatedInputTokens: 90_000,
       contextLimit: 100_000,

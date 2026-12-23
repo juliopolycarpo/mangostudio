@@ -6,10 +6,10 @@ import type {
   ExternalThreadUsage,
 } from '@mangostudio/shared/external-agents';
 import type { ModelUnavailableDetails } from '@mangostudio/shared/generation';
-import type { ReasoningEffort } from '@mangostudio/shared/types';
 import type { WorkspaceSettings } from '@mangostudio/shared/workspaces';
 import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
 
+import type { ComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import type { ContextInfo, FallbackNotice } from '@/features/generation/types';
 import { lazyWorkdirPickerDialog } from '@/features/workspace/LazyWorkdirPickerDialog';
 import { WorkspaceRail } from '@/features/workspace/rail/WorkspaceRail';
@@ -33,11 +33,8 @@ interface ChatPageProps {
   disabled: boolean;
   isGenerating: boolean;
   onStop: () => void;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
-  onThinkingToggle: (enabled: boolean) => void;
-  onReasoningEffortChange: (effort: ReasoningEffort) => void;
-  reasoningVisible: boolean;
+  /** Null when the active model has no thinking to configure. */
+  thinking: ComposerThinking | null;
   contextInfo?: ContextInfo | null;
   /** Vendor-reported thread usage for the active chat; absent until a turn reports it. */
   threadUsage?: ExternalThreadUsage | null;
@@ -125,11 +122,7 @@ export function ChatPage({
   disabled,
   isGenerating,
   onStop,
-  thinkingEnabled,
-  reasoningEffort,
-  onThinkingToggle,
-  onReasoningEffortChange,
-  reasoningVisible,
+  thinking,
   contextInfo,
   threadUsage = null,
   fallbackNotice,
@@ -306,11 +299,7 @@ export function ChatPage({
               submitDisabled={contextControls.requiresDecision || turnsHeld}
               isGenerating={isGenerating}
               onStop={onStop}
-              thinkingEnabled={thinkingEnabled}
-              reasoningEffort={reasoningEffort}
-              onThinkingToggle={onThinkingToggle}
-              onReasoningEffortChange={onReasoningEffortChange}
-              reasoningVisible={reasoningVisible}
+              thinking={thinking}
               contextInfo={contextInfo}
               threadUsage={threadUsage}
               imageToolIntent={imageToolIntent}

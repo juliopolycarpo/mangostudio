@@ -162,23 +162,21 @@ async function getEffectiveBuiltInProfile(
   );
 }
 
+/**
+ * A built-in agent nobody saved. It carries no thinking, effort or iteration
+ * value: a value here would outrank the request and the provider's setting.
+ */
 async function synthesizeBuiltInProfile(
   db: Kysely<Database>,
   userId: string,
   agentId: BuiltInAgentId
 ): Promise<AgentProfile> {
-  const [appSettings, toolSettings] = await Promise.all([
-    getAppSettings(db, userId),
-    listToolSettingsDescriptors(db, userId),
-  ]);
+  const toolSettings = await listToolSettingsDescriptors(db, userId);
   const baseProfile = getBuiltInBaseProfile(agentId);
   const toolNames = toolSettings.tools.filter((tool) => tool.enabled).map((tool) => tool.name);
 
   return {
     ...baseProfile,
-    thinkingEnabled: appSettings.thinkingEnabled,
-    reasoningEffort: appSettings.reasoningEffort,
-    maxToolIterations: appSettings.maxToolIterations,
     toolNames,
     toolsEnabled: toolNames.length > 0,
   };

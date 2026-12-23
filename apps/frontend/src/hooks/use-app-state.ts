@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useRef } from 'react';
 
 import { useChats } from '@/features/chat/hooks/use-chats';
+import { useComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
 import { useTextGeneration } from '@/features/generation/hooks/use-text-generation';
 
@@ -24,7 +25,6 @@ export function useAppState() {
   const modelState = useActiveChatModel({
     catalog: catalog.catalog,
     isCatalogResolved: catalog.isResolved,
-    settings,
     currentTextModel: currentChat?.textModel,
   });
   const runnerSelection = useRunnerSelection({
@@ -34,6 +34,12 @@ export function useAppState() {
     defaultWorkdir: settings.workspaceSettings.defaultWorkdir,
     addRecentWorkdir: settings.addRecentWorkdir,
   });
+
+  // Unknown until the agents load: one of them may set the values itself.
+  const thinking = useComposerThinking(
+    runnerSelection.isAgentListLoading ? null : modelState.activeProvider,
+    runnerSelection.selectedAgent
+  );
 
   // What the chat itself stored, so a model picked for this repository is back
   // after a reload. The hub resolves the per-target default below this, so the
@@ -74,9 +80,8 @@ export function useAppState() {
     isModelResolving: modelState.isModelResolving,
     promptSettings: settings.promptSettings,
     optimistic,
-    thinkingEnabled: modelState.effectiveThinkingEnabled,
-    reasoningEffort: modelState.effectiveReasoningEffort,
-    maxToolIterations: modelState.effectiveMaxToolIterations,
+    thinkingEnabled: thinking?.enabled,
+    reasoningEffort: thinking?.effort,
     contextSettings: settings.contextSettings,
     chatTitleSettings: settings.chatTitleSettings,
     currentChatId: chats.currentChatId,
@@ -137,6 +142,7 @@ export function useAppState() {
     modelUnavailable: textGen.modelUnavailable,
     dismissModelUnavailable: textGen.dismissModelUnavailable,
     lockedProvider: modelState.lockedProvider,
+    thinking,
 
     setImageToolIntent: generationControls.setImageToolIntent,
     setSelectedAgentId: runnerSelection.setRunnerAgentId,

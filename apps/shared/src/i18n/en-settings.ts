@@ -70,9 +70,6 @@ export const messages: Pick<Messages, 'settings'> = {
         newChat: 'Continue in summarized chat',
         off: 'Turn prompts off',
       },
-      providerCompactionLabel: 'Allow provider-side compaction',
-      providerCompactionDescription:
-        'When supported, let the provider compact cursor-based state near your warning threshold.',
       warningThresholdLabel: 'Warning threshold',
       warningThresholdDescription:
         'Show compaction choices when context usage reaches this percentage of the window.',
@@ -150,7 +147,10 @@ export const messages: Pick<Messages, 'settings'> = {
         'While this is empty, the agent uses the "Default text system prompt" from the Prompts settings.',
       model: 'Model override',
       modelDefaultOption: 'Use the agent default model',
-      thinking: 'Enable thinking',
+      thinking: 'Thinking',
+      thinkingDefaultOption: 'Use the provider setting',
+      thinkingOn: 'On',
+      thinkingOff: 'Off',
       reasoningEffort: 'Reasoning effort',
       reasoningEffortDefaultOption: 'Use the provider default',
       reasoningEfforts: {
@@ -421,7 +421,7 @@ export const messages: Pick<Messages, 'settings'> = {
       reasoningEffortHint: 'How long the model reasons before it answers.',
       maxOutputTokens: 'Max output tokens',
       maxToolIterations: 'Max tool iterations',
-      maxToolIterationsHint: 'Overrides the global value on the Tools page.',
+      maxToolIterationsHint: 'The most tool-calling rounds the model may take in a single turn.',
       parallelToolCalls: 'Parallel tool calls',
       parallelToolCallsHint:
         'Let the model ask for several tools in one step instead of one at a time.',
@@ -459,10 +459,6 @@ export const messages: Pick<Messages, 'settings'> = {
       loadError: 'Failed to load tools',
       saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
-      maxToolIterationsLabel: 'Max tool iterations',
-      maxToolIterationsDescription:
-        'Upper bound on how many tool-calling rounds the model may take in a single turn.',
-      executionTitle: 'Execution',
       autoModelOption: 'Auto (first available)',
       letAiDecideQualityLabel: 'Let AI decide quality',
       letAiDecideQualityDescription:

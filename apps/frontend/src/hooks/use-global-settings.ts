@@ -5,14 +5,11 @@ import {
   type AppSettingsPutBody,
   type ChatTitleSettings,
   type ChatTitleStrategy,
-  clampMaxToolIterations,
   DEFAULT_APP_SETTINGS,
   DEFAULT_CHAT_TITLE_SETTINGS,
   DEFAULT_CONTEXT_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
   type ImageQuality,
-  MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
   mergeAppSettingsPatch,
   type MultiAgentSettings,
   normalizeAppSettings,
@@ -21,7 +18,6 @@ import {
 import type { ContextCompactionBehavior, ContextSettings } from '@mangostudio/shared/chat';
 import { DEFAULT_COMMIT_MESSAGE_PROMPT } from '@mangostudio/shared/git';
 import type { RuleFileSetting } from '@mangostudio/shared/prompt-rules';
-import type { ReasoningEffort } from '@mangostudio/shared/types';
 import {
   RECENT_WORKDIRS_MAX,
   type WorkspacePanelId,
@@ -52,13 +48,7 @@ import { rebaseAppSettingsDraft } from '@/features/settings/app/rebase-draft';
 import { useI18n } from '@/hooks/use-i18n';
 import { ApiError } from '@/lib/utils';
 
-export {
-  DEFAULT_CHAT_TITLE_SETTINGS,
-  DEFAULT_CONTEXT_SETTINGS,
-  DEFAULT_PROMPT_SETTINGS,
-  MAX_TOOL_ITERATIONS_MAX,
-  MAX_TOOL_ITERATIONS_MIN,
-};
+export { DEFAULT_CHAT_TITLE_SETTINGS, DEFAULT_CONTEXT_SETTINGS, DEFAULT_PROMPT_SETTINGS };
 
 const SETTINGS_SAVE_DEBOUNCE_MS = 300;
 
@@ -689,21 +679,6 @@ export function useGlobalSettings() {
         globalImageQuality: value as ImageQuality,
       }));
     },
-    thinkingEnabled: settings.thinkingEnabled,
-    setThinkingEnabled: (value: boolean) => {
-      saveSettings((current) => ({ ...current, thinkingEnabled: value }));
-    },
-    reasoningEffort: settings.reasoningEffort,
-    setReasoningEffort: (value: ReasoningEffort) => {
-      saveSettings((current) => ({ ...current, reasoningEffort: value }));
-    },
-    maxToolIterations: settings.maxToolIterations,
-    setMaxToolIterations: (value: number) => {
-      saveSettings((current) => ({
-        ...current,
-        maxToolIterations: clampMaxToolIterations(value),
-      }));
-    },
     contextSettings: settings.contextSettings,
     multiAgentSettings: settings.multiAgentSettings,
     workspaceSettings: settings.workspaceSettings,
@@ -726,8 +701,6 @@ export function useGlobalSettings() {
       updateContextSettings({ hardStopThreshold: value }),
     setPreferredSummaryModel: (value: string) =>
       updateContextSettings({ preferredSummaryModel: value }),
-    setProviderCompactionEnabled: (value: boolean) =>
-      updateContextSettings({ providerCompactionEnabled: value }),
     setMultiAgentEnabled: (value: boolean) => updateMultiAgentSettings({ enabled: value }),
     setTraceVisibility: (value: MultiAgentSettings['traceVisibility']) =>
       updateMultiAgentSettings({ traceVisibility: value }),

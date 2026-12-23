@@ -116,8 +116,6 @@ const LOCAL_REACHING_ROUTES: readonly LocalReachingRoute[] = [
   get('/api/environments/version-managers/nvm'),
   get('/api/environments/agents'),
   get('/api/environments/agents/claude'),
-  get('/api/settings/agents'),
-  get('/api/settings/agents/default'),
   get('/api/skills'),
   { method: 'PUT', path: () => '/api/settings/app', body: {} },
   get('/api/workspace/fs/'),
@@ -196,6 +194,20 @@ describe('routes that reach an unavailable Local environment', () => {
       `(runtimes retry): expected Retry-After in 1..${MAX_RETRY_AFTER_SECONDS} seconds | received: ${retried.headers.get('retry-after')}`
     ).toBe(true);
   });
+});
+
+describe('agent settings with Local unavailable', () => {
+  it.each(['/api/settings/agents', '/api/settings/agents/default'])(
+    'GET %s answers, because an agent holds nothing the machine decides',
+    async (path) => {
+      const response = await app.handle(new Request(`http://localhost${path}`));
+
+      expect(
+        response.status,
+        `(GET ${path}): expected status 200 | received: ${response.status} ${await response.text()}`
+      ).toBe(200);
+    }
+  );
 });
 
 describe('the sidebar git batch with Local unavailable', () => {

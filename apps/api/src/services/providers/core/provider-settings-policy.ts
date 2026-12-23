@@ -8,8 +8,10 @@ import type {
   ProviderSettingsDescriptor,
   ReasoningPolicy,
 } from '@mangostudio/shared/provider-settings';
-import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
+import { clampReasoningEffort, isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
+
+import type { GenerationConfig } from '../types';
 
 const PROVIDER_TYPES: ReadonlyArray<ProviderType> = [
   'gemini',
@@ -21,6 +23,15 @@ const PROVIDER_TYPES: ReadonlyArray<ProviderType> = [
   'chatgpt',
 ];
 
+/** Settings after normalization, which always fills these fields. */
+export type ResolvedProviderSettings = ProviderRuntimeSettings &
+  Required<
+    Pick<
+      ProviderRuntimeSettings,
+      'thinkingEnabled' | 'reasoningEffort' | 'maxToolIterations' | 'providerCompactionEnabled'
+    >
+  >;
+
 interface ProviderSettingsPolicy {
   displayName: string;
   reasoning: ReasoningPolicy;
@@ -29,7 +40,10 @@ interface ProviderSettingsPolicy {
   structuredOutputSupported: boolean;
   /** Highest limit a user may set, or null when the provider takes none. */
   maxOutputTokensLimit: number | null;
-  defaults: Omit<ProviderRuntimeSettings, 'provider'>;
+  defaults: Pick<
+    ResolvedProviderSettings,
+    'thinkingEnabled' | 'reasoningEffort' | 'maxToolIterations'
+  >;
 }
 
 const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
@@ -178,7 +192,7 @@ export function buildProviderSettingsDescriptor(
 export function normalizeProviderRuntimeSettings(
   provider: ProviderType,
   rawSettings: Partial<ProviderRuntimeSettings> | undefined
-): ProviderRuntimeSettings {
+): ResolvedProviderSettings {
   const policy = getProviderSettingsPolicy(provider);
   const defaults = policy.defaults;
   const reasoningEffort = normalizeReasoningEffort(provider, rawSettings?.reasoningEffort);
@@ -195,8 +209,7 @@ export function normalizeProviderRuntimeSettings(
     reasoningEffort,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
     maxToolIterations: normalizeToolIterations(rawSettings?.maxToolIterations),
-    providerCompactionEnabled:
-      rawSettings?.providerCompactionEnabled ?? defaults.providerCompactionEnabled ?? true,
+    providerCompactionEnabled: rawSettings?.providerCompactionEnabled ?? true,
     ...(policy.promptCachingSupported && rawSettings?.promptCachePreference
       ? { promptCachePreference: rawSettings.promptCachePreference }
       : {}),
@@ -210,28 +223,46 @@ export function mergeProviderRuntimeSettings(
   provider: ProviderType,
   savedSettings: Partial<ProviderRuntimeSettings> | undefined,
   requestSettings: Partial<ProviderRuntimeSettings>
-): ProviderRuntimeSettings {
+): ResolvedProviderSettings {
   return normalizeProviderRuntimeSettings(provider, {
     ...normalizeProviderRuntimeSettings(provider, savedSettings),
     ...requestSettings,
   });
 }
 
+/**
+ * The provider call options these settings ask for. Every turn builds its
+ * config here, so a setting added below reaches the main loop, the non-streamed
+ * reply and the subagents alike.
+ *
+ * @example
+ * buildGenerationConfig(runtimeSettings, { parallelToolCallsEnabled: false });
+ */
+export function buildGenerationConfig(
+  settings: ResolvedProviderSettings,
+  overrides: Partial<GenerationConfig> = {}
+): GenerationConfig {
+  return {
+    thinkingEnabled: settings.thinkingEnabled,
+    reasoningEffort: settings.reasoningEffort,
+    maxOutputTokens: settings.maxOutputTokens,
+    promptCachePreference: settings.promptCachePreference,
+    parallelToolCallsEnabled: settings.parallelToolCallsEnabled,
+    enableProviderCompaction: settings.providerCompactionEnabled,
+    ...overrides,
+  };
+}
+
 function normalizeReasoningEffort(
   provider: ProviderType,
   effort: ReasoningEffort | undefined
 ): ReasoningEffort {
-  const policy = getProviderSettingsPolicy(provider);
-  const requested = effort ?? policy.reasoning.defaultEffort;
-  if (policy.reasoning.supportedEfforts.includes(requested)) return requested;
-
-  if (provider === 'deepseek') return requested === 'max' || requested === 'xhigh' ? 'max' : 'high';
+  const { reasoning } = getProviderSettingsPolicy(provider);
+  const requested = effort ?? reasoning.defaultEffort;
   if (provider === 'cursor' && (requested === 'max' || requested === 'xhigh')) {
-    return policy.reasoning.defaultEffort;
+    return reasoning.defaultEffort;
   }
-  if (requested === 'max') return policy.reasoning.maxEffort ?? policy.reasoning.defaultEffort;
-  if (requested === 'xhigh') return policy.reasoning.maxEffort ?? 'high';
-  return policy.reasoning.defaultEffort;
+  return clampReasoningEffort(requested, reasoning);
 }
 
 function normalizeToolIterations(value: number | undefined): number {

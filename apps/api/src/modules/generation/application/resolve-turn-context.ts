@@ -277,8 +277,5 @@ function getRequestRuntimeSettings(
     ...(input.maxToolIterations !== undefined
       ? { maxToolIterations: input.maxToolIterations }
       : {}),
-    ...(input.contextSettings?.providerCompactionEnabled !== undefined
-      ? { providerCompactionEnabled: input.contextSettings.providerCompactionEnabled }
-      : {}),
   };
 }

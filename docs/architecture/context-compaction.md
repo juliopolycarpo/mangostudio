@@ -78,7 +78,7 @@ Stateful providers (OpenAI, Gemini) support server-side compaction:
 - **OpenAI** — `context_management` parameter with `compact_threshold`. Automatically compacts the conversation server-side when the threshold is reached.
 - **Gemini** — Built-in interaction compaction handled transparently by the API.
 
-Provider-side compaction is enabled by default and can be disabled per-request via `contextSettings.providerCompactionEnabled`.
+Provider-side compaction is enabled by default and can be turned off per provider in Settings → Providers (`providerCompactionEnabled`). Subagents follow the same setting. A request that still sends `contextSettings.providerCompactionEnabled` is accepted and the field is ignored.
 
 ## Context Policy Functions
 
@@ -103,13 +103,12 @@ The curated model table uses this lookup priority:
 
 Users can configure compaction behavior in Settings → Context:
 
-| Setting                     | Default         | Purpose                                                                     |
-| --------------------------- | --------------- | --------------------------------------------------------------------------- |
-| `compactionBehavior`        | `ask`           | `ask`, `auto_compact_current_chat`, `continue_with_summary_new_chat`, `off` |
-| `warningThreshold`          | `0.85`          | Warning ratio                                                               |
-| `dangerThreshold`           | `0.92`          | Danger ratio                                                                |
-| `hardStopThreshold`         | `0.97`          | Hard-stop ratio                                                             |
-| `preferredSummaryModel`     | `current_model` | Summary model selection                                                     |
-| `providerCompactionEnabled` | `true`          | Provider compaction preference                                              |
+| Setting                 | Default         | Purpose                                                                     |
+| ----------------------- | --------------- | --------------------------------------------------------------------------- |
+| `compactionBehavior`    | `ask`           | `ask`, `auto_compact_current_chat`, `continue_with_summary_new_chat`, `off` |
+| `warningThreshold`      | `0.85`          | Warning ratio                                                               |
+| `dangerThreshold`       | `0.92`          | Danger ratio                                                                |
+| `hardStopThreshold`     | `0.97`          | Hard-stop ratio                                                             |
+| `preferredSummaryModel` | `current_model` | Summary model selection                                                     |
 
 Canonical fields: `ContextSettingsSchema` in `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` in `apps/shared/src/app-settings/defaults.ts`.

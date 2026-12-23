@@ -112,7 +112,6 @@ export const DEFAULT_CONTEXT_SETTINGS: ContextSettings = {
   dangerThreshold: 0.92,
   hardStopThreshold: 0.97,
   preferredSummaryModel: 'current_model',
-  providerCompactionEnabled: true,
 };
 
 export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
@@ -331,10 +330,6 @@ export function normalizeContextSettings(value: unknown): ContextSettings {
       typeof value.preferredSummaryModel === 'string' && value.preferredSummaryModel.length > 0
         ? value.preferredSummaryModel
         : DEFAULT_CONTEXT_SETTINGS.preferredSummaryModel,
-    providerCompactionEnabled:
-      typeof value.providerCompactionEnabled === 'boolean'
-        ? value.providerCompactionEnabled
-        : DEFAULT_CONTEXT_SETTINGS.providerCompactionEnabled,
   };
 }
 

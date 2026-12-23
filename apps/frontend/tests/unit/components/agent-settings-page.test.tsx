@@ -7,7 +7,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { chatCapabilitiesQueryOptions } from '../../../src/features/chat/hooks/use-chat-capabilities';
 import { AgentSettingsPage } from '../../../src/features/settings/agents/components/AgentSettingsPage';
 import { AgentToolPicker } from '../../../src/features/settings/agents/components/AgentToolPicker';
-import { act, fireEvent, render, screen, within } from '../../support/harness/render';
+import { act, fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
+import { chooseOption } from '../../support/harness/select';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const AGENTS_RESPONSE = {
@@ -176,6 +177,35 @@ describe('AgentSettingsPage', () => {
 
     await user.type(screen.getByLabelText('System prompt'), 'Be brief.');
     expect(screen.queryByText(hint)).not.toBeInTheDocument();
+  });
+
+  it('shows unset thinking as the provider setting, and saves only a chosen value', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+    fetchScenario.respondWithJson('PUT', '/api/settings/agents/default', {
+      body: AGENTS_RESPONSE.agents.find((agent) => agent.id === 'default'),
+    });
+    const savedBodies = () =>
+      fetchScenario.fetchMock.mock.calls
+        .filter(([, init]) => init?.method === 'PUT')
+        .map(([, init]) => JSON.parse(init?.body as string) as Record<string, unknown>);
+
+    render(<AgentSettingsPage />);
+    await user.click(await screen.findByRole('radio', { name: /default/i }));
+    expect(screen.getByRole('combobox', { name: 'Thinking' })).toHaveTextContent(
+      'Use the provider setting'
+    );
+
+    await user.type(screen.getByLabelText('System prompt'), 'Be brief.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(savedBodies()).toHaveLength(1));
+    expect(savedBodies()[0]).not.toHaveProperty('thinkingEnabled');
+
+    await chooseOption('Thinking', 'Off');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(savedBodies()).toHaveLength(2));
+    expect(savedBodies()[1]).toMatchObject({ thinkingEnabled: false });
   });
 
   it('does not render markdown controls for built-in agents', async () => {

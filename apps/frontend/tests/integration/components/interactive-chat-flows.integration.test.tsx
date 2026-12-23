@@ -165,7 +165,6 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
     } as unknown as GenerationOptions['optimistic'],
     thinkingEnabled: true,
     reasoningEffort: 'medium',
-    maxToolIterations: 5,
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
     chatTitleSettings: { ...DEFAULT_CHAT_TITLE_SETTINGS, autoRenameEnabled: false },
     currentChatId: chatId,

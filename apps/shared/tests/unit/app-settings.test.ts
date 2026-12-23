@@ -307,7 +307,6 @@ describe('normalizeContextSettings', () => {
       dangerThreshold: 0.8,
       hardStopThreshold: 0.9,
       preferredSummaryModel: 'gpt-4o',
-      providerCompactionEnabled: false,
     };
     expect(normalizeContextSettings(input)).toEqual({
       ...input,
@@ -325,6 +324,7 @@ describe('normalizeContextSettings', () => {
         dangerThreshold: 'high',
         hardStopThreshold: 'high',
         preferredSummaryModel: 123,
+        // Retired: stored by an older release, dropped on read.
         providerCompactionEnabled: 'yes',
       })
     ).toEqual(DEFAULT_CONTEXT_SETTINGS);

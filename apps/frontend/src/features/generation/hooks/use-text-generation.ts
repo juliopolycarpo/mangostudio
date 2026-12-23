@@ -123,9 +123,9 @@ interface UseTextGenerationOptions {
   isModelResolving?: boolean;
   promptSettings?: PromptSettings;
   optimistic: ReturnType<typeof useOptimisticMessages>;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
-  maxToolIterations: number;
+  /** Both undefined while unknown: the hub then applies the provider's setting. */
+  thinkingEnabled?: boolean;
+  reasoningEffort?: ReasoningEffort;
   contextSettings: ContextSettings;
   chatTitleSettings: ChatTitleSettings;
   currentChatId: string | null;
@@ -314,7 +314,6 @@ export function useTextGeneration({
   optimistic,
   thinkingEnabled,
   reasoningEffort,
-  maxToolIterations,
   contextSettings,
   chatTitleSettings,
   currentChatId,
@@ -733,7 +732,6 @@ export function useTextGeneration({
                   promptSettings,
                   thinkingEnabled,
                   reasoningEffort,
-                  maxToolIterations,
                   contextSettings,
                   toolIntent,
                   // Vendor ids, not MangoStudio's: a Codex model and one of that
@@ -908,7 +906,6 @@ export function useTextGeneration({
       queryClient,
       thinkingEnabled,
       reasoningEffort,
-      maxToolIterations,
       contextSettings,
       chatTitleSettings,
       getAgentSelection,

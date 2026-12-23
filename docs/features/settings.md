@@ -173,6 +173,14 @@ Use the schema-derived `ProviderRuntimeSettings` from `@mangostudio/shared/provi
 
 `maxOutputTokens` is sent with each agent turn. For Anthropic it covers thinking as well: the thinking budget takes at most half of the limit, and thinking is left out under 2048. ChatGPT takes no limit, so its descriptor has `maxOutputTokensLimit: null` and the settings page hides the field.
 
+A turn takes thinking, reasoning effort and the tool iteration limit from the first of these that sets a value:
+
+1. The selected agent, when the user saved a value on it.
+2. The request (`thinkingEnabled`, `reasoningEffort`, `maxToolIterations`).
+3. The provider's setting.
+
+A built-in agent nobody saved carries none of the three. The other fields, provider compaction included, come from the provider's setting. `buildGenerationConfig()` turns the result into the provider call options for streamed turns, `/api/respond` and subagents.
+
 ## Tool Settings
 
 Controls which tools are enabled and their parameter values per user.

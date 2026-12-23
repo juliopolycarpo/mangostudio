@@ -233,10 +233,10 @@ assertType<Equals<Extract<ErrorStatuses<ConnectorAddResponse>, 502 | 503>, 502 |
 assertType<
   Equals<ErrorStatuses<SkillsListResponse>, InheritedHookStatus | 404 | 500 | 503 | 504>
 >();
-assertType<Equals<ErrorStatuses<AgentGetResponse>, 401 | 404 | 409 | 422 | 500 | 503>>();
+assertType<Equals<ErrorStatuses<AgentGetResponse>, 401 | 404 | 409 | 422 | 500>>();
 assertType<Equals<ErrorStatuses<RuleFilePreviewResponse>, 401 | 404 | 422 | 500>>();
 assertType<ErrorBodyIsApiError<SkillsListResponse, 403 | 404 | 422 | 500 | 503>>();
-assertType<ErrorBodyIsApiError<AgentGetResponse, 404 | 409 | 500 | 503>>();
+assertType<ErrorBodyIsApiError<AgentGetResponse, 404 | 409 | 500>>();
 // Its 422 is Elysia's own body validation, a `ValidationProblem`, so only the
 // handler's statuses are checked here.
 assertType<ErrorBodyIsApiError<RuleFilePreviewResponse, 404 | 500>>();

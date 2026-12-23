@@ -171,6 +171,14 @@ Use `ProviderRuntimeSettings`, derivado do schema em `@mangostudio/shared/provid
 
 `maxOutputTokens` vai em cada turno de agente. Na Anthropic o limite inclui o raciocínio: o orçamento de raciocínio usa no máximo metade dele, e abaixo de 2048 o raciocínio é omitido. O ChatGPT não aceita limite, então seu descriptor traz `maxOutputTokensLimit: null` e a página de configurações esconde o campo.
 
+Um turno usa o raciocínio, o esforço de raciocínio e o limite de iterações de tools do primeiro destes que define um valor:
+
+1. O agente selecionado, quando o usuário salvou um valor nele.
+2. A requisição (`thinkingEnabled`, `reasoningEffort`, `maxToolIterations`).
+3. A configuração do provedor.
+
+Um agente embutido que ninguém salvou não carrega nenhum dos três. Os outros campos, incluindo a compactação pelo provedor, vêm da configuração do provedor. `buildGenerationConfig()` transforma o resultado nas opções da chamada ao provedor em turnos com streaming, em `/api/respond` e em subagentes.
+
 ## Tool Settings
 
 Controlam quais tools ficam habilitadas e quais valores de parâmetro cada usuário usa.

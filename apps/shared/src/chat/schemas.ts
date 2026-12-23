@@ -196,7 +196,8 @@ export const ContextSettingsSchema = Type.Object({
   dangerThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   hardStopThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),
   preferredSummaryModel: Type.String(),
-  providerCompactionEnabled: Type.Boolean(),
+  /** Retired: open tabs still send it, nothing reads it. The provider's own setting decides. */
+  providerCompactionEnabled: Type.Optional(Type.Boolean()),
 });
 
 export type ContextSettings = Static<typeof ContextSettingsSchema>;

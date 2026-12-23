@@ -2,7 +2,7 @@
  * Integration tests for tools settings page.
  */
 
-import { describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
@@ -74,7 +74,6 @@ describe('ToolSettingsPage integration', () => {
   const scenarioImplementation = fetchScenario.fetchMock.getMockImplementation();
   if (!scenarioImplementation) throw new Error('Expected the fetch scenario implementation');
   const defaultFetch = scenarioImplementation;
-  const setMaxToolIterations = jest.fn();
 
   function holdFirstTimeoutSave() {
     fetchScenario.respondWithJson('GET', '/api/settings/tools', {
@@ -136,9 +135,7 @@ describe('ToolSettingsPage integration', () => {
         return defaultFetch(input, init);
       }
       fetchScenario.fetchMock.mockImplementation(respondToToolSave);
-      render(
-        <ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />
-      );
+      render(<ToolSettingsPage />);
       const input = await screen.findByRole('spinbutton', { name: 'Timeout' });
       useFakeTimers();
       fireEvent.change(input, { target: { value: '100' } });
@@ -182,9 +179,7 @@ describe('ToolSettingsPage integration', () => {
     it(`keeps a committed return to the prior value when the pending save settles with ${status}`, async () => {
       const { pending, writes } = holdFirstTimeoutSave();
       try {
-        render(
-          <ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />
-        );
+        render(<ToolSettingsPage />);
         const input = await screen.findByRole('spinbutton', { name: 'Timeout' });
         useFakeTimers();
         fireEvent.change(input, { target: { value: '100' } });
@@ -237,9 +232,7 @@ describe('ToolSettingsPage integration', () => {
         staleTime: Infinity,
         queryFn: () => invalidationGate.promise,
       });
-      return (
-        <ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />
-      );
+      return <ToolSettingsPage />;
     }
 
     try {
@@ -283,9 +276,7 @@ describe('ToolSettingsPage integration', () => {
   it('waits for a pending parameter save after toggling the tool off and on', async () => {
     const { pending, writes } = holdFirstTimeoutSave();
     try {
-      render(
-        <ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />
-      );
+      render(<ToolSettingsPage />);
       const input = await screen.findByRole('spinbutton', { name: 'Timeout' });
       const toggle = screen.getByRole('switch', { name: 'Current date and time' });
       useFakeTimers();
@@ -323,7 +314,7 @@ describe('ToolSettingsPage integration', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
     expect(screen.getByText('System')).toBeInTheDocument();
@@ -338,7 +329,7 @@ describe('ToolSettingsPage integration', () => {
       body: TOOLS_RESPONSE,
     });
 
-    render(<ToolSettingsPage maxToolIterations={10} setMaxToolIterations={setMaxToolIterations} />);
+    render(<ToolSettingsPage />);
 
     await screen.findByText('Current date and time');
 

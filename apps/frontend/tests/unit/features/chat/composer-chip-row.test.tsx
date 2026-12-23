@@ -21,9 +21,6 @@ import { render } from '../../../support/harness/render';
 function renderRow(overrides: Partial<ComposerChipRowProps> = {}) {
   const props: ComposerChipRowProps = {
     isExternalRunner: true,
-    thinkingEnabled: false,
-    reasoningEffort: 'medium',
-    reasoningVisible: false,
     activeModel: null,
     selectedAgentId: 'default',
     isAgentListLoading: false,
@@ -146,10 +143,15 @@ describe('ComposerChipRow — phone summary', () => {
         'MangoStudio',
         {
           isExternalRunner: false,
-          reasoningVisible: true,
-          thinkingEnabled: true,
-          onThinkingToggle: jest.fn(),
-          onReasoningEffortChange: jest.fn(),
+          thinking: {
+            enabled: true,
+            effort: 'medium',
+            efforts: ['low', 'medium', 'high'],
+            enabledSetByAgent: false,
+            effortSetByAgent: false,
+            onToggle: jest.fn(),
+            onEffortChange: jest.fn(),
+          },
         },
       ],
     ] as const)('sit between slots, never inside a chip, for the %s runner', (_, overrides) => {

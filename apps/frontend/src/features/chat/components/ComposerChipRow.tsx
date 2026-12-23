@@ -29,7 +29,7 @@ import type {
   ExternalThreadUsage,
 } from '@mangostudio/shared/external-agents';
 import type { CoreMessages } from '@mangostudio/shared/i18n';
-import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
+import type { ProviderType } from '@mangostudio/shared/types';
 import { ChevronDown } from 'lucide-react';
 import { Fragment, type ReactNode, useState } from 'react';
 
@@ -38,6 +38,7 @@ import { ThinkingToggle } from '@/components/layout/ThinkingToggle';
 import { ChipSelect } from '@/components/ui/ChipSelect';
 import { ContextRing } from '@/components/ui/ContextRing';
 import { LockedChip } from '@/components/ui/LockedChip';
+import type { ComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import {
   ExternalComposerControls,
   hasExternalComposerControls,
@@ -57,11 +58,8 @@ export interface ComposerChipRowProps {
   disabled?: boolean;
   isGenerating?: boolean;
   isExternalRunner: boolean;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
-  onThinkingToggle?: (enabled: boolean) => void;
-  onReasoningEffortChange?: (effort: ReasoningEffort) => void;
-  reasoningVisible: boolean;
+  /** Absent or null when the active model has no thinking to configure. */
+  thinking?: ComposerThinking | null;
   contextInfo?: ContextInfo | null;
   threadUsage?: ExternalThreadUsage | null;
   activeModel: string | null;
@@ -267,23 +265,8 @@ function buildChips(props: ComposerChipRowProps, t: CoreMessages): Chip[] {
 
   // MangoStudio's own thinking control. An external agent's effort comes from
   // its vendor's per-model catalog instead.
-  if (
-    !props.isExternalRunner &&
-    props.reasoningVisible &&
-    props.onThinkingToggle &&
-    props.onReasoningEffortChange
-  ) {
-    chips.push({
-      key: 'thinking',
-      node: (
-        <ThinkingToggle
-          enabled={props.thinkingEnabled}
-          effort={props.reasoningEffort}
-          onToggle={props.onThinkingToggle}
-          onEffortChange={props.onReasoningEffortChange}
-        />
-      ),
-    });
+  if (!props.isExternalRunner && props.thinking) {
+    chips.push({ key: 'thinking', node: <ThinkingToggle {...props.thinking} /> });
   }
 
   if (props.contextInfo) {

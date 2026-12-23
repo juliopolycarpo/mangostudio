@@ -9,6 +9,7 @@ import { executeMcpTool } from '../../../services/mcp/tool-bridge';
 import { isMcpToolName } from '../../../services/mcp/tool-naming';
 import { ProviderCredentialRejectedError } from '../../../services/providers/core/provider-credential-rejected';
 import { resolveProviderTypeForModel } from '../../../services/providers/core/provider-registry';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type {
   AgentTurnRequest,
@@ -260,13 +261,7 @@ export async function runSubagentStreamLoop(
       providerState,
       signal: input.signal,
       modelCapabilities: resolvedModel.capabilities,
-      generationConfig: {
-        thinkingEnabled: runtime.runtimeSettings.thinkingEnabled ?? true,
-        reasoningEffort: runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxOutputTokens: runtime.runtimeSettings.maxOutputTokens,
-        promptCachePreference: runtime.runtimeSettings.promptCachePreference,
-        parallelToolCallsEnabled: runtime.runtimeSettings.parallelToolCallsEnabled,
-      },
+      generationConfig: buildGenerationConfig(runtime.runtimeSettings),
     })) {
       assertSubagentActive(input.signal);
       // Reasoning arrives per token. The stored trace is embedded in the parent
@@ -563,13 +558,9 @@ async function streamSubagentSummarizeTurn(input: {
       providerState: input.providerState,
       signal: input.signal,
       modelCapabilities: input.modelCapabilities,
-      generationConfig: {
-        thinkingEnabled: input.runtime.runtimeSettings.thinkingEnabled ?? true,
-        reasoningEffort: input.runtime.runtimeSettings.reasoningEffort ?? 'medium',
-        maxOutputTokens: input.runtime.runtimeSettings.maxOutputTokens,
-        promptCachePreference: input.runtime.runtimeSettings.promptCachePreference,
+      generationConfig: buildGenerationConfig(input.runtime.runtimeSettings, {
         parallelToolCallsEnabled: false,
-      },
+      }),
     })) {
       if (input.signal.aborted) break;
       if (event.type === 'assistant_text_delta') {

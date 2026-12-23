@@ -44,18 +44,22 @@ describe('InputBar — chat-only composer', () => {
   // this asserts was unreachable from inside the toggle.
   it('offers no thinking chip when the active model has no reasoning to configure', () => {
     const { unmount } = renderInputBar({
-      reasoningVisible: false,
-      onThinkingToggle: jest.fn(),
-      onReasoningEffortChange: jest.fn(),
+      thinking: null,
     });
 
     expect(screen.queryByRole('button', { name: 'Reasoning' })).toBeNull();
     unmount();
 
     renderInputBar({
-      reasoningVisible: true,
-      onThinkingToggle: jest.fn(),
-      onReasoningEffortChange: jest.fn(),
+      thinking: {
+        enabled: false,
+        effort: 'medium',
+        efforts: ['low', 'medium', 'high'],
+        enabledSetByAgent: false,
+        effortSetByAgent: false,
+        onToggle: jest.fn(),
+        onEffortChange: jest.fn(),
+      },
     });
 
     expect(screen.getByRole('button', { name: 'Reasoning' })).toBeInTheDocument();

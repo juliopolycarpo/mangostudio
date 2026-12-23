@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import Value from 'typebox/value';
 
 import {
+  clampReasoningEffort,
   DEPRECATED_PROVIDERS,
   isDeprecatedModelId,
   isDeprecatedProvider,
@@ -10,6 +11,33 @@ import {
   ReasoningEffortSchema,
   UpdateProviderRuntimeSettingsBodySchema,
 } from '../../src/provider-settings';
+
+describe('clampReasoningEffort', () => {
+  const policy = {
+    supportedEfforts: ['low', 'medium', 'high'],
+    defaultEffort: 'medium',
+    maxEffort: 'high',
+  } as const;
+
+  it('keeps an effort the provider takes', () => {
+    expect(clampReasoningEffort('low', policy)).toBe('low');
+  });
+
+  it('lowers the two highest efforts to the most the provider takes', () => {
+    expect(clampReasoningEffort('xhigh', policy)).toBe('high');
+    expect(clampReasoningEffort('max', policy)).toBe('high');
+  });
+
+  it('uses the default for any other effort the provider lacks', () => {
+    expect(
+      clampReasoningEffort('low', {
+        supportedEfforts: ['high', 'max'],
+        defaultEffort: 'high',
+        maxEffort: 'max',
+      })
+    ).toBe('high');
+  });
+});
 
 describe('provider settings contracts', () => {
   it('accepts every shared reasoning effort', () => {

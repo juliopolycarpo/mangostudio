@@ -1,11 +1,6 @@
 /**
- * The composer's effort chip has to name the effort that is actually set.
- *
- * `ReasoningEffort` has five values and provider settings offers all of them
- * against the provider's own `supportedEfforts`; this chip offers three. The
- * gap is deliberate — it has no policy to filter against — but rounding an
- * effort it does not offer down to the nearest one it does made the chip report
- * a setting nobody chose.
+ * The composer's effort chip offers the efforts the provider takes, and states
+ * a value the selected agent sets instead of offering to change it.
  */
 
 import { describe, expect, it, jest } from 'bun:test';
@@ -20,6 +15,9 @@ function renderToggle(overrides: Partial<React.ComponentProps<typeof ThinkingTog
   const props: React.ComponentProps<typeof ThinkingToggle> = {
     enabled: true,
     effort: 'medium',
+    efforts: ['low', 'medium', 'high'],
+    enabledSetByAgent: false,
+    effortSetByAgent: false,
     onToggle: jest.fn(),
     onEffortChange: jest.fn(),
     ...overrides,
@@ -42,10 +40,32 @@ describe('ThinkingToggle', () => {
     expect(screen.getByRole('combobox', { name: 'Effort' })).toHaveTextContent('effort:Medium');
   });
 
-  it('names an effort set outside the three it offers instead of rounding it down', () => {
-    renderToggle({ effort: 'xhigh' });
+  it('offers the efforts the provider takes and no others', async () => {
+    const user = userEvent.setup();
+    renderToggle({ effort: 'max', efforts: ['high', 'max'] });
 
-    expect(screen.getByRole('combobox', { name: 'Effort' })).toHaveTextContent('Extra high');
+    const chip = screen.getByRole('combobox', { name: 'Effort' });
+    expect(chip).toHaveTextContent('Maximum');
+    await user.click(chip);
+
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'High',
+      'Maximum',
+    ]);
+  });
+
+  it('states values the agent sets, and says where to change them', () => {
+    renderToggle({
+      enabled: true,
+      effort: 'high',
+      enabledSetByAgent: true,
+      effortSetByAgent: true,
+    });
+
+    expect(screen.queryByRole('button', { name: 'Reasoning' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Effort' })).toBeNull();
+    expect(screen.getByText('High')).toBeInTheDocument();
+    expect(screen.getAllByText(/set by the selected agent/i)).toHaveLength(2);
   });
 
   it('reports a picked effort to the caller', async () => {
