@@ -86,6 +86,37 @@ pub struct RuntimeDefinition {
 }
 
 impl RuntimeDefinition {
+    /// A definition with what every runtime must name, and the common answer
+    /// for the rest: `--version`, unparsed versions dropped, nothing searched
+    /// beyond `PATH`, no shared or PowerShell names. Override with struct
+    /// update.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// const GIT: RuntimeDefinition = RuntimeDefinition {
+    ///     well_known_dirs: well_known_git_directories,
+    ///     ..RuntimeDefinition::new(RuntimeId::Git, &["git"], parse_git_version)
+    /// };
+    /// ```
+    pub(crate) const fn new(
+        id: super::types::RuntimeId,
+        binary_names: &'static [&'static str],
+        parse_version: fn(&str) -> Option<SemVer>,
+    ) -> Self {
+        Self {
+            id,
+            binary_names,
+            version_args: &["--version"],
+            parse_version,
+            keep_unparsed_version: false,
+            well_known_dirs: |_| Vec::new(),
+            shared_binary_names: &[],
+            parse_shared_version: None,
+            windows_powershell_script_names: &[],
+        }
+    }
+
     /// Identifies an ambiguous executable name, such as Cursor's `/usr/bin/agent`.
     pub(crate) fn shares_binary_name(&self, path: &str) -> bool {
         !self.shared_binary_names.is_empty()

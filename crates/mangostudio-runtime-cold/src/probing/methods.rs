@@ -47,7 +47,7 @@ use super::detection::runtime_definitions::{
 use super::detection::types::{
     AgentAuthSignal, ConsumerVersionRequirement, MinimumRuntimeVersion, RuntimeFinding,
     RuntimeFindingCode, RuntimeHealth, RuntimeId, RuntimeInstallation, RuntimeOrigin,
-    RuntimeStatus, VersionManagerId, VersionManagerStatus, finding_params, wire_str,
+    RuntimeStatus, VersionManagerId, VersionManagerStatus, wire_str,
 };
 use super::detection::version_manager_support::ManagedVersionFileSystem;
 use super::detection::winget_ownership::{WingetOwnership, mark_winget_owned_node_installations};
@@ -696,11 +696,10 @@ fn map_runtime_findings(
         .cloned()
         .map(|finding| {
             if finding.code == RuntimeFindingCode::NotFound {
-                RuntimeFinding {
-                    code: RuntimeFindingCode::CliNotInstalled,
-                    params: finding_params(&[("targetId", wire_str(&target_id))]),
-                    severity: None,
-                }
+                RuntimeFinding::new(
+                    RuntimeFindingCode::CliNotInstalled,
+                    &[("targetId", wire_str(&target_id))],
+                )
             } else {
                 finding
             }
@@ -728,14 +727,13 @@ fn append_location_findings(findings: &mut Vec<RuntimeFinding>, locations: &[Loc
         if !reported_paths.insert(path.clone()) {
             continue;
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::LocationUnwritable,
-            params: finding_params(&[
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::LocationUnwritable,
+            &[
                 ("locationId", location.id.to_string()),
                 ("path", path.clone()),
-            ]),
-            severity: None,
-        });
+            ],
+        ));
     }
 }
 
@@ -800,11 +798,10 @@ async fn describe_self_agent(
 
     let mut findings = Vec::new();
     if !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -901,22 +898,20 @@ async fn describe_external_agent(
         .iter()
         .any(|finding| finding.code == RuntimeFindingCode::CliNotInstalled);
     if cli_installed && !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     if cli_installed
         && config_home_exists
         && !auth.authenticated
         && auth.auth_signal != AgentAuthSignal::Unknown
     {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::NotAuthenticated,
-            params: finding_params(&[("targetId", wire_str(&target_id))]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::NotAuthenticated,
+            &[("targetId", wire_str(&target_id))],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -986,6 +981,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::probing::detection::types::finding_params;
     use crate::test_support::scratch_dir;
     use mangostudio_runtime_core::serve::runtime_contract;
 

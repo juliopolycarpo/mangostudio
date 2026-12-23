@@ -301,17 +301,17 @@ pub fn create_managed_version_findings(
     if let Some(default_alias) = default_alias
         && current_version.is_none()
     {
-        let mut params = BTreeMap::new();
-        params.insert("manager".to_string(), wire_str(&manager));
-        params.insert("defaultAlias".to_string(), default_alias.to_string());
+        let mut params = vec![
+            ("manager", wire_str(&manager)),
+            ("defaultAlias", default_alias.to_string()),
+        ];
         if let Some(default_version) = default_version {
-            params.insert("defaultVersion".to_string(), default_version.to_string());
+            params.push(("defaultVersion", default_version.to_string()));
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ManagedButNotOnPath,
-            params: Some(params),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ManagedButNotOnPath,
+            &params,
+        ));
     }
 
     for version in versions {
@@ -322,14 +322,13 @@ pub fn create_managed_version_findings(
         ) {
             continue;
         }
-        let mut params = BTreeMap::new();
-        params.insert("version".to_string(), version.version.clone());
-        params.insert("ltsStatus".to_string(), wire_str(&version.lts_status));
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::OutdatedLts,
-            params: Some(params),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::OutdatedLts,
+            &[
+                ("version", version.version.clone()),
+                ("ltsStatus", wire_str(&version.lts_status)),
+            ],
+        ));
     }
     findings
 }

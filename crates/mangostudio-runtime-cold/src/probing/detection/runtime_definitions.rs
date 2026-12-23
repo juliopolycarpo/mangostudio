@@ -180,70 +180,35 @@ fn well_known_winget_directories(env: &PathEnv) -> Vec<String> {
 
 /// Node.js.
 pub const NODE_RUNTIME_DEFINITION: RuntimeDefinition = RuntimeDefinition {
-    id: RuntimeId::Node,
-    binary_names: &["node"],
-    version_args: &["--version"],
-    parse_version: parse_node_version,
-    keep_unparsed_version: false,
     well_known_dirs: well_known_node_directories,
-    shared_binary_names: &[],
-    parse_shared_version: None,
-    windows_powershell_script_names: &[],
+    ..RuntimeDefinition::new(RuntimeId::Node, &["node"], parse_node_version)
 };
 
 /// Bun.
 pub const BUN_RUNTIME_DEFINITION: RuntimeDefinition = RuntimeDefinition {
-    id: RuntimeId::Bun,
-    binary_names: &["bun"],
-    version_args: &["--version"],
-    parse_version: parse_bun_version,
-    keep_unparsed_version: false,
     well_known_dirs: well_known_bun_directories,
-    shared_binary_names: &[],
-    parse_shared_version: None,
-    windows_powershell_script_names: &[],
+    ..RuntimeDefinition::new(RuntimeId::Bun, &["bun"], parse_bun_version)
 };
 
 /// fnm — the second helper-managed Node manager; win32-installable,
 /// unlike nvm.
 pub const FNM_RUNTIME_DEFINITION: RuntimeDefinition = RuntimeDefinition {
-    id: RuntimeId::Fnm,
-    binary_names: &["fnm"],
-    version_args: &["--version"],
-    parse_version: parse_fnm_version,
-    keep_unparsed_version: false,
     well_known_dirs: well_known_fnm_directories,
-    shared_binary_names: &[],
-    parse_shared_version: None,
-    windows_powershell_script_names: &[],
+    ..RuntimeDefinition::new(RuntimeId::Fnm, &["fnm"], parse_fnm_version)
 };
 
 /// git — probed as a prerequisite for the Windows recipes; never
 /// installed by MangoStudio.
 pub const GIT_RUNTIME_DEFINITION: RuntimeDefinition = RuntimeDefinition {
-    id: RuntimeId::Git,
-    binary_names: &["git"],
-    version_args: &["--version"],
-    parse_version: parse_git_version,
-    keep_unparsed_version: false,
     well_known_dirs: well_known_git_directories,
-    shared_binary_names: &[],
-    parse_shared_version: None,
-    windows_powershell_script_names: &[],
+    ..RuntimeDefinition::new(RuntimeId::Git, &["git"], parse_git_version)
 };
 
 /// winget — probed as a prerequisite for the Windows recipes; never
 /// installed by MangoStudio.
 pub const WINGET_RUNTIME_DEFINITION: RuntimeDefinition = RuntimeDefinition {
-    id: RuntimeId::Winget,
-    binary_names: &["winget"],
-    version_args: &["--version"],
-    parse_version: parse_winget_version,
-    keep_unparsed_version: false,
     well_known_dirs: well_known_winget_directories,
-    shared_binary_names: &[],
-    parse_shared_version: None,
-    windows_powershell_script_names: &[],
+    ..RuntimeDefinition::new(RuntimeId::Winget, &["winget"], parse_winget_version)
 };
 
 #[cfg(test)]

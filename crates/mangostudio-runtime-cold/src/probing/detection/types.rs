@@ -390,48 +390,6 @@ pub struct ConsumerVersionRequirement {
     pub enabled: bool,
 }
 
-/// A `major`/`minor`/`patch` floor, shared by [`MinimumRuntimeVersion`] and
-/// [`ConsumerVersionRequirement`] so
-/// `crate::probing::detection::duplicate_analysis`'s private `is_below_floor`
-/// helper can compare a parsed [`SemVer`] against either without
-/// duplicating the comparison.
-pub trait VersionFloor {
-    /// The floor's major version.
-    fn major(&self) -> u32;
-    /// The floor's minor version.
-    fn minor(&self) -> u32;
-    /// The floor's patch version, defaulting to `0` when unset — mirroring
-    /// `apps/shared/src/environments/detection/duplicate-analysis.ts`'s
-    /// `right.patch ?? 0`.
-    fn patch(&self) -> u32 {
-        0
-    }
-}
-
-impl VersionFloor for MinimumRuntimeVersion {
-    fn major(&self) -> u32 {
-        self.major
-    }
-    fn minor(&self) -> u32 {
-        self.minor
-    }
-    fn patch(&self) -> u32 {
-        self.patch.unwrap_or(0)
-    }
-}
-
-impl VersionFloor for ConsumerVersionRequirement {
-    fn major(&self) -> u32 {
-        self.major
-    }
-    fn minor(&self) -> u32 {
-        self.minor
-    }
-    fn patch(&self) -> u32 {
-        self.patch.unwrap_or(0)
-    }
-}
-
 /// One binary [`crate::probing::detection::binary_scan::scan_runtime`]
 /// found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,6 +440,25 @@ pub struct RuntimeFinding {
     /// This finding's severity. `None` reads as [`RuntimeFindingSeverity::Warn`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<RuntimeFindingSeverity>,
+}
+
+impl RuntimeFinding {
+    /// A finding with no severity of its own, which reads as
+    /// [`RuntimeFindingSeverity::Warn`].
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let finding = RuntimeFinding::new(RuntimeFindingCode::NotFound, &[("runtime", "node".into())]);
+    /// assert_eq!(finding.severity, None);
+    /// ```
+    pub(crate) fn new(code: RuntimeFindingCode, params: &[(&str, String)]) -> Self {
+        Self {
+            code,
+            params: finding_params(params),
+            severity: None,
+        }
+    }
 }
 
 /// Why `auto` lands on the installation it does when a process is spawned.
@@ -593,7 +570,10 @@ pub struct VersionManagerStatus {
 mod tests {
     use regex::Regex;
 
-    use super::{LtsStatus, RuntimeId, SemVer, VersionManagerId, finding_params, wire_str};
+    use super::{
+        LtsStatus, RuntimeFinding, RuntimeFindingCode, RuntimeId, SemVer, VersionManagerId,
+        finding_params, wire_str,
+    };
 
     #[test]
     fn wire_str_spells_each_id_the_way_the_wire_does() {
@@ -625,6 +605,15 @@ mod tests {
         assert_eq!(params.len(), 2);
         assert_eq!(params["runtime"], "node");
         assert_eq!(params["path"], "/bin/node");
+    }
+
+    #[test]
+    fn a_new_finding_carries_its_params_and_no_severity() {
+        let finding =
+            RuntimeFinding::new(RuntimeFindingCode::NotFound, &[("runtime", "node".into())]);
+        assert_eq!(finding.code, RuntimeFindingCode::NotFound);
+        assert_eq!(finding.params.expect("always Some")["runtime"], "node");
+        assert_eq!(finding.severity, None);
     }
 
     #[test]
