@@ -169,7 +169,7 @@ fn every_typescript_manifest_parses_as_the_same_set() {
         )
         .unwrap();
         assert_eq!(
-            format!("{}\n", manifest.to_json().to_pretty()),
+            format!("{}\n", manifest.to_pretty()),
             written,
             "expected Rust to write TypeScript's exact bytes for {backup_id}"
         );
