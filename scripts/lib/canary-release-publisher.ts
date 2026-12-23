@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 
 import type { GhCommandResult } from './canary-github';
@@ -9,6 +8,7 @@ import {
   verifyCanaryReleasePublication,
 } from './canary-release';
 import { type CanaryVisibilityOptions, CanaryVisibilityWindow } from './canary-visibility';
+import { sha256OfBytes } from './script-guards';
 
 /** Local approved assets; reads and upload paths refer to the same staged files. */
 export interface CanaryReleaseAssetStore {
@@ -152,7 +152,7 @@ async function verifyLocalAsset(
     );
   }
   const bytes = await store.read(asset.name);
-  const digest = createHash('sha256').update(bytes).digest('hex');
+  const digest = sha256OfBytes(bytes);
   if (bytes.byteLength !== asset.size || digest !== asset.sha256) {
     throw new Error(
       `Local canary asset mismatch ${asset.name}: expected size=${asset.size} sha256=${asset.sha256}; received size=${bytes.byteLength} sha256=${digest}`

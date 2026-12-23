@@ -24,20 +24,13 @@
  */
 
 import { rm } from 'node:fs/promises';
-import { arch, cpus, platform, release, totalmem } from 'node:os';
 import { resolve } from 'node:path';
-
-import { Session } from '@mangostudio/protocol';
-import { spawnPort } from '@mangostudio/protocol/spawn';
-import {
-  RUNTIME_CONTRACT_NAME,
-  RUNTIME_CONTRACT_VERSION,
-} from '@mangostudio/shared/runtime-contract';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { info, log } from '../lib/log';
 import { materializeFixture, planFixture } from './library-fixture';
+import { hostEnvironment, peakRssKb, withRuntime } from './runtime-session';
 
 const REQUEST_TIMEOUT_MS = 300_000;
 const HANDSHAKE_TIMEOUT_MS = 60_000;
@@ -63,13 +56,10 @@ interface ScanSample {
   readonly invalidReasons: Record<string, number>;
 }
 
-/** The child's peak resident set in MiB from `/proc/<pid>/status`, or null off Linux. */
+/** The child's peak resident set in MiB, or null off Linux. */
 async function peakRssMiB(pid: number): Promise<number | null> {
-  const status = await Bun.file(`/proc/${pid}/status`)
-    .text()
-    .catch(() => '');
-  const kib = /^VmHWM:\s+(\d+) kB/m.exec(status)?.[1];
-  return kib === undefined ? null : Math.round((Number(kib) / 1024) * 10) / 10;
+  const kb = await peakRssKb(pid);
+  return kb === null ? null : Math.round((kb / 1024) * 10) / 10;
 }
 
 interface ScanEntry {
@@ -89,24 +79,12 @@ function summarizeScan(result: { entries?: readonly ScanEntry[] }) {
 
 async function scanOnce(binary: string, root: string): Promise<ScanSample> {
   const home = `${root}/home`;
-  const peer = spawnPort({
-    argv: [binary, '--stdio'],
-    env: {
-      ...(process.env as Record<string, string>),
-      HOME: home,
-      USERPROFILE: home,
-      MANGO_HOME: `${root}/mango-home`,
-    },
-  });
-  if (peer.pid === undefined) {
-    fatal(`could not start ${binary}: ${peer.stderrTail().trim() || 'no pid assigned'}`);
-  }
-  const session = new Session(peer.port, {
-    peer: { name: 'mangostudio-bench', version: 'bench', role: 'hub' },
-    capabilities: { contracts: { [RUNTIME_CONTRACT_NAME]: RUNTIME_CONTRACT_VERSION } },
+  const child = {
+    binary,
+    env: { HOME: home, USERPROFILE: home, MANGO_HOME: `${root}/mango-home` },
     handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
-  });
-  try {
+  };
+  return await withRuntime(child, async (session, pid) => {
     await session.ready;
     const startedAt = performance.now();
     const result = await session.request(
@@ -117,16 +95,10 @@ async function scanOnce(binary: string, root: string): Promise<ScanSample> {
     const scanMs = performance.now() - startedAt;
     return {
       scanMs,
-      peakRssMiB: await peakRssMiB(peer.pid),
+      peakRssMiB: await peakRssMiB(pid),
       ...summarizeScan(result as { entries?: readonly ScanEntry[] }),
     };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}\nRuntime stderr:\n${peer.stderrTail().trim().slice(-2_000)}`);
-  } finally {
-    session.closeNow();
-    await peer.terminate();
-  }
+  });
 }
 
 async function generate(scenario: string, dir: string, count?: string, links?: string) {
@@ -150,14 +122,11 @@ async function scan(binary: string, dir: string, runsValue: string | undefined) 
   for (let run = 0; run < runs; run += 1) samples.push(await scanOnce(binary, dir));
   const hashes = new Set(samples.map((sample) => sample.resultSha256));
   const rss = samples.map((sample) => sample.peakRssMiB);
-  const cpu = cpus();
   console.log(
     JSON.stringify(
       {
         environment: {
-          os: `${platform()} ${release()} ${arch()}`,
-          cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-          memoryGiB: Math.round(totalmem() / 2 ** 30),
+          ...hostEnvironment(),
           binary,
         },
         runs,

@@ -998,6 +998,6 @@ test('rejects an approval artifact digest and job timestamp that are malformed, 
   const timestampCase = await fixture();
   addApproval(timestampCase.deps, timestampCase.payload).job.started_at = '2026-11-04 10:00:00';
   await expect(loadCanaryApproval(source, VERSION, EXECUTION, timestampCase.deps)).rejects.toThrow(
-    'Invalid approval start: expected canonical UTC ISO timestamp; received "2026-11-04 10:00:00"'
+    'approval start: expected UTC ISO timestamp; received "2026-11-04 10:00:00"'
   );
 });

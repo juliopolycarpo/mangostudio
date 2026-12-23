@@ -3,6 +3,7 @@
 
 import {
   type GithubFetch,
+  githubRequestHeaders,
   GitHubRetry,
   malformedResponse,
   parseJsonReply,
@@ -60,18 +61,16 @@ const REPEATABLE_METHODS = new Set(['GET', 'PATCH']);
  * @example const api = new GithubNativeWatchApi('owner/repo', process.env.GITHUB_TOKEN ?? '');
  */
 export class GithubNativeWatchApi implements NativeWatchApi {
+  private readonly headers: Readonly<Record<string, string>>;
   private readonly root: string;
 
   constructor(
     repository: string,
-    private readonly token: string,
+    token: string,
     private readonly request: GithubFetch = fetch,
     private readonly retry: GitHubRetry = new GitHubRetry()
   ) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\/[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(repository)) {
-      throw new Error(`Invalid repository ${JSON.stringify(repository)}; expected owner/repo`);
-    }
-    if (!token) throw new Error('Invalid GITHUB_TOKEN ""; expected a nonempty Actions token');
+    this.headers = githubRequestHeaders(repository, token, '2022-11-28');
     this.root = `https://api.github.com/repos/${repository}`;
   }
 
@@ -89,9 +88,7 @@ export class GithubNativeWatchApi implements NativeWatchApi {
         redirect: 'error',
         signal: AbortSignal.timeout(NATIVE_WATCH_REQUEST_TIMEOUT_MS),
         headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${this.token}`,
-          'x-github-api-version': '2022-11-28',
+          ...this.headers,
           ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
         },
         body: payload === undefined ? undefined : JSON.stringify(payload),

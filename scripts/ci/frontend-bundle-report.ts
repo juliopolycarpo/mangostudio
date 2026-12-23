@@ -25,6 +25,7 @@ import { dirname, join, posix } from 'node:path';
 
 import { listDistFiles } from '@mangostudio/shared/utils/dist-files';
 
+import { parseScriptArgs } from '../lib/args';
 import { ROOT_DIR } from '../lib/config';
 
 const DEFAULT_DIST_DIR = join(ROOT_DIR, 'apps/frontend/dist');
@@ -415,58 +416,29 @@ export function parseBundleReport(source: string, path: string): BundleReport {
   return parsed;
 }
 
-const VALUE_FLAGS = ['--dist', '--baseline', '--out', '--builder', '--metafile'] as const;
-const BOOLEAN_FLAGS = ['--json'] as const;
 const USAGE =
   'Usage: bun ./scripts/ci/frontend-bundle-report.ts [--dist <dir>] [--baseline <file>] [--builder <name>] [--metafile <file>] [--json] [--out <file>]';
 
-function flagValue(argv: readonly string[], name: string): string | undefined {
-  const index = argv.indexOf(name);
-  if (index === -1) return undefined;
-  const value = argv[index + 1];
-  if (!value || value.startsWith('--')) throw new Error(`${name} needs a value`);
-  return value;
-}
-
-/**
- * Reject anything not in the two flag lists.
- *
- * `flagValue` looks a flag up by name, so an unrecognised one is simply never
- * read — and the failure that produces is silent and wrong in the same
- * direction the report exists to detect. `--baselien path.json` yields a full
- * table in which every row reads `new` and the totals show no delta: the
- * migration instrument reporting a clean diff against nothing.
- */
-function assertKnownFlags(argv: readonly string[]): void {
-  const valueFlags: readonly string[] = VALUE_FLAGS;
-  const booleanFlags: readonly string[] = BOOLEAN_FLAGS;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index] ?? '';
-    // Skip the flag's value too; `flagValue` is what checks one is present.
-    if (valueFlags.includes(arg)) {
-      index += 1;
-      continue;
-    }
-    if (booleanFlags.includes(arg)) continue;
-    throw new Error(`Unknown argument: ${arg}\n${USAGE}`);
-  }
-}
-
 if (import.meta.main) {
-  const argv = process.argv.slice(2);
-  assertKnownFlags(argv);
-  const distDir = flagValue(argv, '--dist') ?? DEFAULT_DIST_DIR;
-  const baselinePath = flagValue(argv, '--baseline');
-  const outPath = flagValue(argv, '--out');
+  const { flags, values } = parseScriptArgs(
+    {
+      booleanFlags: ['--json'],
+      valueFlags: ['--dist', '--baseline', '--out', '--builder', '--metafile'],
+    },
+    USAGE
+  );
+  const distDir = values['--dist'] ?? DEFAULT_DIST_DIR;
+  const baselinePath = values['--baseline'];
+  const outPath = values['--out'];
 
   // The JSON report describes one build; the diff lives only in the table. Rather
   // than emit JSON that silently ignored a baseline the caller asked for, say so.
-  if (baselinePath && argv.includes('--json')) {
+  if (baselinePath && flags['--json']) {
     throw new Error('--json reports a single build; drop --baseline or drop --json.');
   }
 
   const report = await measureBundle(distDir, {
-    builder: flagValue(argv, '--builder') ?? 'bun',
+    builder: values['--builder'] ?? 'bun',
     capturedAt: new Date().toISOString().slice(0, 10),
   });
 
@@ -479,7 +451,7 @@ if (import.meta.main) {
     process.stderr.write(`Wrote ${report.totals.files} files to ${outPath}\n`);
   }
 
-  if (argv.includes('--json')) {
+  if (flags['--json']) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
   } else {
     process.stdout.write(renderBundleReport(report, baseline));
@@ -487,10 +459,9 @@ if (import.meta.main) {
 
   // The build script drops a metafile next to dist; a Vite dist has none, so the
   // check reports itself as skipped rather than silently passing.
-  const metafilePath =
-    flagValue(argv, '--metafile') ?? join(dirname(distDir), 'dist-metafile.json');
+  const metafilePath = values['--metafile'] ?? join(dirname(distDir), 'dist-metafile.json');
   const metafileFile = Bun.file(metafilePath);
-  if (!argv.includes('--json')) {
+  if (!flags['--json']) {
     if (await metafileFile.exists()) {
       const metafile = (await metafileFile.json()) as Parameters<typeof findDuplicatedModules>[0];
       process.stdout.write(`\n${renderDuplicatedModules(findDuplicatedModules(metafile))}\n`);

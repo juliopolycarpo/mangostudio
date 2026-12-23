@@ -1,6 +1,6 @@
-#!/usr/bin/env bun
 // Stage one canary pre-release's asset set: every platform archive plus a
 // curated set of raw hub+runtime pairs, under their built sha-stamped names.
+// `scripts/ci/stage-approved-canary.ts` is the command that runs it.
 
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,35 +13,11 @@ import {
   createReleaseAssetPlan,
   selectCanaryAssets,
 } from '../lib/release-assets';
-import {
-  assertNoUnexpectedArguments,
-  error,
-  header,
-  info,
-  parseArgs,
-  requiredEnv,
-  success,
-} from '../lib/runner';
 import { sha256OfFile } from '../lib/script-guards';
 
 /** Names the provenance of one canary build; see `canary-manifest.json` below. */
 const MANIFEST_NAME = 'canary-manifest.json';
 const MANIFEST_SCHEMA_VERSION = 1;
-
-const printHelp = (): never => {
-  console.log(`Usage: bun ./scripts/release/stage-canary-assets.ts [flags]
-
-Copies the canary asset set out of the built release assets and writes
-${MANIFEST_NAME} plus SHA256SUMS.
-
-Flags:
-  --version <v>        Built canary version, tag and asset names (default: $VERSION)
-  --source-sha <sha>   Commit the build came from (default: $SOURCE_SHA)
-  --in <dir>           Built release assets (default: release-assets)
-  --out <dir>          Staging directory to write (default: github-canary-assets)
-  --help               Show this help message`);
-  process.exit(0);
-};
 
 interface PairAsset {
   readonly asset: string;
@@ -181,31 +157,4 @@ function writeChecksums(outDir: string, assetNames: readonly string[]): void {
     .sort((a, b) => a.localeCompare(b))
     .map((name) => `${sha256OfFile(join(outDir, name))}  ${name}`);
   writeFileSync(join(outDir, 'SHA256SUMS'), `${lines.join('\n')}\n`);
-}
-
-function main(): void {
-  const { flags, values, positional } = parseArgs({
-    valueFlags: ['--version', '--source-sha', '--in', '--out'],
-  });
-  if (flags['--help']) printHelp();
-  assertNoUnexpectedArguments(positional);
-
-  const version = values['--version'] ?? requiredEnv('VERSION');
-  const sourceSha = values['--source-sha'] ?? requiredEnv('SOURCE_SHA');
-  const inDir = values['--in'] ?? join(ROOT_DIR, 'release-assets');
-  const outDir = values['--out'] ?? join(ROOT_DIR, 'github-canary-assets');
-
-  header('Stage canary release assets');
-  const staged = stageCanaryAssets({ version, sourceSha, inDir, outDir });
-  info(`Curated raw pairs: ${CANARY_PAIR_PLATFORMS.join(', ')}`);
-  success(`Staged ${staged.length} assets (plus SHA256SUMS) in ${outDir}`);
-}
-
-if (import.meta.main) {
-  try {
-    main();
-  } catch (caught) {
-    error(caught instanceof Error ? caught.message : String(caught));
-    process.exit(1);
-  }
 }

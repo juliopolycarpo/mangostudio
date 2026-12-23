@@ -112,10 +112,37 @@ export function mapFilesToWorkspaces(files: string[]): {
 }
 
 /** Merge-base with origin/main, falling back to HEAD~1 outside a tracked branch. */
-export function resolveDefaultBase(): string {
+export function resolveDefaultBase(cwd?: string): string {
   try {
-    return git(['merge-base', 'HEAD', 'origin/main']).trim();
+    return git(['merge-base', 'HEAD', 'origin/main'], cwd).trim();
   } catch {
     return 'HEAD~1';
   }
+}
+
+/** The files a `--staged` or `--changed` run is scoped to. */
+export interface ScopedFiles {
+  readonly files: string[];
+  /** Names the selection in messages: "No staged files". */
+  readonly label: 'staged' | 'changed';
+}
+
+/**
+ * The files a run is scoped to by its flags, or null when it is not scoped.
+ * `--staged` wins over `--changed`, whose base is `--base` or the default one.
+ *
+ * @example
+ * selectScopedFiles({ '--staged': true }, {}); // { files: ['apps/api/src/app.ts'], label: 'staged' }
+ */
+export function selectScopedFiles(
+  flags: Readonly<Record<string, boolean>>,
+  values: Readonly<Record<string, string>>,
+  cwd?: string
+): ScopedFiles | null {
+  if (flags['--staged']) return { files: getStagedFiles(cwd), label: 'staged' };
+  if (flags['--changed']) {
+    const base = values['--base'] ?? resolveDefaultBase(cwd);
+    return { files: getChangedFiles(base, cwd), label: 'changed' };
+  }
+  return null;
 }

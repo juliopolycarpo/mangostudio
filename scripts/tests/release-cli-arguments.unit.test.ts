@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { filterBinaryTargets, releaseArchiveFileName } from '../lib/release-targets';
 import { useScratchDirs } from './support/scratch-dirs';
 
 const makeDir = useScratchDirs();
@@ -65,5 +66,30 @@ describe.each(['update-homebrew.ts', 'update-scoop.ts'])('%s arguments', (script
 
   test('--help exits 0', () => {
     expect(runReleaseScript(script, ['--help']).exitCode).toBe(0);
+  });
+
+  test('renders the file from the release assets directory', () => {
+    const directory = makeDir('mango-release-manifest-');
+    const out = join(directory, 'nested', 'rendered');
+    const digest = 'a'.repeat(64);
+    const sums = filterBinaryTargets()
+      .map((target) => `${digest}  ${releaseArchiveFileName('1.2.3', target)}\n`)
+      .join('');
+    writeFileSync(join(directory, 'SHA256SUMS'), sums);
+
+    const { exitCode, output } = runReleaseScript(script, [
+      '--version',
+      '1.2.3',
+      '--sums',
+      directory,
+      '--out',
+      out,
+    ]);
+
+    expect(output).toContain(`for v1.2.3 written to ${out}`);
+    expect(exitCode).toBe(0);
+    const rendered = readFileSync(out, 'utf8');
+    expect(rendered).toContain(digest);
+    expect(rendered).toContain('1.2.3');
   });
 });

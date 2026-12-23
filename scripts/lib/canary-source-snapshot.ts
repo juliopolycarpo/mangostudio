@@ -1,5 +1,11 @@
 import type { CanaryApprovalApi } from './canary-approval';
-import { type CanarySource, canarySourceRunsQuery, selectCanarySource } from './canary-source';
+import {
+  type CanarySource,
+  canarySourceRunsQuery,
+  sameCanarySource,
+  selectCanarySource,
+} from './canary-source';
+import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver, normalizeVersion } from './release-version';
 import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
 
@@ -153,8 +159,8 @@ export async function resolveCanarySourceSnapshot(
   );
   if (historical.run_number !== current.run_number)
     throw new Error('Invalid source producer history: expected original canary run number');
-  const started = timestamp(original.started_at, 'source job start');
-  const completed = timestamp(original.completed_at, 'source job completion');
+  const started = parseGitHubTimestamp(original.started_at, 'source job start');
+  const completed = parseGitHubTimestamp(original.completed_at, 'source job completion');
   if (completed < started)
     throw new Error('Invalid source job timestamps: expected ordered interval');
   const artifactName = `canary-source-${execution.runId}-${attempt}`;
@@ -171,7 +177,7 @@ export async function resolveCanarySourceSnapshot(
   const association = requireJsonRecord(artifact.workflow_run, 'source artifact workflow_run');
   requirePositiveSafeInteger(association.repository_id, 'snapshot repository ID');
   requirePositiveSafeInteger(association.head_repository_id, 'snapshot head repository ID');
-  const created = timestamp(artifact.created_at, 'snapshot upload');
+  const created = parseGitHubTimestamp(artifact.created_at, 'snapshot upload');
   if (
     association.id !== execution.runId ||
     association.repository_id !== repositoryId ||
@@ -216,7 +222,7 @@ export async function resolveCanarySourceSnapshot(
   );
   assertCiRepositories(ci, execution.repository, repositoryId);
   const verified = selectCanarySource([ci], execution.repository, snapshot.source.workflowId);
-  if (!sameSource(snapshot.source, verified))
+  if (!sameCanarySource(snapshot.source, verified))
     throw new Error(
       'Invalid saved CI selection: expected exact successful historical run, attempt and metadata'
     );
@@ -264,7 +270,7 @@ export function writeCanarySourceSnapshot(
       identity.executionRevision
     );
     if (
-      !sameSource(snapshot.source, source) ||
+      !sameCanarySource(snapshot.source, source) ||
       snapshot.version !== identity.version ||
       snapshot.channel !== identity.channel
     )
@@ -432,20 +438,6 @@ function assertCiRepositories(raw: unknown, repository: string, id: number): voi
   )
     throw new Error('Invalid selected CI repository: expected current repository IDs and names');
 }
-function sameSource(left: CanarySource, right: CanarySource): boolean {
-  return (
-    [
-      'repository',
-      'sourceSha',
-      'runId',
-      'runAttempt',
-      'runNumber',
-      'workflowId',
-      'workflowPath',
-      'runUrl',
-    ] as const
-  ).every((key) => left[key] === right[key]);
-}
 async function workflow(
   deps: CanarySourceSnapshotDependencies,
   base: string,
@@ -463,22 +455,6 @@ async function get(deps: CanarySourceSnapshotDependencies, path: string): Promis
 }
 function ok(status: number, name: string): void {
   if (status !== 200) throw new Error(`Snapshot ${name}: expected HTTP200; received HTTP${status}`);
-}
-function timestamp(value: unknown, name: string): number {
-  if (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
-  ) {
-    const parsed = Date.parse(value);
-    if (
-      Number.isFinite(parsed) &&
-      new Date(parsed).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value)
-    )
-      return parsed;
-  }
-  throw new Error(
-    `Invalid ${name}: expected canonical UTC ISO timestamp; received ${JSON.stringify(value)}`
-  );
 }
 function unavailable(attempt: number, reason: string): Error {
   return new Error(

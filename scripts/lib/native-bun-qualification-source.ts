@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
 import { readFile, readlink } from 'node:fs/promises';
 import { join } from 'node:path';
+
+import { sha256OfBytes } from './script-guards';
 
 interface SourceFileSeal {
   readonly path: string;
@@ -211,14 +212,14 @@ export async function sealNativeSource(root: string): Promise<SourceSeal> {
       mode: match[1],
       object: match[2],
       bytes: bytes.length,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256: sha256OfBytes(bytes),
     });
   }
   return {
     head: head.trim(),
     tree: tree.trim(),
     status,
-    sha256: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
+    sha256: sha256OfBytes(JSON.stringify(files)),
     files,
   };
 }
@@ -226,7 +227,7 @@ export async function sealNativeSource(root: string): Promise<SourceSeal> {
 /** Hash the exact executable supplied to the test command. @example await sealNativeArtifact('/out/runtime'); */
 export async function sealNativeArtifact(path: string): Promise<ArtifactSeal> {
   const bytes = await readFile(path);
-  return { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { path, bytes: bytes.length, sha256: sha256OfBytes(bytes) };
 }
 
 /** Compare seals without allowing a clean normalized git status to hide byte changes. @example nativeSourceChanged(before, after); */

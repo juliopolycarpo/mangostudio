@@ -52,6 +52,26 @@ export function nearestRank(sorted: readonly number[], quantile: number): number
   return sorted[rank - 1] as number;
 }
 
+export interface InterquartileSpread {
+  readonly p25: number;
+  readonly p75: number;
+  readonly iqr: number;
+}
+
+/**
+ * Nearest-rank quartiles, rounded like the summary, so the range names measured samples.
+ *
+ * @example
+ * interquartileSpread([1, 2, 3, 4]); // { p25: 1, p75: 3, iqr: 2 }
+ */
+export function interquartileSpread(samples: readonly number[]): InterquartileSpread {
+  if (samples.length === 0) throw new Error('expected at least one sample | received: []');
+  const sorted = [...samples].sort((left, right) => left - right);
+  const p25 = nearestRank(sorted, 0.25);
+  const p75 = nearestRank(sorted, 0.75);
+  return { p25: round(p25), p75: round(p75), iqr: round(p75 - p25) };
+}
+
 function medianOf(sorted: readonly number[]): number {
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[middle] as number;

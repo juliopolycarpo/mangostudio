@@ -5,12 +5,12 @@ import { join } from 'node:path';
 
 import {
   GLOB_PATTERNS,
-  parseCandidate,
   prepareWorkload,
   REQUEST_SCENARIOS,
   textOfSize,
   treePaths,
 } from '../bench/runtime-requests';
+import { parseCandidate } from '../bench/runtime-session';
 
 describe('runtime-requests benchmark fixtures', () => {
   it('builds unique tree paths with the expected count and both directory shapes', () => {

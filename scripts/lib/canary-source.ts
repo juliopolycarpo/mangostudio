@@ -12,6 +12,26 @@ export interface CanarySource {
   readonly runUrl: string;
 }
 
+const CANARY_SOURCE_FIELDS = Object.keys({
+  runId: true,
+  runAttempt: true,
+  runNumber: true,
+  sourceSha: true,
+  repository: true,
+  workflowId: true,
+  workflowPath: true,
+  runUrl: true,
+} satisfies Record<keyof CanarySource, true>) as (keyof CanarySource)[];
+
+/**
+ * Whether both values name the same frozen run. The field list above covers
+ * `keyof CanarySource`, so a new field that is not compared fails the typecheck.
+ * Example: sameCanarySource(snapshot.source, source)
+ */
+export function sameCanarySource(left: CanarySource, right: CanarySource): boolean {
+  return CANARY_SOURCE_FIELDS.every((key) => left[key] === right[key]);
+}
+
 /**
  * Days a main push CI run stays promotable. Pinned to the push value of
  * `publication_retention_days` in `.github/workflows/ci.yml`: after that the

@@ -22,6 +22,7 @@ on:
       - scripts/lib/junit-report.ts
       - scripts/lib/log-lines.ts
       - scripts/lib/native-command-output.ts
+      - scripts/lib/script-guards.ts
       # The scheduled-run helper this workflow executes. Its shared scripts/lib
       # imports (config, exec, log, process-tree, ...) are deliberately not
       # listed: they would start the native jobs on most scripts/lib edits.

@@ -24,14 +24,11 @@ import {
   compileWithAotOrder,
   type DeadlineTimer,
   parseAotOrder,
-  parsePsProcessTable,
   placeRuntimeBeside,
   type ProcessRow,
   procfsProcessLister,
-  psProcessLister,
   recordAotOrder,
   runtimeChildPids,
-  systemProcessLister,
 } from '../lib/aot-order';
 import type { AotOrderCompileOptions } from '../lib/build';
 import { ROOT_DIR } from '../lib/config';
@@ -45,14 +42,12 @@ describe('parseAotOrder', () => {
   test('counts the functions of a multi-module program file', () => {
     expect(
       parseAotOrder('aot-order v1\nP 39150\nF = 7066 b0 - 0:0 \nF = 10562 b0 - 0:0 \n')
-    ).toEqual({ functionCount: 2, unknownLineCount: 0, unknownLineKinds: [] });
+    ).toEqual({ functionCount: 2 });
   });
 
   test('counts the functions of a single-module program file', () => {
     expect(parseAotOrder('aot-order v1\nM 0 entry.ts\nF 0 0 b0 - 1:1 \n')).toEqual({
       functionCount: 1,
-      unknownLineCount: 0,
-      unknownLineKinds: [],
     });
   });
 
@@ -60,15 +55,13 @@ describe('parseAotOrder', () => {
     // Written by Bun 1.4.5-canary.1+8b22022db, which CI installs.
     expect(parseAotOrder('aot-order v1\nE entry.ts\nM 0 entry.ts\nF 0 0 b0 - 1:1 \n')).toEqual({
       functionCount: 1,
-      unknownLineCount: 0,
-      unknownLineKinds: [],
     });
   });
 
-  test('passes a line kind it does not know through, counted and named', () => {
+  test('ignores a line kind it does not know', () => {
     expect(
       parseAotOrder('aot-order v1\nP 1\nZ 9 new-kind\nF = 1 b0 - 0:0 \nQ x\nZ 10 again\n')
-    ).toEqual({ functionCount: 1, unknownLineCount: 3, unknownLineKinds: ['Q', 'Z'] });
+    ).toEqual({ functionCount: 1 });
   });
 
   test('leaves the shape of a function line to Bun', () => {
@@ -213,48 +206,6 @@ describe('runtimeChildPids on a host without procfs', () => {
 
     expect(runtimeChildPids(100, 'mangostudio-runtime', table.list)).toEqual([101]);
   });
-
-  test('parses ps output into pid, parent and command words', () => {
-    const output = [
-      '    1     0 /sbin/launchd',
-      '  100     1 /opt/mangostudio serve 3001',
-      '  101   100 bun /opt/my dir/mangostudio-runtime --stdio',
-      'not a row',
-      '',
-    ].join('\n');
-
-    expect(parsePsProcessTable(output)).toEqual([
-      { pid: 1, ppid: 0, argv: ['/sbin/launchd'] },
-      { pid: 100, ppid: 1, argv: ['/opt/mangostudio', 'serve', '3001'] },
-      { pid: 101, ppid: 100, argv: ['bun', '/opt/my', 'dir/mangostudio-runtime', '--stdio'] },
-    ]);
-    // A path with a space still names the runtime through its last word.
-    expect(runtimeChildPids(100, 'mangostudio-runtime', () => parsePsProcessTable(output))).toEqual(
-      [101]
-    );
-  });
-
-  test('picks procfs on linux, ps on darwin, and refuses win32 by name', () => {
-    expect(systemProcessLister('darwin')).toBe(psProcessLister);
-    expect(systemProcessLister('freebsd')).toBe(psProcessLister);
-    expect(typeof systemProcessLister('linux')).toBe('function');
-    expect(systemProcessLister('linux')).not.toBe(psProcessLister);
-    expect(() => systemProcessLister('win32')).toThrow(
-      'expected a Linux or POSIX host to list child processes | received: win32, where AOT order recording is not supported'
-    );
-  });
-
-  test.skipIf(process.platform === 'win32')(
-    'lists this very process with ps, as its own child of the test runner',
-    () => {
-      const rows = psProcessLister();
-      const self = rows.find((row) => row.pid === process.pid);
-      expect(
-        self?.ppid,
-        `expected ps to list pid ${process.pid} with parent ${process.ppid} | received: ${JSON.stringify(self)}`
-      ).toBe(process.ppid);
-    }
-  );
 });
 
 describe('aotOrderWarning', () => {
@@ -345,11 +296,9 @@ function manualDeadline(): { timer: DeadlineTimer; expire: () => void } {
 }
 
 // Recording is a Linux-only build step: `aotOrderSkipReason` refuses every other host, and the
-// recorder itself needs POSIX behaviour Windows lacks (it spawns an executable script, stops the hub
-// with a catchable SIGTERM so it writes its file, and kills its process group with `kill(-pid)`).
-// Windows therefore never reaches `recordAotOrder`; the refusal is covered on every host by the
+// recorder finds the hub's runtime through procfs. The refusal is covered on every host by the
 // `aotOrderSkipReason` and `compileWithAotOrder` tests.
-describe.skipIf(process.platform === 'win32')('recordAotOrder', () => {
+describe.skipIf(process.platform !== 'linux')('recordAotOrder', () => {
   let workDir: string;
   let orderFile: string;
   const noWorkload = (): Promise<void> => Promise.resolve();
@@ -381,7 +330,7 @@ describe.skipIf(process.platform === 'win32')('recordAotOrder', () => {
       },
     });
 
-    expect(summary).toEqual({ functionCount: 2, unknownLineCount: 0, unknownLineKinds: [] });
+    expect(summary).toEqual({ functionCount: 2 });
     expect(requested).toHaveLength(1);
     expect(requested[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   });
@@ -699,7 +648,6 @@ class FakeAotOrderSteps implements AotOrderSteps {
   /** What the compiler prints to stderr when it is given the order file. */
   shippingStderr = '';
   /** Line kinds the recorded file reports as unknown to the parser. */
-  unknownLineKinds: string[] = [];
   /** What the order directory held when the recorder ran. */
   orderDirAtRecording: string[] = [];
   private compiles = 0;
@@ -740,8 +688,6 @@ class FakeAotOrderSteps implements AotOrderSteps {
     writeFileSync(orderFile, 'recorded');
     return Promise.resolve({
       functionCount: 12,
-      unknownLineCount: this.unknownLineKinds.length,
-      unknownLineKinds: this.unknownLineKinds,
     });
   }
 
@@ -831,18 +777,6 @@ describe('compileWithAotOrder', () => {
     expect(result.failure).toBe(
       'could not record the AOT function order for linux-x64: aot order: expected the recording runtime at /in/mangostudio-runtime | received: no such file'
     );
-  });
-
-  test('logs the line kinds of an order file it does not know, and still ships with it', async () => {
-    steps.unknownLineKinds = ['Q', 'Z'];
-
-    const result = await compileWithAotOrder(plan(), steps, '/out/mangostudio');
-
-    expect(result.ok).toBe(true);
-    expect(steps.logs.join('\n')).toContain(
-      '2 order-file lines of kind Q, Z are unknown to this build and passed through to Bun'
-    );
-    expect(steps.warnings).toEqual([]);
   });
 
   test('deletes the recording binary after the shipping compile and keeps the order file', async () => {

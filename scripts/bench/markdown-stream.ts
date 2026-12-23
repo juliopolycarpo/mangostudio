@@ -29,6 +29,7 @@ import { resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { log } from '../lib/log';
+import { parsePositiveIntegers, roundTo } from './stream-numbers';
 
 const DEFAULT_CHUNK_COUNTS = [200, 2000] as const;
 const DEFAULT_CHARS = 120_000;
@@ -260,11 +261,6 @@ export async function loadModules(frontendDir: string): Promise<MarkdownModules>
   };
 }
 
-function round(value: number, digits = 2): number {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
-
 function printHelp(): never {
   log(`Usage:
   bun run scripts/bench/markdown-stream.ts [--frontend-dir apps/frontend] [--runs N]
@@ -276,16 +272,6 @@ function printHelp(): never {
   --chars         Length of the answer in characters (default ${DEFAULT_CHARS})
   --json          One JSON line per scenario instead of a table`);
   process.exit(0);
-}
-
-function parsePositiveIntegers(flag: string, raw: string): number[] {
-  return raw.split(',').map((item) => {
-    const value = Number(item);
-    if (!Number.isInteger(value) || value < 1) {
-      fatal(`\`${flag}\` must be positive integers | received: ${raw}`);
-    }
-    return value;
-  });
 }
 
 if (import.meta.main) {
@@ -324,7 +310,7 @@ if (import.meta.main) {
       const summary = Object.fromEntries(
         Object.entries(chosen).map(([key, value]) => [
           key,
-          typeof value === 'number' ? round(value) : value,
+          typeof value === 'number' ? roundTo(value) : value,
         ])
       );
       if (flags['--json']) console.log(JSON.stringify(summary));
@@ -337,7 +323,7 @@ if (import.meta.main) {
     }
     const phases = measurePhases(modules, prefixes);
     const split = Object.fromEntries(
-      Object.entries(phases).map(([key, value]) => [key, round(value)])
+      Object.entries(phases).map(([key, value]) => [key, roundTo(value)])
     );
     if (flags['--json']) console.log(JSON.stringify({ chunks: count, phases: split }));
     else {

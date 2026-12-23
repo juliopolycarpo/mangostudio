@@ -22,25 +22,17 @@
  */
 
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-
-import { Session } from '@mangostudio/protocol';
-import { spawnPort } from '@mangostudio/protocol/spawn';
-import {
-  RUNTIME_CONTRACT_NAME,
-  RUNTIME_CONTRACT_VERSION,
-} from '@mangostudio/shared/runtime-contract';
 
 import { fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
-import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
+import { buildProfileOf } from './runtime-binary';
+import { hostEnvironment, resolveCandidates, warmUp, withRuntime } from './runtime-session';
 
-const HANDSHAKE_CEILING_MS = 120_000;
 const REQUEST_TIMEOUT_MS = 120_000;
-const REPO_ROOT = resolve(import.meta.dir, '../..');
 const NEEDLE = 'needle-7731';
 const TS_FILE_STRIDE = 5;
 const SMALL_FILE = `const filler = 1;\nexport const value = '${NEEDLE}';\nconst tail = 2;\n`;
@@ -49,11 +41,6 @@ const CALLS = ['glob', 'grep'] as const;
 const MODES = ['ambient', 'restricted'] as const;
 type Call = (typeof CALLS)[number];
 type Mode = (typeof MODES)[number];
-
-interface Candidate {
-  readonly label: string;
-  readonly binary: string;
-}
 
 interface Sample {
   readonly elapsedMs: number;
@@ -133,22 +120,8 @@ async function timedRequest(
   mangoHome: string,
   request: ReturnType<typeof requestFor>
 ): Promise<Sample> {
-  const peer = spawnPort({
-    argv: [binary, '--stdio'],
-    env: { ...(process.env as Record<string, string>), MANGO_HOME: mangoHome },
-  });
-  if (peer.pid === undefined) {
-    fatal(`could not start ${binary}: ${peer.stderrTail().trim() || 'no pid assigned'}`);
-  }
-  const session = new Session(peer.port, {
-    peer: { name: 'mangostudio-bench', version: 'bench', role: 'hub' },
-    capabilities: { contracts: { [RUNTIME_CONTRACT_NAME]: RUNTIME_CONTRACT_VERSION } },
-    handshakeTimeoutMs: HANDSHAKE_CEILING_MS,
-  });
-  try {
-    await session.ready;
-    // Untimed: the first request pays lazy initialisation no walk should be charged for.
-    await session.request('runtime.health', {}, { timeoutMs: REQUEST_TIMEOUT_MS });
+  return await withRuntime({ binary, env: { MANGO_HOME: mangoHome } }, async (session) => {
+    await warmUp(session);
     const startedAt = performance.now();
     const result = (await session.request(request.method, request.params, {
       timeoutMs: REQUEST_TIMEOUT_MS,
@@ -158,19 +131,7 @@ async function timedRequest(
       matches: result.matches.length,
       truncated: result.truncated,
     };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${reason}\nRuntime stderr:\n${peer.stderrTail().trim().slice(-2_000)}`);
-  } finally {
-    session.closeNow();
-    await peer.terminate();
-  }
-}
-
-function parseCandidate(argument: string): Candidate {
-  const separator = argument.indexOf('=');
-  if (separator <= 0) return { label: 'binary', binary: resolve(argument) };
-  return { label: argument.slice(0, separator), binary: resolve(argument.slice(separator + 1)) };
+  });
 }
 
 function positiveInteger(name: string, raw: string | undefined, fallback: number): number {
@@ -187,24 +148,7 @@ const { flags, values, positional } = parseArgs({
 });
 if (flags['--help']) printHelp();
 
-const candidates: Candidate[] = positional.splice(0).map(parseCandidate);
-if (candidates.length === 0) {
-  const newest = await newestWorkspaceBuild(REPO_ROOT);
-  if (!newest) {
-    fatal(
-      'No runtime binary. Build one with `cargo build --profile release-fast -p mangostudio-runtime --locked`.'
-    );
-  }
-  candidates.push({ label: 'binary', binary: newest });
-}
-for (const { binary } of candidates) {
-  if (!(await Bun.file(binary).exists())) fatal(`No such binary: ${binary}`);
-}
-if (new Set(candidates.map(({ label }) => label)).size !== candidates.length) {
-  fatal(
-    `binary labels must be unique | received: ${candidates.map(({ label }) => label).join(', ')}`
-  );
-}
+const candidates = await resolveCandidates(positional);
 
 const runs = positiveInteger('--runs', values['--runs'], 15);
 const warmup = positiveInteger('--warmup', values['--warmup'], 2);
@@ -268,14 +212,11 @@ try {
       };
     }
   }
-  const cpu = cpus();
   console.log(
     JSON.stringify(
       {
         environment: {
-          os: `${platform()} ${release()} ${arch()}`,
-          cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-          memoryGiB: Math.round(totalmem() / 2 ** 30),
+          ...hostEnvironment(),
           bun: Bun.version,
           tree: explicitTree ? tree : `${dirs} dirs x ${filesPerDir} files`,
           binaries: candidates.map(({ label, binary }) => ({

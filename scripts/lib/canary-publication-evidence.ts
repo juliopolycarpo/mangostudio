@@ -4,6 +4,7 @@ import type { CanarySource } from './canary-source';
 import type { CanaryValidationReceipt } from './canary-validation';
 import type { ApprovedArtifact } from './distribution-artifact';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
+import { parseGitHubTimestamp } from './github-timestamp';
 import { createReleaseAssetPlan, selectCanaryAssets } from './release-assets';
 import { ALL_BINARY_TARGETS } from './release-targets';
 import { isValidSemver, normalizeVersion } from './release-version';
@@ -214,18 +215,7 @@ export function parseCanaryPromotionReceipt(
   requirePositiveSafeInteger(qualification.builderAttempt, 'builder attempt');
   if (Number(qualification.builderAttempt) > Number(source.runAttempt))
     throw new Error('Invalid builder attempt: expected no later than qualified source attempt');
-  if (
-    typeof distribution.builtAt !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(distribution.builtAt) ||
-    !Number.isFinite(Date.parse(distribution.builtAt)) ||
-    ![distribution.builtAt, distribution.builtAt.replace('Z', '.000Z')].includes(
-      new Date(distribution.builtAt).toISOString()
-    )
-  ) {
-    throw new Error(
-      `Invalid build completion time: ${distribution.builtAt}; expected canonical UTC ISO timestamp`
-    );
-  }
+  parseGitHubTimestamp(distribution.builtAt, 'build completion time');
   if (
     source.pushBeforeSha !== undefined &&
     (typeof source.pushBeforeSha !== 'string' || !/^[a-f0-9]{40}$/.test(source.pushBeforeSha))

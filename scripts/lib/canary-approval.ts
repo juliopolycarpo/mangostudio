@@ -8,6 +8,7 @@ import {
 } from './canary-publication-evidence';
 import type { CanarySource } from './canary-source';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
+import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver, normalizeVersion } from './release-version';
 import {
   invalidValue,
@@ -301,8 +302,8 @@ async function recoverActions(
     }
     for (const job of successful) {
       const attempt = requirePositiveSafeInteger(job.run_attempt, 'approval producer attempt');
-      const started = timestamp(job.started_at, 'approval start');
-      const completed = timestamp(job.completed_at, 'approval completion');
+      const started = parseGitHubTimestamp(job.started_at, 'approval start');
+      const completed = parseGitHubTimestamp(job.completed_at, 'approval completion');
       if (completed < started)
         throw new Error('Invalid approval job timestamps: expected ordered interval');
       const named = artifacts.filter(
@@ -326,7 +327,7 @@ async function recoverActions(
         );
         for (const value of [association.repository_id, association.head_repository_id])
           requirePositiveSafeInteger(value, 'artifact repository ID');
-        const created = timestamp(artifact.created_at, 'approval artifact creation');
+        const created = parseGitHubTimestamp(artifact.created_at, 'approval artifact creation');
         if (
           association.id !== runId ||
           association.repository_id !== repositoryId ||
@@ -672,20 +673,6 @@ function digestValue(value: unknown, name: string): string {
   if (typeof value !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value))
     throw invalidValue(name, 'sha256:64 lowercase hex', value);
   return value;
-}
-function timestamp(value: unknown, name: string): number {
-  if (
-    typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
-  ) {
-    const parsed = Date.parse(value);
-    if (
-      Number.isFinite(parsed) &&
-      new Date(parsed).toISOString() === (value.length === 20 ? value.replace('Z', '.000Z') : value)
-    )
-      return parsed;
-  }
-  throw invalidValue(name, 'canonical UTC ISO timestamp', value);
 }
 function required(files: ReadonlyMap<string, Uint8Array>, name: string): Uint8Array {
   const bytes = files.get(name);

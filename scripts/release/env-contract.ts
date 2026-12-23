@@ -42,14 +42,6 @@ export const RELEASE_SCRIPT_ENV_CONTRACTS = {
   'scripts/release/push-dist-repo.ts': {
     tokenEnvFlag: '--token-env',
   },
-  // Each value falls back to its env var only when the matching flag is absent,
-  // which is exactly how the script resolves them.
-  'scripts/release/stage-canary-assets.ts': {
-    requirements: [
-      { env: ['VERSION'], unlessArgsInclude: '--version' },
-      { env: ['SOURCE_SHA'], unlessArgsInclude: '--source-sha' },
-    ],
-  },
   // No required env: the keep-window is a flag and `gh` reads GH_TOKEN itself.
   'scripts/release/prune-canary-releases.ts': {},
   'scripts/release/stage-docker-ctx.ts': {
