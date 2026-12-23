@@ -81,6 +81,7 @@ const openAIProvider: AIProvider = {
   },
 
   listModels: listModelsWithCache,
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
   ...createOpenAIProviderLifecycleHandlers(lifecycle),
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {

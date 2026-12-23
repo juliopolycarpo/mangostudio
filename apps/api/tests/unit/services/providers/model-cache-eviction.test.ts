@@ -10,7 +10,7 @@ describe('withModelCache eviction', () => {
     const cachedFetch = withModelCache(
       (userId: string) => {
         fetchCounts.set(userId, (fetchCounts.get(userId) ?? 0) + 1);
-        return Promise.resolve([{ userId }]);
+        return Promise.resolve([{ modelId: userId }]);
       },
       { ttl: 60_000, fallback: [], maxEntries }
     );
@@ -37,7 +37,7 @@ describe('withModelCache eviction', () => {
     const fetchCounts = new Map<string, number>();
 
     const cachedFetch = withModelCache(
-      (userId: string): Promise<{ userId: string }[]> => {
+      (userId: string): Promise<{ modelId: string }[]> => {
         fetchCounts.set(userId, (fetchCounts.get(userId) ?? 0) + 1);
         return Promise.resolve([]);
       },
@@ -71,7 +71,7 @@ describe('withModelCache eviction order', () => {
     const cachedFetch = withModelCache(
       (userId: string) => {
         fetchCounts.set(userId, (fetchCounts.get(userId) ?? 0) + 1);
-        return Promise.resolve([{ userId }]);
+        return Promise.resolve([{ modelId: userId }]);
       },
       { ttl, fallback: [], maxEntries: 3, now: () => clock }
     );

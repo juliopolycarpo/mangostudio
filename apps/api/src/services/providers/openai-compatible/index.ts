@@ -6,7 +6,7 @@
 
 import { validateBaseUrl } from '../core/base-url-policy';
 import { isImageModelId, isReasoningModel } from '../core/capability-detector';
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
@@ -86,69 +86,73 @@ const listModelsWithCache = withModelCache(
       }
     }
 
-    const allModels: ModelInfo[] = [];
-
-    for (const [baseUrl, apiKey] of seenBaseUrls) {
-      try {
-        const client = createCompatibleClient(apiKey, baseUrl, {
-          timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
-          maxRetries: 0,
-        });
-        const endpoint = classifyEndpoint(baseUrl);
-        // OpenRouter and DeepSeek advertise Chat Completions response_format JSON
-        // Schema support. Generic endpoints are unknown territory — report false
-        // so callers make no assumptions until verified.
-        const supportsStructuredOutput = endpoint === 'openrouter' || endpoint === 'deepseek';
-
-        const modelsPage = await withAbortTimeout(
-          (signal) => client.models.list({ signal }),
-          `OpenAI-compatible model listing timed out for ${baseUrl}.`,
-          PROVIDER_PROBE_TIMEOUT_MS,
-          () =>
-            recordProviderProbeTimeout({
-              provider: 'openai-compatible',
-              operation: 'model-list',
-              message: `OpenAI-compatible model listing timed out for ${baseUrl}.`,
-            })
-        );
-        for await (const model of modelsPage) {
-          if (
-            model.id.includes('embedding') ||
-            model.id.includes('tts') ||
-            model.id.includes('whisper') ||
-            model.id.includes('moderation')
-          ) {
-            continue;
-          }
-
-          const isImage = isImageModelId(model.id);
-          allModels.push({
-            modelId: model.id,
-            displayName: model.id,
-            provider: 'openai-compatible',
-            capabilities: {
-              text: !isImage,
-              image: isImage,
-              streaming: !isImage,
-              reasoning: isReasoningModel(model.id),
-              tools: !isImage,
-              statefulContinuation: false,
-              promptCaching: false,
-              parallelToolCalls: !isImage,
-              reasoningWithTools: isReasoningModel(model.id) && !isImage,
-              structuredOutput: supportsStructuredOutput && !isImage,
-            },
-          });
-        }
-      } catch (err) {
+    return listModelsFromSources(
+      Array.from(seenBaseUrls),
+      ([baseUrl, apiKey]) => listEndpointModels(baseUrl, apiKey),
+      ([baseUrl], err) => {
         console.warn(`[openai-compatible] Failed to list models for ${baseUrl}:`, err);
+        return [];
       }
-    }
-
-    return allModels.sort((a, b) => a.displayName.localeCompare(b.displayName));
+    );
   },
   { ttl: 3_600_000, fallback: [] }
 );
+
+async function listEndpointModels(baseUrl: string, apiKey: string): Promise<ModelInfo[]> {
+  const client = createCompatibleClient(apiKey, baseUrl, {
+    timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
+    maxRetries: 0,
+  });
+  const models: ModelInfo[] = [];
+  const endpoint = classifyEndpoint(baseUrl);
+  // OpenRouter and DeepSeek advertise Chat Completions response_format JSON
+  // Schema support. Generic endpoints are unknown territory — report false
+  // so callers make no assumptions until verified.
+  const supportsStructuredOutput = endpoint === 'openrouter' || endpoint === 'deepseek';
+
+  const modelsPage = await withAbortTimeout(
+    (signal) => client.models.list({ signal }),
+    `OpenAI-compatible model listing timed out for ${baseUrl}.`,
+    PROVIDER_PROBE_TIMEOUT_MS,
+    () =>
+      recordProviderProbeTimeout({
+        provider: 'openai-compatible',
+        operation: 'model-list',
+        message: `OpenAI-compatible model listing timed out for ${baseUrl}.`,
+      })
+  );
+  for await (const model of modelsPage) {
+    if (
+      model.id.includes('embedding') ||
+      model.id.includes('tts') ||
+      model.id.includes('whisper') ||
+      model.id.includes('moderation')
+    ) {
+      continue;
+    }
+
+    const isImage = isImageModelId(model.id);
+    models.push({
+      modelId: model.id,
+      displayName: model.id,
+      provider: 'openai-compatible',
+      capabilities: {
+        text: !isImage,
+        image: isImage,
+        streaming: !isImage,
+        reasoning: isReasoningModel(model.id),
+        tools: !isImage,
+        statefulContinuation: false,
+        promptCaching: false,
+        parallelToolCalls: !isImage,
+        reasoningWithTools: isReasoningModel(model.id) && !isImage,
+        structuredOutput: supportsStructuredOutput && !isImage,
+      },
+    });
+  }
+
+  return models;
+}
 
 const lifecycle = createProviderLifecycle<PreparedCompatibleRuntime>({
   provider: 'openai-compatible',
@@ -184,6 +188,7 @@ const openAICompatibleProvider: AIProvider = {
   },
 
   listModels: listModelsWithCache,
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
   ...createOpenAIProviderLifecycleHandlers(lifecycle),
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {

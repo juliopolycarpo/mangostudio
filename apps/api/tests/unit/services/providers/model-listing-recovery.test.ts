@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+
+import type { ProviderType } from '@mangostudio/shared/types';
+
+import { anthropicProvider } from '../../../../src/services/providers/anthropic';
+import { deepSeekProvider } from '../../../../src/services/providers/deepseek';
+import { geminiProvider } from '../../../../src/services/providers/gemini';
+import { openAIProvider } from '../../../../src/services/providers/openai';
+import { openAICompatibleProvider } from '../../../../src/services/providers/openai-compatible';
+import { upsertSecretMetadata } from '../../../../src/services/secret-store/metadata';
+import { insertTestUser } from '../../../support/factories';
+
+/** Past the short retry interval, far inside the one-hour TTL of a good list. */
+const RETRY_DUE_MS = 60_000;
+
+const KEY_ENV_BY_PROVIDER: Partial<Record<ProviderType, string>> = {
+  openai: 'OPENAI_API_KEY_LISTING_RECOVERY',
+  'openai-compatible': 'OPENAI_API_KEY_LISTING_RECOVERY',
+  anthropic: 'ANTHROPIC_API_KEY_LISTING_RECOVERY',
+  gemini: 'GEMINI_API_KEY_LISTING_RECOVERY',
+  deepseek: 'DEEPSEEK_API_KEY_LISTING_RECOVERY',
+};
+
+/** Named fake for vendor HTTP: answers `/models` per host, or with a 503 while the host is down. */
+function createFakeModelHosts(modelsByHost: Record<string, string[]>) {
+  const down = new Set<string>();
+  return {
+    down,
+    fetch: ((input: string | URL | Request) => {
+      const { host } = new URL(input instanceof Request ? input.url : input);
+      const models = modelsByHost[host];
+      if (!models) {
+        throw new Error(
+          `expected host: ${Object.keys(modelsByHost).join(' or ')} | received: ${host}`
+        );
+      }
+      return Promise.resolve(
+        down.has(host)
+          ? new Response('unavailable', { status: 503 })
+          : Response.json({
+              data: models.map((id) => ({ id, display_name: id })),
+              has_more: false,
+            })
+      );
+    }) as typeof fetch,
+  };
+}
+
+async function insertConnector(
+  provider: ProviderType,
+  userId: string,
+  suffix: string,
+  baseUrl: string | null = null
+): Promise<void> {
+  await upsertSecretMetadata({
+    id: `${provider}-${suffix}-${userId}`,
+    name: 'listing-recovery',
+    provider,
+    configured: true,
+    source: 'environment',
+    updatedAt: 1,
+    enabledModels: [],
+    userId,
+    baseUrl,
+  });
+}
+
+describe('a provider lists its models again soon after a failed listing', () => {
+  const realFetch = globalThis.fetch;
+  let clock: number;
+
+  beforeEach(() => {
+    clock = Date.now();
+    for (const name of Object.values(KEY_ENV_BY_PROVIDER))
+      process.env[name] = 'sk-listing-recovery';
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    setSystemTime();
+    for (const name of Object.values(KEY_ENV_BY_PROVIDER)) delete process.env[name];
+  });
+
+  function advancePastRetry(): void {
+    clock += RETRY_DUE_MS;
+    setSystemTime(new Date(clock));
+  }
+
+  it.each([
+    { provider: openAIProvider, host: 'api.openai.com' },
+    { provider: anthropicProvider, host: 'api.anthropic.com' },
+    { provider: deepSeekProvider, host: 'api.deepseek.com' },
+  ])('recovers the $host list', async ({ provider, host }) => {
+    const user = await insertTestUser();
+    await insertConnector(provider.providerType, user.id, 'only');
+    const hosts = createFakeModelHosts({ [host]: ['listed-by-vendor'] });
+    globalThis.fetch = hosts.fetch;
+    hosts.down.add(host);
+
+    const duringOutage = await provider.listModels(user.id);
+    expect(duringOutage.length).toBeGreaterThan(0);
+    expect(duringOutage.map((model) => model.modelId)).not.toContain('listed-by-vendor');
+
+    hosts.down.clear();
+    advancePastRetry();
+
+    const recovered = await provider.listModels(user.id);
+    expect(recovered.map((model) => model.modelId)).toContain('listed-by-vendor');
+  });
+
+  it('rejects a failed Gemini listing so the catalog does not take it for an empty one', async () => {
+    const user = await insertTestUser();
+    await insertConnector('gemini', user.id, 'only');
+    const host = 'generativelanguage.googleapis.com';
+    const hosts = createFakeModelHosts({ [host]: [] });
+    globalThis.fetch = hosts.fetch;
+    hosts.down.add(host);
+
+    await expect(geminiProvider.listModels(user.id)).rejects.toThrow(
+      'Gemini model listing failed:'
+    );
+  });
+
+  it('serves the healthy compatible endpoint and recovers the other one', async () => {
+    const user = await insertTestUser();
+    await insertConnector('openai-compatible', user.id, 'a', 'https://healthy.example.test/v1');
+    await insertConnector('openai-compatible', user.id, 'b', 'https://broken.example.test/v1');
+    const hosts = createFakeModelHosts({
+      'healthy.example.test': ['healthy-model'],
+      'broken.example.test': ['broken-model'],
+    });
+    globalThis.fetch = hosts.fetch;
+    hosts.down.add('broken.example.test');
+
+    const list = async () =>
+      (await openAICompatibleProvider.listModels(user.id)).map((model) => model.modelId);
+
+    expect(await list()).toEqual(['healthy-model']);
+
+    hosts.down.clear();
+    advancePastRetry();
+
+    expect(await list()).toEqual(['broken-model', 'healthy-model']);
+  });
+});

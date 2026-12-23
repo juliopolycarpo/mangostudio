@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 
-import { withModelCache } from '../../../../src/services/providers/core/model-cache';
+import {
+  IncompleteModelListError,
+  listModelsFromSources,
+  withModelCache,
+} from '../../../../src/services/providers/core/model-cache';
+import { ProviderApiKeyMissingError } from '../../../../src/services/providers/core/secret-service';
+import type { ModelInfo } from '../../../../src/services/providers/types';
 
 interface HeldModel {
   modelId: string;
@@ -162,5 +168,128 @@ describe('withModelCache', () => {
 
     expect(await cachedFetch('user-1')).toEqual([{ modelId: 'new' }]);
     expectCount('loader calls after both loaders settled', 2, held.calls());
+  });
+});
+
+describe('withModelCache after a failed listing', () => {
+  /** Named fake: each load runs the next scripted outcome, and the clock is moved by hand. */
+  function createScriptedCache(...outcomes: Array<() => HeldModel[]>) {
+    let clock = 0;
+    let loads = 0;
+    const list = withModelCache(
+      () => {
+        const outcome = outcomes[loads];
+        loads += 1;
+        if (!outcome)
+          throw new Error(`expected at most ${outcomes.length} loads | received: ${loads}`);
+        return Promise.resolve().then(outcome);
+      },
+      { ttl: 3_600_000, fallback: [{ modelId: 'fallback' }], now: () => clock }
+    );
+    return {
+      list,
+      loads: () => loads,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+    };
+  }
+
+  const fail = (error: Error) => (): never => {
+    throw error;
+  };
+
+  it('serves the fallback for 30 seconds, then lists again', async () => {
+    const cache = createScriptedCache(fail(new Error('offline')), () => [{ modelId: 'listed' }]);
+
+    expect(await cache.list('user-1')).toEqual([{ modelId: 'fallback' }]);
+    expect(cache.list.isIncomplete('user-1')).toBe(true);
+
+    cache.advance(29_999);
+    expect(await cache.list('user-1')).toEqual([{ modelId: 'fallback' }]);
+    expectCount('loads inside the retry interval', 1, cache.loads());
+
+    cache.advance(1);
+    expect(await cache.list('user-1')).toEqual([{ modelId: 'listed' }]);
+    expect(cache.list.isIncomplete('user-1')).toBe(false);
+  });
+
+  it('adds the models of a source that failed from the last complete list', async () => {
+    const cache = createScriptedCache(
+      () => [{ modelId: 'a' }, { modelId: 'b' }],
+      fail(new IncompleteModelListError([{ modelId: 'a' }, { modelId: 'a-new' }]))
+    );
+    await cache.list('user-1');
+    cache.advance(3_600_000);
+
+    expect(await cache.list('user-1')).toEqual([
+      { modelId: 'a' },
+      { modelId: 'a-new' },
+      { modelId: 'b' },
+    ]);
+    expect(cache.list.isIncomplete('user-1')).toBe(true);
+  });
+
+  it('does not count a missing key as a failed listing', async () => {
+    const cache = createScriptedCache(fail(new ProviderApiKeyMissingError('anthropic')));
+
+    expect(await cache.list('user-1')).toEqual([{ modelId: 'fallback' }]);
+    expect(cache.list.isIncomplete('user-1')).toBe(false);
+  });
+});
+
+describe('listModelsFromSources', () => {
+  const model = (modelId: string, description?: string): ModelInfo => ({
+    modelId,
+    displayName: modelId,
+    provider: 'openai-compatible',
+    description,
+    capabilities: { text: true, image: false, streaming: true },
+  });
+
+  it('sorts by name and keeps the first source of a repeated id', async () => {
+    const lists: Record<string, ModelInfo[]> = {
+      one: [model('shared', 'one'), model('alpha')],
+      two: [model('shared', 'two')],
+    };
+
+    expect(
+      await listModelsFromSources(
+        ['one', 'two'],
+        (source) => Promise.resolve(lists[source] ?? []),
+        () => []
+      )
+    ).toEqual([model('alpha'), model('shared', 'one')]);
+  });
+
+  it('asks every source at once and reports what the failed one stands in for', async () => {
+    const asked: string[] = [];
+    let hangingTimedOut: (error: Error) => void = () => undefined;
+
+    const listing = listModelsFromSources(
+      ['hanging', 'healthy'],
+      (source) => {
+        asked.push(source);
+        return source === 'healthy'
+          ? Promise.resolve([model('healthy')])
+          : new Promise<ModelInfo[]>((_resolve, reject) => {
+              hangingTimedOut = reject;
+            });
+      },
+      (source, error) => [model(`${source}: ${(error as Error).message}`)]
+    );
+
+    expect(asked).toEqual(['hanging', 'healthy']);
+    hangingTimedOut(new Error('timed out'));
+
+    const error = await listing.then(
+      () => undefined,
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(IncompleteModelListError);
+    expect((error as IncompleteModelListError).models).toEqual([
+      model('hanging: timed out'),
+      model('healthy'),
+    ]);
   });
 });

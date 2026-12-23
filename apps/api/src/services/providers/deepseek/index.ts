@@ -1,7 +1,7 @@
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { createProviderSecretService } from '../core/secret-service';
 import type {
@@ -50,29 +50,19 @@ const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
     await secretService.syncConfigFileConnectors(userId);
     const rows = await secretService.listMeta('deepseek', userId);
-    const configuredRows = rows.filter((row) => row.configured);
-    if (configuredRows.length === 0) return [];
 
-    const models = new Map<string, ModelInfo>();
-
-    for (const row of configuredRows) {
-      const apiKey = await secretService.resolveSecretValue(row);
-      if (!apiKey) continue;
-      const connectorModels = await listConnectorModels(row, apiKey);
-      for (const model of connectorModels) models.set(model.modelId, model);
-    }
-
-    return Array.from(models.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return listModelsFromSources(
+      rows.filter((row) => row.configured),
+      listConnectorModels,
+      getDeepSeekFallbackModels
+    );
   },
   { ttl: 3_600_000, fallback: [] }
 );
 
-async function listConnectorModels(row: SecretMetadataRow, apiKey: string): Promise<ModelInfo[]> {
-  try {
-    return await fetchDeepSeekModels({ apiKey, baseUrl: row.baseUrl });
-  } catch {
-    return getDeepSeekFallbackModels();
-  }
+async function listConnectorModels(row: SecretMetadataRow): Promise<ModelInfo[]> {
+  const apiKey = await secretService.resolveSecretValue(row);
+  return apiKey ? fetchDeepSeekModels({ apiKey, baseUrl: row.baseUrl }) : [];
 }
 
 interface PreparedDeepSeekRuntime {
@@ -127,6 +117,8 @@ const deepSeekProvider: AIProvider = {
   listModels(userId: string): Promise<ModelInfo[]> {
     return listModelsWithCache(userId);
   },
+
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,

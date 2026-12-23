@@ -164,8 +164,8 @@ const listModelsWithCache = withModelCache(
         ? models.sort((a, b) => a.displayName.localeCompare(b.displayName))
         : FALLBACK_MODELS;
     } catch (err) {
-      console.warn('[anthropic] Failed to list models dynamically, using fallback:', err);
-      return FALLBACK_MODELS;
+      console.warn('[anthropic] Failed to list models dynamically:', err);
+      throw err;
     }
   },
   { ttl: 3_600_000, fallback: FALLBACK_MODELS }
@@ -289,6 +289,8 @@ const anthropicProvider: AIProvider = {
   listModels(userId: string): Promise<ModelInfo[]> {
     return listModelsWithCache(userId);
   },
+
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,

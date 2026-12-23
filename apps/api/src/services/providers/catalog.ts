@@ -11,10 +11,16 @@ import type { ProviderType } from '@mangostudio/shared/types';
 import { setBounded } from '../../lib/bounded-map';
 import { parseStringArray } from '../../utils/json';
 import { listAllSecretMetadata } from '../secret-store/metadata';
+import { MODEL_LIST_RETRY_MS } from './core/model-cache';
+import { PROVIDER_PROBE_TIMEOUT_MS, withPromiseTimeout } from './core/probe-timeout';
 import { getProvider, listRegisteredProviderTypes } from './core/provider-registry';
+import { ProviderApiKeyMissingError } from './core/secret-service';
 import type { AIProvider, ModelInfo } from './types';
 
 const TTL_MS = 60 * 60 * 1000; // 1 hour
+// Longer than one endpoint's own probe timeout, so a provider with a hanging
+// endpoint still gets to answer with the models of its other endpoints.
+const PROVIDER_TIMEOUT_MS = PROVIDER_PROBE_TIMEOUT_MS + 1_000;
 const MAX_CATALOG_ENTRIES = 1000;
 
 interface UnifiedModelCatalogDeps {
@@ -94,6 +100,8 @@ export function createUnifiedModelCatalogService(
   const snapshots = deps.snapshotStore ?? new Map<string, ModelCatalogResponse>();
   const refreshPromises = new Map<string, Promise<ModelCatalogResponse>>();
   const dirtySnapshots = new Set<string>();
+  // Users whose last refresh missed a provider, with the time to try again.
+  const retryAt = new Map<string, number>();
 
   // Invalidation generations. An operation captures `epoch` when it starts and
   // may only write cache state while no invalidation of its user happened since.
@@ -140,6 +148,7 @@ export function createUnifiedModelCatalogService(
     const full = fullCatalogs.get(userId);
     if (!full || full.length === 0) return true;
     if (!snap.lastSyncedAt) return true;
+    if (now() >= (retryAt.get(userId) ?? Number.POSITIVE_INFINITY)) return true;
     return now() - snap.lastSyncedAt > TTL_MS;
   }
 
@@ -224,29 +233,38 @@ export function createUnifiedModelCatalogService(
         // refusal, and a model selector that still offered them would keep
         // producing chats that can only be refused.
         const providerTypes = listProviders().filter((pt) => !isDeprecatedProvider(pt));
-        const PROVIDER_TIMEOUT_MS = 5_000;
 
+        let needsRetry = false;
         const results = await Promise.allSettled(
           // Migrated from ESLint
           providerTypes.map(async (pt) => {
             const provider = getProviderFn(pt);
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`Provider ${pt} timed out`)), PROVIDER_TIMEOUT_MS)
+            const models = await withPromiseTimeout(
+              () => provider.listModels(userId),
+              `Provider ${pt} timed out`,
+              PROVIDER_TIMEOUT_MS
             );
-            return Promise.race([provider.listModels(userId), timeoutPromise]);
+            if (provider.isModelListIncomplete?.(userId)) needsRetry = true;
+            return models;
           })
         );
 
-        const allModels: ModelOption[] = [];
-        for (const result of results) {
-          if (result.status === 'fulfilled') {
-            allModels.push(...result.value.map(modelInfoToOption));
-          }
-          // rejected providers (no connector or timeout) are silently skipped
-        }
+        const previousModels = fullCatalogs.get(userId) ?? [];
+        const allModels = results.flatMap((result, index) => {
+          if (result.status === 'fulfilled') return result.value.map(modelInfoToOption);
+          // No connector: the provider has nothing to offer and nothing to retry.
+          if (result.reason instanceof ProviderApiKeyMissingError) return [];
+          needsRetry = true;
+          return previousModels.filter((model) => model.provider === providerTypes[index]);
+        });
 
         if (isCurrent(userId, startedAt)) {
           setBounded(fullCatalogs, userId, allModels, MAX_CATALOG_ENTRIES);
+          if (needsRetry) {
+            setBounded(retryAt, userId, now() + MODEL_LIST_RETRY_MS, MAX_CATALOG_ENTRIES);
+          } else {
+            retryAt.delete(userId);
+          }
         }
         return await recalculateSnapshot(userId, startedAt, {
           catalog: allModels,
@@ -293,7 +311,8 @@ export function createUnifiedModelCatalogService(
   return {
     /**
      * Refreshes the catalog by calling listModels() on every registered provider.
-     * Providers that fail (e.g. no connector configured) are silently skipped.
+     * A provider with no connector is skipped; one that fails keeps the models it
+     * had, and the catalog lists again after a short interval.
      */
     // Migrated from ESLint
     async refresh(userId: string): Promise<ModelCatalogResponse> {
@@ -355,6 +374,7 @@ export function createUnifiedModelCatalogService(
       markInvalidated(userId);
       fullCatalogs.delete(userId);
       snapshots.delete(userId);
+      retryAt.delete(userId);
       refreshPromises.delete(userId);
       dirtySnapshots.delete(userId);
     },

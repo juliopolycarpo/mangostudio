@@ -119,6 +119,9 @@ const geminiProvider: AIProvider = {
 
   async listModels(userId: string): Promise<ModelInfo[]> {
     const catalog = await getGeminiModelCatalog(userId);
+    if (catalog.status === 'error') {
+      throw new Error(`Gemini model listing failed: ${catalog.error}`);
+    }
     return catalog.allModels.map((m) => {
       const isText = catalog.discoveredTextModels.some((t) => t.modelId === m.modelId);
       const isImage = catalog.discoveredImageModels.some((i) => i.modelId === m.modelId);

@@ -26,7 +26,7 @@ import {
 import { listSecretMetadata } from '../../secret-store/metadata';
 import { selectConnectorRowsForModel } from '../core/connector-model-rows';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
 import { ProviderApiKeyMissingError } from '../core/secret-service';
@@ -130,23 +130,25 @@ async function* streamWithAuthRetry<T>(
 const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
     const rows = await listSecretMetadata('chatgpt', userId);
-    const models = new Map<string, ModelInfo>();
-
-    for (const connector of rows.filter((row) => row.configured)) {
-      try {
-        const bundle = await getChatGptTokenService().ensureFreshTokens(connector);
-        for (const model of await listChatGptModels(bundle)) {
-          models.set(model.modelId, model);
-        }
-      } catch {
-        // A broken connector must not take down listing for the healthy ones.
-      }
-    }
-
-    return Array.from(models.values()).sort((a, b) => a.displayName.localeCompare(b.displayName));
+    return listModelsFromSources(
+      rows.filter((row) => row.configured),
+      listConnectorModels,
+      // A broken connector must not take down listing for the healthy ones.
+      () => []
+    );
   },
   { ttl: 3_600_000, fallback: [] }
 );
+
+async function listConnectorModels(connector: SecretMetadataRow): Promise<ModelInfo[]> {
+  try {
+    return await listChatGptModels(await getChatGptTokenService().ensureFreshTokens(connector));
+  } catch (err) {
+    // The user has to sign in again, so an early retry would only repeat this.
+    if (err instanceof ChatGptReauthRequiredError || isAuthRejection(err)) return [];
+    throw err;
+  }
+}
 
 /**
  * Probes the backend with a bundle's access token. Auth rejections propagate;
@@ -216,6 +218,8 @@ const chatGptProvider: AIProvider = {
   listModels(userId: string): Promise<ModelInfo[]> {
     return listModelsWithCache(userId);
   },
+
+  isModelListIncomplete: listModelsWithCache.isIncomplete,
 
   invalidateModelCache: listModelsWithCache.invalidate,
 
