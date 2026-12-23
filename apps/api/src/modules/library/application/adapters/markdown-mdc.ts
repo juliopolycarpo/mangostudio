@@ -1,7 +1,7 @@
 import type { AdaptNote } from '@mangostudio/shared/library';
 import { parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 
-import { compareText } from '../preview-state';
+import { compareText } from '../../../../lib/compare-text';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
 import type { FormatAdapter } from './types';
 

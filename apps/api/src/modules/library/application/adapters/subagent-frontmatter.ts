@@ -6,8 +6,8 @@ import type {
 } from '@mangostudio/shared/library';
 import { type MarkdownFrontmatter, parseMarkdownFrontmatter } from '@mangostudio/shared/markdown';
 
+import { compareText } from '../../../../lib/compare-text';
 import { parseTomlDocument } from '../../../../lib/toml';
-import { compareText } from '../preview-state';
 import { extractFrontmatterBody, removeFrontmatterSeparator } from './frontmatter-framing';
 import {
   dialectForMarkdownSubagentLocation,

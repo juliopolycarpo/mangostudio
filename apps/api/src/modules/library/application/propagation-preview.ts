@@ -44,14 +44,16 @@ import {
 } from '@mangostudio/shared/library/host';
 
 import { getDb } from '../../../db/database';
+import { compareText } from '../../../lib/compare-text';
 import { getRuntimeClient } from '../../../services/runtime-client';
-import {
-  type AdapterCatalog,
-  defaultAdapterCatalog,
-  rankAdapterStrategies,
-} from '../domain/format-adapters';
+import { hashJson } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import { isAgentStrategyAvailable } from './adapters/agent-strategy';
+import {
+  type AdapterCatalog,
+  defaultAdapterRegistry,
+  rankAdapterStrategies,
+} from './adapters/registry';
 import {
   type AcknowledgedKeysOptions,
   acknowledgedResourceKeys,
@@ -66,7 +68,7 @@ import {
   requireActiveProfileId,
   stateSlicesFor,
 } from './preview-request';
-import { compareText, hashJson, hashLibraryState } from './preview-state';
+import { hashLibraryState } from './preview-state';
 
 /**
  * Everything one machine contributes: what it holds, and what its locations look
@@ -189,7 +191,7 @@ export async function readEnvironmentSnapshot(
 
 const defaultPropagationPreviewDeps: PropagationPreviewDeps = {
   snapshot: readEnvironmentSnapshot,
-  adapters: defaultAdapterCatalog,
+  adapters: defaultAdapterRegistry,
   agentAvailable: isAgentStrategyAvailable,
   acknowledgedKeys: (userId, resources, options) =>
     acknowledgedResourceKeys(userId, resources, {}, options),
