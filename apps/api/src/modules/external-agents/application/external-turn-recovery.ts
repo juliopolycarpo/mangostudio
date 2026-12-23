@@ -24,6 +24,10 @@ import type { ExternalTurnPart, MessagePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database, ExternalTurnAttemptSelect } from '../../../db/types';
+import {
+  foldCheckpointDeltasIntoRows,
+  withCheckpointSnapshot,
+} from '../../messages/infrastructure/message-checkpoint-deltas';
 import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { endLeavesConversationUnresumable } from '../domain/external-resume-policy';
 import { setContinuationUnresumable } from '../infrastructure/external-session-continuation-repository';
@@ -42,21 +46,26 @@ export interface ReconcileExternalTurnsInput {
   readonly now?: () => number;
 }
 
-/** Number of external turns reconciled. */
+/**
+ * Settles every external turn still marked generating and returns how many. Clearing
+ * `isGenerating` deletes the turn's checkpoint deltas, so what they hold is folded into the
+ * row by the same update.
+ */
 export async function reconcileExternalTurns(
   input: ReconcileExternalTurnsInput,
   db: Kysely<Database>
 ): Promise<number> {
   const at = (input.now ?? Date.now)();
-  let query = db
-    .selectFrom('messages')
-    .select(['id', 'chatId', 'parts'])
-    .where('role', '=', 'ai')
-    .where('isGenerating', '=', 1);
-  if (input.chatId) query = query.where('chatId', '=', input.chatId);
-  if (input.messageId) query = query.where('id', '=', input.messageId);
-
-  const rows = await query.execute();
+  const rows = await withCheckpointSnapshot(db, async (snapshot) => {
+    let query = snapshot
+      .selectFrom('messages')
+      .select(['id', 'chatId', 'text', 'parts', 'providerState', 'isGenerating'])
+      .where('role', '=', 'ai')
+      .where('isGenerating', '=', 1);
+    if (input.chatId) query = query.where('chatId', '=', input.chatId);
+    if (input.messageId) query = query.where('id', '=', input.messageId);
+    return foldCheckpointDeltasIntoRows(await query.execute(), snapshot);
+  });
   let reconciled = 0;
 
   for (const row of rows) {
@@ -91,7 +100,7 @@ export async function reconcileExternalTurns(
 
     const result = await db
       .updateTable('messages')
-      .set({ parts: JSON.stringify(parts), isGenerating: 0 })
+      .set({ text: row.text, parts: JSON.stringify(parts), isGenerating: 0 })
       .where('id', '=', row.id)
       .where('isGenerating', '=', 1)
       .executeTakeFirst();

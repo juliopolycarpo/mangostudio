@@ -39,6 +39,7 @@ import type { CancellableSleep } from '../../../../src/modules/external-agents/a
 import { readContinuation } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
 import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import {
   RuntimeRequestNoReplyError,
   RuntimeRequestNotSentError,
@@ -304,11 +305,13 @@ async function readAssistantRow(): Promise<{
   parts: MessagePart[];
   generating: boolean;
 }> {
-  const row = await getDb()
+  const stored = await getDb()
     .selectFrom('messages')
-    .select(['text', 'parts', 'isGenerating'])
+    .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
     .where('id', '=', assistantMessageId)
     .executeTakeFirstOrThrow();
+  // A running turn's row is only its first checkpoint; the rest are deltas.
+  const [row = stored] = await foldCheckpointDeltasIntoRows([stored], getDb());
   return {
     text: row.text,
     parts: row.parts ? (JSON.parse(row.parts) as MessagePart[]) : [],

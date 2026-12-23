@@ -11,6 +11,11 @@ import {
   type HeldTailScheduler,
   HeldTailTimer,
 } from '../../generation/application/held-tail-timer';
+import { CheckpointPlanner } from '../../generation/application/turn-checkpoint-delta';
+import {
+  insertCheckpointDelta,
+  rewriteCheckpointedRow,
+} from '../../messages/infrastructure/message-checkpoint-deltas';
 import type { ExternalTurnTranscript } from '../domain/external-turn-transcript';
 
 const logger = createDiagnosticLogger('external-turn-controller');
@@ -34,10 +39,15 @@ function deferToMacrotask(run: () => void): void {
  * dirty, and one trailing write persists that state. A required write supersedes
  * a dirty best-effort snapshot because it carries newer state.
  *
- * Every write serializes the transcript when it runs, not when it is queued.
- * Deltas that arrive while an earlier write is held therefore share one
- * serialization, and a write queued behind one that failed persists the state
- * with that failure's correction already applied.
+ * The first write rewrites the row; each later one stores only what changed since
+ * the write before it (see {@link CheckpointPlanner}), so the bytes written grow
+ * with the turn, not with its square. The row alone is therefore stale while the
+ * turn runs: readers fold the deltas over it (`foldCheckpointDeltasIntoRows`).
+ *
+ * Every write plans the transcript when it runs, not when it is queued. Deltas
+ * that arrive while an earlier write is held therefore share one write, and a
+ * write queued behind one that failed rewrites the row with that failure's
+ * correction already applied.
  *
  * The throttle only runs when a delta arrives. A call it skips arms one trailing
  * timer for the rest of the time window since the last accepted write; if no delta
@@ -45,8 +55,8 @@ function deferToMacrotask(run: () => void): void {
  * most about a second of text unwritten. Every accepted write cancels the timer,
  * and `flush()` and {@link close} cancel it for good.
  *
- * A trailing write that lands after the turn's final row is a no-op: the update
- * is guarded by `isGenerating = 1`, so a late timer cannot overwrite it.
+ * A trailing write that lands after the turn's final row is a no-op: both writes
+ * are guarded by `isGenerating = 1`, so a late timer cannot overwrite it.
  *
  * @example
  * const writer = new ExternalTranscriptWriter(db, messageId, transcript, Date.now);
@@ -68,6 +78,8 @@ export class ExternalTranscriptWriter {
   #ticket: object | null = null;
   #timerArmed = false;
   readonly #heldTail: HeldTailTimer;
+  readonly #planner = new CheckpointPlanner();
+  #nextDeltaSeq = 1;
 
   /**
    * @param defer Starts `run` on a later macrotask. Best-effort snapshots wait
@@ -246,20 +258,36 @@ export class ExternalTranscriptWriter {
   }
 
   /**
-   * Serialized when the write runs, not when it is queued: a write queued behind
+   * Planned when the write runs, not when it is queued: a write queued behind
    * one that failed would otherwise persist a snapshot that predates the
-   * failure's correction. `isGenerating = 1` keeps a late write from touching a
+   * failure's correction, and a delta must build on what the previous write
+   * actually stored. After a failure the planner forgets the store, so the next
+   * write rewrites the row. `isGenerating = 1` keeps a late write from touching a
    * row the turn's final write already sealed.
    */
-  #persistSnapshot() {
-    const text = this.transcript.text;
-    const parts = JSON.stringify(this.transcript.parts);
-    return this.db
-      .updateTable('messages')
-      .set({ text, parts })
-      .where('id', '=', this.messageId)
-      .where('isGenerating', '=', 1)
-      .execute();
+  async #persistSnapshot(): Promise<void> {
+    const plan = this.#planner.plan({
+      text: this.transcript.text,
+      parts: this.transcript.parts,
+      // Internal-turn continuation state; an external turn has none.
+      providerState: null,
+    });
+    const messageId = this.messageId;
+    try {
+      if (plan.kind === 'rebase') {
+        const { text, partsJson } = plan;
+        await rewriteCheckpointedRow(
+          { messageId, text, partsJson, providerState: null, generationTime: undefined },
+          this.db
+        );
+      } else {
+        const seq = this.#nextDeltaSeq++;
+        await insertCheckpointDelta({ messageId, seq, deltaJson: plan.deltaJson }, this.db);
+      }
+    } catch (error) {
+      this.#planner.reset();
+      throw error;
+    }
   }
 
   #shouldWrite(textLength: number, at: number): boolean {
