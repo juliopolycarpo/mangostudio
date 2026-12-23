@@ -1,15 +1,11 @@
-import { RemoteError } from '@mangostudio/protocol';
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { RuntimeGitExecResult } from '@mangostudio/shared/runtime-contract';
 
 import { isEnvironmentUnavailable } from '../../../lib/environment-unavailable';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import {
-  detailBoolean,
-  detailExitCode,
-  detailString,
-  isAbortError,
-} from '../../../services/runtime-client/remote-error-details';
+  mapRuntimeCliFailure,
+  RuntimeCliError,
+} from '../../../services/runtime-client/runtime-cli-error';
 
 export interface GitRuntimeSelection {
   readonly userId: string;
@@ -31,14 +27,7 @@ export interface GitCommandResult {
   readonly exitCode: number;
 }
 
-export class GitCliError extends Error {
-  readonly exitCode: number | null;
-  readonly stderr: string;
-  readonly stdout: string;
-  readonly args: readonly string[];
-  /** True when the caller cancelled the request rather than Git failing. */
-  readonly aborted: boolean;
-
+export class GitCliError extends RuntimeCliError {
   constructor(
     args: readonly string[],
     exitCode: number | null,
@@ -46,14 +35,8 @@ export class GitCliError extends Error {
     aborted = false,
     stdout = ''
   ) {
-    const detail = stderr.trim() || stdout.trim() || 'Git command failed.';
-    super(detail);
+    super('Git', args, exitCode, stderr, aborted, stdout);
     this.name = 'GitCliError';
-    this.exitCode = exitCode;
-    this.stderr = stderr.trim();
-    this.stdout = stdout.trim();
-    this.args = [...args];
-    this.aborted = aborted;
   }
 }
 
@@ -141,12 +124,7 @@ export async function runGit(
  * environment is reported unavailable rather than probed a second time: any
  * such probe would have to travel through the same connection that just failed.
  */
-export async function isGitAvailable(
-  selection: GitRuntimeSelection = {
-    userId: 'local',
-    environmentId: LOCAL_ENVIRONMENT_ID,
-  }
-): Promise<boolean> {
+export async function isGitAvailable(selection: GitRuntimeSelection): Promise<boolean> {
   try {
     const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
     return runtime.manifest.git.available;
@@ -156,23 +134,9 @@ export async function isGitAvailable(
 }
 
 function mapGitFailure(args: readonly string[], error: unknown): GitCliError {
-  if (isAbortError(error)) {
-    return new GitCliError(args, null, 'Git command aborted.', true);
-  }
-  if (error instanceof RemoteError && detailString(error, 'kind') === 'git_execution') {
-    // The argv is the one this hub sent. The runtime echoes it back, but a
-    // refusal raised before launch (a missing cwd, a preparation timeout)
-    // echoes an empty list, and an older runtime may do the same.
-    return new GitCliError(
-      args,
-      detailExitCode(error),
-      detailString(error, 'stderr') ?? error.message,
-      detailBoolean(error, 'aborted'),
-      detailString(error, 'stdout') ?? ''
-    );
-  }
-  if (error instanceof Error) {
-    return new GitCliError(args, null, error.message);
-  }
-  return new GitCliError(args, null, 'Git command failed.');
+  return mapRuntimeCliFailure(
+    { ErrorClass: GitCliError, kind: 'git_execution', label: 'Git' },
+    args,
+    error
+  );
 }

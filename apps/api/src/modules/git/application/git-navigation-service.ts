@@ -24,8 +24,8 @@ const BINARY_DIFF_PATTERN = /^Binary files |^GIT binary patch$/m;
 export async function listHistory(
   workdir: string,
   cursor: string | undefined,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitHistoryResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -58,8 +58,8 @@ export async function listHistory(
  */
 async function readSignoffIdentity(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<string | undefined> {
   try {
     const result = await runGit(['var', 'GIT_COMMITTER_IDENT'], {
@@ -81,8 +81,8 @@ async function readSignoffIdentity(
 export async function getHeadMessage(
   workdir: string,
   signOff: boolean,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitHeadMessageResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -109,8 +109,8 @@ export async function getHeadMessage(
 export async function getCommitDetails(
   workdir: string,
   hash: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitCommitDetailsResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -155,8 +155,8 @@ export async function getCommitDetails(
 export async function getFileDiff(
   workdir: string,
   input: { path: string; staged?: boolean; commit?: string },
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitDiffResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -227,8 +227,8 @@ export async function getFileDiff(
 async function isTracked(
   root: string,
   pathspec: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<boolean> {
   try {
     await runGit(['ls-files', '--error-unmatch', '--', pathspec], {

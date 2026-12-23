@@ -16,16 +16,14 @@ import {
   GIT_SCOPES,
   type GitScope,
   gitTopic,
+  type GitWriteOperation,
+  gitWriteScopes,
   type RealtimeInvalidateEvent,
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
-import {
-  type GitWriteOperation,
-  gitWriteScopes,
-} from '../../../src/modules/git/application/git-realtime-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
@@ -224,6 +222,21 @@ describe('Git write routes', () => {
   it('keeps every write operation on the canonical Git scope vocabulary', () => {
     expect(gitWriteScopes).toEqual(EXPECTED_WRITE_SCOPES);
     expect(new Set(Object.values(gitWriteScopes).flat())).toEqual(new Set(GIT_SCOPES));
+  });
+
+  it.skipIf(!hasGit)('publishes no invalidation when a write fails', async () => {
+    const workdir = await createWriteScopeRepo({ withRemote: false });
+    const { app, chatId, user } = await createRouteFixture(workdir);
+    const bus = createRealtimeBus();
+    const events: RealtimeInvalidateEvent[] = [];
+    bus.subscribe(user.id, (event) => events.push(event));
+    setRealtimeBusForTests(bus);
+
+    const refused = await postJson(app, '/git/branches/switch', { chatId, name: 'missing' });
+
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: 'Switching branches failed.' });
+    expect(events.filter((event) => event.topic === gitTopic(chatId))).toEqual([]);
   });
 
   it.skipIf(!hasGit)('stages and unstages explicit paths or the complete index', async () => {

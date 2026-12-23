@@ -1,4 +1,9 @@
-import { GIT_SCOPES, type GitScope, gitTopic } from '@mangostudio/shared/realtime';
+import {
+  type GitScope,
+  gitTopic,
+  type GitWriteOperation,
+  gitWriteScopes,
+} from '@mangostudio/shared/realtime';
 
 import { getRealtimeBus } from '../../../services/realtime/realtime-bus';
 import { publishRepoInvalidationForChat } from './repo-invalidation';
@@ -12,39 +17,6 @@ const TURN_COMPLETION_SCOPES = [
 ] as const satisfies readonly GitScope[];
 const FILE_MUTATION_DEBOUNCE_MS = 500;
 const pendingFileMutationInvalidations = new Map<string, ReturnType<typeof setTimeout>>();
-
-/**
- * Server-side counterpart to the frontend write invalidation map. Keeping the
- * operation names aligned makes each successful mutation publish only the cache
- * slices it can actually change.
- */
-export const gitWriteScopes = {
-  init: GIT_SCOPES,
-  stage: ['state', 'diffs'],
-  unstage: ['state', 'diffs'],
-  discard: ['state', 'diffs'],
-  commit: ['state', 'history', 'commits', 'branches', 'diffs', 'github'],
-  stashSave: ['state', 'stashes', 'diffs'],
-  stashPop: ['state', 'stashes', 'diffs'],
-  stashApply: ['state', 'stashes', 'diffs'],
-  stashDrop: ['stashes'],
-  createBranch: ['state', 'branches'],
-  deleteBranch: ['branches'],
-  renameBranch: ['state', 'branches', 'github'],
-  switchBranch: ['state', 'branches', 'history', 'diffs', 'github'],
-  checkoutRemote: ['state', 'branches', 'history', 'diffs', 'github'],
-  fetch: ['state', 'branches', 'github'],
-  pull: ['state', 'branches', 'history', 'commits', 'diffs', 'github'],
-  push: ['state', 'branches', 'github'],
-  // A worktree add or remove leaves the calling chat's own tree untouched, so
-  // neither publishes `state`. Both ride the `branches` scope rather than a
-  // scope of their own: which branch is checked out where is exactly what they
-  // change, and the frontend hangs its worktree cache off the same scope.
-  worktreeAdd: ['branches'],
-  worktreeRemove: ['branches'],
-} as const satisfies Record<string, readonly GitScope[]>;
-
-export type GitWriteOperation = keyof typeof gitWriteScopes;
 
 export interface GitInvalidationTarget {
   readonly userId: string;

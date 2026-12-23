@@ -19,6 +19,7 @@ import type {
   StashSaveBody,
   UnstagePathsBody,
 } from '@mangostudio/shared/git';
+import type { GitWriteOperation } from '@mangostudio/shared/realtime';
 
 import { recordActivity } from '../../activity/application/record-activity';
 import {
@@ -31,17 +32,14 @@ import { GitPathValidationError, validateRepoPaths } from '../domain/path-valida
 import { parseStashList } from '../domain/stash-parser';
 import {
   GitCliError,
+  type GitCommandResult,
   type GitRuntimeSelection,
   isGitAvailable,
   runGit,
   type RunGitOptions,
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
-import {
-  type GitInvalidationTarget,
-  type GitWriteOperation,
-  publishGitWriteInvalidation,
-} from './git-realtime-service';
+import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import { getRepoRoot, getRepoStatus } from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
@@ -68,18 +66,10 @@ function runtimeSelection(target: GitInvalidationTarget): GitRuntimeSelection {
   return { userId: target.userId, environmentId: target.environmentId };
 }
 
-function runSelectedGit(
-  selection: GitRuntimeSelection,
-  args: readonly string[],
-  options: RunGitOptions
-) {
-  return runGit(args, { ...options, ...selection });
-}
-
 export async function requireRepoRoot(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<string> {
   if (!(await isGitAvailable(selection))) {
     throw new GitWriteError('Git is not available on this system.', 409, ERROR_CODES.CONFLICT);
@@ -87,20 +77,6 @@ export async function requireRepoRoot(
   const root = await getRepoRoot(workdir, signal, selection);
   if (root) return root;
   throw new GitWriteError('Working directory is not a Git repository.', 409, ERROR_CODES.CONFLICT);
-}
-
-async function currentRepoState(
-  workdir: string,
-  root: string,
-  selection: GitRuntimeSelection,
-  signal?: AbortSignal
-): Promise<GitRepoState> {
-  return {
-    state: 'repo',
-    workdir,
-    root,
-    status: await getRepoStatus(root, signal, selection),
-  };
 }
 
 /** The line worth showing a user, whichever stream Git chose to write it on. */
@@ -141,17 +117,9 @@ export function mapWriteFailure(error: unknown, operation: string): never {
   throw error;
 }
 
-async function hasHead(
-  root: string,
-  selection: GitRuntimeSelection,
-  signal?: AbortSignal
-): Promise<boolean> {
+async function hasHead(repo: LockedRepo): Promise<boolean> {
   try {
-    await runGit(['rev-parse', '--verify', 'HEAD'], {
-      cwd: root,
-      signal,
-      ...selection,
-    });
+    await repo.git(['rev-parse', '--verify', 'HEAD']);
     return true;
   } catch (error) {
     if (error instanceof GitCliError && error.exitCode === 128) return false;
@@ -193,30 +161,89 @@ function mapCommitFailure(error: unknown, operation: string): never {
   return mapWriteFailure(error, operation);
 }
 
+/** The repository one mutation holds the lock on, and Git bound to it. */
+interface LockedRepo {
+  readonly root: string;
+  /** Runs Git in the root, on the caller's runtime, under the request's signal. */
+  readonly git: (
+    args: readonly string[],
+    options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
+  ) => Promise<GitCommandResult>;
+  readonly status: () => Promise<GitStatus>;
+  readonly state: () => Promise<GitRepoState>;
+  readonly branches: () => Promise<GitBranchesResponse>;
+  readonly stashes: () => Promise<StashListResponse>;
+}
+
+interface RepoMutation {
+  /** Names the operation in the message of an otherwise unrecognised failure. */
+  readonly label: string;
+  /** The write whose cache slices are published once the mutation succeeded. */
+  readonly publishes: GitWriteOperation;
+  readonly mapFailure?: (error: unknown, operation: string) => never;
+}
+
+function bindRepo(
+  workdir: string,
+  root: string,
+  selection: GitRuntimeSelection,
+  signal: AbortSignal | undefined
+): LockedRepo {
+  const status = () => getRepoStatus(root, signal, selection);
+  return {
+    root,
+    git: (args, options) => runGit(args, { ...options, cwd: root, signal, ...selection }),
+    status,
+    state: async () => ({ state: 'repo', workdir, root, status: await status() }),
+    branches: () => readBranches(root, signal, selection),
+    stashes: () => readStashList(root, signal, selection),
+  };
+}
+
 /**
- * Resolves the repository root before locking so every workdir that points into
- * the same repository serializes on one key — two chats rooted at `/repo` and
- * `/repo/sub` share a single `.git/index` and must not mutate it concurrently.
+ * Runs one repository write under the repository's lock, then publishes what it
+ * changed.
  *
- * The key itself is `withRepoMutationLock`'s, which widens that to every
- * worktree of the repository: these mutations write refs and reflogs under the
- * shared common directory, not only the per-worktree index.
+ * The root is resolved before locking so every workdir that points into the same
+ * repository serializes on one key — two chats rooted at `/repo` and `/repo/sub`
+ * share a single `.git/index` and must not mutate it concurrently. The key itself
+ * is `withRepoMutationLock`'s, which widens that to every worktree of the
+ * repository: these mutations write refs and reflogs under the shared common
+ * directory, not only the per-worktree index.
+ *
+ * Publishing comes after the lock is released and outside the failure mapping: a
+ * failed write announces nothing, and a publish error is not a Git failure.
+ *
+ * @example
+ * await runRepoMutation(workdir, target, signal, { label: 'Fetching remote', publishes: 'fetch' },
+ *   async (repo) => {
+ *     await repo.git(['fetch']);
+ *     return await repo.state();
+ *   }
+ * );
  */
 async function runRepoMutation<T>(
   workdir: string,
   target: GitInvalidationTarget,
   signal: AbortSignal | undefined,
-  operation: string,
-  mutation: (root: string) => Promise<T>,
-  mapFailure: (error: unknown, operation: string) => never = mapWriteFailure
+  { label, publishes, mapFailure = mapWriteFailure }: RepoMutation,
+  mutation: (repo: LockedRepo) => Promise<T>
 ): Promise<T> {
+  let result: T;
   try {
     const selection = runtimeSelection(target);
     const root = await requireRepoRoot(workdir, signal, selection);
-    return await withRepoMutationLock(selection, root, () => mutation(root), signal);
+    result = await withRepoMutationLock(
+      selection,
+      root,
+      () => mutation(bindRepo(workdir, root, selection, signal)),
+      signal
+    );
   } catch (error) {
-    return mapFailure(error, operation);
+    return mapFailure(error, label);
   }
+  publishGitWriteInvalidation(target, publishes);
+  return result;
 }
 
 function selectedPaths(root: string, selection: PathSelection): string[] {
@@ -224,41 +251,34 @@ function selectedPaths(root: string, selection: PathSelection): string[] {
   return validateRepoPaths(root, selection.paths ?? []);
 }
 
-async function publishAfterSuccessfulMutation<T>(
-  invalidationTarget: GitInvalidationTarget,
-  operation: GitWriteOperation,
-  mutation: Promise<T>
-): Promise<T> {
-  const result = await mutation;
-  publishGitWriteInvalidation(invalidationTarget, operation);
-  return result;
-}
-
-export function initRepo(
+export async function initRepo(
   workdir: string,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<InitRepoResponse> {
-  return publishAfterSuccessfulMutation(
-    invalidationTarget,
-    'init',
-    // The one mutation that cannot take the repository lock: there is no
-    // repository yet, so there is no common directory to key on. The workdir is
-    // what two concurrent `init` calls contend on, and nothing else can be
-    // mutating a directory that is not a repository.
-    withMutationLock(invalidationTarget.environmentId, workdir, async () => {
+  // The one mutation that cannot take the repository lock: there is no
+  // repository yet, so there is no common directory to key on. The workdir is
+  // what two concurrent `init` calls contend on, and nothing else can be
+  // mutating a directory that is not a repository.
+  const initialized = await withMutationLock(
+    invalidationTarget.environmentId,
+    workdir,
+    async () => {
       const selection = runtimeSelection(invalidationTarget);
       if (!(await isGitAvailable(selection))) {
         throw new GitCliError(['init'], null, 'Git is not available.');
       }
-      await runSelectedGit(selection, ['init'], { cwd: workdir, signal });
-      const result = await runSelectedGit(selection, ['rev-parse', '--show-toplevel'], {
+      await runGit(['init'], { cwd: workdir, signal, ...selection });
+      const result = await runGit(['rev-parse', '--show-toplevel'], {
         cwd: workdir,
         signal,
+        ...selection,
       });
       return { root: result.stdout.trim() };
-    })
+    }
   );
+  publishGitWriteInvalidation(invalidationTarget, 'init');
+  return initialized;
 }
 
 export function stagePaths(
@@ -267,18 +287,16 @@ export function stagePaths(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitStatus> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'stage',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Staging files', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      const paths = selectedPaths(root, selection);
-      await runSelectedGit(runtime, selection.all ? ['add', '-A'] : ['add', '--', ...paths], {
-        cwd: root,
-        signal,
-      });
-      return await getRepoStatus(root, signal, runtime);
-    })
+    signal,
+    { label: 'Staging files', publishes: 'stage' },
+    async (repo) => {
+      const paths = selectedPaths(repo.root, selection);
+      await repo.git(selection.all ? ['add', '-A'] : ['add', '--', ...paths]);
+      return await repo.status();
+    }
   );
 }
 
@@ -288,22 +306,20 @@ export function unstagePaths(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitStatus> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'unstage',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Unstaging files', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      const paths = selectedPaths(root, selection);
+    signal,
+    { label: 'Unstaging files', publishes: 'unstage' },
+    async (repo) => {
+      const paths = selectedPaths(repo.root, selection);
       const args =
-        selection.all || !(await hasHead(root, runtime, signal))
+        selection.all || !(await hasHead(repo))
           ? ['reset', '--', ...paths]
           : ['restore', '--staged', '--', ...paths];
-      await runSelectedGit(runtime, args, {
-        cwd: root,
-        signal,
-      });
-      return await getRepoStatus(root, signal, runtime);
-    })
+      await repo.git(args);
+      return await repo.status();
+    }
   );
 }
 
@@ -313,22 +329,20 @@ export function discardPaths(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitStatus> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'discard',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Discarding changes', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      const pathspecs = validateRepoPaths(root, input.paths);
+    signal,
+    { label: 'Discarding changes', publishes: 'discard' },
+    async (repo) => {
+      const pathspecs = validateRepoPaths(repo.root, input.paths);
       if (input.mode === 'tracked') {
         // Restore only the worktree so staged index entries survive.
-        await runSelectedGit(runtime, ['restore', '--worktree', '--', ...pathspecs], {
-          cwd: root,
-          signal,
-        });
-        return await getRepoStatus(root, signal, runtime);
+        await repo.git(['restore', '--worktree', '--', ...pathspecs]);
+        return await repo.status();
       }
 
-      const status = await getRepoStatus(root, signal, runtime);
+      const status = await repo.status();
       const untracked = new Set(status.untracked.map((change) => change.path));
       for (const path of input.paths) {
         if (!untracked.has(path)) {
@@ -339,11 +353,8 @@ export function discardPaths(
           );
         }
       }
-      await runSelectedGit(runtime, ['clean', '-f', '--', ...pathspecs], {
-        cwd: root,
-        signal,
-      });
-      const cleaned = await getRepoStatus(root, signal, runtime);
+      await repo.git(['clean', '-f', '--', ...pathspecs]);
+      const cleaned = await repo.status();
       // `git clean -f` refuses to delete a directory owned by another Git
       // repository and still exits 0, so a surviving entry is a silent no-op that
       // must not be reported to the caller as a successful deletion.
@@ -357,7 +368,7 @@ export function discardPaths(
         );
       }
       return cleaned;
-    })
+    }
   );
 }
 
@@ -368,61 +379,51 @@ export function commitChanges(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<CommitResponse> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'commit',
-    runRepoMutation(
-      workdir,
-      invalidationTarget,
-      signal,
-      'Commit',
-      async (root) => {
-        const runtime = runtimeSelection(invalidationTarget);
-        const amend = input.amend ?? false;
-        if (amend && !(await hasHead(root, runtime, signal))) {
-          throw new GitWriteError(
-            'There is no commit to amend.',
-            409,
-            ERROR_CODES.AMEND_WITHOUT_HEAD
-          );
-        }
-
-        const title = input.title.trim();
-        const body = input.body?.trim() || undefined;
-        await runSelectedGit(
-          runtime,
-          buildCommitArgs({
-            title,
-            body,
-            amend,
-            signOff: settings.signOff,
-            signCommits: settings.signCommits,
-          }),
-          { cwd: root, signal, timeoutMs: COMMIT_TIMEOUT_MS }
+    signal,
+    { label: 'Commit', publishes: 'commit', mapFailure: mapCommitFailure },
+    async (repo) => {
+      const amend = input.amend ?? false;
+      if (amend && !(await hasHead(repo))) {
+        throw new GitWriteError(
+          'There is no commit to amend.',
+          409,
+          ERROR_CODES.AMEND_WITHOUT_HEAD
         );
+      }
 
-        // `%D` rides along so the activity row can name the branch without a
-        // second round trip on a path the user is waiting on.
-        const result = await runSelectedGit(runtime, ['log', '-1', '--format=%H%x00%s%x00%D'], {
-          cwd: root,
-          signal,
-        });
-        const [hash = '', subject = '', decoration = ''] = result.stdout.split('\0');
-        const commit = { hash: hash.trim(), subject: subject.trim() };
+      const title = input.title.trim();
+      const body = input.body?.trim() || undefined;
+      await repo.git(
+        buildCommitArgs({
+          title,
+          body,
+          amend,
+          signOff: settings.signOff,
+          signCommits: settings.signCommits,
+        }),
+        { timeoutMs: COMMIT_TIMEOUT_MS }
+      );
 
-        void recordActivity({
-          userId: invalidationTarget.userId,
-          kind: 'commit_created',
-          chatId: invalidationTarget.chatId,
-          workdir,
-          environmentId: invalidationTarget.environmentId,
-          payload: { subject: commit.subject, branch: headBranchName(decoration) },
-        });
+      // `%D` rides along so the activity row can name the branch without a
+      // second round trip on a path the user is waiting on.
+      const result = await repo.git(['log', '-1', '--format=%H%x00%s%x00%D']);
+      const [hash = '', subject = '', decoration = ''] = result.stdout.split('\0');
+      const commit = { hash: hash.trim(), subject: subject.trim() };
 
-        return commit;
-      },
-      mapCommitFailure
-    )
+      void recordActivity({
+        userId: invalidationTarget.userId,
+        kind: 'commit_created',
+        chatId: invalidationTarget.chatId,
+        workdir,
+        environmentId: invalidationTarget.environmentId,
+        payload: { subject: commit.subject, branch: headBranchName(decoration) },
+      });
+
+      return commit;
+    }
   );
 }
 
@@ -432,24 +433,21 @@ export function stashSave(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'stashSave',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Saving stash', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
+    signal,
+    { label: 'Saving stash', publishes: 'stashSave' },
+    async (repo) => {
       const message = input.message?.trim();
-      await runSelectedGit(
-        runtime,
-        [
-          'stash',
-          'push',
-          ...(input.includeUntracked ? ['-u'] : []),
-          ...(message ? ['-m', message] : []),
-        ],
-        { cwd: root, signal }
-      );
-      return await currentRepoState(workdir, root, runtime, signal);
-    })
+      await repo.git([
+        'stash',
+        'push',
+        ...(input.includeUntracked ? ['-u'] : []),
+        ...(message ? ['-m', message] : []),
+      ]);
+      return await repo.state();
+    }
   );
 }
 
@@ -480,17 +478,15 @@ export function stashDrop(
 ): Promise<StashListResponse> {
   // Dropping only removes a stack entry, so the caller needs the new list
   // rather than the untouched worktree state every other stash write returns.
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'stashDrop',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Dropping stash', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      await runSelectedGit(runtime, ['stash', 'drop', `stash@{${input.index ?? 0}}`], {
-        cwd: root,
-        signal,
-      });
-      return await readStashList(root, signal, runtime);
-    })
+    signal,
+    { label: 'Dropping stash', publishes: 'stashDrop' },
+    async (repo) => {
+      await repo.git(['stash', 'drop', `stash@{${input.index ?? 0}}`]);
+      return await repo.stashes();
+    }
   );
 }
 
@@ -499,19 +495,17 @@ function restoreStash(
   command: 'pop' | 'apply',
   index: number,
   invalidationTarget: GitInvalidationTarget,
-  invalidationOperation: 'stashPop' | 'stashApply',
+  publishes: 'stashPop' | 'stashApply',
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    invalidationOperation,
-    runRepoMutation(workdir, invalidationTarget, signal, 'Applying stash', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
+    signal,
+    { label: 'Applying stash', publishes },
+    async (repo) => {
       try {
-        await runSelectedGit(runtime, ['stash', command, `stash@{${index}}`], {
-          cwd: root,
-          signal,
-        });
+        await repo.git(['stash', command, `stash@{${index}}`]);
       } catch (error) {
         // Only a merge-conflict failure means the stash actually landed; other
         // failures (a dirty index, a missing entry) must not be reported as an
@@ -520,7 +514,7 @@ function restoreStash(
           error instanceof GitCliError &&
           MERGE_CONFLICT_PATTERN.test(combinedCommandOutput(error))
         ) {
-          const status = await getRepoStatus(root, signal, runtime);
+          const status = await repo.status();
           if (status.conflicted.length > 0) {
             throw new GitWriteError(
               'The stash was applied with conflicts. Resolve them in the working tree.',
@@ -532,15 +526,15 @@ function restoreStash(
         }
         throw error;
       }
-      return await currentRepoState(workdir, root, runtime, signal);
-    })
+      return await repo.state();
+    }
   );
 }
 
 export async function stashList(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<StashListResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -552,8 +546,8 @@ export async function stashList(
 
 async function readStashList(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<StashListResponse> {
   const result = await runGit(['stash', 'list', '--format=%gd%x00%gs'], {
     cwd: root,
@@ -565,8 +559,8 @@ async function readStashList(
 
 export async function listBranches(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitBranchesResponse> {
   try {
     const root = await requireRepoRoot(workdir, signal, selection);
@@ -578,8 +572,8 @@ export async function listBranches(
 
 async function readBranches(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitBranchesResponse> {
   const [localResult, remoteResult] = await Promise.all([
     runGit(
@@ -610,18 +604,19 @@ export function switchBranch(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'switchBranch',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Switching branches', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
+    signal,
+    { label: 'Switching branches', publishes: 'switchBranch' },
+    async (repo) => {
       try {
-        await runSelectedGit(runtime, ['switch', '--', name], { cwd: root, signal });
+        await repo.git(['switch', '--', name]);
       } catch (error) {
         mapBranchSwitchFailure(error);
       }
-      return await currentRepoState(workdir, root, runtime, signal);
-    })
+      return await repo.state();
+    }
   );
 }
 
@@ -635,66 +630,49 @@ export function checkoutRemoteBranch(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'checkoutRemote',
-    runRepoMutation(
-      workdir,
-      invalidationTarget,
-      signal,
-      'Checking out remote branch',
-      async (root) => {
-        const runtime = runtimeSelection(invalidationTarget);
-        const slash = remoteRef.indexOf('/');
-        if (slash <= 0 || slash === remoteRef.length - 1 || remoteRef.includes('\0')) {
-          throw new GitWriteError('Remote branch ref is invalid.', 422, ERROR_CODES.VALIDATION);
-        }
-        const localName = remoteRef.slice(slash + 1);
-
-        // `--quiet` turns a missing ref into exit 1 with no output; every other
-        // failure (a malformed ref, an unreadable object store, an aborted command)
-        // still raises and must not be reported as a missing branch.
-        const verified = await runSelectedGit(
-          runtime,
-          ['rev-parse', '--verify', '--quiet', `refs/remotes/${remoteRef}`],
-          { cwd: root, signal, acceptedExitCodes: [1] }
-        );
-        if (verified.exitCode !== 0) {
-          throw new GitWriteError(
-            `Remote branch was not found: ${remoteRef}`,
-            404,
-            ERROR_CODES.NOT_FOUND
-          );
-        }
-
-        try {
-          if (await hasLocalBranch(root, localName, runtime, signal)) {
-            await runSelectedGit(runtime, ['switch', '--', localName], { cwd: root, signal });
-          } else {
-            await runSelectedGit(runtime, ['switch', '--track', '--', remoteRef], {
-              cwd: root,
-              signal,
-            });
-          }
-        } catch (error) {
-          mapBranchSwitchFailure(error);
-        }
-        return await currentRepoState(workdir, root, runtime, signal);
+    signal,
+    { label: 'Checking out remote branch', publishes: 'checkoutRemote' },
+    async (repo) => {
+      const slash = remoteRef.indexOf('/');
+      if (slash <= 0 || slash === remoteRef.length - 1 || remoteRef.includes('\0')) {
+        throw new GitWriteError('Remote branch ref is invalid.', 422, ERROR_CODES.VALIDATION);
       }
-    )
+      const localName = remoteRef.slice(slash + 1);
+
+      // `--quiet` turns a missing ref into exit 1 with no output; every other
+      // failure (a malformed ref, an unreadable object store, an aborted command)
+      // still raises and must not be reported as a missing branch.
+      const verified = await repo.git(
+        ['rev-parse', '--verify', '--quiet', `refs/remotes/${remoteRef}`],
+        { acceptedExitCodes: [1] }
+      );
+      if (verified.exitCode !== 0) {
+        throw new GitWriteError(
+          `Remote branch was not found: ${remoteRef}`,
+          404,
+          ERROR_CODES.NOT_FOUND
+        );
+      }
+
+      try {
+        if (await hasLocalBranch(repo, localName)) {
+          await repo.git(['switch', '--', localName]);
+        } else {
+          await repo.git(['switch', '--track', '--', remoteRef]);
+        }
+      } catch (error) {
+        mapBranchSwitchFailure(error);
+      }
+      return await repo.state();
+    }
   );
 }
 
-async function hasLocalBranch(
-  root: string,
-  name: string,
-  selection: GitRuntimeSelection,
-  signal?: AbortSignal
-): Promise<boolean> {
-  const result = await runGit(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
-    cwd: root,
-    signal,
-    ...selection,
+async function hasLocalBranch(repo: LockedRepo, name: string): Promise<boolean> {
+  const result = await repo.git(['show-ref', '--verify', '--quiet', `refs/heads/${name}`], {
     acceptedExitCodes: [1],
   });
   return result.exitCode === 0;
@@ -706,18 +684,16 @@ export function createBranch(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'createBranch',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Creating branch', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      await runSelectedGit(runtime, ['check-ref-format', '--branch', name], {
-        cwd: root,
-        signal,
-      });
-      await runSelectedGit(runtime, ['switch', '-c', name], { cwd: root, signal });
-      return await currentRepoState(workdir, root, runtime, signal);
-    })
+    signal,
+    { label: 'Creating branch', publishes: 'createBranch' },
+    async (repo) => {
+      await repo.git(['check-ref-format', '--branch', name]);
+      await repo.git(['switch', '-c', name]);
+      return await repo.state();
+    }
   );
 }
 
@@ -727,12 +703,13 @@ export function deleteBranch(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitBranchesResponse> {
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'deleteBranch',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Deleting branch', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      const status = await getRepoStatus(root, signal, runtime);
+    signal,
+    { label: 'Deleting branch', publishes: 'deleteBranch' },
+    async (repo) => {
+      const status = await repo.status();
       if (status.branch.name === input.name) {
         throw new GitWriteError(
           'Switch to another branch before deleting this one.',
@@ -741,15 +718,12 @@ export function deleteBranch(
         );
       }
       try {
-        await runSelectedGit(runtime, ['branch', input.force ? '-D' : '-d', '--', input.name], {
-          cwd: root,
-          signal,
-        });
+        await repo.git(['branch', input.force ? '-D' : '-d', '--', input.name]);
       } catch (error) {
         mapBranchDeleteFailure(error);
       }
-      return await readBranches(root, signal, runtime);
-    })
+      return await repo.branches();
+    }
   );
 }
 
@@ -761,21 +735,16 @@ export function renameBranch(
 ): Promise<GitRepoState> {
   // Renaming the checked-out branch changes `status.branch.name`, so the caller
   // gets the whole repository state back rather than just the branch list.
-  return publishAfterSuccessfulMutation(
+  return runRepoMutation(
+    workdir,
     invalidationTarget,
-    'renameBranch',
-    runRepoMutation(workdir, invalidationTarget, signal, 'Renaming branch', async (root) => {
-      const runtime = runtimeSelection(invalidationTarget);
-      await runSelectedGit(runtime, ['check-ref-format', '--branch', input.newName], {
-        cwd: root,
-        signal,
-      });
-      await runSelectedGit(runtime, ['branch', '-m', '--', input.name, input.newName], {
-        cwd: root,
-        signal,
-      });
-      return await currentRepoState(workdir, root, runtime, signal);
-    })
+    signal,
+    { label: 'Renaming branch', publishes: 'renameBranch' },
+    async (repo) => {
+      await repo.git(['check-ref-format', '--branch', input.newName]);
+      await repo.git(['branch', '-m', '--', input.name, input.newName]);
+      return await repo.state();
+    }
   );
 }
 
@@ -785,18 +754,14 @@ export function fetchRemote(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return runRemoteMutation(
+  return runRepoMutation(
     workdir,
-    signal,
-    'Fetching remote',
     invalidationTarget,
-    'fetch',
-    async (root, runtime) => {
-      await runSelectedGit(runtime, ['fetch', ...(prune ? ['--prune'] : [])], {
-        cwd: root,
-        signal,
-        timeoutMs: REMOTE_TIMEOUT_MS,
-      });
+    signal,
+    { label: 'Fetching remote', publishes: 'fetch', mapFailure: mapRemoteFailure },
+    async (repo) => {
+      await repo.git(['fetch', ...(prune ? ['--prune'] : [])], { timeoutMs: REMOTE_TIMEOUT_MS });
+      return await repo.state();
     }
   );
 }
@@ -806,18 +771,14 @@ export function pullFastForward(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return runRemoteMutation(
+  return runRepoMutation(
     workdir,
-    signal,
-    'Pulling changes',
     invalidationTarget,
-    'pull',
-    async (root, runtime) => {
-      await runSelectedGit(runtime, ['pull', '--ff-only'], {
-        cwd: root,
-        signal,
-        timeoutMs: REMOTE_TIMEOUT_MS,
-      });
+    signal,
+    { label: 'Pulling changes', publishes: 'pull', mapFailure: mapRemoteFailure },
+    async (repo) => {
+      await repo.git(['pull', '--ff-only'], { timeoutMs: REMOTE_TIMEOUT_MS });
+      return await repo.state();
     }
   );
 }
@@ -828,14 +789,13 @@ export function pushBranch(
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return runRemoteMutation(
+  return runRepoMutation(
     workdir,
-    signal,
-    'Pushing changes',
     invalidationTarget,
-    'push',
-    async (root, runtime) => {
-      const status = await getRepoStatus(root, signal, runtime);
+    signal,
+    { label: 'Pushing changes', publishes: 'push', mapFailure: mapRemoteFailure },
+    async (repo) => {
+      const status = await repo.status();
       if (!status.branch.name) {
         throw new GitWriteError(
           'Create or switch to a branch before pushing.',
@@ -857,15 +817,11 @@ export function pushBranch(
       // activity row reports, and so the upstream path still costs no `git remote`.
       const remote = status.branch.upstream
         ? upstreamRemote(status.branch.upstream)
-        : await defaultPushRemote(root, runtime, signal);
+        : await defaultPushRemote(repo);
       const args = status.branch.upstream
         ? ['push', ...(input.force === 'with-lease' ? ['--force-with-lease'] : [])]
         : ['push', '--set-upstream', remote, `refs/heads/${status.branch.name}`];
-      await runSelectedGit(runtime, args, {
-        cwd: root,
-        signal,
-        timeoutMs: REMOTE_TIMEOUT_MS,
-      });
+      await repo.git(args, { timeoutMs: REMOTE_TIMEOUT_MS });
 
       void recordActivity({
         userId: invalidationTarget.userId,
@@ -875,6 +831,7 @@ export function pushBranch(
         environmentId: invalidationTarget.environmentId,
         payload: { branch: status.branch.name, remote },
       });
+      return await repo.state();
     }
   );
 }
@@ -895,38 +852,8 @@ function headBranchName(decoration: string): string | null {
   return match?.[1]?.trim() || null;
 }
 
-function runRemoteMutation(
-  workdir: string,
-  signal: AbortSignal | undefined,
-  operation: string,
-  invalidationTarget: GitInvalidationTarget,
-  invalidationOperation: 'fetch' | 'pull' | 'push',
-  command: (root: string, selection: GitRuntimeSelection) => Promise<void>
-): Promise<GitRepoState> {
-  return publishAfterSuccessfulMutation(
-    invalidationTarget,
-    invalidationOperation,
-    runRepoMutation(
-      workdir,
-      invalidationTarget,
-      signal,
-      operation,
-      async (root) => {
-        const runtime = runtimeSelection(invalidationTarget);
-        await command(root, runtime);
-        return await currentRepoState(workdir, root, runtime, signal);
-      },
-      mapRemoteFailure
-    )
-  );
-}
-
-async function defaultPushRemote(
-  root: string,
-  selection: GitRuntimeSelection,
-  signal?: AbortSignal
-): Promise<string> {
-  const result = await runGit(['remote'], { cwd: root, signal, ...selection });
+async function defaultPushRemote(repo: LockedRepo): Promise<string> {
+  const result = await repo.git(['remote']);
   const remotes = result.stdout.split(/\r?\n/).filter(Boolean);
   if (remotes.includes('origin')) return 'origin';
   if (remotes.length === 1 && remotes[0]) return remotes[0];

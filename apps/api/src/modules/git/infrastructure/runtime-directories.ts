@@ -1,6 +1,7 @@
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { mapWithConcurrency } from '@mangostudio/shared/utils/concurrency';
 
+import { raceAgainstAbort } from '../../../lib/abort-race';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import type { GitRuntimeSelection } from './git-cli';
 
@@ -123,14 +124,5 @@ async function canonicalDirectoryOrNull(
 
 /** Settles with `promise`, or rejects with the signal's reason the moment it aborts. */
 function rejectOnAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) return promise;
-  return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-  });
+  return signal === undefined ? promise : raceAgainstAbort(promise, signal, () => signal.reason);
 }

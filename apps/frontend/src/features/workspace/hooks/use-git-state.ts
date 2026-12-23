@@ -22,6 +22,7 @@ import {
   GIT_SCOPES,
   type GitScope,
   gitTopic,
+  gitWriteScopes,
   isRepoKey,
   MAX_REALTIME_ACTIVE_TOPICS,
   parseRepoTopic,
@@ -102,40 +103,6 @@ const gitDiffKeys = {
   detail: (chatId: string, input: GitDiffInput) =>
     [...gitDiffKeys.all, chatId, input.path, input.staged ?? false, input.commit ?? null] as const,
 };
-
-/**
- * Declarative invalidation map: each write states what it can change so a
- * single-file stage click does not refetch history or every cached commit.
- *
- * Scope names come from the shared realtime contract, which is also what the
- * server sends on a `git:<chatId>` invalidation.
- */
-export const gitWriteScopes = {
-  init: GIT_SCOPES,
-  stage: ['state', 'diffs'],
-  unstage: ['state', 'diffs'],
-  discard: ['state', 'diffs'],
-  commit: ['state', 'history', 'commits', 'branches', 'diffs', 'github'],
-  stashSave: ['state', 'stashes', 'diffs'],
-  stashPop: ['state', 'stashes', 'diffs'],
-  stashApply: ['state', 'stashes', 'diffs'],
-  // Dropping only removes a stack entry; the worktree and its diffs are untouched.
-  stashDrop: ['stashes'],
-  // createBranch runs `git switch -c` at the current HEAD — log is unchanged.
-  createBranch: ['state', 'branches'],
-  deleteBranch: ['branches'],
-  renameBranch: ['state', 'branches', 'github'],
-  switchBranch: ['state', 'branches', 'history', 'diffs', 'github'],
-  checkoutRemote: ['state', 'branches', 'history', 'diffs', 'github'],
-  fetch: ['state', 'branches', 'github'],
-  pull: ['state', 'branches', 'history', 'commits', 'diffs', 'github'],
-  push: ['state', 'branches', 'github'],
-  // Adding or removing a worktree leaves this chat's own tree alone, so neither
-  // publishes `state`. Both ride `branches`, which is the scope the worktree
-  // cache hangs off — see `invalidateGitScopes`.
-  worktreeAdd: ['branches'],
-  worktreeRemove: ['branches'],
-} as const satisfies Record<string, readonly GitScope[]>;
 
 type GitPathSelection = { paths: string[] } | { all: true };
 export type GitDiscardSelection = Pick<DiscardPathsBody, 'paths' | 'mode'>;

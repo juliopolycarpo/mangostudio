@@ -1,3 +1,4 @@
+export { type GitWriteOperation, gitWriteScopes } from './git-write-scopes';
 export {
   ACTIVITY_TOPIC,
   CHATS_TOPIC,

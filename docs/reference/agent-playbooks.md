@@ -688,8 +688,9 @@ change groups, with the GitHub card collapsed at the bottom.
 - `git-panel-prefs.ts` persists panel preferences in localStorage, mirroring
   `rail/rail-state.ts`.
 - `hooks/use-git-state.ts` is the only place that talks to the API. Every write must add
-  an entry to `gitWriteScopes`; the guard test in
-  `apps/frontend/tests/unit/hooks/use-git-state.test.ts` fails otherwise.
+  an entry to `gitWriteScopes` in `apps/shared/src/realtime/git-write-scopes.ts`, which the
+  API publishes from and this file invalidates with; `git-write.integration.test.ts` pins
+  the table.
 
 ### Tests
 

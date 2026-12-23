@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { GitStatus } from '@mangostudio/shared/git';
-import { GIT_SCOPES } from '@mangostudio/shared/realtime';
 import { useQuery } from '@tanstack/react-query';
 
 import type * as ApiClient from '@/lib/api-client';
@@ -69,7 +68,6 @@ void mock.module('@/lib/api-client', () => ({
 // Static imports are evaluated before any statement above runs, so the hooks
 // under test have to come in afterwards or they bind the real api-client.
 const {
-  gitWriteScopes,
   useAddWorktree,
   useCommit,
   useDeleteBranch,
@@ -497,18 +495,5 @@ describe('Git write hooks', () => {
     });
     await waitFor(() => expect(refetchWorktrees).toHaveBeenCalledTimes(1));
     expect(refetchState).not.toHaveBeenCalled();
-  });
-
-  it('covers every write mutation with a non-empty known scope set', () => {
-    const known = new Set<string>(GIT_SCOPES);
-    const writeHooks = Object.keys(gitWriteScopes);
-    expect(writeHooks.length).toBeGreaterThan(0);
-
-    for (const [name, scopes] of Object.entries(gitWriteScopes)) {
-      expect(scopes.length, `${name} must declare scopes`).toBeGreaterThan(0);
-      for (const scope of scopes) {
-        expect(known.has(scope), `${name} uses unknown scope "${scope}"`).toBe(true);
-      }
-    }
   });
 });

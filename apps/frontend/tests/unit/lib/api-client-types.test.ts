@@ -24,6 +24,11 @@ import type {
   ExternalSteerDeliveryUnknownResult,
   ExternalSteerRejectedResult,
 } from '@mangostudio/shared/external-agents';
+import type {
+  GitBranchesResponse,
+  GitStatus,
+  GitWorktreeListResponse,
+} from '@mangostudio/shared/git';
 
 import { client } from '../../../src/lib/api-client';
 
@@ -171,6 +176,20 @@ assertType<ChatScopedErrorsExact<GithubPrThreadsResponse>>();
 assertType<ChatScopedErrorsExact<GithubCreatePrResponse>>();
 assertType<ChatScopedErrorsExact<GithubPrReadyResponse>>();
 assertType<ChatScopedErrorsExact<GithubPrCheckoutResponse>>();
+
+// The git routes share one error map the same way, with a 422 of their own for a
+// refused or failed Git command. A read, a write and a DELETE with a body stand
+// in for the rest of the group.
+type GitBranchesReadResponse = Awaited<ReturnType<typeof client.api.git.branches.get>>;
+type GitStageResponse = Awaited<ReturnType<typeof client.api.git.stage.post>>;
+type GitWorktreeRemoveResponse = Awaited<ReturnType<typeof client.api.git.worktrees.delete>>;
+
+assertType<ChatScopedErrorsExact<GitBranchesReadResponse>>();
+assertType<ChatScopedErrorsExact<GitStageResponse>>();
+assertType<ChatScopedErrorsExact<GitWorktreeRemoveResponse>>();
+assertType<SameShape<NonNullable<GitBranchesReadResponse['data']>, GitBranchesResponse>>();
+assertType<SameShape<NonNullable<GitStageResponse['data']>, GitStatus>>();
+assertType<SameShape<NonNullable<GitWorktreeRemoveResponse['data']>, GitWorktreeListResponse>>();
 
 // 9. Routes with no declared `response` map take their error channel from what
 //    the handler returns. A handler that assigns `set.status` and returns a bare

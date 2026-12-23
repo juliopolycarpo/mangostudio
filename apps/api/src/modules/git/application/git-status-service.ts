@@ -27,8 +27,8 @@ function isMissingRepository(error: unknown): boolean {
 
 export async function getRepoRoot(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<string | null> {
   try {
     const result = await runGit(['rev-parse', '--show-toplevel'], {
@@ -45,8 +45,8 @@ export async function getRepoRoot(
 
 export async function getRepoStatus(
   root: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ) {
   const result = await runGit(['status', '--porcelain=v2', '--branch', '-z'], {
     cwd: root,
@@ -58,8 +58,8 @@ export async function getRepoStatus(
 
 export async function getRepoState(
   workdir: string,
-  signal?: AbortSignal,
-  selection?: GitRuntimeSelection
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
 ): Promise<GitRepoState> {
   if (!(await isGitAvailable(selection))) return { state: 'git-unavailable' };
 
@@ -70,7 +70,7 @@ export async function getRepoState(
   // key resolves to `undefined` and costs the state nothing.
   const [status, repoKey] = await Promise.all([
     getRepoStatus(root, signal, selection),
-    selection ? resolveRepoKey(selection, root) : undefined,
+    resolveRepoKey(selection, root),
   ]);
   return {
     state: 'repo',
