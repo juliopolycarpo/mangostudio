@@ -117,7 +117,6 @@ jobs:
             config: "--tsconfig-override=./tsconfig.test.json"
             path: ""
     env:
-      DATABASE_PATH: /tmp/mangostudio-test.sqlite
       SEED: ${{ inputs.seed || github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,9 +124,6 @@ jobs:
           persist-credentials: false
 
       - uses: $/.github/actions/setup-mango
-
-      - name: Run database migrations
-        run: bun run --filter @mangostudio/api migrate
 
       # The api lanes spawn Local as the Rust runtime; a nightly run builds it
       # itself rather than depending on another workflow's artifact.
@@ -155,10 +151,10 @@ jobs:
       #   timeout-minutes: 16    This step. Two full attempts (14m) plus the
       #                          kill grace, group reap and log flush between
       #                          them.
-      #   timeout-minutes: 27    The job. The above plus checkout, setup,
-      #                          migrations, the artifact upload and, on the
-      #                          api lanes, the Local runtime's cargo build
-      #                          (~5m on a cold cache).
+      #   timeout-minutes: 27    The job. The above plus checkout, setup, the
+      #                          artifact upload and, on the api lanes, the
+      #                          Local runtime's cargo build (~5m on a cold
+      #                          cache).
       #
       # The step bound stays tighter than the job's so even a double hang dies
       # here and still leaves time for the log upload. A job-level timeout
@@ -192,9 +188,9 @@ jobs:
           if [ -n "${LANE_CONFIG}" ]; then args+=("${LANE_CONFIG}"); fi
           if [ -n "${LANE_PATH}" ]; then args+=("${LANE_PATH}"); fi
           # Carries the env the job sets, not just the flags: a paste that
-          # leaves `MANGOSTUDIO_DIAGNOSTIC_LOGS` or `DATABASE_PATH` behind runs
-          # a different suite than the one that went red.
-          echo "::notice::Reproduce with: (cd apps/${WORKSPACE} && DATABASE_PATH=${DATABASE_PATH} MANGOSTUDIO_DIAGNOSTIC_LOGS=${MANGOSTUDIO_DIAGNOSTIC_LOGS} bun ../../scripts/with-test-home.ts bun test ${args[*]})"
+          # leaves `MANGOSTUDIO_DIAGNOSTIC_LOGS` behind runs a different suite
+          # than the one that went red.
+          echo "::notice::Reproduce with: (cd apps/${WORKSPACE} && MANGOSTUDIO_DIAGNOSTIC_LOGS=${MANGOSTUDIO_DIAGNOSTIC_LOGS} bun ../../scripts/with-test-home.ts bun test ${args[*]})"
           # The watchdog owns run.log, mirrors the child's output to this
           # step's own log, and bounds+retries a hang or a crash exactly like
           # the merge gate's shards (scripts/ci/run-tests-watchdog.ts). The
