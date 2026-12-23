@@ -121,8 +121,6 @@ export interface ExternalApprovalRegistry {
     source: 'expired' | 'cancelled',
     at: number
   ): readonly ExternalApprovalResolution[];
-  /** Drops everything for a chat without recording an outcome. */
-  clearChat(chatId: string): void;
   pendingCount(chatId: string): number;
 }
 
@@ -222,10 +220,6 @@ export function createExternalApprovalRegistry(
       }
       if (entries.size === 0) byChat.delete(chatId);
       return resolutions;
-    },
-
-    clearChat(chatId) {
-      byChat.delete(chatId);
     },
 
     pendingCount(chatId) {

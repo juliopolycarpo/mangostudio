@@ -382,7 +382,7 @@ export function createExternalNativeSessionService(
             targetId: expected.targetId,
             nativeSessionId: session.nativeSessionId,
           };
-          const lease = await acquireAdoptionLease(
+          const acquired = await acquireAdoptionLease(
             {
               ...nativeSession,
               userId: input.userId,
@@ -395,7 +395,7 @@ export function createExternalNativeSessionService(
           // A free lease is not a free session: a chat that stays on a warm session outlives its
           // lease, and one that started the conversation itself never took one. Asked after the
           // lease is taken, so a chat that starts resuming meanwhile sees that lease.
-          if (!lease.acquired || sessions.holdsNativeSession(nativeSession)) {
+          if (!acquired || sessions.holdsNativeSession(nativeSession)) {
             throw new AdoptionLeaseHeldError();
           }
 

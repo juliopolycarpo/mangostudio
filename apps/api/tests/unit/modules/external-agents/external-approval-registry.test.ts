@@ -221,12 +221,4 @@ describe('external approval registry', () => {
 
     expect(registry.pendingCount('chat-1')).toBe(1);
   });
-
-  it('drops a chat entirely when asked', () => {
-    const { registry } = setup();
-
-    registry.clearChat('chat-1');
-
-    expect(registry.pendingCount('chat-1')).toBe(0);
-  });
 });

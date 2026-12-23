@@ -61,8 +61,6 @@ export interface ExternalTranscriptApplication {
   readonly terminal?: ExternalTurnTerminalReason;
   /** Set when the vendor asked a question only the registry may answer. */
   readonly approvalRequested?: ExternalApprovalRequest;
-  /** Set when the vendor resolved one of its own requests. */
-  readonly approvalResolved?: string;
 }
 
 /**
@@ -539,7 +537,7 @@ export class ExternalTurnTranscript {
           source: event.decision.source,
           at,
         });
-        return { durable: true, approvalResolved: event.requestId };
+        return { durable: true };
 
       case 'usage':
         // Sparse by design: adapters report only what their vendor reports, and

@@ -1170,11 +1170,13 @@ describe('external session manager', () => {
     const runtime = createFakeExternalRuntime();
     const manager = managerFor(runtime);
     const handle = await manager.ensureSession(baseInput());
-    await handle.startTurn({
-      clientMessageId: 'msg-1',
-      input: 'hello',
-      configuration: CONFIGURATION,
-    });
+    await handle.sendTurn(
+      handle.turnParams({
+        clientMessageId: 'msg-1',
+        input: 'hello',
+        configuration: CONFIGURATION,
+      })
+    );
 
     const serialized = JSON.stringify([runtime.calls.open, runtime.calls.turn]);
     expect(serialized).not.toContain('tools');
