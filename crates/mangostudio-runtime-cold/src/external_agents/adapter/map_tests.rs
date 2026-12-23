@@ -1618,7 +1618,7 @@ fn open_result_prefers_what_the_harness_accepted_per_axis() {
     let snapshot = snapshot(accepted)
         .resumed()
         .with_fallback_reason("none needed");
-    let result = open_result(&requested(Some("asked"), Some("high")), &snapshot, None);
+    let result = open_result(&requested(Some("asked"), Some("high")), &snapshot);
     let received = serde_json::to_value(result).expect("serializable");
     let expected = json!({
         "nativeSessionId": "native-1",
@@ -1639,7 +1639,7 @@ fn open_result_prefers_what_the_harness_accepted_per_axis() {
 #[test]
 fn open_result_falls_back_to_the_request_when_nothing_was_accepted() {
     let snapshot = snapshot(sdk::Configuration::unknown());
-    let result = open_result(&requested(None, None), &snapshot, None);
+    let result = open_result(&requested(None, None), &snapshot);
     assert_eq!(result.effective_configuration, requested(None, None));
     assert!(!result.resumed);
     assert_eq!(result.fallback_reason, None);
@@ -2369,7 +2369,6 @@ fn every_mapped_result_validates_against_the_catalog() {
     let open = open_result(
         &requested(Some("gpt-5.6-sol"), None),
         &snapshot(sdk::Configuration::unknown()),
-        Some(limits.clone()),
     );
     assert_valid(
         "external-agent.open",

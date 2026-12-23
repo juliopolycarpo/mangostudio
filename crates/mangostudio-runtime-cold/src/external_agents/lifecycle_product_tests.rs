@@ -115,7 +115,6 @@ impl AgentSession for OwnedLifecycleSession {
             fallback_reason: None,
             effective_configuration: requested.clone(),
             capabilities: capabilities(self.0.native_review),
-            account_limits: None,
         }
     }
     fn native_session_id(&self) -> String {

@@ -350,7 +350,6 @@ impl AgentSession for OwnedSession {
             fallback_reason: None,
             effective_configuration: requested.clone(),
             capabilities: self.capabilities(),
-            account_limits: None,
         }
     }
     fn native_session_id(&self) -> String {
