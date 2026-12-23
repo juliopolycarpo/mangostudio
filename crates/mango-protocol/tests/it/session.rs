@@ -10,11 +10,14 @@ use mango_protocol::error::{CodecErrorKind, RemoteError, codes};
 use mango_protocol::frame::{
     Cancel, Close, ErrorPayload, ErrorResponse, Hello, Limits, PeerInfo, Request, Response,
 };
-use mango_protocol::port::{Inbound, MemoryPortOptions, PortClosure, port_pair, port_pair_with};
+use mango_protocol::port::{
+    Inbound, MemoryPortOptions, Port, PortClosure, PortRx, port_pair, port_pair_with,
+};
 use mango_protocol::session::{
     CallContext, DEFAULT_HANDSHAKE_TIMEOUT, EventInput, HANDSHAKE_TIMEOUT_REASON, RequestOptions,
     Session, SessionOptions, SessionState,
 };
+use mango_protocol::transports::ndjson::NdjsonPort;
 use mango_protocol::{CodecError, Frame};
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -939,6 +942,57 @@ async fn the_handshake_timeout_covers_a_hello_the_peer_never_reads() {
     let closure = within("closed()", session.closed()).await;
     assert_eq!(closure.code, close_codes::PROTOCOL_ERROR);
     assert_eq!(closure.reason.as_deref(), Some(HANDSHAKE_TIMEOUT_REASON));
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_does_not_wait_out_the_handshake_timeout_of_a_blocked_hello() {
+    let (_unread, port) = UnreadPeer::new();
+    let mut options =
+        SessionOptions::new(peer("a")).with_handshake_timeout(Duration::from_secs(3600));
+    options
+        .capabilities
+        .insert("padding".into(), Value::String("x".repeat(8 * 1024)));
+    let (session, _driver) = Session::spawn(port, options);
+    // Long enough for the driver to start the send, which then blocks.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    let asked = tokio::time::Instant::now();
+    let closure = session.close(close_codes::RELEASED, Some("bye")).await;
+    let waited = asked.elapsed();
+    assert!(
+        waited < Duration::from_secs(10),
+        "expected close() to resolve within its flush grace | received: {waited:?}"
+    );
+    assert_eq!(closure.code, close_codes::RELEASED);
+    assert_eq!(closure.reason.as_deref(), Some("bye"));
+    let error = within("ready()", session.ready())
+        .await
+        .expect_err("the hello never got through");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ping_asked_for_during_a_blocked_hello_follows_it() {
+    let (near, far) = tokio::io::duplex(64);
+    let (near_read, near_write) = tokio::io::split(near);
+    let (far_read, far_write) = tokio::io::split(far);
+    let mut options = SessionOptions::new(peer("a"));
+    options
+        .capabilities
+        .insert("padding".into(), Value::String("x".repeat(8 * 1024)));
+    let (session, _driver) = Session::spawn(NdjsonPort::new(near_read, near_write), options);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    session.ping();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    let (_far_tx, mut far_rx) = NdjsonPort::new(far_read, far_write).split();
+    let first = within("the hello", far_rx.recv()).await;
+    assert!(
+        matches!(first, Some(Inbound::Frame(Frame::Hello(_)))),
+        "expected the hello first | received: {first:?}"
+    );
+    let second = within("the ping", far_rx.recv()).await;
+    assert_eq!(second, Some(Inbound::Frame(Frame::Ping)));
 }
 
 #[tokio::test]
