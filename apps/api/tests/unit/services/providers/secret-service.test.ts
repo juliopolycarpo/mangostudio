@@ -183,6 +183,34 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
     }
   });
 
+  it.each([
+    { label: 'one user', users: ['user-1', 'user-1'] },
+    // Synced rows are shared, so a second user's first sync writes to the same set.
+    { label: 'two users', users: ['user-1', 'user-2'] },
+  ])('creates one connector per key when syncs overlap for $label', async ({ users }) => {
+    const metadata = createMetadataHarness();
+    const service = createProviderSecretService(
+      {
+        provider: 'openai',
+        tomlSection: 'openai_api_keys',
+        envVarPrefix: 'OPENAI_API_KEY',
+        validateFn: () => Promise.resolve(),
+      },
+      {
+        secretStore: new InMemorySecretStore(),
+        tomlFilePath: writeTempToml('[openai_api_keys]\nshared = "sk-live-shared-value-1111"\n'),
+        listMetadata: metadata.listMetadata,
+        getMetadataById: metadata.getMetadataById,
+        upsertMetadata: metadata.upsertMetadata,
+        deleteMetadata: metadata.deleteMetadata,
+      }
+    );
+
+    await Promise.all(users.map((userId) => service.syncConfigFileConnectors(userId)));
+
+    expect(metadata.getRows().map(({ name }) => name)).toEqual(['shared']);
+  });
+
   it('removes placeholder config entries instead of syncing them into metadata', async () => {
     const metadata = createMetadataHarness([
       makeRow({

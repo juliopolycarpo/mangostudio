@@ -27,6 +27,13 @@ const DEFAULT_SYNC_TTL_MS = 30_000;
 let syncTtlMsOverride: number | null = null;
 
 /**
+ * Last config-file sync queued per provider. Each sync reads the rows and then
+ * inserts the missing ones, so overlapping runs would both insert. The queue is
+ * per provider rather than per user because synced rows are shared by all users.
+ */
+const configFileSyncTails = new Map<ProviderType, Promise<void>>();
+
+/**
  * Sets the config-file sync debounce used by provider secret services.
  * Passing null restores the production debounce.
  */
@@ -198,11 +205,25 @@ export function createProviderSecretService(
     }
   };
 
-  const syncConfigFileConnectors = async (userId: string): Promise<void> => {
+  const isRecentlySynced = (userId: string): boolean => {
     const lastSync = lastSyncByUser.get(userId);
-    const syncTtlMs = syncTtlMsOverride ?? DEFAULT_SYNC_TTL_MS;
-    if (lastSync && now() - lastSync < syncTtlMs) return;
+    return Boolean(lastSync && now() - lastSync < (syncTtlMsOverride ?? DEFAULT_SYNC_TTL_MS));
+  };
+
+  const syncConfigFileConnectors = (userId: string): Promise<void> => {
+    if (isRecentlySynced(userId)) return Promise.resolve();
+    const tail = (configFileSyncTails.get(config.provider) ?? Promise.resolve()).then(() =>
+      runConfigFileSync(userId)
+    );
+    configFileSyncTails.set(config.provider, tail);
+    return tail;
+  };
+
+  /** Never rejects, so one failed sync cannot block the ones queued behind it. */
+  const runConfigFileSync = async (userId: string): Promise<void> => {
     try {
+      // The sync ahead in the queue may have been this user's.
+      if (isRecentlySynced(userId)) return;
       const tomlFilePath = resolveTomlFilePath();
       if (!existsSync(tomlFilePath)) return;
       const parsed = readTomlStringSections(tomlFilePath);
@@ -285,10 +306,7 @@ export function createProviderSecretService(
       await config.validateFn(apiKey, fetchImpl);
     },
 
-    // Migrated from ESLint
-    async syncConfigFileConnectors(userId: string): Promise<void> {
-      return syncConfigFileConnectors(userId);
-    },
+    syncConfigFileConnectors,
 
     listMeta,
     getMetaById,
