@@ -3,6 +3,7 @@ import type {
   ChatRunnerConfiguration,
   ChatRunnerPermissions,
   ExternalAgentTargetId,
+  UpdateChatBody,
 } from '@mangostudio/shared/chat';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { useQuery } from '@tanstack/react-query';
@@ -29,23 +30,16 @@ interface RunnerPermissionsOverride {
 interface UseRunnerSelectionParams {
   readonly currentChatId: string | null;
   readonly currentChat: ChatWithContext | null;
-  readonly updateChatRunner: (chatId: string, runner: ChatRunnerConfiguration) => Promise<void>;
-  readonly updateChatRunnerPermissions: (
-    chatId: string,
-    permissions: ChatRunnerPermissions
-  ) => Promise<void>;
+  readonly updateChat: (chatId: string, updates: UpdateChatBody) => Promise<void>;
   readonly defaultWorkdir: string;
-  readonly updateChatWorkdir: (chatId: string, workdir: string | null) => Promise<void>;
   readonly addRecentWorkdir: (workdir: string) => void;
 }
 
 export function useRunnerSelection({
   currentChatId,
   currentChat,
-  updateChatRunner,
-  updateChatRunnerPermissions,
+  updateChat,
   defaultWorkdir,
-  updateChatWorkdir,
   addRecentWorkdir,
 }: UseRunnerSelectionParams) {
   const [runnerOverride, setRunnerOverride] = useState<RunnerSelectionOverride | null>(null);
@@ -85,7 +79,7 @@ export function useRunnerSelection({
       // The override is optimistic, so a rejected write has to take it back:
       // otherwise the picker keeps showing an agent the chat does not store,
       // and turns keep being sent against it.
-      const write = updateChatRunner(currentChatId, runner).catch(() => {
+      const write = updateChat(currentChatId, { runner }).catch(() => {
         setRunnerOverride((current) =>
           current?.chatId === currentChatId && current.runner === runner ? null : current
         );
@@ -95,7 +89,7 @@ export function useRunnerSelection({
         if (pendingRunnerWrite.current === write) pendingRunnerWrite.current = null;
       });
     },
-    [currentChatId, updateChatRunner]
+    [currentChatId, updateChat]
   );
 
   /**
@@ -145,13 +139,13 @@ export function useRunnerSelection({
     (permissions: ChatRunnerPermissions) => {
       setPermissionsOverride({ chatId: currentChatId, permissions });
       if (!currentChatId) return;
-      void updateChatRunnerPermissions(currentChatId, permissions).catch(() => {
+      void updateChat(currentChatId, { runnerPermissions: permissions }).catch(() => {
         setPermissionsOverride((current) =>
           current?.chatId === currentChatId && current.permissions === permissions ? null : current
         );
       });
     },
-    [currentChatId, updateChatRunnerPermissions]
+    [currentChatId, updateChat]
   );
 
   const openWorkdirPicker = useCallback(() => setWorkdirPickerOpen(true), []);
@@ -159,11 +153,11 @@ export function useRunnerSelection({
   const selectWorkdir = useCallback(
     async (workdir: string) => {
       if (!currentChatId) return;
-      await updateChatWorkdir(currentChatId, workdir);
+      await updateChat(currentChatId, { workdir });
       addRecentWorkdir(workdir);
       setWorkdirPickerOpen(false);
     },
-    [addRecentWorkdir, currentChatId, updateChatWorkdir]
+    [addRecentWorkdir, currentChatId, updateChat]
   );
 
   // Every chat carries a runner from creation, so the workdir default fires
@@ -222,7 +216,7 @@ export function useRunnerSelection({
       let effectiveRunner: ChatRunnerConfiguration = DEFAULT_RUNNER;
       if (pendingRunner) {
         setRunnerOverride({ chatId, runner: pendingRunner });
-        effectiveRunner = await updateChatRunner(chatId, pendingRunner)
+        effectiveRunner = await updateChat(chatId, { runner: pendingRunner })
           .then(() => pendingRunner)
           .catch(() => {
             setRunnerOverride((current) => (current?.chatId === chatId ? null : current));
@@ -234,7 +228,7 @@ export function useRunnerSelection({
         setPermissionsOverride({ chatId, permissions: pendingPermissions });
         // Awaited before the caller opens the turn stream, so the hub reads the
         // chosen pair rather than racing the write it was sent alongside.
-        await updateChatRunnerPermissions(chatId, pendingPermissions).catch(() => {
+        await updateChat(chatId, { runnerPermissions: pendingPermissions }).catch(() => {
           setPermissionsOverride((current) => (current?.chatId === chatId ? null : current));
         });
       }
@@ -244,7 +238,7 @@ export function useRunnerSelection({
         if (!defaultWorkdir) {
           setWorkdirPickerOpen(true);
         } else {
-          await updateChatWorkdir(chatId, defaultWorkdir)
+          await updateChat(chatId, { workdir: defaultWorkdir })
             .then(() => addRecentWorkdir(defaultWorkdir))
             .catch(() => setWorkdirPickerOpen(true));
         }
@@ -258,9 +252,7 @@ export function useRunnerSelection({
       permissionsOverride,
       runnerAgentSelection,
       runnerOverride,
-      updateChatRunner,
-      updateChatRunnerPermissions,
-      updateChatWorkdir,
+      updateChat,
     ]
   );
 
@@ -292,7 +284,7 @@ export function useRunnerSelection({
       return;
     }
 
-    void updateChatWorkdir(currentChatId, defaultWorkdir)
+    void updateChat(currentChatId, { workdir: defaultWorkdir })
       .then(() => addRecentWorkdir(defaultWorkdir))
       .catch(() => setWorkdirPickerOpen(true));
   }, [
@@ -300,7 +292,7 @@ export function useRunnerSelection({
     currentChat,
     currentChatId,
     defaultWorkdir,
-    updateChatWorkdir,
+    updateChat,
     workdirDefaultHolds,
   ]);
 

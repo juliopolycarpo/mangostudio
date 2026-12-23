@@ -165,7 +165,7 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
       currentChatId: 'chat-1',
       currentChat: { id: 'chat-1', title: 'Existing chat', createdAt: 1, updatedAt: 1 },
       createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-      updateChatTitle: jest.fn().mockResolvedValue(undefined),
+      updateChat: jest.fn().mockResolvedValue(undefined),
       loadChats: jest.fn().mockResolvedValue(undefined),
     } as unknown as TextGenerationProps['chats'],
     getActiveModel: () => 'test-model',
@@ -750,7 +750,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           createdAt: 1,
           updatedAt: 1,
         }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -767,10 +767,9 @@ describe('useTextGeneration — prompt title auto rename', () => {
     await waitFor(() => expect(result.current.isGenerating).toBe(false));
     expect(props.chats.createChat).toHaveBeenCalledWith();
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-        'chat-new',
-        'Explain deterministic testing...'
-      )
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-new', {
+        title: 'Explain deterministic testing...',
+      })
     );
   });
 
@@ -791,7 +790,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -811,7 +810,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
       expect.any(Function),
       expect.any(AbortSignal)
     );
-    expect(props.chats.updateChatTitle).not.toHaveBeenCalled();
+    expect(props.chats.updateChat).not.toHaveBeenCalled();
 
     await act(async () => {
       title.resolve({ title: 'Generated title' });
@@ -819,7 +818,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith('chat-1', 'Generated title')
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', { title: 'Generated title' })
     );
   });
 
@@ -835,7 +834,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockReturnValue(titleUpdate.promise),
+        updateChat: jest.fn().mockReturnValue(titleUpdate.promise),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -850,10 +849,9 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     expect(mockStream).toHaveBeenCalled();
-    expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-      'chat-1',
-      'Explain deterministic testing...'
-    );
+    expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+      title: 'Explain deterministic testing...',
+    });
 
     await act(async () => {
       titleUpdate.resolve(undefined);
@@ -873,7 +871,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -888,7 +886,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
     });
 
     await waitFor(() => expect(result.current.isGenerating).toBe(false));
-    expect(props.chats.updateChatTitle).not.toHaveBeenCalled();
+    expect(props.chats.updateChat).not.toHaveBeenCalled();
   });
 
   it('uses the configured model to generate a chat title when selected', async () => {
@@ -907,7 +905,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -928,7 +926,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
       model: 'title-model',
     });
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith('chat-1', 'Generated title')
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', { title: 'Generated title' })
     );
   });
 
@@ -944,7 +942,7 @@ describe('useTextGeneration — prompt title auto rename', () => {
           updatedAt: 1,
         },
         createChat: jest.fn().mockResolvedValue({ id: 'chat-new' }),
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
     });
@@ -965,10 +963,9 @@ describe('useTextGeneration — prompt title auto rename', () => {
       model: 'test-model',
     });
     await waitFor(() =>
-      expect(props.chats.updateChatTitle).toHaveBeenCalledWith(
-        'chat-1',
-        'Explain deterministic testing...'
-      )
+      expect(props.chats.updateChat).toHaveBeenCalledWith('chat-1', {
+        title: 'Explain deterministic testing...',
+      })
     );
   });
 });
@@ -1286,7 +1283,7 @@ describe('useTextGeneration — a first message whose chat cannot be started', (
         currentChatId: null,
         currentChat: null,
         createChat,
-        updateChatTitle: jest.fn().mockResolvedValue(undefined),
+        updateChat: jest.fn().mockResolvedValue(undefined),
         loadChats: jest.fn().mockResolvedValue(undefined),
       } as unknown as TextGenerationProps['chats'],
       currentChatId: null,

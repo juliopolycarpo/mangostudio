@@ -1,9 +1,4 @@
-import type {
-  ChatRunnerConfiguration,
-  ChatRunnerModelSelection,
-  ChatRunnerPermissions,
-} from '@mangostudio/shared/chat';
-import { createTimestampChatTitle } from '@mangostudio/shared/chat';
+import { createTimestampChatTitle, type UpdateChatBody } from '@mangostudio/shared/chat';
 import { useCallback, useMemo, useState } from 'react';
 
 import {
@@ -34,9 +29,10 @@ export function useChats() {
     isFetchNextPageError,
     fetchNextPage,
   } = useChatsQuery();
-  const createMutation = useCreateChatMutation();
-  const updateMutation = useUpdateChatMutation();
-  const deleteMutation = useDeleteChatMutation();
+  // Only `mutateAsync` is stable; the mutation object around it is new each render.
+  const { mutateAsync: requestCreate } = useCreateChatMutation();
+  const { mutateAsync: requestUpdate } = useUpdateChatMutation();
+  const { mutateAsync: requestDelete } = useDeleteChatMutation();
 
   const chats = useMemo(() => chatsData || [], [chatsData]);
   const error = queryError ? queryError.message : null;
@@ -64,118 +60,30 @@ export function useChats() {
 
   const createChat = useCallback(
     async (title?: string) => {
-      const chat = await createMutation.mutateAsync({ title: title || createTimestampChatTitle() });
+      const chat = await requestCreate({ title: title || createTimestampChatTitle() });
       setCurrentChatId(chat.id);
       return chat;
     },
-    [createMutation]
-  );
-
-  const updateChatModel = useCallback(
-    async (chatId: string, field: 'textModel' | 'imageModel', model: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { [field]: model },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatTitle = useCallback(
-    async (chatId: string, title: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { title },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRunner = useCallback(
-    async (chatId: string, runner: ChatRunnerConfiguration) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { runner },
-      });
-    },
-    [updateMutation]
+    [requestCreate]
   );
 
   /**
-   * Machine and runner in one write.
+   * Writes any of a chat's own fields.
    *
-   * Two sequential updates would leave the chat briefly holding a remote
-   * vendor on the local machine — a pairing nothing validates, and the state a
-   * turn submitted in that window would dispatch on.
+   * Fields that only make sense together go in one call. Machine and runner, or
+   * machine and folder, as two writes would leave the chat briefly holding a
+   * remote vendor on the local machine, or a folder of the machine it is about
+   * to leave: a pairing nothing validates, and the state a turn submitted in
+   * that window would dispatch on.
+   *
+   * @example
+   * await updateChat(chat.id, { runner, environmentId });
    */
-  const updateChatRunnerOnEnvironment = useCallback(
-    async (chatId: string, runner: ChatRunnerConfiguration, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { runner, environmentId },
-      });
+  const updateChat = useCallback(
+    async (chatId: string, updates: UpdateChatBody) => {
+      await requestUpdate({ id: chatId, updates });
     },
-    [updateMutation]
-  );
-
-  const updateChatRunnerPermissions = useCallback(
-    async (chatId: string, runnerPermissions: ChatRunnerPermissions) => {
-      await updateMutation.mutateAsync({ id: chatId, updates: { runnerPermissions } });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRunnerModelSelection = useCallback(
-    async (chatId: string, runnerModelSelection: ChatRunnerModelSelection) => {
-      await updateMutation.mutateAsync({ id: chatId, updates: { runnerModelSelection } });
-    },
-    [updateMutation]
-  );
-
-  const updateChatWorkdir = useCallback(
-    async (chatId: string, workdir: string | null) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { workdir },
-      });
-    },
-    [updateMutation]
-  );
-
-  /**
-   * Machine and folder in one write, for the same reason
-   * `updateChatRunnerOnEnvironment` bundles machine and runner: two sequential
-   * updates would leave the chat briefly pointing at a folder on the machine
-   * it is about to leave, a pairing nothing validates.
-   */
-  const updateChatWorkdirOnEnvironment = useCallback(
-    async (chatId: string, workdir: string, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { workdir, environmentId },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatEnvironment = useCallback(
-    async (chatId: string, environmentId: string) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { environmentId },
-      });
-    },
-    [updateMutation]
-  );
-
-  const updateChatRestrictToolsToWorkdir = useCallback(
-    async (chatId: string, restrictToolsToWorkdir: boolean | null) => {
-      await updateMutation.mutateAsync({
-        id: chatId,
-        updates: { restrictToolsToWorkdir },
-      });
-    },
-    [updateMutation]
+    [requestUpdate]
   );
 
   /**
@@ -192,14 +100,14 @@ export function useChats() {
    */
   const deleteChat = useCallback(
     async (chatId: string) => {
-      await deleteMutation.mutateAsync(chatId);
+      await requestDelete(chatId);
       setCurrentChatId((selected) => {
         if (selected !== chatId) return selected;
         const remainingChats = chats.filter((c) => c.id !== chatId);
         return remainingChats.length > 0 ? remainingChats[0].id : null;
       });
     },
-    [deleteMutation, chats]
+    [requestDelete, chats]
   );
 
   const selectChat = useCallback((chatId: string) => {
@@ -230,16 +138,7 @@ export function useChats() {
     error,
     loadChats,
     createChat,
-    updateChatModel,
-    updateChatTitle,
-    updateChatRunner,
-    updateChatRunnerOnEnvironment,
-    updateChatRunnerPermissions,
-    updateChatRunnerModelSelection,
-    updateChatWorkdir,
-    updateChatWorkdirOnEnvironment,
-    updateChatEnvironment,
-    updateChatRestrictToolsToWorkdir,
+    updateChat,
     deleteChat,
     selectChat,
     setCurrentChatId,

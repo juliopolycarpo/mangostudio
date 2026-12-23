@@ -207,8 +207,8 @@ function AuthenticatedLayout() {
         pinnedChat={app.pinnedChat}
         currentChatId={app.currentChatId}
         onSelectChat={app.handleSelectChat}
-        onUpdateChatTitle={(chatId, title) => void app.handleUpdateChatTitle(chatId, title)}
-        onDeleteChat={app.handleDeleteChat}
+        onUpdateChatTitle={(chatId, title) => void app.updateChat(chatId, { title })}
+        onDeleteChat={app.deleteChat}
         onNewChat={() => void app.handleNewChat()}
         contextCache={app.contextCache}
         gitSummaries={gitSummaries}
@@ -233,7 +233,7 @@ function AuthenticatedLayout() {
                 environmentId={app.currentEnvironmentId}
                 locked={app.isGenerating || chatHasTurns}
                 onEnvironmentChange={(environmentId) =>
-                  app.updateChatEnvironment(app.currentChatId as string, environmentId)
+                  app.updateChat(app.currentChatId as string, { environmentId })
                 }
               />
             ) : undefined

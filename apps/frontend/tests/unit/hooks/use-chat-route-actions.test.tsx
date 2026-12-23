@@ -18,19 +18,13 @@ function setup(createdId = 'chat-new') {
   const createChat = jest.fn(() =>
     Promise.resolve({ id: createdId, environmentId: 'local' } as Chat)
   );
-  const updateChatRunner = jest.fn(() => Promise.resolve());
-  const updateChatRunnerOnEnvironment = jest.fn(() => Promise.resolve());
-  const updateChatWorkdir = jest.fn(() => Promise.resolve());
-  const updateChatWorkdirOnEnvironment = jest.fn(() => Promise.resolve());
+  const updateChat = jest.fn(() => Promise.resolve());
   const deleteChat = jest.fn(() => Promise.resolve());
   const navigate = jest.fn(() => Promise.resolve());
   const addRecentWorkdir = jest.fn();
   const chats = {
     createChat,
-    updateChatRunner,
-    updateChatRunnerOnEnvironment,
-    updateChatWorkdir,
-    updateChatWorkdirOnEnvironment,
+    updateChat,
     deleteChat,
   } as unknown as Parameters<typeof useChatRouteActions>[0]['chats'];
 
@@ -67,10 +61,7 @@ function setup(createdId = 'chat-new') {
   return {
     result,
     createChat,
-    updateChatRunner,
-    updateChatRunnerOnEnvironment,
-    updateChatWorkdir,
-    updateChatWorkdirOnEnvironment,
+    updateChat,
     deleteChat,
     navigate,
     addRecentWorkdir,
@@ -87,29 +78,27 @@ describe('handleNewChatWithRunner', () => {
    * that route would rewrite the runner of the chat the user just left.
    */
   it('writes the runner against the id the creation returned', async () => {
-    const { result, createChat, updateChatRunner } = setup('chat-new');
+    const { result, createChat, updateChat } = setup('chat-new');
 
     await act(async () => {
       await result.current.handleNewChatWithRunner({ kind: 'external', targetId: 'codex' });
     });
 
     expect(createChat).toHaveBeenCalledTimes(1);
-    expect(updateChatRunner).toHaveBeenCalledWith('chat-new', {
-      kind: 'external',
-      targetId: 'codex',
+    expect(updateChat).toHaveBeenCalledWith('chat-new', {
+      runner: { kind: 'external', targetId: 'codex' },
     });
   });
 
   it('lands on the chat surface once the runner is stored', async () => {
-    const { result, updateChatRunner, navigate } = setup();
+    const { result, updateChat, navigate } = setup();
 
     await act(async () => {
       await result.current.handleNewChatWithRunner({ kind: 'mangostudio', agentId: 'explore' });
     });
 
-    expect(updateChatRunner).toHaveBeenCalledWith('chat-new', {
-      kind: 'mangostudio',
-      agentId: 'explore',
+    expect(updateChat).toHaveBeenCalledWith('chat-new', {
+      runner: { kind: 'mangostudio', agentId: 'explore' },
     });
     expect(navigate).toHaveBeenCalledWith({ to: '/' });
   });
@@ -121,7 +110,7 @@ describe('handleNewChatWithRunner', () => {
    * new chat to an installation it does not have.
    */
   it('binds the new chat to the machine the runner came from', async () => {
-    const { result, updateChatRunner, updateChatRunnerOnEnvironment, navigate } = setup();
+    const { result, updateChat, navigate } = setup();
 
     await act(async () => {
       await result.current.handleNewChatWithRunner(
@@ -132,17 +121,16 @@ describe('handleNewChatWithRunner', () => {
 
     // One write, not two: a runner stored ahead of its machine is a pairing
     // that briefly exists and that a submitted turn would dispatch on.
-    expect(updateChatRunnerOnEnvironment).toHaveBeenCalledWith(
-      'chat-new',
-      { kind: 'external', targetId: 'codex' },
-      'env-remote'
-    );
-    expect(updateChatRunner).not.toHaveBeenCalled();
+    expect(updateChat).toHaveBeenCalledTimes(1);
+    expect(updateChat).toHaveBeenCalledWith('chat-new', {
+      runner: { kind: 'external', targetId: 'codex' },
+      environmentId: 'env-remote',
+    });
     expect(navigate).toHaveBeenCalledWith({ to: '/' });
   });
 
   it('leaves the machine alone when the runner was found on the one it starts in', async () => {
-    const { result, updateChatRunner, updateChatRunnerOnEnvironment } = setup();
+    const { result, updateChat } = setup();
 
     await act(async () => {
       await result.current.handleNewChatWithRunner(
@@ -151,10 +139,9 @@ describe('handleNewChatWithRunner', () => {
       );
     });
 
-    expect(updateChatRunnerOnEnvironment).not.toHaveBeenCalled();
-    expect(updateChatRunner).toHaveBeenCalledWith('chat-new', {
-      kind: 'external',
-      targetId: 'codex',
+    expect(updateChat).toHaveBeenCalledTimes(1);
+    expect(updateChat).toHaveBeenCalledWith('chat-new', {
+      runner: { kind: 'external', targetId: 'codex' },
     });
   });
 
@@ -167,10 +154,9 @@ describe('handleNewChatWithRunner', () => {
    * after it releases.
    */
   it('holds workdir defaulting across the create-and-repoint window', async () => {
-    const { result, createChat, updateChatRunnerOnEnvironment, navigate, holdDepthDuring } =
-      setup('chat-new');
+    const { result, createChat, updateChat, navigate, holdDepthDuring } = setup('chat-new');
     const depthAtCreate = holdDepthDuring(createChat, { id: 'chat-new', environmentId: 'local' });
-    const depthAtRepoint = holdDepthDuring(updateChatRunnerOnEnvironment);
+    const depthAtRepoint = holdDepthDuring(updateChat);
     const depthAtNavigate = holdDepthDuring(navigate);
 
     await act(async () => {
@@ -186,7 +172,7 @@ describe('handleNewChatWithRunner', () => {
   });
 
   it('does not navigate when the chat could not be created', async () => {
-    const { result, createChat, updateChatRunner, navigate } = setup();
+    const { result, createChat, updateChat, navigate } = setup();
     createChat.mockImplementation(() => Promise.reject(new Error('offline')));
 
     await act(async () => {
@@ -195,7 +181,7 @@ describe('handleNewChatWithRunner', () => {
       ).rejects.toThrow('offline');
     });
 
-    expect(updateChatRunner).not.toHaveBeenCalled();
+    expect(updateChat).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
@@ -208,8 +194,8 @@ describe('handleNewChatWithRunner', () => {
    * instead.
    */
   it('rolls back the chat and reports the failure when the runner cannot be bound', async () => {
-    const { result, deleteChat, navigate, updateChatRunnerOnEnvironment } = setup('chat-new');
-    updateChatRunnerOnEnvironment.mockImplementation(() => Promise.reject(new Error('gone')));
+    const { result, deleteChat, navigate, updateChat } = setup('chat-new');
+    updateChat.mockImplementation(() => Promise.reject(new Error('gone')));
 
     await act(async () => {
       await result.current.handleNewChatWithRunner(
@@ -226,14 +212,14 @@ describe('handleNewChatWithRunner', () => {
 
 describe('handleNewChatInWorkdir', () => {
   it('points the new chat at the folder and remembers it', async () => {
-    const { result, createChat, updateChatWorkdir, addRecentWorkdir, navigate } = setup('chat-new');
+    const { result, createChat, updateChat, addRecentWorkdir, navigate } = setup('chat-new');
 
     await act(async () => {
       await result.current.handleNewChatInWorkdir('/srv/projects/mango', 'local');
     });
 
     expect(createChat).toHaveBeenCalledTimes(1);
-    expect(updateChatWorkdir).toHaveBeenCalledWith('chat-new', '/srv/projects/mango');
+    expect(updateChat).toHaveBeenCalledWith('chat-new', { workdir: '/srv/projects/mango' });
     expect(addRecentWorkdir).toHaveBeenCalledWith('/srv/projects/mango');
     expect(navigate).toHaveBeenCalledWith({ to: '/' });
   });
@@ -245,13 +231,7 @@ describe('handleNewChatInWorkdir', () => {
    * machine that may not even have it.
    */
   it('binds the new chat to the folder’s machine', async () => {
-    const {
-      result,
-      updateChatWorkdirOnEnvironment,
-      updateChatWorkdir,
-      addRecentWorkdir,
-      navigate,
-    } = setup('chat-new');
+    const { result, updateChat, addRecentWorkdir, navigate } = setup('chat-new');
 
     await act(async () => {
       await result.current.handleNewChatInWorkdir('/srv/projects/mango', 'env-remote');
@@ -259,12 +239,11 @@ describe('handleNewChatInWorkdir', () => {
 
     // One write, not two: a folder stored ahead of its machine is a pairing
     // that briefly exists and that a submitted turn would dispatch on.
-    expect(updateChatWorkdirOnEnvironment).toHaveBeenCalledWith(
-      'chat-new',
-      '/srv/projects/mango',
-      'env-remote'
-    );
-    expect(updateChatWorkdir).not.toHaveBeenCalled();
+    expect(updateChat).toHaveBeenCalledTimes(1);
+    expect(updateChat).toHaveBeenCalledWith('chat-new', {
+      workdir: '/srv/projects/mango',
+      environmentId: 'env-remote',
+    });
     // The picker only browses the hub's own filesystem, so a remote folder
     // never becomes a local recent.
     expect(addRecentWorkdir).not.toHaveBeenCalled();
@@ -272,14 +251,14 @@ describe('handleNewChatInWorkdir', () => {
   });
 
   it('leaves the machine alone when the folder is on the one it starts in', async () => {
-    const { result, updateChatWorkdir, updateChatWorkdirOnEnvironment } = setup('chat-new');
+    const { result, updateChat } = setup('chat-new');
 
     await act(async () => {
       await result.current.handleNewChatInWorkdir('/srv/projects/mango', 'local');
     });
 
-    expect(updateChatWorkdirOnEnvironment).not.toHaveBeenCalled();
-    expect(updateChatWorkdir).toHaveBeenCalledWith('chat-new', '/srv/projects/mango');
+    expect(updateChat).toHaveBeenCalledTimes(1);
+    expect(updateChat).toHaveBeenCalledWith('chat-new', { workdir: '/srv/projects/mango' });
   });
 
   /**
@@ -290,9 +269,9 @@ describe('handleNewChatInWorkdir', () => {
    * gets its picker.
    */
   it('holds workdir defaulting across the create-and-repoint window', async () => {
-    const { result, createChat, updateChatWorkdir, navigate, holdDepthDuring } = setup('chat-new');
+    const { result, createChat, updateChat, navigate, holdDepthDuring } = setup('chat-new');
     const depthAtCreate = holdDepthDuring(createChat, { id: 'chat-new', environmentId: 'local' });
-    const depthAtRepoint = holdDepthDuring(updateChatWorkdir);
+    const depthAtRepoint = holdDepthDuring(updateChat);
     const depthAtNavigate = holdDepthDuring(navigate);
 
     await act(async () => {
@@ -305,8 +284,8 @@ describe('handleNewChatInWorkdir', () => {
   });
 
   it('rolls back the chat and reports the failure when the folder cannot be bound', async () => {
-    const { result, deleteChat, addRecentWorkdir, navigate, updateChatWorkdir } = setup('chat-new');
-    updateChatWorkdir.mockImplementation(() => Promise.reject(new Error('gone')));
+    const { result, deleteChat, addRecentWorkdir, navigate, updateChat } = setup('chat-new');
+    updateChat.mockImplementation(() => Promise.reject(new Error('gone')));
 
     await act(async () => {
       await result.current.handleNewChatInWorkdir('/srv/projects/mango', 'local');

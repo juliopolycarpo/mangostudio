@@ -75,7 +75,7 @@ function ChatRoute() {
         lockedProvider: app.lockedProvider,
         isModelSelectorDisabled: app.isModelSelectorDisabled,
         onModelChange: (model) => {
-          if (app.currentChatId) void app.handleUpdateChatModel(app.currentChatId, model);
+          if (app.currentChatId) void app.updateChat(app.currentChatId, { textModel: model });
         },
         // What the composer's built-in `/clear` runs: the same action as the
         // sidebar's New chat button.
@@ -114,7 +114,8 @@ function ChatRoute() {
       restrictToolsToWorkdirOverride={app.restrictToolsToWorkdirOverride}
       onRestrictToolsToWorkdirOverrideChange={
         app.currentChatId
-          ? (value) => app.updateChatRestrictToolsToWorkdir(app.currentChatId as string, value)
+          ? (restrictToolsToWorkdir) =>
+              app.updateChat(app.currentChatId as string, { restrictToolsToWorkdir })
           : undefined
       }
       onResumeInterruptedTurn={app.handleResumeInterruptedTurn}
