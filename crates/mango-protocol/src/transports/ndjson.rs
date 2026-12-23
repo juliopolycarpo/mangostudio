@@ -614,8 +614,9 @@ struct WriterState<W> {
     /// and a flush on a Windows named pipe, so a peer waiting for end of file
     /// would wait for ever on a handle that was only "shut down".
     writer: Option<W>,
-    /// False once the stream ended or refused a write; every later write is
-    /// reported as the transport being gone rather than retried.
+    /// False once the stream ended, refused a write or was left holding part
+    /// of a record; every later write is reported as the transport being gone
+    /// rather than retried.
     writable: bool,
 }
 
@@ -698,28 +699,28 @@ impl<W: AsyncWrite + Unpin + Send> SharedWriter<W> {
         if *ending.borrow_and_update() || !state.writable {
             return SendOutcome::Closed;
         }
-        let Some(writer) = state.writer.as_mut() else {
+        let WriterState { writer, writable } = &mut *state;
+        let Some(writer) = writer.as_mut() else {
             return SendOutcome::Closed;
         };
+        // Not writable again until the whole record is out. A session that is
+        // closing drops a send its peer never took, and a farewell appended to
+        // half a line would reach the peer as a corrupt record.
+        *writable = false;
         // A peer that stopped reading would hold this write, and the guard
         // with it, for the life of the process. Whoever ends the port evicts
         // it instead; the half-written line does not matter, because the
         // handle is about to be dropped.
         let written = tokio::select! {
             biased;
-            () = ended(&mut ending) => {
-                state.writable = false;
-                return SendOutcome::Closed;
-            }
+            () = ended(&mut ending) => return SendOutcome::Closed,
             written = write_record(writer, &line) => written,
         };
-        match written {
-            Ok(()) => SendOutcome::Sent,
-            Err(_) => {
-                state.writable = false;
-                SendOutcome::Closed
-            }
+        if written.is_err() {
+            return SendOutcome::Closed;
         }
+        *writable = true;
+        SendOutcome::Sent
     }
 
     /// The farewell of §10 and then the end of the writable half: the one
@@ -1080,6 +1081,33 @@ mod tests {
         assert_eq!(
             raw.read_all().await,
             "{\"type\":\"close\",\"code\":4000,\"reason\":\"bye\"}\n"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_farewell_follows_a_record_whose_send_was_dropped_halfway() {
+        let (mut peer, stream) = duplex(16);
+        let (reader, writer) = tokio::io::split(stream);
+        let (mut tx, _rx) = NdjsonPort::new(reader, writer).split();
+        let request = Frame::Req(Request {
+            id: "r-1".into(),
+            method: "test.echo".into(),
+            params: Value::String("x".repeat(256)),
+        });
+        let sent = serde_json::to_string(&request).expect("the frame encodes");
+        tokio::time::timeout(Duration::from_millis(1), tx.send(request))
+            .await
+            .expect_err("the pipe is too small for the frame");
+
+        let mut seen = String::new();
+        let (_, read) = tokio::join!(
+            tx.close(close_codes::RELEASED, Some("bye".into())),
+            peer.read_to_string(&mut seen),
+        );
+        read.expect("the stream ends");
+        assert!(
+            sent.starts_with(&seen),
+            "expected only the start of the dropped record; received {seen:?}"
         );
     }
 

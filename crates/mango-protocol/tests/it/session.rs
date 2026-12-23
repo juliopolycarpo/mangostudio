@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::support::{RawPeer, RefusingPort, ScriptedPort, within};
+use crate::support::{RawPeer, RefusingPort, ScriptedPort, UnreadPeer, within};
 
 fn peer(role: &str) -> PeerInfo {
     PeerInfo {
@@ -636,6 +636,84 @@ async fn maps_a_handler_that_throws_remote_error_error_and_abort_error_onto_the_
     assert_eq!(cancelled.code, "CANCELLED");
 }
 
+/// Asks `method` of a peer that answers with the error under test, over a
+/// port that refuses an unencodable frame, then proves the session survived.
+async fn error_answered_with(
+    announced_limit: Option<usize>,
+    register: impl FnOnce(SessionOptions) -> SessionOptions,
+) -> RemoteError {
+    let (a, b) = port_pair_with(MemoryPortOptions {
+        max_frame_bytes: None,
+        validate_frames: true,
+    });
+    let mut options_a = SessionOptions::new(peer("a"));
+    options_a.max_frame_bytes = announced_limit;
+    let options_b = register(SessionOptions::new(peer("b")))
+        .handle("test.echo", |params, _context| async move { Ok(params) });
+    let (session_a, _driver_a) = Session::spawn(a, options_a);
+    let (_session_b, _driver_b) = Session::spawn(b, options_b);
+
+    let error = within(
+        "the refused request",
+        session_a.request("test.fail", Value::Null),
+    )
+    .await
+    .expect_err("the handler fails");
+    let echoed = within(
+        "a request after the refused answer",
+        session_a.request("test.echo", Value::from(1)),
+    )
+    .await;
+    assert_eq!(
+        echoed,
+        Ok(Value::from(1)),
+        "expected the session to outlive an error answer it could not encode"
+    );
+    error
+}
+
+#[tokio::test]
+async fn an_error_answer_past_the_peers_limit_becomes_frame_too_large() {
+    let error = error_answered_with(Some(4096), |options| {
+        options.handle("test.fail", |_params, _context| async move {
+            Err(RemoteError::new(codes::INVALID_PARAMS, "x".repeat(5000)))
+        })
+    })
+    .await;
+    assert_eq!(error.code, codes::FRAME_TOO_LARGE);
+    let details = error.details.expect("the refusal names the limit");
+    assert_eq!(details["limit"], Value::from(4096));
+}
+
+#[tokio::test]
+async fn an_error_answer_the_schema_refuses_becomes_internal() {
+    for (code, message, field) in [
+        ("NOPE", "", "err.error.message"),
+        ("not-a-code", "why", "err.error.code"),
+    ] {
+        let error = error_answered_with(None, |options| {
+            options.handle("test.fail", move |_params, _context| async move {
+                Err(RemoteError::new(code, message))
+            })
+        })
+        .await;
+        assert_eq!(error.code, codes::INTERNAL, "{code}: {error}");
+        assert!(
+            error.message.contains(field),
+            "expected the message to name {field}; received {error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_handler_that_panics_without_a_message_is_answered_with_internal() {
+    let error = error_answered_with(None, |options| {
+        options.handle("test.fail", |_params, _context| async move { panic!("") })
+    })
+    .await;
+    assert_eq!(error.code, codes::INTERNAL);
+}
+
 #[tokio::test]
 async fn answers_a_duplicate_in_flight_id_with_invalid_request_and_keeps_the_first_running() {
     let (a, b) = port_pair();
@@ -781,6 +859,86 @@ async fn ends_the_session_when_the_transport_refuses_a_frame() {
     let closure = within("closed()", session.closed()).await;
     assert_eq!(closure.code, close_codes::RELEASED);
     assert_eq!(closure.reason.as_deref(), Some("the transport is gone"));
+}
+
+/// A request too large for the pipe of an [`UnreadPeer`], left waiting on a
+/// peer that will not take it.
+async fn blocked_request(session: &Session) -> tokio::task::JoinHandle<Result<Value, RemoteError>> {
+    let requester = session.clone();
+    let request = tokio::spawn(async move {
+        let params = Value::String("x".repeat(8 * 1024));
+        requester.request("test.echo", params).await
+    });
+    // Long enough for the driver to hand the frame to the writer, which then
+    // blocks; time is paused, so this waits on nothing real.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    request
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_resolves_though_the_peer_stopped_reading() {
+    let (mut unread, port) = UnreadPeer::new();
+    let options = SessionOptions::new(peer("a")).with_liveness_interval(None);
+    let (session, _driver) = Session::spawn(port, options);
+    unread.send(&hello_frame("b")).await;
+    within("ready()", session.ready())
+        .await
+        .expect("handshake succeeds");
+    let request = blocked_request(&session).await;
+
+    let closure = within("close()", session.close(close_codes::RELEASED, Some("bye"))).await;
+    assert_eq!(closure.reason.as_deref(), Some("bye"));
+
+    let error = within("the blocked request", request)
+        .await
+        .expect("the request task did not panic")
+        .expect_err("the peer never read the request");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_liveness_timeout_ends_a_session_whose_peer_stopped_reading() {
+    let (mut unread, port) = UnreadPeer::new();
+    let options =
+        SessionOptions::new(peer("a")).with_liveness_interval(Some(Duration::from_millis(15)));
+    let (session, _driver) = Session::spawn(port, options);
+    unread.send(&hello_frame("b")).await;
+    within("ready()", session.ready())
+        .await
+        .expect("handshake succeeds");
+    let request = blocked_request(&session).await;
+
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.reason.as_deref(), Some("liveness timeout"));
+
+    let error = within("the blocked request", request)
+        .await
+        .expect("the request task did not panic")
+        .expect_err("the peer never read the request");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_handshake_timeout_covers_a_hello_the_peer_never_reads() {
+    let (_unread, port) = UnreadPeer::new();
+    let mut options =
+        SessionOptions::new(peer("a")).with_handshake_timeout(Duration::from_millis(20));
+    options
+        .capabilities
+        .insert("padding".into(), Value::String("x".repeat(8 * 1024)));
+    let (session, _driver) = Session::spawn(port, options);
+
+    let error = within("ready()", session.ready())
+        .await
+        .expect_err("the hello never got through");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+    assert_eq!(
+        error.message,
+        "The peer did not accept this side's hello within 20ms."
+    );
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.code, close_codes::PROTOCOL_ERROR);
+    assert_eq!(closure.reason.as_deref(), Some(HANDSHAKE_TIMEOUT_REASON));
 }
 
 #[tokio::test]
@@ -1170,42 +1328,59 @@ async fn answers_a_settled_handler_even_when_its_events_are_followed_by_a_close(
 }
 
 #[tokio::test]
-async fn emit_burns_no_stream_key_when_the_driver_is_gone() {
-    // `state()` only changes when the driver runs, so it stays `Ready` after
-    // the driver task is aborted — `emit`'s top-of-function short circuit
-    // never fires, and the send to the (now gone) driver is what must fail.
+async fn a_subscription_made_after_the_session_closed_ends_at_once() {
+    let (a, _b) = port_pair();
+    let (session, _driver) = Session::spawn(a, SessionOptions::new(peer("a")));
+    within("close()", session.close(close_codes::RELEASED, None)).await;
+
+    assert_eq!(within("events()", session.events().recv()).await, None);
+    assert_eq!(within("pongs()", session.pongs().recv()).await, None);
+}
+
+#[tokio::test]
+async fn dropping_the_driver_ends_every_wait_on_the_session() {
+    let (a, _b) = port_pair();
+    let (session, driver) = Session::open(a, SessionOptions::new(peer("a")));
+    let mut events = session.events();
+    let mut pongs = session.pongs();
+
+    drop(driver);
+
+    let error = within("ready()", session.ready())
+        .await
+        .expect_err("nothing is left to complete the handshake");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.code, close_codes::RELEASED);
+    assert_eq!(
+        closure.reason.as_deref(),
+        Some("the session driver is gone")
+    );
+    assert_eq!(session.state(), SessionState::Closed);
+    assert_eq!(within("events()", events.recv()).await, None);
+    assert_eq!(within("pongs()", pongs.recv()).await, None);
+}
+
+#[tokio::test]
+async fn aborting_a_ready_driver_ends_the_session() {
     let (a, b) = port_pair();
-    let options_a = SessionOptions::new(peer("a")).with_max_stream_keys(1);
-    let (session_a, driver_a) = Session::spawn(a, options_a);
-    let (session_b, _driver_b) = Session::spawn(b, SessionOptions::new(peer("b")));
-
-    within("a's ready()", session_a.ready())
-        .await
-        .expect("handshake succeeds");
-    within("b's ready()", session_b.ready())
+    let (session, driver) = Session::spawn(a, SessionOptions::new(peer("a")));
+    let (_session_b, _driver_b) = Session::spawn(b, SessionOptions::new(peer("b")));
+    within("ready()", session.ready())
         .await
         .expect("handshake succeeds");
 
-    driver_a.abort();
-    let _ = driver_a.await;
+    driver.abort();
 
-    let first = session_a.emit(EventInput {
-        topic: "stream.a".into(),
-        payload: Value::Null,
-        stream_id: None,
-        end: false,
-    });
-    assert_eq!(first, Ok(false), "expected Ok(false), received {first:?}");
-
-    // A ceiling of 1: if the first emit had burned its key, this one would
-    // come back UNAVAILABLE instead of Ok — proof the key was never spent.
-    let second = session_a.emit(EventInput {
-        topic: "stream.b".into(),
-        payload: Value::Null,
-        stream_id: None,
-        end: false,
-    });
-    assert_eq!(second, Ok(false), "expected Ok(false), received {second:?}");
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(
+        closure.reason.as_deref(),
+        Some("the session driver is gone")
+    );
+    let error = within("request()", session.request("test.echo", Value::Null))
+        .await
+        .expect_err("the session is closed");
+    assert_eq!(error.code, codes::UNAVAILABLE);
 }
 
 #[tokio::test]

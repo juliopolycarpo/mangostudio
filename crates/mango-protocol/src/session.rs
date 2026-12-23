@@ -143,6 +143,7 @@ impl Session {
             shared: Arc::clone(&shared),
         };
         let driver = SessionDriver {
+            _gone: teardown::DriverGone(Arc::clone(&shared)),
             shared,
             tx,
             rx,
@@ -200,7 +201,10 @@ mod tests {
     use crate::codec::limits::panic_message;
     use crate::frame::PeerInfo;
     use crate::port::{Port, port_pair};
-    use crate::session::{Session, SessionOptions};
+    use crate::session::{EventInput, Session, SessionOptions, SessionState};
+    use serde_json::Value;
+
+    use super::shared::lock;
 
     fn peer() -> PeerInfo {
         PeerInfo {
@@ -247,5 +251,29 @@ mod tests {
             message,
             "port max_frame_bytes is 1024; expected at least 4096"
         );
+    }
+
+    /// The driver can stop taking commands while `state()` still says `Ready`:
+    /// it is dropped between the state check at the top of `emit` and the send.
+    /// Set up directly, because no caller can hold that window open.
+    #[test]
+    fn emit_burns_no_stream_key_when_the_driver_takes_no_more_commands() {
+        let (port, _peer_port) = port_pair();
+        let options = SessionOptions::new(peer()).with_max_stream_keys(1);
+        let (session, mut driver) = Session::open(port, options);
+        lock(&session.shared.inner).state = SessionState::Ready;
+        driver.commands.close();
+
+        // A ceiling of 1: had the first emit burned its key, the second would
+        // come back UNAVAILABLE instead of Ok.
+        for topic in ["stream.a", "stream.b"] {
+            let sent = session.emit(EventInput {
+                topic: topic.into(),
+                payload: Value::Null,
+                stream_id: None,
+                end: false,
+            });
+            assert_eq!(sent, Ok(false), "{topic}: expected Ok(false)");
+        }
     }
 }

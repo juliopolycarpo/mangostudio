@@ -64,6 +64,36 @@ pub struct SessionClosure {
     pub unfinished_handlers: usize,
 }
 
+/// Ends the session when its driver goes away without running the teardown: a
+/// `JoinHandle` aborted, or a `SessionDriver` dropped before it finished.
+/// Everything a caller can wait on would otherwise wait for ever. After a
+/// normal teardown it does nothing.
+pub(super) struct DriverGone(pub(super) Arc<Shared>);
+
+impl Drop for DriverGone {
+    fn drop(&mut self) {
+        const REASON: &str = "the session driver is gone";
+        let shared = &self.0;
+        if shared.closure.borrow().is_some() {
+            return;
+        }
+        lock(&shared.inner).state = SessionState::Closed;
+        shared.end_subscriptions();
+        shared.settle_ready(Err(RemoteError::new(
+            codes::UNAVAILABLE,
+            format!("The session closed before the handshake completed: {REASON}."),
+        )
+        .with_detail("close_code", close_codes::RELEASED)));
+        shared.closure.send_replace(Some(SessionClosure {
+            code: close_codes::RELEASED,
+            reason: Some(REASON.into()),
+            fatal: is_fatal_close_code(close_codes::RELEASED),
+            error: None,
+            unfinished_handlers: 0,
+        }));
+    }
+}
+
 /// Runs the teardown sequence and returns the closure it produced.
 ///
 /// A free function rather than a method on `SessionDriver`: by the time this
@@ -145,8 +175,7 @@ pub(super) async fn teardown<Tx: PortTx>(
     // already queued drains — there is no TS-style explicit "stream ended"
     // signal to mirror, since `Listeners.clear()` has no such signal either.
     lock(&shared.event_sequences).clear();
-    lock(&shared.event_subscribers).clear();
-    lock(&shared.pong_subscribers).clear();
+    shared.end_subscriptions();
 
     // Step 8: grace-drain outstanding handler tasks. A join_next loop, not
     // JoinSet::join_all, since join_all re-raises a panic instead of

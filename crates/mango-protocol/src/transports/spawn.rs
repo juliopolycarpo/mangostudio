@@ -869,17 +869,14 @@ impl Terminator {
     /// escalation of its own.
     async fn outcome(&self) -> Option<ExitStatus> {
         let mut outcome = self.outcome.subscribe();
-        loop {
-            match *outcome.borrow_and_update() {
-                TerminationOutcome::Exited(status) => return Some(status),
-                TerminationOutcome::GaveUp => return None,
-                TerminationOutcome::Pending => {}
-            }
-            if outcome.changed().await.is_err() {
-                // Defensive only: the completion guard reports an abandoned
-                // owner while this Terminator still retains its sender.
-                return None;
-            }
+        let settled = outcome
+            .wait_for(|outcome| *outcome != TerminationOutcome::Pending)
+            .await;
+        match settled.as_deref() {
+            Ok(TerminationOutcome::Exited(status)) => Some(*status),
+            // An error is defensive only: the completion guard reports an
+            // abandoned owner while this Terminator still retains its sender.
+            _ => None,
         }
     }
 }
@@ -900,14 +897,10 @@ async fn settled_within(
 /// The exit status once the watch reports one; `None` when its sender is gone
 /// without ever sending one.
 async fn wait_for_exit(exit: &mut watch::Receiver<Option<ExitStatus>>) -> Option<ExitStatus> {
-    loop {
-        if let Some(status) = *exit.borrow_and_update() {
-            return Some(status);
-        }
-        if exit.changed().await.is_err() {
-            return None;
-        }
-    }
+    exit.wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|status| *status)
 }
 
 /// A peer this launcher started: everything it observed about the child, and

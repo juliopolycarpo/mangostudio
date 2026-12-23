@@ -529,6 +529,112 @@ describe('Session requests', () => {
     responder.closeNow();
   });
 
+  describe('an answer that cannot be sent', () => {
+    const cases: {
+      name: string;
+      handler: () => unknown;
+      expected: { code: string; message: RegExp };
+      requesterLimit?: number;
+      validateFrames?: boolean;
+    }[] = [
+      {
+        name: 'an empty message',
+        handler: () => {
+          throw new RemoteError('DENIED', '');
+        },
+        expected: { code: 'INTERNAL', message: /^The error answer failed to encode: .*message/ },
+      },
+      {
+        name: 'a code outside the grammar',
+        handler: () => {
+          throw new RemoteError('denied', 'no');
+        },
+        expected: { code: 'INTERNAL', message: /^The error answer failed to encode: .*code/ },
+      },
+      {
+        name: 'details JSON cannot carry',
+        handler: () => {
+          throw new RemoteError('DENIED', 'no', { size: 1n });
+        },
+        expected: { code: 'INTERNAL', message: /^The error answer failed to encode: .*BigInt/ },
+      },
+      {
+        name: 'a refusal too long to quote',
+        handler: () => {
+          const toJSON = () => {
+            throw new Error('x'.repeat(5000));
+          };
+          throw new RemoteError('DENIED', 'no', { value: { toJSON } });
+        },
+        requesterLimit: 4096,
+        expected: { code: 'INTERNAL', message: /^The error answer failed to encode\.$/ },
+      },
+      {
+        name: 'details over the default limit',
+        handler: () => {
+          throw new RemoteError('DENIED', 'no', { text: 'x'.repeat(16 * 1024 * 1024) });
+        },
+        expected: {
+          code: 'FRAME_TOO_LARGE',
+          message: /^The error answer encodes to \d+ bytes; the session limit is 16777216 bytes\.$/,
+        },
+      },
+      {
+        name: 'details over the limit the requester announced',
+        handler: () => {
+          throw new RemoteError('DENIED', 'no', { text: 'x'.repeat(5000) });
+        },
+        requesterLimit: 4096,
+        expected: {
+          code: 'FRAME_TOO_LARGE',
+          message: /^The error answer encodes to \d+ bytes; the session limit is 4096 bytes\.$/,
+        },
+      },
+      {
+        name: 'error details the port cannot clone',
+        handler: () => {
+          throw new RemoteError('DENIED', 'no', { callback: () => undefined });
+        },
+        validateFrames: false,
+        expected: { code: 'INTERNAL', message: /^The error answer failed to encode: / },
+      },
+      {
+        name: 'a result the port cannot clone',
+        handler: () => ({ callback: () => undefined }),
+        validateFrames: false,
+        expected: { code: 'INTERNAL', message: /^The result failed to encode: / },
+      },
+    ];
+
+    for (const { name, handler, expected, requesterLimit, validateFrames = true } of cases) {
+      it(`is replaced by one that can: ${name}`, async () => {
+        const ports = createInProcessPortPair({ validateFrames });
+        const responder = new Session(ports.b, {
+          peer: RUNTIME,
+          livenessIntervalMs: false,
+          handlers: { 'test.refused': handler, 'test.echo': (params) => params },
+        });
+        const requester = new Session(ports.a, {
+          peer: HUB,
+          livenessIntervalMs: false,
+          ...(requesterLimit !== undefined ? { maxFrameBytes: requesterLimit } : {}),
+        });
+        const outcome = await Promise.race([
+          requester.request('test.refused', {}).catch((error: unknown) => error),
+          tick(1000).then(() => 'no answer'),
+        ]);
+        expect(outcome).toBeInstanceOf(RemoteError);
+        expect(outcome).toMatchObject({
+          code: expected.code,
+          message: expect.stringMatching(expected.message),
+        });
+        expect(await requester.request('test.echo', 'still open')).toBe('still open');
+        requester.closeNow();
+        responder.closeNow();
+      });
+    }
+  });
+
   it('answers a duplicate in-flight id with INVALID_REQUEST and keeps the first running', async () => {
     const ports = createInProcessPortPair();
     const recorder = new FrameRecorder(ports.b);
