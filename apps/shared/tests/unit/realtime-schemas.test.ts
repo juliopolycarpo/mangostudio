@@ -9,6 +9,7 @@ import {
   EXTERNAL_AGENTS_TOPIC,
   GIT_SCOPES,
   gitTopic,
+  gitWriteScopes,
   isRepoKey,
   parseGitTopic,
   parseRepoTopic,
@@ -110,6 +111,21 @@ describe('realtime topic helpers', () => {
     expect(GIT_SCOPES).toContain('state');
     expect(GIT_SCOPES).toContain('github');
     expect(GIT_SCOPES).toHaveLength(7);
+  });
+});
+
+describe('git write scopes', () => {
+  it('covers every write mutation with a non-empty known scope set', () => {
+    const known = new Set<string>(GIT_SCOPES);
+    const writeHooks = Object.keys(gitWriteScopes);
+    expect(writeHooks.length).toBeGreaterThan(0);
+
+    for (const [name, scopes] of Object.entries(gitWriteScopes)) {
+      expect(scopes.length, `${name} must declare scopes`).toBeGreaterThan(0);
+      for (const scope of scopes) {
+        expect(known.has(scope), `${name} uses unknown scope "${scope}"`).toBe(true);
+      }
+    }
   });
 });
 

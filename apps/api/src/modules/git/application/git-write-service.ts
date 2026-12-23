@@ -19,6 +19,7 @@ import type {
   StashSaveBody,
   UnstagePathsBody,
 } from '@mangostudio/shared/git';
+import type { GitWriteOperation } from '@mangostudio/shared/realtime';
 
 import { recordActivity } from '../../activity/application/record-activity';
 import {
@@ -37,11 +38,7 @@ import {
   type RunGitOptions,
 } from '../infrastructure/git-cli';
 import { withMutationLock, withRepoMutationLock } from './git-mutation-lock';
-import {
-  type GitInvalidationTarget,
-  type GitWriteOperation,
-  publishGitWriteInvalidation,
-} from './git-realtime-service';
+import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-realtime-service';
 import { getRepoRoot, getRepoStatus } from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;

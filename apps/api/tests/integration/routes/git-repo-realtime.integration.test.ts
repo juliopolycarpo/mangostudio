@@ -10,6 +10,7 @@ import {
   GitRepoStateSchema,
 } from '@mangostudio/shared/git';
 import {
+  gitWriteScopes,
   type RealtimeInvalidateEvent,
   REPO_KEY_MAX_LENGTH,
   repoTopic,
@@ -17,7 +18,6 @@ import {
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
-import { gitWriteScopes } from '../../../src/modules/git/application/git-realtime-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,

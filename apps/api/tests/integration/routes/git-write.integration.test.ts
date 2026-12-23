@@ -16,16 +16,14 @@ import {
   GIT_SCOPES,
   type GitScope,
   gitTopic,
+  type GitWriteOperation,
+  gitWriteScopes,
   type RealtimeInvalidateEvent,
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
-import {
-  type GitWriteOperation,
-  gitWriteScopes,
-} from '../../../src/modules/git/application/git-realtime-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,

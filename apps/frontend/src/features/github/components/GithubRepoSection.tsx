@@ -3,6 +3,7 @@ import type {
   GithubPrsResponse,
   GithubUnavailableState,
 } from '@mangostudio/shared/github';
+import { gitWriteScopes } from '@mangostudio/shared/realtime';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { CircleDot, FolderOpen, GitPullRequest, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -15,7 +16,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Tabs } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
-import { gitWriteScopes, invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
+import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
