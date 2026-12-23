@@ -1,3 +1,5 @@
+import { isRecord } from '@mangostudio/shared/utils/is-record';
+
 import {
   redactSettingsDocument,
   type SettingsRedactionOptions,
@@ -44,8 +46,4 @@ function selectSection(document: unknown, options: JsonSettingsParserOptions): u
   if (!options.excludeSections?.length || !isRecord(document)) return document;
   const excluded = new Set(options.excludeSections);
   return Object.fromEntries(Object.entries(document).filter(([key]) => !excluded.has(key)));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

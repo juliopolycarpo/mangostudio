@@ -1,10 +1,7 @@
 import type { OnboardingState } from '../onboarding';
 import { DEFAULT_PROFILE_ID, type ProfileId } from '../profiles';
+import { isRecord } from '../utils/is-record';
 import type { AppSettings, AppSettingsPutBody, LibraryLocationSettings } from './schemas';
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Overlay a settings patch on the value already stored, one owned field at a
@@ -58,9 +55,9 @@ export function preserveServerOwnedSettings(
   patch: AppSettingsPutBody
 ): AppSettingsPutBody {
   if (patch.externalAgentSettings === undefined) return patch;
-  const storedAgents = isPlainRecord(stored) ? stored.externalAgentSettings : undefined;
+  const storedAgents = isRecord(stored) ? stored.externalAgentSettings : undefined;
   const { workspaceTrust: _clientTrust, ...clientOwned } = patch.externalAgentSettings;
-  const storedTrust = isPlainRecord(storedAgents) ? storedAgents.workspaceTrust : undefined;
+  const storedTrust = isRecord(storedAgents) ? storedAgents.workspaceTrust : undefined;
   // Left undefined when nothing valid is stored, so normalization yields the
   // empty list instead of a client-chosen one. The cast is the raw-row
   // boundary: whatever is stored is normalized after the merge, as always.
@@ -87,8 +84,8 @@ function mergesChildren(path: readonly string[]): boolean {
 
 function mergeValue(stored: unknown, patch: unknown, path: readonly string[]): unknown {
   if (!mergesChildren(path)) return patch;
-  if (!isPlainRecord(patch)) return patch;
-  if (!isPlainRecord(stored)) return patch;
+  if (!isRecord(patch)) return patch;
+  if (!isRecord(stored)) return patch;
 
   const merged: Record<string, unknown> = { ...stored };
   for (const [key, value] of Object.entries(patch)) {

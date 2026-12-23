@@ -59,6 +59,7 @@
     "./utils/net": "./src/utils/net.ts",
     "./utils/bounded-map": "./src/utils/bounded-map.ts",
     "./utils/concurrency": "./src/utils/concurrency.ts",
+    "./utils/is-record": "./src/utils/is-record.ts",
     "./utils/delimited-text-splitter": "./src/utils/delimited-text-splitter.ts",
     "./process": "./src/process/index.ts",
     "./runtime-env": "./src/runtime-env/index.ts",

@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, parse, relative, sep } from 'node:path';
 
 import { parseMarkdownFrontmatter } from '../../markdown';
+import { isRecord } from '../../utils/is-record';
 import type { LocationDefinition } from '../host';
 import {
   hashLibraryDirectory,
@@ -523,7 +524,7 @@ function describeInstance(
     }
     if (location.format === 'json-settings') {
       const value = JSON.parse(text);
-      return isObject(value) ? { title: slug } : { title: slug, invalidReason: 'invalid-metadata' };
+      return isRecord(value) ? { title: slug } : { title: slug, invalidReason: 'invalid-metadata' };
     }
     if (location.format === 'toml-agent' || location.format === 'toml-settings') {
       const value = Bun.TOML.parse(text);
@@ -601,10 +602,6 @@ function scalarString(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return undefined;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 // A missing child path can also be the result of a dangling ancestor.

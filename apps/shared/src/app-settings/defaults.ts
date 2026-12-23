@@ -41,6 +41,7 @@ import type {
   RuleFileSetting,
 } from '../prompt-rules';
 import type { ReasoningEffort } from '../types';
+import { isRecord } from '../utils/is-record';
 import {
   CHAT_SIDEBAR_WIDTH_DEFAULT,
   CHAT_SIDEBAR_WIDTH_MAX,
@@ -193,10 +194,6 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   externalApiSettings: DEFAULT_EXTERNAL_API_SETTINGS,
   externalAgentSettings: DEFAULT_EXTERNAL_AGENT_SETTINGS,
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isPromptInjectionRole(value: unknown): value is PromptInjectionRole {
   return value === 'system' || value === 'user';

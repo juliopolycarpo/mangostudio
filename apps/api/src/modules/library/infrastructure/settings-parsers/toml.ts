@@ -1,3 +1,5 @@
+import { isRecord } from '@mangostudio/shared/utils/is-record';
+
 import { parseTomlDocument } from '../../../../lib/toml';
 import {
   redactSettingsDocument,
@@ -32,8 +34,4 @@ function collapseProjects(document: Record<string, unknown>): Record<string, unk
       count: Object.keys(document.projects).length,
     },
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
