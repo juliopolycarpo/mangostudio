@@ -60,6 +60,19 @@ describe('provider settings policy', () => {
     ).toBe(MAX_TOOL_ITERATIONS_MAX);
   });
 
+  it('offers no max output tokens for ChatGPT, whose backend takes no limit', () => {
+    const descriptor = buildProviderSettingsDescriptor('chatgpt', { maxOutputTokens: 4096 });
+
+    expect(descriptor.maxOutputTokensLimit).toBeNull();
+    expect(descriptor.settings).not.toHaveProperty('maxOutputTokens');
+  });
+
+  it('caps max output tokens at the provider limit', () => {
+    expect(
+      normalizeProviderRuntimeSettings('anthropic', { maxOutputTokens: 1_000_000 }).maxOutputTokens
+    ).toBe(64_000);
+  });
+
   it('normalizes unsupported cursor efforts to medium', () => {
     expect(normalizeProviderRuntimeSettings('cursor', { reasoningEffort: 'max' })).toMatchObject({
       reasoningEffort: 'medium',

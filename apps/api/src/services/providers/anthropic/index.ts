@@ -14,6 +14,7 @@ import { withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
+import { buildAnthropicReplay } from '../core/replay-builder';
 import { createProviderSecretService } from '../core/secret-service';
 import type {
   AgentEvent,
@@ -29,7 +30,7 @@ import type {
 import { createAnthropicClient } from './client';
 import { narrowDelta, narrowSdkError, toMessageCreateParams } from './normalizers';
 import { streamAnthropicAgentTurn } from './stream';
-import { buildAnthropicThinkingConfig } from './thinking-config';
+import { buildAnthropicThinkingConfig, resolveAnthropicMaxTokens } from './thinking-config';
 
 /**
  * Canonical fallback model IDs confirmed against the installed @anthropic-ai/sdk types.
@@ -111,10 +112,7 @@ function buildMessages(req: TextGenerationRequest): Anthropic.MessageCreateParam
   const prompt = appendAttachmentFallbackNotes(req.prompt, req.attachments, req.modelCapabilities);
 
   return [
-    ...req.history.map((msg): Anthropic.MessageParam => ({
-      role: msg.role === 'ai' ? 'assistant' : 'user',
-      content: msg.text,
-    })),
+    ...buildAnthropicReplay(req.history, { includeToolCalls: false }),
     { role: 'user' as const, content: prompt },
   ];
 }
@@ -249,11 +247,12 @@ const anthropicProvider: AIProvider = {
 
     const thinkingEnabled = req.generationConfig?.thinkingEnabled ?? false;
     const effort = req.generationConfig?.reasoningEffort ?? 'medium';
-    const thinkingConfig = buildAnthropicThinkingConfig(thinkingEnabled, effort);
+    const maxOutputTokens = req.generationConfig?.maxOutputTokens;
+    const thinkingConfig = buildAnthropicThinkingConfig(thinkingEnabled, effort, maxOutputTokens);
 
     const params: Record<string, unknown> = {
       model: req.modelName,
-      max_tokens: thinkingEnabled ? 16000 : 8192,
+      max_tokens: resolveAnthropicMaxTokens(thinkingConfig, maxOutputTokens),
       ...(req.systemPrompt?.trim() ? { system: req.systemPrompt } : {}),
       messages: buildMessages(req),
     };

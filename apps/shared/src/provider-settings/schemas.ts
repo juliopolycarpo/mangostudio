@@ -104,7 +104,8 @@ export const ProviderSettingsDescriptorSchema = Type.Object({
   promptCachingSupported: Type.Boolean(),
   toolUseSupported: Type.Boolean(),
   structuredOutputSupported: Type.Boolean(),
-  maxOutputTokensLimit: Type.Integer({ minimum: 1 }),
+  /** Null when the provider takes no output limit; `maxOutputTokens` is then ignored. */
+  maxOutputTokensLimit: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
   settings: ProviderRuntimeSettingsSchema,
   /**
    * MangoStudio no longer offers this provider. Not a capability flag: existing

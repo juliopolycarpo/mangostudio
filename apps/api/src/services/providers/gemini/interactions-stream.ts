@@ -14,8 +14,6 @@ import {
 } from '../core/attachment-content';
 import { getModelContextLimit } from '../core/context-policy';
 import {
-  computeSystemPromptHash,
-  computeToolsetHash,
   createContinuationEnvelope,
   parseContinuationEnvelope,
   serializeContinuationEnvelope,
@@ -32,19 +30,6 @@ import { buildInteractionsThinkingConfig } from './reasoning-config';
 import { getResolvedGeminiApiKey } from './secret';
 
 const GEMINI_INTERACTIONS_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
-
-/**
- * Opaque state persisted across turns for Gemini.
- * Only populated when the canonical continuation envelope is present and valid.
- */
-interface GeminiInteractionState {
-  provider: 'gemini';
-  mode: 'interactions';
-  interactionId: string;
-  modelName: string;
-  toolsetHash: string;
-  systemPromptHash: string;
-}
 
 type GeminiInteractionInput = string | Array<Record<string, unknown>>;
 
@@ -65,24 +50,18 @@ interface BuildGeminiInteractionParamsOptions {
 }
 
 /**
- * Parses provider state strictly through the canonical continuation envelope.
- * Legacy state formats are not accepted — they bypass current safety validation
- * (cursor requirement, mode validation, system prompt hash checks) and are
- * treated as absent so the turn degrades to full replay instead.
+ * Reads the cursor strictly through the canonical continuation envelope.
+ * Legacy state formats and other providers' envelopes are treated as absent, so
+ * the turn degrades to full replay instead.
+ *
+ * Model, prompt and toolset are not compared here. The turn's owner validates a
+ * stored envelope before the first request, and inside a tool loop the previous
+ * iteration minted it. A second comparison against `systemPrompt` would drop the
+ * cursor whenever that prompt carries sections the envelope hash leaves out.
  */
-function parseGeminiState(providerState: string | null | undefined): GeminiInteractionState | null {
+function readInteractionCursor(providerState: string | null | undefined): string | undefined {
   const envelope = parseContinuationEnvelope(providerState);
-  if (envelope?.provider === 'gemini' && envelope.cursor) {
-    return {
-      provider: 'gemini',
-      mode: 'interactions',
-      interactionId: envelope.cursor,
-      modelName: envelope.modelName,
-      toolsetHash: envelope.toolsetHash,
-      systemPromptHash: envelope.systemPromptHash,
-    };
-  }
-  return null;
+  return envelope?.provider === 'gemini' ? envelope.cursor : undefined;
 }
 
 /** Renders the current turn on its own, without replayed history. */
@@ -147,8 +126,12 @@ function buildGeminiInteractionParams(
         req.generationConfig.reasoningEffort
       )
     : undefined;
-  if (thinkingConfig) {
-    params.generation_config = thinkingConfig;
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
+  if (thinkingConfig || maxOutputTokens) {
+    params.generation_config = {
+      ...thinkingConfig,
+      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
+    };
   }
 
   // `@google/genai` 2.x made `response_format` a tagged object that carries its
@@ -198,16 +181,7 @@ export async function* streamGeminiAgentTurn(
 ): AsyncIterable<AgentEvent> {
   const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(req.userId, req.modelName));
 
-  const prevState = parseGeminiState(req.providerState);
-  const toolDefs = req.toolDefinitions ?? [];
-  const currentToolsetHash = computeToolsetHash(toolDefs);
-  const currentSystemPromptHash = computeSystemPromptHash(req.systemPrompt);
-
-  const canContinue =
-    prevState !== null &&
-    prevState.modelName === req.modelName &&
-    prevState.toolsetHash === currentToolsetHash &&
-    prevState.systemPromptHash === currentSystemPromptHash;
+  const previousInteractionId = readInteractionCursor(req.providerState);
 
   let input: GeminiTurnInput;
   if (req.toolResults && req.toolResults.length > 0) {
@@ -228,10 +202,7 @@ export async function* streamGeminiAgentTurn(
     return;
   }
 
-  const interactionParams = buildGeminiInteractionParams(req, {
-    input,
-    previousInteractionId: canContinue ? prevState.interactionId : undefined,
-  });
+  const interactionParams = buildGeminiInteractionParams(req, { input, previousInteractionId });
 
   try {
     const stream = await createGeminiInteractionStream(ai, interactionParams, req.signal);
@@ -246,7 +217,7 @@ export async function* streamGeminiAgentTurn(
     const errMsg = err instanceof Error ? err.message : String(err);
 
     const isCursorError =
-      canContinue &&
+      previousInteractionId !== undefined &&
       (/not found/i.test(errMsg) ||
         /expired/i.test(errMsg) ||
         /invalid.*interaction/i.test(errMsg) ||

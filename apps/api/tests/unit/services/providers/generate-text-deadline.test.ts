@@ -69,13 +69,13 @@ function createSilentAnthropicClient(): Parameters<typeof generateAnthropicText>
 }
 
 /** A Gemini-shaped client whose generateContent never answers. */
-function createSilentGeminiClient(): NonNullable<Parameters<typeof generateGeminiText>[6]> {
+function createSilentGeminiClient(): Parameters<typeof generateGeminiText>[0] {
   return {
     models: {
       generateContent: (params: { config?: { abortSignal?: AbortSignal } }) =>
         pendingUntilAborted(params.config?.abortSignal),
     },
-  } as unknown as NonNullable<Parameters<typeof generateGeminiText>[6]>;
+  } as unknown as Parameters<typeof generateGeminiText>[0];
 }
 
 function expectDeadline(outcome: Error | string, call: string): void {
@@ -192,16 +192,7 @@ describe('generateText deadlines', () => {
 
   it('bounds a Gemini reply that never comes', async () => {
     const outcome = await settle(
-      generateGeminiText(
-        baseReq.userId,
-        baseReq.history,
-        baseReq.prompt,
-        undefined,
-        baseReq.modelName,
-        {},
-        createSilentGeminiClient(),
-        { timeoutMs: DEADLINE_MS }
-      )
+      generateGeminiText(createSilentGeminiClient(), { ...baseReq, timeoutMs: DEADLINE_MS })
     );
 
     expectDeadline(outcome, 'Gemini generateText');
@@ -209,16 +200,11 @@ describe('generateText deadlines', () => {
 
   it('lets a caller cancel a Gemini reply, which the call used to ignore', async () => {
     const controller = new AbortController();
-    const call = generateGeminiText(
-      baseReq.userId,
-      baseReq.history,
-      baseReq.prompt,
-      undefined,
-      baseReq.modelName,
-      {},
-      createSilentGeminiClient(),
-      { signal: controller.signal, timeoutMs: 5_000 }
-    );
+    const call = generateGeminiText(createSilentGeminiClient(), {
+      ...baseReq,
+      signal: controller.signal,
+      timeoutMs: 5_000,
+    });
     controller.abort();
 
     const outcome = await settle(call);

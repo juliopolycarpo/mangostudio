@@ -16,7 +16,8 @@ import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface ToolSettingsSectionProps {
-  maxOutputTokensLimit: number;
+  /** Null hides the field: the provider takes no output limit. */
+  maxOutputTokensLimit: number | null;
   toolUseSupported: boolean;
   form: UpdateProviderRuntimeSettingsBody;
   onChange: (form: UpdateProviderRuntimeSettingsBody) => void;
@@ -56,28 +57,33 @@ export function ToolSettingsSection({
         </SettingsRow>
       )}
 
-      <SettingsRow
-        label={s.maxOutputTokens}
-        hint={s.maxOutputTokensHint.replace('{limit}', maxOutputTokensLimit.toLocaleString(locale))}
-        htmlFor="max-output-tokens"
-      >
-        <Input
-          id="max-output-tokens"
-          type="number"
-          min={1}
-          max={maxOutputTokensLimit}
-          step={1}
-          value={form.maxOutputTokens ?? ''}
-          onChange={(e) =>
-            onChange({
-              ...form,
-              maxOutputTokens: e.target.value ? Number(e.target.value) : undefined,
-            })
-          }
-          placeholder={s.maxOutputTokensPlaceholder}
-          className="w-32 text-center"
-        />
-      </SettingsRow>
+      {maxOutputTokensLimit !== null && (
+        <SettingsRow
+          label={s.maxOutputTokens}
+          hint={s.maxOutputTokensHint.replace(
+            '{limit}',
+            maxOutputTokensLimit.toLocaleString(locale)
+          )}
+          htmlFor="max-output-tokens"
+        >
+          <Input
+            id="max-output-tokens"
+            type="number"
+            min={1}
+            max={maxOutputTokensLimit}
+            step={1}
+            value={form.maxOutputTokens ?? ''}
+            onChange={(e) =>
+              onChange({
+                ...form,
+                maxOutputTokens: e.target.value ? Number(e.target.value) : undefined,
+              })
+            }
+            placeholder={s.maxOutputTokensPlaceholder}
+            className="w-32 text-center"
+          />
+        </SettingsRow>
+      )}
 
       {toolUseSupported && (
         <SettingToggle

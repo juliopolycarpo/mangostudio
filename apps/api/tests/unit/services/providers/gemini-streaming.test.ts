@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { generateGeminiTextStream } from '../../../../src/services/providers/gemini/text';
+import type {
+  StreamingChunk,
+  TextGenerationRequest,
+} from '../../../../src/services/providers/types';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
 /**
- * Unit tests for GeminiProvider.generateTextStream.
- * Mocks @google/genai to verify chunk yielding without real API calls.
+ * Unit tests for the Gemini text stream and the provider method over it.
+ * Fakes the client to verify chunk yielding without real API calls.
  */
 
 // Chunks the mock stream will yield
@@ -23,6 +28,38 @@ async function* mockStream() {
   }
 }
 
+type GeminiTextClient = Parameters<typeof generateGeminiTextStream>[0];
+
+/** A Gemini-shaped client whose `generateContentStream` is `generate`. */
+function createFakeGeminiTextClient(
+  generate: (params: { config?: Record<string, unknown> }) => AsyncIterable<unknown>
+): GeminiTextClient {
+  return {
+    models: {
+      generateContentStream: (params: { config?: Record<string, unknown> }) =>
+        Promise.resolve(generate(params)),
+    },
+  } as unknown as GeminiTextClient;
+}
+
+async function* yieldChunks(...chunks: unknown[]): AsyncIterable<unknown> {
+  await Promise.resolve();
+  yield* chunks;
+}
+
+const BASE_REQUEST: TextGenerationRequest = {
+  userId: 'user-1',
+  history: [],
+  prompt: 'Hi',
+  modelName: 'gemini-2.0-flash',
+};
+
+async function collectChunks(stream: AsyncIterable<StreamingChunk>): Promise<StreamingChunk[]> {
+  const chunks: StreamingChunk[] = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return chunks;
+}
+
 function mockGeminiSecretModule() {
   return {
     GeminiApiKeyMissingError: class GeminiApiKeyMissingError extends Error {},
@@ -32,40 +69,14 @@ function mockGeminiSecretModule() {
   };
 }
 
-describe('GeminiProvider.generateTextStream', () => {
-  afterEach(async () => {
-    const { resetGeminiClientCache } =
-      await import('../../../../src/services/providers/gemini/client');
-    resetGeminiClientCache();
-    // The SDK and `providers/gemini/secret` fakes are restored by the global
-    // afterEach (support/mocks/module-mocks.ts).
-  });
-
+describe('generateGeminiTextStream', () => {
   it('yields text chunks and a final done:true sentinel', async () => {
-    await mockModule('@google/genai/web', () => ({
-      GoogleGenAI: class {
-        models = {
-          generateContentStream: () => Promise.resolve(mockStream()),
-        };
-      },
-    }));
-
-    // Also mock the secret resolution so we don't need real API keys
-    await mockModule('../../../../src/services/providers/gemini/secret', mockGeminiSecretModule);
-
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
-
-    const chunks: Array<{ type?: string; text?: string; done: boolean }> = [];
-    for await (const chunk of generateGeminiTextStream(
-      'user-1',
-      [],
-      'Hi',
-      undefined,
-      'gemini-2.0-flash'
-    )) {
-      chunks.push(chunk);
-    }
+    const chunks = await collectChunks(
+      generateGeminiTextStream(
+        createFakeGeminiTextClient(() => mockStream()),
+        BASE_REQUEST
+      )
+    );
 
     // Should receive one chunk per non-empty text, plus final done sentinel
     const textChunks = chunks.filter((c) => !c.done);
@@ -77,101 +88,53 @@ describe('GeminiProvider.generateTextStream', () => {
   });
 
   it('throws when prompt is blocked', async () => {
-    await mockModule('@google/genai/web', () => ({
-      GoogleGenAI: class {
-        models = {
-          generateContentStream: () =>
-            Promise.resolve(
-              (async function* () {
-                await Promise.resolve();
-                yield {
-                  text: '',
-                  promptFeedback: { blockReason: 'SAFETY' },
-                  candidates: undefined,
-                };
-              })()
-            ),
-        };
-      },
-    }));
+    const client = createFakeGeminiTextClient(() =>
+      yieldChunks({ text: '', promptFeedback: { blockReason: 'SAFETY' }, candidates: undefined })
+    );
 
-    await mockModule('../../../../src/services/providers/gemini/secret', mockGeminiSecretModule);
+    await expect(
+      collectChunks(generateGeminiTextStream(client, { ...BASE_REQUEST, prompt: 'bad prompt' }))
+    ).rejects.toThrow('Prompt blocked: SAFETY');
+  });
 
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
+  it('throws when the reply stops for another reason than STOP', async () => {
+    const client = createFakeGeminiTextClient(() =>
+      yieldChunks({ candidates: [{ finishReason: 'RECITATION' }] })
+    );
 
-    await (expect(async () => {
-      for await (const _chunk of generateGeminiTextStream(
-        'user-1',
-        [],
-        'bad prompt',
-        undefined,
-        'gemini-2.0-flash'
-      )) {
-        // consume
-      }
-    }).toThrow('Prompt blocked: SAFETY') as unknown as Promise<void>);
+    await expect(collectChunks(generateGeminiTextStream(client, BASE_REQUEST))).rejects.toThrow(
+      'Generation stopped: RECITATION'
+    );
   });
 
   it('throws when no modelName is provided', async () => {
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
+    const client = createFakeGeminiTextClient(() => mockStream());
 
-    await (expect(async () => {
-      for await (const _chunk of generateGeminiTextStream(
-        'user-1',
-        [],
-        'Hi',
-        undefined,
-        undefined
-      )) {
-        // consume
-      }
-    }).toThrow('No Gemini text model was provided.') as unknown as Promise<void>);
+    await expect(
+      collectChunks(generateGeminiTextStream(client, { ...BASE_REQUEST, modelName: '' }))
+    ).rejects.toThrow('No Gemini text model was provided.');
   });
 
   it('emits thinking chunks when thinkingEnabled is true', async () => {
-    await mockModule('@google/genai/web', () => ({
-      GoogleGenAI: class {
-        models = {
-          generateContentStream: () =>
-            Promise.resolve(
-              (async function* () {
-                await Promise.resolve();
-                yield {
-                  candidates: [
-                    {
-                      content: {
-                        parts: [
-                          { thought: true, text: 'Let me think...' },
-                          { text: 'Here is my answer.' },
-                        ],
-                      },
-                    },
-                  ],
-                };
-              })()
-            ),
-        };
-      },
-    }));
+    const client = createFakeGeminiTextClient(() =>
+      yieldChunks({
+        candidates: [
+          {
+            content: {
+              parts: [{ thought: true, text: 'Let me think...' }, { text: 'Here is my answer.' }],
+            },
+          },
+        ],
+      })
+    );
 
-    await mockModule('../../../../src/services/providers/gemini/secret', mockGeminiSecretModule);
-
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
-
-    const chunks = [];
-    for await (const chunk of generateGeminiTextStream(
-      'user-1',
-      [],
-      'Hi',
-      undefined,
-      'gemini-2.0-flash-thinking-exp',
-      { thinkingEnabled: true, reasoningEffort: 'medium' }
-    )) {
-      chunks.push(chunk);
-    }
+    const chunks = await collectChunks(
+      generateGeminiTextStream(client, {
+        ...BASE_REQUEST,
+        modelName: 'gemini-2.0-flash-thinking-exp',
+        generationConfig: { thinkingEnabled: true, reasoningEffort: 'medium' },
+      })
+    );
 
     expect(chunks[0]).toEqual({ type: 'thinking', text: 'Let me think...', done: false });
     expect(chunks[1]).toEqual({ type: 'text', text: 'Here is my answer.', done: false });
@@ -180,84 +143,75 @@ describe('GeminiProvider.generateTextStream', () => {
 
   it('does not add thinkingConfig when thinkingEnabled is false', async () => {
     let capturedConfig: Record<string, unknown> | undefined;
+    const client = createFakeGeminiTextClient((params) => {
+      capturedConfig = params.config;
+      return yieldChunks({ candidates: [{ content: { parts: [{ text: 'text' }] } }] });
+    });
 
-    await mockModule('@google/genai/web', () => ({
-      GoogleGenAI: class {
-        models = {
-          generateContentStream: (opts: { config?: Record<string, unknown> }) => {
-            capturedConfig = opts.config;
-            return Promise.resolve(
-              (async function* () {
-                await Promise.resolve();
-                yield { candidates: [{ content: { parts: [{ text: 'text' }] } }] };
-              })()
-            );
-          },
-        };
-      },
-    }));
-
-    await mockModule('../../../../src/services/providers/gemini/secret', mockGeminiSecretModule);
-
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
-
-    for await (const _chunk of generateGeminiTextStream(
-      'user-1',
-      [],
-      'Hi',
-      undefined,
-      'gemini-2.0-flash',
-      {
-        thinkingEnabled: false,
-        reasoningEffort: 'medium',
-      }
-    )) {
-      // consume
-    }
+    await collectChunks(
+      generateGeminiTextStream(client, {
+        ...BASE_REQUEST,
+        generationConfig: { thinkingEnabled: false, reasoningEffort: 'medium' },
+      })
+    );
 
     // Gemini 2.0 is a legacy model — no thinking support, config stays absent
+    expect(capturedConfig).toBeDefined();
     expect(capturedConfig?.thinkingConfig).toBeUndefined();
   });
 
   it('falls back to chunk.text when candidate has no parts', async () => {
-    await mockModule('@google/genai/web', () => ({
-      GoogleGenAI: class {
-        models = {
-          generateContentStream: () =>
-            Promise.resolve(
-              (async function* () {
-                await Promise.resolve();
-                yield { text: 'Fallback text', candidates: [{}] };
-              })()
-            ),
-        };
-      },
-    }));
+    const client = createFakeGeminiTextClient(() =>
+      yieldChunks({ text: 'Fallback text', candidates: [{}] })
+    );
 
-    await mockModule('../../../../src/services/providers/gemini/secret', mockGeminiSecretModule);
-
-    const { generateGeminiTextStream } =
-      await import('../../../../src/services/providers/gemini/text');
-
-    const chunks = [];
-    for await (const chunk of generateGeminiTextStream(
-      'user-1',
-      [],
-      'Hi',
-      undefined,
-      'gemini-2.0-flash',
-      { thinkingEnabled: true, reasoningEffort: 'medium' }
-    )) {
-      chunks.push(chunk);
-    }
+    const chunks = await collectChunks(
+      generateGeminiTextStream(client, {
+        ...BASE_REQUEST,
+        generationConfig: { thinkingEnabled: true, reasoningEffort: 'medium' },
+      })
+    );
 
     expect(chunks[0]).toEqual({ type: 'text', text: 'Fallback text', done: false });
     expect(chunks[1]).toEqual({ type: 'text', text: '', done: true });
   });
+
+  it('cancels a silent Gemini request on abort and ends the stream quietly', async () => {
+    const controller = new AbortController();
+    let requestAborted = false;
+    // Opens, says one word, then stays silent until its own signal fires, as the SDK does.
+    const client = createFakeGeminiTextClient(async function* (params) {
+      const signal = params.config?.abortSignal as AbortSignal | undefined;
+      yield { candidates: [{ content: { parts: [{ text: 'First' }] } }] };
+      if (!signal)
+        throw new Error('expected config.abortSignal: AbortSignal | received: undefined');
+      await new Promise<never>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          requestAborted = true;
+          reject(new Error('Request was aborted.'));
+        });
+        controller.abort();
+      });
+    });
+
+    const chunks = await collectChunks(
+      generateGeminiTextStream(client, { ...BASE_REQUEST, signal: controller.signal })
+    );
+
+    expect(requestAborted).toBe(true);
+    expect(chunks).toEqual([{ type: 'text', text: 'First', done: false }]);
+  });
 });
 
 describe('GeminiProvider generateTextStream delegation', () => {
+  afterEach(async () => {
+    const { resetGeminiClientCache } =
+      await import('../../../../src/services/providers/gemini/client');
+    resetGeminiClientCache();
+    // The SDK and `providers/gemini/secret` fakes are restored by the global
+    // afterEach (support/mocks/module-mocks.ts).
+  });
+
   it('generateTextStream is defined on the provider', async () => {
     const { geminiProvider } = await import('../../../../src/services/providers/gemini/index');
     expect(typeof geminiProvider.generateTextStream).toBe('function');

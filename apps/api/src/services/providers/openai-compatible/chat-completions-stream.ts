@@ -86,6 +86,7 @@ export async function* streamOAICompatAgentTurn(
   }
 
   const responseFormat = buildResponseFormat(req.generationConfig?.structuredOutput);
+  const maxOutputTokens = req.generationConfig?.maxOutputTokens;
 
   yield* streamChatCompletionsAgentTurnLoop({
     provider: 'openai-compatible',
@@ -97,6 +98,8 @@ export async function* streamOAICompatAgentTurn(
           messages,
           ...(tools ? { tools, tool_choice: 'auto' } : {}),
           ...(responseFormat ? { response_format: responseFormat } : {}),
+          // Not `max_completion_tokens`: fewer compatible servers know that name.
+          ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
           stream: true,
           stream_options: { include_usage: true },
         },

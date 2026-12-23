@@ -138,3 +138,33 @@ export function extractGeminiUsage(usage: GeminiUsage | undefined): GeminiCacheU
     totalInputTokens: usage?.total_input_tokens ?? 0,
   };
 }
+
+// ---------------------------------------------------------------------------
+// generateContent outcome — shared by text, text streaming and images
+// ---------------------------------------------------------------------------
+
+/** The parts of a `generateContent` response that say whether it was refused or cut short. */
+export interface GeminiResponseOutcome {
+  promptFeedback?: { blockReason?: string };
+  candidates?: ReadonlyArray<{ finishReason?: unknown }>;
+}
+
+/** Throws when Gemini blocked the prompt or stopped for any reason other than `STOP`. */
+export function assertGeminiResponse(response: GeminiResponseOutcome): void {
+  if (response.promptFeedback?.blockReason) {
+    throw new Error(`Prompt blocked: ${response.promptFeedback.blockReason}`);
+  }
+
+  const finishReason = formatGeminiFinishReason(response.candidates?.[0]?.finishReason);
+  if (finishReason && finishReason !== 'STOP') {
+    throw new Error(`Generation stopped: ${finishReason}`);
+  }
+}
+
+function formatGeminiFinishReason(finishReason: unknown): string | null {
+  if (typeof finishReason === 'string') return finishReason;
+  if (typeof finishReason === 'number' || typeof finishReason === 'boolean') {
+    return `${finishReason}`;
+  }
+  return null;
+}

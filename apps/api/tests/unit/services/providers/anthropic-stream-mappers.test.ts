@@ -10,6 +10,7 @@ import {
   parseAnthropicLoopState,
   serializeAnthropicTurnState,
 } from '../../../../src/services/providers/anthropic/loop-state';
+import { extractCacheUsage } from '../../../../src/services/providers/anthropic/normalizers';
 import { createAnthropicStreamAccumulator } from '../../../../src/services/providers/anthropic/stream-accumulator';
 import { parseContinuationEnvelope } from '../../../../src/services/providers/core/continuation-envelope';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
@@ -207,6 +208,53 @@ describe('buildAnthropicRequestMessages', () => {
   });
 });
 
+describe('buildAnthropicRequestMessages tool history', () => {
+  const history: AgentTurnRequest['history'] = [
+    { id: 'h1', role: 'user', text: 'Ask me something' },
+    {
+      id: 'h2',
+      role: 'ai',
+      text: '',
+      parts: [
+        { type: 'tool_call', toolCallId: 'tu_1', name: 'ask_user_question', args: { q: 'Which?' } },
+        { type: 'tool_result', toolCallId: 'tu_1', content: 'asked' },
+      ],
+    },
+  ];
+  const currentInput: Anthropic.MessageParam[] = [{ role: 'user', content: 'The first' }];
+
+  it('replays a turn that only called a tool as its call and result', () => {
+    const req = baseRequest({
+      history,
+      toolDefinitions: [{ name: 'ask_user_question', description: 'Ask', parameters: {} }],
+    });
+
+    expect(buildAnthropicRequestMessages(req, null, currentInput)).toEqual([
+      { role: 'user', content: 'Ask me something' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'tu_1', name: 'ask_user_question', input: { q: 'Which?' } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'asked', is_error: false }],
+      },
+      { role: 'user', content: 'The first' },
+    ]);
+  });
+
+  it('leaves tool blocks out when the request defines no tools', () => {
+    const req = baseRequest({ history, toolDefinitions: [] });
+
+    expect(buildAnthropicRequestMessages(req, null, currentInput)).toEqual([
+      { role: 'user', content: 'Ask me something' },
+      { role: 'user', content: 'The first' },
+    ]);
+  });
+});
+
 describe('buildAnthropicLoopMessages', () => {
   it('appends current input and assistant reply to prior loop messages', () => {
     const currentInput: Anthropic.MessageParam[] = [{ role: 'user', content: 'Now' }];
@@ -252,5 +300,33 @@ describe('serializeAnthropicTurnState', () => {
     expect(envelope?.mode).toBe('stateless-loop');
     expect(envelope?.context?.providerReportedInputTokens).toBe(128);
     expect(parsed.loopMessages).toEqual([{ role: 'assistant', content: 'Done' }]);
+  });
+});
+
+describe('extractCacheUsage', () => {
+  it('counts cache reads and writes in the input total', () => {
+    const usage = {
+      input_tokens: 300,
+      cache_read_input_tokens: 150_000,
+      cache_creation_input_tokens: 700,
+      output_tokens: 10,
+    } as Anthropic.Usage;
+
+    expect(extractCacheUsage(usage)).toEqual({
+      inputTokens: 151_000,
+      cachedTokens: 150_000,
+      cacheCreationTokens: 700,
+    });
+  });
+
+  it('reports the plain input tokens when nothing was cached', () => {
+    const usage = {
+      input_tokens: 128,
+      cache_read_input_tokens: null,
+      cache_creation_input_tokens: null,
+      output_tokens: 10,
+    } as Anthropic.Usage;
+
+    expect(extractCacheUsage(usage).inputTokens).toBe(128);
   });
 });

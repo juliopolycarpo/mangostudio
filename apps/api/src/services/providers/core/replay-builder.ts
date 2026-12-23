@@ -6,6 +6,7 @@
  * - OpenAI Responses API: input items with role + content, function_call + function_call_output
  * - Gemini Interactions: a flat step list — user_input/model_output, function_call, function_result
  * - OpenAI-compatible (Chat Completions): ChatCompletionMessageParam with tool_calls + tool results
+ * - Anthropic Messages: MessageParam with tool_use blocks, answered by tool_result blocks
  *
  * Falls back to plain text when no structured parts are available (backward compatible
  * with messages persisted before the parts system existed).
@@ -14,6 +15,7 @@
  * reasoning tokens in replay input. Error parts are UI artifacts and are also excluded.
  */
 
+import type Anthropic from '@anthropic-ai/sdk';
 import type { MessagePart } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
@@ -253,6 +255,99 @@ export function buildChatCompletionsReplay(
       }
     } else {
       messages.push({ role: 'assistant', content: textContent ?? turn.text });
+    }
+  }
+
+  return messages;
+}
+
+// ---------------------------------------------------------------------------
+// Anthropic Messages replay
+// ---------------------------------------------------------------------------
+
+/** Characters the Messages API accepts in a `tool_use` id. */
+const ANTHROPIC_TOOL_USE_ID = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * Builds Anthropic messages from rich history, in the order the turn happened.
+ *
+ * Structured parts are reconstructed into:
+ * - { role: 'user', content: text }
+ * - { role: 'assistant', content: [text | tool_use, ...] }
+ * - { role: 'user', content: [tool_result, ...] }
+ *
+ * The API rejects a request whose history breaks one of these rules, so:
+ * - blank text is left out, and a turn with nothing else is skipped;
+ * - a call without a result is left out, and each `tool_use` is answered in the
+ *   message right after it;
+ * - `tool_use` ids are unique and well-formed, though a chat that switched
+ *   providers can hold ids that are neither.
+ *
+ * Pass `includeToolCalls: false` when the request defines no tools.
+ */
+export function buildAnthropicReplay(
+  history: ReadonlyArray<Pick<ChatTurnContext, 'role' | 'text' | 'parts'>>,
+  options: { readonly includeToolCalls: boolean }
+): Anthropic.MessageParam[] {
+  const messages: Anthropic.MessageParam[] = [];
+  const claimedIds = new Set<string>();
+
+  const claimToolUseId = (callId: string): string => {
+    const base = ANTHROPIC_TOOL_USE_ID.test(callId) ? callId : 'replayed_call';
+    let id = base;
+    for (let copy = 2; claimedIds.has(id); copy++) id = `${base}_${copy}`;
+    claimedIds.add(id);
+    return id;
+  };
+
+  for (const turn of history) {
+    const turnStart = messages.length;
+
+    if (turn.role === 'ai' && turn.parts) {
+      const resultsByCallId = new Map(
+        turn.parts.flatMap((part) =>
+          part.type === 'tool_result' ? [[part.toolCallId, part] as const] : []
+        )
+      );
+      let assistantBlocks: Array<Anthropic.TextBlockParam | Anthropic.ToolUseBlockParam> = [];
+      let resultBlocks: Anthropic.ToolResultBlockParam[] = [];
+      let callsAnswered = false;
+      const flush = () => {
+        if (assistantBlocks.length > 0) {
+          messages.push({ role: 'assistant', content: assistantBlocks });
+        }
+        if (resultBlocks.length > 0) messages.push({ role: 'user', content: resultBlocks });
+        assistantBlocks = [];
+        resultBlocks = [];
+        callsAnswered = false;
+      };
+
+      for (const part of turn.parts) {
+        if (part.type === 'text' && part.text.trim()) {
+          if (resultBlocks.length > 0) flush();
+          assistantBlocks.push({ type: 'text', text: part.text });
+        } else if (part.type === 'tool_call' && options.includeToolCalls) {
+          const result = resultsByCallId.get(part.toolCallId);
+          if (!result) continue;
+          // Calls made together stay in one message; a call after a result is a new step.
+          if (callsAnswered) flush();
+          const id = claimToolUseId(part.toolCallId);
+          assistantBlocks.push({ type: 'tool_use', id, name: part.name, input: part.args });
+          resultBlocks.push({
+            type: 'tool_result',
+            tool_use_id: id,
+            content: result.content,
+            is_error: result.isError ?? false,
+          });
+        } else if (part.type === 'tool_result') {
+          callsAnswered = true;
+        }
+      }
+      flush();
+    }
+
+    if (messages.length === turnStart && turn.text.trim()) {
+      messages.push({ role: turn.role === 'ai' ? 'assistant' : 'user', content: turn.text });
     }
   }
 

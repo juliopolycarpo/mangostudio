@@ -16,12 +16,15 @@ import type Anthropic from '@anthropic-ai/sdk';
 
 import { toPlainJsonSchema } from '../core/tool-mapper';
 import type { ToolDefinition } from '../types';
+import { type AnthropicThinkingConfig, resolveAnthropicMaxTokens } from './thinking-config';
 
 export interface BuildCachedRequestOpts {
   systemPrompt: string;
   toolDefinitions: ToolDefinition[];
   messages: Anthropic.MessageParam[];
-  thinkingConfig?: { type: 'enabled'; budget_tokens: number };
+  thinkingConfig?: AnthropicThinkingConfig;
+  /** The user's output limit; a default applies when omitted. */
+  maxOutputTokens?: number;
 }
 
 type CacheControl = { type: 'ephemeral' };
@@ -32,7 +35,7 @@ export function buildCachedAnthropicRequest(opts: BuildCachedRequestOpts): {
   tools: Anthropic.MessageCreateParams['tools'];
   messages: Anthropic.MessageParam[];
   max_tokens: number;
-  thinking?: { type: 'enabled'; budget_tokens: number };
+  thinking?: AnthropicThinkingConfig;
   cache_control: CacheControl;
 } {
   // System prompt with cache_control on the block
@@ -60,13 +63,11 @@ export function buildCachedAnthropicRequest(opts: BuildCachedRequestOpts): {
         }))
       : undefined;
 
-  const maxTokens = opts.thinkingConfig ? 16000 : 8192;
-
   return {
     system,
     tools,
     messages: opts.messages,
-    max_tokens: maxTokens,
+    max_tokens: resolveAnthropicMaxTokens(opts.thinkingConfig, opts.maxOutputTokens),
     cache_control: EPHEMERAL,
     ...(opts.thinkingConfig ? { thinking: opts.thinkingConfig } : {}),
   };

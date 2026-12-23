@@ -27,7 +27,8 @@ interface ProviderSettingsPolicy {
   promptCachingSupported: boolean;
   toolUseSupported: boolean;
   structuredOutputSupported: boolean;
-  maxOutputTokensLimit: number;
+  /** Highest limit a user may set, or null when the provider takes none. */
+  maxOutputTokensLimit: number | null;
   defaults: Omit<ProviderRuntimeSettings, 'provider'>;
 }
 
@@ -119,8 +120,8 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     promptCachingSupported: false,
     toolUseSupported: true,
     structuredOutputSupported: false,
-    // UI cap only — the adapter never sends max_output_tokens on the wire.
-    maxOutputTokensLimit: 128_000,
+    // The backend takes no max_output_tokens, so the adapter never sends one.
+    maxOutputTokensLimit: null,
     defaults: {
       thinkingEnabled: true,
       reasoningEffort: 'medium',
@@ -178,10 +179,10 @@ export function normalizeProviderRuntimeSettings(
   const policy = getProviderSettingsPolicy(provider);
   const defaults = policy.defaults;
   const reasoningEffort = normalizeReasoningEffort(provider, rawSettings?.reasoningEffort);
-  const maxOutputTokens = normalizePositiveInteger(
-    rawSettings?.maxOutputTokens,
-    policy.maxOutputTokensLimit
-  );
+  const maxOutputTokens =
+    policy.maxOutputTokensLimit === null
+      ? undefined
+      : normalizePositiveInteger(rawSettings?.maxOutputTokens, policy.maxOutputTokensLimit);
 
   return {
     provider,

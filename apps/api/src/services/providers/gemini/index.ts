@@ -67,34 +67,12 @@ const geminiProvider: AIProvider = {
 
   async generateText(req: TextGenerationRequest): Promise<TextGenerationResult> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
-    const text = await generateGeminiText(
-      req.userId,
-      req.history,
-      req.prompt,
-      req.systemPrompt,
-      req.modelName,
-      { attachments: req.attachments, modelCapabilities: req.modelCapabilities },
-      client,
-      { signal: req.signal, timeoutMs: req.timeoutMs }
-    );
-    return { text };
+    return { text: await generateGeminiText(client, req) };
   },
 
   async *generateTextStream(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
-    for await (const chunk of generateGeminiTextStream(
-      req.userId,
-      req.history,
-      req.prompt,
-      req.systemPrompt,
-      req.modelName,
-      req.generationConfig,
-      { attachments: req.attachments, modelCapabilities: req.modelCapabilities },
-      client
-    )) {
-      if (req.signal?.aborted) break;
-      yield chunk;
-    }
+    yield* generateGeminiTextStream(client, req);
   },
 
   async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
