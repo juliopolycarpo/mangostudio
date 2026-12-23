@@ -79,7 +79,9 @@ const DIRECT_SCRIPTS: Readonly<Record<string, string>> = {
 };
 // A qualification baseline may predate `--isolate=modules`: a global per file
 // selects the same cases, so both forms certify the same suite.
-const PREVIOUS_DIRECT_SCRIPTS: Readonly<Record<string, string>> = {
+const PREVIOUS_SCRIPTS: Readonly<Record<string, string>> = {
+  'api-unit':
+    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 tests/unit',
   'frontend-unit':
     'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate --timeout 15000 tests/unit',
   'frontend-integration':
@@ -88,7 +90,7 @@ const PREVIOUS_DIRECT_SCRIPTS: Readonly<Record<string, string>> = {
 const WORKER_SCRIPTS: Readonly<Record<string, string>> = {
   root: 'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts',
   'api-unit':
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 tests/unit',
+    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 --isolate=modules tests/unit',
   'api-integration':
     'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test --timeout 15000 tests/integration',
 };
@@ -207,7 +209,7 @@ export async function nativeTestInventory(
       );
     }
     const expected = worker ? WORKER_SCRIPTS[id] : DIRECT_SCRIPTS[id];
-    if (script !== expected && script !== PREVIOUS_DIRECT_SCRIPTS[id]) {
+    if (script !== expected && script !== PREVIOUS_SCRIPTS[id]) {
       throw new Error(
         `Invalid ${origin}: ${JSON.stringify(script)}; expected accepted ${worker ? 'worker' : 'direct'} producer ${JSON.stringify(expected)}`
       );

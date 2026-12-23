@@ -157,7 +157,7 @@ off a single module graph, where the in-memory database from
 that made them.
 
 The api coverage lane is **two invocations, with opposite settings**:
-`test:coverage:unit` runs `--parallel=4`, `test:coverage:integration` takes no
+`test:coverage:unit` runs `--parallel=4 --isolate=modules`, `test:coverage:integration` takes no
 flag at all, and `test:coverage` delegates to
 `scripts/ci/run-workspace-coverage.ts`, which runs both lanes and merges their
 LCOV slices into the one staged `coverage/api/lcov.info`. The orchestrator is
@@ -176,11 +176,11 @@ files are where the wedge has been observed.
 Measured on `apps/api/tests/unit` (3437 tests, 301 files), Bun
 `1.4.0-canary.1`, `--timeout 15000` throughout:
 
-| Invocation                          | Result                                            |
-| ----------------------------------- | ------------------------------------------------- |
-| `--parallel=1` (what the lane runs) | 3437 pass, 188.8s                                 |
-| `--isolate` alone                   | 3437 pass, 186.7s — isolation alone is sufficient |
-| neither                             | 172 fail, 3263 pass, 128.7s                       |
+| Invocation                         | Result                                            |
+| ---------------------------------- | ------------------------------------------------- |
+| `--parallel=1` (a global per file) | 3437 pass, 188.8s                                 |
+| `--isolate` alone                  | 3437 pass, 186.7s — isolation alone is sufficient |
+| neither                            | 172 fail, 3263 pass, 128.7s                       |
 
 Dropping the flag costs 172 failures, not the seven this table used to record.
 The seven are still there — the same turn-recovery and checkpoint tests, now
@@ -195,6 +195,23 @@ its own subject matter. Nor is it a race — repeated runs return the same count
 already using 7 of its 10 minutes. Isolation is the better default and the wrong
 trade here; prefer substituting through production's own seams over `mock.module`
 in that lane, so nothing needs a fresh global to stay correct.
+
+Both unit scripts pass `--isolate=modules`, for the reason and with the rule the
+frontend lane has (see [Sharding](#sharding)): each file gets its own
+modules and preload, and the files of one worker share a global. A test that
+patches `globalThis` must restore it, because the next file sees it. Measured
+2026-12-22 on Bun 1.5.0, 583 files and 7698 tests, alternated runs on a shared
+18-CPU machine (load 4 to 8), medians:
+
+| Form                                      |          | global per file | `--isolate=modules` |
+| ----------------------------------------- | -------- | --------------: | ------------------: |
+| `--parallel=4 --coverage`, 4 CPUs, 5 runs | wall     |            93 s |                58 s |
+|                                           | CPU      |           356 s |               192 s |
+|                                           | peak PSS |          1.7 GB |              2.1 GB |
+| `test:unit`, 6 processes, 3 runs          | wall     |            55 s |                53 s |
+|                                           | CPU      |           315 s |               231 s |
+
+Line coverage is identical, and `--randomize` with seeds 1 to 4 passes.
 
 #### Reproducing a cross-worker race
 
@@ -1273,14 +1290,14 @@ seeds 1 and 2 keep `a, b, c`. File order is the half that matters for leaked
 **The isolation setting decides which half of the hazard a lane can detect**,
 which is why the matrix carries it per entry:
 
-| Lane              | Invocation                                | Detects                          |
-| ----------------- | ----------------------------------------- | -------------------------------- |
-| `api`             | `--parallel=1` over the whole workspace   | order dependence _within_ a file |
-| `api-integration` | no `--parallel`, over `tests/integration` | _cross-file_ leakage             |
-| `shared`          | `--parallel=1`                            | order dependence within a file   |
+| Lane              | Invocation                                                | Detects                                                           |
+| ----------------- | --------------------------------------------------------- | ----------------------------------------------------------------- |
+| `api`             | `--parallel=1 --isolate=modules` over the whole workspace | order dependence _within_ a file, unrestored `globalThis` patches |
+| `api-integration` | no `--parallel`, over `tests/integration`                 | _cross-file_ leakage                                              |
+| `shared`          | `--parallel=1`                                            | order dependence within a file                                    |
 
 `--parallel=1` means "one worker, _isolated_" (see [Parallelism](#parallelism)),
-so a fresh global per file is exactly what hides cross-file leakage. The
+so a fresh module graph per file is exactly what hides cross-file leakage. The
 `api-integration` entry deliberately re-runs files the `api` entry already
 covered, in the mode the merge gate actually uses — without it, the class this
 workflow exists for had no detector anywhere in CI, which is how the sharded,

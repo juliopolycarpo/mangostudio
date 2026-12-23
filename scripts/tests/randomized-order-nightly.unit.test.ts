@@ -98,10 +98,11 @@ describe('randomized order nightly workflow', () => {
     expect(entry).not.toContain('--isolate');
   });
 
-  test('keeps the whole-workspace lanes isolated', () => {
-    for (const lane of ['api', 'shared']) {
-      expect(matrixEntry(lane)).toContain('isolation: "--parallel=1"');
-    }
+  test('keeps the whole-workspace lanes isolated, in the mode their scripts use', () => {
+    // The unit scripts share a global between files; a fresh one here would hide
+    // a test that patches `globalThis` and never restores it.
+    expect(matrixEntry('api')).toContain('isolation: "--parallel=1 --isolate=modules"');
+    expect(matrixEntry('shared')).toContain('isolation: "--parallel=1"');
   });
 
   test('names artifacts by lane, so two lanes of one workspace cannot collide', () => {
