@@ -678,11 +678,8 @@ fn wire_model(target: TargetId, model: &sdk::Model) -> wire::Model {
                 model.is_default.then_some(true)
             }
         },
-        hidden: None,
-        input_modalities: None,
         supported_reasoning_efforts: (!efforts.is_empty()).then_some(efforts),
         default_reasoning_effort: model.default_reasoning_effort.clone(),
-        service_tiers: None,
     }
 }
 
@@ -777,13 +774,12 @@ fn keep_or_set(value: Option<String>) -> sdk::ConfigurationChange<String> {
 /// # Example
 ///
 /// ```ignore
-/// let result = open_result(&params.configuration, &session.snapshot(), None);
+/// let result = open_result(&params.configuration, &session.snapshot());
 /// assert_eq!(result.native_session_id, session.snapshot().ids.native_session_id);
 /// ```
 pub(crate) fn open_result(
     requested: &wire::Configuration,
     snapshot: &sdk::SessionSnapshot,
-    account_limits: Option<wire::AccountLimits>,
 ) -> wire::OpenResult {
     let accepted = &snapshot.configuration.accepted;
     wire::OpenResult {
@@ -798,7 +794,6 @@ pub(crate) fn open_result(
             workspace_roots: requested.workspace_roots.clone(),
         },
         capabilities: capabilities(snapshot.capabilities.capabilities()),
-        account_limits,
     }
 }
 
@@ -868,12 +863,10 @@ pub(crate) fn account_limits(
                 resets_at_ms: window.resets_at.and_then(epoch_ms),
             })
             .collect(),
-        by_limit_id: None,
         credits: limits.credits.as_ref().map(credits),
         spend_control: limits.spend_control.as_ref().map(spend_control),
         reset_credits: limits.reset_credits.as_ref().map(reset_credits),
         plan_type: limits.plan_type.clone(),
-        reached_type: None,
         observed_at_ms: epoch_ms(observed_at).unwrap_or(0),
     }
 }
@@ -1113,7 +1106,7 @@ fn external(code: &str, message: String, kind: &str) -> RemoteError {
 /// The outermost `Operation` wrapper's dispatch, when there is one. The SDK's
 /// own `Error::dispatch` defaults to `AcceptanceUnknown`, which would state a
 /// fact nobody observed.
-fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
+pub(super) fn dispatch_of(error: &sdk::Error) -> Option<sdk::Dispatch> {
     match error {
         sdk::Error::Operation { dispatch, .. } => Some(*dispatch),
         sdk::Error::CleanupRequired { source, .. } => dispatch_of(source),

@@ -14,7 +14,6 @@
 //! yet, so [`ProcessControl::interrupt`] reports [`InterruptOutcome::Unsupported`] there, which
 //! makes every cancel a forced termination that the SDK records as nonresumable.
 use std::ffi::OsString;
-use std::future::Future;
 use std::io;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -30,8 +29,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use mangostudio_runtime_core::blocking::run_blocking;
-use mangostudio_runtime_core::release::{Owner, PROOF_CUTOFF, Release, TERM_CUTOFF};
-use mangostudio_runtime_core::subprocess::{LaunchCheck, PipeChild, ProcessRequest};
+use mangostudio_runtime_core::release::{Owner, Release, TERM_CUTOFF};
+use mangostudio_runtime_core::subprocess::{GateError, LaunchCheck, PipeChild, ProcessRequest};
 
 /// Process-wide ceiling on live external-agent process trees.
 ///
@@ -249,7 +248,11 @@ async fn own(
             return;
         }
     };
-    if let Err(failure) = open_gate(&mut child, &cancel).await {
+    if let Err(failure) = child.open_gate(&cancel).await {
+        let failure = match failure {
+            GateError::Cancelled => StartFailure::Cancelled,
+            GateError::Os(error) => StartFailure::Os(error),
+        };
         child.abort_start();
         let pid = child.id();
         let (_, tree) = cleanup(child, None, release).await;
@@ -459,25 +462,6 @@ fn is_path_resolution_errno(_errno: Option<i32>) -> bool {
     false
 }
 
-/// Waits for the start gate, releases it, and waits for exec to succeed or fail.
-async fn open_gate(
-    child: &mut PipeChild,
-    cancel: &CancellationToken,
-) -> std::result::Result<(), StartFailure> {
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => return Err(StartFailure::Cancelled),
-        ready = child.wait_ready() => ready.map_err(StartFailure::Os)?,
-    }
-    if cancel.is_cancelled() {
-        return Err(StartFailure::Cancelled);
-    }
-    child.release_start().map_err(StartFailure::Os)?;
-    // Past the release byte the target may already be executing: cancellation can no longer
-    // retract the launch, so an abandoned start is cleaned up through the kill path instead.
-    child.wait_exec().await.map_err(StartFailure::Os)
-}
-
 /// Keeps the child until it exits, a kill is requested, every handle is dropped, or shutdown
 /// reaches [`TERM_CUTOFF`]; serves interrupt requests meanwhile. Returns the target status when
 /// the target exited on its own.
@@ -506,31 +490,22 @@ async fn supervise(
     }
 }
 
-/// Forces whatever is left of the tree, acknowledges final cleanup, and waits for the owner's
-/// empty-tree proof. Every exit path runs this exactly once.
+/// Reaps the child: the target's status, and why its tree may still be running, if it may.
 async fn cleanup(
-    mut child: PipeChild,
+    child: PipeChild,
     exited: Option<io::Result<std::process::ExitStatus>>,
     release: &Release,
 ) -> (
     std::result::Result<ExitStatus, String>,
     std::result::Result<(), String>,
 ) {
-    // A forced kill that finds the group already gone is the ordinary case after a natural exit.
-    let _ = child.force();
-    let exited = match exited {
-        Some(status) => Some(status),
-        None => within_cleanup_bound(child.wait_target(), release).await,
-    };
-    let finalized = child.finalize();
-    let tree = within_cleanup_bound(child.wait_tree(), release).await;
-    run_blocking(move || drop(child)).await;
-    let status = match exited {
+    let reaped = child.reap(exited, CLEANUP_TIMEOUT, release).await;
+    let status = match reaped.status {
         Some(Ok(status)) => Ok(exit_status(status)),
         Some(Err(error)) => Err(format!("a wait failure ({:?})", error.kind())),
         None => Err(String::from("no target status within the cleanup bound")),
     };
-    let cleanup = match (tree, finalized) {
+    let cleanup = match (reaped.tree, reaped.finalized) {
         (Some(Ok(())), Ok(())) => Ok(()),
         (Some(Err(error)), _) => Err(format!(
             "a process-tree cleanup failure ({:?})",
@@ -545,15 +520,6 @@ async fn cleanup(
         )),
     };
     (status, cleanup)
-}
-
-/// `wait`, for at most [`CLEANUP_TIMEOUT`] or until the shutdown [`PROOF_CUTOFF`].
-async fn within_cleanup_bound<T>(wait: impl Future<Output = T>, release: &Release) -> Option<T> {
-    tokio::select! {
-        result = wait => Some(result),
-        () = tokio::time::sleep(CLEANUP_TIMEOUT) => None,
-        () = release.cutoff(PROOF_CUTOFF) => None,
-    }
 }
 
 fn exit_status(status: std::process::ExitStatus) -> ExitStatus {

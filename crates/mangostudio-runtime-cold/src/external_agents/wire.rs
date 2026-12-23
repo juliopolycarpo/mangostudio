@@ -111,7 +111,7 @@ pub(crate) struct ReasoningEffort {
     pub description: Option<String>,
 }
 
-/// `ExternalAgentModel`.
+/// `ExternalAgentModel`, restricted to what the SDK reports.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Model {
@@ -123,15 +123,9 @@ pub(crate) struct Model {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_default: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hidden: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_modalities: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub supported_reasoning_efforts: Option<Vec<ReasoningEffort>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_reasoning_effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub service_tiers: Option<Vec<String>>,
 }
 
 /// `ExternalAgentConfiguration`: what a hub asks for, and what an open accepted.
@@ -321,44 +315,12 @@ pub(crate) struct ResetCredits {
     pub credits: Option<Vec<ResetCredit>>,
 }
 
-/// `ExternalRateLimitBucket`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RateLimitBucket {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub limit_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub primary: Option<RateLimitWindow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub secondary: Option<RateLimitWindow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credits: Option<Credits>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spend_control: Option<SpendControl>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plan_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reached_type: Option<String>,
-}
-
-/// `ExternalRateLimitById`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RateLimitById {
-    pub limit_id: String,
-    pub snapshot: RateLimitBucket,
-}
-
-/// `ExternalAccountLimits`.
+/// `ExternalAccountLimits`, restricted to what the SDK reports.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AccountLimits {
     pub target_id: TargetId,
     pub windows: Vec<RateLimitWindow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub by_limit_id: Option<Vec<RateLimitById>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credits: Option<Credits>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -367,8 +329,6 @@ pub(crate) struct AccountLimits {
     pub reset_credits: Option<ResetCredits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_type: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reached_type: Option<String>,
     pub observed_at_ms: u64,
 }
 
@@ -439,8 +399,6 @@ pub(crate) struct OpenResult {
     pub fallback_reason: Option<String>,
     pub effective_configuration: Configuration,
     pub capabilities: Capabilities,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_limits: Option<AccountLimits>,
 }
 
 /// `external-agent.close` params.

@@ -1478,7 +1478,8 @@ async fn an_open_bounded_by_its_deadline_tells_the_vendor_to_stop() {
     // the shared blocking pool reaching filesystem authorization first.
     let host = rig
         .supervisor
-        .host_context(Path::new(&rig.workspace), None, None, &host_cancel);
+        .host_context(Path::new(&rig.workspace), None, None, &host_cancel)
+        .await;
     let work = async {
         rig.supervisor
             .ports
@@ -2407,8 +2408,8 @@ async fn an_open_stopped_before_it_launched_never_reaches_the_vendor() {
 #[tokio::test]
 async fn each_open_gets_its_own_scratch_leaf_even_for_one_session_id() {
     let rig = rig(RigOptions::default()).await;
-    let first = rig.supervisor.session_scratch("same").unwrap();
-    let second = rig.supervisor.session_scratch("same").unwrap();
+    let first = rig.supervisor.session_scratch("same").await.unwrap().keep();
+    let second = rig.supervisor.session_scratch("same").await.unwrap().keep();
     assert_ne!(
         first, second,
         "expected distinct leaves for two opens of one id"

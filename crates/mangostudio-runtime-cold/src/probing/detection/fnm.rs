@@ -209,11 +209,10 @@ pub async fn detect_fnm(
             default_alias: None,
             default_version: None,
             current_version: None,
-            findings: vec![super::types::RuntimeFinding {
-                code: super::types::RuntimeFindingCode::NotFound,
-                params: Some(BTreeMap::from([("manager".to_string(), "fnm".to_string())])),
-                severity: None,
-            }],
+            findings: vec![super::types::RuntimeFinding::new(
+                super::types::RuntimeFindingCode::NotFound,
+                &[("manager", "fnm".to_string())],
+            )],
         };
     };
 

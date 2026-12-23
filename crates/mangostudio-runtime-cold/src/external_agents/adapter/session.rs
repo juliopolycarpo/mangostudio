@@ -70,7 +70,7 @@ pub(super) fn sdk_answer(answer: Answer) -> SdkAnswer {
 #[async_trait::async_trait]
 impl AgentSession for SessionAdapter {
     fn open_result(&self, requested: &wire::Configuration) -> wire::OpenResult {
-        map::open_result(requested, &self.inner.snapshot(), None)
+        map::open_result(requested, &self.inner.snapshot())
     }
     fn native_session_id(&self) -> String {
         self.inner.ids().native_session_id

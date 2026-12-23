@@ -21,8 +21,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use mangostudio_runtime_core::blocking::run_blocking;
-use mangostudio_runtime_core::release::{EOF_CUTOFF, Owner, PROOF_CUTOFF, Release, TERM_CUTOFF};
-use mangostudio_runtime_core::subprocess::{LaunchCheck, PipeChild, ProcessRequest};
+use mangostudio_runtime_core::release::{EOF_CUTOFF, Owner, Release, TERM_CUTOFF};
+use mangostudio_runtime_core::subprocess::{GateError, LaunchCheck, PipeChild, ProcessRequest};
 
 /// Process-wide ceiling on live stdio MCP servers.
 ///
@@ -257,11 +257,15 @@ async fn own(
             return;
         }
     };
-    if let Err(error) = release(&mut child, &cancel).await {
+    if let Err(error) = child.open_gate(&cancel).await {
         child.abort_start();
         let pid = child.id();
         let tree = cleanup(child, None, tracker).await;
-        let _ = ready.send(Err(failed_start(error, pid, tree)));
+        let start = match error {
+            GateError::Cancelled => StartError::Cancelled,
+            GateError::Os(error) => StartError::Spawn(error),
+        };
+        let _ = ready.send(Err(failed_start(start, pid, tree)));
         return;
     }
     let (Some(stdin), Some(stdout), Some(stderr)) =
@@ -294,21 +298,6 @@ async fn own(
     let result = run(child, &close, tracker).await;
     drain.abort();
     let _ = terminal_tx.send(Some(result));
-}
-
-async fn release(child: &mut PipeChild, cancel: &CancellationToken) -> Result<(), StartError> {
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => return Err(StartError::Cancelled),
-        ready = child.wait_ready() => ready.map_err(StartError::Spawn)?,
-    }
-    if cancel.is_cancelled() {
-        return Err(StartError::Cancelled);
-    }
-    child.release_start().map_err(StartError::Spawn)?;
-    // Past the release byte the target may already be executing: cancellation can no longer
-    // retract the launch, so the caller receives the server and closes it explicitly.
-    child.wait_exec().await.map_err(StartError::Spawn)
 }
 
 /// Owns a running server until it exits or a close is requested, then proves the tree gone.
@@ -366,25 +355,14 @@ async fn wait_within(
     }
 }
 
-/// Forces whatever is left of the tree, acknowledges final cleanup, and waits for the owner's
-/// empty-tree proof. Every exit path runs this exactly once.
-///
-/// Once process shutdown has begun, both waits also end at [`PROOF_CUTOFF`], so the owner
-/// reports released inside the shutdown budget; a proof still missing then is left to the
-/// guardian or Job lease, which ends the tree with the process.
+/// Reaps the child and says why its tree may still be running, if it may.
 async fn cleanup(
-    mut child: PipeChild,
+    child: PipeChild,
     exited: Option<io::Result<std::process::ExitStatus>>,
     release: &Release,
 ) -> Result<(), String> {
-    let forced = child.force();
-    if exited.is_none() {
-        let _ = within_cleanup_bound(child.wait_target(), release).await;
-    }
-    let finalized = child.finalize();
-    let tree = within_cleanup_bound(child.wait_tree(), release).await;
-    run_blocking(move || drop(child)).await;
-    match tree {
+    let reaped = child.reap(exited, CLEANUP_TIMEOUT, release).await;
+    match reaped.tree {
         Some(Ok(())) => {}
         Some(Err(error)) => {
             return Err(format!("MCP server process tree cleanup failed: {error}"));
@@ -396,18 +374,9 @@ async fn cleanup(
             ));
         }
     }
-    // A forced kill that found the group already gone is the ordinary case after a natural exit.
-    let _ = forced;
-    finalized.map_err(|error| format!("MCP server final cleanup acknowledgement failed: {error}"))
-}
-
-/// `wait`, for at most [`CLEANUP_TIMEOUT`] or until the shutdown [`PROOF_CUTOFF`].
-async fn within_cleanup_bound<T>(wait: impl Future<Output = T>, release: &Release) -> Option<T> {
-    tokio::select! {
-        result = wait => Some(result),
-        () = tokio::time::sleep(CLEANUP_TIMEOUT) => None,
-        () = release.cutoff(PROOF_CUTOFF) => None,
-    }
+    reaped
+        .finalized
+        .map_err(|error| format!("MCP server final cleanup acknowledgement failed: {error}"))
 }
 
 async fn discard(mut stderr: Reader) {

@@ -44,6 +44,7 @@ use super::types::{
     timeout_from,
 };
 use mangostudio_runtime_core::json_size::serialized_len;
+use mangostudio_runtime_core::ports::audit::lock;
 
 /// Upper bound on list pages, so a server that never stops paginating cannot hold a request.
 const MAX_PAGES: usize = 256;
@@ -105,11 +106,7 @@ impl ClientHandler for Handler {
                 None,
             ));
         };
-        let active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let active = lock(&self.active).clone();
         let Some(active) = active else {
             (self.hooks.diagnostic)(
                 "mcp_elicitation_outside_tool_call",
@@ -634,7 +631,7 @@ impl<'a> ActiveGuard<'a> {
         let id = id
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty());
-        *active.lock().unwrap_or_else(|poison| poison.into_inner()) = id.map(|id| ActiveCall {
+        *lock(active) = id.map(|id| ActiveCall {
             id,
             cancel: cancel.clone(),
         });
@@ -644,7 +641,7 @@ impl<'a> ActiveGuard<'a> {
 
 impl Drop for ActiveGuard<'_> {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
+        *lock(self.0) = None;
     }
 }
 

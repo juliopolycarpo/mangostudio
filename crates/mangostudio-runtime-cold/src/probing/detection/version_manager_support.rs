@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -101,8 +102,7 @@ async fn read_version(
 /// failed realpath keeps the layout path) is one rule rather than two.
 ///
 /// Each version directory is independent, so this checks all of them
-/// concurrently (`tokio::task::JoinSet`, mirroring the TypeScript
-/// original's `Promise.all`) rather than one round trip at a time — a
+/// concurrently (as the TypeScript original's `Promise.all` did) rather than one round trip at a time — a
 /// machine with eight installed versions pays one wave, not eight.
 ///
 /// # Example
@@ -144,21 +144,15 @@ pub async fn read_managed_versions(
 ) -> Vec<InstalledVersion> {
     let entries = list_optional_directory(fs.as_ref(), versions_root).await;
 
-    let mut workers = tokio::task::JoinSet::new();
-    for entry in entries {
-        let fs = Arc::clone(&fs);
-        let node_binary_path_for = Arc::clone(&node_binary_path_for);
-        workers.spawn(async move {
-            read_version(fs.as_ref(), &entry, node_binary_path_for.as_ref()).await
-        });
-    }
-
-    let mut versions = Vec::new();
-    while let Some(result) = workers.join_next().await {
-        if let Ok(Some(version)) = result {
-            versions.push(version);
-        }
-    }
+    let versions = join_all(
+        entries
+            .iter()
+            .map(|entry| read_version(fs.as_ref(), entry, node_binary_path_for.as_ref())),
+    )
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
     sort_versions_descending(versions)
 }
 
@@ -307,17 +301,17 @@ pub fn create_managed_version_findings(
     if let Some(default_alias) = default_alias
         && current_version.is_none()
     {
-        let mut params = BTreeMap::new();
-        params.insert("manager".to_string(), wire_str(&manager));
-        params.insert("defaultAlias".to_string(), default_alias.to_string());
+        let mut params = vec![
+            ("manager", wire_str(&manager)),
+            ("defaultAlias", default_alias.to_string()),
+        ];
         if let Some(default_version) = default_version {
-            params.insert("defaultVersion".to_string(), default_version.to_string());
+            params.push(("defaultVersion", default_version.to_string()));
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ManagedButNotOnPath,
-            params: Some(params),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ManagedButNotOnPath,
+            &params,
+        ));
     }
 
     for version in versions {
@@ -328,14 +322,13 @@ pub fn create_managed_version_findings(
         ) {
             continue;
         }
-        let mut params = BTreeMap::new();
-        params.insert("version".to_string(), version.version.clone());
-        params.insert("ltsStatus".to_string(), wire_str(&version.lts_status));
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::OutdatedLts,
-            params: Some(params),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::OutdatedLts,
+            &[
+                ("version", version.version.clone()),
+                ("ltsStatus", wire_str(&version.lts_status)),
+            ],
+        ));
     }
     findings
 }

@@ -156,10 +156,6 @@ pub fn parse_antigravity_version(raw: &str) -> Option<SemVer> {
     SemVer::parse_trimmed(raw, &ANTIGRAVITY_VERSION_PATTERN)
 }
 
-fn no_well_known_directories(_env: &PathEnv) -> Vec<String> {
-    Vec::new()
-}
-
 /// Where Cursor's Windows installer puts its CLI: `%LOCALAPPDATA%\cursor-agent`, holding
 /// `agent.ps1` and `cursor-agent.ps1` (some installs also add `.cmd` shims that run those
 /// scripts). Searched after `PATH`, so a CLI the installer did not put on `PATH` is still found
@@ -206,16 +202,8 @@ fn antigravity_well_known_directories(env: &PathEnv) -> Vec<String> {
 pub const CLAUDE_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgentCliDefinition {
     target_id: AgentTargetId::Claude,
     runtime: RuntimeDefinition {
-        id: RuntimeId::Claude,
-        binary_names: &["claude"],
-        version_args: &["--version"],
-        parse_version: parse_claude_version,
         keep_unparsed_version: true,
-        well_known_dirs: no_well_known_directories,
-        include_bare_binary_names: false,
-        shared_binary_names: &[],
-        parse_shared_version: None,
-        windows_powershell_script_names: &[],
+        ..RuntimeDefinition::new(RuntimeId::Claude, &["claude"], parse_claude_version)
     },
     auth: AgentAuthDefinition::File {
         file_name: ".credentials.json",
@@ -228,16 +216,8 @@ pub const CLAUDE_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgen
 pub const CODEX_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgentCliDefinition {
     target_id: AgentTargetId::Codex,
     runtime: RuntimeDefinition {
-        id: RuntimeId::Codex,
-        binary_names: &["codex"],
-        version_args: &["--version"],
-        parse_version: parse_codex_version,
         keep_unparsed_version: true,
-        well_known_dirs: no_well_known_directories,
-        include_bare_binary_names: false,
-        shared_binary_names: &[],
-        parse_shared_version: None,
-        windows_powershell_script_names: &[],
+        ..RuntimeDefinition::new(RuntimeId::Codex, &["codex"], parse_codex_version)
     },
     auth: AgentAuthDefinition::File {
         file_name: "auth.json",
@@ -259,19 +239,19 @@ pub const CODEX_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgent
 pub const CURSOR_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition = ExternalAgentCliDefinition {
     target_id: AgentTargetId::Cursor,
     runtime: RuntimeDefinition {
-        id: RuntimeId::Cursor,
-        binary_names: &["agent", "cursor-agent"],
-        version_args: &["--version"],
-        parse_version: parse_cursor_agent_version,
         keep_unparsed_version: true,
         well_known_dirs: cursor_well_known_directories,
-        include_bare_binary_names: false,
         // Grok Build also installs `agent`.
         shared_binary_names: &["agent"],
         parse_shared_version: Some(parse_cursor_shared_agent_version),
         // Only the vendor-specific name: `agent` is shared with other CLIs,
         // so an unrelated `agent.ps1` on PATH must never be probed.
         windows_powershell_script_names: &["cursor-agent"],
+        ..RuntimeDefinition::new(
+            RuntimeId::Cursor,
+            &["agent", "cursor-agent"],
+            parse_cursor_agent_version,
+        )
     },
     auth: AgentAuthDefinition::ConfigKey {
         file_name: "cli-config.json",
@@ -290,16 +270,9 @@ pub const ANTIGRAVITY_AGENT_CLI_DEFINITION: ExternalAgentCliDefinition =
     ExternalAgentCliDefinition {
         target_id: AgentTargetId::Antigravity,
         runtime: RuntimeDefinition {
-            id: RuntimeId::Antigravity,
-            binary_names: &["agy"],
-            version_args: &["--version"],
-            parse_version: parse_antigravity_version,
             keep_unparsed_version: true,
             well_known_dirs: antigravity_well_known_directories,
-            include_bare_binary_names: false,
-            shared_binary_names: &[],
-            parse_shared_version: None,
-            windows_powershell_script_names: &[],
+            ..RuntimeDefinition::new(RuntimeId::Antigravity, &["agy"], parse_antigravity_version)
         },
         auth: AgentAuthDefinition::NotProbed,
     };

@@ -404,10 +404,15 @@ fn configured_dir(env: &PathEnv, variable: &str, fallback_parts: &[&str]) -> Str
 /// `home_dir/parts`, or `None` on a platform with no home-scoped
 /// locations. Mirrors `registry.ts`'s `homePath`.
 fn home_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
+    under_config_home(env, &env.home_dir, parts)
+}
+
+/// `home/parts`, or `None` on a platform with no home-scoped locations.
+fn under_config_home(env: &PathEnv, home: &str, parts: &[&str]) -> Option<String> {
     if !supports_home_locations(env) {
         return None;
     }
-    let mut all = vec![env.home_dir.as_str()];
+    let mut all = vec![home];
     all.extend_from_slice(parts);
     Some(join_path(&env.platform, &all))
 }
@@ -426,13 +431,7 @@ pub fn mango_config_home(env: &PathEnv) -> String {
 }
 
 fn mango_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
-    if !supports_home_locations(env) {
-        return None;
-    }
-    let home = mango_config_home(env);
-    let mut all = vec![home.as_str()];
-    all.extend_from_slice(parts);
-    Some(join_path(&env.platform, &all))
+    under_config_home(env, &mango_config_home(env), parts)
 }
 
 /// `variable`'s override when set, else `<config home>/<child>`. Mirrors
@@ -447,30 +446,6 @@ fn mango_configured_dir(env: &PathEnv, variable: &str, child: &str) -> Option<St
     }
 }
 
-fn mango_skills_path(env: &PathEnv) -> Option<String> {
-    mango_configured_dir(env, "SKILLS_DIR", "skills")
-}
-
-fn mango_agents_path(env: &PathEnv) -> Option<String> {
-    mango_configured_dir(env, "AGENTS_DIR", "agents")
-}
-
-fn mango_commands_path(env: &PathEnv) -> Option<String> {
-    mango_path(env, &["commands"])
-}
-
-fn agents_skills_path(env: &PathEnv) -> Option<String> {
-    home_path(env, &[".agents", "skills"])
-}
-
-fn mango_instructions_path(env: &PathEnv) -> Option<String> {
-    mango_path(env, &["AGENTS.md"])
-}
-
-fn mango_settings_path(env: &PathEnv) -> Option<String> {
-    mango_path(env, &["config.toml"])
-}
-
 /// Claude's config home, honouring `CLAUDE_CONFIG_DIR`. Mirrors
 /// `registry.ts`'s `claudeConfigHome`.
 #[must_use]
@@ -479,40 +454,7 @@ pub fn claude_config_home(env: &PathEnv) -> String {
 }
 
 fn claude_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
-    if !supports_home_locations(env) {
-        return None;
-    }
-    let home = claude_config_home(env);
-    let mut all = vec![home.as_str()];
-    all.extend_from_slice(parts);
-    Some(join_path(&env.platform, &all))
-}
-
-fn claude_skills_path(env: &PathEnv) -> Option<String> {
-    claude_path(env, &["skills"])
-}
-
-fn claude_agents_path(env: &PathEnv) -> Option<String> {
-    claude_path(env, &["agents"])
-}
-
-fn claude_commands_path(env: &PathEnv) -> Option<String> {
-    claude_path(env, &["commands"])
-}
-
-fn claude_instructions_path(env: &PathEnv) -> Option<String> {
-    claude_path(env, &["CLAUDE.md"])
-}
-
-fn claude_settings_path(env: &PathEnv) -> Option<String> {
-    claude_path(env, &["settings.json"])
-}
-
-fn claude_hooks_path(env: &PathEnv) -> Option<String> {
-    // Claude has no separate hooks file; its hooks live in the same
-    // `settings.json` the `claude-settings` location also reads — mirrors
-    // `registry.ts`'s own `claude-hooks` row exactly.
-    claude_path(env, &["settings.json"])
+    under_config_home(env, &claude_config_home(env), parts)
 }
 
 /// Codex's config home, honouring `CODEX_HOME`. Mirrors `registry.ts`'s
@@ -523,13 +465,7 @@ pub fn codex_config_home(env: &PathEnv) -> String {
 }
 
 fn codex_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
-    if !supports_home_locations(env) {
-        return None;
-    }
-    let home = codex_config_home(env);
-    let mut all = vec![home.as_str()];
-    all.extend_from_slice(parts);
-    Some(join_path(&env.platform, &all))
+    under_config_home(env, &codex_config_home(env), parts)
 }
 
 /// `codex_path`, gated to Linux only — mirrors `registry.ts`'s
@@ -541,34 +477,6 @@ fn codex_linux_only_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
         return None;
     }
     codex_path(env, parts)
-}
-
-fn codex_skills_path(env: &PathEnv) -> Option<String> {
-    codex_linux_only_path(env, &["skills"])
-}
-
-fn codex_agents_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["agents"])
-}
-
-fn codex_prompts_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["prompts"])
-}
-
-fn codex_instructions_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["AGENTS.md"])
-}
-
-fn codex_settings_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["config.toml"])
-}
-
-fn codex_hooks_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["hooks.json"])
-}
-
-fn codex_permission_rules_path(env: &PathEnv) -> Option<String> {
-    codex_path(env, &["rules"])
 }
 
 /// Cursor's config home: `CURSOR_CONFIG_DIR` first, then `XDG_CONFIG_HOME`
@@ -601,57 +509,11 @@ pub fn antigravity_config_home(env: &PathEnv) -> String {
 /// `<antigravity config home>/parts`, or `None` on a platform with no
 /// home-scoped locations. Mirrors `registry.ts`'s `antigravityPath`.
 fn antigravity_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
-    if !supports_home_locations(env) {
-        return None;
-    }
-    let home = antigravity_config_home(env);
-    let mut all = vec![home.as_str()];
-    all.extend_from_slice(parts);
-    Some(join_path(&env.platform, &all))
-}
-
-fn antigravity_skills_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["config", "skills"])
-}
-
-fn antigravity_cli_skills_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["antigravity-cli", "skills"])
-}
-
-fn antigravity_gemini_skills_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["skills"])
-}
-
-fn antigravity_agents_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["config", "agents"])
-}
-
-fn antigravity_instructions_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["GEMINI.md"])
-}
-
-fn antigravity_agents_md_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["AGENTS.md"])
-}
-
-fn antigravity_rules_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["config", "rules"])
-}
-
-fn antigravity_hooks_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["config", "hooks.json"])
-}
-
-fn antigravity_settings_path(env: &PathEnv) -> Option<String> {
-    antigravity_path(env, &["antigravity-cli", "settings.json"])
+    under_config_home(env, &antigravity_config_home(env), parts)
 }
 
 fn cursor_settings_path(env: &PathEnv) -> Option<String> {
-    if !supports_home_locations(env) {
-        return None;
-    }
-    let home = cursor_config_home(env);
-    Some(join_path(&env.platform, &[&home, "cli-config.json"]))
+    under_config_home(env, &cursor_config_home(env), &["cli-config.json"])
 }
 
 /// `home_dir/.cursor/parts`, gated to Linux only — mirrors `registry.ts`'s
@@ -669,26 +531,6 @@ fn cursor_linux_only_path(env: &PathEnv, parts: &[&str]) -> Option<String> {
     Some(join_path("linux", &all))
 }
 
-fn cursor_skills_path(env: &PathEnv) -> Option<String> {
-    home_path(env, &[".cursor", "skills"])
-}
-
-fn cursor_skills_builtin_path(env: &PathEnv) -> Option<String> {
-    cursor_linux_only_path(env, &["skills-cursor"])
-}
-
-fn cursor_agents_path(env: &PathEnv) -> Option<String> {
-    home_path(env, &[".cursor", "agents"])
-}
-
-fn cursor_commands_path(env: &PathEnv) -> Option<String> {
-    home_path(env, &[".cursor", "commands"])
-}
-
-fn cursor_rules_path(env: &PathEnv) -> Option<String> {
-    cursor_linux_only_path(env, &["rules"])
-}
-
 /// Every location the five agent-CLI targets read, mirroring
 /// `LIBRARY_LOCATION_DEFINITIONS` — see this module's own docs for exactly
 /// which fields of that table survive the port.
@@ -697,7 +539,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "mango-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: mango_skills_path,
+        resolve_path: |env| mango_configured_dir(env, "SKILLS_DIR", "skills"),
         access: "read-write",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -708,7 +550,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "agents-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: agents_skills_path,
+        resolve_path: |env| home_path(env, &[".agents", "skills"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -719,7 +561,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: claude_skills_path,
+        resolve_path: |env| claude_path(env, &["skills"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -730,7 +572,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: codex_skills_path,
+        resolve_path: |env| codex_linux_only_path(env, &["skills"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -741,7 +583,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "cursor-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: cursor_skills_path,
+        resolve_path: |env| home_path(env, &[".cursor", "skills"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -752,7 +594,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "cursor-skills-builtin",
         kind: "skill",
         scope: "home",
-        resolve_path: cursor_skills_builtin_path,
+        resolve_path: |env| cursor_linux_only_path(env, &["skills-cursor"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -763,7 +605,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "mango-agents",
         kind: "subagent",
         scope: "home",
-        resolve_path: mango_agents_path,
+        resolve_path: |env| mango_configured_dir(env, "AGENTS_DIR", "agents"),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -774,7 +616,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-agents",
         kind: "subagent",
         scope: "home",
-        resolve_path: claude_agents_path,
+        resolve_path: |env| claude_path(env, &["agents"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -785,7 +627,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-agents",
         kind: "subagent",
         scope: "home",
-        resolve_path: codex_agents_path,
+        resolve_path: |env| codex_path(env, &["agents"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::TomlAgent,
@@ -796,7 +638,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "cursor-agents",
         kind: "subagent",
         scope: "home",
-        resolve_path: cursor_agents_path,
+        resolve_path: |env| home_path(env, &[".cursor", "agents"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -807,7 +649,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "mango-commands",
         kind: "command",
         scope: "home",
-        resolve_path: mango_commands_path,
+        resolve_path: |env| mango_path(env, &["commands"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -818,7 +660,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-commands",
         kind: "command",
         scope: "home",
-        resolve_path: claude_commands_path,
+        resolve_path: |env| claude_path(env, &["commands"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -829,7 +671,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-prompts",
         kind: "command",
         scope: "home",
-        resolve_path: codex_prompts_path,
+        resolve_path: |env| codex_path(env, &["prompts"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -840,7 +682,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "cursor-commands",
         kind: "command",
         scope: "home",
-        resolve_path: cursor_commands_path,
+        resolve_path: |env| home_path(env, &[".cursor", "commands"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -851,7 +693,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "mango-instructions",
         kind: "instruction",
         scope: "home",
-        resolve_path: mango_instructions_path,
+        resolve_path: |env| mango_path(env, &["AGENTS.md"]),
         access: "read-write",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::MarkdownPlain,
@@ -862,7 +704,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-instructions",
         kind: "instruction",
         scope: "home",
-        resolve_path: claude_instructions_path,
+        resolve_path: |env| claude_path(env, &["CLAUDE.md"]),
         access: "read-write",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::MarkdownPlain,
@@ -873,7 +715,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-instructions",
         kind: "instruction",
         scope: "home",
-        resolve_path: codex_instructions_path,
+        resolve_path: |env| codex_path(env, &["AGENTS.md"]),
         access: "read-write",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::MarkdownPlain,
@@ -884,7 +726,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "cursor-rules",
         kind: "instruction",
         scope: "home",
-        resolve_path: cursor_rules_path,
+        resolve_path: |env| cursor_linux_only_path(env, &["rules"]),
         access: "read-write",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::Mdc,
@@ -895,7 +737,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-settings",
         kind: "setting",
         scope: "home",
-        resolve_path: claude_settings_path,
+        resolve_path: |env| claude_path(env, &["settings.json"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::JsonSettings,
@@ -906,7 +748,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-settings",
         kind: "setting",
         scope: "home",
-        resolve_path: codex_settings_path,
+        resolve_path: |env| codex_path(env, &["config.toml"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::TomlSettings,
@@ -928,7 +770,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "mango-settings",
         kind: "setting",
         scope: "home",
-        resolve_path: mango_settings_path,
+        resolve_path: |env| mango_path(env, &["config.toml"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::TomlSettings,
@@ -939,7 +781,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-hooks",
         kind: "hook",
         scope: "home",
-        resolve_path: codex_hooks_path,
+        resolve_path: |env| codex_path(env, &["hooks.json"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::JsonSettings,
@@ -950,7 +792,10 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "claude-hooks",
         kind: "hook",
         scope: "home",
-        resolve_path: claude_hooks_path,
+        // Claude has no separate hooks file; its hooks live in the same
+        // `settings.json` the `claude-settings` location also reads — mirrors
+        // `registry.ts`'s own `claude-hooks` row exactly.
+        resolve_path: |env| claude_path(env, &["settings.json"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::JsonSettings,
@@ -961,7 +806,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "codex-permission-rules",
         kind: "hook",
         scope: "home",
-        resolve_path: codex_permission_rules_path,
+        resolve_path: |env| codex_path(env, &["rules"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::RulesDsl,
@@ -975,7 +820,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: antigravity_skills_path,
+        resolve_path: |env| antigravity_path(env, &["config", "skills"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -986,7 +831,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-cli-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: antigravity_cli_skills_path,
+        resolve_path: |env| antigravity_path(env, &["antigravity-cli", "skills"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -997,7 +842,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-gemini-skills",
         kind: "skill",
         scope: "home",
-        resolve_path: antigravity_gemini_skills_path,
+        resolve_path: |env| antigravity_path(env, &["skills"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfDirs,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -1008,7 +853,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-agents",
         kind: "subagent",
         scope: "home",
-        resolve_path: antigravity_agents_path,
+        resolve_path: |env| antigravity_path(env, &["config", "agents"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -1019,7 +864,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-instructions",
         kind: "instruction",
         scope: "home",
-        resolve_path: antigravity_instructions_path,
+        resolve_path: |env| antigravity_path(env, &["GEMINI.md"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::MarkdownPlain,
@@ -1030,7 +875,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-agents-md",
         kind: "instruction",
         scope: "home",
-        resolve_path: antigravity_agents_md_path,
+        resolve_path: |env| antigravity_path(env, &["AGENTS.md"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::MarkdownPlain,
@@ -1041,7 +886,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-rules",
         kind: "instruction",
         scope: "home",
-        resolve_path: antigravity_rules_path,
+        resolve_path: |env| antigravity_path(env, &["config", "rules"]),
         access: "read-only",
         layout: LocationLayout::DirectoryOfFiles,
         format: ResourceFormat::MarkdownFrontmatter,
@@ -1052,7 +897,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-hooks",
         kind: "hook",
         scope: "home",
-        resolve_path: antigravity_hooks_path,
+        resolve_path: |env| antigravity_path(env, &["config", "hooks.json"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::JsonSettings,
@@ -1063,7 +908,7 @@ pub const LOCATION_DEFINITIONS: &[LocationDefinition] = &[
         id: "antigravity-settings",
         kind: "setting",
         scope: "home",
-        resolve_path: antigravity_settings_path,
+        resolve_path: |env| antigravity_path(env, &["antigravity-cli", "settings.json"]),
         access: "read-only",
         layout: LocationLayout::SingleFile,
         format: ResourceFormat::JsonSettings,
@@ -1087,6 +932,27 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         }
+    }
+
+    /// The path the table's `id` row resolves to in `env`.
+    fn path_of(id: &str, env: &PathEnv) -> Option<String> {
+        let row = LOCATION_DEFINITIONS
+            .iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("expected a location row with id {id:?} | received none"));
+        (row.resolve_path)(env)
+    }
+
+    #[test]
+    fn under_config_home_joins_the_parts_and_is_absent_on_an_unknown_platform() {
+        assert_eq!(
+            under_config_home(&env("linux", "/home/t", &[]), "/cfg", &["a", "b"]).as_deref(),
+            Some("/cfg/a/b")
+        );
+        assert_eq!(
+            under_config_home(&env("freebsd", "/home/t", &[]), "/cfg", &["a"]),
+            None
+        );
     }
 
     #[derive(Default)]
@@ -1168,7 +1034,7 @@ mod tests {
     #[test]
     fn configured_overrides_are_normalized_like_node_path() {
         let relative = env("linux", "/home/tester", &[("SKILLS_DIR", "./skills/")]);
-        let received = mango_skills_path(&relative);
+        let received = path_of("mango-skills", &relative);
         assert_eq!(
             received.as_deref(),
             Some("/home/tester/skills"),
@@ -1220,7 +1086,7 @@ mod tests {
         let unpinned = env("linux", "/home/tester", &[]);
         assert_eq!(mango_config_home(&unpinned), "/home/tester/.mango");
         assert_eq!(
-            mango_settings_path(&unpinned).as_deref(),
+            path_of("mango-settings", &unpinned).as_deref(),
             Some("/home/tester/.mango/config.toml")
         );
     }
@@ -1236,7 +1102,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            mango_skills_path(&e).as_deref(),
+            path_of("mango-skills", &e).as_deref(),
             Some("/elsewhere/skills"),
             "expected SKILLS_DIR to keep its own override"
         );
@@ -1381,11 +1247,11 @@ mod tests {
             &[("CURSOR_CONFIG_DIR", "/explicit/cursor")],
         );
         assert_eq!(
-            cursor_settings_path(&e).as_deref(),
+            path_of("cursor-settings", &e).as_deref(),
             Some("/explicit/cursor/cli-config.json")
         );
         assert_eq!(
-            cursor_skills_path(&e).as_deref(),
+            path_of("cursor-skills", &e).as_deref(),
             Some("/home/tester/.cursor/skills")
         );
     }
@@ -1393,10 +1259,10 @@ mod tests {
     #[test]
     fn codex_linux_only_locations_are_absent_off_linux() {
         let mac_env = env("darwin", "/Users/tester", &[]);
-        assert_eq!(codex_skills_path(&mac_env), None);
+        assert_eq!(path_of("codex-skills", &mac_env), None);
         let linux_env = env("linux", "/home/tester", &[]);
         assert_eq!(
-            codex_skills_path(&linux_env).as_deref(),
+            path_of("codex-skills", &linux_env).as_deref(),
             Some("/home/tester/.codex/skills")
         );
     }

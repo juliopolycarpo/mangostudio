@@ -54,8 +54,10 @@ use mangostudio_runtime_contract::errors::{
     EXTERNAL_AGENT_LISTING_DETAIL, EXTERNAL_AGENT_LISTING_WORKSPACE_REQUIRED,
     EXTERNAL_AGENT_SESSION_DETAIL,
 };
+use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
 use mangostudio_runtime_core::hex::hex;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
 /// How many sessions may be live or opening at once, as in the TS host.
@@ -259,10 +261,7 @@ struct Opening {
 
 impl Opening {
     fn cancel_with(&self, cause: CloseCause) {
-        let mut recorded = self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let mut recorded = lock(&self.close_cause);
         recorded.get_or_insert(cause);
         drop(recorded);
         self.cancel.cancel();
@@ -270,20 +269,13 @@ impl Opening {
 
     fn record_cleanup(&self, outcome: Result<(), String>) {
         if let Err(detail) = outcome {
-            *self
-                .cleanup_failure
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = Some(detail);
+            *lock(&self.cleanup_failure) = Some(detail);
         }
     }
 
     /// Whether everything this open produced was released.
     fn cleanup_outcome(&self) -> Result<(), RemoteError> {
-        let failure = self
-            .cleanup_failure
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let failure = lock(&self.cleanup_failure).clone();
         match failure {
             None => Ok(()),
             Some(detail) => Err(RemoteError::new(
@@ -294,10 +286,7 @@ impl Opening {
     }
 
     fn cause(&self) -> Option<CloseCause> {
-        *self
-            .close_cause
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        *lock(&self.close_cause)
     }
 }
 
@@ -348,9 +337,7 @@ impl Supervisor {
     }
 
     fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
-        self.slots
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.slots)
     }
 
     /// The bound on one turn, from its start to its end.
@@ -412,10 +399,8 @@ impl Supervisor {
             "liveSessions": rows,
         });
         if !isolation_withdrawn
-            && let Some(isolation) = mangostudio_runtime_core::blocking::run_blocking(
-                super::isolation::detect_external_agent_isolation,
-            )
-            .await
+            && let Some(isolation) =
+                run_blocking(super::isolation::detect_external_agent_isolation).await
         {
             health["identityIsolation"] = serde_json::json!(isolation);
         }
@@ -438,34 +423,21 @@ impl Supervisor {
     /// costs only its own descriptor. A batch where nothing answered is still
     /// a failure, carrying the first target's error.
     pub(crate) async fn discover(
-        self: &Arc<Self>,
+        &self,
         params: DiscoverParams,
         cancel: &CancellationToken,
     ) -> Result<DiscoverResult, RemoteError> {
         let deadline = Duration::from_millis(params.timeout_ms);
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, target) in params.target_ids.iter().copied().enumerate() {
-            let this = Arc::clone(self);
-            let cancel = cancel.child_token();
-            probes.spawn(async move {
-                let outcome = this.discover_one(target, deadline, &cancel).await;
-                (index, outcome)
-            });
-        }
-        let mut outcomes: Vec<Option<Result<Descriptor, RemoteError>>> =
-            (0..params.target_ids.len()).map(|_| None).collect();
-        while let Some(joined) = probes.join_next().await {
-            let (index, outcome) = joined.map_err(|error| {
-                RemoteError::new(
-                    codes::INTERNAL,
-                    format!("External-agent discovery task failed: {error}"),
-                )
-            })?;
-            outcomes[index] = Some(outcome);
-        }
+        let outcomes = futures_util::future::join_all(
+            params
+                .target_ids
+                .iter()
+                .map(|target| self.discover_one(*target, deadline, cancel)),
+        )
+        .await;
         let mut first_error = None;
         let mut descriptors = Vec::new();
-        for outcome in outcomes.into_iter().flatten() {
+        for outcome in outcomes {
             match outcome {
                 Ok(descriptor) => descriptors.push(descriptor),
                 Err(error) => {
@@ -493,8 +465,10 @@ impl Supervisor {
         let host_cancel = CancellationToken::new();
         let work = async {
             let executable = self.ports.executables.resolve(target, cancel).await;
-            let probe_dir = self.probe_dir()?;
-            let host = self.host_context(&probe_dir, None, None, &host_cancel);
+            let probe_dir = self.probe_dir().await?;
+            let host = self
+                .host_context(&probe_dir, None, None, &host_cancel)
+                .await;
             stopped_before_launch(cancel, &host_cancel)?;
             let key = self.account_key(target).await;
             let found = self
@@ -658,17 +632,16 @@ impl Supervisor {
                 .resolve(target, &cancel)
                 .await
                 .ok_or_else(|| not_installed(target))?;
-            let scratch = self.session_scratch(&params.session_id)?;
-            let host = self.host_context(
-                &workspace,
-                Some(&scratch),
-                params.toolchain.as_ref(),
-                &host_cancel,
-            );
-            if let Err(error) = stopped_before_launch(&cancel, &host_cancel) {
-                remove_scratch(&scratch);
-                return Err(error);
-            }
+            let scratch = self.session_scratch(&params.session_id).await?;
+            let host = self
+                .host_context(
+                    &workspace,
+                    Some(scratch.path()),
+                    params.toolchain.as_ref(),
+                    &host_cancel,
+                )
+                .await;
+            stopped_before_launch(&cancel, &host_cancel)?;
             let opened = self
                 .ports
                 .harnesses
@@ -676,10 +649,7 @@ impl Supervisor {
                 .await;
             match opened {
                 Ok(session) => Ok((session, workspace, authorized_roots, executable, scratch)),
-                Err(error) => {
-                    remove_scratch(&scratch);
-                    Err(error.into_remote())
-                }
+                Err(error) => Err(error.into_remote()),
             }
         };
         let opened = self
@@ -703,7 +673,7 @@ impl Supervisor {
                     });
                     let closed =
                         tokio::time::timeout(self.close_bound(target), session.close(cause)).await;
-                    remove_scratch(&scratch);
+                    drop(scratch);
                     opening.record_cleanup(match closed {
                         Ok(Ok(())) => Ok(()),
                         Ok(Err(error)) => Err(error.to_string()),
@@ -724,7 +694,7 @@ impl Supervisor {
             opened_at: Instant::now(),
             open_result,
             session,
-            scratch,
+            scratch: scratch.keep(),
             closing: AtomicBool::new(false),
             closed,
             turns: super::turns::TurnState::new(hub),
@@ -950,9 +920,9 @@ impl Supervisor {
             let cwd = match (&workspace, &live) {
                 (Some(workspace), _) => workspace.clone(),
                 (None, Some(live)) => live.workspace.clone(),
-                (None, None) => self.probe_dir()?,
+                (None, None) => self.probe_dir().await?,
             };
-            let host = self.host_context(&cwd, None, None, &host_cancel);
+            let host = self.host_context(&cwd, None, None, &host_cancel).await;
             let query = SessionQuery {
                 cursor: params.cursor.clone(),
                 limit: params.limit.map(|limit| limit as usize),
@@ -1055,7 +1025,7 @@ impl Supervisor {
         input: &str,
     ) -> Result<PathBuf, RemoteError> {
         let requested = PathBuf::from(input);
-        let canonical = mangostudio_runtime_core::blocking::run_blocking(move || mangostudio_runtime_core::canonical::canonical_directory(&requested))
+        let canonical = run_blocking(move || mangostudio_runtime_core::canonical::canonical_directory(&requested))
         .await
         .ok_or_else(|| {
             tool_argument(format!(
@@ -1076,19 +1046,25 @@ impl Supervisor {
         Ok(canonical)
     }
 
-    fn host_context(
+    /// What a vendor launch needs from this machine. The environment snapshot and the toolchain
+    /// selection both read the filesystem, so they run on the blocking pool.
+    async fn host_context(
         &self,
         cwd: &Path,
         scratch: Option<&Path>,
         toolchain: Option<&crate::commands::toolchain::Selection>,
         cancel: &CancellationToken,
     ) -> Host {
-        let path_env = (self.ports.environment)();
-        let env = crate::commands::toolchain::build(
-            &path_env,
-            toolchain,
-            &crate::commands::toolchain::NativeToolchainFs,
-        );
+        let snapshot = Arc::clone(&self.ports.environment);
+        let toolchain = toolchain.cloned();
+        let env = run_blocking(move || {
+            crate::commands::toolchain::build(
+                &snapshot(),
+                toolchain.as_ref(),
+                &crate::commands::toolchain::NativeToolchainFs,
+            )
+        })
+        .await;
         Host {
             cwd: cwd.to_path_buf(),
             scratch: scratch.map(Path::to_path_buf),
@@ -1105,29 +1081,30 @@ impl Supervisor {
             return None;
         }
         let source = Arc::clone(&self.ports.account_key);
-        tokio::task::spawn_blocking(move || source())
-            .await
-            .ok()
-            .flatten()
+        run_blocking(move || source()).await
     }
 
     /// The private directory probes run in. Created owner-only on first use.
-    fn probe_dir(&self) -> Result<PathBuf, RemoteError> {
+    async fn probe_dir(&self) -> Result<PathBuf, RemoteError> {
         let dir = self.ports.private_root.join("probe");
-        create_private_dir(&dir)?;
-        Ok(dir)
+        run_blocking(move || create_private_dir(&dir).map(|()| dir)).await
     }
 
-    /// A fresh scratch leaf for one session, under the private root.
-    fn session_scratch(&self, session_id: &str) -> Result<PathBuf, RemoteError> {
+    /// A fresh scratch leaf for one session, under the private root. A caller that stops waiting
+    /// leaves nothing behind: the leaf is owned by its guard before it exists.
+    async fn session_scratch(&self, session_id: &str) -> Result<ScratchLeaf, RemoteError> {
         let scratch_root = self.ports.private_root.join("scratch");
-        create_private_dir(&scratch_root)?;
         // Unique per open, not per session id: supervisors of successive hub
         // connections share this root, and one's close must never remove the
         // leaf another's live session is using.
         let leaf = scratch_root.join(scratch_leaf_name(session_id, open_nonce()));
-        create_private_dir(&leaf)?;
-        Ok(leaf)
+        run_blocking(move || {
+            create_private_dir(&scratch_root)?;
+            let leaf = ScratchLeaf(Some(leaf));
+            create_private_dir(leaf.path())?;
+            Ok(leaf)
+        })
+        .await
     }
 
     /// Runs `work` under `deadline`, the caller's `cancel` and shutdown.
@@ -1410,6 +1387,39 @@ fn create_private_dir(dir: &Path) -> Result<(), RemoteError> {
         }
     }
     Ok(())
+}
+
+/// A scratch leaf no live session owns yet; dropping it removes the directory.
+///
+/// # Example
+///
+/// ```ignore
+/// let leaf = supervisor.session_scratch("s1").await?;
+/// let dir = leaf.keep(); // the live session removes it from here on
+/// ```
+struct ScratchLeaf(Option<PathBuf>);
+
+impl ScratchLeaf {
+    fn path(&self) -> &Path {
+        self.0
+            .as_deref()
+            .expect("only `keep` takes the path, and it consumes the leaf")
+    }
+
+    /// Hands the directory over to an owner that removes it itself.
+    fn keep(mut self) -> PathBuf {
+        self.0
+            .take()
+            .expect("only `keep` takes the path, and it consumes the leaf")
+    }
+}
+
+impl Drop for ScratchLeaf {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0 {
+            remove_scratch(dir);
+        }
+    }
 }
 
 fn remove_scratch(dir: &Path) {

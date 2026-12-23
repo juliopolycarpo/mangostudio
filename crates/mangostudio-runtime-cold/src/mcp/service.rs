@@ -22,8 +22,8 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::client::{
-    ConnectContext, ElicitationAction, ElicitationAnswer, ElicitationRequest, McpClient,
-    McpConnector, SessionHooks,
+    ClientFuture, ConnectContext, ElicitationAction, ElicitationAnswer, ElicitationRequest,
+    McpClient, McpConnector, SessionHooks,
 };
 use super::consent::{FreshMcpLaunch, McpConsent};
 use super::events::{ELICITATION_TOPIC, McpEvents, SESSION_TOPIC, SessionEvents};
@@ -34,6 +34,7 @@ use super::types::{
 use mangostudio_runtime_core::consent::read::{CONSENT_READ_TIMEOUT, ConsentRead, ConsentReader};
 use mangostudio_runtime_core::consent::source::ConsentSource;
 use mangostudio_runtime_core::hex::hex;
+use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::registry::Registry;
 
 /// Live sessions one runtime connection may hold. The hub keeps one per enabled server row, so
@@ -114,7 +115,7 @@ struct KeyedLocks(Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>);
 
 impl KeyedLocks {
     fn get(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut locks = lock(&self.0);
         if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
             return lock;
         }
@@ -192,22 +193,15 @@ impl Service {
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Entry>>> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.sessions)
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
-        self.pending
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.pending)
     }
 
     fn events(&self) -> Option<Arc<dyn McpEvents>> {
-        self.events
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
+        lock(&self.events).clone()
     }
 
     fn entry(&self, server_id: &str) -> Result<Arc<Entry>, RemoteError> {
@@ -527,11 +521,23 @@ impl Service {
         }}))
     }
 
-    fn options(entry: &Entry, cancel: &CancellationToken) -> RequestOptions {
-        RequestOptions {
+    /// Runs one request on `server_id`'s session, under its timeout and `cancel`. `method` names
+    /// the wire method in a failure.
+    async fn request<T>(
+        &self,
+        method: &str,
+        server_id: &str,
+        cancel: &CancellationToken,
+        call: impl for<'c> FnOnce(&'c dyn McpClient, RequestOptions) -> ClientFuture<'c, T>,
+    ) -> Result<T, RemoteError> {
+        let entry = self.entry(server_id)?;
+        let options = RequestOptions {
             timeout: entry.timeout,
             cancel: cancel.clone(),
-        }
+        };
+        call(entry.client.as_ref(), options)
+            .await
+            .map_err(|failure| self.remote(method, &entry.config, failure))
     }
 
     async fn list_tools(
@@ -539,12 +545,14 @@ impl Service {
         params: ServerParams,
         cancel: &CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let entry = self.entry(&params.server_id)?;
-        let tools = entry
-            .client
-            .list_tools(Self::options(&entry, cancel))
-            .await
-            .map_err(|failure| self.remote("mcp.list-tools", &entry.config, failure))?;
+        let tools = self
+            .request(
+                "mcp.list-tools",
+                &params.server_id,
+                cancel,
+                |client, options| client.list_tools(options),
+            )
+            .await?;
         Ok(json!({ "tools": tools }))
     }
 
@@ -601,12 +609,14 @@ impl Service {
         params: ServerParams,
         cancel: &CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let entry = self.entry(&params.server_id)?;
-        let resources = entry
-            .client
-            .list_resources(Self::options(&entry, cancel))
-            .await
-            .map_err(|failure| self.remote("mcp.list-resources", &entry.config, failure))?;
+        let resources = self
+            .request(
+                "mcp.list-resources",
+                &params.server_id,
+                cancel,
+                |client, options| client.list_resources(options),
+            )
+            .await?;
         Ok(json!({ "resources": resources }))
     }
 
@@ -615,12 +625,14 @@ impl Service {
         params: ReadResourceParams,
         cancel: &CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let entry = self.entry(&params.server_id)?;
-        let contents = entry
-            .client
-            .read_resource(params.uri, Self::options(&entry, cancel))
-            .await
-            .map_err(|failure| self.remote("mcp.read-resource", &entry.config, failure))?;
+        let contents = self
+            .request(
+                "mcp.read-resource",
+                &params.server_id,
+                cancel,
+                |client, options| client.read_resource(params.uri, options),
+            )
+            .await?;
         Ok(json!({ "contents": contents }))
     }
 
@@ -629,12 +641,14 @@ impl Service {
         params: ServerParams,
         cancel: &CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let entry = self.entry(&params.server_id)?;
-        let prompts = entry
-            .client
-            .list_prompts(Self::options(&entry, cancel))
-            .await
-            .map_err(|failure| self.remote("mcp.list-prompts", &entry.config, failure))?;
+        let prompts = self
+            .request(
+                "mcp.list-prompts",
+                &params.server_id,
+                cancel,
+                |client, options| client.list_prompts(options),
+            )
+            .await?;
         Ok(json!({ "prompts": prompts }))
     }
 
@@ -643,16 +657,13 @@ impl Service {
         params: GetPromptParams,
         cancel: &CancellationToken,
     ) -> Result<Value, RemoteError> {
-        let entry = self.entry(&params.server_id)?;
-        entry
-            .client
-            .get_prompt(
-                params.prompt_name,
-                params.args,
-                Self::options(&entry, cancel),
-            )
-            .await
-            .map_err(|failure| self.remote("mcp.get-prompt", &entry.config, failure))
+        self.request(
+            "mcp.get-prompt",
+            &params.server_id,
+            cancel,
+            |client, options| client.get_prompt(params.prompt_name, params.args, options),
+        )
+        .await
     }
 
     /// Answers one parked question. A late or duplicate answer is not an error: the question may
@@ -709,10 +720,7 @@ impl Service {
             return;
         }
         {
-            let mut events = self
-                .events
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+            let mut events = lock(&self.events);
             if events.is_none() {
                 *events = Some(Arc::new(SessionEvents(session.clone())));
             }
@@ -940,7 +948,6 @@ mod tests {
     use futures_util::FutureExt as _;
 
     use super::*;
-    use crate::mcp::client::ClientFuture;
     use crate::mcp::consent::fakes::SwitchableConsent;
     use crate::mcp::events::fakes::RecordingEvents;
     use crate::mcp::types::ServerCapabilities;
@@ -960,6 +967,14 @@ mod tests {
         gate: Option<Arc<tokio::sync::Semaphore>>,
         closed: CancellationToken,
         teardown_on_capabilities: Arc<OnceLock<Weak<Service>>>,
+    }
+
+    /// The fake server's answer, unless the caller had already cancelled the request.
+    fn unless_cancelled<T>(options: &RequestOptions, answer: T) -> Result<T, McpFailure> {
+        if options.cancel.is_cancelled() {
+            return Err(McpFailure::cancelled("cancelled"));
+        }
+        Ok(answer)
     }
 
     impl McpClient for FakeClient {
@@ -990,11 +1005,14 @@ mod tests {
                         }
                     }
                 }
-                Ok(vec![json!({
-                    "name": "inspect",
-                    "description": "Read state",
-                    "inputSchema": { "type": "object" },
-                })])
+                unless_cancelled(
+                    &options,
+                    vec![json!({
+                        "name": "inspect",
+                        "description": "Read state",
+                        "inputSchema": { "type": "object" },
+                    })],
+                )
             })
         }
 
@@ -1042,33 +1060,42 @@ mod tests {
             })
         }
 
-        fn list_resources(&self, _options: RequestOptions) -> ClientFuture<'_, Vec<Value>> {
-            Box::pin(async { Ok(vec![json!({ "uri": "file:///a", "name": "a" })]) })
+        fn list_resources(&self, options: RequestOptions) -> ClientFuture<'_, Vec<Value>> {
+            Box::pin(async move {
+                unless_cancelled(&options, vec![json!({ "uri": "file:///a", "name": "a" })])
+            })
         }
 
         fn read_resource(
             &self,
             uri: String,
-            _options: RequestOptions,
+            options: RequestOptions,
         ) -> ClientFuture<'_, Vec<Value>> {
-            Box::pin(async move { Ok(vec![json!({ "uri": uri, "text": "body" })]) })
+            Box::pin(async move {
+                unless_cancelled(&options, vec![json!({ "uri": uri, "text": "body" })])
+            })
         }
 
-        fn list_prompts(&self, _options: RequestOptions) -> ClientFuture<'_, Vec<Value>> {
-            Box::pin(async { Ok(vec![json!({ "name": "greet", "arguments": [] })]) })
+        fn list_prompts(&self, options: RequestOptions) -> ClientFuture<'_, Vec<Value>> {
+            Box::pin(async move {
+                unless_cancelled(&options, vec![json!({ "name": "greet", "arguments": [] })])
+            })
         }
 
         fn get_prompt(
             &self,
             name: String,
             arguments: Option<BTreeMap<String, String>>,
-            _options: RequestOptions,
+            options: RequestOptions,
         ) -> ClientFuture<'_, Value> {
             Box::pin(async move {
                 let who = arguments
                     .and_then(|arguments| arguments.get("who").cloned())
                     .unwrap_or_default();
-                Ok(json!({ "messages": [{ "role": "user", "text": format!("{name} {who}") }] }))
+                unless_cancelled(
+                    &options,
+                    json!({ "messages": [{ "role": "user", "text": format!("{name} {who}") }] }),
+                )
             })
         }
 
@@ -1230,6 +1257,52 @@ mod tests {
             error.message,
             "No MCP session is open for server \"never-connected\" on this runtime."
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_names_its_own_wire_method() {
+        let service = service(FakeConnector::default());
+        service
+            .connect(params("a"), &CancellationToken::new())
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let resource = ReadResourceParams {
+            server_id: "a".into(),
+            uri: "file:///a".into(),
+        };
+        let prompt = GetPromptParams {
+            server_id: "a".into(),
+            prompt_name: "greet".into(),
+            args: None,
+        };
+        let outcomes = [
+            (
+                "mcp.list-tools",
+                service.list_tools(server("a"), &cancel).await,
+            ),
+            (
+                "mcp.list-resources",
+                service.list_resources(server("a"), &cancel).await,
+            ),
+            (
+                "mcp.read-resource",
+                service.read_resource(resource, &cancel).await,
+            ),
+            (
+                "mcp.list-prompts",
+                service.list_prompts(server("a"), &cancel).await,
+            ),
+            ("mcp.get-prompt", service.get_prompt(prompt, &cancel).await),
+        ];
+        for (method, outcome) in outcomes {
+            let error = outcome.expect_err("expected the cancelled request to fail");
+            assert_eq!(
+                (error.code.as_str(), error.message),
+                (codes::CANCELLED, format!("{method} was cancelled"))
+            );
+        }
     }
 
     #[tokio::test]

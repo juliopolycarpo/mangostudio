@@ -43,16 +43,13 @@ impl McpEvents for SessionEvents {
     }
 }
 
-/// The TypeScript host's `writeRuntimeDiagnostic` line: `mangostudio-runtime: <event> {json}`.
+/// The runtime's diagnostic line for id-only string pairs, in the order given.
 pub(crate) fn diagnostic_line(event: &str, detail: &[(&str, &str)]) -> String {
-    if detail.is_empty() {
-        return format!("mangostudio-runtime: {event}");
-    }
     let detail = detail
         .iter()
         .map(|(key, value)| ((*key).to_owned(), Value::String((*value).to_owned())))
         .collect::<Map<_, _>>();
-    format!("mangostudio-runtime: {event} {}", Value::Object(detail))
+    mangostudio_runtime_core::diagnostics::diagnostic_line(event, &Value::Object(detail))
 }
 
 #[cfg(test)]

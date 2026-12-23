@@ -6,12 +6,17 @@
 //! Unix guardian's start gate (or suspended inside a kill-on-close Windows Job), and its owner
 //! still has to force, wait, finalize, and wait for the tree. Only the stdio policy differs.
 
+use std::future::Future;
 use std::io;
 use std::process::ExitStatus;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_util::sync::CancellationToken;
 
 use super::{PlatformChild, ProcessRequest, ProcessStdin, platform};
+use crate::blocking::run_blocking;
+use crate::release::{PROOF_CUTOFF, Release};
 
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
@@ -138,5 +143,187 @@ impl PipeChild {
     /// Waits until the platform owner reports the whole tree gone.
     pub async fn wait_tree(&mut self) -> io::Result<()> {
         self.0.wait_guardian().await
+    }
+
+    /// Waits for the start gate, releases it, and waits for exec to succeed or fail.
+    ///
+    /// # Example
+    /// ```ignore
+    /// if let Err(error) = child.open_gate(&cancel).await {
+    ///     child.abort_start();
+    ///     child.reap(None, CLEANUP_TIMEOUT, release).await;
+    /// }
+    /// ```
+    pub async fn open_gate(&mut self, cancel: &CancellationToken) -> Result<(), GateError> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(GateError::Cancelled),
+            ready = self.wait_ready() => ready.map_err(GateError::Os)?,
+        }
+        if cancel.is_cancelled() {
+            return Err(GateError::Cancelled);
+        }
+        self.release_start().map_err(GateError::Os)?;
+        // Past the release byte the target may already be executing: cancellation can no longer
+        // retract the launch, so the caller owns a started child and stops it explicitly.
+        self.wait_exec().await.map_err(GateError::Os)
+    }
+
+    /// Forces whatever is left of the tree, acknowledges final cleanup, and waits for the owner's
+    /// empty-tree proof. Every exit path of an owner runs this exactly once.
+    ///
+    /// `exited` is the target status when the caller already has it. Each wait is bounded by
+    /// `timeout`, and once process shutdown has begun also by [`PROOF_CUTOFF`], so the owner
+    /// reports released inside the shutdown budget; a proof still missing then is left to the
+    /// guardian or Job lease, which ends the tree with the process.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let reaped = child.reap(Some(status), Duration::from_secs(2), Release::process()).await;
+    /// assert!(matches!(reaped.tree, Some(Ok(()))));
+    /// ```
+    pub async fn reap(
+        mut self,
+        exited: Option<io::Result<ExitStatus>>,
+        timeout: Duration,
+        release: &Release,
+    ) -> Reaped {
+        // A forced kill that finds the group already gone is the ordinary case after a natural
+        // exit.
+        let _ = self.force();
+        let status = match exited {
+            Some(status) => Some(status),
+            None => within_cleanup_bound(self.wait_target(), timeout, release).await,
+        };
+        let finalized = self.finalize();
+        let tree = within_cleanup_bound(self.wait_tree(), timeout, release).await;
+        run_blocking(move || drop(self)).await;
+        Reaped {
+            status,
+            finalized,
+            tree,
+        }
+    }
+}
+
+/// Why [`PipeChild::open_gate`] did not start the target.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum GateError {
+    /// Cancellation won before the target could execute.
+    Cancelled,
+    /// The owner or the target's exec failed.
+    Os(io::Error),
+}
+
+/// What [`PipeChild::reap`] learned. A `None` is a wait that reached its bound.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Reaped {
+    /// The target's exit status.
+    pub status: Option<io::Result<ExitStatus>>,
+    /// The final cleanup acknowledgement.
+    pub finalized: io::Result<()>,
+    /// The owner's proof that the whole tree is gone.
+    pub tree: Option<io::Result<()>>,
+}
+
+/// `wait`, for at most `timeout` or until the shutdown [`PROOF_CUTOFF`].
+async fn within_cleanup_bound<T>(
+    wait: impl Future<Output = T>,
+    timeout: Duration,
+    release: &Release,
+) -> Option<T> {
+    tokio::select! {
+        result = wait => Some(result),
+        () = tokio::time::sleep(timeout) => None,
+        () = release.cutoff(PROOF_CUTOFF) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::time::Instant;
+
+    use super::*;
+
+    /// How long, on the paused clock, a proof that never arrives is waited for.
+    async fn waited_for_a_missing_proof(timeout: Duration, release: &Release) -> Duration {
+        let began = Instant::now();
+        let proof = within_cleanup_bound(std::future::pending::<()>(), timeout, release).await;
+        assert_eq!(
+            proof, None,
+            "expected no proof from a tree that never reports empty"
+        );
+        began.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tree_that_never_reports_empty_is_given_up_at_the_timeout() {
+        let waited = waited_for_a_missing_proof(Duration::from_secs(5), &Release::new()).await;
+        assert!(
+            (Duration::from_secs(5)..Duration::from_millis(5_010)).contains(&waited),
+            "expected the caller's 5 s timeout | received {waited:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_shortens_the_wait_to_its_proof_cutoff() {
+        let release = Release::new();
+        release.begin();
+        let waited = waited_for_a_missing_proof(Duration::from_secs(5), &release).await;
+        assert!(
+            (PROOF_CUTOFF..PROOF_CUTOFF + Duration::from_millis(10)).contains(&waited),
+            "expected the shutdown cutoff {PROOF_CUTOFF:?} | received {waited:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cancelled_gate_never_starts_the_target_and_reaps_an_empty_tree() {
+        let marker = std::env::temp_dir().join(format!("pipe-child-gate-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let request = ProcessRequest::new("touch", [marker.clone()]);
+        let mut child = PipeChild::spawn(&request).expect("the guardian starts");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let gate = child.open_gate(&cancel).await;
+        assert!(
+            matches!(gate, Err(GateError::Cancelled)),
+            "expected Cancelled | received {gate:?}"
+        );
+        child.abort_start();
+        let reaped = child
+            .reap(None, Duration::from_secs(5), &Release::new())
+            .await;
+
+        assert!(
+            matches!(reaped.tree, Some(Ok(()))),
+            "expected the tree proven empty | received {reaped:?}"
+        );
+        assert!(!marker.exists(), "expected the target never executed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_open_gate_starts_the_target_and_reap_reports_its_status() {
+        let request = ProcessRequest::new("cat", Vec::<String>::new());
+        let mut child = PipeChild::spawn(&request).expect("the guardian starts");
+        child
+            .open_gate(&CancellationToken::new())
+            .await
+            .expect("the gate opens");
+        let reaped = child
+            .reap(None, Duration::from_secs(5), &Release::new())
+            .await;
+        assert!(
+            matches!(&reaped.status, Some(Ok(status)) if !status.success()),
+            "expected the forced target's status | received {reaped:?}"
+        );
+        assert!(
+            matches!(reaped.tree, Some(Ok(()))),
+            "expected the tree proven empty | received {reaped:?}"
+        );
     }
 }

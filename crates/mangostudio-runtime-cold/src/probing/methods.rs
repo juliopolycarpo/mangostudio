@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use futures_util::future::join_all;
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
 use serde::{Deserialize, Serialize};
@@ -46,7 +47,7 @@ use super::detection::runtime_definitions::{
 use super::detection::types::{
     AgentAuthSignal, ConsumerVersionRequirement, MinimumRuntimeVersion, RuntimeFinding,
     RuntimeFindingCode, RuntimeHealth, RuntimeId, RuntimeInstallation, RuntimeOrigin,
-    RuntimeStatus, VersionManagerId, VersionManagerStatus, finding_params, wire_str,
+    RuntimeStatus, VersionManagerId, VersionManagerStatus, wire_str,
 };
 use super::detection::version_manager_support::ManagedVersionFileSystem;
 use super::detection::winget_ownership::{WingetOwnership, mark_winget_owned_node_installations};
@@ -272,36 +273,25 @@ async fn handle_probe_runtimes(
 
     let needs_winget = needs_winget_ownership(&path_env.platform, &definitions);
 
-    let mut scan_tasks: tokio::task::JoinSet<(usize, RuntimeScanResult)> =
-        tokio::task::JoinSet::new();
-    for (index, definition) in definitions.iter().copied().enumerate() {
+    let scans = join_all(definitions.iter().map(|definition| {
         let deps: Arc<dyn BinaryScanDeps> = Arc::new(host::RealBinaryScanDeps::new(
             Arc::clone(&path_env),
             cancel.clone(),
         ));
-        let options = build_binary_scan_options(&params.budget);
-        scan_tasks.spawn(async move {
-            let scan = scan_runtime(&definition, deps, options).await;
-            (index, scan)
-        });
-    }
-
-    // Runs alongside every spawned scan above, not after it — see
+        scan_runtime(definition, deps, build_binary_scan_options(&params.budget))
+    }));
+    // Runs alongside every scan above, not after it — see
     // `crate::probing::host::probe_winget_ownership`'s own doc comment for
     // why paying for `winget list` sequentially behind a Windows Node
     // probe would nearly triple the wall-clock cost of a plain scan.
-    let winget_ownership = if needs_winget {
-        Some(host::probe_winget_ownership(&cancel).await)
-    } else {
-        None
+    let winget_ownership = async {
+        if needs_winget {
+            Some(host::probe_winget_ownership(&cancel).await)
+        } else {
+            None
+        }
     };
-
-    let mut scans: Vec<Option<RuntimeScanResult>> = (0..definitions.len()).map(|_| None).collect();
-    while let Some(result) = scan_tasks.join_next().await {
-        let (index, scan) =
-            result.expect("a probing.runtimes scan task must not panic under normal operation");
-        scans[index] = Some(scan);
-    }
+    let (scans, winget_ownership) = tokio::join!(scans, winget_ownership);
 
     if cancel.is_cancelled() {
         return Err(cancelled_error("probing.runtimes"));
@@ -309,10 +299,7 @@ async fn handle_probe_runtimes(
 
     let probed_at_ms = now_ms();
     let mut statuses = Vec::with_capacity(definitions.len());
-    for (index, definition) in definitions.iter().enumerate() {
-        let scan = scans[index]
-            .take()
-            .expect("every spawned scan task completed above");
+    for (definition, scan) in definitions.iter().zip(scans) {
         // Only Node needs this: winget's own MSI and the nodejs.org MSI
         // are indistinguishable by path, so `system` there is ambiguous
         // in a way no other runtime's `system` is.
@@ -709,11 +696,10 @@ fn map_runtime_findings(
         .cloned()
         .map(|finding| {
             if finding.code == RuntimeFindingCode::NotFound {
-                RuntimeFinding {
-                    code: RuntimeFindingCode::CliNotInstalled,
-                    params: finding_params(&[("targetId", wire_str(&target_id))]),
-                    severity: None,
-                }
+                RuntimeFinding::new(
+                    RuntimeFindingCode::CliNotInstalled,
+                    &[("targetId", wire_str(&target_id))],
+                )
             } else {
                 finding
             }
@@ -741,14 +727,13 @@ fn append_location_findings(findings: &mut Vec<RuntimeFinding>, locations: &[Loc
         if !reported_paths.insert(path.clone()) {
             continue;
         }
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::LocationUnwritable,
-            params: finding_params(&[
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::LocationUnwritable,
+            &[
                 ("locationId", location.id.to_string()),
                 ("path", path.clone()),
-            ]),
-            severity: None,
-        });
+            ],
+        ));
     }
 }
 
@@ -813,11 +798,10 @@ async fn describe_self_agent(
 
     let mut findings = Vec::new();
     if !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -914,22 +898,20 @@ async fn describe_external_agent(
         .iter()
         .any(|finding| finding.code == RuntimeFindingCode::CliNotInstalled);
     if cli_installed && !config_home_exists {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::ConfigHomeMissing,
-            params: finding_params(&[("configHome", config_home.clone())]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::ConfigHomeMissing,
+            &[("configHome", config_home.clone())],
+        ));
     }
     if cli_installed
         && config_home_exists
         && !auth.authenticated
         && auth.auth_signal != AgentAuthSignal::Unknown
     {
-        findings.push(RuntimeFinding {
-            code: RuntimeFindingCode::NotAuthenticated,
-            params: finding_params(&[("targetId", wire_str(&target_id))]),
-            severity: None,
-        });
+        findings.push(RuntimeFinding::new(
+            RuntimeFindingCode::NotAuthenticated,
+            &[("targetId", wire_str(&target_id))],
+        ));
     }
     append_location_findings(&mut findings, &location_statuses);
 
@@ -965,46 +947,32 @@ async fn handle_probe_agent_clis(
     ));
     let definitions = select_agent_definitions(params.target_ids.as_deref())?;
 
-    let mut tasks: tokio::task::JoinSet<(usize, AgentCliStatus)> = tokio::task::JoinSet::new();
-    for (index, definition) in definitions.iter().copied().enumerate() {
-        let path_env = Arc::clone(&path_env);
-        let cancel = cancel.clone();
+    let statuses = join_all(definitions.iter().copied().map(|definition| {
         let installable = params
             .installable
             .as_ref()
             .and_then(|map| map.get(&definition.target_id()))
             .copied()
             .unwrap_or(false);
-        let budget = params.budget.clone();
-        let self_params = params.self_.clone();
-        tasks.spawn(async move {
-            let status = match definition {
+        let (path_env, cancel, params) = (&path_env, &cancel, &params);
+        async move {
+            match definition {
                 AgentCliDefinition::SelfTarget => {
-                    describe_self_agent(&path_env, &self_params).await
+                    describe_self_agent(path_env, &params.self_).await
                 }
                 AgentCliDefinition::Cli(cli) => {
-                    describe_external_agent(cli, &path_env, &cancel, installable, &budget).await
+                    describe_external_agent(cli, path_env, cancel, installable, &params.budget)
+                        .await
                 }
-            };
-            (index, status)
-        });
-    }
-
-    let mut statuses: Vec<Option<AgentCliStatus>> = (0..definitions.len()).map(|_| None).collect();
-    while let Some(result) = tasks.join_next().await {
-        let (index, status) =
-            result.expect("a probing.agent-clis task must not panic under normal operation");
-        statuses[index] = Some(status);
-    }
+            }
+        }
+    }))
+    .await;
 
     if cancel.is_cancelled() {
         return Err(cancelled_error("probing.agent-clis"));
     }
 
-    let statuses: Vec<AgentCliStatus> = statuses
-        .into_iter()
-        .map(|status| status.expect("every spawned task completed above"))
-        .collect();
     Ok(json!({ "statuses": statuses }))
 }
 
@@ -1013,6 +981,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::probing::detection::types::finding_params;
     use crate::test_support::scratch_dir;
     use mangostudio_runtime_core::serve::runtime_contract;
 
