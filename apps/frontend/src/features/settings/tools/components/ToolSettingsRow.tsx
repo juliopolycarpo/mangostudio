@@ -7,6 +7,7 @@ import type { LoadedMessages, Messages } from '@mangostudio/shared/i18n';
 import type {
   ToolSettingsDescriptor,
   ToolSettingsListResponse,
+  UpdateToolSettingsBody,
 } from '@mangostudio/shared/tool-settings';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -118,14 +119,25 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     });
   }, [descriptor]);
 
+  // Every write this row has open, for the unmount flush to wait on: the hub
+  // merges each one into the stored row, so two at once can undo each other.
+  const openWritesRef = useRef(new Set<Promise<unknown>>());
+  const writeSetting = useCallback(
+    (body: UpdateToolSettingsBody) => {
+      const write = mutateAsync({ toolName: descriptor.name, body });
+      const forget = () => openWritesRef.current.delete(write);
+      openWritesRef.current.add(write);
+      write.then(forget, forget);
+      return write;
+    },
+    [mutateAsync, descriptor.name]
+  );
+
   const handleToggle = useCallback(async () => {
     const newEnabled = !enabled;
     setEnabled(newEnabled);
     try {
-      const nextDescriptor = await mutateAsync({
-        toolName: descriptor.name,
-        body: { enabled: newEnabled },
-      });
+      const nextDescriptor = await writeSetting({ enabled: newEnabled });
       if (!isMountedRef.current) return;
       setEnabled(typeof nextDescriptor.enabled === 'boolean' ? nextDescriptor.enabled : newEnabled);
     } catch (error) {
@@ -133,7 +145,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       setEnabled(descriptor.enabled);
       toast(resolveApiErrorMessage(error, s.saveError), 'error');
     }
-  }, [enabled, mutateAsync, descriptor.name, descriptor.enabled, toast, s.saveError]);
+  }, [enabled, writeSetting, descriptor.enabled, toast, s.saveError]);
 
   const handleParamChange = useCallback((name: string, value: unknown) => {
     const saving = activeParameterSaveRef.current !== null;
@@ -153,10 +165,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     if (isMountedRef.current) setParameterSavePending(true);
 
     try {
-      const nextDescriptor = await mutateAsync({
-        toolName: descriptor.name,
-        body: { parameters: requestedParams },
-      });
+      const nextDescriptor = await writeSetting({ parameters: requestedParams });
       if (!isMountedRef.current) return;
       // The mutation updates the list before awaiting capability invalidation.
       // A later list update may have superseded its response in that interval.
@@ -185,7 +194,7 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       activeParameterSaveRef.current = null;
       if (isMountedRef.current) setParameterSavePending(false);
     }
-  }, [mutateAsync, descriptor.name, params, queryClient, toast, s.saveError]);
+  }, [writeSetting, descriptor.name, params, queryClient, toast, s.saveError]);
 
   const hasParameters = descriptor.parameterDescriptors.length > 0;
   const hasUnsavedParams = useMemo(
@@ -216,17 +225,25 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
   // subscribed to nothing ([] deps). Depending on persistParameters/params here
   // would re-run this cleanup on every keystroke and fire an immediate,
   // non-debounced save of the previous value, defeating the autosave debounce.
-  const flushInputsRef = useRef({ hasUnsavedParams, isPending, persistParameters });
-  flushInputsRef.current = { hasUnsavedParams, isPending, persistParameters };
+  const flushInputs = {
+    canSave: enabled && hasParameters,
+    params,
+    saved: parameterState.saved,
+    persistParameters,
+  };
+  const flushInputsRef = useRef(flushInputs);
+  flushInputsRef.current = flushInputs;
 
   useEffect(
     () => () => {
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
       }
-      const flushInputs = flushInputsRef.current;
-      if (!flushInputs.hasUnsavedParams || flushInputs.isPending) return;
-      void flushInputs.persistParameters();
+      const latest = flushInputsRef.current;
+      // What the hub will hold once an open save lands, not what it held before.
+      const stored = activeParameterSaveRef.current ?? latest.saved;
+      if (!latest.canSave || areToolParametersEqual(latest.params, stored)) return;
+      void Promise.allSettled(openWritesRef.current).then(() => latest.persistParameters());
     },
     []
   );
