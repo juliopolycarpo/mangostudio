@@ -1828,10 +1828,20 @@ describe('release workflow binary gate', () => {
     const workflow = readText('.github/workflows/release.yml');
     const prepare = extractJobBlock(workflow, 'prepare');
     expect(prepare).toContain('git merge-base --is-ancestor');
-    // Resolved through ci.yml's own run, never by the bare check-run name:
-    // cargo-shim.yml and release-dry-run.yml also expose a job named "Gate".
+    // Resolved through ci.yml's own run, never by a bare check-run name, which
+    // another workflow could also report.
     expect(prepare).toContain('actions/workflows/ci.yml/runs?head_sha=');
-    expect(prepare).toContain('select(.name == "Gate")');
+    // The selector must name the job ci.yml has today. A stale name matches no
+    // job, and prepare then refuses every tag.
+    const ciGate = extractJobBlock(readText('.github/workflows/ci.yml'), 'gate-unique');
+    const ciGateName = /^ {4}name: (.+)$/m.exec(ciGate)?.[1];
+    if (ciGateName === undefined) {
+      throw new Error(`expected ci.yml job gate-unique to have a name | received: ${ciGate}`);
+    }
+    const selectedJobs = [...prepare.matchAll(/select\(\.name == "([^"]*)"\)/g)].map(
+      (match) => match[1]
+    );
+    expect(selectedJobs, 'release.yml prepare: ci.yml job selected by name').toEqual([ciGateName]);
     expect(prepare).toContain('"completed:success"');
     expect(prepare).not.toContain('/check-runs');
     expect(prepare).toContain(

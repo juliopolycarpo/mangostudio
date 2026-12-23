@@ -705,9 +705,9 @@ Two repository settings sit outside the workflow and decide whether it guards an
 CI calls `.github/workflows/release-dry-run.yml` on every PR, but a cheap
 `changes` job runs the actual dry-run lanes only for PRs that touch release
 workflows, release scripts, install scripts, binary build tooling, CLI packages,
-or Dockerfiles. Its `gate` job, named `Gate`, reports the PR API context
-`Release Dry Run / Gate`; both CI gates include the reusable workflow result.
-That context is not separately required by the current main ruleset (see
+or Dockerfiles. Its `gate-unique` job reports the PR API context
+`Release Dry Run / Release Dry Run Gate`, and `CI Gate` includes the reusable
+workflow result. The main ruleset requires both contexts (see
 [`ci.md`](./ci.md#branch-protection--required-checks)). It also runs weekly as a
 drift check and can be started manually with `workflow_dispatch`. (This is
 read-only and unrelated to the [Canary channel](#canary-channel), which actually
@@ -1113,10 +1113,10 @@ Releases are tag-driven. From an up-to-date `main`:
 A tag whose commit lacks the changelog section or a lockstep version fails in
 the `prepare` job before any artifact is produced, naming the fix
 (`bun run release:prepare`). The same job refuses to release a commit that is
-not an ancestor of `origin/main` or whose aggregate **`Gate` job in `ci.yml`** did
+not an ancestor of `origin/main` or whose aggregate **`CI Gate` job in `ci.yml`** did
 not conclude `success`. It resolves `ci.yml`'s own main-push run for the commit,
-then reads that run's `Gate` job. The bare API context `Gate` is also emitted by
-Cargo Shim and Protocol CI, so the context alone does not identify the producer.
+then reads that run's `CI Gate` job: a check name alone does not identify the
+workflow that reported it.
 A tag push cannot skip that provenance gate, and a still-running gate blocks it too —
 wait for CI on main to
 go green before pushing the tag. **`workflow_dispatch`** may set
@@ -1139,7 +1139,7 @@ summary, listed here in workflow order:
 
 | Job               | What it does                                                                                                                                                                                                                                                                                                                                                                                      |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`         | Resolves the release version and source SHA, verifies versions are in lockstep with the tag and that `CHANGELOG.md` carries the release section (`check:versions --expect`), and requires the tagged commit to be a green ancestor of `origin/main` (the `Gate` job of `ci.yml`'s main-push run for that commit) unless dispatch sets `allow_unverified_source=true`.                             |
+| `prepare`         | Resolves the release version and source SHA, verifies versions are in lockstep with the tag and that `CHANGELOG.md` carries the release section (`check:versions --expect`), and requires the tagged commit to be a green ancestor of `origin/main` (the `CI Gate` job of `ci.yml`'s main-push run for that commit) unless dispatch sets `allow_unverified_source=true`.                          |
 | `build`           | Builds the cargo runtime per target (`runtime-build.yml`), cross-compiles every hub binary and stages the runtimes beside them (`build.ts`), assembles the npm distribution (`pack-npm.ts`), and uploads binary archives plus `SHA256SUMS`.                                                                                                                                                       |
 | `verify-build`    | Smoke-tests the freshly built linux-x64 archive (`smoke-binary.sh`) before any channel publishes, so a broken binary fails the release early. Gates `github-release`, `docker`, and `npm-publish`.                                                                                                                                                                                                |
 | `github-release`  | Creates the GitHub Release with its assets in one call (`publish_release`); a re-run against an already-published release verifies its assets instead of re-uploading them, since immutable releases cannot be clobbered.                                                                                                                                                                         |
@@ -1156,7 +1156,7 @@ summary, listed here in workflow order:
 
 `workflow_dispatch` accepts an explicit `version` input for a manual run; it is
 validated against the committed version the same way. Optional boolean inputs:
-`allow_unverified_source` (skip main ancestry and `ci.yml` main-push `Gate` provenance —
+`allow_unverified_source` (skip main ancestry and `ci.yml` main-push `CI Gate` provenance —
 break-glass only), `allow_legacy_cargo_token` (legacy crates.io token when OIDC
 mint fails), and `allow_legacy_npm_token` (legacy npm token when Trusted
 Publishing fails). Point the dispatch at a
@@ -1352,8 +1352,7 @@ Design notes:
   PR targeting `main`, but a cheap `changes` job skips the toolchain
   when no Rust path changed. It builds and tests the locked workspace on Linux,
   macOS and Windows at the shared Rust 1.100.0 minimum, checks Windows ARM64, and resolves the
-  excluded fuzz workspace. Its legacy `gate` job, named `Gate`, reports the bare
-  API context `Gate`; its additive job reports `Cargo Shim Gate`. See
+  excluded fuzz workspace. Its `gate-unique` job reports `Cargo Shim Gate`. See
   [`ci.md`](./ci.md#branch-protection--required-checks) for the current required contexts.
 - The `cargo-publish` release job checks crates.io before publishing and
   re-checks between retries, so workflow re-runs converge instead of failing on
