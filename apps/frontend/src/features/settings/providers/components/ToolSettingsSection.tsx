@@ -14,6 +14,7 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 interface ToolSettingsSectionProps {
   /** Null hides the field: the provider takes no output limit. */
@@ -59,10 +60,9 @@ export function ToolSettingsSection({
       {maxOutputTokensLimit !== null && (
         <SettingsRow
           label={s.maxOutputTokens}
-          hint={s.maxOutputTokensHint.replace(
-            '{limit}',
-            maxOutputTokensLimit.toLocaleString(locale)
-          )}
+          hint={formatMessage(s.maxOutputTokensHint, {
+            limit: maxOutputTokensLimit.toLocaleString(locale),
+          })}
           htmlFor="max-output-tokens"
         >
           <CommitNumberInput

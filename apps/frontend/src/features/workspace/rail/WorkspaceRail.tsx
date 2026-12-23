@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { preloadWhenIdle } from '@/lib/idle-preload';
 
@@ -387,7 +388,7 @@ function PanelDock({
             // Warm the chunk while the pointer or the keyboard is on its way to the click.
             onPointerEnter={() => panel.lazyBody?.preload()}
             onFocus={() => panel.lazyBody?.preload()}
-            aria-label={switchLabel.replace('{panel}', title)}
+            aria-label={formatMessage(switchLabel, { panel: title })}
             aria-pressed={active}
             aria-busy={panel.id === loadingPanelId}
             title={title}

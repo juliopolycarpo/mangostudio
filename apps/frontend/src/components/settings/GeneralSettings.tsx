@@ -45,6 +45,7 @@ import { Select } from '@/components/ui/Select';
 import { RerunSetupCard } from '@/features/onboarding/RerunSetupCard';
 import { WorkdirPickerDialog } from '@/features/workspace/WorkdirPickerDialog';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { modelSelectOptions } from '@/lib/model-select-options';
 import { cn } from '@/lib/utils';
@@ -267,7 +268,7 @@ export function GeneralSettings({
                   size="icon"
                   onClick={() => moveWorkspacePanel(panelId, 'up')}
                   disabled={index === 0}
-                  aria-label={workspace.sidePanelMoveUp.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelMoveUp, { panel: label })}
                 >
                   <ArrowUp size={ICON_MD} />
                 </Button>
@@ -277,14 +278,14 @@ export function GeneralSettings({
                   size="icon"
                   onClick={() => moveWorkspacePanel(panelId, 'down')}
                   disabled={index === workspaceSettings.sidePanel.panelOrder.length - 1}
-                  aria-label={workspace.sidePanelMoveDown.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelMoveDown, { panel: label })}
                 >
                   <ArrowDown size={ICON_MD} />
                 </Button>
                 <Checkbox
                   checked={isVisible}
                   onChange={(event) => setWorkspacePanelVisible(panelId, event.target.checked)}
-                  aria-label={workspace.sidePanelShow.replace('{panel}', label)}
+                  aria-label={formatMessage(workspace.sidePanelShow, { panel: label })}
                   className="ml-3"
                 />
               </div>
@@ -348,10 +349,9 @@ export function GeneralSettings({
         <SettingsSliderRow
           id="subagent-timeout"
           label={s.timeoutLabel}
-          readout={s.secondsHint.replace(
-            '{value}',
-            String(Math.round(multiAgentSettings.timeoutMs / 1000))
-          )}
+          readout={formatMessage(s.secondsHint, {
+            value: String(Math.round(multiAgentSettings.timeoutMs / 1000)),
+          })}
           min={30_000}
           max={900_000}
           step={TIMEOUT_STEP_MS}
@@ -405,10 +405,9 @@ export function GeneralSettings({
           id="chat-title-prefix-length"
           label={s.chatTitlePrefixLengthLabel}
           hint={s.chatTitlePrefixLengthDescription}
-          readout={s.chatTitlePrefixLengthHint.replace(
-            '{value}',
-            String(chatTitleSettings.promptPrefixLength)
-          )}
+          readout={formatMessage(s.chatTitlePrefixLengthHint, {
+            value: String(chatTitleSettings.promptPrefixLength),
+          })}
           min={PROMPT_PREFIX_LENGTH_MIN}
           max={PROMPT_PREFIX_LENGTH_MAX}
           value={chatTitleSettings.promptPrefixLength}
@@ -445,7 +444,7 @@ function WidthRow({
   return (
     <SettingsRow
       label={workspace.widthLabel}
-      hint={workspace.widthDefaultHint.replace('{width}', String(defaultWidth))}
+      hint={formatMessage(workspace.widthDefaultHint, { width: String(defaultWidth) })}
     >
       <div className="flex items-center gap-3">
         {isDefault ? null : (

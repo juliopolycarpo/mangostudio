@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import { useClipboard } from '@/hooks/use-clipboard';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -84,7 +85,7 @@ export function ExportServersDialog({ servers, onClose }: ExportServersDialogPro
         preview ? undefined : (
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm text-fg-muted">
-              {s.portability.selectedCount.replace('{count}', String(selected.size))}
+              {formatMessage(s.portability.selectedCount, { count: String(selected.size) })}
             </span>
             <div className="flex gap-2">
               <Button

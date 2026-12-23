@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
@@ -186,7 +187,7 @@ export function CommitForm({
         />
         {showTitleCount ? (
           <span className="pointer-events-none absolute right-3 bottom-0 flex h-8 items-center font-mono text-micro text-fg-subtle">
-            {labels.titleCount.replace('{count}', String(title.length))}
+            {formatMessage(labels.titleCount, { count: String(title.length) })}
           </span>
         ) : null}
       </div>

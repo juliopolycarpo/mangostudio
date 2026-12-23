@@ -17,6 +17,8 @@ import {
 } from '@mangostudio/shared/external-agents/values';
 import type { Messages } from '@mangostudio/shared/i18n';
 
+import { formatMessage } from '@/lib/i18n-format';
+
 type LimitsLabels = Messages['externalAgents']['limits'];
 
 /**
@@ -29,18 +31,20 @@ type LimitsLabels = Messages['externalAgents']['limits'];
  */
 function formatCompactDuration(ms: number, labels: LimitsLabels): string {
   const totalMinutes = Math.max(0, Math.round(ms / 60_000));
-  if (totalMinutes < 60) return labels.durationMinutes.replace('{count}', String(totalMinutes));
+  if (totalMinutes < 60)
+    return formatMessage(labels.durationMinutes, { count: String(totalMinutes) });
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (hours < 48) {
     return minutes > 0
-      ? labels.durationHoursMinutes
-          .replace('{hours}', String(hours))
-          .replace('{minutes}', String(minutes))
-      : labels.durationHours.replace('{count}', String(hours));
+      ? formatMessage(labels.durationHoursMinutes, {
+          hours: String(hours),
+          minutes: String(minutes),
+        })
+      : formatMessage(labels.durationHours, { count: String(hours) });
   }
   const days = Math.floor(hours / 24);
-  return labels.durationDays.replace('{count}', String(days));
+  return formatMessage(labels.durationDays, { count: String(days) });
 }
 
 export interface AccountLimitsCopy {
@@ -61,17 +65,14 @@ export function describeAccountLimits(
     const resetsAtMs = verdict.tightest.resetsAtMs;
     const body =
       resetsAtMs !== undefined && resetsAtMs > nowMs
-        ? `${labels.exhausted} · ${labels.resetsIn.replace(
-            '{duration}',
-            formatCompactDuration(resetsAtMs - nowMs, labels)
-          )}`
+        ? `${labels.exhausted} · ${formatMessage(labels.resetsIn, { duration: formatCompactDuration(resetsAtMs - nowMs, labels) })}`
         : labels.exhausted;
     return { body, low: true };
   }
 
   const remaining = Math.max(0, 100 - verdict.tightest.usedPercent);
   return {
-    body: labels.remaining.replace('{percent}', String(Math.round(remaining))),
+    body: formatMessage(labels.remaining, { percent: String(Math.round(remaining)) }),
     low: remaining <= 15,
   };
 }

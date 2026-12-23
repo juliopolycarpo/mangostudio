@@ -9,6 +9,7 @@ import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { getChatGptUsageStats } from '../api';
@@ -103,7 +104,7 @@ function UsageStatsChart({
           const percent = maxTokens > 0 ? (bucket.tokens / maxTokens) * 100 : 0;
           const day = formatDayLabel(bucket.startDate, locale);
           const tokens = formatTokenCount(bucket.tokens, locale);
-          const label = s.chatgptStatsDayTokens.replace('{date}', day).replace('{tokens}', tokens);
+          const label = formatMessage(s.chatgptStatsDayTokens, { date: day, tokens });
 
           return (
             <div
@@ -136,7 +137,7 @@ function StatsBody({
   }
 
   const streakValue = (days: number) =>
-    s.chatgptStatsStreakValue.replace('{days}', formatTokenCount(days, locale));
+    formatMessage(s.chatgptStatsStreakValue, { days: formatTokenCount(days, locale) });
 
   return (
     <div className="space-y-4">

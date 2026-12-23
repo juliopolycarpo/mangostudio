@@ -20,6 +20,7 @@ import { FIELD_CLASS } from '@/components/ui/Input';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { messageKeys } from '@/features/chat/queries';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { McpElicitationGoneError, respondMcpElicitation } from '@/services/mcp-elicitation-service';
 
 import { ChoiceButton } from './ChoiceButton';
@@ -100,7 +101,7 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
       label={title}
       action={
         <span className="terminal-chip">
-          {labels.fromServer.replace('{server}', part.serverSlug)}
+          {formatMessage(labels.fromServer, { server: part.serverSlug })}
         </span>
       }
       className="w-full max-w-(--timeline-card-max) gap-4 text-sm text-fg"

@@ -26,6 +26,7 @@ import {
 } from '@/features/external-agents/useExternalAgents';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { formatTimestamp } from '../utils';
 
@@ -70,7 +71,7 @@ export function ExternalAgentDiscoveryLog() {
                     <span className="font-mono text-micro text-fg-muted tabular-nums">
                       {formatTimestamp(agent.discovery.probedAtMs, locale)}
                       {agent.discovery.attempts > 1
-                        ? ` · ${labels.attempts.replace('{count}', String(agent.discovery.attempts))}`
+                        ? ` · ${formatMessage(labels.attempts, { count: String(agent.discovery.attempts) })}`
                         : ''}
                       {agent.discovery.failureCode ? ` · ${agent.discovery.failureCode}` : ''}
                     </span>

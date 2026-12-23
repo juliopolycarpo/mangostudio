@@ -20,6 +20,7 @@ import { FIELD_CLASS, Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useApplyPortableMcpImport, usePreviewPortableMcpImport } from '../hooks/use-mcp-servers';
@@ -355,7 +356,7 @@ function PreviewStep({
                 </p>
               </div>
               <Select
-                ariaLabel={s.portability.decisionLabel.replace('{name}', entry.name)}
+                ariaLabel={formatMessage(s.portability.decisionLabel, { name: entry.name })}
                 value={state.decision}
                 disabled={entry.status === 'invalid'}
                 onChange={(value) => onDecision(entry, value as McpPortabilityDecision)}
@@ -443,9 +444,10 @@ function PreviewStep({
 
             {state.decision === 'copy' && entry.copyName && entry.copySlug && (
               <StatusNote tone="info">
-                {s.portability.copyIdentity
-                  .replace('{name}', entry.copyName)
-                  .replace('{slug}', entry.copySlug)}
+                {formatMessage(s.portability.copyIdentity, {
+                  name: entry.copyName,
+                  slug: entry.copySlug,
+                })}
               </StatusNote>
             )}
 
@@ -455,14 +457,15 @@ function PreviewStep({
                   reference.required ? (
                     <div key={`${reference.kind}:${reference.name}`} className="space-y-1">
                       <p className="text-xs text-fg-muted">
-                        {s.portability.referenceSecretWarning.replace('{name}', reference.name)}
+                        {formatMessage(s.portability.referenceSecretWarning, {
+                          name: reference.name,
+                        })}
                       </p>
                       <Input
                         type="password"
-                        aria-label={s.portability.secretValueLabel.replace(
-                          '{name}',
-                          reference.name
-                        )}
+                        aria-label={formatMessage(s.portability.secretValueLabel, {
+                          name: reference.name,
+                        })}
                         value={
                           reference.kind === 'env'
                             ? (state.secretEnv[reference.name] ?? '')
@@ -484,7 +487,9 @@ function PreviewStep({
                       className="flex flex-wrap items-center gap-2"
                     >
                       <StatusNote tone="info">
-                        {s.portability.literalSecretWarning.replace('{name}', reference.name)}
+                        {formatMessage(s.portability.literalSecretWarning, {
+                          name: reference.name,
+                        })}
                       </StatusNote>
                       <Badge>{s.portability.redactedValue}</Badge>
                     </div>
@@ -522,18 +527,18 @@ function formatReplaceBlockedBySlug(
   template: string,
   blocker: NonNullable<McpPortabilityPreviewEntry['conflicts'][number]['replaceBlockedBySlug']>
 ): string {
-  return template.replace('{slug}', blocker.slug).replace('{holderName}', blocker.holderName);
+  return formatMessage(template, { slug: blocker.slug, holderName: blocker.holderName });
 }
 
 function SummaryStep({ summary }: { summary: McpPortabilityApplyResponse }) {
   const { t } = useI18n('settings');
   const s = t.settings.mcp.portability;
   const values = [
-    s.summaryAdded.replace('{count}', String(summary.added)),
-    s.summaryReplaced.replace('{count}', String(summary.replaced)),
-    s.summaryCopied.replace('{count}', String(summary.copied)),
-    s.summarySkipped.replace('{count}', String(summary.skipped)),
-    s.summaryInvalid.replace('{count}', String(summary.invalid)),
+    formatMessage(s.summaryAdded, { count: String(summary.added) }),
+    formatMessage(s.summaryReplaced, { count: String(summary.replaced) }),
+    formatMessage(s.summaryCopied, { count: String(summary.copied) }),
+    formatMessage(s.summarySkipped, { count: String(summary.skipped) }),
+    formatMessage(s.summaryInvalid, { count: String(summary.invalid) }),
   ];
   return (
     <Callout tone="success" title={s.summaryTitle}>

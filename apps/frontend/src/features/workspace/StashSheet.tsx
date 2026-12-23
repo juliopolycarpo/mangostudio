@@ -13,6 +13,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -137,21 +138,21 @@ export function StashSheet({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <StashAction
-                    label={labels.applyLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.applyLabel, { message: stash.message })}
                     text={labels.apply}
                     icon={<Copy size={ICON_SM} />}
                     disabled={pending}
                     onClick={() => void restore('apply', stash.index)}
                   />
                   <StashAction
-                    label={labels.popLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.popLabel, { message: stash.message })}
                     text={labels.pop}
                     icon={<ArchiveRestore size={ICON_SM} />}
                     disabled={pending}
                     onClick={() => void restore('pop', stash.index)}
                   />
                   <StashAction
-                    label={labels.dropLabel.replace('{message}', stash.message)}
+                    label={formatMessage(labels.dropLabel, { message: stash.message })}
                     text={labels.drop}
                     icon={<Trash2 size={ICON_SM} />}
                     tone="danger"

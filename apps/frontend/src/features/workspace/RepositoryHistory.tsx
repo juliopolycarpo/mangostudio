@@ -198,7 +198,7 @@ function CommitBody({
                 onOpenDiff({
                   path: file.path,
                   commit: hash,
-                  title: t.git.diff.view.replace('{path}', file.path),
+                  title: formatMessage(t.git.diff.view, { path: file.path }),
                 })
               }
               className="flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 py-1 text-left transition-colors hover:bg-fill-hover"

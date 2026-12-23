@@ -14,6 +14,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -209,7 +210,7 @@ function ProviderSettingsEditor({
       <BackToProviders label={s.backToMenu} />
       <SettingsPage
         title={providerName}
-        description={s.detailDescription.replace('{provider}', providerName)}
+        description={formatMessage(s.detailDescription, { provider: providerName })}
         actions={
           isPending ? (
             <div

@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { Callout } from '@/components/ui/Callout';
 import type { FallbackNotice } from '@/features/generation/types';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_X_CLASS } from '../lib/chat-column';
 import { ContextWarningCallout } from './ContextWarningCallout';
@@ -46,7 +47,7 @@ export function ChatFallbackNotice({ notice }: ChatFallbackNoticeProps) {
       >
         {notice.to === 'replay'
           ? t.chat.fallback.toReplay
-          : t.chat.fallback.generic.replace('{from}', notice.from).replace('{to}', notice.to)}
+          : formatMessage(t.chat.fallback.generic, { from: notice.from, to: notice.to })}
       </Callout>
     </ChatDockNotice>
   );

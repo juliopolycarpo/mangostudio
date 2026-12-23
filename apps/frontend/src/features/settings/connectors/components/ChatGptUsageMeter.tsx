@@ -3,6 +3,7 @@ import type { Messages } from '@mangostudio/shared/i18n';
 
 import { Callout } from '@/components/ui/Callout';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
 import { computeBurnPace } from '../lib/usage-pace';
@@ -31,9 +32,9 @@ function windowLabel(window: UsageWindow, fallback: string, s: ConnectorMessages
   if (window.windowMinutes === undefined) return fallback;
   const hours = window.windowMinutes / 60;
   if (hours >= 24) {
-    return s.chatgptUsageWindowDays.replace('{days}', String(Math.round(hours / 24)));
+    return formatMessage(s.chatgptUsageWindowDays, { days: String(Math.round(hours / 24)) });
   }
-  return s.chatgptUsageWindowHours.replace('{hours}', String(Math.round(hours)));
+  return formatMessage(s.chatgptUsageWindowHours, { hours: String(Math.round(hours)) });
 }
 
 function UsageWindowBar({
@@ -54,10 +55,7 @@ function UsageWindowBar({
     pace &&
     (pace.status === 'runningHot'
       ? pace.projectedExhaustionAt !== undefined && pace.projectedExhaustionAt > now
-        ? `${s.chatgptPaceRunningHot} · ${s.chatgptPaceProjected.replace(
-            '{time}',
-            formatCompactDuration(pace.projectedExhaustionAt - now)
-          )}`
+        ? `${s.chatgptPaceRunningHot} · ${formatMessage(s.chatgptPaceProjected, { time: formatCompactDuration(pace.projectedExhaustionAt - now) })}`
         : s.chatgptPaceRunningHot
       : s.chatgptPaceOnPace);
   const label = windowLabel(window, fallbackLabel, s);
@@ -66,12 +64,9 @@ function UsageWindowBar({
       <div className="flex items-baseline justify-between gap-2 text-xs text-fg-muted">
         <span>{label}</span>
         <span>
-          {s.chatgptUsageUsed.replace('{percent}', String(Math.round(percent)))}
+          {formatMessage(s.chatgptUsageUsed, { percent: String(Math.round(percent)) })}
           {showReset &&
-            ` · ${s.chatgptUsageResets.replace(
-              '{time}',
-              formatCompactDuration((window.resetsAt as number) - now)
-            )}`}
+            ` · ${formatMessage(s.chatgptUsageResets, { time: formatCompactDuration((window.resetsAt as number) - now) })}`}
           {paceLabel && (
             <>
               {' · '}
@@ -115,26 +110,24 @@ export function ChatGptUsageMeter({ usage }: { usage: ChatGptUsageSnapshot }) {
 
   const footer: string[] = [];
   if (usage.resetCredits && usage.resetCredits.availableCount > 0) {
-    let line = s.chatgptUsageResetCredits.replace(
-      '{count}',
-      String(usage.resetCredits.availableCount)
-    );
+    let line = formatMessage(s.chatgptUsageResetCredits, {
+      count: String(usage.resetCredits.availableCount),
+    });
     if (usage.resetCredits.nextExpiresAt !== undefined && usage.resetCredits.nextExpiresAt > now) {
-      line += ` · ${s.chatgptUsageResetCreditsNextExpiry.replace(
-        '{time}',
-        formatCompactDuration(usage.resetCredits.nextExpiresAt - now)
-      )}`;
+      line += ` · ${formatMessage(s.chatgptUsageResetCreditsNextExpiry, { time: formatCompactDuration(usage.resetCredits.nextExpiresAt - now) })}`;
     }
     footer.push(line);
   }
   if (usage.credits?.unlimited) {
     footer.push(s.chatgptUsageCreditsUnlimited);
   } else if (usage.credits?.balance !== undefined) {
-    footer.push(s.chatgptUsageCreditsBalance.replace('{balance}', String(usage.credits.balance)));
+    footer.push(
+      formatMessage(s.chatgptUsageCreditsBalance, { balance: String(usage.credits.balance) })
+    );
   }
   if (now - usage.capturedAt > STALE_HINT_MS) {
     footer.push(
-      s.chatgptUsageUpdated.replace('{time}', formatCompactDuration(now - usage.capturedAt))
+      formatMessage(s.chatgptUsageUpdated, { time: formatCompactDuration(now - usage.capturedAt) })
     );
   }
 

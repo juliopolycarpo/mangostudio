@@ -1,5 +1,7 @@
 import type { Messages } from '@mangostudio/shared/i18n';
 
+import { formatMessage } from '@/lib/i18n-format';
+
 type ConnectorMessages = Messages['settings']['connectors'];
 
 /** Human-readable ChatGPT plan label, falling back to the raw value for unknown plans. */
@@ -17,6 +19,6 @@ export function formatPlan(planType: string | null | undefined, s: ConnectorMess
     case '':
       return s.chatgptPlanUnknown;
     default:
-      return s.chatgptPlanCustom.replace('{plan}', planType ?? normalizedPlanType);
+      return formatMessage(s.chatgptPlanCustom, { plan: planType ?? normalizedPlanType });
   }
 }
