@@ -79,6 +79,7 @@ const openAIProvider: AIProvider = {
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
   invalidateModelCache: lifecycle.invalidateModelCache,
+  invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
   syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 

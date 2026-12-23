@@ -292,6 +292,8 @@ export interface AIProvider {
    */
   isModelListIncomplete?(userId: string): boolean;
   invalidateModelCache?(userId?: string): void;
+  /** Forgets which key each model runs on, and keeps the cached model list. */
+  invalidatePreparedRuntime?(userId?: string): void;
   syncConfigFileConnectors?(userId: string): Promise<void>;
   warmup?(req: ProviderWarmupRequest): Promise<void>;
   healthcheck?(req: ProviderHealthcheckRequest): Promise<void>;
