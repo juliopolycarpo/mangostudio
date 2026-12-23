@@ -433,7 +433,7 @@ impl VersionFloor for ConsumerVersionRequirement {
 }
 
 /// One binary [`crate::probing::detection::binary_scan::scan_runtime`]
-/// found (or the caller's configured path, probed regardless).
+/// found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInstallation {

@@ -1,10 +1,10 @@
 //! The core binary scan every runtime definition shares, mirroring
 //! `apps/shared/src/environments/detection/binary-scan.ts`'s `scanRuntime`:
-//! generate binary candidates (`PATH` entries, well-known directories, a
-//! configured path, optionally bare names), probe each with a caller-
-//! supplied version probe, bounded by a per-candidate and a total deadline
-//! and a concurrency limit, resolve symlink aliases, and attribute each
-//! installation to a version manager or `bun`/`system` by path pattern.
+//! generate binary candidates (`PATH` entries, then well-known directories),
+//! probe each with a caller-supplied version probe, bounded by a
+//! per-candidate and a total deadline and a concurrency limit, resolve
+//! symlink aliases, and attribute each installation to a version manager or
+//! `bun`/`system` by path pattern.
 //!
 //! # Why concurrency here means real tasks, not cooperative polling
 //!
@@ -73,8 +73,6 @@ pub struct RuntimeDefinition {
     /// Directories to search beyond `PATH`, given this scan's platform
     /// inputs.
     pub well_known_dirs: fn(&PathEnv) -> Vec<String>,
-    /// Also probes the bare binary name, as a final OS-resolved fallback.
-    pub include_bare_binary_names: bool,
     /// Lowercase names from [`RuntimeDefinition::binary_names`] that another
     /// vendor also installs (Cursor's `agent` is also Grok's). An unreadable
     /// `PATH` winner under one of these names may be another vendor's
@@ -131,23 +129,9 @@ struct BinaryCandidate {
     path: String,
     origin: RuntimeOrigin,
     path_index: Option<u32>,
-    /// Whether [`BinaryScanDeps::path_exists`] must confirm this candidate
-    /// before it is probed at all. `false` for a configured path (probed
-    /// unconditionally, on the theory that a caller who names one means
-    /// it) and for a bare binary name (left for the OS's own `PATH`
-    /// resolution inside the probe itself).
-    requires_existence_check: bool,
 }
 
-/// One probed candidate's outcome. The TypeScript original also has a
-/// third, `null` outcome — "ran, but produced nothing worth keeping" (an
-/// unreadable version on a definition that does not opt into
-/// [`RuntimeDefinition::keep_unparsed_version`], or a bare-name/configured
-/// candidate that never ran at all) — which this port keeps as `None` at
-/// every call site rather than as a third enum variant, so the type itself
-/// cannot represent "the value the caller must remember is not
-/// there twice" (`None` vs. a lookalike `Dropped` variant that also skips
-/// downstream processing).
+/// One probed candidate's outcome.
 #[derive(Debug, Clone)]
 enum CandidateProbeResult {
     /// The candidate is a real installation.
@@ -172,9 +156,9 @@ pub struct ProbeError;
 
 /// The filesystem/subprocess seams [`scan_runtime`] needs, mirroring
 /// `binary-scan.ts`'s `BinaryScanDeps` interface. The optional TypeScript
-/// fields (`maxConcurrency`, `probeTimeoutMs`, `totalTimeoutMs`,
-/// `configuredPath`, `configuredOnly`) are not trait methods
-/// here — they carry no I/O, so they live in [`BinaryScanOptions`] instead,
+/// fields (`maxConcurrency`, `probeTimeoutMs`, `totalTimeoutMs`) are not
+/// trait methods here — they carry no I/O, so they live in [`BinaryScanOptions`]
+/// instead,
 /// as plain data a caller constructs directly.
 pub trait BinaryScanDeps: Send + Sync + 'static {
     /// This scan's platform, home directory and environment variables.
@@ -220,17 +204,6 @@ pub struct BinaryScanOptions {
     /// candidate still waiting is reported as [`RuntimeFindingCode::ProbeTimeout`]
     /// without ever being probed.
     pub total_timeout_ms: u64,
-    /// A caller-supplied authoritative path, probed regardless of whether
-    /// it exists.
-    pub configured_path: Option<String>,
-    /// When set alongside [`BinaryScanOptions::configured_path`], no other
-    /// candidate is generated at all.
-    pub configured_only: bool,
-    /// Stops the scan once a probed version satisfies this predicate.
-    /// Candidates are handed out in `PATH` order, so every candidate ahead
-    /// of the match has already started and is still awaited — only
-    /// strictly later ones are skipped.
-    pub stop_when: Option<StopWhenPredicate>,
 }
 
 impl Default for BinaryScanOptions {
@@ -239,18 +212,9 @@ impl Default for BinaryScanOptions {
             max_concurrency: 4,
             probe_timeout_ms: None,
             total_timeout_ms: 5_000,
-            configured_path: None,
-            configured_only: false,
-            stop_when: None,
         }
     }
 }
-
-/// A `stop_when` predicate: stops the scan once a probed version
-/// satisfies it. A type alias rather than the raw trait-object type so
-/// clippy's `type_complexity` lint has one name to point at instead of
-/// spelling the bound out at every use site.
-pub type StopWhenPredicate = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 const WINDOWS_EXECUTABLE_EXTENSIONS: [&str; 4] = [".exe", ".cmd", ".bat", ".com"];
 const WINDOWS_PATHEXT_FALLBACK: &str = ".EXE;.CMD;.BAT;.COM";
@@ -347,14 +311,13 @@ fn append_directory(
             path: joined,
             origin,
             path_index,
-            requires_existence_check: true,
         });
     }
 }
 
 /// Generates every candidate [`scan_runtime`] will consider, in the order
-/// they should be probed: the configured path first, then `PATH` in shell
-/// resolution order, then well-known directories, then bare names.
+/// they should be probed: `PATH` in shell resolution order, then well-known
+/// directories.
 ///
 /// `PATH`'s index counts *every* segment split from the raw string,
 /// including an empty one from a doubled separator (`/a::/b` gives `/b`
@@ -365,26 +328,8 @@ fn append_directory(
 fn iterate_binary_candidates(
     definition: &RuntimeDefinition,
     path_env: &PathEnv,
-    options: &BinaryScanOptions,
 ) -> Vec<BinaryCandidate> {
     let mut candidates = Vec::new();
-
-    let configured_path = options
-        .configured_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty());
-    if let Some(configured) = configured_path {
-        candidates.push(BinaryCandidate {
-            path: configured.to_string(),
-            origin: RuntimeOrigin::Configured,
-            path_index: None,
-            requires_existence_check: false,
-        });
-        if options.configured_only {
-            return candidates;
-        }
-    }
 
     let names = binary_candidate_names(definition, &path_env.platform, &path_env.env);
     let list_separator = path_env.path_list_separator();
@@ -424,17 +369,6 @@ fn iterate_binary_candidates(
             None,
         );
     }
-    if definition.include_bare_binary_names {
-        for name in &names {
-            candidates.push(BinaryCandidate {
-                path: name.clone(),
-                origin: RuntimeOrigin::Path,
-                path_index: None,
-                requires_existence_check: false,
-            });
-        }
-    }
-
     candidates
 }
 
@@ -618,10 +552,7 @@ fn detect_unmanaged_source(normalized: &str) -> Option<PathSource> {
 }
 
 /// Probes one candidate, honoring both the per-candidate and the total
-/// scan deadline. Returns `None` for a candidate that ran but produced
-/// nothing worth keeping and was never required to exist in the first
-/// place (a bare name or a configured path) — see [`CandidateProbeResult`]'s
-/// docs.
+/// scan deadline.
 async fn probe_one_candidate(
     candidate: &BinaryCandidate,
     definition: &RuntimeDefinition,
@@ -629,16 +560,19 @@ async fn probe_one_candidate(
     options: &BinaryScanOptions,
     deadline: TokioInstant,
     platform: &str,
-) -> Option<CandidateProbeResult> {
+) -> CandidateProbeResult {
+    let failure = |code| {
+        CandidateProbeResult::Failure(RuntimeScanFailure {
+            code,
+            path: candidate.path.clone(),
+        })
+    };
     let now = TokioInstant::now();
     // A candidate discovered after the scan's own total budget has run out
     // is reported as timed out without ever being probed — this is the
     // deadline this module's mutation test guards.
     if now >= deadline {
-        return Some(CandidateProbeResult::Failure(RuntimeScanFailure {
-            code: RuntimeFindingCode::ProbeTimeout,
-            path: candidate.path.clone(),
-        }));
+        return failure(RuntimeFindingCode::ProbeTimeout);
     }
     let remaining = deadline.saturating_duration_since(now);
     let configured_timeout = Duration::from_millis(
@@ -657,12 +591,7 @@ async fn probe_one_candidate(
     let probed = tokio::time::timeout(timeout_duration, probe).await;
 
     let version = match probed {
-        Err(_elapsed) => {
-            return Some(CandidateProbeResult::Failure(RuntimeScanFailure {
-                code: RuntimeFindingCode::ProbeTimeout,
-                path: candidate.path.clone(),
-            }));
-        }
+        Err(_elapsed) => return failure(RuntimeFindingCode::ProbeTimeout),
         // A probe that could not even run reads the same as one that ran
         // and produced nothing — see `ProbeError`'s docs.
         Ok(Err(ProbeError)) => None,
@@ -673,14 +602,7 @@ async fn probe_one_candidate(
         .filter(|value| !value.is_empty());
 
     let Some(version) = version else {
-        return if candidate.requires_existence_check {
-            Some(CandidateProbeResult::Failure(RuntimeScanFailure {
-                code: RuntimeFindingCode::NotExecutable,
-                path: candidate.path.clone(),
-            }))
-        } else {
-            None
-        };
+        return failure(RuntimeFindingCode::NotExecutable);
     };
 
     let parsed = if definition.shares_binary_name(&candidate.path) {
@@ -694,37 +616,28 @@ async fn probe_one_candidate(
         // A definition that opts in trades the raw failure for a known
         // installation with an unreadable version: the binary answered, so
         // "not installed" would be the wrong story. One that does not opt
-        // in keeps the old failure/drop split.
+        // in reports the failure.
         if definition.keep_unparsed_version {
             let resolved = resolve_realpath(&candidate.path, deps).await;
-            return Some(CandidateProbeResult::Installation {
+            return CandidateProbeResult::Installation {
                 candidate: candidate.clone(),
                 path: resolved,
                 version: None,
-            });
+            };
         }
-        return if candidate.requires_existence_check {
-            Some(CandidateProbeResult::Failure(RuntimeScanFailure {
-                code: RuntimeFindingCode::NotExecutable,
-                path: candidate.path.clone(),
-            }))
-        } else {
-            None
-        };
+        return failure(RuntimeFindingCode::NotExecutable);
     }
 
     let resolved = resolve_realpath(&candidate.path, deps).await;
-    Some(CandidateProbeResult::Installation {
+    CandidateProbeResult::Installation {
         candidate: candidate.clone(),
         path: resolved,
         version: Some(version),
-    })
+    }
 }
 
 /// Probes `candidates` with at most `options.max_concurrency` in flight at
-/// once, stopping every candidate strictly after the first one
-/// `options.stop_when` accepts. `results[i]` is `None` for a skipped or
-/// dropped candidate, mirroring `mapWithConcurrency`'s own array of holes.
+/// once. `results[i]` belongs to `candidates[i]`.
 async fn probe_candidates_bounded(
     candidates: Arc<Vec<BinaryCandidate>>,
     definition: RuntimeDefinition,
@@ -740,7 +653,6 @@ async fn probe_candidates_bounded(
             .collect::<Vec<Option<CandidateProbeResult>>>(),
     ));
     let next_index = Arc::new(AtomicUsize::new(0));
-    let terminal_index = Arc::new(AtomicUsize::new(usize::MAX));
     let worker_count = len.min(options.max_concurrency.max(1));
 
     let mut workers = tokio::task::JoinSet::new();
@@ -750,12 +662,11 @@ async fn probe_candidates_bounded(
         let options = Arc::clone(&options);
         let results = Arc::clone(&results);
         let next_index = Arc::clone(&next_index);
-        let terminal_index = Arc::clone(&terminal_index);
         let platform = platform.clone();
         workers.spawn(async move {
             loop {
                 let index = next_index.fetch_add(1, Ordering::SeqCst);
-                if index >= candidates.len() || index > terminal_index.load(Ordering::SeqCst) {
+                if index >= candidates.len() {
                     break;
                 }
                 let candidate = candidates[index].clone();
@@ -768,15 +679,7 @@ async fn probe_candidates_bounded(
                     &platform,
                 )
                 .await;
-                let is_terminal = matches!(
-                    &result,
-                    Some(CandidateProbeResult::Installation { version: Some(version), .. })
-                        if options.stop_when.as_ref().is_some_and(|predicate| predicate(version))
-                );
-                mangostudio_runtime_core::ports::audit::lock(&results)[index] = result;
-                if is_terminal {
-                    terminal_index.fetch_min(index, Ordering::SeqCst);
-                }
+                mangostudio_runtime_core::ports::audit::lock(&results)[index] = Some(result);
             }
         });
     }
@@ -808,7 +711,7 @@ pub async fn scan_runtime(
     // into this scan's own total budget rather than getting free time
     // before the clock the probe phase is measured against even starts.
     let deadline = TokioInstant::now() + Duration::from_millis(options.total_timeout_ms);
-    let candidates = iterate_binary_candidates(definition, path_env, &options);
+    let candidates = iterate_binary_candidates(definition, path_env);
     // Each existence check is individually raced against what remains of
     // the scan's own `deadline` — not the whole pass wrapped in one
     // `tokio::time::timeout`, which would discard every candidate already
@@ -822,10 +725,6 @@ pub async fn scan_runtime(
     let mut existence_failures = Vec::new();
     let mut candidates = candidates.into_iter();
     while let Some(candidate) = candidates.next() {
-        if !candidate.requires_existence_check {
-            existence_checked.push(candidate);
-            continue;
-        }
         let remaining = deadline.saturating_duration_since(TokioInstant::now());
         if remaining.is_zero() {
             existence_failures.push(RuntimeScanFailure {
@@ -896,9 +795,7 @@ pub async fn scan_runtime(
                 // Only candidates discovered through `PATH` can win normal
                 // shell lookup. Version-manager binaries retain that
                 // provenance through `path_index`.
-                let origin = if candidate.origin == RuntimeOrigin::Configured {
-                    RuntimeOrigin::Configured
-                } else if managed_by.is_some() {
+                let origin = if managed_by.is_some() {
                     RuntimeOrigin::VersionManager
                 } else {
                     candidate.origin
@@ -1027,7 +924,6 @@ mod tests {
             },
             keep_unparsed_version: false,
             well_known_dirs: |_| Vec::new(),
-            include_bare_binary_names: false,
             shared_binary_names: &[],
             parse_shared_version: None,
             windows_powershell_script_names: &[],
@@ -1580,26 +1476,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn treats_an_authoritative_configured_binary_as_the_only_candidate() {
-        let deps = Arc::new(FakeBinaryScanDeps {
-            path_env: linux_env("/path/bin"),
-            responses: HashMap::from([("/opt/custom/node".to_string(), "v22.13.0".to_string())]),
-            ..Default::default()
-        });
-        let options = BinaryScanOptions {
-            configured_path: Some("/opt/custom/node".to_string()),
-            configured_only: true,
-            ..Default::default()
-        };
-
-        let result = scan_runtime(&node_definition(), deps, options).await;
-
-        assert_eq!(result.installations.len(), 1);
-        assert_eq!(result.installations[0].origin, RuntimeOrigin::Configured);
-        assert!(!result.installations[0].effective);
-    }
-
-    #[tokio::test]
     async fn reports_an_existing_binary_that_cannot_return_a_valid_version() {
         let deps = Arc::new(FakeBinaryScanDeps {
             path_env: linux_env("/broken/bin"),
@@ -1741,67 +1617,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn stops_probing_once_stop_when_accepts_a_candidate() {
-        let deps = Arc::new(FakeBinaryScanDeps {
-            path_env: linux_env("/a/bin:/b/bin:/c/bin"),
-            existing: HashSet::from([
-                "/a/bin/node".to_string(),
-                "/b/bin/node".to_string(),
-                "/c/bin/node".to_string(),
-            ]),
-            responses: HashMap::from([
-                ("/a/bin/node".to_string(), "v20.11.0".to_string()),
-                ("/b/bin/node".to_string(), "v22.13.0".to_string()),
-                ("/c/bin/node".to_string(), "v24.0.0".to_string()),
-            ]),
-            ..Default::default()
-        });
-        let options = BinaryScanOptions {
-            max_concurrency: 1,
-            stop_when: Some(Arc::new(|version: &str| version == "v22.13.0")),
-            ..Default::default()
-        };
-
-        let result = scan_runtime(&node_definition(), deps, options).await;
-
-        let probed: Vec<String> = result
-            .installations
-            .iter()
-            .map(|installation| installation.raw_path.clone())
-            .collect();
-        assert_eq!(
-            probed,
-            vec!["/a/bin/node".to_string(), "/b/bin/node".to_string()]
-        );
-    }
-
-    #[tokio::test]
-    async fn keeps_scanning_every_candidate_when_stop_when_is_absent() {
-        let deps = Arc::new(FakeBinaryScanDeps {
-            path_env: linux_env("/a/bin:/b/bin:/c/bin"),
-            existing: HashSet::from([
-                "/a/bin/node".to_string(),
-                "/b/bin/node".to_string(),
-                "/c/bin/node".to_string(),
-            ]),
-            responses: HashMap::from([
-                ("/a/bin/node".to_string(), "v20.11.0".to_string()),
-                ("/b/bin/node".to_string(), "v22.13.0".to_string()),
-                ("/c/bin/node".to_string(), "v24.0.0".to_string()),
-            ]),
-            ..Default::default()
-        });
-        let options = BinaryScanOptions {
-            max_concurrency: 1,
-            ..Default::default()
-        };
-
-        let result = scan_runtime(&node_definition(), deps, options).await;
-
-        assert_eq!(result.installations.len(), 3);
-    }
-
     /// Mutation test 4: delete the `now >= deadline` early return inside
     /// `probe_one_candidate` and this goes red on **call count**, not
     /// duration — the pre-fix failure, pasted verbatim from a local run
@@ -1835,7 +1650,6 @@ mod tests {
             max_concurrency: 1,
             total_timeout_ms: 100,
             probe_timeout_ms: Some(100),
-            ..Default::default()
         };
 
         let result = scan_runtime(&node_definition(), deps, options).await;
@@ -2021,7 +1835,6 @@ mod tests {
             max_concurrency: 2,
             total_timeout_ms: 100,
             probe_timeout_ms: Some(100),
-            ..Default::default()
         };
 
         scan_runtime(&node_definition(), deps, options).await;
