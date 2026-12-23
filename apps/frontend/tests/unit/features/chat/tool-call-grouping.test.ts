@@ -96,16 +96,15 @@ describe('planToolGroups', () => {
     expect(groups.get(3)).toHaveLength(2);
   });
 
-  it('marks a call pending when streaming with no result', () => {
+  it('marks a call running when streaming with no result', () => {
     const parts: MessagePart[] = [call('1', 'read_file'), result('1'), call('2', 'read_file')];
 
     const entries = planToolGroups(parts, true).groups.get(0);
 
-    expect(entries?.[0].isPending).toBe(false);
-    expect(entries?.[1].isPending).toBe(true);
+    expect(entries?.map((entry) => entry.status)).toEqual(['succeeded', 'running']);
   });
 
-  it('carries the error flag from a matching result', () => {
+  it('marks a call failed when its result is an error', () => {
     const parts: MessagePart[] = [
       call('1', 'read_file'),
       result('1', 'boom', true),
@@ -115,7 +114,6 @@ describe('planToolGroups', () => {
 
     const entries = planToolGroups(parts, false).groups.get(0);
 
-    expect(entries?.[0].isError).toBe(true);
-    expect(entries?.[1].isError).toBeUndefined();
+    expect(entries?.map((entry) => entry.status)).toEqual(['failed', 'succeeded']);
   });
 });

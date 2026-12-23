@@ -26,7 +26,6 @@ function entry(overrides: Partial<ToolCallEntry> = {}): ToolCallEntry {
     args: { path: '/home/polycarpo/a.ts' },
     result: '{"content":"a"}',
     status: 'succeeded',
-    isPending: false,
     ...overrides,
   };
 }
@@ -90,7 +89,7 @@ describe('ToolCallGroupBlock', () => {
       <ToolCallGroupBlock
         calls={[
           entry({ toolCallId: 't1' }),
-          entry({ toolCallId: 't2', isError: false, status: 'failed', result: 'denied' }),
+          entry({ toolCallId: 't2', status: 'failed', result: 'denied' }),
         ]}
       />
     );
@@ -204,10 +203,7 @@ describe('ToolCallGroupBlock', () => {
   it('shows a neutral tone when any call was cancelled and none failed', () => {
     const { container } = render(
       <ToolCallGroupBlock
-        calls={[
-          entry({ toolCallId: 't1' }),
-          entry({ toolCallId: 't2', status: 'cancelled', isPending: false }),
-        ]}
+        calls={[entry({ toolCallId: 't1' }), entry({ toolCallId: 't2', status: 'cancelled' })]}
       />
     );
 
@@ -222,10 +218,7 @@ describe('ToolCallGroupBlock', () => {
   it('shows an error tone when any call timed out', () => {
     const { container } = render(
       <ToolCallGroupBlock
-        calls={[
-          entry({ toolCallId: 't1' }),
-          entry({ toolCallId: 't2', status: 'timed_out', isError: false }),
-        ]}
+        calls={[entry({ toolCallId: 't1' }), entry({ toolCallId: 't2', status: 'timed_out' })]}
       />
     );
 
@@ -235,10 +228,7 @@ describe('ToolCallGroupBlock', () => {
   it('shows a pending tone when any call awaits user input', () => {
     const { container } = render(
       <ToolCallGroupBlock
-        calls={[
-          entry({ toolCallId: 't1' }),
-          entry({ toolCallId: 't2', status: 'awaiting_user', isPending: false }),
-        ]}
+        calls={[entry({ toolCallId: 't1' }), entry({ toolCallId: 't2', status: 'awaiting_user' })]}
       />
     );
 
