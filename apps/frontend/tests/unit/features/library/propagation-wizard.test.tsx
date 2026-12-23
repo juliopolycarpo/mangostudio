@@ -13,13 +13,15 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
+import type { PropagationApply } from '@mangostudio/shared/library';
 import { onlineManager } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 
 import { PropagationWizard } from '../../../../src/features/library/components/PropagationWizard';
-import { act, screen, within } from '../../../support/harness/render';
+import { act, flushAsyncRender, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 import { location, preview, previewEntry, sourceGroup } from './fixtures';
 
 const scenario = createFetchScenario().respondWithJson('GET', '/api/library/locations', {
@@ -210,6 +212,118 @@ describe('PropagationWizard steps', () => {
     expect(steps[0]).toHaveTextContent(en.library.wizard.stepConflict);
     expect(steps[0]).toHaveAttribute('aria-current', 'step');
     expect(screen.getByTestId('continue-button')).toBeDisabled();
+
+    own.restore();
+  });
+});
+
+const twoMachineApply: PropagationApply = {
+  partial: false,
+  backups: [
+    { environmentId: 'local', backupId: 'backup-a' },
+    { environmentId: 'wsl-ubuntu', backupId: 'backup-b' },
+  ],
+  applied: [],
+  skipped: [],
+  failed: [],
+};
+
+/** Walks a single-version propagation to its result panel. */
+async function applyToResult(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await renderWithRouter(
+    <PropagationWizard
+      resourceKeys={['skill:gh']}
+      locationIds={['agents-skills']}
+      onClose={() => undefined}
+    />
+  );
+  await user.click(await screen.findByTestId('destination-row'));
+  await user.click(screen.getByTestId('continue-button'));
+  await user.click(screen.getByTestId('apply-button'));
+  await screen.findByTestId('result-panel');
+}
+
+describe('PropagationWizard result', () => {
+  it('keeps the backups in reach when the preview after the apply fails', async () => {
+    const own = scenarioFor(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
+      body: twoMachineApply,
+    });
+    own.install();
+    // The apply invalidates the preview; only that second read fails.
+    let previewReads = 0;
+    const scenarioFetch = globalThis.fetch;
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/library/propagate/preview')) {
+        previewReads += 1;
+        if (previewReads > 1) {
+          return Promise.resolve(
+            Response.json({ error: 'injected preview failure', code: 'INTERNAL' }, { status: 500 })
+          );
+        }
+      }
+      return scenarioFetch(input, init);
+    }) as typeof fetch;
+
+    await applyToResult(userEvent.setup());
+    await waitFor(() => expect(previewReads).toBe(2));
+    await flushAsyncRender();
+
+    expect(screen.queryByTestId('library-error')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('backup-handle')).toHaveLength(2);
+
+    own.restore();
+  });
+
+  it("keeps one machine's undo confirmed when another machine's undo fails", async () => {
+    const own = scenarioFor(preview()).respondWithJson('POST', '/api/library/propagate/apply', {
+      body: twoMachineApply,
+    });
+    own.install();
+    const undoEndpoint = createFakeUndoEndpoint().install();
+    const user = userEvent.setup();
+
+    await applyToResult(user);
+    const [local, remote] = screen.getAllByTestId('backup-handle');
+    await user.click(within(local).getByTestId('undo-button'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['local']));
+    undoEndpoint.succeed('local', 'backup-a');
+    expect(await within(local).findByTestId('undo-result')).toBeInTheDocument();
+
+    await user.click(within(remote).getByTestId('undo-button'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['wsl-ubuntu']));
+    undoEndpoint.fail('wsl-ubuntu');
+    expect(await within(remote).findByText(en.library.result.undoError)).toBeInTheDocument();
+
+    expect(within(local).getByTestId('undo-result')).toBeInTheDocument();
+    expect(within(local).queryByText(en.library.result.undoError)).not.toBeInTheDocument();
+
+    own.restore();
+  });
+});
+
+describe('PropagationWizard when the machines cannot be listed', () => {
+  it('reports the failure and lets Retry ask again', async () => {
+    const own = scenarioFor(preview()).respondWithJson('GET', '/api/environments', {
+      status: 500,
+      body: { error: 'injected environments failure', code: 'INTERNAL' },
+    });
+    own.install();
+
+    await renderWithRouter(
+      <PropagationWizard
+        resourceKeys={['skill:gh']}
+        locationIds={['agents-skills']}
+        onClose={() => undefined}
+      />
+    );
+
+    expect(await screen.findByTestId('library-error')).toHaveTextContent(
+      en.library.wizard.environmentsError
+    );
+    own.respondWithJson('GET', '/api/environments', { body: [] });
+    await userEvent.click(screen.getByRole('button', { name: en.library.matrix.retry }));
+    expect(await screen.findByTestId('destination-step')).toBeInTheDocument();
 
     own.restore();
   });

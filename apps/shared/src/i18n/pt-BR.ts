@@ -2417,6 +2417,7 @@ export const messages = {
       stepReview: 'Revisar',
       stepResult: 'Resultado',
       previewError: 'Não foi possível montar a pré-visualização.',
+      environmentsError: 'Não foi possível listar suas máquinas.',
       // Diferente de `previewError`: nada falhou, não havia o que perguntar.
       // Tentar de novo só reproduziria a mesma resposta vazia.
       noDestinations: 'Nenhum local habilitado pode receber este recurso.',

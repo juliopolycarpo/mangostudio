@@ -15,12 +15,11 @@ import type {
   PropagationPreview,
   PropagationPreviewRequest,
   PropagationResolution,
-  PropagationUndo,
 } from '@mangostudio/shared/library';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { applyPropagation, previewPropagation, undoPropagation } from '../api';
+import { applyPropagation, previewPropagation } from '../api';
 import {
   buildDecisions,
   destinationKey,
@@ -30,6 +29,7 @@ import {
   type WizardStep,
 } from '../propagation';
 import { libraryKeys } from '../queries';
+import { type BackupUndoController, useBackupUndo } from './use-backup-undo';
 
 /** Stand-in while the first preview is still in flight; never mutated. */
 const EMPTY_DRAFT: WizardDraft = {
@@ -71,10 +71,7 @@ export interface PropagationController {
   readonly applyError: unknown;
   readonly result: PropagationApply | undefined;
   /** One backup set on one machine; a cross-machine apply produced several. */
-  readonly undo: (environmentId: string, backupId: string) => void;
-  readonly isUndoing: boolean;
-  readonly undoError: unknown;
-  readonly undoResult: PropagationUndo | undefined;
+  readonly backupUndo: BackupUndoController;
 }
 
 export function usePropagation(request: PropagationPreviewRequest): PropagationController {
@@ -164,11 +161,7 @@ export function usePropagation(request: PropagationPreviewRequest): PropagationC
     },
   });
 
-  const undoMutation = useMutation({
-    mutationFn: (target: { environmentId: string; backupId: string }) =>
-      undoPropagation(target.backupId, target.environmentId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.all }),
-  });
+  const backupUndo = useBackupUndo();
 
   const setResolution = useCallback(
     (
@@ -256,14 +249,6 @@ export function usePropagation(request: PropagationPreviewRequest): PropagationC
     isApplying: applyMutation.isPending,
     applyError: applyMutation.error,
     result,
-    undo: useCallback(
-      (environmentId: string, backupId: string) => {
-        undoMutation.mutate({ environmentId, backupId });
-      },
-      [undoMutation]
-    ),
-    isUndoing: undoMutation.isPending,
-    undoError: undoMutation.error,
-    undoResult: undoMutation.data,
+    backupUndo,
   };
 }

@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 
 import { ResultPanel } from '../../../../src/features/library/components/ResultPanel';
 import { render, screen } from '../../../support/harness/render';
+import { backupUndoIn } from './fixtures';
 
 const applied: PropagationApply = {
   backupId: 'backup-2026-07-27',
@@ -47,10 +48,7 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={onUndo}
+        backupUndo={{ ...backupUndoIn(), undo: onUndo }}
       />
     );
 
@@ -58,6 +56,7 @@ describe('ResultPanel', () => {
     await userEvent.click(screen.getByTestId('undo-button'));
 
     expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onUndo).toHaveBeenCalledWith({ environmentId: 'local', backupId: 'backup-2026-07-27' });
   });
 
   it('reports what the undo restored and what it left alone', () => {
@@ -79,10 +78,7 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undone}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn({ local: { status: 'done', result: undone } })}
       />
     );
 
@@ -112,10 +108,7 @@ describe('ResultPanel', () => {
             },
           ],
         }}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 
@@ -144,10 +137,7 @@ describe('ResultPanel', () => {
             },
           ],
         }}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 
@@ -160,10 +150,7 @@ describe('ResultPanel', () => {
       <ResultPanel
         environmentName={(id: string) => id}
         result={applied}
-        undoResult={undefined}
-        isUndoing={false}
-        undoError={null}
-        onUndo={() => undefined}
+        backupUndo={backupUndoIn()}
       />
     );
 

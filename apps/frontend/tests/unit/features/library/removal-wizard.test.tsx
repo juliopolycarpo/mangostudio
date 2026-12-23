@@ -9,13 +9,14 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
-import type { RemovalPreview } from '@mangostudio/shared/library';
+import type { RemovalApply, RemovalPreview } from '@mangostudio/shared/library';
 import userEvent from '@testing-library/user-event';
 
 import { RemovalWizard } from '../../../../src/features/library/components/RemovalWizard';
-import { screen } from '../../../support/harness/render';
+import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const preview: RemovalPreview = {
   previewToken: 'token',
@@ -86,6 +87,90 @@ describe('RemovalWizard after a stale rejection', () => {
     // Clicking again would send the same draft against the same refused
     // preview; "Preview again" beside the banner is the only way on.
     expect(screen.getByTestId('remove-button')).toBeDisabled();
+
+    // The fresh read can describe the same disk and carry the same token. The
+    // selection starts over, and the rows still have to answer to a click.
+    await user.click(screen.getByRole('button', { name: en.library.wizard.restale }));
+    const row = await screen.findByTestId('removal-row');
+    expect(screen.queryByTestId('stale-preview')).not.toBeInTheDocument();
+    expect(screen.getByTestId('continue-button')).toBeDisabled();
+    await user.click(row);
+    expect(screen.getByTestId('continue-button')).toBeEnabled();
+  });
+});
+
+const twoMachineRemoval: RemovalApply = {
+  partial: false,
+  backups: [
+    { environmentId: 'local', backupId: 'backup-a' },
+    { environmentId: 'wsl-ubuntu', backupId: 'backup-b' },
+  ],
+  removed: [],
+  kept: [],
+  failed: [],
+};
+
+describe('RemovalWizard with a backup on each of two machines', () => {
+  it('reports both restores when they overlap', async () => {
+    const own = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', { body: [] })
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
+      .respondWithJson('POST', '/api/library/removal/apply', { body: twoMachineRemoval })
+      .install();
+    const undoEndpoint = createFakeUndoEndpoint().install();
+    const user = userEvent.setup();
+
+    await renderWithRouter(
+      <RemovalWizard
+        resourceKeys={['skill:gh']}
+        locationIds={['claude-skills']}
+        onClose={() => undefined}
+      />
+    );
+    await user.click(await screen.findByTestId('removal-row'));
+    await user.click(screen.getByTestId('continue-button'));
+    await user.click(screen.getByTestId('remove-button'));
+
+    const [local, remote] = await screen.findAllByTestId('removal-backup-handle');
+    await user.click(within(local).getByTestId('removal-undo-button'));
+    await user.click(within(remote).getByTestId('removal-undo-button'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['local', 'wsl-ubuntu']));
+    undoEndpoint.succeed('local', 'backup-a');
+    undoEndpoint.succeed('wsl-ubuntu', 'backup-b');
+
+    expect(await within(remote).findByTestId('removal-undo-result')).toBeInTheDocument();
+    expect(await within(local).findByTestId('removal-undo-result')).toBeInTheDocument();
+
+    own.restore();
+  });
+});
+
+describe('RemovalWizard when the machines cannot be listed', () => {
+  it('reports the failure and lets Retry ask again', async () => {
+    const own = createFetchScenario()
+      .respondWithJson('GET', '/api/environments', {
+        status: 500,
+        body: { error: 'injected environments failure', code: 'INTERNAL' },
+      })
+      .respondWithJson('POST', '/api/library/removal/preview', { body: preview })
+      .install();
+
+    await renderWithRouter(
+      <RemovalWizard
+        resourceKeys={['skill:gh']}
+        locationIds={['claude-skills']}
+        onClose={() => undefined}
+      />
+    );
+
+    expect(await screen.findByTestId('library-error')).toHaveTextContent(
+      en.library.wizard.environmentsError
+    );
+    own.respondWithJson('GET', '/api/environments', { body: [] });
+    await userEvent.click(screen.getByRole('button', { name: en.library.matrix.retry }));
+    expect(await screen.findByTestId('removal-row')).toBeInTheDocument();
+
+    own.restore();
   });
 });
 

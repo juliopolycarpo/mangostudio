@@ -15,7 +15,6 @@
  * left out, which would read as not having it at all.
  */
 
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { CoreMessages } from '@mangostudio/shared/i18n';
 import type { LibraryLocationId, PropagationPreviewRequest } from '@mangostudio/shared/library';
 import { useQuery } from '@tanstack/react-query';
@@ -23,13 +22,13 @@ import { useMemo } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { resourceTitle } from '../format';
 import { usePropagation } from '../hooks/use-propagation';
+import { useWizardEnvironments } from '../hooks/use-wizard-environments';
 import {
   isNoopApply,
   pendingAcknowledgements,
@@ -44,8 +43,6 @@ import { LibraryPageState } from './LibraryPageState';
 import { ResultPanel } from './ResultPanel';
 import { ReviewStep } from './ReviewStep';
 import { WizardFrame } from './WizardFrame';
-
-const EMPTY_ENVIRONMENTS = [] as const;
 
 interface PropagationWizardProps {
   readonly resourceKeys: readonly string[];
@@ -71,45 +68,23 @@ export function PropagationWizard({
 }: PropagationWizardProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
-  const environmentsQuery = useEnvironmentEntitiesQuery();
-  const environments = environmentsQuery.data ?? EMPTY_ENVIRONMENTS;
-  const scopeEnvironmentId = environmentId ?? LOCAL_ENVIRONMENT_ID;
-
-  /**
-   * The machine the wizard was opened on, plus every other enabled one.
-   *
-   * Ordered with the current machine first so the step the user reads opens on
-   * the box they were already looking at. Disabled machines are left out
-   * entirely — they are configuration the user has switched off, not a machine
-   * that happens to be unreachable, and the two need different answers.
-   */
-  const environmentIds = useMemo(() => {
-    const ids = [scopeEnvironmentId];
-    for (const environment of environments) {
-      if (environment.enabled && !ids.includes(environment.id)) ids.push(environment.id);
-    }
-    return ids;
-  }, [environments, scopeEnvironmentId]);
-
-  const environmentName = useMemo(() => {
-    const names = new Map(environments.map((environment) => [environment.id, environment.name]));
-    return (id: string) => names.get(id) ?? id;
-  }, [environments]);
+  const machines = useWizardEnvironments(environmentId);
+  const { environmentIds, environmentName } = machines;
 
   const request = useMemo<PropagationPreviewRequest>(
     () => ({
       resourceKeys: [...resourceKeys],
-      // Empty until the environments query resolves: `environmentIds` below
-      // only reflects the full machine set once it does, and previewing
+      // Empty until the machine list loads: `environmentIds` below only
+      // reflects the full machine set once it does, and previewing
       // before that would fire a second, more expensive preview the moment
       // it lands.
-      targetLocationIds: environmentsQuery.isSuccess ? [...locationIds] : [],
-      environmentIds,
+      targetLocationIds: machines.status === 'ready' ? [...locationIds] : [],
+      environmentIds: [...environmentIds],
     }),
-    [resourceKeys, locationIds, environmentIds, environmentsQuery.isSuccess]
+    [resourceKeys, locationIds, environmentIds, machines.status]
   );
   const wizard = usePropagation(request);
-  const locationsQuery = useQuery(libraryLocationsQueryOptions(scopeEnvironmentId));
+  const locationsQuery = useQuery(libraryLocationsQueryOptions(machines.scopeEnvironmentId));
   const preview = wizard.preview;
 
   const unresolved = useMemo(
@@ -214,7 +189,7 @@ export function PropagationWizard({
         </>
       }
     >
-      {wizard.isStale && (
+      {wizard.isStale && step !== 'result' && (
         <Callout
           tone="danger"
           title={l.wizard.stale}
@@ -227,14 +202,31 @@ export function PropagationWizard({
         />
       )}
 
-      {!hasDestinations ? (
+      {/*
+        The result comes before any preview state: the apply invalidates the
+        preview, and a failed second read must not take the backups and their
+        Undo off the screen.
+      */}
+      {step === 'result' ? (
+        <ResultPanel
+          result={wizard.result}
+          backupUndo={wizard.backupUndo}
+          environmentName={environmentName}
+        />
+      ) : !hasDestinations ? (
         // Not a failure: nothing was asked, so there is nothing to retry.
         <LibraryPageState
           variant="empty"
           title={l.wizard.noDestinations}
           hint={l.wizard.noDestinationsHint}
         />
-      ) : wizard.isPreviewing && !preview ? (
+      ) : machines.status === 'error' ? (
+        <LibraryPageState
+          variant="error"
+          title={l.wizard.environmentsError}
+          onRetry={machines.refetch}
+        />
+      ) : machines.status === 'loading' || (wizard.isPreviewing && !preview) ? (
         <LibraryPageState variant="loading" />
       ) : wizard.previewError || !preview ? (
         <LibraryPageState
@@ -257,21 +249,12 @@ export function PropagationWizard({
           environmentName={environmentName}
           onToggle={wizard.toggleDestination}
         />
-      ) : step === 'review' ? (
+      ) : (
         <ReviewStep
           preview={preview}
           draft={wizard.draft}
           onSelectStrategy={wizard.setStrategy}
           onToggleAcknowledged={wizard.toggleAcknowledgement}
-        />
-      ) : (
-        <ResultPanel
-          result={wizard.result}
-          undoResult={wizard.undoResult}
-          isUndoing={wizard.isUndoing}
-          undoError={wizard.undoError}
-          environmentName={environmentName}
-          onUndo={wizard.undo}
         />
       )}
     </WizardFrame>

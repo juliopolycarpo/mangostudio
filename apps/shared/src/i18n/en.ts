@@ -960,6 +960,7 @@ export const messages: CoreMessages = {
       stepReview: 'Review',
       stepResult: 'Result',
       previewError: 'The preview could not be built.',
+      environmentsError: 'Your machines could not be listed.',
       // Distinct from `previewError`: nothing failed, there was nothing to ask
       // about. Retrying would only reproduce the same empty answer.
       noDestinations: 'No enabled location can hold this resource.',

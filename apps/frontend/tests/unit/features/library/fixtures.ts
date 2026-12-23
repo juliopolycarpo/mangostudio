@@ -21,6 +21,11 @@ import type {
   PropagationSourceGroup,
 } from '@mangostudio/shared/library';
 
+import type {
+  BackupUndoController,
+  BackupUndoState,
+} from '../../../../src/features/library/hooks/use-backup-undo';
+
 const TARGET_IDS: readonly LibraryTargetId[] = ['mangostudio', 'claude', 'codex', 'cursor'];
 
 function targetDescriptor(
@@ -166,4 +171,9 @@ export function previewEntry(
 
 export function preview(entries: PropagationPreviewEntry[] = [previewEntry()]): PropagationPreview {
   return { previewToken: 'token', stateHash: 'state', entries };
+}
+
+/** An undo controller frozen in the given state per machine; `undo` does nothing. */
+export function backupUndoIn(states: Record<string, BackupUndoState> = {}): BackupUndoController {
+  return { undo: () => undefined, stateOf: ({ environmentId }) => states[environmentId] };
 }

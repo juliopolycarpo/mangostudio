@@ -8,7 +8,7 @@
  * the same list of checkboxes that removed the duplicates.
  */
 
-import type { RemovalPreview } from '@mangostudio/shared/library';
+import type { RemovalLocation, RemovalPreview } from '@mangostudio/shared/library';
 import { TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -20,17 +20,25 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
 import { hashPrefix, resourceKeyLabel } from '../format';
-import { eliminatedGroups, lastCopyEntries, plannedRemovals, type RemovalDraft } from '../removal';
+import {
+  eliminatedGroups,
+  lastCopyEntries,
+  plannedRemovals,
+  type RemovalDraft,
+  removalKey,
+} from '../removal';
 
 interface RemovalConfirmStepProps {
   readonly preview: RemovalPreview;
   readonly draft: RemovalDraft;
+  readonly environmentName: (environmentId: string) => string;
   readonly onToggleAcknowledgement: (resourceKey: string) => void;
 }
 
 export function RemovalConfirmStep({
   preview,
   draft,
+  environmentName,
   onToggleAcknowledgement,
 }: RemovalConfirmStepProps) {
   const { t } = useI18n(libraryMessages);
@@ -40,6 +48,11 @@ export function RemovalConfirmStep({
   const lastCopies = useMemo(() => lastCopyEntries(preview, draft), [preview, draft]);
   const eliminated = useMemo(() => eliminatedGroups(preview, draft), [preview, draft]);
 
+  // The same path exists on every machine, so a row that omits the machine
+  // cannot say which copy goes.
+  const placeOf = (location: RemovalLocation) =>
+    `${environmentName(location.environmentId)} · ${location.path ?? location.locationId}`;
+
   return (
     <div className="space-y-4" data-testid="removal-confirm-step">
       <p className="text-fg text-sm">
@@ -48,12 +61,15 @@ export function RemovalConfirmStep({
 
       <ul className="space-y-2">
         {planned.map(({ entry, location }) => (
-          <li key={`${entry.resourceKey}:${location.locationId}`} data-testid="removal-summary-row">
+          <li
+            key={removalKey(entry.resourceKey, location.environmentId, location.locationId)}
+            data-testid="removal-summary-row"
+          >
             <span className="block text-fg text-sm">
               {resourceKeyLabel(entry.resourceKey, l.kinds)}
             </span>
             <span className="block break-all font-mono text-fg-muted text-micro">
-              {location.path ?? location.locationId}
+              {placeOf(location)}
             </span>
           </li>
         ))}
@@ -63,10 +79,10 @@ export function RemovalConfirmStep({
         <Callout tone="info" title={l.removal.eliminatesGroupHeading}>
           <ul className="space-y-0.5 text-xs">
             {eliminated.map(({ entry, location }) => (
-              <li key={`${entry.resourceKey}:${location.locationId}`}>
+              <li key={removalKey(entry.resourceKey, location.environmentId, location.locationId)}>
                 {formatMessage(l.removal.eliminatesGroupRow, {
                   resource: resourceKeyLabel(entry.resourceKey, l.kinds),
-                  location: location.path ?? location.locationId,
+                  location: placeOf(location),
                   hash: `${hashPrefix(location.contentHash ?? '')}…`,
                 })}
               </li>
