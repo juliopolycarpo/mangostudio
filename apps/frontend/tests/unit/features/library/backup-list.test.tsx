@@ -22,6 +22,7 @@ import { BackupList } from '../../../../src/features/library/components/BackupLi
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { createFakeUndoEndpoint } from './fake-undo-endpoint';
 
 const REMOVAL_ID = '2026-07-28T10-00-00.000Z-abc123';
 const PROPAGATION_ID = '2026-07-27T18-22-00.000Z-def456';
@@ -473,5 +474,28 @@ describe('BackupList across machines', () => {
       .getAllByTestId('backup-row')
       .find((candidate) => candidate.closest('[data-environment-id="local"]'));
     expect(within(local as HTMLElement).getByTestId('restore-backup-result')).toBeInTheDocument();
+  });
+
+  it('reports both restores when two rows overlap', async () => {
+    await renderList([set(), set({ environmentId: 'wsl-ubuntu' })]);
+    const undoEndpoint = createFakeUndoEndpoint().install();
+    const machine = (environmentId: string): HTMLElement => {
+      const section = screen
+        .getAllByTestId('backup-machine')
+        .find((candidate) => candidate.dataset.environmentId === environmentId);
+      if (!section) throw new Error(`No section rendered for machine "${environmentId}".`);
+      return section;
+    };
+
+    await userEvent.click(within(machine('local')).getByTestId('restore-backup'));
+    await userEvent.click(within(machine('wsl-ubuntu')).getByTestId('restore-backup'));
+    await waitFor(() => expect(undoEndpoint.openMachines()).toEqual(['local', 'wsl-ubuntu']));
+    undoEndpoint.fail('local');
+    undoEndpoint.succeed('wsl-ubuntu', REMOVAL_ID);
+
+    expect(
+      await within(machine('wsl-ubuntu')).findByTestId('restore-backup-result')
+    ).toBeInTheDocument();
+    expect(await within(machine('local')).findByTestId('restore-backup-error')).toBeInTheDocument();
   });
 });

@@ -8,20 +8,19 @@
  * with the safe one.
  */
 
-import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { Messages } from '@mangostudio/shared/i18n';
 import type { LibraryLocationId, RemovalPreviewRequest } from '@mangostudio/shared/library';
 import { useMemo } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
-import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { resourceTitle } from '../format';
 import { useRemoval } from '../hooks/use-removal';
+import { useWizardEnvironments } from '../hooks/use-wizard-environments';
 import { isEmptySelection, pendingAcknowledgements, type RemovalStep } from '../removal';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
@@ -29,8 +28,6 @@ import { RemovalConfirmStep } from './RemovalConfirmStep';
 import { RemovalLocationStep } from './RemovalLocationStep';
 import { RemovalResultPanel } from './RemovalResultPanel';
 import { WizardFrame } from './WizardFrame';
-
-const EMPTY_ENVIRONMENTS = [] as const;
 
 interface RemovalWizardProps {
   readonly resourceKeys: readonly string[];
@@ -51,42 +48,26 @@ export function RemovalWizard({
   const { t } = useI18n(libraryMessages);
   const l = t.library;
 
-  const environmentsQuery = useEnvironmentEntitiesQuery();
-  const environments = environmentsQuery.data ?? EMPTY_ENVIRONMENTS;
-  const scopeEnvironmentId = environmentId ?? LOCAL_ENVIRONMENT_ID;
-
-  /**
-   * Every enabled machine, the current one first.
-   *
-   * All of them, not just the one being viewed, because the last-copy guard is
-   * only honest when it can see every copy: a resource still present on another
-   * box is not about to disappear, and a scope that hid that machine would ask
-   * for an acknowledgement that misstates what is happening.
+  /*
+   * Every enabled machine, not just the one being viewed, because the last-copy
+   * guard is only honest when it can see every copy: a resource still present on
+   * another box is not about to disappear, and a scope that hid that machine
+   * would ask for an acknowledgement that misstates what is happening.
    */
-  const environmentIds = useMemo(() => {
-    const ids = [scopeEnvironmentId];
-    for (const environment of environments) {
-      if (environment.enabled && !ids.includes(environment.id)) ids.push(environment.id);
-    }
-    return ids;
-  }, [environments, scopeEnvironmentId]);
-
-  const environmentName = useMemo(() => {
-    const names = new Map(environments.map((environment) => [environment.id, environment.name]));
-    return (id: string) => names.get(id) ?? id;
-  }, [environments]);
+  const machines = useWizardEnvironments(environmentId);
+  const { environmentIds, environmentName } = machines;
 
   const request = useMemo<RemovalPreviewRequest>(
     () => ({
       resourceKeys: [...resourceKeys],
-      // Empty until the environments query resolves: `environmentIds` below
-      // only reflects the full machine set once it does, and a preview taken
+      // Empty until the machine list loads: `environmentIds` below only
+      // reflects the full machine set once it does, and a preview taken
       // before that would let an apply through having seen just this machine —
       // exactly what the last-copy guard above depends on not happening.
-      locationIds: environmentsQuery.isSuccess ? [...locationIds] : [],
-      environmentIds,
+      locationIds: machines.status === 'ready' ? [...locationIds] : [],
+      environmentIds: [...environmentIds],
     }),
-    [resourceKeys, locationIds, environmentIds, environmentsQuery.isSuccess]
+    [resourceKeys, locationIds, environmentIds, machines.status]
   );
   const wizard = useRemoval(request);
   const preview = wizard.preview;
@@ -213,10 +194,7 @@ export function RemovalWizard({
         <RemovalResultPanel
           environmentName={environmentName}
           result={wizard.result}
-          undoResult={wizard.undoResult}
-          isUndoing={wizard.isUndoing}
-          undoError={wizard.undoError}
-          onUndo={wizard.undo}
+          backupUndo={wizard.backupUndo}
         />
       ) : !hasLocations ? (
         <LibraryPageState
@@ -224,12 +202,15 @@ export function RemovalWizard({
           title={l.removal.noLocations}
           hint={l.removal.noLocationsHint}
         />
-      ) : !environmentsQuery.isSuccess ? (
-        // The preview request above is deliberately held back until this
-        // resolves, so `isPreviewing` is still false here — without this
-        // branch that reads as a failed preview instead of one not yet asked.
-        <LibraryPageState variant="loading" />
-      ) : wizard.isPreviewing && !preview ? (
+      ) : machines.status === 'error' ? (
+        <LibraryPageState
+          variant="error"
+          title={l.wizard.environmentsError}
+          onRetry={machines.refetch}
+        />
+      ) : machines.status === 'loading' || (wizard.isPreviewing && !preview) ? (
+        // The preview is held back until the machine list resolves, so
+        // `isPreviewing` alone would read as a failed preview until then.
         <LibraryPageState variant="loading" />
       ) : wizard.previewError || !preview ? (
         <LibraryPageState
@@ -246,6 +227,7 @@ export function RemovalWizard({
         />
       ) : (
         <RemovalConfirmStep
+          environmentName={environmentName}
           preview={preview}
           draft={wizard.draft}
           onToggleAcknowledgement={wizard.toggleAcknowledgement}

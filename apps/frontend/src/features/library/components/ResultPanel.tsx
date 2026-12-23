@@ -11,37 +11,25 @@
  * offline, and a single button that half-worked would be the worst outcome here.
  */
 
-import type { PropagationApply, PropagationUndo } from '@mangostudio/shared/library';
-import { Undo2 } from 'lucide-react';
+import type { PropagationApply } from '@mangostudio/shared/library';
 
-import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { libraryMessages } from '@/features/library/library-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
-import { ICON_MD } from '@/lib/icon-sizes';
 
 import { resourceKeyLabel } from '../format';
-import { InlineNote } from './InlineNote';
+import { backupTargetKey, type BackupUndoController } from '../hooks/use-backup-undo';
+import { BackupHandle } from './BackupHandle';
 import { ResultRow, ResultSection } from './ResultList';
 
 interface ResultPanelProps {
   readonly result: PropagationApply | undefined;
-  readonly undoResult: PropagationUndo | undefined;
-  readonly isUndoing: boolean;
-  readonly undoError: unknown;
+  readonly backupUndo: BackupUndoController;
   readonly environmentName: (environmentId: string) => string;
-  readonly onUndo: (environmentId: string, backupId: string) => void;
 }
 
-export function ResultPanel({
-  result,
-  undoResult,
-  isUndoing,
-  undoError,
-  environmentName,
-  onUndo,
-}: ResultPanelProps) {
+export function ResultPanel({ result, backupUndo, environmentName }: ResultPanelProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
 
@@ -128,56 +116,14 @@ export function ResultPanel({
       )}
 
       {result.backups.map((handle) => (
-        <div
-          key={`${handle.environmentId}:${handle.backupId}`}
-          className="space-y-3 rounded-md border border-stroke bg-surface p-4"
-          data-testid="backup-handle"
-          data-environment-id={handle.environmentId}
-        >
-          <p className="break-all font-mono text-fg-muted text-micro">
-            {environmentName(handle.environmentId)} ·{' '}
-            {formatMessage(l.result.backupId, { id: handle.backupId })}
-          </p>
-          {undoResult?.environmentId === handle.environmentId &&
-          undoResult.backupId === handle.backupId ? (
-            <div className="space-y-2" data-testid="undo-result">
-              <p className="text-fg text-sm">
-                {formatMessage(l.result.undone, {
-                  restored: String(undoResult.restored.length),
-                  removed: String(undoResult.removed.length),
-                })}
-              </p>
-              {undoResult.skipped.length > 0 && (
-                <InlineNote tone="info">
-                  {formatMessage(l.result.undoSkipped, {
-                    count: String(undoResult.skipped.length),
-                  })}
-                </InlineNote>
-              )}
-              <ul className="space-y-0.5">
-                {undoResult.skipped.map((skipped) => (
-                  <li key={skipped.destinationPath} className="text-fg-muted text-xs">
-                    {skipped.destinationPath} — {l.result.undoSkipReason[skipped.reason]}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => onUndo(handle.environmentId, handle.backupId)}
-              loading={isUndoing}
-              data-testid="undo-button"
-            >
-              <Undo2 size={ICON_MD} />
-              {isUndoing ? l.result.undoing : l.result.undo}
-            </Button>
-          )}
-          {undoError !== null && undoError !== undefined && (
-            <InlineNote tone="danger">{l.result.undoError}</InlineNote>
-          )}
-        </div>
+        <BackupHandle
+          key={backupTargetKey(handle)}
+          handle={handle}
+          backupUndo={backupUndo}
+          environmentName={environmentName}
+          undoLabel={l.result.undo}
+          listSkippedPaths
+        />
       ))}
     </div>
   );

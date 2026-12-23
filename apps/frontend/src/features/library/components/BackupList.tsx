@@ -25,7 +25,7 @@
  * disabled and the reason stated, which is the whole point of having an index.
  */
 
-import type { PropagationBackupSet, PropagationUndo } from '@mangostudio/shared/library';
+import type { PropagationBackupSet } from '@mangostudio/shared/library';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Archive, ArrowLeft, Pin, Server, Timer, Trash2, Undo2 } from 'lucide-react';
@@ -42,22 +42,18 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage, formatRelativeTime } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
-import { purgeBackup, undoPropagation } from '../api';
+import { purgeBackup } from '../api';
 import { resourceKeyLabel } from '../format';
+import {
+  type BackupTarget,
+  backupTargetKey,
+  type BackupUndoState,
+  useBackupUndo,
+} from '../hooks/use-backup-undo';
 import { backupUsageQueryOptions, libraryKeys } from '../queries';
 import { BackupSummary, formatBackupUsage } from './BackupSummary';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
-
-/** One set on one machine. Backup ids are minted per store, so neither half identifies a row. */
-interface BackupTarget {
-  readonly backupId: string;
-  readonly environmentId: string;
-}
-
-function targetKey(target: BackupTarget): string {
-  return `${target.environmentId}\u001f${target.backupId}`;
-}
 
 /**
  * Sets per machine, in the order the response put them.
@@ -103,12 +99,7 @@ export function BackupList() {
   // that changed since the apply, so the worst outcome is a no-op the row
   // reports. Restoring does not consume the set — the copy stays retained until
   // the user purges it.
-  const restore = useMutation({
-    mutationFn: (target: BackupTarget) => undoPropagation(target.backupId, target.environmentId),
-    // Resources are back on disk, so the matrix that said they were gone is now
-    // wrong; each set's size and pinning can move with it.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: libraryKeys.all }),
-  });
+  const restore = useBackupUndo();
 
   if (query.isPending) return <LibraryPageState variant="loading" />;
   if (query.error) {
@@ -119,9 +110,7 @@ export function BackupList() {
   const pinnedCount = usage.sets.filter((set) => set.pinned).length;
   const machines = groupByEnvironment(usage.sets);
   const pending = (target: BackupTarget) =>
-    purge.variables !== undefined && targetKey(purge.variables) === targetKey(target);
-  const restoring = (target: BackupTarget) =>
-    restore.variables !== undefined && targetKey(restore.variables) === targetKey(target);
+    purge.variables !== undefined && backupTargetKey(purge.variables) === backupTargetKey(target);
 
   return (
     <div className="space-y-4" data-testid="backup-list">
@@ -207,29 +196,17 @@ export function BackupList() {
               const target = { backupId: set.backupId, environmentId };
               return (
                 <BackupRow
-                  key={targetKey(target)}
+                  key={backupTargetKey(target)}
                   set={set}
                   locale={locale}
-                  confirming={confirming === targetKey(target)}
-                  onConfirm={() => setConfirming(targetKey(target))}
+                  confirming={confirming === backupTargetKey(target)}
+                  onConfirm={() => setConfirming(backupTargetKey(target))}
                   onCancelConfirm={() => setConfirming(null)}
                   onPurge={() => purge.mutate(target)}
-                  onRestore={() => restore.mutate(target)}
+                  onRestore={() => restore.undo(target)}
                   purgePending={purge.isPending && pending(target)}
                   purgeFailed={purge.isError && pending(target)}
-                  restorePending={restore.isPending && restoring(target)}
-                  restoreFailed={restore.isError && restoring(target)}
-                  // Keyed to the set the response names, not to the last row
-                  // clicked: the answer carries the machine and the id it acted
-                  // on, and a restore reported against the wrong row is worse
-                  // than none at all. Both halves are needed — backup ids are
-                  // minted per store, so two machines can hold the same one.
-                  result={
-                    restore.data?.backupId === set.backupId &&
-                    restore.data.environmentId === environmentId
-                      ? restore.data
-                      : undefined
-                  }
+                  restoreState={restore.stateOf(target)}
                 />
               );
             })}
@@ -252,9 +229,7 @@ interface BackupRowProps {
   readonly onRestore: () => void;
   readonly purgePending: boolean;
   readonly purgeFailed: boolean;
-  readonly restorePending: boolean;
-  readonly restoreFailed: boolean;
-  readonly result?: PropagationUndo;
+  readonly restoreState: BackupUndoState | undefined;
 }
 
 function BackupRow({
@@ -267,12 +242,12 @@ function BackupRow({
   onRestore,
   purgePending,
   purgeFailed,
-  restorePending,
-  restoreFailed,
-  result,
+  restoreState,
 }: BackupRowProps) {
   const { t } = useI18n(libraryMessages);
   const l = t.library;
+  const restorePending = restoreState?.status === 'pending';
+  const result = restoreState?.status === 'done' ? restoreState.result : undefined;
   // Stated up front rather than discovered on click. A restore reads the
   // manifest on the machine that holds the bytes, so a machine that is away and
   // a set that lost its manifest are both "this button cannot work", and a
@@ -422,7 +397,7 @@ function BackupRow({
             ` ${formatMessage(l.result.undoSkipped, { count: String(result.skipped.length) })}`}
         </p>
       )}
-      {restoreFailed && (
+      {restoreState?.status === 'failed' && (
         <InlineNote tone="danger" data-testid="restore-backup-error">
           {l.backups.restoreError}
         </InlineNote>
