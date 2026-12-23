@@ -1,13 +1,6 @@
-import { createDiagnosticLogger } from '../lib/logger';
+import { type PeriodicSweep, startPeriodicSweep } from './periodic-sweep';
 
 export const GENERATED_IMAGE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
-
-const logger = createDiagnosticLogger('generated-image-sweep');
-
-export interface GeneratedImageSweep {
-  run(): Promise<void>;
-  stop(): Promise<void>;
-}
 
 export interface GeneratedImageSweepOptions {
   /**
@@ -29,34 +22,12 @@ export interface GeneratedImageSweepOptions {
 export function startGeneratedImageSweep(
   sweep: () => Promise<unknown>,
   options: GeneratedImageSweepOptions = {}
-): GeneratedImageSweep {
-  let inFlight: Promise<void> | null = null;
-  const ready = options.after?.then(
-    () => undefined,
-    () => undefined
-  );
-
-  const run = (): Promise<void> => {
-    if (inFlight) return inFlight;
-
-    inFlight = (ready ? ready.then(sweep) : sweep())
-      .then(() => undefined)
-      .catch((error: unknown) => logger.error('sweep_failed', { error }))
-      .finally(() => {
-        inFlight = null;
-      });
-    return inFlight;
-  };
-
-  void run();
-  const timer = setInterval(() => void run(), GENERATED_IMAGE_SWEEP_INTERVAL_MS);
-  timer.unref();
-
-  return {
-    run,
-    async stop(): Promise<void> {
-      clearInterval(timer);
-      await inFlight;
-    },
-  };
+): PeriodicSweep {
+  return startPeriodicSweep({
+    scope: 'generated-image-sweep',
+    intervalMs: GENERATED_IMAGE_SWEEP_INTERVAL_MS,
+    sweep,
+    runAtStart: true,
+    after: options.after,
+  });
 }
