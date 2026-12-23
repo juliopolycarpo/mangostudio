@@ -10,11 +10,10 @@
  *   echoes a credential next to caller-chosen text is exposed to BREACH-style
  *   length attacks once compressed, and an opt-out list fails open for the next
  *   such route. See `docs/architecture/hub-runtime.md`.
- * - A plain handler value, or a JSON `Response` a route encoded itself (the chat
- *   list does) that declares a `Content-Length` between the two bounds below.
- *   Anything else, such as a stream without a length, SSE, files or the Better
- *   Auth passthrough, is left unread. Only a body that passed these checks is
- *   buffered, and at most {@link COMPRESSION_MAX_BYTES} of it.
+ * - A JSON answer, read after Elysia has checked it against the route's response
+ *   schema. Other media types (SSE, files, the Better Auth passthrough) are left
+ *   unread, and so is a body that declares more than {@link COMPRESSION_MAX_BYTES}.
+ *   The JSON body is read whole, so a route that streams JSON must not be listed.
  * - GET only (HEAD and conditional answers keep their headers), 2xx only,
  *   nothing already carrying a `Content-Encoding`, nothing marked `no-transform`.
  * - Between {@link COMPRESSION_MIN_BYTES} and {@link COMPRESSION_MAX_BYTES}.
@@ -35,7 +34,6 @@ import { Elysia } from 'elysia';
 
 import { isLoopback } from '../lib/ip-address';
 import { negotiateEncoding, varyOnAcceptEncoding } from '../server/accept-encoding';
-import { resolveStatus } from './error-negotiation';
 
 /** Below this the saving is a few hundred bytes and not worth a `Vary` split. */
 export const COMPRESSION_MIN_BYTES = 8 * 1024;
@@ -97,35 +95,9 @@ function patternMatcher(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-function isPlainJsonValue(value: unknown): value is object {
-  if (Array.isArray(value)) return true;
-  if (typeof value !== 'object' || value === null) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function headerValue(headers: Record<string, unknown>, name: string): string | undefined {
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() !== name) continue;
-    if (typeof value === 'string' || typeof value === 'number') return String(value);
-    if (Array.isArray(value)) return value.join(', ');
-  }
-  return undefined;
-}
-
 /** Weaken a strong validator: the gzip bytes are not the identity bytes it named. */
 function weakenEtag(etag: string): string {
   return etag.startsWith('W/') ? etag : `W/${etag}`;
-}
-
-/**
- * The headers of the answer: everything the route's own `Response` carried
- * (repeated `Set-Cookie` included), with only the ones this plugin owns set.
- */
-function outgoingHeaders(fromRoute: Response | null, contentType: string): Headers {
-  const outgoing = new Headers(fromRoute?.headers);
-  outgoing.set('content-type', contentType);
-  return outgoing;
 }
 
 /** A finished JSON `Response`'s declared length, or undefined when absent or not a count. */
@@ -135,108 +107,74 @@ function declaredLength(response: Response): number | undefined {
   return Number(text);
 }
 
+/** Whether a finished answer is one this plugin may encode, before its size is known. */
+function isCompressible(response: Response): boolean {
+  const { headers } = response;
+  return (
+    response.ok &&
+    response.body !== null &&
+    /^application\/json\b/i.test(headers.get('content-type') ?? '') &&
+    !headers.has('content-encoding') &&
+    !/\bno-transform\b/i.test(headers.get('cache-control') ?? '') &&
+    (declaredLength(response) ?? 0) <= COMPRESSION_MAX_BYTES
+  );
+}
+
+/** Adds `Accept-Encoding` to the answer's `Vary`, next to what is there. */
+function varyOnEncoding(headers: Headers): void {
+  const field = { vary: headers.get('vary') ?? undefined };
+  varyOnAcceptEncoding(field);
+  if (field.vary) headers.set('vary', field.vary);
+}
+
+async function compress(request: Request, response: Response): Promise<Response> {
+  if (!isCompressible(response)) return response;
+
+  // Whether this response may be encoded depends on the request's header from here on, so every
+  // cache must key on it, whichever way this request goes.
+  const { headers, status, statusText } = response;
+  varyOnEncoding(headers);
+  if (negotiateEncoding(request.headers.get('accept-encoding'), ['gzip']) !== 'gzip') {
+    return response;
+  }
+
+  const raw = new Uint8Array(await response.arrayBuffer());
+  headers.set('content-length', String(raw.byteLength));
+  if (raw.byteLength < COMPRESSION_MIN_BYTES || raw.byteLength > COMPRESSION_MAX_BYTES) {
+    return new Response(raw, { status, statusText, headers });
+  }
+
+  const etag = headers.get('etag');
+  if (etag !== null) headers.set('etag', weakenEtag(etag));
+  headers.set('content-encoding', 'gzip');
+  const packed = Bun.gzipSync(raw, { level: COMPRESSION_GZIP_LEVEL });
+  headers.set('content-length', String(packed.byteLength));
+  return new Response(packed, { status, statusText, headers });
+}
+
+/** Elysia's fetch handler; Bun passes its server, `app.handle()` passes nothing. */
+type FetchHandler = (request: Request, server?: PeerSource) => Response | Promise<Response>;
+
 export function responseCompression(options: ResponseCompressionOptions) {
   const peerAddress = options.peerAddress ?? defaultPeerAddress;
   const matchers = options.routes.map(patternMatcher);
-  // Unnamed on purpose: each mount injects its own allowlist, and Elysia
+
+  const applies = (request: Request, server: PeerSource | undefined): boolean => {
+    if (request.method !== 'GET') return false;
+    // Before the path: the default deployment is loopback and stops here.
+    const peer = peerAddress(request, server ?? null);
+    if (peer === undefined || isLoopback(peer)) return false;
+    const path = stripTrailingSlash(new URL(request.url).pathname);
+    return matchers.some((matcher) => matcher.test(path));
+  };
+
+  // `wrap`, not a `mapResponse` hook: Elysia runs that hook before it checks a handler's value
+  // against the response schema, and skips the check for a `Response`, so a body compressed there
+  // would go out unchecked. Unnamed on purpose: each mount injects its own allowlist, and Elysia
   // deduplicates named plugins.
-  return new Elysia().mapResponse(
-    'plugin',
-    async ({ request, path, server, set, responseValue }) => {
-      if (request.method !== 'GET') return undefined;
-      if (!matchers.some((matcher) => matcher.test(stripTrailingSlash(path)))) return undefined;
-
-      const fromRoute = responseValue instanceof Response ? responseValue : null;
-      if (fromRoute === null && !isPlainJsonValue(responseValue)) return undefined;
-      if (fromRoute !== null) {
-        // A route's own `Response` is read only when it is a finished JSON body.
-        const type = fromRoute.headers.get('content-type') ?? '';
-        if (!/^application\/json\b/i.test(type) || fromRoute.body === null) return undefined;
-        if (fromRoute.headers.has('content-encoding')) return undefined;
-        if (/\bno-transform\b/i.test(fromRoute.headers.get('cache-control') ?? ''))
-          return undefined;
-        // Without a length inside the band the body is never read: a stream of
-        // unknown size could be anything, and a large one is not worth buffering.
-        const length = declaredLength(fromRoute);
-        if (
-          length === undefined ||
-          length < COMPRESSION_MIN_BYTES ||
-          length > COMPRESSION_MAX_BYTES
-        )
-          return undefined;
-      }
-
-      const code = fromRoute ? fromRoute.status : (resolveStatus(responseValue, set) ?? 200);
-      if (code < 200 || code >= 300) return undefined;
-
-      const peer = peerAddress(request, server as PeerSource | null);
-      if (peer === undefined || isLoopback(peer)) return undefined;
-
-      const headers = set.headers as Record<string, unknown>;
-      if (fromRoute === null) {
-        if (headerValue(headers, 'content-encoding') !== undefined) return undefined;
-        if (/\bno-transform\b/i.test(headerValue(headers, 'cache-control') ?? '')) return undefined;
-        const type = headerValue(headers, 'content-type');
-        if (type !== undefined && !/^application\/json\b/i.test(type)) return undefined;
-      }
-
-      // Whether this response may be encoded depends on the request's header from
-      // here on, so every cache must key on it, whichever way this request goes.
-      // The route's own `Vary` (if it built a Response) joins the accumulated one.
-      const routeVary = fromRoute?.headers.get('vary');
-      if (routeVary) {
-        headers.vary = [headerValue(headers, 'vary'), routeVary].filter(Boolean).join(', ');
-      }
-      varyOnAcceptEncoding(headers);
-      if (negotiateEncoding(request.headers.get('accept-encoding'), ['gzip']) !== 'gzip') {
-        return undefined;
-      }
-
-      let raw: Uint8Array<ArrayBuffer>;
-      if (fromRoute !== null) {
-        try {
-          raw = new Uint8Array(await fromRoute.arrayBuffer());
-        } catch (cause) {
-          // The body is consumed and cannot be sent; a partial read is never
-          // forwarded. Throwing lets the hub's error handler answer a 500.
-          throw new Error(
-            `(response-compression): expected the route's JSON body to be readable | received: ${String(cause)}`,
-            { cause }
-          );
-        }
-      } else {
-        try {
-          raw = new TextEncoder().encode(JSON.stringify(responseValue)) as Uint8Array<ArrayBuffer>;
-        } catch {
-          return undefined; // Let the framework's own serializer report it.
-        }
-      }
-
-      const outgoing = outgoingHeaders(
-        fromRoute,
-        fromRoute?.headers.get('content-type') ?? 'application/json'
-      );
-      outgoing.set('vary', headerValue(headers, 'vary') as string);
-      const etag = fromRoute?.headers.get('etag') ?? headerValue(headers, 'etag');
-      const init = { status: code, statusText: fromRoute?.statusText ?? '', headers: outgoing };
-
-      if (raw.byteLength < COMPRESSION_MIN_BYTES || raw.byteLength > COMPRESSION_MAX_BYTES) {
-        // A plain value is left to Elysia's own serializer, so the identity
-        // answer is byte for byte what it would have been; that costs a second
-        // stringify, on allowlisted routes only. A route's own `Response` was
-        // read (its declared length was inside the band but the body was not),
-        // so it is rebuilt with the headers it carried and the true length.
-        if (fromRoute === null) return undefined;
-        if (etag !== undefined) outgoing.set('etag', etag);
-        outgoing.set('content-length', String(raw.byteLength));
-        return new Response(raw, init);
-      }
-
-      const packed = Bun.gzipSync(raw, { level: COMPRESSION_GZIP_LEVEL });
-      if (etag !== undefined) outgoing.set('etag', weakenEtag(etag));
-      outgoing.set('content-encoding', 'gzip');
-      outgoing.set('content-length', String(packed.byteLength));
-      return new Response(packed, init);
-    }
-  );
+  return new Elysia().wrap<FetchHandler>((fetch) => (request, server) => {
+    const answer = fetch(request, server);
+    if (!applies(request, server)) return answer;
+    return Promise.resolve(answer).then((response) => compress(request, response));
+  });
 }

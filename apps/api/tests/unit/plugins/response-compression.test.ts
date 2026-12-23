@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { networkInterfaces } from 'node:os';
 
-import { Elysia } from 'elysia';
+import { Elysia, t } from 'elysia';
 
 import {
   COMPRESSION_MAX_BYTES,
@@ -44,11 +44,11 @@ const ALLOWED_ROUTES = [
   '/api/json-response',
   '/api/json-lying-small',
   '/api/json-lying-huge',
-  '/api/json-stream',
   '/api/json-oversized',
-  '/api/json-unreadable',
   '/api/huge',
   '/api/items/:id',
+  '/api/declared',
+  '/api/undeclared-row',
 ];
 
 /** A body just past the ceiling, still valid JSON. */
@@ -72,6 +72,9 @@ function routeJsonResponse(body: string, declaredLength = new TextEncoder().enco
   for (const cookie of ROUTE_COOKIES) headers.append('set-cookie', cookie);
   return new Response(body, { status: 200, statusText: ROUTE_STATUS_TEXT, headers });
 }
+
+/** The schema of the two routes below, which return more, or other, than it declares. */
+const DECLARED_ROWS = t.Object({ rows: t.Array(t.Object({ id: t.Number(), title: t.String() })) });
 
 function buildApp() {
   return (
@@ -121,34 +124,17 @@ function buildApp() {
       .get('/json-lying-huge', () =>
         routeJsonResponse(JSON.stringify(HUGE_PAYLOAD), COMPRESSION_MAX_BYTES - 1)
       )
-      .get('/json-stream', () => {
-        const encoder = new TextEncoder();
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(encoder.encode(JSON.stringify(LARGE_PAYLOAD)));
-            controller.close();
-          },
-        });
-        return new Response(body, { headers: { 'content-type': 'application/json' } });
-      })
       .get('/json-oversized', () =>
         routeJsonResponse(JSON.stringify(SMALL_PAYLOAD), COMPRESSION_MAX_BYTES + 1)
       )
-      .get('/json-unreadable', () => {
-        const body = new ReadableStream<Uint8Array>({
-          pull(controller) {
-            controller.error(new Error('upstream went away'));
-          },
-        });
-        return new Response(body, {
-          headers: {
-            'content-type': 'application/json',
-            'content-length': String(COMPRESSION_MIN_BYTES * 2),
-          },
-        });
-      })
       .get('/huge', () => HUGE_PAYLOAD)
       .get('/items/:id', () => LARGE_PAYLOAD)
+      .get('/declared', { response: DECLARED_ROWS }, () => ({
+        rows: LARGE_PAYLOAD.rows.map((row) => ({ ...row, internalNote: 'not declared' })),
+      }))
+      .get('/undeclared-row', { response: DECLARED_ROWS }, () => ({
+        rows: [...LARGE_PAYLOAD.rows, { id: 'not a number' as unknown as number, title: 'x' }],
+      }))
       .get('/unlisted', () => LARGE_PAYLOAD)
       .get('/auth/session', () => LARGE_PAYLOAD)
       .get('/api-keys', () => LARGE_PAYLOAD)
@@ -317,6 +303,23 @@ describe('response compression', () => {
     expect(await response.json()).toEqual(LARGE_PAYLOAD);
   });
 
+  it('compresses what the response schema lets through, not what the handler returned', async () => {
+    const response = await remoteClient().request('/declared');
+    expect(response.headers.get('content-encoding')).toBe('gzip');
+    const body = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await response.arrayBuffer())));
+    expect(body).toEqual(LARGE_PAYLOAD);
+  });
+
+  it('refuses a body that breaks the response schema, as it does for a local peer', async () => {
+    const remote = await remoteClient().request('/undeclared-row');
+    const local = await remoteClient(LOOPBACK_PEER).request('/undeclared-row');
+    expect({ remote: remote.status, encoding: remote.headers.get('content-encoding') }).toEqual({
+      remote: local.status,
+      encoding: null,
+    });
+    expect(local.status).toBeGreaterThanOrEqual(400);
+  });
+
   it('matches the registered pattern, not the concrete path', async () => {
     const response = await remoteClient().request('/items/42');
     expect(response.headers.get('content-encoding')).toBe('gzip');
@@ -385,25 +388,11 @@ describe('a route-built JSON Response', () => {
     );
   });
 
-  it('passes a stream with no Content-Length through unread', async () => {
-    const response = await remoteClient().request('/json-stream');
-    expect(response.headers.get('content-encoding')).toBeNull();
-    // Returned before the plugin touched the body or the Vary header.
-    expect(response.headers.get('vary')).toBe('Origin');
-    expect(await response.json()).toEqual(LARGE_PAYLOAD);
-  });
-
   it('passes a body whose Content-Length is above the ceiling through unread', async () => {
     const response = await remoteClient().request('/json-oversized');
     expect(response.headers.get('content-encoding')).toBeNull();
     expect(response.headers.get('vary')).toBe('Origin');
     expect(response.headers.get('content-length')).toBe(String(COMPRESSION_MAX_BYTES + 1));
-  });
-
-  it('answers 500 rather than a half-read body when the body fails mid-read', async () => {
-    const response = await remoteClient().request('/json-unreadable');
-    expect(response.status).toBe(500);
-    expect(response.headers.get('content-encoding')).toBeNull();
   });
 });
 

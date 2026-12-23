@@ -254,9 +254,9 @@ only when that can pay:
   leave the host, so compression there only costs CPU. The socket peer decides, never a forwarded
   header: behind a reverse proxy or tunnel the hub sees the proxy's loopback address and sends
   identity, and the proxy owns compression. An unknown peer counts as local.
-- **What.** A `GET` with a 2xx status whose body is JSON, from a plain handler value or a JSON
-  `Response` the route encoded itself, between 8 KiB and 2 MiB, when `Accept-Encoding` allows
-  `gzip`. Browsers send `gzip, deflate` without `br` or `zstd` to a plain-HTTP address, and Bun has
+- **What.** A `GET` with a 2xx status whose body is JSON between 8 KiB and 2 MiB, when
+  `Accept-Encoding` allows `gzip`. The plugin wraps Elysia's fetch handler, so it compresses the body
+  after Elysia has checked it against the route's response schema. Browsers send `gzip, deflate` without `br` or `zstd` to a plain-HTTP address, and Bun has
   no native Brotli encoder, so gzip (`Bun.gzipSync`, level 1) is the only coding. Never
   `node:zlib`: it adds 184 KB to the binary. `Bun.gzipSync` runs on the event loop (about 3 to 4 ms for
   0.5 MB), so a body over the 2 MiB ceiling goes out as identity. A transcript page is capped at
