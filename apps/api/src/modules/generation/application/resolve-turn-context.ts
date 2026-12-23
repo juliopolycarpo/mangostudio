@@ -80,9 +80,10 @@ export interface TurnContext {
   effectiveSystemPrompt: string | undefined;
   /**
    * The system prompt before the sections that differ between turns: the
-   * first-turn rule files and the todo list. Used for the continuation hash,
-   * because hashing them would degrade stateful continuation to replay on the
-   * second turn and on nearly every turn of agent work.
+   * first-turn rule files, the Create images hint and the todo list. Used for
+   * the continuation hash, because hashing them would degrade stateful
+   * continuation to replay on the second turn, around every turn that asks for
+   * an image, and on nearly every turn of agent work.
    */
   continuationSystemPrompt: string | undefined;
   /** The user's rule files for this turn; the caller wraps the user prompt with them. */
@@ -147,18 +148,8 @@ export async function resolveTurnContext(
     isFirstTurn:
       input.promptSettings !== undefined && !(await chatHasUserMessage(input.chatId, db)),
   });
-  let effectiveSystemPrompt = promptRules.stableSystemPrompt;
-  if (
-    provider.generateAgentTurnStream &&
-    input.toolIntent === 'image_generation_requested' &&
-    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
-  ) {
-    const hint =
-      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
-    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
-  }
-  effectiveSystemPrompt = appendWorkdirPromptSection(
-    effectiveSystemPrompt,
+  let effectiveSystemPrompt = appendWorkdirPromptSection(
+    promptRules.stableSystemPrompt,
     workdir,
     Boolean(workdirPolicy?.restricted)
   );
@@ -173,6 +164,15 @@ export async function resolveTurnContext(
     effectiveSystemPrompt = effectiveSystemPrompt
       ? `${effectiveSystemPrompt}\n\n${promptRules.firstTurnSystemRules}`
       : promptRules.firstTurnSystemRules;
+  }
+  if (
+    provider.generateAgentTurnStream &&
+    input.toolIntent === 'image_generation_requested' &&
+    allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
+  ) {
+    const hint =
+      'The user explicitly clicked Create images for this turn. Use the image generation tool when appropriate.';
+    effectiveSystemPrompt = effectiveSystemPrompt ? `${effectiveSystemPrompt}\n\n${hint}` : hint;
   }
   effectiveSystemPrompt = await appendTodosPromptSection(
     db,

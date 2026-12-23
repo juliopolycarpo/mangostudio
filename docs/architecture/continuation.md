@@ -133,13 +133,15 @@ The fallback lifecycle has four phases.
 
 The hash covers only the text that is the same on every turn
 (`continuationSystemPrompt`): the agent's prompt, the rule files sent every turn, the
-Create images hint, the working folder and the skills. Two sections are sent but not hashed,
-because they differ between turns by design:
+working folder and the skills. Three sections are sent but not hashed, because they differ
+between turns by design:
 
 - rule files set to "Send only in first prompt" with the system role;
+- the Create images hint, sent only with the turn that asked for an image;
 - the chat's todo list.
 
-Hashing a first-turn rule would drop the cursor on the second turn of every chat. Editing a
+Hashing a first-turn rule would drop the cursor on the second turn of every chat. Hashing the
+Create images hint would drop it twice, on the turn that uses it and on the next one. Editing a
 rule file that is sent every turn does change the hash, so the next turn replays with the
 new text. The runner and every provider adapter hash the same base through
 `computeContinuationPromptHash`.

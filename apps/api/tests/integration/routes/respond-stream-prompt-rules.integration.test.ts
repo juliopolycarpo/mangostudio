@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
+import type { ToolIntent } from '@mangostudio/shared/generation';
 import type { PromptSettings, RuleFileSetting } from '@mangostudio/shared/prompt-rules';
 
 import { getDb } from '../../../src/db/database';
@@ -97,10 +98,11 @@ function settingsWith(rule: Partial<RuleFileSetting>): PromptSettings {
 /** Sends one turn; returns what the provider received and what the client was streamed. */
 async function runTurn(
   prompt: string,
-  promptSettings: PromptSettings
+  promptSettings: PromptSettings,
+  toolIntent?: ToolIntent
 ): Promise<{ request: AgentTurnRequest; events: Array<Record<string, unknown>> }> {
   const response = await app.handle(
-    buildRespondStreamRequest({ chatId, prompt, model: 'test-model', promptSettings })
+    buildRespondStreamRequest({ chatId, prompt, model: 'test-model', promptSettings, toolIntent })
   );
   const events = await new SseRecorder(response).finish();
   const request = requests.at(-1);
@@ -186,5 +188,22 @@ describe('rule files on text turns', () => {
 
     const { messages } = await listByChatId(chatId, {}, getDb());
     expect(messages.find((message) => message.role === 'user')?.text).toBe('One');
+  });
+});
+
+describe('the Create images hint on text turns', () => {
+  it('is sent only with the turn that asked for it and keeps the cursor around it', async () => {
+    const settings = DEFAULT_APP_SETTINGS.promptSettings;
+    const hint = 'The user explicitly clicked Create images for this turn.';
+    await runTurn('One', settings);
+    const hinted = await runTurn('Two', settings, 'image_generation_requested');
+    const after = await runTurn('Three', settings);
+
+    expect(hinted.request.systemPrompt).toContain(hint);
+    expect(after.request.systemPrompt ?? '').not.toContain(hint);
+    expect([cursorOf(hinted.request), cursorOf(after.request)]).toEqual(['resp_1', 'resp_2']);
+    expect(
+      [...hinted.events, ...after.events].filter((event) => event.type === 'fallback_notice')
+    ).toEqual([]);
   });
 });
