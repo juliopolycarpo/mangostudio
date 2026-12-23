@@ -25,13 +25,9 @@ use crate::ports::exclusivity::{
     CallExclusivity, EffectClaim, ProcessBlockingEffects, UpdateActivity, UpdateExclusivityTracker,
 };
 use crate::registry::Registry;
-use crate::runtime_home::{
-    RuntimeSlot, slot_dir, slot_version_binary_path, write_runtime_slot_config,
-};
-use crate::slot_publish::{
-    activate_slot_current, prune_slot_versions, publish_slot_binary, restore_slot_current,
-    sweep_abandoned_stages,
-};
+use crate::runtime_home::{RuntimeSlot, slot_dir};
+use crate::slot_activation::{ActivationError, PublishedVersion, activate_and_record};
+use crate::slot_publish::{publish_slot_binary, sweep_abandoned_stages};
 use crate::slot_update_lock::SlotUpdateLock;
 use crate::update_transfer::{
     BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin, refusal,
@@ -449,36 +445,19 @@ impl UpdateService {
         let slot_dir = slot_dir(self.slot, &self.mango_home);
         publish_slot_binary(&slot_dir, &begin.version, verified.path())
             .map_err(|error| io_error("publish runtime update binary", error))?;
-        let previous = activate_slot_current(&slot_dir, &begin.version)
-            .map_err(|error| io_error("activate runtime update version", error))?;
-        let binary = slot_version_binary_path(self.slot, &begin.version, &self.mango_home);
-        let updates = [
-            ("version", Some(Value::String(begin.version.clone()))),
-            (
-                "binaryPath",
-                Some(Value::String(binary.to_string_lossy().into_owned())),
-            ),
-            ("digest", Some(Value::String(begin.digest.clone()))),
-            ("sourceSha", begin.source_sha.clone().map(Value::String)),
-        ];
-        if let Err(error) = write_runtime_slot_config(self.slot, &self.mango_home, &updates) {
-            if let Err(restore_error) = restore_slot_current(&slot_dir, previous.as_deref()) {
-                return Err(RemoteError::new(
-                    codes::INTERNAL,
-                    format!(
-                        "Runtime update {id} could not write runtime.json ({error}) and could not restore current ({restore_error}); inspect {} before retrying.",
-                        slot_dir.display()
-                    ),
-                ));
-            }
-            return Err(RemoteError::new(
-                codes::INTERNAL,
-                format!(
-                    "Runtime update {id} could not write runtime.json ({error}); restored the previous current pointer."
-                ),
-            ));
-        }
-        let _ = prune_slot_versions(&slot_dir, &begin.version, previous.as_deref());
+        let published = PublishedVersion {
+            version: &begin.version,
+            digest: &begin.digest,
+            source_sha: begin.source_sha.as_deref(),
+        };
+        activate_and_record(self.slot, &self.mango_home, &published).map_err(
+            |error| match error {
+                ActivationError::Activate(error) => {
+                    io_error("activate runtime update version", error)
+                }
+                error => RemoteError::new(codes::INTERNAL, format!("Runtime update {id} {error}")),
+            },
+        )?;
         if supervised {
             self.restart_pending.store(true, Ordering::SeqCst);
         }
@@ -632,6 +611,8 @@ mod tests {
     use crate::ports::audit::NoopAudit;
     use crate::ports::authorization::Authorization;
     use crate::ports::clock::SystemClock;
+    #[cfg(unix)]
+    use crate::slot_publish::activate_slot_current;
     use crate::slot_publish::read_slot_current;
 
     struct GrantsUpdate;
