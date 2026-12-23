@@ -4,26 +4,8 @@
 //! bounded rotation, a bounded in-memory buffer for a line a write could
 //! not yet land, and a sidecar `.error` file naming the last write failure.
 //!
-//! # Why `AuditEntry` still carries no `params`
-//!
-//! [`crate::ports::audit`]'s own module docs already give the reason for
-//! leaving `params` off [`crate::ports::audit::AuditEntry`]. The
-//! filesystem and command method groups now exist, but the params
-//! whitelist has not been designed against them yet, so the field stays
-//! off. [`redact::redact_credential_shapes`] is built and tested here
-//! ahead of that because TypeScript's `summarizeAuditArgs` is two things,
-//! not one — a fixed whitelist of known-safe parameter keys (`path`,
-//! `command`, `cols`, …), which is genuinely params-shape-aware and still
-//! has no real caller in this crate, and the credential-shape redaction
-//! pass applied to whatever survives that whitelist, which is not
-//! params-shape-aware at all. Building the whitelist blind, with no real
-//! method params to check it against, would risk exactly the leak this
-//! crate's other seams (`panic::catch_panics`, the masked result check) exist to
-//! prevent; the redaction pass has no such dependency and is mirrored in
-//! full. The change that designs that whitelist against the implemented
-//! filesystem and command params also adds `params` to `AuditEntry`.
-
-pub mod redact;
+//! Entries carry no `params`; [`crate::ports::audit`]'s module docs give the
+//! reason.
 
 use std::collections::VecDeque;
 use std::future::Future;
