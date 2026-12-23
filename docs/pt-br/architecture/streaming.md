@@ -105,7 +105,7 @@ const request: RespondStreamBody = {
 };
 ```
 
-Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `systemPrompt`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`.
+Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`. `systemPrompt` é aceito para clientes antigos e ignorado: a base é o prompt do próprio agente.
 
 **Validações prévias** que retornam erro HTTP antes dos headers SSE:
 

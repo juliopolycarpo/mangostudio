@@ -121,7 +121,6 @@ interface UseTextGenerationOptions {
    * resolved.
    */
   isModelResolving?: boolean;
-  systemPrompt: string;
   promptSettings?: PromptSettings;
   optimistic: ReturnType<typeof useOptimisticMessages>;
   thinkingEnabled: boolean;
@@ -311,7 +310,6 @@ export function useTextGeneration({
   chats,
   getActiveModel,
   isModelResolving = false,
-  systemPrompt,
   promptSettings,
   optimistic,
   thinkingEnabled,
@@ -732,7 +730,6 @@ export function useTextGeneration({
                   prompt,
                   attachmentIds,
                   model,
-                  systemPrompt: systemPrompt || undefined,
                   promptSettings,
                   thinkingEnabled,
                   reasoningEffort,
@@ -904,7 +901,6 @@ export function useTextGeneration({
       chats,
       getActiveModel,
       isModelResolving,
-      systemPrompt,
       promptSettings,
       t,
       appendOptimisticMessages,

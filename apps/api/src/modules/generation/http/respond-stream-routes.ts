@@ -251,7 +251,6 @@ async function respondStream(
         prompt: reservedRecovery?.effectivePrompt ?? body.prompt,
         attachmentIds,
         model: resolvedModel.modelId,
-        systemPrompt: body.systemPrompt,
         promptSettings: body.promptSettings,
         thinkingEnabled: body.thinkingEnabled ?? body.thinkingVisibility !== 'off',
         reasoningEffort: body.reasoningEffort,

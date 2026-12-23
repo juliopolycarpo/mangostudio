@@ -161,7 +161,6 @@ function TodoStreamHarness({ chatId }: { chatId: string }) {
       loadChats: jest.fn(),
     } as unknown as GenerationOptions['chats'],
     getActiveModel: () => 'test-model',
-    systemPrompt: '',
     optimistic: {
       appendOptimisticMessages: jest.fn(),
       updateOptimisticMessage: jest.fn(),

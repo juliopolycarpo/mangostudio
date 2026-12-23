@@ -169,7 +169,6 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
       loadChats: jest.fn().mockResolvedValue(undefined),
     } as unknown as TextGenerationProps['chats'],
     getActiveModel: () => 'test-model',
-    systemPrompt: '',
     optimistic: {
       appendOptimisticMessages,
       updateOptimisticMessage,
