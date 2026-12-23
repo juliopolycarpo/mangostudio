@@ -35,13 +35,11 @@ export const AgentSourceSchema = Type.Union([
 
 export const AgentMetadataSchema = Type.Record(Type.String(), Type.Unknown());
 
-export const AgentProfileSchema = Type.Object({
-  id: AgentIdSchema,
+/** What a user writes about an agent; the profile adds its identity and origin. */
+const editableAgentProfileFields = {
   name: Type.String({ minLength: 1 }),
   description: Type.String(),
-  kind: AgentKindSchema,
   role: AgentRoleSchema,
-  source: AgentSourceSchema,
   systemPrompt: Type.String(),
   model: Type.Optional(Type.String({ minLength: 1 })),
   thinkingEnabled: Type.Optional(Type.Boolean()),
@@ -53,28 +51,20 @@ export const AgentProfileSchema = Type.Object({
   toolsEnabled: Type.Boolean(),
   subagentIds: ReadonlyArraySchema(AgentIdSchema),
   metadata: AgentMetadataSchema,
+};
+
+export const AgentProfileSchema = Type.Object({
+  id: AgentIdSchema,
+  kind: AgentKindSchema,
+  source: AgentSourceSchema,
+  ...editableAgentProfileFields,
 });
 
 export const AgentProfileListResponseSchema = Type.Object({
   agents: Type.Array(AgentProfileSchema),
 });
 
-export const AgentProfileUpsertBodySchema = Type.Object({
-  name: Type.String({ minLength: 1 }),
-  description: Type.String(),
-  role: AgentRoleSchema,
-  systemPrompt: Type.String(),
-  model: Type.Optional(Type.String({ minLength: 1 })),
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  toolNames: ReadonlyArraySchema(Type.String({ minLength: 1 })),
-  toolsEnabled: Type.Boolean(),
-  subagentIds: ReadonlyArraySchema(AgentIdSchema),
-  metadata: AgentMetadataSchema,
-});
+export const AgentProfileUpsertBodySchema = Type.Object(editableAgentProfileFields);
 
 export const CreateAgentProfileBodySchema = Type.Intersect([
   AgentProfileUpsertBodySchema,
