@@ -29,12 +29,11 @@ import { environmentRepository } from '../../modules/environments/infrastructure
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import { getRuntimeClient } from '../runtime-client/runtime-connection-manager';
 import { createPendingElicitation } from './elicitation-registry';
-import { readMcpHeaders } from './header-secrets';
+import { mcpEnvSecrets, mcpHeaderSecrets } from './mcp-secret-bundle';
 import {
   assertSecretsMayReachEnvironment,
   type McpSecretTransportTarget,
 } from './secret-transport-guard';
-import { readMcpSecretEnv } from './stdio-env-secrets';
 import {
   type McpClientHandle,
   McpConnectionError,
@@ -122,10 +121,10 @@ async function readSecrets(
   options: ConnectMcpClientOptions
 ): Promise<RuntimeMcpSecrets> {
   if (config.transport === 'stdio') {
-    const env = await (options.resolveSecretEnv ?? readMcpSecretEnv)(config.id);
+    const env = await (options.resolveSecretEnv ?? mcpEnvSecrets.read)(config.id);
     return Object.keys(env).length > 0 ? { env } : {};
   }
-  const headers = await (options.resolveHeaders ?? readMcpHeaders)(config.id);
+  const headers = await (options.resolveHeaders ?? mcpHeaderSecrets.read)(config.id);
   return Object.keys(headers).length > 0 ? { headers } : {};
 }
 

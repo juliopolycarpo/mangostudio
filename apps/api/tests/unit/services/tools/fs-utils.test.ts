@@ -9,6 +9,7 @@ import {
   expandHome,
   getRequiredPathArg,
   normalizePathList,
+  normalizePathValidationSettings,
   normalizeStringList,
   PathAccessError,
   resolveAndValidatePath,
@@ -83,6 +84,50 @@ describe('normalizePathList', () => {
     expect(
       normalizePathList([{ path: ' /tmp ', enabled: true }, 42, { path: '', enabled: false }])
     ).toEqual([{ path: '/tmp', enabled: true }]);
+  });
+});
+
+describe('normalizePathValidationSettings', () => {
+  it('returns empty arrays by default', () => {
+    const settings = normalizePathValidationSettings({});
+    expect(settings.allowedPaths).toEqual([]);
+    expect(settings.deniedPaths).toEqual([]);
+  });
+
+  it('normalizes path list parameters', () => {
+    const settings = normalizePathValidationSettings({
+      allowedPaths: [
+        { path: '/home', enabled: true },
+        { path: '/tmp', enabled: false },
+      ],
+      deniedPaths: [
+        { path: '/etc', enabled: true },
+        { path: '/root', enabled: true },
+      ],
+    });
+    expect(settings.allowedPaths).toEqual([
+      { path: '/home', enabled: true },
+      { path: '/tmp', enabled: false },
+    ]);
+    expect(settings.deniedPaths).toEqual([
+      { path: '/etc', enabled: true },
+      { path: '/root', enabled: true },
+    ]);
+  });
+
+  it('normalizes legacy string list parameters for backward compatibility', () => {
+    const settings = normalizePathValidationSettings({
+      allowedPaths: ['/home', '/tmp'],
+      deniedPaths: '/etc\n/root',
+    });
+    expect(settings.allowedPaths).toEqual([
+      { path: '/home', enabled: true },
+      { path: '/tmp', enabled: true },
+    ]);
+    expect(settings.deniedPaths).toEqual([
+      { path: '/etc', enabled: true },
+      { path: '/root', enabled: true },
+    ]);
   });
 });
 

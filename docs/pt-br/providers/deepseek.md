@@ -25,7 +25,7 @@ O DeepSeek suporta modos de thinking pelos modelos `deepseek-reasoner` e `deepse
 ### Ciclo de vida de `reasoning_content`
 
 1. **Durante o streaming** — Eventos `reasoning_delta` são emitidos enquanto o modelo pensa.
-2. **Nos loops de tools** — O `reasoning_content` acumulado **precisa** ser incluído na mensagem do assistente devolvida ao provedor na iteração seguinte. Omitir isso causa erros HTTP 400. `message-mapper.ts` passa esse campo explicitamente ao construir loop messages.
+2. **Nos loops de tools** — O `reasoning_content` acumulado **precisa** ser incluído na mensagem do assistente devolvida ao provedor na iteração seguinte. Omitir isso causa erros HTTP 400. `openai/stateless-chat-turn.ts` passa esse campo explicitamente ao construir loop messages.
 3. **Após a conclusão do turno** — `reasoning_content` é removido da mensagem final quando não há tool calls pendentes. Nunca é persistido em `messages.content` nem carregado entre turnos do usuário, preservando a estabilidade do prefixo para cache hits.
 
 ### Mapeamento De `ReasoningEffort`
@@ -53,8 +53,6 @@ Write reasoning in the same language as the user message.
 O DeepSeek suporta prompt caching automático. Comportamento do cache:
 
 - **Todos os modelos** reportam `promptCaching: true` no catálogo.
-- Métricas de cache como `promptCacheHitTokens` e `promptCacheMissTokens` são capturadas do objeto `usage` na resposta de streaming.
-- Essas métricas são armazenadas nos metadados do provider state para observabilidade.
 - A estratégia de **prefixo estável** mantém prompt de sistema + definições de tools + histórico persistido consistentes entre turnos para maximizar cache hit rate.
 
 ## Tool Calling

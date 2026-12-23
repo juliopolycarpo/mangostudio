@@ -14,7 +14,6 @@ import { createProviderSecretService } from '../core/secret-service';
 import { generateChatCompletionText, streamChatCompletionText } from '../openai/chat-completions';
 import {
   createOpenAIClientRuntimeLoader,
-  createOpenAIProviderLifecycleHandlers,
   type OpenAIClientRuntime,
 } from '../openai/client-runtime';
 import { generateImageWithOpenAIClient } from '../openai/image-generation';
@@ -189,7 +188,9 @@ const openAICompatibleProvider: AIProvider = {
 
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
-  ...createOpenAIProviderLifecycleHandlers(lifecycle),
+  invalidateModelCache: lifecycle.invalidateModelCache,
+  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  warmup: lifecycle.warmup,
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
     if (!req.apiKey?.trim()) {

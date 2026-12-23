@@ -42,19 +42,10 @@ afterEach(() => {
 describe('POST /respond/stream — context and continuation', () => {
   it('returns 503 when model catalog is not configured', async () => {
     await mockModule('../../../src/services/providers/gemini/model-catalog', () => ({
-      getGeminiModelCatalog: () =>
-        Promise.resolve({
-          configured: false,
-          status: 'idle',
-          allModels: [],
-          textModels: [],
-          imageModels: [],
-          discoveredTextModels: [],
-          discoveredImageModels: [],
-        }),
-      getDefaultTextModel: () => null,
-      hasTextModel: () => false,
-      clearGeminiModelCatalog: () => undefined as undefined,
+      listModelsWithCache: Object.assign(() => Promise.resolve([]), {
+        invalidate: () => undefined,
+        isIncomplete: () => false,
+      }),
     }));
 
     await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));

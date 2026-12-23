@@ -8,7 +8,6 @@ import { PathAccessError } from '../../../../src/services/tools/builtin/_fs-util
 import {
   executeListDirectory,
   type ListDirectoryToolResult,
-  normalizeListDirectoryToolSettings,
   register as registerListDirectoryTool,
 } from '../../../../src/services/tools/builtin/list-directory';
 import { executeTool } from '../../../../src/services/tools/registry';
@@ -46,50 +45,6 @@ function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
 function seedFile(filePath: string, content: string): Promise<number> {
   return Bun.write(filePath, content);
 }
-
-describe('normalizeListDirectoryToolSettings', () => {
-  it('returns empty arrays by default', () => {
-    const settings = normalizeListDirectoryToolSettings({});
-    expect(settings.allowedPaths).toEqual([]);
-    expect(settings.deniedPaths).toEqual([]);
-  });
-
-  it('normalizes path list parameters', () => {
-    const settings = normalizeListDirectoryToolSettings({
-      allowedPaths: [
-        { path: '/home', enabled: true },
-        { path: '/tmp', enabled: false },
-      ],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: false },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-
-  it('normalizes legacy string list parameters for backward compatibility', () => {
-    const settings = normalizeListDirectoryToolSettings({
-      allowedPaths: ['/home', '/tmp'],
-      deniedPaths: '/etc\n/root',
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: true },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-});
 
 describe('executeListDirectory', () => {
   it('lists files and directories', async () => {

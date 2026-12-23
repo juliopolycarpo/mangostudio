@@ -3,19 +3,10 @@
  * Creates a new text file without overwriting an existing path.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getRequiredTextArg } from '../arg-parsing';
-import { snapshotCaptureParams, withMutationPersistence } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
-import {
-  getRequiredPathArg,
-  normalizePathValidationSettings,
-  pathPolicyParameterDescriptors,
-  type PathValidationSettings,
-  resolveAndValidatePath,
-  runtimePathPolicy,
-} from './_fs-utils';
+import { getRequiredPathArg, mutateSinglePath, pathPolicyParameterDescriptors } from './_fs-utils';
 
 const CREATE_FILE_TOOL_NAME = 'create_file';
 
@@ -29,8 +20,6 @@ export interface CreateFileToolResult {
   bytesWritten: number;
   sha256: string;
 }
-
-export type CreateFileToolSettings = PathValidationSettings;
 
 const definition = {
   name: CREATE_FILE_TOOL_NAME,
@@ -55,38 +44,17 @@ const definition = {
   },
 };
 
-export function normalizeCreateFileToolSettings(
-  parameters: Record<string, unknown>
-): CreateFileToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeCreateFile(
   args: CreateFileToolArgs,
   context: ToolContext
 ): Promise<CreateFileToolResult> {
-  const settings = normalizeCreateFileToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
-  const resolvedPath = resolveAndValidatePath(args.path, options);
-
-  const snapshotParams = await snapshotCaptureParams(context);
-  const { result } = await withMutationPersistence(context, [resolvedPath], () =>
-    runtime.fs.createFile(
+  const { result } = await mutateSinglePath(context, args.path, (fs, params, callOptions) =>
+    fs.createFile(
       {
-        chatId: context.chatId,
-        inputPath: args.path,
-        resolvedPath,
+        ...params,
         content: args.content,
-        ...snapshotParams,
-        ...runtimePathPolicy(options),
       },
-      context.signal ? { signal: context.signal } : undefined
+      callOptions
     )
   );
   return result;

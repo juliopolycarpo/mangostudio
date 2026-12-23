@@ -3,24 +3,11 @@
  * Replaces an inclusive range of lines in an existing file.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getRequiredInteger, getRequiredTextArg } from '../arg-parsing';
-import {
-  attachBeforeFields,
-  type BeforeOmittedReason,
-  snapshotCaptureParams,
-  withMutationPersistence,
-} from '../file-mutation-snapshot';
+import { attachBeforeFields, type BeforeOmittedReason } from '../file-mutation-snapshot';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
-import {
-  getRequiredPathArg,
-  normalizePathValidationSettings,
-  pathPolicyParameterDescriptors,
-  type PathValidationSettings,
-  resolveAndValidatePath,
-  runtimePathPolicy,
-} from './_fs-utils';
+import { getRequiredPathArg, mutateSinglePath, pathPolicyParameterDescriptors } from './_fs-utils';
 
 const REPLACE_RANGE_TOOL_NAME = 'replace_range';
 
@@ -39,8 +26,6 @@ export interface ReplaceRangeToolResult {
   before?: string;
   beforeOmitted?: BeforeOmittedReason;
 }
-
-export type ReplaceRangeToolSettings = PathValidationSettings;
 
 const definition = {
   name: REPLACE_RANGE_TOOL_NAME,
@@ -79,41 +64,23 @@ const definition = {
   },
 };
 
-export function normalizeReplaceRangeToolSettings(
-  parameters: Record<string, unknown>
-): ReplaceRangeToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeReplaceRange(
   args: ReplaceRangeToolArgs,
   context: ToolContext
 ): Promise<ReplaceRangeToolResult> {
-  const settings = normalizeReplaceRangeToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
-  const resolvedPath = resolveAndValidatePath(args.path, options);
-
-  const snapshotParams = await snapshotCaptureParams(context);
-  const { result, captured } = await withMutationPersistence(context, [resolvedPath], () =>
-    runtime.fs.replaceRange(
-      {
-        chatId: context.chatId,
-        inputPath: args.path,
-        resolvedPath,
-        startLine: args.startLine,
-        endLine: args.endLine,
-        content: args.content,
-        ...snapshotParams,
-        ...runtimePathPolicy(options),
-      },
-      context.signal ? { signal: context.signal } : undefined
-    )
+  const { result, captured } = await mutateSinglePath(
+    context,
+    args.path,
+    (fs, params, callOptions) =>
+      fs.replaceRange(
+        {
+          ...params,
+          startLine: args.startLine,
+          endLine: args.endLine,
+          content: args.content,
+        },
+        callOptions
+      )
   );
   return attachBeforeFields(result, captured[0]);
 }

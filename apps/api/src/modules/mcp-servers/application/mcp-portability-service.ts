@@ -30,17 +30,8 @@ import type { Kysely } from 'kysely';
 
 import type { Database, McpServerInsert, McpServerSelect } from '../../../db/types';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
-import {
-  listMcpHeaderNames,
-  persistMcpHeaders,
-  removeMcpHeaders,
-} from '../../../services/mcp/header-secrets';
+import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import { parseJsonStringArray, parseJsonStringRecord } from '../../../services/mcp/runtime-config';
-import {
-  listMcpSecretEnvNames,
-  persistMcpSecretEnv,
-  removeMcpSecretEnv,
-} from '../../../services/mcp/stdio-env-secrets';
 import { generateId } from '../../../utils/id';
 import { McpServerError } from '../domain/mcp-server';
 import {
@@ -336,7 +327,7 @@ async function normalizeExistingServer(row: McpServerSelect): Promise<ExistingSe
   const storedEnv = stdio ? parseJsonStringRecord(row.envJson) : {};
   const { publicEnv, credentialNames } = splitCredentialEnv(storedEnv);
   const analyzedUrl = !stdio && row.url !== null ? analyzeMcpHttpUrl(row.url) : undefined;
-  const storedHeaderNames = stdio ? [] : await listMcpHeaderNames(row.id);
+  const storedHeaderNames = stdio ? [] : await mcpHeaderSecrets.listNames(row.id);
   return {
     id: row.id,
     ...withFingerprint({
@@ -351,7 +342,7 @@ async function normalizeExistingServer(row: McpServerSelect): Promise<ExistingSe
       enabled: row.enabled !== 0,
       timeoutMs: row.timeoutMs,
       secretEnvNames: stdio
-        ? [...new Set([...(await listMcpSecretEnvNames(row.id)), ...credentialNames])].sort()
+        ? [...new Set([...(await mcpEnvSecrets.listNames(row.id)), ...credentialNames])].sort()
         : [],
       headerNames: stdio
         ? []
@@ -548,14 +539,14 @@ function buildSelectedOperations(
 
 async function stageSecrets(operation: SelectedOperation): Promise<void> {
   if (operation.server.transport === 'stdio') {
-    await persistMcpSecretEnv(operation.newId, operation.secretEnv);
+    await mcpEnvSecrets.persist(operation.newId, operation.secretEnv);
     return;
   }
-  await persistMcpHeaders(operation.newId, operation.headers);
+  await mcpHeaderSecrets.persist(operation.newId, operation.headers);
 }
 
 async function removeSecretBundles(serverId: string): Promise<void> {
-  await Promise.all([removeMcpSecretEnv(serverId), removeMcpHeaders(serverId)]);
+  await Promise.all([mcpEnvSecrets.remove(serverId), mcpHeaderSecrets.remove(serverId)]);
 }
 
 function toInsertRow(userId: string, id: string, server: NormalizedServer): McpServerInsert {

@@ -22,11 +22,7 @@ import type {
 } from '../types';
 import { generateChatCompletionText, streamChatCompletionText } from './chat-completions';
 import { createOpenAIClient, type OpenAIAuthContext, validateOpenAIAuthContext } from './client';
-import {
-  createOpenAIClientRuntimeLoader,
-  createOpenAIProviderLifecycleHandlers,
-  type OpenAIClientRuntime,
-} from './client-runtime';
+import { createOpenAIClientRuntimeLoader, type OpenAIClientRuntime } from './client-runtime';
 import { generateImageWithOpenAIClient } from './image-generation';
 import { listModelsWithCache, resolveAuthContext, secretService } from './model-catalog';
 import { extractReasoningChunks, extractReasoningFromCompleted } from './normalizers';
@@ -82,7 +78,9 @@ const openAIProvider: AIProvider = {
 
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
-  ...createOpenAIProviderLifecycleHandlers(lifecycle),
+  invalidateModelCache: lifecycle.invalidateModelCache,
+  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  warmup: lifecycle.warmup,
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
     if (!req.apiKey?.trim()) {

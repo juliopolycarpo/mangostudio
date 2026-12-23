@@ -15,6 +15,7 @@ import { disposeMcpServer, getMcpClient } from '../../../services/mcp/connection
 import { toMcpRuntimeConfig } from '../../../services/mcp/runtime-config';
 import { buildMcpToolName, MCP_TOOL_NAME_MAX_LENGTH } from '../../../services/mcp/tool-naming';
 import type { McpServerRuntimeConfig } from '../../../services/mcp/types';
+import { withPromiseTimeout } from '../../../services/providers/core/probe-timeout';
 import { commandResolvesOnPath } from './command-path';
 
 /** Hard cap on the probe (connect + listTools), matching the test endpoint. */
@@ -159,11 +160,12 @@ async function realProbeServer(
   config: McpServerRuntimeConfig
 ): Promise<ProbeAttempt> {
   try {
-    const tools = await withHardTimeout(
-      (async () => {
+    const tools = await withPromiseTimeout(
+      async () => {
         const handle = await getMcpClient(userId, config);
         return handle.listTools({ timeoutMs: MCP_PROBE_TIMEOUT_MS });
-      })(),
+      },
+      `MCP probe timed out after ${MCP_PROBE_TIMEOUT_MS}ms`,
       MCP_PROBE_TIMEOUT_MS
     );
     return { ok: true, tools };
@@ -202,16 +204,4 @@ export function classifyMcpProbeError(error: unknown): {
     return { reason: 'timeout', detail: `no response within ${MCP_PROBE_TIMEOUT_MS / 1000}s` };
   }
   return { reason: 'unreachable', detail: message };
-}
-
-async function withHardTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`MCP probe timed out after ${ms}ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

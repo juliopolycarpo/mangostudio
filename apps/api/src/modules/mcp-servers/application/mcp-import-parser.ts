@@ -32,8 +32,6 @@ export interface ParsedImportEntry {
     references: McpPortabilitySecretReference[];
     secretEnv: Record<string, string>;
     headers: Record<string, string>;
-    unresolvedSecretEnvNames: string[];
-    unresolvedHeaderNames: string[];
   };
 }
 
@@ -238,8 +236,6 @@ function mapStdioEntry(
       references,
       secretEnv,
       headers: {},
-      unresolvedSecretEnvNames,
-      unresolvedHeaderNames: [],
     },
   };
 }
@@ -319,8 +315,6 @@ function mapHttpEntry(
       references,
       secretEnv: {},
       headers,
-      unresolvedSecretEnvNames: [],
-      unresolvedHeaderNames,
     },
   };
 }
@@ -395,8 +389,6 @@ function emptySecrets(): ParsedImportEntry['secrets'] {
     references: [],
     secretEnv: {},
     headers: {},
-    unresolvedSecretEnvNames: [],
-    unresolvedHeaderNames: [],
   };
 }
 

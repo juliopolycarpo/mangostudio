@@ -14,7 +14,6 @@ import { parseStringArray } from '../../../utils/json';
 import { maskSecret } from '../../../utils/secrets';
 import {
   deleteSecretMetadata,
-  getSecretMetadataById,
   listSecretMetadata,
   type SecretMetadataInput,
   upsertSecretMetadata,
@@ -68,7 +67,6 @@ export interface ProviderSecretServiceDeps {
   fetchImpl?: FetchLike;
   now?: () => number;
   listMetadata?: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
-  getMetadataById?: (id: string, userId: string) => Promise<SecretMetadataRow | null>;
   upsertMetadata?: (input: SecretMetadataInput) => Promise<void>;
   deleteMetadata?: (id: string, userId: string) => Promise<void>;
   tomlFilePath?: string;
@@ -124,17 +122,7 @@ export interface ProviderSecretServiceInstance {
   validateApiKey(apiKey: string): Promise<void>;
   syncConfigFileConnectors(userId: string): Promise<void>;
   listMeta: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
-  getMetaById: (id: string, userId: string) => Promise<SecretMetadataRow | null>;
-  upsertMeta: (input: SecretMetadataInput) => Promise<void>;
-  deleteMeta: (id: string, userId: string) => Promise<void>;
-  now: () => number;
-  secretStore: SecretStore;
-  provider: ProviderType;
-  tomlFilePath: string;
-  tomlSection: string;
-  envVarPrefix: string;
   resolveSecretValue: (connector: SecretMetadataRow) => Promise<string | null>;
-  maskSecret: (apiKey: string | null | undefined) => string | undefined;
 }
 
 /**
@@ -149,7 +137,6 @@ export function createProviderSecretService(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
   const listMeta = deps.listMetadata ?? listSecretMetadata;
-  const getMetaById = deps.getMetadataById ?? getSecretMetadataById;
   const upsertMeta = deps.upsertMetadata ?? upsertSecretMetadata;
   const deleteMeta = deps.deleteMetadata ?? deleteSecretMetadata;
 
@@ -309,18 +296,6 @@ export function createProviderSecretService(
     syncConfigFileConnectors,
 
     listMeta,
-    getMetaById,
-    upsertMeta,
-    deleteMeta,
-    now,
-    secretStore,
-    provider: config.provider,
-    get tomlFilePath() {
-      return resolveTomlFilePath();
-    },
-    tomlSection: config.tomlSection,
-    envVarPrefix: config.envVarPrefix,
     resolveSecretValue,
-    maskSecret,
   };
 }

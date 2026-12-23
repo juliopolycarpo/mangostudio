@@ -208,7 +208,6 @@ describe('TOML parser errors', () => {
         tomlFilePath: configPath,
         fetchImpl: fakeUnexpectedFetch,
         listMetadata: fakeUnexpectedMetadata,
-        getMetadataById: fakeUnexpectedMetadata,
         upsertMetadata: fakeUnexpectedMetadata,
         deleteMetadata: fakeUnexpectedMetadata,
       }

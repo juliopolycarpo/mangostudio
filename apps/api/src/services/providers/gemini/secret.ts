@@ -5,7 +5,7 @@
 
 import { withAbortTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
-import { createProviderSecretService } from '../core/secret-service';
+import { createProviderSecretService, ProviderApiKeyMissingError } from '../core/secret-service';
 import { GEMINI_API_VERSION } from './client';
 
 const GEMINI_VALIDATION_URL = `https://generativelanguage.googleapis.com/${GEMINI_API_VERSION}/models/gemini-2.5-flash`;
@@ -13,9 +13,10 @@ const GEMINI_VALIDATION_URL = `https://generativelanguage.googleapis.com/${GEMIN
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 /** Error thrown when no active Gemini API key can be resolved. */
-export class GeminiApiKeyMissingError extends Error {
+export class GeminiApiKeyMissingError extends ProviderApiKeyMissingError {
   constructor() {
-    super('No Gemini API key is configured or enabled. Check your Connectors in Settings.');
+    super('gemini');
+    this.message = 'No Gemini API key is configured or enabled. Check your Connectors in Settings.';
     this.name = 'GeminiApiKeyMissingError';
   }
 }

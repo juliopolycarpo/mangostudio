@@ -11,7 +11,6 @@ import {
 
 import {
   executeApplyPatch,
-  normalizeApplyPatchToolSettings,
   register as registerApplyPatchTool,
 } from '../../../../src/services/tools/builtin/apply-patch';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
@@ -48,23 +47,6 @@ async function seedAndRead(relativePath: string, content: string): Promise<strin
   await executeReadFile({ path: filePath, maxLines: 5000 }, makeContext());
   return filePath;
 }
-
-describe('normalizeApplyPatchToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(
-      normalizeApplyPatchToolSettings({
-        allowedPaths: [{ path: tempDir, enabled: true }],
-        deniedPaths: '/etc\n/root',
-      })
-    ).toEqual({
-      allowedPaths: [{ path: tempDir, enabled: true }],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-  });
-});
 
 describe('executeApplyPatch', () => {
   it('applies add, multi-hunk update, and delete operations together', async () => {

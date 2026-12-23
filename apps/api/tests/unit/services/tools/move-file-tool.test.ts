@@ -9,7 +9,6 @@ import { PathAccessError } from '../../../../src/services/tools/builtin/_fs-util
 import {
   executeMoveFile,
   type MoveFileToolResult,
-  normalizeMoveFileToolSettings,
   register as registerMoveFileTool,
 } from '../../../../src/services/tools/builtin/move-file';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
@@ -34,27 +33,6 @@ afterEach(() => {
 function makeContext(parameters: Record<string, unknown> = {}): ToolContext {
   return { userId: 'u1', chatId: 'c1', parameters };
 }
-
-describe('normalizeMoveFileToolSettings', () => {
-  it('normalizes current and legacy path lists', () => {
-    expect(normalizeMoveFileToolSettings({})).toEqual({
-      allowedPaths: [],
-      deniedPaths: [],
-    });
-    expect(
-      normalizeMoveFileToolSettings({
-        allowedPaths: '/home\n/tmp',
-        deniedPaths: [{ path: '/etc', enabled: true }],
-      })
-    ).toEqual({
-      allowedPaths: [
-        { path: '/home', enabled: true },
-        { path: '/tmp', enabled: true },
-      ],
-      deniedPaths: [{ path: '/etc', enabled: true }],
-    });
-  });
-});
 
 describe('executeMoveFile', () => {
   it('moves an unread file and creates destination parents', async () => {

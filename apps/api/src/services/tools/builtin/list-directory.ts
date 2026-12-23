@@ -3,15 +3,13 @@
  * Lists files and directories at a given path.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { getOptionalString } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   getRequiredPathArg,
-  normalizePathValidationSettings,
+  openFsCall,
   pathPolicyParameterDescriptors,
-  type PathValidationSettings,
   resolveAndValidatePath,
   runtimePathPolicy,
 } from './_fs-utils';
@@ -32,8 +30,6 @@ export interface ListDirectoryToolResult {
   entries: ListDirectoryEntry[];
 }
 
-export type ListDirectoryToolSettings = PathValidationSettings;
-
 const definition = {
   name: LIST_DIRECTORY_TOOL_NAME,
   description:
@@ -52,30 +48,17 @@ const definition = {
   },
 };
 
-export function normalizeListDirectoryToolSettings(
-  parameters: Record<string, unknown>
-): ListDirectoryToolSettings {
-  return normalizePathValidationSettings(parameters);
-}
-
 export async function executeListDirectory(
   args: ListDirectoryToolArgs,
   context: ToolContext
 ): Promise<ListDirectoryToolResult> {
-  const settings = normalizeListDirectoryToolSettings(context.parameters);
   const path = getRequiredPathArg(args.path ?? context.workdir, 'path');
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context);
   const resolvedPath = resolveAndValidatePath(path, options);
 
-  const result = await runtime.fs.listDirectory(
+  const result = await fs.listDirectory(
     { inputPath: path, resolvedPath, ...runtimePathPolicy(options) },
-    context.signal ? { signal: context.signal } : undefined
+    callOptions
   );
   return { ...result, entries: [...result.entries] };
 }

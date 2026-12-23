@@ -19,7 +19,6 @@ import { PathAccessError } from '../../../../src/services/tools/builtin/_fs-util
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import {
   executeWriteFile,
-  normalizeWriteFileToolSettings,
   register as registerWriteFileTool,
   type WriteFileToolResult,
 } from '../../../../src/services/tools/builtin/write-file';
@@ -65,50 +64,6 @@ function readBack(filePath: string): Promise<string> {
 function seedFile(filePath: string, content: string): Promise<number> {
   return Bun.write(filePath, content);
 }
-
-describe('normalizeWriteFileToolSettings', () => {
-  it('returns empty arrays by default', () => {
-    const settings = normalizeWriteFileToolSettings({});
-    expect(settings.allowedPaths).toEqual([]);
-    expect(settings.deniedPaths).toEqual([]);
-  });
-
-  it('normalizes path list parameters', () => {
-    const settings = normalizeWriteFileToolSettings({
-      allowedPaths: [
-        { path: '/home', enabled: true },
-        { path: '/tmp', enabled: false },
-      ],
-      deniedPaths: [
-        { path: '/etc', enabled: true },
-        { path: '/root', enabled: true },
-      ],
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: false },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-
-  it('normalizes legacy string list parameters for backward compatibility', () => {
-    const settings = normalizeWriteFileToolSettings({
-      allowedPaths: ['/home', '/tmp'],
-      deniedPaths: '/etc\n/root',
-    });
-    expect(settings.allowedPaths).toEqual([
-      { path: '/home', enabled: true },
-      { path: '/tmp', enabled: true },
-    ]);
-    expect(settings.deniedPaths).toEqual([
-      { path: '/etc', enabled: true },
-      { path: '/root', enabled: true },
-    ]);
-  });
-});
 
 describe('executeWriteFile', () => {
   it('writes a relative path inside the chat workdir', async () => {

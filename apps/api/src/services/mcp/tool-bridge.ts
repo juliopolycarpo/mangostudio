@@ -10,6 +10,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../db/types';
 import { createDiagnosticLogger } from '../../lib/logger';
+import { withPromiseTimeout } from '../providers/core/probe-timeout';
 import type { ToolDefinition } from '../providers/types';
 import { stripNullOptionals } from '../tools/arg-parsing';
 import { getMcpClient, listMcpToolsCached } from './connection-manager';
@@ -106,10 +107,10 @@ export async function listMcpBridgeServers(
     rows.map(async (row) => {
       const snapshot = unlistedSnapshot(row, false);
       try {
-        const tools = await withBudget(
-          listMcpToolsCached(userId, toMcpRuntimeConfig(row)),
-          MCP_TOOL_LIST_BUDGET_MS,
-          `MCP server "${row.slug}" did not list tools within ${MCP_TOOL_LIST_BUDGET_MS}ms.`
+        const tools = await withPromiseTimeout(
+          () => listMcpToolsCached(userId, toMcpRuntimeConfig(row)),
+          `MCP server "${row.slug}" did not list tools within ${MCP_TOOL_LIST_BUDGET_MS}ms.`,
+          MCP_TOOL_LIST_BUDGET_MS
         );
         const bridged = toBridgeTools(row, tools);
         snapshot.tools = bridged.tools;
@@ -301,16 +302,4 @@ function normalizeInputSchema(inputSchema: unknown): Record<string, unknown> {
     return inputSchema as Record<string, unknown>;
   }
   return { type: 'object', properties: {} };
-}
-
-async function withBudget<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
 }

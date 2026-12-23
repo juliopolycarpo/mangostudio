@@ -84,13 +84,11 @@ A compactação no lado do provedor é habilitada por padrão e pode ser desativ
 
 `context-policy.ts` fornece:
 
-| Função                             | Finalidade                                      |
-| ---------------------------------- | ----------------------------------------------- |
-| `getModelContextLimit(modelName)`  | Retorna o máximo de tokens de entrada do modelo |
-| `computeContextSnapshot(...)`      | Estima uso de tokens e modo de continuação      |
-| `getContextSeverity(ratio)`        | Mapeia a razão para a faixa de severidade       |
-| `recommendContextAction(snapshot)` | Sugere a ação de compactação                    |
-| `estimateTokenCount(text)`         | Conversão aproximada de caracteres para tokens  |
+| Função                            | Finalidade                                      |
+| --------------------------------- | ----------------------------------------------- |
+| `getModelContextLimit(modelName)` | Retorna o máximo de tokens de entrada do modelo |
+| `computeContextSnapshot(...)`     | Estima uso de tokens e modo de continuação      |
+| `getContextSeverity(ratio)`       | Mapeia a razão para a faixa de severidade       |
 
 ### Limites De Contexto Dos Modelos
 
@@ -114,4 +112,4 @@ Usuários podem configurar o comportamento de compactação em Settings → Cont
 | `preferredSummaryModel`     | `current_model` | Seleção de modelo de resumo                                                 |
 | `providerCompactionEnabled` | `true`          | Preferência de compactação do provedor                                      |
 
-Campos canônicos: `ContextSettingsSchema` em `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` em `apps/shared/src/app-settings/defaults.ts`. `recommendContextAction(snapshot)` usa limites fixos de 0.92/0.97, não este objeto de settings.
+Campos canônicos: `ContextSettingsSchema` em `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` em `apps/shared/src/app-settings/defaults.ts`.

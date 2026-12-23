@@ -75,6 +75,7 @@ Open these first:
 - `apps/api/src/services/providers/core/replay-builder.ts`
 - `apps/api/src/services/providers/gemini/interactions-stream.ts`
 - `apps/api/src/services/providers/openai/responses-stream.ts`
+- `apps/api/src/services/providers/openai/stateless-chat-turn.ts`
 - `apps/api/src/services/providers/openai-compatible/chat-completions-stream.ts`
 - `apps/api/src/services/providers/anthropic/stream.ts`
 - `apps/api/src/services/providers/deepseek/agent-stream.ts`
@@ -608,7 +609,7 @@ Open these first:
 - `apps/api/src/services/mcp/connection-manager.ts` (per-user sessions, reconnect)
 - `apps/api/src/services/mcp/tool-bridge.ts` (namespacing + per-turn resolution,
   scoped to the chat's environment)
-- `apps/api/src/services/mcp/tool-naming.ts`, `header-secrets.ts`,
+- `apps/api/src/services/mcp/tool-naming.ts`, `mcp-secret-bundle.ts`,
   `secret-transport-guard.ts`
 - `apps/api/src/modules/mcp-servers/http/mcp-server-routes.ts`
 - `apps/shared/src/mcp/`

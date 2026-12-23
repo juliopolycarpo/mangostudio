@@ -3,13 +3,13 @@
  * Returns filesystem paths matching a glob pattern through the selected runtime.
  */
 
-import { getRuntimeClient } from '../../runtime-client';
 import { clampIntegerSetting, getOptionalString, getRequiredString } from '../arg-parsing';
 import { registerTool } from '../registry';
 import type { ToolContext } from '../types';
 import {
   createResultPathReporter,
   normalizePathValidationSettings,
+  openFsCall,
   PathAccessError,
   pathPolicyParameterDescriptors,
   type PathValidationSettings,
@@ -88,16 +88,10 @@ export async function executeGlob(
   context: ToolContext
 ): Promise<GlobToolResult> {
   const settings = normalizeGlobToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
-  const options = {
-    settings,
-    workdir: context.workdir,
-    workdirPolicy: context.workdirPolicy,
-    paths: runtime.paths,
-  };
+  const { fs, options, callOptions } = await openFsCall(context, settings);
   const cwd = resolveCwd(args.cwd, options, context);
 
-  const result = await runtime.fs.glob(
+  const result = await fs.glob(
     {
       pattern: args.pattern,
       cwd,
@@ -106,7 +100,7 @@ export async function executeGlob(
       absolute: settings.absolute,
       ...runtimePathPolicy(options),
     },
-    context.signal ? { signal: context.signal } : undefined
+    callOptions
   );
 
   // The runtime answers relative to the search root, which is only the working
