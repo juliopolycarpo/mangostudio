@@ -20,7 +20,7 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::support::{RawPeer, RefusingPort, ScriptedPort, within};
+use crate::support::{RawPeer, RefusingPort, ScriptedPort, UnreadPeer, within};
 
 fn peer(role: &str) -> PeerInfo {
     PeerInfo {
@@ -781,6 +781,86 @@ async fn ends_the_session_when_the_transport_refuses_a_frame() {
     let closure = within("closed()", session.closed()).await;
     assert_eq!(closure.code, close_codes::RELEASED);
     assert_eq!(closure.reason.as_deref(), Some("the transport is gone"));
+}
+
+/// A request too large for the pipe of an [`UnreadPeer`], left waiting on a
+/// peer that will not take it.
+async fn blocked_request(session: &Session) -> tokio::task::JoinHandle<Result<Value, RemoteError>> {
+    let requester = session.clone();
+    let request = tokio::spawn(async move {
+        let params = Value::String("x".repeat(8 * 1024));
+        requester.request("test.echo", params).await
+    });
+    // Long enough for the driver to hand the frame to the writer, which then
+    // blocks; time is paused, so this waits on nothing real.
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    request
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_resolves_though_the_peer_stopped_reading() {
+    let (mut unread, port) = UnreadPeer::new();
+    let options = SessionOptions::new(peer("a")).with_liveness_interval(None);
+    let (session, _driver) = Session::spawn(port, options);
+    unread.send(&hello_frame("b")).await;
+    within("ready()", session.ready())
+        .await
+        .expect("handshake succeeds");
+    let request = blocked_request(&session).await;
+
+    let closure = within("close()", session.close(close_codes::RELEASED, Some("bye"))).await;
+    assert_eq!(closure.reason.as_deref(), Some("bye"));
+
+    let error = within("the blocked request", request)
+        .await
+        .expect("the request task did not panic")
+        .expect_err("the peer never read the request");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_liveness_timeout_ends_a_session_whose_peer_stopped_reading() {
+    let (mut unread, port) = UnreadPeer::new();
+    let options =
+        SessionOptions::new(peer("a")).with_liveness_interval(Some(Duration::from_millis(15)));
+    let (session, _driver) = Session::spawn(port, options);
+    unread.send(&hello_frame("b")).await;
+    within("ready()", session.ready())
+        .await
+        .expect("handshake succeeds");
+    let request = blocked_request(&session).await;
+
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.reason.as_deref(), Some("liveness timeout"));
+
+    let error = within("the blocked request", request)
+        .await
+        .expect("the request task did not panic")
+        .expect_err("the peer never read the request");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_handshake_timeout_covers_a_hello_the_peer_never_reads() {
+    let (_unread, port) = UnreadPeer::new();
+    let mut options =
+        SessionOptions::new(peer("a")).with_handshake_timeout(Duration::from_millis(20));
+    options
+        .capabilities
+        .insert("padding".into(), Value::String("x".repeat(8 * 1024)));
+    let (session, _driver) = Session::spawn(port, options);
+
+    let error = within("ready()", session.ready())
+        .await
+        .expect_err("the hello never got through");
+    assert_eq!(error.code, codes::UNAVAILABLE);
+    assert_eq!(
+        error.message,
+        "The peer did not accept this side's hello within 20ms."
+    );
+    let closure = within("closed()", session.closed()).await;
+    assert_eq!(closure.code, close_codes::PROTOCOL_ERROR);
+    assert_eq!(closure.reason.as_deref(), Some(HANDSHAKE_TIMEOUT_REASON));
 }
 
 #[tokio::test]

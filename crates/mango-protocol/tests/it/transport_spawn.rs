@@ -119,6 +119,65 @@ async fn a_child_that_ignores_the_end_of_its_stdin_is_escalated_past_it() {
     }
 }
 
+/// A child that says hello and then never reads its stdin, so a frame larger
+/// than the pipe blocks the session's writer.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_child_that_stopped_reading_is_escalated_when_the_session_closes() {
+    use mango_protocol::Frame;
+    use mango_protocol::frame::{Hello, PeerInfo};
+
+    let hello = serde_json::to_string(&Frame::Hello(Hello {
+        protocol: mango_protocol::PROTOCOL_VERSION,
+        peer: PeerInfo {
+            name: "hung".into(),
+            version: "0.1.0".into(),
+            role: "runtime".into(),
+        },
+        capabilities: Default::default(),
+        limits: None,
+    }))
+    .expect("the hello encodes");
+    let options = SpawnOptions::new([
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "printf '%s\\n' \"$1\"; exec sleep 600".to_owned(),
+        "sh".to_owned(),
+        hello,
+    ]);
+    let (port, launched) = spawn_port(SpawnOptions {
+        terminate_grace: Duration::from_millis(200),
+        ..options
+    })
+    .expect("the argv names a command");
+
+    let (session, driver) = Session::spawn(port, conformance_options(conformance_a()));
+    session.ready().await.expect("the child says hello");
+    let requester = session.clone();
+    let blocked = tokio::spawn(async move {
+        let params = json!({ "padding": "x".repeat(1024 * 1024) });
+        requester.request("test.echo", params).await
+    });
+    // The frame has to be in the pipe before the close is asked for.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    session.close_now(close_codes::RELEASED, None);
+    tokio::time::timeout(Duration::from_secs(20), driver)
+        .await
+        .expect("closing does not wait for the child to read")
+        .expect("the driver did not panic");
+    blocked
+        .await
+        .expect("the request task did not panic")
+        .expect_err("the child never read the request");
+
+    // `exited`, not `terminate`: the close alone has to start the escalation.
+    let status = tokio::time::timeout(Duration::from_secs(20), launched.exited())
+        .await
+        .expect("the close escalates past a child that ignores its stdin");
+    assert_eq!(status.signal, Some(15), "expected SIGTERM: {status}");
+}
+
 #[tokio::test]
 async fn a_command_that_does_not_exist_names_what_the_launcher_observed() {
     let (port, launched) = spawn_port(SpawnOptions::new([

@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::close::close_codes;
 use crate::codec::ndjson::DEFAULT_MAX_FRAME_BYTES;
@@ -14,6 +15,7 @@ use crate::error::{RemoteError, codes};
 use crate::frame::{Cancel, Frame, Hello, Limits};
 use crate::port::{Inbound, PortClosure, PortRx, PortTx, SendOutcome};
 use crate::session::DEFAULT_MAX_IN_FLIGHT;
+use crate::transports::CLOSE_FLUSH_GRACE;
 use crate::version::{Negotiation, negotiate};
 
 use super::command::Command;
@@ -35,6 +37,10 @@ enum Outbound {
 pub(super) struct Writer<Tx> {
     sender: mpsc::UnboundedSender<Outbound>,
     task: JoinHandle<Tx>,
+    /// Makes the task give up on the frame it is sending and hand the port
+    /// back. Cancelled by [`Writer::shut_down`] only: a `Writer` that is merely
+    /// dropped still flushes what it queued.
+    abandon: CancellationToken,
 }
 
 /// Resolves with the first send outcome that was not [`SendOutcome::Sent`],
@@ -48,6 +54,8 @@ impl<Tx: PortTx> Writer<Tx> {
     pub(super) fn spawn(mut tx: Tx) -> (Self, SendFailure) {
         let (sender, mut receiver) = mpsc::unbounded_channel::<Outbound>();
         let (report, failure) = oneshot::channel();
+        let abandon = CancellationToken::new();
+        let abandoned = abandon.clone();
         let task = tokio::spawn(async move {
             // Only the first failure is reported: once one frame is lost the
             // driver tears the session down, and every later refusal on the
@@ -56,7 +64,11 @@ impl<Tx: PortTx> Writer<Tx> {
             while let Some(message) = receiver.recv().await {
                 match message {
                     Outbound::Frame(frame) => {
-                        let outcome = tx.send(frame).await;
+                        let outcome = tokio::select! {
+                            biased;
+                            () = abandoned.cancelled() => break,
+                            outcome = tx.send(frame) => outcome,
+                        };
                         if !matches!(outcome, SendOutcome::Sent)
                             && let Some(report) = report.take()
                         {
@@ -68,7 +80,12 @@ impl<Tx: PortTx> Writer<Tx> {
             }
             tx
         });
-        (Self { sender, task }, failure)
+        let writer = Self {
+            sender,
+            task,
+            abandon,
+        };
+        (writer, failure)
     }
 
     /// Queues a frame; never blocks the caller.
@@ -79,9 +96,18 @@ impl<Tx: PortTx> Writer<Tx> {
     /// Flushes whatever is queued, then returns the port's send half, or
     /// `None` if the writer task itself panicked (never expected: its body
     /// has no fallible operation besides an already-ignored send).
-    pub(super) async fn shut_down(self) -> Option<Tx> {
+    ///
+    /// The flush is bounded by [`CLOSE_FLUSH_GRACE`]: a byte pipe whose peer
+    /// stopped reading holds a send for ever, and only closing the port, which
+    /// needs the half this returns, would evict it. The task is told to give
+    /// up rather than aborted, because an abort would drop that half unclosed.
+    pub(super) async fn shut_down(mut self) -> Option<Tx> {
         let _ = self.sender.send(Outbound::Shutdown);
         drop(self.sender);
+        if let Ok(flushed) = tokio::time::timeout(CLOSE_FLUSH_GRACE, &mut self.task).await {
+            return flushed.ok();
+        }
+        self.abandon.cancel();
         self.task.await.ok()
     }
 }
@@ -120,38 +146,39 @@ impl<Tx: PortTx, Rx: PortRx> SessionDriver<Tx, Rx> {
     /// commands until something ends the session; tears it down and returns
     /// why.
     pub async fn run(mut self) -> SessionClosure {
+        // One deadline for the whole handshake, armed before the hello goes
+        // out: a peer that never reads can hold that send for ever.
+        let handshake_deadline = tokio::time::sleep(self.handshake_timeout);
+        tokio::pin!(handshake_deadline);
+
         let hello = Frame::Hello(self.build_hello());
         // The hello takes the same preflight as every other outbound frame:
         // `PortTx::send` promises its implementors a frame that is already
         // valid and within the ceiling, and a port that trusts that promise —
         // a clone-mode `MemoryPort`, say — would otherwise put an invalid
         // `PeerInfo`, or an oversized capability object, straight on the wire.
-        let refusal = match self.shared.assert_fits(&hello, "The hello") {
-            Err(error) => Some(error),
-            // The transport can also go away between construction and the
-            // first send: a peer that refuses the credential closes the socket
-            // the moment it opens.
-            Ok(()) => refused_hello(self.tx.send(hello).await),
+        let failure = match self.shared.assert_fits(&hello, "The hello") {
+            Err(error) => Some(on_refused_hello(&self.shared, error)),
+            Ok(()) => tokio::select! {
+                biased;
+                // The transport can also go away between construction and the
+                // first send: a peer that refuses the credential closes the
+                // socket the moment it opens.
+                outcome = self.tx.send(hello) => {
+                    refused_hello(outcome).map(|error| on_refused_hello(&self.shared, error))
+                }
+                () = &mut handshake_deadline => Some(on_handshake_timeout(
+                    &self.shared,
+                    self.handshake_timeout,
+                    "accept this side's hello",
+                )),
+            },
         };
-        if let Some(error) = refusal {
-            self.shared.settle_ready(Err(error));
-            let (writer, _) = Writer::spawn(self.tx);
-            return teardown::teardown(
-                self.shared,
-                self.pending,
-                self.tracking,
-                Teardown::Local {
-                    code: close_codes::RELEASED,
-                    reason: Some("hello could not be sent".into()),
-                },
-                writer,
-            )
-            .await;
-        }
-
         let (writer, mut send_failed) = Writer::spawn(self.tx);
-        let sleep = tokio::time::sleep(self.handshake_timeout);
-        tokio::pin!(sleep);
+        if let Some(reason) = failure {
+            return teardown::teardown(self.shared, self.pending, self.tracking, reason, writer)
+                .await;
+        }
 
         // self.tx has been moved into the writer, so the rest of this loop
         // only ever borrows individual fields (self.shared, self.rx, ...)
@@ -186,8 +213,8 @@ impl<Tx: PortTx, Rx: PortRx> SessionDriver<Tx, Rx> {
             tokio::select! {
                 biased;
                 outcome = &mut send_failed => break on_send_failure(outcome),
-                () = &mut sleep, if state == SessionState::Handshaking => {
-                    break on_handshake_timeout(&self.shared, self.handshake_timeout);
+                () = &mut handshake_deadline, if state == SessionState::Handshaking => {
+                    break on_handshake_timeout(&self.shared, self.handshake_timeout, "send hello");
                 }
                 () = liveness_tick(self.liveness.as_mut()) => {
                     if let Some(reason) = on_liveness_tick(&mut self.awaiting_pong, &writer) {
@@ -294,6 +321,15 @@ fn refused_hello(outcome: SendOutcome) -> Option<RemoteError> {
         codes::UNAVAILABLE,
         format!("The transport refused the hello: {detail}"),
     ))
+}
+
+/// Fails `ready` with why the hello never went out, and ends the session.
+fn on_refused_hello(shared: &Shared, error: RemoteError) -> Teardown {
+    shared.settle_ready(Err(error));
+    Teardown::Local {
+        code: close_codes::RELEASED,
+        reason: Some("hello could not be sent".into()),
+    }
 }
 
 /// Routes one inbound frame. `Some` breaks the main loop with that reason.
@@ -497,11 +533,12 @@ fn on_liveness_tick<Tx: PortTx>(awaiting_pong: &mut bool, writer: &Writer<Tx>) -
     None
 }
 
-fn on_handshake_timeout(shared: &Shared, handshake_timeout: Duration) -> Teardown {
+/// The handshake deadline passed. `missed` is what the peer did not do in time.
+fn on_handshake_timeout(shared: &Shared, handshake_timeout: Duration, missed: &str) -> Teardown {
     let millis = u64::try_from(handshake_timeout.as_millis()).unwrap_or(u64::MAX);
     shared.settle_ready(Err(RemoteError::new(
         codes::UNAVAILABLE,
-        format!("The peer did not send hello within {millis}ms."),
+        format!("The peer did not {missed} within {millis}ms."),
     )
     .with_detail("timeout_ms", millis)));
     Teardown::Local {
