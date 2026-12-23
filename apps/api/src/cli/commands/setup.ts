@@ -14,7 +14,12 @@
  * a prompt is refused rather than assumed when there is nobody to ask.
  */
 
-import { isStateLive, readState, removeState, type ServerState } from '../../lib/server-state';
+import {
+  isStateLeftBehind,
+  readState,
+  removeState,
+  type ServerState,
+} from '../../lib/server-state';
 import { hubUrl } from '../../modules/machine/domain/hub-process';
 import type { SetupArgs } from '../args';
 import { ensureServeAuthSecret } from '../auth-secret-setup';
@@ -105,7 +110,7 @@ function reportIgnoredTarget(args: SetupArgs, state: ServerState, d: Required<Se
 async function probeHub(d: Required<SetupDeps>): Promise<HubProbe> {
   const state = await d.readState();
   if (!state) return { kind: 'absent' };
-  if (!isStateLive(state, (pid) => d.controller.isAlive(pid))) {
+  if (await isStateLeftBehind(state, d.controller)) {
     await d.removeState();
     return { kind: 'absent' };
   }

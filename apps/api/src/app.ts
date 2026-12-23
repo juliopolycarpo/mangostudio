@@ -206,7 +206,7 @@ export const app = new Elysia()
         return requestOrigin !== null && getConfig().corsOrigins.includes(requestOrigin);
       },
       credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       // The writer id header rides every app-settings save, so a split
       // deployment's preflight must allow it or the save never leaves the browser.
       allowedHeaders: [

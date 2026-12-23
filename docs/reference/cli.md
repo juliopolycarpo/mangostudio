@@ -643,15 +643,16 @@ Only one server may run at a time. On startup the server writes a state file at
 (`{ pid, port, host, startedAt, logFile, version, buildInfo, frontendDir, service, startToken, controlToken }`)
 once the port is bound, and removes it on graceful shutdown. A second
 `serve` / `serve -d` reads that file and refuses to start if the recorded
-process is still alive. A state file whose process has died is treated as stale
-and cleaned up automatically.
+process is still alive. A state file whose process has died, or whose PID now
+belongs to another process, is treated as stale and cleaned up automatically.
 
 The file also records `startToken`, the server's own process start token (on
 Linux the boot id plus the process start tick, on macOS the `ps -o lstart=`
 text, on Windows the creation time as .NET ticks from a native `GetProcessTimes`
 call), added a moment after startup. `stop`, `killserver`, `restart` and `service install`
 compare it for equality with the token of the recorded PID before they signal it,
-so they never signal an unrelated process that reused the PID. A different token
+so they never signal an unrelated process that reused the PID. `serve` and `setup`
+compare it too, so a reused PID does not keep a new server from starting. A different token
 means the file is stale and it is removed. No wall-clock time is compared, so a
 clock step cannot change the answer.
 

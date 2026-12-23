@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import {
   classifyStateProcess,
+  isStateLeftBehind,
   isStateLive,
   readLiveState,
   readState,
@@ -262,6 +263,26 @@ describe('classifyStateProcess', () => {
 
   it('trusts liveness alone when the probe offers no identity query', async () => {
     expect(await classifyStateProcess(withToken, { isAlive: () => true })).toBe('hub');
+  });
+});
+
+describe('isStateLeftBehind', () => {
+  const alive = (token: string | undefined) => ({
+    isAlive: () => true,
+    startToken: () => Promise.resolve(token),
+    startTimeMs: () => Promise.resolve(undefined),
+  });
+  const state = makeState({ startToken: 'boot:100' });
+
+  it('is true for a dead pid, a reused pid and this very process', async () => {
+    expect(await isStateLeftBehind(state, { isAlive: () => false })).toBe(true);
+    expect(await isStateLeftBehind(state, alive('boot:999'))).toBe(true);
+    expect(await isStateLeftBehind({ ...state, pid: process.pid }, alive('boot:100'))).toBe(true);
+  });
+
+  it('is false for the hub and for a pid that cannot be identified', async () => {
+    expect(await isStateLeftBehind(state, alive('boot:100'))).toBe(false);
+    expect(await isStateLeftBehind(state, alive(undefined))).toBe(false);
   });
 });
 

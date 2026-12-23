@@ -31,6 +31,7 @@ function handleAgentSettingsError(
   const unavailable = environmentUnavailableResponse(error, set);
   if (unavailable) return unavailable;
 
+  console.error('[agents] Unexpected error:', error);
   return status(500, { error: 'Unexpected agent settings error.', code: 'INTERNAL' });
 }
 
