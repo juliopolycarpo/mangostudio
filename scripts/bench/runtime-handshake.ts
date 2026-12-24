@@ -59,9 +59,10 @@ import {
   recordBenchmarkCleanup,
   settleBenchmarkWork,
 } from './benchmark-child-scope';
+import { assertBenchmarkPlatform } from './benchmark-platform';
 import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
 import { hostEnvironment } from './runtime-session';
-import { runtimeVersion, RuntimeVersionError } from './runtime-version';
+import { runtimeVersion } from './runtime-version';
 
 /** Far above any budget the hub uses, so a slow sample is measured, not refused. */
 const HANDSHAKE_CEILING_MS = 120_000;
@@ -287,6 +288,7 @@ async function main(): Promise<void> {
     valueFlags: ['--runs', '--build', '--warmups', '--output', '--journal'],
   });
   if (flags['--help']) printHelp();
+  assertBenchmarkPlatform(process.platform);
   const supplied = positional.shift();
   assertNoUnexpectedArguments(positional);
   const binary = supplied ? resolve(supplied) : await newestWorkspaceBuild(REPO_ROOT);
@@ -322,9 +324,6 @@ async function main(): Promise<void> {
       binary,
       phase: 'version',
       failure,
-      retainedHome: error instanceof RuntimeVersionError ? error.home : null,
-      settlement: error instanceof RuntimeVersionError ? error.settlement : 'unconfirmed',
-      commandReceipt: error instanceof RuntimeVersionError ? error.commandReceipt : null,
     };
     await appendBenchmarkJournal(journal, { kind: 'version-failure', ...receipt });
     await writeBenchmarkProgress(output, receipt);
