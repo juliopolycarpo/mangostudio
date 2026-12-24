@@ -23,7 +23,6 @@ use super::wire::TargetId;
 use crate::probing::detection::agent_cli_definitions::AgentTargetId;
 use mangostudio_runtime_core::consent::read::CONSENT_READ_TIMEOUT;
 use mangostudio_runtime_core::consent::source::ConsentSource;
-use mangostudio_runtime_core::ports::authorization::consent_denial;
 use mangostudio_runtime_core::registry::Registry;
 use mangostudio_runtime_core::runtime_home::{RuntimeSlot, slot_dir};
 use mangostudio_runtime_core::subprocess::LaunchCheck;
@@ -190,13 +189,6 @@ struct FreshExternalAgentLaunch(Arc<ConsentSource>);
 
 impl LaunchCheck for FreshExternalAgentLaunch {
     fn check(&self) -> Result<(), RemoteError> {
-        if self.0.refresh().external_agents {
-            return Ok(());
-        }
-        Err(consent_denial(
-            "external-agent.open",
-            &["externalAgents".to_owned()],
-            self.0.slot().as_str(),
-        ))
+        self.0.require("external-agent.open", ["externalAgents"])
     }
 }

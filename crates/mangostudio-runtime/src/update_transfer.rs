@@ -9,11 +9,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use mango_protocol::error::RemoteError;
-use mangostudio_runtime_contract::errors::RUNTIME_UPDATE_REFUSED;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::hex::hex;
+use crate::ports::exclusivity::update_refusal;
 use crate::slot_publish::validate_slot_version;
 
 #[cfg(unix)]
@@ -43,7 +43,7 @@ impl TryFrom<BeginParams> for ValidatedBegin {
 
     fn try_from(params: BeginParams) -> Result<Self, Self::Error> {
         if validate_slot_version(&params.version).is_err() {
-            return Err(refusal(
+            return Err(update_refusal(
                 "invalid_version",
                 format!(
                     "Runtime update version {:?} is not a safe slot directory name.",
@@ -57,7 +57,7 @@ impl TryFrom<BeginParams> for ValidatedBegin {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
-            return Err(refusal(
+            return Err(update_refusal(
                 "invalid_digest",
                 format!(
                     "Runtime update digest {:?} must be a lowercase sha256 digest.",
@@ -70,7 +70,7 @@ impl TryFrom<BeginParams> for ValidatedBegin {
             || total.fract() != 0.0
             || !(1.0..=MAX_UPDATE_BYTES as f64).contains(&total)
         {
-            return Err(refusal(
+            return Err(update_refusal(
                 "invalid_size",
                 format!(
                     "Runtime update size {total} must be an integer between 1 and {MAX_UPDATE_BYTES} bytes."
@@ -83,7 +83,7 @@ impl TryFrom<BeginParams> for ValidatedBegin {
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()))
         {
-            return Err(refusal(
+            return Err(update_refusal(
                 "invalid_source_sha",
                 format!(
                     "Runtime update source commit {:?} must be a lowercase git commit sha.",
@@ -98,12 +98,6 @@ impl TryFrom<BeginParams> for ValidatedBegin {
             source_sha: params.source_sha,
         })
     }
-}
-
-pub(crate) fn refusal(reason: &str, message: String) -> RemoteError {
-    RemoteError::new(RUNTIME_UPDATE_REFUSED, message)
-        .with_detail("kind", "runtime_update_refused")
-        .with_detail("reason", reason)
 }
 
 #[derive(Debug)]
@@ -157,7 +151,7 @@ impl StagedTransfer {
     /// Writes the next bounded chunk and returns the total confirmed bytes.
     pub fn chunk(&mut self, seq: u64, bytes: &[u8]) -> Result<u64, TransferError> {
         if seq != self.next_seq {
-            return Err(TransferError::Refused(refusal(
+            return Err(TransferError::Refused(update_refusal(
                 "sequence_mismatch",
                 format!(
                     "Runtime update expected chunk {}, received {seq}.",
@@ -166,7 +160,7 @@ impl StagedTransfer {
             )));
         }
         if bytes.is_empty() || bytes.len() > MAX_CHUNK_BYTES {
-            return Err(TransferError::Refused(refusal(
+            return Err(TransferError::Refused(update_refusal(
                 "invalid_chunk_size",
                 format!(
                     "Runtime update chunk size {} must be between 1 and {MAX_CHUNK_BYTES} bytes.",
@@ -175,7 +169,7 @@ impl StagedTransfer {
             )));
         }
         if self.received + bytes.len() as u64 > self.begin.total_bytes {
-            return Err(TransferError::Refused(refusal(
+            return Err(TransferError::Refused(update_refusal(
                 "total_exceeded",
                 format!(
                     "Runtime update chunk would exceed the declared {} bytes.",
@@ -196,7 +190,7 @@ impl StagedTransfer {
     /// Flushes and verifies the exact declared length and SHA-256 digest.
     pub fn verify(mut self) -> Result<VerifiedStage, TransferError> {
         if self.received != self.begin.total_bytes {
-            return Err(TransferError::Refused(refusal(
+            return Err(TransferError::Refused(update_refusal(
                 "incomplete",
                 format!(
                     "Runtime update received {} of {} bytes.",
@@ -211,7 +205,7 @@ impl StagedTransfer {
         drop(self.file.take());
         let actual = format!("sha256:{}", hex(&self.hash.clone().finalize()));
         if actual != self.begin.digest {
-            return Err(TransferError::Refused(refusal(
+            return Err(TransferError::Refused(update_refusal(
                 "digest_mismatch",
                 format!(
                     "Runtime update digest mismatch: expected {}, got {actual}.",

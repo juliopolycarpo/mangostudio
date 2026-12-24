@@ -17,10 +17,13 @@
 
 use std::path::PathBuf;
 
+use mango_protocol::error::RemoteError;
+use mangostudio_runtime_contract::catalog::capabilities_of;
 use mangostudio_runtime_contract::manifest::{ManifestProfile, capability_keys};
 use serde_json::Value;
 
 use crate::consent::presets::{ResolvedCapabilityAllow, consent_preset, default_consent_for_slot};
+use crate::ports::authorization::consent_denial;
 use crate::runtime_home::{RuntimeSlot, read_runtime_slot_config};
 
 /// Reads the current consent for one slot without caching authority.
@@ -81,6 +84,56 @@ impl ConsentSource {
             resolve_allow(self.slot, state.stored.as_ref())
         }
     }
+
+    /// Re-reads the config and refuses `method` with the wire denial when one of `capabilities`
+    /// is not granted now. The read blocks, so call it on a blocking worker.
+    ///
+    /// # Errors
+    ///
+    /// The `DENIED` error of [`consent_denial`], naming every missing capability.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// source.require("terminal.open", ["shell"])?;
+    /// ```
+    pub fn require<'a>(
+        &self,
+        method: &str,
+        capabilities: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), RemoteError> {
+        let allow = self.refresh();
+        let missing: Vec<String> = capabilities
+            .into_iter()
+            .filter(|capability| !allow.is_granted(capability))
+            .map(str::to_owned)
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(consent_denial(method, &missing, self.slot.as_str()))
+    }
+
+    /// [`ConsentSource::require`] with the capabilities the catalog declares for `method`.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConsentSource::require`].
+    ///
+    /// # Panics
+    ///
+    /// When the catalog has no `method`: a handler asked for one that is not in the contract.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// source.require_declared("library.scan")?;
+    /// ```
+    pub fn require_declared(&self, method: &str) -> Result<(), RemoteError> {
+        let declared = capabilities_of(method)
+            .unwrap_or_else(|| panic!("expected a method of the catalog | received: {method}"));
+        self.require(method, declared.iter().map(String::as_str))
+    }
 }
 
 /// Fills every default in from `slot`, mirroring
@@ -134,6 +187,67 @@ mod tests {
 
         let remote = ConsentSource::new(RuntimeSlot::Remote, home.to_path_buf());
         assert!(!remote.refresh().shell, "remote defaults to none");
+    }
+
+    #[test]
+    fn a_withdrawn_capability_refuses_the_method_and_is_named() {
+        let home = scratch_home("require");
+        write_runtime_slot_config(
+            RuntimeSlot::Host,
+            &home,
+            &[(
+                "allow",
+                Some(json!({ "fsRead": true, "fsWrite": false, "shell": false })),
+            )],
+        )
+        .unwrap();
+        let source = ConsentSource::new(RuntimeSlot::Host, home.to_path_buf());
+
+        assert!(source.require("fs.read", ["fsRead"]).is_ok());
+
+        let refused = source
+            .require("example", ["fsRead", "fsWrite", "shell"])
+            .expect_err("expected a refusal without fsWrite and shell");
+        let details = refused.details.expect("expected denial details");
+        assert_eq!(refused.code, mango_protocol::error::codes::DENIED);
+        assert_eq!(
+            (&details["method"], &details["missing"], &details["slot"]),
+            (
+                &json!("example"),
+                &json!(["fsWrite", "shell"]),
+                &json!("host")
+            ),
+        );
+    }
+
+    #[test]
+    fn a_catalog_method_is_refused_for_the_capabilities_it_declares() {
+        let home = scratch_home("require-declared");
+        let source = ConsentSource::new(RuntimeSlot::Host, home.to_path_buf());
+        assert!(source.require_declared("terminal.open").is_ok());
+
+        write_runtime_slot_config(
+            RuntimeSlot::Host,
+            &home,
+            &[("allow", Some(json!({ "shell": false })))],
+        )
+        .unwrap();
+
+        let refused = source
+            .require_declared("terminal.open")
+            .expect_err("expected a refusal without shell");
+        assert_eq!(
+            refused.details.expect("expected denial details")["missing"],
+            json!(["shell"])
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "expected a method of the catalog | received: no.such-method")]
+    fn a_method_outside_the_catalog_is_a_programming_error() {
+        let home = scratch_home("require-unknown");
+        let source = ConsentSource::new(RuntimeSlot::Host, home.to_path_buf());
+        let _ = source.require_declared("no.such-method");
     }
 
     #[test]

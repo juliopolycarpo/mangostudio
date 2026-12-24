@@ -159,9 +159,20 @@ impl CallExclusivity for NoExclusivity {
     fn end(&self, _call_id: &str) {}
 }
 
-/// Why a call is refused: which of the two "runtime.update.*" refuses.
-fn exclusivity_refusal(message: &str, reason: &str) -> RemoteError {
-    RemoteError::new(RUNTIME_UPDATE_REFUSED, message.to_string())
+/// The refusal of a runtime update, or of a call that would overlap one; `reason` is the word the
+/// hub branches on.
+///
+/// # Example
+///
+/// ```
+/// use mangostudio_runtime_core::ports::exclusivity::update_refusal;
+///
+/// let error = update_refusal("digest_mismatch", "The digest does not match.");
+/// assert_eq!(error.details.unwrap()["reason"], "digest_mismatch");
+/// ```
+#[must_use]
+pub fn update_refusal(reason: &str, message: impl Into<String>) -> RemoteError {
+    RemoteError::new(RUNTIME_UPDATE_REFUSED, message)
         .with_detail("kind", "runtime_update_refused")
         .with_detail("reason", reason)
 }
@@ -245,15 +256,15 @@ impl CallExclusivity for UpdateExclusivityTracker {
         // since the early returns happen before either `insert`.
         let mut claims = lock(&self.claims);
         if is_update && (!claims.total.is_empty() || self.ordinary_effects.is_active()) {
-            return Err(exclusivity_refusal(
-                "Runtime update refused while another call is in flight.",
+            return Err(update_refusal(
                 "call_in_flight",
+                "Runtime update refused while another call is in flight.",
             ));
         }
         if !is_update && (!claims.updates.is_empty() || self.update_active.is_active()) {
-            return Err(exclusivity_refusal(
-                "Runtime call refused while a binary update is in progress.",
+            return Err(update_refusal(
                 "update_in_progress",
+                "Runtime call refused while a binary update is in progress.",
             ));
         }
         claims.total.insert(call_id.to_string());

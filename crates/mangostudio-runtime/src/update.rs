@@ -23,6 +23,7 @@ use crate::blocking::run_blocking;
 use crate::ports::audit::lock;
 use crate::ports::exclusivity::{
     CallExclusivity, EffectClaim, ProcessBlockingEffects, UpdateActivity, UpdateExclusivityTracker,
+    update_refusal,
 };
 use crate::registry::Registry;
 use crate::runtime_home::{RuntimeSlot, slot_dir};
@@ -30,7 +31,7 @@ use crate::slot_activation::{ActivationError, PublishedVersion, activate_and_rec
 use crate::slot_publish::{publish_slot_binary, sweep_abandoned_stages};
 use crate::slot_update_lock::SlotUpdateLock;
 use crate::update_transfer::{
-    BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin, refusal,
+    BeginParams, MAX_CHUNK_BYTES, StagedTransfer, TransferError, ValidatedBegin,
 };
 
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -370,7 +371,7 @@ impl UpdateService {
         let begin = ValidatedBegin::try_from(params)?;
         let mut session = self.lock();
         if let Some(active) = session.as_ref() {
-            return Err(refusal(
+            return Err(update_refusal(
                 "session_active",
                 format!(
                     "Another runtime update session {:?} is already active.",
@@ -382,7 +383,7 @@ impl UpdateService {
         let slot_dir = slot_dir(self.slot, &self.mango_home);
         let claim = SlotUpdateLock::acquire(&slot_dir, id.clone()).map_err(|error| {
             if error.kind() == io::ErrorKind::WouldBlock {
-                refusal(
+                update_refusal(
                     "slot_update_active",
                     format!(
                         "Runtime update slot {} is busy: {error}",
@@ -530,7 +531,7 @@ fn require_session<'a>(
         .as_mut()
         .filter(|active| active.id == id && active.owner == owner)
         .ok_or_else(|| {
-            refusal(
+            update_refusal(
                 "session_missing",
                 format!("Runtime update session {id:?} is absent or no longer active."),
             )
@@ -539,7 +540,7 @@ fn require_session<'a>(
 
 fn safe_seq(seq: f64) -> Result<u64, RemoteError> {
     if !seq.is_finite() || seq.fract() != 0.0 || !(0.0..=9_007_199_254_740_991.0).contains(&seq) {
-        return Err(refusal(
+        return Err(update_refusal(
             "sequence_mismatch",
             format!("Runtime update chunk sequence {seq} must be a nonnegative safe integer."),
         ));
@@ -549,7 +550,7 @@ fn safe_seq(seq: f64) -> Result<u64, RemoteError> {
 
 fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
     if encoded.is_empty() || encoded.len() > MAX_CHUNK_BYTES.div_ceil(3) * 4 {
-        return Err(refusal(
+        return Err(update_refusal(
             "invalid_base64",
             format!(
                 "Runtime update chunk has {} encoded bytes; expected bounded canonical base64.",
@@ -559,7 +560,7 @@ fn decode_chunk(encoded: &str) -> Result<Vec<u8>, RemoteError> {
     }
     // `STANDARD` refuses missing padding and stray trailing bits, so what decodes is canonical.
     STANDARD.decode(encoded).map_err(|_| {
-        refusal(
+        update_refusal(
             "invalid_base64",
             format!(
                 "Runtime update chunk of {} encoded bytes is not canonical base64.",
