@@ -22,7 +22,7 @@ import type {
   ExternalApprovalAnswerRejected,
   ExternalSteerAcceptedResult,
   ExternalSteerDeliveryUnknownResult,
-  ExternalSteerRejectedResult,
+  ExternalSteerRefusedResponse,
 } from '@mangostudio/shared/external-agents';
 import type {
   GitBranchesResponse,
@@ -306,11 +306,11 @@ assertType<
   >
 >();
 assertType<
-  Equals<[ExternalSteerRejectedResult] extends [SteerResponse['data']] ? true : false, false>
+  Equals<[ExternalSteerRefusedResponse] extends [SteerResponse['data']] ? true : false, false>
 >();
 assertType<Equals<Extract<SteerResponse['data'], { reasonCode: unknown }>, never>>();
 // The refusal is the 409 body, and only that status carries it.
-assertType<SameShape<ErrorBodyAt<SteerResponse, 409>, ExternalSteerRejectedResult>>();
+assertType<SameShape<ErrorBodyAt<SteerResponse, 409>, ExternalSteerRefusedResponse>>();
 
 // Respond: `data` is the accepted answer; 400, 404 and 409 are the rejection.
 assertType<SameShape<NonNullable<RespondResponse['data']>, ExternalApprovalAnswerAccepted>>();

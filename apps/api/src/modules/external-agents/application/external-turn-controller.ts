@@ -38,10 +38,12 @@ import {
   type ExternalAgentError,
   type ExternalAgentEvent,
   ExternalAgentEventSchema,
+  type ExternalAgentSteerResult,
   type ExternalAgentTargetId,
   type ExternalApprovalRequest,
   type ExternalConversationResetReason,
   type ExternalReviewTarget,
+  type ExternalSteerDeliveryUnknownResult,
   type ExternalSteerRejectionReason,
   type ExternalSteerResponse,
   type ExternalTurnTerminalReason,
@@ -491,6 +493,8 @@ export interface ExternalTurnController {
    * than throwing, and the part is recorded `delivery-unknown`. The id keeps
    * that answer: the runtime drops its own steer receipt when the vendor call
    * fails, so dispatching the id again could deliver the steer twice.
+   *
+   * A refusal says whether the text was `recorded` in the transcript first.
    */
   steer(input: {
     readonly userId: string;
@@ -1590,18 +1594,22 @@ export function createExternalTurnController(
     async steer(input) {
       const live = liveTurns.get(input.chatId);
       if (!live || live.terminating || live.transcript.terminated || live.userId !== input.userId) {
-        return { accepted: false, reasonCode: 'turn-already-completed' };
+        return { accepted: false, reasonCode: 'turn-already-completed', recorded: false };
       }
       // Before any durable record: a steer that cannot be delivered must not
       // leave "you, mid-turn" in a transcript nobody steered.
-      if (live.review) return { accepted: false, reasonCode: 'turn-not-steerable' };
+      if (live.review) {
+        return { accepted: false, reasonCode: 'turn-not-steerable', recorded: false };
+      }
 
       const existing = live.steerAttempts.get(input.clientMessageId);
       if (existing) {
         // Same id, different text: not the lost-acknowledgement retry this
         // cache exists for, but a composer edit reusing a stale id. Answering
         // from the earlier attempt's outcome would silently discard the edit.
-        if (existing.text !== input.text) return { accepted: false, reasonCode: 'id-reused' };
+        if (existing.text !== input.text) {
+          return { accepted: false, reasonCode: 'id-reused', recorded: false };
+        }
         return await existing.promise;
       }
 
@@ -1650,7 +1658,7 @@ export function createExternalTurnController(
               live.terminate(recorded.terminal);
               live.cancelVendorAfter(recorded.terminal);
             }
-            return { accepted: false, reasonCode: 'turn-already-completed' };
+            return { accepted: false, reasonCode: 'turn-already-completed', recorded: true };
           }
 
           live.unansweredSteers.set(input.clientMessageId, input.text);
@@ -1684,7 +1692,7 @@ export function createExternalTurnController(
             status: outcome.accepted ? 'accepted' : 'rejected',
             ...(outcome.accepted ? {} : { reasonCode: outcome.reasonCode }),
           });
-          return outcome;
+          return outcome.accepted ? outcome : { ...outcome, recorded: true };
         } finally {
           live.pendingSteerIds.delete(input.clientMessageId);
           if (live.pendingSteerIds.size === 0) flushDeferredEvents(live);
@@ -1713,7 +1721,7 @@ export function createExternalTurnController(
 async function resolveSteerOutcome(
   live: { readonly handle: ExternalSessionHandle; readonly external: ActiveExternalTurn },
   input: { readonly clientMessageId: string; readonly text: string }
-): Promise<ExternalSteerResponse> {
+): Promise<ExternalAgentSteerResult | ExternalSteerDeliveryUnknownResult> {
   if (!live.handle.capabilities.steering) return { accepted: false, reasonCode: 'not-supported' };
   const nativeTurnId = live.external.nativeTurnId;
   if (!nativeTurnId) return { accepted: false, reasonCode: 'turn-already-completed' };

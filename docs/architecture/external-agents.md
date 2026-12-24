@@ -806,6 +806,10 @@ answered from cheapest to most expensive: a missing live turn, a session's own c
 stale `nativeTurnId`, and a `clientMessageId` reused with different text are all decided by the hub
 without a runtime round trip; only Codex's own turn state needs one.
 
+A refusal can come before or after that write, and its reason does not say which. The route's 409
+therefore carries `recorded`: the composer clears the text when it is in the transcript, and keeps it
+when the composer holds the only copy.
+
 A request the hub's own session or the runtime proves never reached the vendor
 (`classifySubmissionFailure` says `not-submitted`) is answered as an ordinary `turn-not-steerable`
 rejection, so the caller may resend under a new id. Any other failure — the hub's deadline passing,
@@ -815,7 +819,7 @@ and that is its own outcome rather than a rejection or a rethrown error:
 - The part is corrected in place to `status: 'delivery-unknown'` (no `reasonCode`), the live stream
   sends the same `external_steer` chunk with that status, and the route answers `200` with
   `{ accepted: false, deliveryUnknown: true }`. The 200 declares `ExternalSteerSuccessResponseSchema`
-  (accepted or delivery-unknown) and the 409 declares `ExternalSteerRejectedResultSchema`, so Eden's
+  (accepted or delivery-unknown) and the 409 declares `ExternalSteerRefusedResponseSchema`, so Eden's
   `data` never types as a refusal. The runtime contract is untouched: the runtime never says "unknown", so `ExternalAgentSteerResultSchema` and the
   rejection reasons stay refusals only. Parts stored before the status existed read unchanged.
 - It is not `rejected` because the agent may have taken the steer. A durable rejection cannot later

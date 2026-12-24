@@ -92,6 +92,7 @@ export const messages = {
       environmentUpdateFailed: 'Não foi possível trocar o ambiente de execução.',
       dropHint: 'Solte para anexar',
       attachUploading: 'Enviando {name}…',
+      sendWaitsForUpload: 'Você poderá enviar quando o upload terminar.',
       attachFailed: 'Não foi possível anexar {name}.',
       attachNeedsChat: 'Abra um chat antes de anexar arquivos.',
       showControls: 'Mostrar controles do chat',

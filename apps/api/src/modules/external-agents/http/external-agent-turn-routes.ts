@@ -43,7 +43,7 @@ import {
   ExternalApprovalAnswerAcceptedSchema,
   ExternalApprovalAnswerRejectedSchema,
   ExternalReviewTargetSchema,
-  ExternalSteerRejectedResultSchema,
+  ExternalSteerRefusedResponseSchema,
   ExternalSteerSuccessResponseSchema,
   schemaMaxLengthFor,
 } from '@mangostudio/shared/external-agents';
@@ -208,7 +208,7 @@ export function createExternalAgentTurnRoutes(
           // Refusals are the 409's alone.
           200: ExternalSteerSuccessResponseSchema,
           401: ApiErrorResponseSchema,
-          409: ExternalSteerRejectedResultSchema,
+          409: ExternalSteerRefusedResponseSchema,
         },
       },
       async ({ params, body, user }) => {

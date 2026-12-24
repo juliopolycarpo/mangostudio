@@ -226,6 +226,8 @@ export {
   ExternalSteerDeliveryUnknownResultSchema,
   type ExternalSteerRejectedResult,
   ExternalSteerRejectedResultSchema,
+  type ExternalSteerRefusedResponse,
+  ExternalSteerRefusedResponseSchema,
   type ExternalSteerRejectionReason,
   ExternalSteerRejectionReasonSchema,
   type ExternalSteerResponse,

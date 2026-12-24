@@ -35,7 +35,7 @@ import { useSlashCommands } from '../hooks/use-slash-commands';
 import { availableBuiltIns, resolveModelChoice } from '../lib/built-in-commands';
 import { CHAT_COLUMN_CLASS } from '../lib/chat-column';
 import { COMPOSER_ACCENT_PROPERTY, composerAccent } from '../lib/composer-accent';
-import { onComposerFocusRequest } from '../lib/composer-draft-store';
+import { getComposerDraft, onComposerFocusRequest } from '../lib/composer-draft-store';
 import {
   applySlashCompletion,
   matchSlashCommands,
@@ -156,8 +156,9 @@ export function InputBar({
   const steerError = lastSteerError?.chatId === chatId ? lastSteerError : null;
   const [dragging, setDragging] = useState(false);
   // By chat: a steer that failed without an answer must be retried under its own
-  // id, and only in the chat it was meant for.
-  const pendingSteerIds = useRef(new Map<string, string>());
+  // id, and only in the chat it was meant for. The text is part of it: the hub
+  // refuses a known id with other text, so an edited steer takes a new one.
+  const unansweredSteers = useRef(new Map<string, { clientMessageId: string; text: string }>());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const history = usePromptHistory(chatId);
 
@@ -215,7 +216,11 @@ export function InputBar({
     (!externalDescriptor ||
       !externalAgentSelectable(externalDescriptor) ||
       externalUnavailableReason === 'disclosure-required');
-  const cannotSubmit = submitDisabled || externalRunnerBlocked;
+  // A file still on its way would miss this message and go out with the next one.
+  // Steering is unaffected: it sends text only and leaves the files for later.
+  const uploadHoldsSend = uploads.uploading.length > 0;
+  const uploadHoldId = useId();
+  const cannotSubmit = submitDisabled || externalRunnerBlocked || uploadHoldsSend;
 
   /**
    * Whether *this* runner ever accepts a correction mid-turn, independent of
@@ -353,18 +358,20 @@ export function InputBar({
     setSteering(true);
     setLastSteerError(null);
     try {
-      const clientMessageId = pendingSteerIds.current.get(chatId) ?? crypto.randomUUID();
-      pendingSteerIds.current.set(chatId, clientMessageId);
-      const result = await steerExternalTurn(chatId, {
-        clientMessageId,
-        text,
-      });
+      const unanswered = unansweredSteers.current.get(chatId);
+      const steer =
+        unanswered?.text === text ? unanswered : { clientMessageId: crypto.randomUUID(), text };
+      unansweredSteers.current.set(chatId, steer);
+      const result = await steerExternalTurn(chatId, steer);
       // An answer, even "unknown", settles this id: the hub keeps it for good, so
       // the next send is the user's own choice and takes a fresh one. Resending
       // the unknown one here, or after a reload, would never reach the agent
       // again and must not be done on the user's behalf.
-      pendingSteerIds.current.delete(chatId);
-      setPrompt('');
+      unansweredSteers.current.delete(chatId);
+      // A refusal the hub did not record leaves this box with the only copy. Text
+      // that reached the draft meanwhile, an MCP prompt for one, was not sent.
+      const inTranscript = !('reasonCode' in result) || result.recorded;
+      if (inTranscript && getComposerDraft(chatId) === text) setPrompt('');
       // The outcome itself renders inline in the turn once the live stream
       // reports it; this is only for a rejection nobody else will surface.
       if (!result.accepted) {
@@ -461,7 +468,10 @@ export function InputBar({
 
   const handleInsertPrompt = (text: string) => {
     if (!text) return;
-    setPrompt(prompt.trim() ? `${prompt}\n\n${text}` : text);
+    // Read now, not from the render that started the request: the user can type
+    // while the prompt loads.
+    const draft = getComposerDraft(chatId);
+    setPrompt(draft.trim() ? `${draft}\n\n${text}` : text);
   };
 
   /**
@@ -540,7 +550,9 @@ export function InputBar({
     setPrompt(recalled);
   };
 
+  // Dragged text is left to the browser, which inserts it where it is dropped.
   const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     setDragging(false);
     uploads.upload(Array.from(event.dataTransfer.files));
@@ -610,12 +622,18 @@ export function InputBar({
                 </span>
               </div>
             ))}
+            {uploadHoldsSend && (
+              <span id={uploadHoldId} className="self-center text-xs text-fg-subtle">
+                {t.chat.input.sendWaitsForUpload}
+              </span>
+            )}
           </div>
         )}
 
         <form
           onSubmit={handleSubmit}
           onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
             event.preventDefault();
             setDragging(true);
           }}
@@ -711,6 +729,7 @@ export function InputBar({
                 uploads.upload(files);
               }}
               disabled={inputDisabled}
+              aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
               style={{ maxHeight: `${TEXTAREA_MAX_HEIGHT_PX}px` }}
               // No outline of its own: the shell's border is the focus indicator
               // (`.composer-shell:focus-within`), in the runner's colour.
@@ -740,7 +759,7 @@ export function InputBar({
                 chatId={chatId}
                 disabled={disabled}
                 onInsertPrompt={handleInsertPrompt}
-                onAttachments={handleAttachments}
+                onAttach={uploads.attach}
               />
               {/* MangoStudio's own tool settings, and the image tool they gate, do
                   not apply to a turn a vendor CLI runs (the line under the frame
@@ -807,6 +826,7 @@ export function InputBar({
                   type="submit"
                   size="sm"
                   disabled={disabled || cannotSubmit || !prompt.trim()}
+                  aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
                   className="shrink-0"
                 >
                   <span className="hidden sm:inline">{t.chat.input.send}</span>
@@ -855,6 +875,11 @@ export function InputBar({
       </div>
     </footer>
   );
+}
+
+/** Whether a drag holds files. A drag of selected text or a link does not. */
+function carriesFiles(event: DragEvent): boolean {
+  return event.dataTransfer.types.includes('Files');
 }
 
 /**

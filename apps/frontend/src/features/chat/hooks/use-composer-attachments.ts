@@ -1,6 +1,7 @@
 /**
- * Files reaching the composer by paste or drop, on top of the pending-list the
- * MCP resource menu already fills.
+ * What is on its way into the composer's pending list: files that are pasted or
+ * dropped, and the resources the MCP menu attaches. The composer holds the send
+ * while anything is, or the file would go out with the next message instead.
  *
  * Uploads are chat-scoped server-side, so this refuses before the request when
  * there is no chat yet — the same rule the MCP menu states in its own copy,
@@ -22,10 +23,15 @@ export interface ComposerAttachmentUploads {
   readonly clearError: () => void;
   /** Uploads every file and hands the finished attachments to the caller. */
   readonly upload: (files: readonly File[]) => void;
+  /**
+   * Counts `work` as in flight under `name` and hands over what it resolves to.
+   * Rejects when `work` does; reporting that is the caller's.
+   */
+  readonly attach: (name: string, work: Promise<ChatAttachment[]>) => Promise<void>;
 }
 
 interface ChatUpload {
-  readonly chatId: string;
+  readonly chatId: string | null;
   readonly name: string;
 }
 
@@ -46,6 +52,19 @@ export function useComposerAttachments(
   const onUploadedRef = useRef(onUploaded);
   onUploadedRef.current = onUploaded;
 
+  const attach = useCallback(
+    async (name: string, work: Promise<ChatAttachment[]>) => {
+      const entry: ChatUpload = { chatId, name };
+      setInFlight((current) => [...current, entry]);
+      try {
+        onUploadedRef.current(await work);
+      } finally {
+        setInFlight((current) => current.filter((other) => other !== entry));
+      }
+    },
+    [chatId]
+  );
+
   const upload = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
@@ -55,20 +74,18 @@ export function useComposerAttachments(
       }
       setFailure(null);
       const names = files.map((file) => file.name);
-      const started = names.map((name): ChatUpload => ({ chatId, name }));
-      setInFlight((current) => [...current, ...started]);
 
       void Promise.allSettled(
-        files.map(async (file) => {
-          const attachment = await uploadChatAttachment(chatId, file);
-          // Reported one at a time rather than batched at the end: a large PDF
-          // beside a small screenshot should not hold the screenshot's chip off
-          // the row until both land.
-          onUploadedRef.current([attachment]);
-          return file.name;
-        })
+        // Attached one at a time rather than batched at the end: a large PDF
+        // beside a small screenshot should not hold the screenshot's chip off
+        // the row until both land.
+        files.map((file) =>
+          attach(
+            file.name,
+            uploadChatAttachment(chatId, file).then((attachment) => [attachment])
+          )
+        )
       ).then((results) => {
-        setInFlight((current) => current.filter((entry) => !started.includes(entry)));
         const failed = names.filter((_, index) => results[index]?.status === 'rejected');
         // One message names one file; several name the count through the same
         // template, because listing five rejected filenames in a composer hint
@@ -83,7 +100,7 @@ export function useComposerAttachments(
         }
       });
     },
-    [chatId, labels.attachFailed, labels.attachNeedsChat]
+    [attach, chatId, labels.attachFailed, labels.attachNeedsChat]
   );
 
   const clearError = useCallback(() => setFailure(null), []);
@@ -92,6 +109,7 @@ export function useComposerAttachments(
     error: failure !== null && failure.chatId === chatId ? failure.message : null,
     clearError,
     upload,
+    attach,
   };
 }
 
