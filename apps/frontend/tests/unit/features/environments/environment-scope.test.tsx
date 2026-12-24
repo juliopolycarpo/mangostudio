@@ -25,9 +25,17 @@ import {
   environmentScopeRoute,
   validateEnvironmentSearch,
 } from '../../../../src/features/environments/use-environment-scope';
-import { act, render, screen, waitFor, within } from '../../../support/harness/render';
+import {
+  act,
+  flushAsyncRender,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '../../../support/harness/render';
+import { chooseOption } from '../../../support/harness/select';
 import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
-import { installation, runtimeStatus } from './fixtures';
+import { installation, installRecipe, runtimeStatus } from './fixtures';
 
 function manifest(overrides: { probing?: boolean; shells?: readonly string[] } = {}) {
   return {
@@ -177,6 +185,82 @@ describe('environment-scoped toolchains', () => {
 
     await waitFor(() => expect(screen.getByText('9.9.9')).toBeInTheDocument());
     expect(screen.queryByText('1.0.0')).not.toBeInTheDocument();
+    scenario.restore();
+  });
+
+  it('leaves a running install chain on the machine it was confirmed for', async () => {
+    const nvmRecipe = installRecipe({ id: 'nvm.install', runtimeId: 'nvm' });
+    const nodeRecipe = installRecipe({
+      id: 'nvm.node.install',
+      runtimeId: 'node',
+      action: 'use-version',
+      inputKind: 'node-version',
+      missingRequirements: ['nvm'],
+    });
+    const scenario = scenarioFor([LOCAL, environment({ id: 'ubuntu', name: 'Ubuntu' })]);
+    for (const query of ['', '?environmentId=ubuntu']) {
+      scenario
+        .respondWithJson('GET', `/api/environments/runtimes${query}`, {
+          body: [runtimeStatus({ id: 'node' })],
+        })
+        .respondWithJson('GET', `/api/environments/install/recipes${query}`, {
+          body: [nvmRecipe, nodeRecipe],
+        });
+    }
+    scenario
+      .respondWithJson('POST', '/api/environments/install/prepare', {
+        body: { preparationId: 'preparation', expiresAt: null, recipe: nvmRecipe },
+      })
+      .respondWithJson('POST', '/api/environments/install', {
+        body: { runId: 'run-nvm', attached: false },
+      });
+    const respondWithScenario = scenario.fetchMock.getMockImplementation();
+    if (!respondWithScenario) throw new Error('expected the scenario to answer requests');
+    let installLog: ReadableStreamDefaultController<Uint8Array> | undefined;
+    scenario.fetchMock.mockImplementation((input, init) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      if (!url.endsWith('/install/run-nvm/log')) return respondWithScenario(input, init);
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          installLog = controller;
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+    const pick = async (name: string) => {
+      await chooseOption(en.environments.scope.label, name);
+      await waitFor(() =>
+        expect(
+          screen.getByRole('combobox', { name: en.environments.scope.label })
+        ).toHaveTextContent(name)
+      );
+    };
+    const installLabel = 'Install nvm, then Node.js';
+
+    // Ubuntu is visited first, so coming back to it renders from the cache.
+    await renderRuntimesPage('/environments/runtimes?environmentId=ubuntu');
+    await screen.findByRole('button', { name: installLabel });
+    await pick('Local');
+    await userEvent.click(await screen.findByRole('button', { name: installLabel }));
+    await screen.findAllByTestId('install-step');
+    await userEvent.click(screen.getByRole('button', { name: en.environments.install.run }));
+    await waitFor(() => expect(installLog).toBeDefined());
+
+    await pick('Ubuntu');
+    const consoleOnUbuntu = screen.queryByTestId('install-console');
+    if (consoleOnUbuntu) {
+      // Only a leaked run still reads this log; its exit would start the next step.
+      const exit = { type: 'exit', code: 0, status: 'succeeded', truncated: false, durationMs: 1 };
+      installLog?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(exit)}\n\n`));
+    }
+    await flushAsyncRender();
+
+    const installBodies = scenario.fetchMock.mock.calls
+      .filter(([, init]) => init?.method === 'POST')
+      .map(([, init]) => (typeof init?.body === 'string' ? init.body : ''));
+    expect(installBodies.filter((body) => body.includes('ubuntu'))).toEqual([]);
+    expect(consoleOnUbuntu).toBeNull();
+    expect(screen.getByRole('button', { name: installLabel })).toBeEnabled();
     scenario.restore();
   });
 
