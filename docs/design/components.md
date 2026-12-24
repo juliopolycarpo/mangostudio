@@ -524,7 +524,9 @@ row, whose name steps down to `fg-muted` ([decisions 17 and 21](./decisions.md))
   (`aria-haspopup="menu"`, `aria-expanded`, `onClick`) onto the trigger. Items are
   `role="menuitem"`, or `menuitemcheckbox` with `aria-checked` when `checked` is set. Arrow
   keys move between items; Escape closes the menu (and only the menu, inside a dialog) and
-  returns focus to the trigger.
+  returns focus to the trigger. Choosing an item returns it too, before `onSelect` runs, so
+  a dialog opened from an item gives focus back to the trigger when it closes. A toggle
+  keeps focus.
 
 ## Containers
 

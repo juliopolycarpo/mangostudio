@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 
 import { ICON_MD } from '@/lib/icon-sizes';
@@ -48,6 +48,17 @@ export function Menu({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [open, onOpenChange]);
 
+  const focusTrigger = () =>
+    containerRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
+
+  // Choosing an action closes the menu and removes the focused item with it, so focus
+  // goes back to the trigger first. Captured, to run before the action: a dialog it
+  // opens then has a control to return to, and an action that moves focus itself (to
+  // the composer, say) keeps it there. A toggle leaves the menu open, focus included.
+  const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest('[role="menuitem"]:not(:disabled)')) focusTrigger();
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open) return;
     if (event.key === 'Escape') {
@@ -55,7 +66,7 @@ export function Menu({
       // innermost layer is the one the user meant to dismiss.
       event.stopPropagation();
       onOpenChange(false);
-      containerRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
+      focusTrigger();
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -89,6 +100,7 @@ export function Menu({
           <motion.div
             {...popoverBelow}
             role="menu"
+            onClickCapture={handleClickCapture}
             className={`dropdown-panel absolute top-full mt-1 p-1 ${
               align === 'right' ? 'right-0' : 'left-0'
             } ${panelClassName}`}

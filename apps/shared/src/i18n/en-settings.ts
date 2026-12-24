@@ -501,8 +501,8 @@ export const messages: Pick<Messages, 'settings'> = {
       },
       pathList: {
         add: 'Add',
-        edit: 'Edit',
-        delete: 'Delete',
+        edit: 'Edit {path}',
+        delete: 'Delete {path}',
         save: 'Save',
         cancel: 'Cancel',
         pathPlaceholder: 'e.g. /home/user/projects',

@@ -16,6 +16,7 @@ import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
@@ -181,6 +182,7 @@ function PathListField({
                 checked={item.enabled}
                 onChange={() => handleToggle(index)}
                 disabled={disabled}
+                aria-label={item.path}
               />
               {editingIndex === index ? (
                 <div className="min-w-0 flex-1">
@@ -198,7 +200,7 @@ function PathListField({
                         cancelEdit();
                       }
                     }}
-                    aria-label={s.edit}
+                    aria-label={formatMessage(s.edit, { path: item.path })}
                     className="font-mono text-xs"
                   />
                 </div>
@@ -217,7 +219,7 @@ function PathListField({
                     size="icon-sm"
                     onClick={() => startEdit(index)}
                     disabled={disabled}
-                    aria-label={s.edit}
+                    aria-label={formatMessage(s.edit, { path: item.path })}
                   >
                     <Pencil size={ICON_SM} />
                   </Button>
@@ -226,8 +228,8 @@ function PathListField({
                     size="icon-sm"
                     onClick={() => handleDelete(index)}
                     disabled={disabled}
-                    aria-label={s.delete}
-                    title={s.delete}
+                    aria-label={formatMessage(s.delete, { path: item.path })}
+                    title={formatMessage(s.delete, { path: item.path })}
                   >
                     <Trash2 size={ICON_SM} />
                   </Button>

@@ -1083,8 +1083,8 @@ export const messages = {
       },
       pathList: {
         add: 'Adicionar',
-        edit: 'Editar',
-        delete: 'Excluir',
+        edit: 'Editar {path}',
+        delete: 'Excluir {path}',
         save: 'Salvar',
         cancel: 'Cancelar',
         pathPlaceholder: 'ex. /home/usuario/projetos',
