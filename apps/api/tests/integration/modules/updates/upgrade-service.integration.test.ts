@@ -187,6 +187,36 @@ describe.skipIf(!hasPosixShell)('upgrade-service against the real install.sh', (
     expect(await stagingEntries(distRoot)).toEqual([]);
   });
 
+  it('rolls back to the version an interrupted upgrade replaced, not to the one before it', async () => {
+    const home = tempDir('mango-upgrade-e2e-home-');
+    const { distRoot } = await seedLegacyInstall(home, '0.1.1');
+    for (const version of ['0.0.9', '0.1.0']) {
+      await mkdir(join(distRoot, version));
+      await writeFile(
+        join(distRoot, version, 'mangostudio'),
+        `#!/usr/bin/env bash\necho '${version}'\n`,
+        { mode: 0o755 }
+      );
+    }
+    // The upgrade 0.1.0 → 0.1.1 moved the pointer and stopped before the record.
+    await symlink('0.1.1', join(distRoot, 'current'));
+    await writeFile(
+      join(distRoot, 'install-origin.json'),
+      `${JSON.stringify(
+        { origin: 'upgrade', channel: 'stable', version: '0.1.0', previousVersion: '0.0.9' },
+        null,
+        2
+      )}\n`
+    );
+
+    const service = createUpgradeService(makeDeps(home, '0.1.1', '0.1.1', new FakeReleaseHost({})));
+    const report = await service.rollback(() => undefined);
+
+    expect(report.outcome, report.message).toBe('upgraded');
+    expect(await readlink(join(distRoot, 'current'))).toBe('0.1.0');
+    expect(await stagingEntries(distRoot)).toEqual([]);
+  });
+
   it('reports failed with exit 2 and never runs the script when the checksum does not match', async () => {
     const home = tempDir('mango-upgrade-e2e-home-');
     const { distRoot } = await seedLegacyInstall(home, '0.1.0');

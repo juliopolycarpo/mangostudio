@@ -88,8 +88,8 @@ import type { InstallerKind } from '../infrastructure/embedded-installers';
 import {
   buildScriptEnv,
   installerArgv,
+  rollbackFlags,
   selfInstallFlags,
-  useVersionFlags,
   writeTempScriptReal,
 } from '../infrastructure/installer-invocation';
 import {
@@ -772,8 +772,12 @@ async function rollbackInner(
     });
   }
 
-  const previousVersion = installedVia.record?.previousVersion;
-  if (!previousVersion) {
+  // Only the case with nothing to roll back to is decided here. The script picks
+  // the version: a record that names another version than the running one is what
+  // an upgrade that stopped before writing it leaves, and that version, not
+  // `previousVersion`, is then the target.
+  const { record } = installedVia;
+  if (!record || (!record.previousVersion && record.version === d.getVersion())) {
     // Neither a package-manager reason nor a plan command applies here —
     // both fields are optional, and inventing one would misdirect the CLI's
     // "Run: <command>" line toward something that does not fix this.
@@ -784,10 +788,10 @@ async function rollbackInner(
   return await runInstallScript(
     {
       installedVia,
-      stagingName: `.rollback-${previousVersion}-${d.pid}`,
+      stagingName: `.rollback-${record.version}-${d.pid}`,
       firstStage: stageEvent('install'),
       restart,
-      buildFlags: (_stagingDir, kind) => Promise.resolve(useVersionFlags(kind, previousVersion)),
+      buildFlags: (_stagingDir, kind) => Promise.resolve(rollbackFlags(kind)),
     },
     d,
     emit

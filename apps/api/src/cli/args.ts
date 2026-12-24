@@ -396,9 +396,7 @@ export function parseUpgradeArgs(rest: string[]): UpgradeArgs {
   // run the rollback for real (moving the pointer, restarting the hub), which
   // is the opposite of what --check promises everywhere else.
   if (rollback && check) {
-    throw new CliError(
-      'upgrade --rollback has nothing to preview; drop --check, or run "mangostudio status" to see the version it would roll back to.'
-    );
+    throw new CliError('upgrade --rollback has nothing to preview; drop --check to roll back.');
   }
 
   return {

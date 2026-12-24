@@ -1324,9 +1324,8 @@ describe('upgrade-service rollback', () => {
     expect(report.target).toBeUndefined();
     expect(script.calls[0]?.argv).toEqual([
       'bash',
-      '/home/j/.mango/dist/.rollback-0.1.0-4242/install.sh',
-      '--use',
-      '0.1.0',
+      `/home/j/.mango/dist/.rollback-${CURRENT_VERSION}-4242/install.sh`,
+      '--rollback',
     ]);
     expect(restartCalls).toHaveLength(1);
   });
@@ -1347,6 +1346,25 @@ describe('upgrade-service rollback', () => {
     expect(report.outcome).toBe('upgraded');
     expect(report.restart).toBe('skipped');
     expect(restarted).toBe(false);
+  });
+
+  it('rolls back a first upgrade that stopped before it wrote the record', async () => {
+    const script = fakeRunScript(0);
+    const service = createUpgradeService(
+      baseDeps({
+        runScript: script.runScript,
+        probe: () =>
+          selfManagedProbe({
+            readFile: () =>
+              JSON.stringify({ origin: 'installer', channel: 'stable', version: '0.0.9' }),
+          }),
+      })
+    );
+
+    const report = await service.rollback(() => undefined);
+
+    expect(report.outcome, report.message).toBe('upgraded');
+    expect(script.calls[0]?.argv.at(-1)).toBe('--rollback');
   });
 
   it('refuses when no previous version is recorded', async () => {
