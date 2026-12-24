@@ -7,7 +7,7 @@
 //! Node's `realpath` and `path.resolve` spell it: a Windows verbatim prefix
 //! (`\\?\C:\`) is simplified to its Win32 form before it reaches a manifest,
 //! and prefix checks are the same case-sensitive `startsWith(root + sep)`
-//! that `isPathPrefix` performs.
+//! that runtime performs.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -132,9 +132,9 @@ pub(crate) fn node_basename(path: &str) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
-/// `isPathPrefix`: `candidate` is `root` itself or sits under
-/// `root + sep`. Case-sensitive on every platform, as resolved identities
-/// are compared in TypeScript.
+/// True when `candidate` is `root` itself or sits under `root + sep`.
+/// Case-sensitive on every platform, as the TypeScript runtime compared
+/// resolved identities.
 ///
 /// # Example
 ///
@@ -183,7 +183,7 @@ const MAX_SYMLINK_HOPS: u32 = 32;
 /// expands an 8.3 short name (`C:\Users\RUNNER~1`) to its long form, while
 /// Node's JavaScript `realpathSync` keeps the spelling it was given. A Rust
 /// manifest recording the long form beside a TypeScript root in the short
-/// form fails TypeScript's `isPathPrefix` check, and the reverse fails ours,
+/// form fails that runtime's prefix check, and the reverse fails ours,
 /// so both runtimes must spell a path the same way. `None` when the path
 /// cannot be verified: a symlink loop, or a segment this process cannot
 /// inspect.
