@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { benchmarkCancellation, withBenchmarkCancellation } from '../lib/benchmark-cancellation';
 import { appendBenchmarkJournal, writeBenchmarkProgress } from '../lib/benchmark-journal';
+import { childEnd } from '../lib/child-end';
 import { isolatedHubEnv, ownsServerState, reserveEphemeralPort } from '../lib/hub-process';
 import { summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
@@ -102,7 +103,7 @@ async function measureOnce(
   const scope = new BenchmarkChildScope({
     pid: child.pid,
     exited: child.exited,
-    alive: () => child.exitCode === null && child.signalCode === null,
+    alive: () => childEnd(child) === null,
     kill: (signal) => child.kill(signal),
   });
   const stdout = pumpBenchmarkStream(child.stdout);
@@ -117,7 +118,7 @@ async function measureOnce(
   const cleanupErrors: string[] = [];
   const deadline = startedAt + READY_TIMEOUT_MS;
   const poll = (async () => {
-    while (performance.now() < deadline && child.exitCode === null && !signal.aborted) {
+    while (performance.now() < deadline && childEnd(child) === null && !signal.aborted) {
       try {
         const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
           signal: AbortSignal.timeout(1000),
@@ -125,7 +126,7 @@ async function measureOnce(
         await response.text();
         if (
           response.status === 200 &&
-          child.exitCode === null &&
+          childEnd(child) === null &&
           (await ownsServerState(home, child.pid, port, spawnedAt))
         ) {
           toHealthMs = performance.now() - startedAt;
@@ -143,10 +144,11 @@ async function measureOnce(
       AbortSignal.any([signal, AbortSignal.timeout(READY_TIMEOUT_MS)])
     );
     if (toHealthMs === null) {
+      const end = childEnd(child);
       failure =
-        child.exitCode === null
+        end === null
           ? `Startup readiness: expected HTTP 200 and matching child state within ${READY_TIMEOUT_MS} ms | received: not ready`
-          : `Startup readiness: expected a live healthy child | received: exit ${child.exitCode}`;
+          : `Startup readiness: expected a live healthy child | received: ${end}`;
     }
     peakRssKb = await readPeakRssKb(child.pid);
     const monitoringError = await settleBenchmarkWork(monitoring, 2_000);

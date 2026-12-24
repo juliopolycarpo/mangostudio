@@ -33,18 +33,18 @@ class DiscardedBenchmarkOutput extends Writable {
   }
 }
 
-/** A local executable which succeeds once after warmup, then rejects its next startup. */
+/** A local executable which succeeds once after warmup, then ends or stalls its next startup. */
 class FakeStartupBinary {
   constructor(
     private readonly directory: string,
-    private readonly stall = false
+    private readonly thirdStart: 'exit' | 'killed' | 'stall' = 'exit'
   ) {}
 
   async create(): Promise<string> {
     const binary = join(this.directory, 'fake-startup-binary');
     // The benchmark gives the hub an allowlisted environment, so the fixture finds its directory
-    // from its own location and its mode from a marker file, not from environment variables.
-    if (this.stall) await writeFile(join(this.directory, 'stall-enabled'), 'true');
+    // from its own location and its mode from a file, not from environment variables.
+    await writeFile(join(this.directory, 'third-start'), this.thirdStart);
     await writeFile(
       binary,
       `#!/usr/bin/env bun
@@ -52,14 +52,15 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 const home = process.env.HOME;
 const fixtureRoot = import.meta.dir;
-const stall = await Bun.file(join(fixtureRoot, 'stall-enabled')).exists();
+const thirdStart = await Bun.file(join(fixtureRoot, 'third-start')).text();
 await Bun.write(join(fixtureRoot, 'runtime-home'), home);
 const counterPath = join(home, 'startup-counter');
 const count = Number(await Bun.file(counterPath).text().catch(() => '0')) + 1;
 await Bun.write(counterPath, String(count));
-if (count === 3 && stall) { await Bun.write(join(fixtureRoot, 'stall-reached'), 'later startup attempt'); console.error('Intentional fixture startup cancellation'); setInterval(() => {}, 1000); while (!(await Bun.file(join(fixtureRoot, 'cancel-now')).exists())) await Bun.sleep(5); process.kill(process.ppid, 'SIGTERM'); await new Promise(() => {}); }
+if (count === 3 && thirdStart === 'stall') { await Bun.write(join(fixtureRoot, 'stall-reached'), 'later startup attempt'); console.error('Intentional fixture startup cancellation'); setInterval(() => {}, 1000); while (!(await Bun.file(join(fixtureRoot, 'cancel-now')).exists())) await Bun.sleep(5); process.kill(process.ppid, 'SIGTERM'); await new Promise(() => {}); }
 if (count === 3) {
   console.error('Intentional fixture startup failure after one measured success');
+  if (thirdStart === 'killed') { process.kill(process.pid, 'SIGKILL'); await new Promise(() => {}); }
   process.exit(3);
 }
 const port = Number(process.argv.at(-1));
@@ -278,8 +279,8 @@ describe.skipIf(process.platform === 'win32')('startup benchmark receipts', () =
     const first = await mkdtemp(join(tmpdir(), 'benchmark-program-first-'));
     const second = await mkdtemp(join(tmpdir(), 'benchmark-program-second-'));
     scratch.push(first, second);
-    const a = await new FakeStartupBinary(first, false).create();
-    const b = await new FakeStartupBinary(second, true).create();
+    const a = await new FakeStartupBinary(first).create();
+    const b = await new FakeStartupBinary(second, 'stall').create();
     expect(await Bun.file(a).text()).toBe(await Bun.file(b).text());
   });
 
@@ -288,7 +289,7 @@ describe.skipIf(process.platform === 'win32')('startup benchmark receipts', () =
       join(tmpdir(), 'mango-startup-cancel-\'"`-' + '${' + 'literal}-')
     );
     scratch.push(directory);
-    const fixture = new FakeStartupBinary(directory, true);
+    const fixture = new FakeStartupBinary(directory, 'stall');
     const binary = await fixture.create();
     const output = join(directory, 'receipt.json');
     const journal = `${output}.jsonl`;
@@ -344,49 +345,58 @@ describe.skipIf(process.platform === 'win32')('startup benchmark receipts', () =
     expect(progress.attempts).toHaveLength(3);
   }, 30_000);
 
-  it('retains warmup, successful and failed attempts when a later startup fails', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'mango-startup-receipt-test-'));
-    scratch.push(directory);
-    const fixture = new FakeStartupBinary(directory);
-    const binary = await fixture.create();
-    const result = await runNativeCommand({
-      label: 'startup-receipt',
-      command: [
-        process.execPath,
-        'scripts/bench/startup.ts',
-        binary,
-        '--warm',
-        '--runs',
-        '2',
-        '--json',
-      ],
-      root: ROOT,
-      out: directory,
-      env: fixtureChildEnvironment({ ...process.env }),
-      timeoutSeconds: 8,
-      pollIntervalMs: 20,
-      stream: new DiscardedBenchmarkOutput(),
-    });
-    // A failed startup keeps its home on purpose, as evidence; the fixture
-    // records which one it was so the test removes it, even if an assertion fails.
-    const retainedHome = await readFile(join(directory, 'runtime-home'), 'utf8').catch(() => '');
-    if (retainedHome) scratch.push(retainedHome);
-    const stdout = await readFile(join(directory, 'logs/startup-receipt.stdout.log'), 'utf8');
-    const stderr = await readFile(join(directory, 'logs/startup-receipt.stderr.log'), 'utf8');
-    expect(result.timedOut).toBe(false);
-    expect(result.exitCode).toBe(1);
-    expect(result.settlement.empty).toBe(true);
-    expect(`${stdout}\n${stderr}`).toContain(
-      'Intentional fixture startup failure after one measured success'
-    );
-    expect(stdout).toContain('"attempts"');
-    const receipt = JSON.parse(stdout) as { attempts: Array<{ phase: string; status: string }> };
-    expect(receipt.attempts.map(({ phase, status }) => ({ phase, status }))).toEqual([
-      { phase: 'warmup', status: 'success' },
-      { phase: 'measured', status: 'success' },
-      { phase: 'measured', status: 'failed' },
-    ]);
-  });
+  it.each([
+    ['exit', 'exit 3'],
+    ['killed', 'signal SIGKILL'],
+  ] as const)(
+    'retains warmup, successful and failed attempts when a later startup ends (%s)',
+    async (thirdStart, received) => {
+      const directory = await mkdtemp(join(tmpdir(), 'mango-startup-receipt-test-'));
+      scratch.push(directory);
+      const fixture = new FakeStartupBinary(directory, thirdStart);
+      const binary = await fixture.create();
+      const result = await runNativeCommand({
+        label: 'startup-receipt',
+        command: [
+          process.execPath,
+          'scripts/bench/startup.ts',
+          binary,
+          '--warm',
+          '--runs',
+          '2',
+          '--json',
+        ],
+        root: ROOT,
+        out: directory,
+        env: fixtureChildEnvironment({ ...process.env }),
+        timeoutSeconds: 8,
+        pollIntervalMs: 20,
+        stream: new DiscardedBenchmarkOutput(),
+      });
+      // A failed startup keeps its home on purpose, as evidence; the fixture
+      // records which one it was so the test removes it, even if an assertion fails.
+      const retainedHome = await readFile(join(directory, 'runtime-home'), 'utf8').catch(() => '');
+      if (retainedHome) scratch.push(retainedHome);
+      const stdout = await readFile(join(directory, 'logs/startup-receipt.stdout.log'), 'utf8');
+      const stderr = await readFile(join(directory, 'logs/startup-receipt.stderr.log'), 'utf8');
+      expect(result.timedOut).toBe(false);
+      expect(result.exitCode).toBe(1);
+      expect(result.settlement.empty).toBe(true);
+      expect(`${stdout}\n${stderr}`).toContain(
+        'Intentional fixture startup failure after one measured success'
+      );
+      expect(stdout).toContain('"attempts"');
+      const receipt = JSON.parse(stdout) as {
+        attempts: Array<{ phase: string; status: string; failure?: string | null }>;
+      };
+      expect(receipt.attempts.map(({ phase, status }) => ({ phase, status }))).toEqual([
+        { phase: 'warmup', status: 'success' },
+        { phase: 'measured', status: 'success' },
+        { phase: 'measured', status: 'failed' },
+      ]);
+      expect(receipt.attempts.at(-1)?.failure).toContain(`received: ${received}`);
+    }
+  );
 });
 
 describe('startup child identity', () => {
