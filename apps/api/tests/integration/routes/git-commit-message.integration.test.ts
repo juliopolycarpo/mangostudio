@@ -22,6 +22,8 @@ import { useProviderOverride } from '../../support/providers/fake-agent-provider
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
+/** More than the 1 MiB of output the runtime captures from one Git command. */
+const OVERSIZED_CONTENT = 'oversized filler\n'.repeat(100_000);
 const capturedRequests: TextGenerationRequest[] = [];
 let restoreAuth: (() => void) | null = null;
 const installProvider = useProviderOverride();
@@ -153,6 +155,43 @@ Build the suggestion from the selected diff.`;
       expect(capturedRequests[0]?.prompt).toContain('chore: seed repository');
     }
   );
+
+  it.skipIf(!hasGit)('ignores an unstaged diff the runtime cannot return', async () => {
+    installFakeProvider();
+    providerOutput = 'fix: describe the staged change';
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'staged.txt'), 'staged content\n');
+    await runFixtureGit(workdir, ['add', 'staged.txt']);
+    await writeFile(join(workdir, 'tracked.txt'), OVERSIZED_CONTENT);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await generateMessage(app, chatId);
+
+    expect(await response.json()).toMatchObject({
+      title: 'fix: describe the staged change',
+      truncated: false,
+    });
+    expect(capturedRequests[0]?.prompt).toContain('staged content');
+  });
+
+  it.skipIf(!hasGit)('summarizes a selected diff the runtime cannot return', async () => {
+    installFakeProvider();
+    providerOutput = 'chore: regenerate the data';
+    const workdir = await createTempRepo();
+    await seedCommit(workdir);
+    await writeFile(join(workdir, 'tracked.txt'), OVERSIZED_CONTENT);
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const response = await generateMessage(app, chatId);
+
+    expect(await response.json()).toMatchObject({
+      title: 'chore: regenerate the data',
+      truncated: true,
+    });
+    expect(capturedRequests[0]?.prompt).toContain('The diff is too large to include.');
+    expect(capturedRequests[0]?.prompt).toMatch(/tracked\.txt \| \d+ /);
+  });
 
   it.skipIf(!hasGit)('generates in a repository without HEAD', async () => {
     installFakeProvider();
