@@ -7,7 +7,10 @@ import type {
   ExternalAgentEvent,
   ExternalAgentSteerResult,
 } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
+import {
+  EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
+  NO_EXTERNAL_AGENT_CAPABILITIES,
+} from '@mangostudio/shared/external-agents';
 import { RuntimeConsentDeniedError } from '@mangostudio/shared/runtime-contract';
 import type {
   ExternalApprovalPart,
@@ -2910,6 +2913,40 @@ describe('external turn controller', () => {
 
       runtime.emit({ type: 'completed' });
       await running;
+    });
+
+    it('records a steer that ends the turn over its budget as rejected, live and stored', async () => {
+      const { runtime, controller } = harness();
+      const reported: unknown[] = [];
+      const running = startTurn(controller, {
+        observer: { onSteer: (steer) => void reported.push(steer) },
+      });
+      await waitForTurnStart(runtime);
+
+      const text = 'x'.repeat(EXTERNAL_TURN_PAYLOAD_MAX_BYTES + 1);
+      const result = await controller.steer({
+        userId,
+        chatId,
+        clientMessageId: 'steer-1',
+        text,
+      });
+      expect((await running).reason).toBe('limit-exceeded');
+
+      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(runtime.calls.steer, 'expected the vendor to receive no steer').toHaveLength(0);
+      const { status, reasonCode } = steerPartOf((await readAssistantRow()).parts, 'steer-1');
+      expect(
+        { status, reasonCode },
+        `(stored steer): expected status: rejected | received: ${status}`
+      ).toEqual({ status: 'rejected', reasonCode: 'turn-already-completed' });
+      expect(reported).toEqual([
+        {
+          clientMessageId: 'steer-1',
+          text,
+          status: 'rejected',
+          reasonCode: 'turn-already-completed',
+        },
+      ]);
     });
 
     it('shares an in-flight clientMessageId and calls the runtime once', async () => {

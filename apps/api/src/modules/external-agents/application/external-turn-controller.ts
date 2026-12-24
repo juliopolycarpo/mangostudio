@@ -1617,21 +1617,11 @@ export function createExternalTurnController(
           await live.writer.writeRequired(() =>
             live.transcript.resolveSteerRejected(input.clientMessageId, 'turn-not-steerable')
           );
-          if (recorded.terminal) {
-            // This steer is what pushed the transcript past its byte or event
-            // budget. It is already durably kept, matching how `apply` treats
-            // the vendor event that does the same — but no vendor call follows
-            // it: the turn is over, the same as any other budget breach.
-            live.terminate(recorded.terminal);
-            live.cancelVendorAfter(recorded.terminal);
-            return { accepted: false, reasonCode: 'turn-already-completed' };
-          }
-
           // The entry guard held when the write started, not when it resolved:
           // a cancel or any other terminal path can land while it was awaited.
           // The correction is in-memory only — the turn's final write is still
           // to come and carries it.
-          if (hasEnded(live, input.chatId)) {
+          if (recorded.terminal || hasEnded(live, input.chatId)) {
             live.transcript.resolveSteerRejected(input.clientMessageId, 'turn-already-completed');
             live.observer?.onSteer?.({
               clientMessageId: input.clientMessageId,
@@ -1639,6 +1629,14 @@ export function createExternalTurnController(
               status: 'rejected',
               reasonCode: 'turn-already-completed',
             });
+            if (recorded.terminal) {
+              // This steer is what pushed the transcript past its byte or event
+              // budget. Its text is durably kept, matching how `apply` treats
+              // the vendor event that does the same, but no vendor call follows
+              // it: the turn is over, the same as any other budget breach.
+              live.terminate(recorded.terminal);
+              live.cancelVendorAfter(recorded.terminal);
+            }
             return { accepted: false, reasonCode: 'turn-already-completed' };
           }
 
