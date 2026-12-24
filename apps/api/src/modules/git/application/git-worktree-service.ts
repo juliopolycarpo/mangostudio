@@ -111,7 +111,12 @@ export function addWorktree(
  * from the very list built here, so a row the panel offers to delete is one the
  * guard lets through for those reasons.
  *
- * There is a window this does not close: a chat can be pointed at the worktree
+ * The worktree must still be on the commit the client listed (`head`): commits
+ * made on a detached HEAD since then have no branch, so removing the worktree
+ * would lose them. Git has no removal that checks this itself, so a commit made
+ * in the milliseconds before the removal is not seen.
+ *
+ * There is another window this does not close: a chat can be pointed at the worktree
  * after the list below is read and before `git worktree remove` runs. The
  * repository lock held here serializes Git mutations; it does not cover
  * `updateChatUseCase`, which writes a chat's workdir without touching Git, and
@@ -121,13 +126,13 @@ export function addWorktree(
  * the read and the removal.
  *
  * @example
- * await removeWorktree('/repo', { path: '/wt/x', force: true }, target, signal, () =>
+ * await removeWorktree('/repo', { path: '/wt/x', head, force: true }, target, signal, () =>
  *   listOtherChatWorkdirs(userId, environmentId, chatId, db)
  * );
  */
 export function removeWorktree(
   workdir: string,
-  input: Pick<RemoveWorktreeBody, 'path' | 'force'>,
+  input: Pick<RemoveWorktreeBody, 'path' | 'head' | 'force'>,
   invalidationTarget: GitInvalidationTarget,
   signal: AbortSignal | undefined,
   otherChatWorkdirs: OtherChatWorkdirs
@@ -155,6 +160,13 @@ export function removeWorktree(
         );
       }
       refuseUnremovableWorktree(worktree);
+      if (worktree.head !== input.head) {
+        throw new GitWriteError(
+          `The worktree is at ${worktree.head ?? 'no commit'}, expected ${input.head ?? 'no commit'}.`,
+          409,
+          ERROR_CODES.WORKTREE_CHANGED
+        );
+      }
       // Git's own canonical path goes on the command line, not the caller's
       // spelling of it: the entry has already been identified, and re-sending
       // an approximate path would let Git resolve it to a different worktree.

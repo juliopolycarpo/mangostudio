@@ -72,7 +72,13 @@ const TREE_WRITES: ReadonlyArray<
   [
     'worktree remove -- /wt',
     (signal) =>
-      removeWorktree(WORKDIR, { path: '/wt', force: false }, TARGET, signal, noOtherChats),
+      removeWorktree(
+        WORKDIR,
+        { path: '/wt', head: '1'.repeat(40), force: false },
+        TARGET,
+        signal,
+        noOtherChats
+      ),
   ],
 ];
 

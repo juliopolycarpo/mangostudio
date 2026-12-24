@@ -125,7 +125,8 @@ interface RenameBranchInput {
 }
 interface DeleteBranchInput {
   name: string;
-  force?: boolean;
+  /** The unmerged tip to delete. */
+  force?: string;
 }
 export type AddWorktreeInput = Omit<AddWorktreeBody, 'chatId'>;
 export type RemoveWorktreeInput = Omit<RemoveWorktreeBody, 'chatId'>;
@@ -559,14 +560,14 @@ function useGitWrite<Result, Input = void>(
 }
 
 /**
- * A write to one stash entry, which refreshes its slices on failure too: a
- * refusal means the list on screen is out of date, and a conflict means the
- * files changed.
+ * A write to one listed entry (a stash, a branch), which refreshes its slices on
+ * failure too: a refusal can mean the list on screen is out of date, and a stash
+ * conflict that the files changed.
  */
-function useStashEntryWrite<Result>(
+function useListedEntryWrite<Input, Result>(
   chatId: string,
-  write: 'stashPop' | 'stashApply' | 'stashDrop',
-  request: (input: StashRefInput) => Promise<Result>
+  write: 'stashPop' | 'stashApply' | 'stashDrop' | 'deleteBranch',
+  request: (input: Input) => Promise<Result>
 ) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -627,19 +628,19 @@ export function useStashSave(chatId: string) {
 }
 
 export function useStashPop(chatId: string) {
-  return useStashEntryWrite(chatId, 'stashPop', (input) =>
+  return useListedEntryWrite(chatId, 'stashPop', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.pop.post({ chatId, ...input }))
   );
 }
 
 export function useStashApply(chatId: string) {
-  return useStashEntryWrite(chatId, 'stashApply', (input) =>
+  return useListedEntryWrite(chatId, 'stashApply', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.apply.post({ chatId, ...input }))
   );
 }
 
 export function useStashDrop(chatId: string) {
-  return useStashEntryWrite(chatId, 'stashDrop', (input) =>
+  return useListedEntryWrite(chatId, 'stashDrop', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.drop.post({ chatId, ...input }))
   );
 }
@@ -665,7 +666,7 @@ export function useCreateBranch(chatId: string) {
 }
 
 export function useDeleteBranch(chatId: string) {
-  return useGitWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
+  return useListedEntryWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
     unwrapApi(client.api.git.branches.delete({ chatId, ...input }))
   );
 }
@@ -840,5 +841,7 @@ export function useRemoveWorktree(chatId: string) {
       unwrapApi(client.api.git.worktrees.delete({ chatId, ...input })),
     onSuccess: (worktrees) =>
       settleWorktreeWrite(queryClient, chatId, worktrees, gitWriteScopes.worktreeRemove),
+    // A refusal can mean the listed worktree has moved.
+    onError: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes.worktreeRemove),
   });
 }

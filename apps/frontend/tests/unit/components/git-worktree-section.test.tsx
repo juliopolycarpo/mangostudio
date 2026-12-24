@@ -5,6 +5,7 @@ import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { ApiError } from '../../../src/lib/utils';
 import { render } from '../../support/harness/render';
 
 const hooks = {
@@ -270,8 +271,27 @@ describe('WorktreeSection', () => {
     await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
 
     await waitFor(() =>
-      expect(hooks.remove).toHaveBeenCalledWith({ path: '/work/feature', force: true })
+      expect(hooks.remove).toHaveBeenCalledWith({
+        path: '/work/feature',
+        head: linkedWorktree.head,
+        force: true,
+      })
     );
+  });
+
+  it('closes the dialog and explains when the worktree has moved', async () => {
+    const user = userEvent.setup();
+    hooks.data = { worktrees: [mainWorktree, linkedWorktree] };
+    hooks.remove.mockRejectedValue(new ApiError({ error: 'It moved.', code: 'WORKTREE_CHANGED' }));
+
+    renderSection();
+    await user.click(
+      screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/feature') })
+    );
+    await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+
+    expect(await screen.findByText(labels.changedError)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: labels.removeConfirm })).not.toBeInTheDocument();
   });
 
   // The Repository panel's header has the one refresh, and it refetches this

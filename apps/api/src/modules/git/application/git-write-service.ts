@@ -63,7 +63,8 @@ export class GitWriteError extends Error {
     // literal union types each status into Eden's error channel.
     readonly status: 404 | 409 | 422,
     readonly code: ErrorCode,
-    readonly detail?: string
+    /** What Git printed, or the named `details` a client acts on. */
+    readonly detail?: string | Readonly<Record<string, string>>
   ) {
     super(message);
     this.name = 'GitWriteError';
@@ -815,14 +816,62 @@ export function deleteBranch(
           ERROR_CODES.CONFLICT
         );
       }
+      // Read before Git looks at the branch, so the tip a refusal reports is
+      // never newer than the one Git refused to delete.
+      const tip = await readBranchTip(repo, input.name);
       try {
-        await repo.git(['branch', input.force ? '-D' : '-d', '--', input.name]);
+        // Also on a forced delete: it refuses a branch that another worktree has
+        // checked out, or is rebasing or bisecting, which `update-ref` would not.
+        await repo.git(['branch', '-d', '--', input.name]);
       } catch (error) {
-        mapBranchDeleteFailure(error);
+        if (!isNotMergedRefusal(error)) throw error;
+        if (input.force === undefined) {
+          throw new GitWriteError(
+            'The branch has commits that are not merged anywhere else.',
+            409,
+            ERROR_CODES.BRANCH_NOT_MERGED,
+            tip === undefined ? undefined : { tip }
+          );
+        }
+        await deleteBranchAt(repo, input.name, input.force);
       }
       return await repo.branches();
     }
   );
+}
+
+/** The commit a local branch points at; undefined when there is no such branch. */
+async function readBranchTip(repo: LockedRepo, name: string): Promise<string | undefined> {
+  const result = await repo.git(['rev-parse', '--verify', '--quiet', `refs/heads/${name}`], {
+    acceptedExitCodes: [1],
+  });
+  return result.exitCode === 0 ? result.stdout.trim() : undefined;
+}
+
+/**
+ * Deletes a branch and its reflog only while it points at `expectedTip`. Git
+ * compares and deletes under the ref's lock, so a commit made from a terminal
+ * meanwhile is kept, where `git branch -D` would delete whatever is there.
+ */
+async function deleteBranchAt(repo: LockedRepo, name: string, expectedTip: string): Promise<void> {
+  try {
+    await repo.git(['update-ref', '--no-deref', '-d', `refs/heads/${name}`, expectedTip]);
+  } catch (error) {
+    const tip = await readBranchTip(repo, name);
+    if (tip === expectedTip) throw error;
+    throw new GitWriteError(
+      `Branch ${name} is at ${tip ?? 'no commit'}, expected ${expectedTip}.`,
+      409,
+      ERROR_CODES.BRANCH_CHANGED
+    );
+  }
+  try {
+    // The rest of `git branch -D`: the upstream settings. Git fails here when the
+    // branch has none, and the branch is gone either way.
+    await repo.git(['config', '--local', '--remove-section', `branch.${name}`]);
+  } catch (error) {
+    if (!(error instanceof GitCliError)) throw error;
+  }
 }
 
 export function renameBranch(
@@ -973,23 +1022,15 @@ function mapBranchSwitchFailure(error: unknown): never {
         'Local changes would be overwritten by switching branches.',
         409,
         ERROR_CODES.CHECKOUT_BLOCKED,
-        paths.join('\n')
+        { paths: paths.join('\n') }
       );
     }
   }
   return mapWriteFailure(error, 'Switching branches');
 }
 
-function mapBranchDeleteFailure(error: unknown): never {
-  if (error instanceof GitCliError && /not fully merged/i.test(combinedCommandOutput(error))) {
-    throw new GitWriteError(
-      'The branch has commits that are not merged anywhere else.',
-      409,
-      ERROR_CODES.BRANCH_NOT_MERGED,
-      commandDetail(error)
-    );
-  }
-  return mapWriteFailure(error, 'Deleting branch');
+function isNotMergedRefusal(error: unknown): boolean {
+  return error instanceof GitCliError && /not fully merged/i.test(combinedCommandOutput(error));
 }
 
 function mapRemoteFailure(error: unknown, operation: string): never {

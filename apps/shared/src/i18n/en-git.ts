@@ -67,6 +67,8 @@ export const messages: FeatureMessages<'git'> = {
       deleteNotMergedHint:
         'Commits on this branch exist nowhere else. Deleting it anyway discards that work.',
       deleteNotMergedConfirm: 'Delete anyway',
+      deleteChanged:
+        'Nothing was deleted: {branch} changed after you were asked. Delete it again to see where it is now.',
     },
     history: {
       loading: 'Reading history…',
@@ -242,6 +244,8 @@ export const messages: FeatureMessages<'git'> = {
       removed: 'Worktree removed.',
       force: 'Discard uncommitted work in that worktree',
       actionError: 'The worktree action failed.',
+      changedError:
+        'Nothing was removed: that worktree is on another commit now. The list was refreshed.',
       badges: {
         main: 'Main',
         current: 'This chat',

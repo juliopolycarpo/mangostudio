@@ -667,9 +667,11 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   `infrastructure/git-cli.ts` is a thin RuntimeClient facade that maps
   `git_execution` failures to `GitCliError`. Parsers, mutation locks, and routes stay
   in the hub.
-- Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure`,
-  `mapBranchDeleteFailure` (`not fully merged` → `BRANCH_NOT_MERGED`) and
+- Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure` and
   `mapRemoteFailure` (auth, non-fast-forward, diverged history).
+- A write that discards something names what the user was shown: a stash or amend its commit, a
+  forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
+  the listed `head`. A mismatch is a 409, never a silent overwrite.
 - `/push` takes `GitPushBodySchema`, whose `force` is the literal `'with-lease'`. A plain
   `--force` is not expressible on the wire and is never constructed.
 

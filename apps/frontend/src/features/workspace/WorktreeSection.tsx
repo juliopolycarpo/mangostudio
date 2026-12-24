@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { GitWorktree } from '@mangostudio/shared/git';
 import type { Messages } from '@mangostudio/shared/i18n';
 import { Plus, Trash2 } from 'lucide-react';
@@ -17,7 +18,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { GroupHeading } from './components/GroupHeading';
 import { IconButton } from './components/IconButton';
@@ -71,11 +72,20 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
   const confirmRemove = async () => {
     if (!removeTarget) return;
     try {
-      await removeMutation.mutateAsync({ path: removeTarget.path, force });
+      await removeMutation.mutateAsync({
+        path: removeTarget.path,
+        head: removeTarget.head,
+        force,
+      });
       setRemoveTarget(null);
       setForce(false);
       toast(labels.removed, 'success');
     } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_CHANGED) {
+        setRemoveTarget(null);
+        toast(labels.changedError, 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };

@@ -47,7 +47,12 @@ export const ERROR_CODES = {
   /** The stash a request names is gone from the list, or the list has it more than once. */
   STASH_CHANGED: 'STASH_CHANGED',
   CHECKOUT_BLOCKED: 'CHECKOUT_BLOCKED',
+  /** `details.tip` is the commit a forced delete has to name. */
   BRANCH_NOT_MERGED: 'BRANCH_NOT_MERGED',
+  /** A forced delete names a commit the branch no longer points at. */
+  BRANCH_CHANGED: 'BRANCH_CHANGED',
+  /** A worktree removal names a commit that worktree no longer has checked out. */
+  WORKTREE_CHANGED: 'WORKTREE_CHANGED',
   AUTH_REQUIRED: 'AUTH_REQUIRED',
   NON_FAST_FORWARD: 'NON_FAST_FORWARD',
   HISTORY_DIVERGED: 'HISTORY_DIVERGED',

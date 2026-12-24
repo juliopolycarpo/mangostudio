@@ -76,6 +76,8 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
   ['CHECKOUT_BLOCKED', 'https://mangostudio.dev/problems/checkout-blocked', 'Checkout blocked'],
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],
+  ['BRANCH_CHANGED', 'https://mangostudio.dev/problems/branch-changed', 'Branch changed'],
+  ['WORKTREE_CHANGED', 'https://mangostudio.dev/problems/worktree-changed', 'Worktree changed'],
   ['AUTH_REQUIRED', 'https://mangostudio.dev/problems/auth-required', 'Authentication required'],
   [
     'NON_FAST_FORWARD',
