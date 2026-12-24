@@ -27,6 +27,8 @@ export interface AgentEditorProps {
   readonly onPreviewMarkdown: (markdown: string, agentId: AgentId) => Promise<AgentProfile>;
   readonly onDelete: (agent: AgentProfile) => void;
   readonly onCancelNew: () => void;
+  /** Told whenever the editor starts or stops holding unsaved work. Must be stable. */
+  readonly onDirtyChange: (dirty: boolean) => void;
 }
 
 export interface ModelSelectOption {

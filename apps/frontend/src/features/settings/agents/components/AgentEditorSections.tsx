@@ -50,7 +50,13 @@ export function AgentRawMarkdownSection({
 }: AgentRawMarkdownSectionProps) {
   return (
     <div className="space-y-4">
-      <AgentMarkdownEditor label={labels.rawMarkdown} markdown={rawMarkdown} onChange={onChange} />
+      {/* The answer replaces this text, so nothing may be typed while it is on its way. */}
+      <AgentMarkdownEditor
+        label={labels.rawMarkdown}
+        markdown={rawMarkdown}
+        readOnly={isPreviewing}
+        onChange={onChange}
+      />
       <Button type="button" variant="secondary" loading={isPreviewing} onClick={onPreview}>
         <Eye size={ICON_MD} />
         {isPreviewing ? labels.previewing : labels.preview}

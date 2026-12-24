@@ -44,6 +44,9 @@ export function AgentSettingsPage() {
   const modelCatalogQuery = useModelCatalog();
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [newAgent, setNewAgent] = useState<EditableAgentProfile | null>(null);
+  const [isEditorDirty, setEditorDirty] = useState(false);
+  /** The agent asked for while the open one had unsaved work, until the user answers. */
+  const [agentIdPendingOpen, setAgentIdPendingOpen] = useState<string | null>(null);
   const [agentPendingDelete, setAgentPendingDelete] = useState<AgentProfile | null>(null);
 
   const agents = useMemo(() => agentsQuery.data?.agents ?? [], [agentsQuery.data?.agents]);
@@ -56,10 +59,19 @@ export function AgentSettingsPage() {
     return agents.find((agent) => agent.id === selectedAgentId) ?? agents[0] ?? null;
   }, [agents, newAgent, selectedAgentId]);
 
-  const handleCreateAgent = () => {
-    const draft = createNewAgent(labels.newAgentName, labels.newAgentDescription);
-    setNewAgent(draft);
-    setSelectedAgentId(draft.id);
+  const openAgent = (agentId: string) => {
+    setNewAgent(
+      agentId === NEW_AGENT_ID
+        ? createNewAgent(labels.newAgentName, labels.newAgentDescription)
+        : null
+    );
+    setSelectedAgentId(agentId);
+  };
+
+  const requestAgent = (agentId: string) => {
+    if (agentId === selectedAgent?.id) return;
+    if (isEditorDirty) setAgentIdPendingOpen(agentId);
+    else openAgent(agentId);
   };
 
   const invalidateAgents = () =>
@@ -77,9 +89,13 @@ export function AgentSettingsPage() {
       }
       return updateAgentProfile(agent.id, body);
     },
-    onSuccess: async (agent) => {
-      setNewAgent(null);
-      setSelectedAgentId(agent.id);
+    onSuccess: async (agent, { newAgent: created }) => {
+      // The user may be editing another agent by now. The selection moves only from the
+      // draft this one was created from, or to pin the first agent, open by default.
+      if (created) setNewAgent((current) => (current === created ? null : current));
+      setSelectedAgentId((current) =>
+        current === null || (created && current === NEW_AGENT_ID) ? agent.id : current
+      );
       await invalidateAgents();
       toast(labels.saved, 'success');
     },
@@ -142,7 +158,7 @@ export function AgentSettingsPage() {
   }
 
   const createAction = (
-    <Button type="button" variant="secondary" size="sm" onClick={handleCreateAgent}>
+    <Button type="button" variant="secondary" size="sm" onClick={() => requestAgent(NEW_AGENT_ID)}>
       <Plus size={ICON_SM} />
       {labels.create}
     </Button>
@@ -175,10 +191,7 @@ export function AgentSettingsPage() {
         ariaLabel={labels.title}
         builtInAgentsTitle={labels.builtInAgents}
         userAgentsTitle={labels.userAgents}
-        onSelect={(agentId) => {
-          if (agentId !== NEW_AGENT_ID) setNewAgent(null);
-          setSelectedAgentId(agentId);
-        }}
+        onSelect={requestAgent}
       />
 
       {selectedAgent && (
@@ -192,7 +205,7 @@ export function AgentSettingsPage() {
           isNew={selectedAgent.id === NEW_AGENT_ID}
           isSaving={saveMutation.isPending}
           isPreviewing={previewMutation.isPending}
-          onSave={(agent, body) => saveMutation.mutate({ agent, body })}
+          onSave={(agent, body) => saveMutation.mutate({ agent, body, newAgent })}
           onPreviewMarkdown={async (markdown, agentId) => {
             const preview = await previewMutation.mutateAsync({
               markdown,
@@ -202,6 +215,22 @@ export function AgentSettingsPage() {
           }}
           onDelete={setAgentPendingDelete}
           onCancelNew={() => setNewAgent(null)}
+          onDirtyChange={setEditorDirty}
+        />
+      )}
+
+      {agentIdPendingOpen && selectedAgent && (
+        <ConfirmDialog
+          title={labels.confirmResetTitle}
+          description={labels.confirmResetDescription}
+          entityName={selectedAgent.name}
+          confirmLabel={labels.confirmReset}
+          cancelLabel={labels.cancel}
+          onConfirm={() => {
+            setAgentIdPendingOpen(null);
+            openAgent(agentIdPendingOpen);
+          }}
+          onCancel={() => setAgentIdPendingOpen(null)}
         />
       )}
 
@@ -224,6 +253,8 @@ export function AgentSettingsPage() {
 interface SaveAgentInput {
   readonly agent: EditableAgentProfile;
   readonly body: AgentProfileUpsertBody;
+  /** The unsaved draft this creates an agent from, or null for an update. */
+  readonly newAgent: EditableAgentProfile | null;
 }
 
 interface PreviewMarkdownInput {

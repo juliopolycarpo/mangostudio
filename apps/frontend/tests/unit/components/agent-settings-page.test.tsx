@@ -381,6 +381,147 @@ describe('AgentSettingsPage', () => {
   });
 });
 
+describe('AgentSettingsPage unsaved work', () => {
+  const fetchScenario = installFetchScenario();
+
+  /** Holds back one answer of the scenario until the test releases it. */
+  function holdResponse(method: string, path: string) {
+    const answer = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (init?.method === method && url.endsWith(path)) await released;
+      return answer(input, init);
+    }) as typeof fetch;
+    return () => release();
+  }
+
+  async function openPage() {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: AGENTS_RESPONSE });
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+    render(<AgentSettingsPage />);
+    await screen.findByRole('radio', { name: /researcher/i });
+    return user;
+  }
+
+  const prompt = () => screen.getByLabelText<HTMLTextAreaElement>('System prompt');
+
+  it.each([
+    { target: 'another agent', open: () => screen.getByRole('radio', { name: /default/i }) },
+    { target: 'a new agent', open: () => screen.getByRole('button', { name: 'Create agent' }) },
+  ])('asks before leaving unsaved work for $target', async ({ open }) => {
+    const user = await openPage();
+    await user.type(prompt(), ' edited');
+
+    await user.click(open());
+    const dialog = screen.queryByRole('dialog', { name: 'Discard changes?' });
+    expect(dialog, 'question before the draft is dropped').toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Chat');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(prompt().value, 'draft after Cancel').toBe('Chat prompt. edited');
+
+    await user.click(open());
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(prompt().value, 'prompt of the agent opened by Discard').toBe('');
+  });
+
+  it('does not ask when nothing was changed', async () => {
+    const user = await openPage();
+    await user.click(screen.getByRole('radio', { name: /researcher/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(prompt().value).toBe('Research first.');
+  });
+
+  it('keeps the agent being edited open when an earlier save finishes', async () => {
+    const user = await openPage();
+    fetchScenario.respondWithJson('PUT', '/api/settings/agents/chat', {
+      body: { ...AGENTS_RESPONSE.agents[0], systemPrompt: 'Chat prompt. saved' },
+    });
+    const release = holdResponse('PUT', '/api/settings/agents/chat');
+
+    await user.type(prompt(), ' saved');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(screen.getByRole('radio', { name: /researcher/i }));
+    const discard = screen.queryByRole('button', { name: 'Discard' });
+    if (discard) await user.click(discard);
+    await user.type(prompt(), ' Then write.');
+    release();
+    await screen.findByText('Agent saved');
+
+    expect(prompt().value, 'prompt being typed while the save finished').toBe(
+      'Research first. Then write.'
+    );
+  });
+
+  describe('in raw Markdown', () => {
+    const parsed = { ...AGENTS_RESPONSE.agents[2], systemPrompt: 'Typed as Markdown.' };
+
+    async function typeRawMarkdown() {
+      const user = await openPage();
+      await user.click(screen.getByRole('radio', { name: /researcher/i }));
+      await user.click(screen.getByRole('button', { name: 'Markdown' }));
+      const raw = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Raw Markdown' });
+      fireEvent.change(raw, {
+        target: { value: raw.value.replace('Research first.', 'Typed as Markdown.') },
+      });
+      return user;
+    }
+
+    it('counts typed text as unsaved, and saves what it says', async () => {
+      const user = await typeRawMarkdown();
+      fetchScenario.respondWithJson('POST', '/api/settings/agents/preview', {
+        body: { profile: parsed },
+      });
+      fetchScenario.respondWithJson('PUT', '/api/settings/agents/user%3Aresearcher', {
+        body: parsed,
+      });
+
+      const save = screen.getByRole('button', { name: 'Save' });
+      expect(save).toBeEnabled();
+      await user.click(save);
+      await screen.findByText('Agent saved');
+
+      const put = fetchScenario.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');
+      expect(JSON.parse(put?.[1]?.body as string)).toMatchObject({
+        systemPrompt: 'Typed as Markdown.',
+      });
+    });
+
+    it('carries typed text over to the fields', async () => {
+      const user = await typeRawMarkdown();
+      fetchScenario.respondWithJson('POST', '/api/settings/agents/preview', {
+        body: { profile: parsed },
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Fields' }));
+
+      await waitFor(() => {
+        expect(prompt().value, 'prompt field after leaving the raw view').toBe(
+          'Typed as Markdown.'
+        );
+      });
+    });
+
+    it('stays in the raw view, unsaved, when the text cannot be read', async () => {
+      const user = await typeRawMarkdown();
+      fetchScenario.respondWithJson('POST', '/api/settings/agents/preview', {
+        status: 422,
+        body: { error: 'Agent role must be primary, subagent, or both.', code: 'VALIDATION' },
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Fields' }));
+      await screen.findByText(/must be primary, subagent, or both/);
+
+      const raw = screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Raw Markdown' });
+      expect(raw?.value, 'text the user typed').toContain('Typed as Markdown.');
+    });
+  });
+});
+
 describe('AgentToolPicker', () => {
   it('calls update callback with selected tool names', async () => {
     const user = userEvent.setup();
