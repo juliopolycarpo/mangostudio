@@ -86,7 +86,7 @@ bun run verify              # local gate: check → test --coverage → build --
 the working tree (committed, staged, unstaged and untracked files) and hands
 `bun test --changed=<merge-base>` to each lane, which keeps only the test
 files whose import graph reaches a changed file. Bun's walk stops at a
-workspace symlink — on 1.4.2 an edit under `apps/shared` selects no api or
+workspace symlink — on 1.5.0 an edit under `apps/shared` selects no api or
 frontend test — and never sees a file that is read rather than imported, so a
 lane runs whole instead when a workspace it imports by package name changed
 (`CHANGED_LANE_DEPENDENCIES` in `scripts/lib/test.ts`, pinned against the
@@ -134,8 +134,8 @@ test asserts; otherwise take the floor.
 > **Do not set this in `bunfig.toml`.** Bun has no `[test] timeout` key and
 > ignores one **silently** rather than erroring — a 6s test still fails under
 > `timeout = 20000`. `BUN_TEST_TIMEOUT` is ignored too. The `--timeout` CLI flag
-> is the only mechanism that works (re-verified on Bun `1.4.0-canary.1` and
-> `1.4.2`: a 6s test still times out at 5000ms under both, and passes under
+> is the only mechanism that works (re-verified on Bun `1.4.2` and
+> `1.5.0`: a 6s test still times out at 5000ms under both, and passes under
 > `--timeout 20000`).
 
 The frontend setup also raises Testing Library's limit for `findBy*` and `waitFor`
@@ -1684,8 +1684,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   does not cover the full module.
 - **`mock.restore()` does not revert `mock.module()`.** It restores `mock()` /
   `spyOn` doubles and leaves module registrations installed for the rest of the
-  process — in an unisolated lane, for every file scheduled after the one that
-  registered them. `mock.module()` on an already-loaded module also _merges_
+  file (before Bun 1.5.0, of an unisolated process). `mock.module()` on an already-loaded module also _merges_
   into the live namespace rather than replacing it, so re-registering a
   hand-listed subset leaves the rest of the fake in place. The sanctioned way
   to fake a module is `const mockModule = moduleMockerFor(import.meta.dir)` from
@@ -1708,9 +1707,10 @@ Frontend support lives in `apps/frontend/tests/support/`:
   `import('bun:test')`). If a restore fails, `restoreMockedModules` still attempts
   every pending id, keeps the failed ones pending, and throws an `AggregateError`
   naming each module id and its cause.
-  Reproduce a leak on the pinned Bun (`packageManager` in `package.json`): a newer
-  canary (1.4.5-canary.1) did not carry a raw `mock.module` into the next file in
-  a plain `bun test`, so a leak proof run there passes for the wrong reason.
+  Bun 1.5.0 no longer carries a raw `mock.module` into the next file, with or
+  without isolation, so a proof of a leak between files passes there without the
+  wrapper. Within one file the registration still survives `mock.restore()`, and
+  the wrapper is what resets it between tests.
 - **Never add a direct import of a mocked module to the bunfig preload.** The
   capture above has to run before any test installs a fake, which makes the
   preload look like its natural home. It is the one place it cannot go: mocking

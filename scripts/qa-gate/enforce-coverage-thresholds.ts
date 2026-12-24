@@ -7,7 +7,7 @@
 // This exists because Bun's own `coverageThreshold` cannot express a total
 // gate: it is enforced per *file* (every file must individually clear the bar,
 // measured on 1.4.0 on both a fixture and the real suite, re-verified on a
-// fixture on 1.4.2; oven-sh/bun#17028), and a miss prints nothing at all.
+// fixture on 1.5.0; oven-sh/bun#17028), and a miss prints nothing at all.
 // Reading the LCOV back and comparing totals here avoids both traps and adds
 // the statement/branch figures Bun's reporter does not carry (derived from the
 // sources by coverage-summary.ts).
