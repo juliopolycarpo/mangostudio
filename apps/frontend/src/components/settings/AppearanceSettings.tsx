@@ -10,7 +10,7 @@ import { SELECTION_BAR } from '@/components/ui/selection-bar';
 import { useGlobalSettings } from '@/hooks/use-global-settings';
 import { useI18n } from '@/hooks/use-i18n';
 import type { CodeThemeConfig, ThemeConfig } from '@/hooks/use-theme';
-import { useTheme } from '@/hooks/use-theme';
+import { manualCodeTheme, useTheme } from '@/hooks/use-theme';
 import { CODE_THEMES, type CodeThemeId } from '@/lib/code-themes';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
@@ -97,6 +97,8 @@ export function AppearanceSettings() {
     setConfig({ codeTheme: { ...codeTheme, darkTheme } });
   const setLightTheme = (lightTheme: CodeThemeId) =>
     setConfig({ codeTheme: { ...codeTheme, lightTheme } });
+  const setManualTheme = (manualTheme: CodeThemeId) =>
+    setConfig({ codeTheme: { ...codeTheme, manualTheme } });
 
   const darkThemes = CODE_THEMES.filter(
     (id) => id === 'one-dark-pro' || id === 'github-dark-dimmed'
@@ -201,8 +203,8 @@ export function AppearanceSettings() {
               <ThemeCard
                 key={id}
                 themeId={id}
-                selected={codeTheme.darkTheme === id}
-                onClick={() => setDarkTheme(id)}
+                selected={manualCodeTheme(codeTheme) === id}
+                onClick={() => setManualTheme(id)}
                 label={s.codeTheme[THEME_I18N_KEYS[id]]}
               />
             ))}
