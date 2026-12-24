@@ -41,6 +41,8 @@ import { FIXTURE_DIR_PREFIX, sweepFixtureUserPath } from './support/windows-user
 
 const INSTALL_PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const POWERSHELL = Bun.which('powershell.exe');
+/** Every PowerShell of this host, for the cases where Windows PowerShell 5.1 and PowerShell 7 differ. */
+const POWERSHELLS = ['powershell.exe', 'pwsh.exe'].filter((name) => Bun.which(name) !== null);
 const WINDOWS_BINARY = process.env.MANGOSTUDIO_TEST_WINDOWS_BINARY;
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -179,7 +181,12 @@ function psArg(value: string): string {
   return /^-[A-Za-z]/.test(value) ? value : psQuote(value);
 }
 
-function run(scriptPath: string, args: string[], env: Record<string, string>): RunResult {
+function run(
+  scriptPath: string,
+  args: string[],
+  env: Record<string, string>,
+  powershell: string | null = POWERSHELL
+): RunResult {
   const assignments = Object.entries(env)
     .map(([key, value]) => `$env:${key} = ${psQuote(value)}`)
     .join('; ');
@@ -187,7 +194,7 @@ function run(scriptPath: string, args: string[], env: Record<string, string>): R
   const command =
     `${assignments ? `${assignments}; ` : ''}& ${psQuote(scriptPath)} ${argString}`.trim();
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -392,6 +399,45 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     expect(result.stderr).toContain('version 9.9.9 is not installed');
   });
 
+  // Named fake of the pointer switch, which would write the real user PATH.
+  const FAKE_INVOKE_USE =
+    'function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$Requested) { Write-Output "fake Invoke-Use $Requested" }';
+
+  for (const powershell of POWERSHELLS) {
+    test(`an upgrade that stopped before the origin record keeps its rollback version (${powershell})`, () => {
+      // The shim already names 0.3.0, the record still 0.2.0.
+      const l = layout();
+      craftInstalledState(l, '0.3.0', {
+        previousVersion: '0.1.0',
+        extra: { version: '0.2.0' },
+      });
+      for (const version of ['0.1.0', '0.2.0']) mkdirSync(join(l.rootLinux, version));
+      const root = psQuote(l.root);
+      const bin = psQuote(l.bin);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_INVOKE_USE,
+          `Invoke-Prune ${root} ${bin}`,
+          `Invoke-Rollback ${root} ${bin} 'installer'`,
+          `$old = Resolve-CurrentVersion ${root} (Get-BinCmdPath ${bin})`,
+          `Save-OriginRecord -InstallRoot ${root} -OriginKind 'upgrade' -NewVersion '0.3.0' -OldVersion $old -SourceKind '' -SourceSha '' -BinDir ${bin}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const kept = existsSync(join(l.rootLinux, '0.2.0'));
+      expect(kept, 'expected -Prune to keep 0.2.0 | received: pruned').toBe(true);
+      expect(result.stdout).toContain('fake Invoke-Use 0.2.0');
+      expect(originRecord(l.rootLinux)).toMatchObject({
+        version: '0.3.0',
+        previousVersion: '0.2.0',
+      });
+    }, 30000);
+  }
+
   test.skipIf(!POWERSHELL)('-Uninstall removes the install root and the .cmd shim', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
@@ -498,9 +544,13 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
  * functions without the side effects of a full install (the script guards
  * `Invoke-Main` on `$MyInvocation.InvocationName`).
  */
-function runDotSourced(scriptPath: string, script: string): RunResult {
+function runDotSourced(
+  scriptPath: string,
+  script: string,
+  powershell: string | null = POWERSHELL
+): RunResult {
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',

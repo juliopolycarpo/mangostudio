@@ -418,6 +418,51 @@ describe('install.sh layout', () => {
     expect(originRecord(root).previousVersion).toBe('1.0.0');
   });
 
+  describe('after an upgrade that stopped between the pointer swap and the origin record', () => {
+    /** 0.1.0 then 0.2.0 installed, then an upgrade to 0.3.0 that cannot create its bin link. */
+    function interruptedUpgrade() {
+      const fixture = layout();
+      const [first, second, third] = ['0.1.0', '0.2.0', '0.3.0'].map((version) =>
+        buildReleaseArchive(fixture.workDir, `mangostudio-${version}-${PLATFORM}.tar.gz`, version)
+      );
+      expect(run(['--local', first], fixture.env).exitCode).toBe(0);
+      expect(run(['--local', second], fixture.env).exitCode).toBe(0);
+      const blocked = join(fixture.workDir, 'not-a-directory');
+      writeFileSync(blocked, '');
+
+      const failed = run(['--local', third], { ...fixture.env, MANGOSTUDIO_BIN_DIR: blocked });
+
+      expect(failed.exitCode, JSON.stringify(failed)).not.toBe(0);
+      expect(readlinkSync(join(fixture.root, 'current'))).toBe('0.3.0');
+      expect(originRecord(fixture.root).version).toBe('0.2.0');
+      return { ...fixture, third };
+    }
+
+    test('the retry records the version that was current before, and --prune keeps it', () => {
+      const { root, env, third } = interruptedUpgrade();
+
+      const retried = run(['--local', third], env);
+
+      expect(retried.exitCode, JSON.stringify(retried)).toBe(0);
+      expect(originRecord(root)).toMatchObject({ version: '0.3.0', previousVersion: '0.2.0' });
+      expect(run(['--prune'], env).exitCode).toBe(0);
+      expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(true);
+      expect(run(['--rollback'], env).exitCode).toBe(0);
+      expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+    });
+
+    test('--prune and --rollback return to that version without a retry', () => {
+      const { root, env } = interruptedUpgrade();
+
+      expect(run(['--prune'], env).exitCode).toBe(0);
+      expect(existsSync(join(root, '0.2.0')), 'expected 0.2.0 kept | received: pruned').toBe(true);
+      const rolledBack = run(['--rollback'], env);
+
+      expect(rolledBack.exitCode, JSON.stringify(rolledBack)).toBe(0);
+      expect(readlinkSync(join(root, 'current'))).toBe('0.2.0');
+    });
+  });
+
   test('--rollback returns to the version --use came from', () => {
     const { workDir, root, env } = layout();
     const first = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
