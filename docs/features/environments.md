@@ -146,10 +146,11 @@ What matters for this page:
   because it is a prefix rather than the Bun directory and a machine pointing it at a shared
   location would turn the step into a delete of that whole tree. Tracked in #1011.
 - **First install**: "Install Node" on POSIX without nvm runs `nvm.install`, then
-  `nvm.node.install`; with nvm present it runs only the Node step. First install has no
-  `set-default` follow-up. On Windows the winget default is one step; the fnm alternative
-  is two when fnm is absent (`fnm.install`, then `fnm.node.install`), or only the Node step
-  when fnm is already installed. On POSIX, fnm is installed by `fnm.install.official` and shows
+  `nvm.node.install` and `nvm.node.set-default`; with nvm present it runs only the last two.
+  The `set-default` step is there because `nvm install` and `fnm install` keep a `default` alias
+  that already exists, even one pointing at a removed version. On Windows the winget default is
+  one step; the fnm alternative is three when fnm is absent (`fnm.install`, `fnm.node.install`,
+  `fnm.node.set-default`), or the last two when fnm is already installed. On POSIX, fnm is installed by `fnm.install.official` and shows
   up in the Node card as an installable manager, but nvm stays the default for a first install. One confirmation lists the chain, with one console per step.
 - **Node update**: an outdated effective nvm/fnm Node runs that manager's `node.install`
   followed by `node.set-default`, so the new LTS becomes effective. Winget uses only
