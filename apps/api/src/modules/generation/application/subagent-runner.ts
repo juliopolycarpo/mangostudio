@@ -62,6 +62,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     task: input.request.task,
   });
 
+  let session: SubagentTurnSession | undefined;
   const childAbort = createLinkedAbortController(input.signal);
   const deadline = new AbortController();
   const timeout = setTimeout(() => {
@@ -78,7 +79,12 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     // gets to wind down, so a file write in flight finishes before the parent
     // turn is finalized and its checkpoint is sealed.
     const result = await raceAgainstAbort(
-      executeSubagentTurn({ ...input, targetProfile, signal: childAbort.controller.signal }),
+      executeSubagentTurn(
+        { ...input, targetProfile, signal: childAbort.controller.signal },
+        (prepared) => {
+          session = prepared;
+        }
+      ),
       deadline.signal,
       () => new SubagentDelegationError(describeTimeout(input.settings.timeoutMs), 'TIMEOUT')
     );
@@ -137,6 +143,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     });
     const failed = createFailedResult({
       profile: targetProfile,
+      session,
       status: normalized.status,
       code: normalized.code,
       message: normalized.message,
@@ -148,8 +155,9 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
       parentAgentId: input.parentAgentProfile.id,
       targetAgentId: targetProfile.id,
       status: failed.status,
-      code: failed.error?.code ?? SUBAGENT_FAILED_CODE,
-      message: failed.summary,
+      code: normalized.code,
+      message: normalized.message,
+      toolCallCount: failed.toolCallCount,
       durationMs: failed.durationMs,
     });
     return failed;
@@ -204,16 +212,19 @@ function assertTargetAllowed(parent: AgentProfile, target: AgentProfile): void {
 
 /**
  * Execute one subagent turn by orchestrating the stage functions: prepare,
- * stream, recover, and assemble.
+ * stream, recover, and assemble. `onPrepared` hands out the session, which the
+ * caller needs when the run fails or is abandoned.
  */
 async function executeSubagentTurn(
   input: SubagentRuntimeInput & {
     readonly targetProfile: AgentProfile;
     readonly signal: AbortSignal;
-  }
+  },
+  onPrepared: (session: SubagentTurnSession) => void
 ): Promise<SubagentRunResult> {
   const startedAt = Date.now();
   const session = await prepareSubagentTurn(input);
+  onPrepared(session);
   try {
     return await runPreparedSubagentTurn(session, startedAt);
   } catch (error) {

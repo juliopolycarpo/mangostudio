@@ -72,6 +72,7 @@ export interface SubagentTurnSession {
   readonly allowedToolNames: Set<string>;
   readonly prompt: string;
   readonly transcript: Array<{ role: 'assistant' | 'system'; text: string }>;
+  /** Every call the model made, added when it starts; `isError` is set when it fails. */
   readonly tools: Array<{ callId: string; name: string; isError?: boolean }>;
   summary: string;
 }
@@ -392,7 +393,7 @@ export function assembleSubagentResult(
   const trimmedSummary =
     summaryError === undefined
       ? enforceSubagentSummary(session.summary.trim(), session.tools)
-      : describeMissingSummary(session, summaryError);
+      : describeFailure(`Subagent could not write its final summary: ${summaryError}`, session);
   session.transcript.push({ role: 'assistant', text: trimmedSummary });
   return createRunResult({
     profile: session.runtime.profile,
@@ -414,11 +415,13 @@ function enforceSubagentSummary(summary: string, tools: ReadonlyArray<{ name: st
   return `${SUBAGENT_EMPTY_TEXT_FALLBACK} ${describeExecutedTools(tools)}`;
 }
 
-function describeMissingSummary(session: SubagentTurnSession, error: string): string {
-  const text = session.summary.trim();
+/** The failure, then what the run had done by then, so the parent model does not repeat it. */
+function describeFailure(failure: string, session?: SubagentTurnSession): string {
+  const tools = session?.tools ?? [];
+  const text = session?.summary.trim();
   return [
-    `Subagent could not write its final summary: ${error}`,
-    describeExecutedTools(session.tools),
+    failure,
+    ...(tools.length > 0 ? [describeExecutedTools(tools)] : []),
     ...(text ? [`Text before the failure:\n${text}`] : []),
   ].join('\n');
 }
@@ -489,30 +492,43 @@ function createRunResult(input: {
   };
 }
 
+/**
+ * Builds the result of a run that threw, was stopped or ran out of time. It keeps
+ * what the session did until then: tools that ran have changed what they changed.
+ * Without a session the run failed before its first model call.
+ */
 export function createFailedResult(input: {
   readonly profile: AgentProfile;
+  readonly session?: SubagentTurnSession;
   readonly status: Exclude<SubagentStatus, 'completed'>;
   readonly code: string;
   readonly message: string;
   readonly durationMs: number;
 }): SubagentRunResult {
-  const messages = [{ role: 'assistant' as const, text: input.message }];
+  const summary = describeFailure(input.message, input.session);
+  // Copies: a child abandoned at its deadline may still be writing to the session.
+  const tools = structuredClone(input.session?.tools ?? []);
+  const messages = [
+    ...structuredClone(input.session?.transcript ?? []),
+    { role: 'assistant' as const, text: summary },
+  ];
   const trace = createTracePart({
     profile: input.profile,
     status: input.status,
-    summary: input.message,
+    summary,
     messages,
-    tools: [],
+    tools,
     error: input.message,
   });
   return {
     agentId: input.profile.id,
     agentName: input.profile.name,
     status: input.status,
-    summary: input.message,
+    summary,
     messages,
-    toolCallCount: 0,
-    tools: [],
+    toolCallCount: tools.length,
+    tools,
+    modelName: input.session?.resolvedModel.modelId,
     durationMs: input.durationMs,
     error: { code: input.code, message: input.message },
     trace,
@@ -624,6 +640,8 @@ async function executeSubagentTools(input: {
       let result: unknown;
       let isError = false;
       const startedAt = Date.now();
+      const toolRecord: SubagentTurnSession['tools'][number] = { callId, name: call.name };
+      input.tools.push(toolRecord);
       logSubagentEvent('tool_call', {
         chatId: input.chatId,
         userId: input.userId,
@@ -704,7 +722,7 @@ async function executeSubagentTools(input: {
         isError = true;
       }
 
-      input.tools.push({ callId, name: call.name, ...(isError ? { isError } : {}) });
+      if (isError) toolRecord.isError = true;
       logSubagentEvent(isError ? 'tool_error' : 'tool_completed', {
         chatId: input.chatId,
         userId: input.userId,

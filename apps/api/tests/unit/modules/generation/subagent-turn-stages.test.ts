@@ -1,15 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { AgentProfile } from '@mangostudio/shared/agents';
 import type { AgentEvent } from '@mangostudio/shared/types';
 
 import {
   assembleSubagentResult,
+  createFailedResult,
   recoverSubagentSummary,
   runSubagentStreamLoop,
   type SubagentTurnSession,
 } from '../../../../src/modules/generation/application/subagent-turn-stages';
 import { normalizeProviderRuntimeSettings } from '../../../../src/services/providers/core/provider-settings-policy';
 import type { AgentTurnRequest, GenerationConfig } from '../../../../src/services/providers/types';
+import { registerTool } from '../../../../src/services/tools';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 
 /**
  * A provider whose agent stream replays one scripted event list per turn, in
@@ -271,5 +275,79 @@ describe('subagent tool results at the end of the loop', () => {
     });
 
     expect(await recovery.catch((error: unknown) => error)).toMatchObject({ code: 'ABORTED' });
+  });
+});
+
+describe('createFailedResult', () => {
+  const failure = {
+    profile: { id: 'agent-subagent-trace', name: 'Tracer' } as unknown as AgentProfile,
+    status: 'timeout',
+    code: 'TIMEOUT',
+    message: 'Out of time.',
+    durationMs: 1,
+  } as const;
+
+  test('does not change when the abandoned child goes on', () => {
+    const session = createScriptedAgentSession([]);
+    session.tools.push({ callId: 'call-1', name: 'slow_tool' });
+    session.transcript.push({ role: 'system', text: 'thinking' });
+    const result = createFailedResult({ ...failure, session });
+
+    Object.assign(session.tools[0] ?? {}, { isError: true });
+    session.tools.push({ callId: 'call-2', name: 'late_tool' });
+    session.transcript.push({ role: 'system', text: 'late thought' });
+
+    expect(result.tools).toEqual([{ callId: 'call-1', name: 'slow_tool' }]);
+    expect(result.toolCallCount).toBe(1);
+    expect(result.messages).toEqual([
+      { role: 'system', text: 'thinking' },
+      { role: 'assistant', text: 'Out of time.\nTools executed: slow_tool.' },
+    ]);
+  });
+
+  test('gives only the reason when the run failed before its first model call', () => {
+    const result = createFailedResult(failure);
+
+    expect(result).toMatchObject({ summary: 'Out of time.', toolCallCount: 0, tools: [] });
+  });
+});
+
+describe('the tools of a session', () => {
+  useIsolatedToolRegistry();
+
+  test('include a call that is still running, which a time limit can cut off', async () => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    registerTool({
+      definition: { name: 'slow_tool', description: 'Waits.', parameters: { type: 'object' } },
+      settings: {
+        title: 'Slow tool',
+        description: 'Waits.',
+        category: 'system',
+        enabledByDefault: true,
+        canDisable: true,
+        retrySafety: 'unknown',
+        defaultParameters: {},
+        parameterDescriptors: [],
+      },
+      execute: async () => {
+        started.resolve();
+        await release.promise;
+        return 'done';
+      },
+    });
+    const session = createScriptedAgentSession([
+      [
+        { type: 'tool_call_completed', callId: 'call-1', name: 'slow_tool', arguments: '{}' },
+        { type: 'turn_completed' },
+      ],
+    ]);
+    session.allowedToolNames.add('slow_tool');
+
+    const loop = runSubagentStreamLoop(session);
+    await started.promise;
+    expect(session.tools).toEqual([{ callId: 'call-1', name: 'slow_tool' }]);
+    release.resolve();
+    await loop;
   });
 });

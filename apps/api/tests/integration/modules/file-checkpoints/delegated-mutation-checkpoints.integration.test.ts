@@ -35,6 +35,7 @@ import {
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { runSubagentTurn } from '../../../../src/modules/generation/application/subagent-runner';
 import { upsertToolSettings } from '../../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
+import type { AgentEvent } from '../../../../src/services/providers/types';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { bashPath } from '../../../support/bash-path';
 import {
@@ -149,9 +150,13 @@ afterEach(() => {
   removeFixtureDirSync({ role: 'delegated-mutation-checkpoints', path: tempDir });
 });
 
-async function delegate(call: ScriptedCall, subagentToolNames: string[]) {
+async function delegate(
+  call: ScriptedCall,
+  subagentToolNames: string[],
+  { provider = singleCallProvider(call), timeoutMs = multiAgentSettings.timeoutMs } = {}
+) {
   await configureAgents(chat.userId, subagentToolNames);
-  installProvider(singleCallProvider(call));
+  installProvider(provider);
   return await runSubagentTurn({
     db: getDb(),
     userId: chat.userId,
@@ -161,7 +166,7 @@ async function delegate(call: ScriptedCall, subagentToolNames: string[]) {
     workdir: tempDir,
     parentAgentProfile: await getAgentProfile(getDb(), chat.userId, PARENT_AGENT_ID),
     parentModelName: MODEL_ID,
-    settings: multiAgentSettings,
+    settings: { ...multiAgentSettings, timeoutMs },
     request: { agentId: SUBAGENT_ID, task: 'Do the thing.' },
     depth: 0,
   });
@@ -222,4 +227,72 @@ describe('delegated file mutations', () => {
       expect(existsSync(path)).toBe(true);
     }
   );
+});
+
+describe('a subagent that fails after it changed a file', () => {
+  const endings: Array<{
+    how: string;
+    status: string;
+    error: string;
+    timeoutMs?: number;
+    end: () => AsyncGenerator<AgentEvent>;
+  }> = [
+    {
+      how: 'a provider error event',
+      status: 'failed',
+      error: 'Model overloaded.',
+      end: async function* () {
+        await Promise.resolve();
+        yield { type: 'turn_error', error: 'Model overloaded.' };
+      },
+    },
+    {
+      how: 'a thrown provider error',
+      status: 'failed',
+      error: 'Connection reset.',
+      // eslint-disable-next-line require-yield -- The stream breaks before its next event.
+      end: async function* () {
+        await Promise.resolve();
+        throw new Error('Connection reset.');
+      },
+    },
+    {
+      how: 'the time limit',
+      status: 'timeout',
+      error: 'Subagent timed out after 1500ms.',
+      timeoutMs: 1500,
+      // eslint-disable-next-line require-yield -- The provider never answers.
+      end: async function* () {
+        await new Promise(() => undefined);
+      },
+    },
+  ];
+
+  it.each(endings)('reports the tool and the text before $how', async (ending) => {
+    const path = join(tempDir, 'a.txt');
+    const call = { name: 'write_file', args: { path, content: 'kept\n' } };
+    const provider = new FakeAgentProvider(async function* (request) {
+      if (request.toolResults) return yield* ending.end();
+      yield { type: 'assistant_text_delta', text: 'Writing a.txt first.' };
+      yield* toolCall('sub-call-1', call.name, call.args);
+      yield { type: 'turn_completed' };
+    });
+
+    const result = await delegate(call, ['write_file'], {
+      provider,
+      timeoutMs: ending.timeoutMs,
+    });
+
+    expect(await Bun.file(path).text()).toBe('kept\n');
+    const summary = `${ending.error}\nTools executed: write_file.\nText before the failure:\nWriting a.txt first.`;
+    const tools = [{ callId: 'sub-call-1', name: 'write_file' }];
+    expect(result).toMatchObject({
+      status: ending.status,
+      error: { message: ending.error },
+      summary,
+      toolCallCount: 1,
+      tools,
+      trace: { summary, toolCallCount: 1, tools, error: ending.error },
+    });
+  });
 });
