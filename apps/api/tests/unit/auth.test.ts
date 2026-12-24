@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { getAuth, resetAuth } from '../../src/auth';
 import { loadConfigForTest } from '../../src/lib/config';
+import { trackAuthStartup } from '../support/harness/auth-startup';
 
 const VALID_AUTH_URL = 'http://localhost:3001';
 
@@ -57,7 +58,7 @@ describe('getAuth', () => {
       },
     });
 
-    const { trustedOrigins } = getAuth().options;
+    const { trustedOrigins } = trackAuthStartup(getAuth()).options;
     // A function, not an array — see the note in src/auth.ts. Better Auth
     // resolves it per request, which is what keeps the memoized instance from
     // pinning the list to whatever config was live at the first getAuth().
@@ -78,7 +79,7 @@ describe('getAuth', () => {
       auth: { secret: 'test-secret-at-least-32-characters-long', url: VALID_AUTH_URL },
       server: { host: '0.0.0.0', port: 3001, publicUrl: '', allowedOrigins: [] },
     });
-    const { trustedOrigins } = getAuth().options;
+    const { trustedOrigins } = trackAuthStartup(getAuth()).options;
     expect((trustedOrigins as () => string[])()).not.toContain('https://late.example.com');
 
     loadConfigForTest({
