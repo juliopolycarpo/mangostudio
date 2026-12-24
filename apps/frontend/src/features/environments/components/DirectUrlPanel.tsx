@@ -6,7 +6,7 @@
 import type { Environment, HttpEnvironmentConfig } from '@mangostudio/shared/environments';
 import { shouldWarnPlaintextHttpRuntime } from '@mangostudio/shared/environments/values';
 import { KeyRound } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -48,18 +48,15 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
   const lifecycle = useRuntimeLifecycleQuery(environment.id, true);
   const serviceInstall = lifecycle.data?.manualCommands?.serviceInstall;
   const initial = httpConfig(environment);
-  const [baseUrl, setBaseUrl] = useState(initial.baseUrl);
-  const [baseUrlEdited, setBaseUrlEdited] = useState(false);
+  // `null` until someone types: an untouched address follows the stored one.
+  const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
+  const baseUrl = baseUrlDraft ?? initial.baseUrl;
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!baseUrlEdited) setBaseUrl(initial.baseUrl);
-  }, [baseUrlEdited, initial.baseUrl]);
-
   const trimmedBaseUrl = baseUrl.trim();
   const trimmedToken = token.trim();
-  const baseChanged = baseUrlEdited && trimmedBaseUrl !== initial.baseUrl;
+  const baseChanged = baseUrlDraft !== null && trimmedBaseUrl !== initial.baseUrl;
   const canSave = (baseChanged && trimmedBaseUrl.length > 0) || trimmedToken.length > 0;
   const warnPlaintext = shouldWarnPlaintextHttpRuntime(trimmedBaseUrl);
 
@@ -74,8 +71,9 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
           ...(trimmedToken ? { token: trimmedToken } : {}),
         },
       });
-      setToken('');
-      setBaseUrlEdited(false);
+      // Anything typed while this was in flight has not been saved, and is kept.
+      setToken((current) => (current === token ? '' : current));
+      setBaseUrlDraft((current) => (current === baseUrlDraft ? null : current));
     } catch (caught) {
       setError(resolveApiErrorMessage(caught, labels.saveFailed));
     }
@@ -93,10 +91,7 @@ export function DirectUrlPanel({ environment }: DirectUrlPanelProps) {
           id={`direct-url-base-${environment.id}`}
           label={labels.baseUrlLabel}
           value={baseUrl}
-          onChange={(event) => {
-            setBaseUrlEdited(true);
-            setBaseUrl(event.target.value);
-          }}
+          onChange={(event) => setBaseUrlDraft(event.target.value)}
         />
         <p className="text-xs text-fg-muted">{labels.baseUrlHint}</p>
       </div>

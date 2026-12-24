@@ -15,7 +15,7 @@ import {
   sshPreflightCommands,
 } from '@mangostudio/shared/environments/values';
 import { Terminal } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -51,16 +51,11 @@ export function SshPanel({ environment }: SshPanelProps) {
   const labels = t.environments.entities.ssh;
   const update = useUpdateEnvironmentMutation();
   const stored = formStateOf(environment);
-  const [form, setForm] = useState<SshFormFields>(stored);
-  const [edited, setEdited] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   // Realtime keeps environment rows fresh; an untouched form follows them, and
   // one someone is typing into does not get overwritten mid-edit.
-  const storedKey = JSON.stringify(stored);
-  useEffect(() => {
-    if (!edited) setForm(JSON.parse(storedKey) as SshFormFields);
-  }, [edited, storedKey]);
+  const [draft, setDraft] = useState<SshFormFields | null>(null);
+  const form = draft ?? stored;
+  const [error, setError] = useState<string | null>(null);
 
   const config = sshFormToConfig(form);
   const invalid = validateSshForm(form);
@@ -69,10 +64,8 @@ export function SshPanel({ environment }: SshPanelProps) {
   const fieldProps = {
     idPrefix: `ssh-${environment.id}`,
     form,
-    onChange: (patch: Partial<SshFormFields>): void => {
-      setEdited(true);
-      setForm((current) => ({ ...current, ...patch }));
-    },
+    onChange: (patch: Partial<SshFormFields>): void =>
+      setDraft((current) => ({ ...(current ?? stored), ...patch })),
   };
 
   const save = async (): Promise<void> => {
@@ -80,7 +73,8 @@ export function SshPanel({ environment }: SshPanelProps) {
     setError(null);
     try {
       await update.mutateAsync({ id: environment.id, updates: { config } });
-      setEdited(false);
+      // Anything typed while this was in flight is a newer draft, and is kept.
+      setDraft((current) => (current === draft ? null : current));
     } catch (caught) {
       setError(resolveApiErrorMessage(caught, labels.saveFailed));
     }
