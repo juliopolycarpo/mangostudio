@@ -1,18 +1,6 @@
 import type { AppSettings } from '@mangostudio/shared/app-settings';
-import { isRecord } from '@mangostudio/shared/utils/is-record';
 
-/** Structural equality for settings values: JSON-shaped, so no cycles or class instances. */
-function sameValue(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) && Array.isArray(right)) {
-    return left.length === right.length && left.every((item, i) => sameValue(item, right[i]));
-  }
-  if (isRecord(left) && isRecord(right)) {
-    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-    return [...keys].every((key) => sameValue(left[key], right[key]));
-  }
-  return false;
-}
+import { rebaseDraft } from '@/lib/rebase-draft';
 
 /**
  * Lays the fields a user edited, and has not saved yet, back over a freshly
@@ -39,10 +27,5 @@ export function rebaseAppSettingsDraft(
   draft: AppSettings,
   fetched: AppSettings
 ): AppSettings {
-  const rebased: Record<string, unknown> = { ...fetched };
-  for (const key of Object.keys(draft) as (keyof AppSettings)[]) {
-    if (key === 'profileSettings') continue;
-    if (!sameValue(base[key], draft[key])) rebased[key] = draft[key];
-  }
-  return rebased as unknown as AppSettings;
+  return { ...rebaseDraft(base, draft, fetched), profileSettings: fetched.profileSettings };
 }

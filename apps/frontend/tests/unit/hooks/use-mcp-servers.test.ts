@@ -39,6 +39,7 @@ const SERVER: McpServer = {
   status: 'disconnected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const CAPABILITIES_KEY: readonly unknown[] = chatCapabilitiesQueryOptions({

@@ -53,7 +53,7 @@ export function McpSettingsPage() {
     setSubmitError(null);
   };
 
-  const handleSubmit = (state: McpServerFormState) => {
+  const handleSubmit = (state: McpServerFormState, revision: string | undefined) => {
     if (!formMode) return;
     setSubmitError(null);
 
@@ -69,7 +69,7 @@ export function McpSettingsPage() {
     }
 
     updateMutation.mutate(
-      { id: formMode.server.id, body: buildUpdateBody(state) },
+      { id: formMode.server.id, body: buildUpdateBody(state), revision },
       {
         onSuccess: () => {
           closeForm();
@@ -153,9 +153,14 @@ export function McpSettingsPage() {
 
       {formMode && (
         <McpServerForm
-          server={formMode.kind === 'edit' ? formMode.server : undefined}
+          server={
+            formMode.kind === 'edit'
+              ? (servers.find(({ id }) => id === formMode.server.id) ?? formMode.server)
+              : undefined
+          }
           isSaving={addMutation.isPending || updateMutation.isPending}
           submitError={submitError}
+          onConflictSettled={() => setSubmitError(null)}
           onSubmit={handleSubmit}
           onClose={closeForm}
         />

@@ -151,12 +151,19 @@ export function mockPassThroughDb(userId: string): () => { getDb: () => Record<s
  * the PATH the spawned process gets. No row exists here, so it reads the same
  * as an environment with no stored selection.
  */
+/** Tables a stream reads that a new user has no row in; every other one answers a chat row. */
+const TABLES_WITHOUT_ROWS: ReadonlySet<string> = new Set([
+  'environment_toolchains',
+  'activity_events',
+  'user_agent_settings',
+]);
+
 function defaultSelectFrom(
   userId: string,
   overrides?: StreamChatOverrides
 ): (table: string) => Record<string, unknown> {
   return (table) =>
-    table === 'environment_toolchains' || table === 'activity_events'
+    TABLES_WITHOUT_ROWS.has(table)
       ? makeChain(undefined)
       : makeChain(makeStreamChatRow(userId, overrides));
 }

@@ -26,6 +26,8 @@ export {
   CreateAgentProfileBodySchema,
   type DeleteAgentProfileResponse,
   DeleteAgentProfileResponseSchema,
+  type StoredAgentProfile,
+  StoredAgentProfileSchema,
   type UserAgentId,
   UserAgentIdSchema,
 } from './schemas';

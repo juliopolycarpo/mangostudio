@@ -58,6 +58,7 @@ function mcpServer(overrides: Partial<McpServer> = {}): McpServer {
     status: 'connected',
     createdAt: 1,
     updatedAt: 1,
+    revision: '"1"',
     ...overrides,
   };
 }

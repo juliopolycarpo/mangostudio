@@ -34,6 +34,7 @@ const HTTP_SERVER: McpServer = {
   status: 'connected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const STDIO_SERVER: McpServer = {
@@ -53,6 +54,7 @@ const STDIO_SERVER: McpServer = {
   status: 'disconnected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 describe('validateFormState', () => {

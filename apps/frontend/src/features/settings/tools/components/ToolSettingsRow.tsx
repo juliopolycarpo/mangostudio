@@ -16,6 +16,7 @@ import { SettingsRow } from '@/components/settings/SettingsRow';
 import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { useI18n } from '@/hooks/use-i18n';
+import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useUpdateToolSetting } from '../hooks/use-tool-settings';
@@ -115,7 +116,9 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       const adopt =
         current.value === current.saved ||
         (!hasNewerEdit && areToolParametersEqual(current.value, saved));
-      return { value: adopt ? saved : current.value, saved };
+      // The edited parameters stay; the others take what another tab saved.
+      const edited = rebaseDraft(current.saved, current.value, saved, request ?? undefined);
+      return { value: adopt ? saved : edited, saved };
     });
   }, [descriptor]);
 
@@ -158,43 +161,49 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     });
   }, []);
 
-  const persistParameters = useCallback(async () => {
-    if (activeParameterSaveRef.current !== null) return;
-    const requestedParams = params;
-    activeParameterSaveRef.current = requestedParams;
-    if (isMountedRef.current) setParameterSavePending(true);
+  const persistParameters = useCallback(
+    async (overtaken?: Record<string, unknown>) => {
+      if (activeParameterSaveRef.current !== null) return;
+      const requestedParams = params;
+      // Only the edited parameters: the hub merges them, so a parameter another tab changed
+      // since stays as that tab saved it. `overtaken` is a save that was open during the edit.
+      const parameters = changedFields(parameterState.saved, requestedParams, overtaken);
+      activeParameterSaveRef.current = requestedParams;
+      if (isMountedRef.current) setParameterSavePending(true);
 
-    try {
-      const nextDescriptor = await writeSetting({ parameters: requestedParams });
-      if (!isMountedRef.current) return;
-      // The mutation updates the list before awaiting capability invalidation.
-      // A later list update may have superseded its response in that interval.
-      const saved =
-        queryClient
-          .getQueryData<ToolSettingsListResponse>(toolSettingsKeys.list())
-          ?.tools.find((tool) => tool.name === descriptor.name)?.parameters ??
-        nextDescriptor.parameters ??
-        requestedParams;
-      setParameterState((current) => ({
-        value:
-          current.value === requestedParams || areToolParametersEqual(current.value, saved)
-            ? saved
-            : current.value,
-        saved,
-      }));
-    } catch (error) {
-      if (!isMountedRef.current) return;
-      toast(resolveApiErrorMessage(error, s.saveError), 'error');
-      setParameterState((current) =>
-        current.value === requestedParams || areToolParametersEqual(current.value, current.saved)
-          ? { ...current, value: current.saved }
-          : current
-      );
-    } finally {
-      activeParameterSaveRef.current = null;
-      if (isMountedRef.current) setParameterSavePending(false);
-    }
-  }, [writeSetting, descriptor.name, params, queryClient, toast, s.saveError]);
+      try {
+        const nextDescriptor = await writeSetting({ parameters });
+        if (!isMountedRef.current) return;
+        // The mutation updates the list before awaiting capability invalidation.
+        // A later list update may have superseded its response in that interval.
+        const saved =
+          queryClient
+            .getQueryData<ToolSettingsListResponse>(toolSettingsKeys.list())
+            ?.tools.find((tool) => tool.name === descriptor.name)?.parameters ??
+          nextDescriptor.parameters ??
+          requestedParams;
+        setParameterState((current) => ({
+          value:
+            current.value === requestedParams || areToolParametersEqual(current.value, saved)
+              ? saved
+              : rebaseDraft(requestedParams, current.value, saved),
+          saved,
+        }));
+      } catch (error) {
+        if (!isMountedRef.current) return;
+        toast(resolveApiErrorMessage(error, s.saveError), 'error');
+        setParameterState((current) =>
+          current.value === requestedParams || areToolParametersEqual(current.value, current.saved)
+            ? { ...current, value: current.saved }
+            : current
+        );
+      } finally {
+        activeParameterSaveRef.current = null;
+        if (isMountedRef.current) setParameterSavePending(false);
+      }
+    },
+    [writeSetting, descriptor.name, parameterState.saved, params, queryClient, toast, s.saveError]
+  );
 
   const hasParameters = descriptor.parameterDescriptors.length > 0;
   const hasUnsavedParams = useMemo(
@@ -241,9 +250,10 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
       }
       const latest = flushInputsRef.current;
       // What the hub will hold once an open save lands, not what it held before.
-      const stored = activeParameterSaveRef.current ?? latest.saved;
+      const openSave = activeParameterSaveRef.current ?? undefined;
+      const stored = openSave ?? latest.saved;
       if (!latest.canSave || areToolParametersEqual(latest.params, stored)) return;
-      void Promise.allSettled(openWritesRef.current).then(() => latest.persistParameters());
+      void Promise.allSettled(openWritesRef.current).then(() => latest.persistParameters(openSave));
     },
     []
   );

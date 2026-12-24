@@ -24,6 +24,7 @@ import {
   toMcpRuntimeConfig,
 } from '../../../services/mcp/runtime-config';
 import { withPromiseTimeout } from '../../../services/providers/core/probe-timeout';
+import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { generateId } from '../../../utils/id';
 import { environmentRepository } from '../../environments/infrastructure/environment-repository';
 import { assertTransportInvariants, McpServerError } from '../domain/mcp-server';
@@ -49,7 +50,8 @@ export async function listMcpServers(
 export async function createMcpServer(
   db: Kysely<Database>,
   userId: string,
-  body: AddMcpServerBody
+  body: AddMcpServerBody,
+  writerId?: string
 ): Promise<McpServer> {
   const stdio = body.transport === 'stdio';
   const command = stdio ? body.command : null;
@@ -82,17 +84,33 @@ export async function createMcpServer(
     await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
     throw error;
   }
+  publishSettingsInvalidation(userId, 'mcp', writerId);
 
   return toPublicServer(userId, await requireMcpServerRow(db, userId, id));
 }
 
+/** The revision of a server: every write gives its row a later `updatedAt`. */
+function serverRevision(row: Pick<McpServerSelect, 'updatedAt'>): string {
+  return `"${row.updatedAt}"`;
+}
+
+/**
+ * Applies the fields in `body` to a server and tells the user's other tabs. With
+ * `expectedRevision` it refuses an edit made on an older state, since a form sends every field.
+ *
+ * @example await updateMcpServer(db, user.id, id, body, { expectedRevision: server.revision });
+ */
 export async function updateMcpServer(
   db: Kysely<Database>,
   userId: string,
   id: string,
-  body: UpdateMcpServerBody
+  body: UpdateMcpServerBody,
+  origin: { readonly expectedRevision?: string; readonly writerId?: string } = {}
 ): Promise<McpServer> {
   const row = await requireMcpServerRow(db, userId, id);
+  if (origin.expectedRevision !== undefined && origin.expectedRevision !== serverRevision(row)) {
+    throw staleMcpServerError();
+  }
 
   const merged = {
     transport: body.transport ?? row.transport,
@@ -105,7 +123,7 @@ export async function updateMcpServer(
       ? undefined
       : await requireOwnedEnvironment(userId, body.environmentId);
 
-  await updateMcpServerRow(db, userId, id, {
+  const written = await updateMcpServerRow(db, userId, row, {
     ...(body.name !== undefined && { name: body.name }),
     ...(body.slug !== undefined && { slug: body.slug }),
     ...(body.transport !== undefined && { transport: body.transport }),
@@ -116,8 +134,9 @@ export async function updateMcpServer(
     ...(body.url !== undefined && { url: body.url }),
     ...(body.enabled !== undefined && { enabled: body.enabled ? 1 : 0 }),
     ...(body.timeoutMs !== undefined && { timeoutMs: body.timeoutMs }),
-    updatedAt: Date.now(),
+    updatedAt: Math.max(Date.now(), row.updatedAt + 1),
   });
+  if (!written) throw staleMcpServerError();
 
   // Drop the old session before fallible secret writes so a failed persist
   // cannot leave a live handle on the previous environment or stale config.
@@ -134,6 +153,7 @@ export async function updateMcpServer(
     if (body.secretEnv !== undefined) await mcpEnvSecrets.persist(id, body.secretEnv);
     if (body.transport === 'stdio') await mcpHeaderSecrets.remove(id);
   }
+  publishSettingsInvalidation(userId, 'mcp', origin.writerId);
 
   return toPublicServer(userId, await requireMcpServerRow(db, userId, id));
 }
@@ -141,12 +161,14 @@ export async function updateMcpServer(
 export async function removeMcpServer(
   db: Kysely<Database>,
   userId: string,
-  id: string
+  id: string,
+  writerId?: string
 ): Promise<DeleteMcpServerResponse> {
   await requireMcpServerRow(db, userId, id);
   await deleteMcpServerRow(db, userId, id);
   await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
   await disposeMcpServer(userId, id);
+  publishSettingsInvalidation(userId, 'mcp', writerId);
   return { ok: true };
 }
 
@@ -234,7 +256,16 @@ async function toPublicServer(userId: string, row: McpServerSelect): Promise<Mcp
     ...(runtime.error !== undefined && { statusError: runtime.error }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    revision: serverRevision(row),
   };
+}
+
+function staleMcpServerError(): McpServerError {
+  return new McpServerError(
+    'The MCP server changed after this edit started. Reload it and apply your edit again.',
+    409,
+    ERROR_CODES.CONFLICT
+  );
 }
 
 /**

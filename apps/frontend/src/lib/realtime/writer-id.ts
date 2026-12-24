@@ -30,6 +30,15 @@ export function tabWriterHeaders(): Record<typeof REALTIME_WRITER_ID_HEADER, Rea
   return { [REALTIME_WRITER_ID_HEADER]: getTabWriterId() };
 }
 
+/**
+ * The writer header plus, for an edit made on a known state, the revision it was made on.
+ * @example
+ * client.api.mcp.servers({ id }).put(body, { headers: revisionedWriteHeaders(server.revision) });
+ */
+export function revisionedWriteHeaders(revision?: string) {
+  return { ...tabWriterHeaders(), ...(revision === undefined ? {} : { 'if-match': revision }) };
+}
+
 /** Whether an event's writer is this tab. An event with no writer is never ours. */
 export function isOwnWriterId(writerId: string | undefined): boolean {
   return writerId !== undefined && writerId === getTabWriterId();

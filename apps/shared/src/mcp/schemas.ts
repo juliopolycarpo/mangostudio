@@ -50,6 +50,8 @@ export const McpServerSchema = Type.Object({
   statusError: Type.Optional(Type.String()),
   createdAt: Type.Number(),
   updatedAt: Type.Number(),
+  /** Opaque entity tag of the stored server; send unchanged as If-Match. */
+  revision: Type.String({ minLength: 1 }),
 });
 
 const addCommonFields = {

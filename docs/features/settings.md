@@ -250,6 +250,19 @@ Response (typed via shared contracts)
 
 All settings queries use 30-second `staleTime` in TanStack Query. Mutations auto-invalidate their respective list queries on success.
 
+## The same form in two tabs
+
+A saved change is announced to the user's other tabs, which refetch that section.
+
+- **Agents and MCP servers** save the whole form, so a save names the `revision` it was made on and
+  the hub refuses an old one with 409 `CONFLICT`. A form with nothing unsaved shows the newer version.
+  A form with edits keeps them and offers two ways out: keep the edited fields over the newer
+  version, or load the newer version.
+- **Provider and tool settings** save by themselves and have no save button to refuse. They send only
+  the fields the user edited, and the hub merges them, so tabs that edit different fields both keep
+  their change. When both edit the same field, the last save wins.
+- **Skills** have one switch per skill. A skill switch is not announced to other tabs.
+
 ## Migration: localStorage → Database
 
 App settings were originally persisted in the browser's `localStorage` via `useGlobalSettings()`. PR #210 migrated them to a database-backed API:

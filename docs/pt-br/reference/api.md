@@ -198,6 +198,12 @@ SSE com `Content-Type: text/event-stream`. Veja [../architecture/streaming.md](.
 | `DELETE` | `/api/settings/agents/:agentId` | Sim  | Remover um agente de usuário      |
 | `POST`   | `/api/settings/agents/preview`  | Sim  | Pré-visualizar markdown de agente |
 
+Todo agente traz uma `revision` opaca. Envie esse valor sem alteração em `If-Match` ao salvar uma
+edição: se o agente mudou desde então, a resposta é 409 `CONFLICT` e nada é gravado. Em um agente
+Markdown, isso inclui uma mudança que outro programa fez no arquivo. Um `PUT` sem `If-Match`
+substitui o que está salvo. `PUT /api/mcp/servers/:id` aceita a `revision` de um servidor MCP do
+mesmo modo.
+
 ### Prompt Rules
 
 | Método | Path                                | Auth | Finalidade                       |

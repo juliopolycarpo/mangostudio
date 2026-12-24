@@ -125,6 +125,42 @@ describe('mcp server routes', () => {
     expect(listPayload.servers[0]?.id).toBe(payload.id);
   });
 
+  it('refuses the older of two edits and keeps what the other tab saved', async () => {
+    const app = authedApp();
+    const opened = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'POST', stdioBody('github')))
+    ).json()) as McpServer;
+    const save = (body: Record<string, unknown>, revision: string) =>
+      app.handle(jsonRequest(`/mcp/servers/${opened.id}`, 'PUT', body, { 'if-match': revision }));
+
+    const first = await save({ command: 'bunx', timeoutMs: null }, opened.revision);
+    const second = await save({ command: 'bun', timeoutMs: 5000 }, opened.revision);
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({ code: 'CONFLICT' });
+    const list = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'GET'))
+    ).json()) as McpServerListResponse;
+    expect(list.servers[0]).toMatchObject({ command: 'bunx', timeoutMs: null });
+    expect(list.servers[0]?.revision).toBe(((await first.json()) as McpServer).revision);
+  });
+
+  it('gives a server a new revision when only its secrets change', async () => {
+    const app = authedApp();
+    const opened = (await (
+      await app.handle(jsonRequest('/mcp/servers', 'POST', stdioBody('github')))
+    ).json()) as McpServer;
+
+    const saved = (await (
+      await app.handle(
+        jsonRequest(`/mcp/servers/${opened.id}`, 'PUT', { secretEnv: { TOKEN: 'one' } })
+      )
+    ).json()) as McpServer;
+
+    expect(saved.revision).not.toBe(opened.revision);
+  });
+
   it('binds a server to an owned environment and refuses one that is not', async () => {
     const app = authedApp();
     const stamp = Date.now();

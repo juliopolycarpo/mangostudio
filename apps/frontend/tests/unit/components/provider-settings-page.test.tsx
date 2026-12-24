@@ -332,15 +332,19 @@ describe('ProviderSettingsPage', () => {
   describe('autosave', () => {
     /** PUT bodies in the order they were sent; each PUT waits for `answer()`. */
     function holdPuts() {
-      const bodies: Array<typeof DEEPSEEK_DESCRIPTOR.settings> = [];
+      const bodies: Array<Partial<typeof DEEPSEEK_DESCRIPTOR.settings>> = [];
+      let settings = DEEPSEEK_DESCRIPTOR.settings;
       const answers: Array<() => void> = [];
       const scenarioFetch = globalThis.fetch;
       globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
         if (init?.method !== 'PUT') return scenarioFetch(input, init);
-        const body = JSON.parse(init.body as string) as typeof DEEPSEEK_DESCRIPTOR.settings;
+        const body = JSON.parse(init.body as string) as Partial<typeof settings>;
         bodies.push(body);
+        // The hub merges the body into what it holds.
+        settings = { ...settings, ...body };
+        const stored = settings;
         return new Promise<Response>((resolve) => {
-          answers.push(() => resolve(Response.json({ ...DEEPSEEK_DESCRIPTOR, settings: body })));
+          answers.push(() => resolve(Response.json({ ...DEEPSEEK_DESCRIPTOR, settings: stored })));
         });
       }) as typeof fetch;
       return {
@@ -438,8 +442,10 @@ describe('ProviderSettingsPage', () => {
       expect(puts.bodies).toHaveLength(1);
       await puts.answer();
 
-      expect(puts.bodies.map((body) => body.reasoningEffort)).toEqual(['high', 'max']);
-      expect(puts.bodies.map((body) => body.thinkingEnabled)).toEqual([false, false]);
+      expect(puts.bodies).toEqual([
+        { thinkingEnabled: false },
+        { thinkingEnabled: false, reasoningEffort: 'max' },
+      ]);
     });
   });
 

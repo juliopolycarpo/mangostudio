@@ -6,8 +6,9 @@
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { McpServer, McpTransport } from '@mangostudio/shared/mcp';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
+import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
 import { SettingsField } from '@/components/settings/SettingsField';
 import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { Badge } from '@/components/ui/Badge';
@@ -20,6 +21,7 @@ import { Toggle } from '@/components/ui/Toggle';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { rebaseDraft, sameValue } from '@/lib/rebase-draft';
 
 import {
   createEmptyFormState,
@@ -32,12 +34,15 @@ import { EntryList } from './EntryList';
 import { KeyValueListField } from './KeyValueListField';
 
 interface McpServerFormProps {
-  /** Present when editing; absent when adding. */
+  /** Present when editing; absent when adding. The newest copy this tab knows, not the first. */
   server?: McpServer;
   isSaving: boolean;
   /** Error surfaced from the API after a failed save. */
   submitError: string | null;
-  onSubmit: (state: McpServerFormState) => void;
+  /** `revision` is that of the server the edit was made on. */
+  /** The user chose what to do about a newer version, so an earlier refusal is out of date. */
+  onConflictSettled: () => void;
+  onSubmit: (state: McpServerFormState, revision: string | undefined) => void;
   onClose: () => void;
 }
 
@@ -47,6 +52,7 @@ export function McpServerForm({
   server,
   isSaving,
   submitError,
+  onConflictSettled,
   onSubmit,
   onClose,
 }: McpServerFormProps) {
@@ -57,6 +63,20 @@ export function McpServerForm({
   const [state, setState] = useState<McpServerFormState>(() =>
     server ? formStateFromServer(server) : createEmptyFormState()
   );
+  /** The copy the edits were made on, which the save names so the hub can refuse an old one. */
+  const [base, setBase] = useState(server);
+  const isServerNewer =
+    server !== undefined && base !== undefined && server.revision !== base.revision;
+  const isEdited = base !== undefined && !sameValue(state, formStateFromServer(base));
+
+  // Nothing typed is at stake, so the form follows what another tab saved.
+  useEffect(() => {
+    if (!isServerNewer || isEdited || isSaving) return;
+    setBase(server);
+    setState(formStateFromServer(server));
+  }, [isEdited, isSaving, isServerNewer, server]);
+  const hasConflict = isServerNewer && isEdited && !isSaving;
+
   const [errors, setErrors] = useState<McpServerFormErrors>({});
 
   const patch = (updates: Partial<McpServerFormState>) =>
@@ -83,7 +103,7 @@ export function McpServerForm({
     const validationErrors = validateFormState(state, s);
     setErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) return;
-    onSubmit(state);
+    onSubmit(state, base?.revision);
   };
 
   const environmentLoading = environments.isPending && !environments.data;
@@ -92,7 +112,24 @@ export function McpServerForm({
     <Dialog
       title={server ? s.editServer : s.addServer}
       onSubmit={handleSubmit}
-      notice={submitError ? <Callout tone="danger">{submitError}</Callout> : undefined}
+      notice={
+        hasConflict ? (
+          <EditConflictNotice
+            onLoadSaved={() => {
+              setBase(server);
+              setState(formStateFromServer(server));
+              onConflictSettled();
+            }}
+            onKeepMine={() => {
+              setBase(server);
+              setState(rebaseDraft(formStateFromServer(base), state, formStateFromServer(server)));
+              onConflictSettled();
+            }}
+          />
+        ) : submitError ? (
+          <Callout tone="danger">{submitError}</Callout>
+        ) : undefined
+      }
       closeDisabled={isSaving}
       onClose={onClose}
       footer={

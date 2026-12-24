@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { useQuery } from '@tanstack/react-query';
 
+import { agentSettingsKeys } from '@/features/settings/agents/queries';
+import { mcpServerKeys } from '@/features/settings/mcp/queries';
 import type { RealtimeTopicListener } from '@/lib/realtime/realtime-client';
 import { getTabWriterId } from '@/lib/realtime/writer-id';
 
@@ -36,6 +38,8 @@ function mountSettingsSections() {
     app: jest.fn().mockResolvedValue({ thinkingEnabled: false }),
     provider: jest.fn().mockResolvedValue({ providers: [] }),
     tool: jest.fn().mockResolvedValue({ tools: [] }),
+    agent: jest.fn().mockResolvedValue({ agents: [] }),
+    mcp: jest.fn().mockResolvedValue({ servers: [] }),
   };
 
   const view = renderHook(() => {
@@ -55,6 +59,18 @@ function mountSettingsSections() {
       queryKey: ['tool-settings', 'list'],
       queryFn: refetch.tool,
       initialData: { tools: [] },
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    useQuery({
+      queryKey: agentSettingsKeys.list(),
+      queryFn: refetch.agent,
+      initialData: { agents: [] },
+      staleTime: Number.POSITIVE_INFINITY,
+    });
+    useQuery({
+      queryKey: mcpServerKeys.list(),
+      queryFn: refetch.mcp,
+      initialData: { servers: [] },
       staleTime: Number.POSITIVE_INFINITY,
     });
     useSettingsRealtimeInvalidation();
@@ -140,6 +156,21 @@ describe('useSettingsRealtimeInvalidation', () => {
     await waitFor(() => expect(refetch.app).toHaveBeenCalledTimes(1));
     expect(refetch.provider).toHaveBeenCalledTimes(1);
     expect(refetch.tool).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes agents and MCP servers another tab saved, and skips the echo of its own', async () => {
+    const { refetch } = mountSettingsSections();
+
+    await appEvent(getTabWriterId(), ['agent', 'mcp']);
+    expect(refetch.agent).not.toHaveBeenCalled();
+    expect(refetch.mcp).not.toHaveBeenCalled();
+
+    await appEvent(OTHER_TAB_WRITER_ID, ['agent']);
+    await waitFor(() => expect(refetch.agent).toHaveBeenCalledTimes(1));
+    expect(refetch.mcp).not.toHaveBeenCalled();
+
+    await appEvent(OTHER_TAB_WRITER_ID, ['mcp']);
+    await waitFor(() => expect(refetch.mcp).toHaveBeenCalledTimes(1));
   });
 
   it('ignores the app echo of its own write, but keeps other sections live', async () => {

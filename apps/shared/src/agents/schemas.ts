@@ -60,8 +60,15 @@ export const AgentProfileSchema = Type.Object({
   ...editableAgentProfileFields,
 });
 
+/** What the settings endpoints answer: the profile and the state it was read from. */
+export const StoredAgentProfileSchema = Type.Object({
+  ...AgentProfileSchema.properties,
+  /** Opaque entity tag of the stored agent; send unchanged as If-Match. */
+  revision: Type.String({ minLength: 1 }),
+});
+
 export const AgentProfileListResponseSchema = Type.Object({
-  agents: Type.Array(AgentProfileSchema),
+  agents: Type.Array(StoredAgentProfileSchema),
 });
 
 export const AgentProfileUpsertBodySchema = Type.Object(editableAgentProfileFields);
@@ -93,6 +100,7 @@ export type AgentRole = Static<typeof AgentRoleSchema>;
 export type AgentSource = Static<typeof AgentSourceSchema>;
 export type AgentMetadata = Readonly<Static<typeof AgentMetadataSchema>>;
 export type AgentProfile = Static<typeof AgentProfileSchema>;
+export type StoredAgentProfile = Static<typeof StoredAgentProfileSchema>;
 export type AgentProfileListResponse = Static<typeof AgentProfileListResponseSchema>;
 export type AgentProfileUpsertBody = Static<typeof AgentProfileUpsertBodySchema>;
 export type CreateAgentProfileBody = Static<typeof CreateAgentProfileBodySchema>;

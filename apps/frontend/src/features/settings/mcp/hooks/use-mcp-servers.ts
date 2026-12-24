@@ -56,12 +56,21 @@ export function useAddMcpServer() {
   });
 }
 
+interface UpdateMcpServerInput {
+  readonly id: string;
+  readonly body: UpdateMcpServerBody;
+  /** What the edit was made on. Omit it for a change to one field, which the hub merges. */
+  readonly revision?: string;
+}
+
 export function useUpdateMcpServer() {
   const invalidate = useInvalidateMcpCaches();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: UpdateMcpServerBody }) =>
-      updateMcpServer(id, body),
+    mutationFn: ({ id, body, revision }: UpdateMcpServerInput) =>
+      updateMcpServer(id, body, revision),
     onSuccess: (server) => invalidate(server.id),
+    // A refusal can mean that this tab has an old copy, so the form needs the new one.
+    onError: () => invalidate(),
   });
 }
 

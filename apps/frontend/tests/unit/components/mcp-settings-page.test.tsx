@@ -31,6 +31,7 @@ const STDIO_SERVER: McpServer = {
   status: 'connected',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 const HTTP_SERVER: McpServer = {
@@ -51,6 +52,7 @@ const HTTP_SERVER: McpServer = {
   statusError: 'connect ECONNREFUSED',
   createdAt: 1,
   updatedAt: 1,
+  revision: '"1"',
 };
 
 describe('McpSettingsPage', () => {
@@ -249,6 +251,47 @@ describe('McpSettingsPage', () => {
     expect(screen.getByText('value saved')).toBeInTheDocument();
     // The stored value itself never appears in an input.
     expect(screen.queryByDisplayValue(/bearer/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the edits when the hub refuses them, and saves them over the newer version', async () => {
+    const user = userEvent.setup();
+    const theirs = { ...STDIO_SERVER, command: 'node', revision: '"2"' };
+    const url = '/api/mcp/servers/srv-stdio';
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', {
+      body: { servers: [STDIO_SERVER] },
+    });
+    render(<McpSettingsPage />);
+    await screen.findByText('Everything');
+    await user.click(screen.getByRole('button', { name: /more actions for everything/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^edit$/i }));
+    const name = screen.getByDisplayValue('Everything');
+    await user.clear(name);
+    await user.type(name, 'Mine');
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [theirs] } });
+    fetchScenario.respondWithJson('PUT', url, {
+      status: 409,
+      body: { error: 'The MCP server changed.', code: 'CONFLICT' },
+    });
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+
+    await user.click(await screen.findByRole('button', { name: 'Keep my edits' }));
+    expect(name).toHaveValue('Mine');
+    expect(screen.getByDisplayValue('node')).toBeInTheDocument();
+    expect(screen.queryByText('The MCP server changed.')).not.toBeInTheDocument();
+    fetchScenario.respondWithJson('PUT', url, { body: { ...theirs, name: 'Mine' } });
+    await user.click(screen.getByRole('button', { name: /^save/i }));
+
+    const puts = () =>
+      fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(puts().map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual([
+      '"1"',
+      '"2"',
+    ]);
+    expect(JSON.parse(puts()[1]?.[1]?.body as string)).toMatchObject({
+      name: 'Mine',
+      command: 'node',
+    });
   });
 
   it('runs an explicit connection test and renders the tool count inline', async () => {

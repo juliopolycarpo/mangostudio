@@ -45,6 +45,7 @@ export {
   type RepoKey,
   RepoKeySchema,
   repoTopic,
+  RevisionedWriteHeadersSchema,
   SETTINGS_SCOPES,
   SETTINGS_TOPIC,
   type SettingsScope,

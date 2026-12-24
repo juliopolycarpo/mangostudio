@@ -589,6 +589,107 @@ describe('AgentSettingsPage unsaved work', () => {
   });
 });
 
+describe('AgentSettingsPage with the same agent open in another tab', () => {
+  const fetchScenario = installFetchScenario();
+
+  function listWithResearcher(overrides: Record<string, unknown>) {
+    const agents = AGENTS_RESPONSE.agents.map((agent) =>
+      agent.id === 'user:researcher' ? { ...agent, ...overrides } : agent
+    );
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', { body: { agents } });
+    return agents.find((agent) => agent.id === 'user:researcher');
+  }
+
+  async function openResearcher() {
+    fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
+    listWithResearcher({ revision: '"1"' });
+    const user = userEvent.setup();
+    let queryClient: QueryClient | undefined;
+    render(
+      <AgentSettingsWithCapabilityProbe
+        onQueryClient={(client) => {
+          queryClient = client;
+        }}
+      />
+    );
+    await user.click(await screen.findByRole('radio', { name: /researcher/i }));
+    const refetch = () =>
+      act(async () => {
+        await queryClient?.invalidateQueries({ queryKey: ['agent-settings'] });
+      });
+    return { user, refetch };
+  }
+
+  const theirs = { revision: '"2"', systemPrompt: 'Theirs.' };
+  const prompt = () => screen.getByLabelText('System prompt');
+  const description = () => screen.getByLabelText('Description');
+  const conflict = () => screen.queryByText('This was changed somewhere else');
+
+  it('shows the newer version in an editor with nothing unsaved', async () => {
+    const { refetch } = await openResearcher();
+    listWithResearcher(theirs);
+    await refetch();
+
+    await waitFor(() => expect(prompt()).toHaveValue('Theirs.'));
+    expect(conflict()).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('keeps the draft when the hub refuses it, then saves it over the newer version', async () => {
+    const { user } = await openResearcher();
+    await user.type(description(), ' Mine.');
+    listWithResearcher(theirs);
+    fetchScenario.respondWithJson('PUT', '/api/settings/agents/user%3Aresearcher', {
+      status: 409,
+      body: { error: 'The agent changed.', code: 'CONFLICT' },
+    });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(conflict()).toBeInTheDocument());
+    expect(description()).toHaveValue('Finds useful context. Mine.');
+    expect(prompt()).toHaveValue('Research first.');
+
+    await user.click(screen.getByRole('button', { name: 'Keep my edits' }));
+    expect(conflict()).not.toBeInTheDocument();
+    expect(prompt()).toHaveValue('Theirs.');
+    const merged = listWithResearcher({
+      ...theirs,
+      description: 'Finds useful context. Mine.',
+      revision: '"3"',
+    });
+    fetchScenario.respondWithJson('PUT', '/api/settings/agents/user%3Aresearcher', {
+      body: merged,
+    });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Agent saved');
+
+    const puts = fetchScenario.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(puts.map(([, init]) => new Headers(init?.headers).get('if-match'))).toEqual([
+      '"1"',
+      '"2"',
+    ]);
+    expect(JSON.parse(puts[1]?.[1]?.body as string)).toMatchObject({
+      description: 'Finds useful context. Mine.',
+      systemPrompt: 'Theirs.',
+    });
+  });
+
+  it('offers the saved version as soon as another tab saves over an open draft', async () => {
+    const { user, refetch } = await openResearcher();
+    await user.type(description(), ' Mine.');
+    listWithResearcher(theirs);
+    await refetch();
+
+    await waitFor(() => expect(conflict()).toBeInTheDocument());
+    expect(description()).toHaveValue('Finds useful context. Mine.');
+    await user.click(screen.getByRole('button', { name: 'Load the saved version' }));
+
+    expect(description()).toHaveValue('Finds useful context.');
+    expect(prompt()).toHaveValue('Theirs.');
+    expect(conflict()).not.toBeInTheDocument();
+  });
+});
+
 describe('AgentToolPicker', () => {
   it('calls update callback with selected tool names', async () => {
     const user = userEvent.setup();
