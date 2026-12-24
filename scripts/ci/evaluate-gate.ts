@@ -15,8 +15,9 @@
 // merges. The refusal is deliberate and the lane failure is not, so the two
 // are reported apart (`lanesOk`, and the CLI's separate messages).
 //
-// This file must stay dependency-free (Node built-ins and ../lib/lane-mode):
-// the gate jobs run it straight from a checkout without `bun install`.
+// This file must stay dependency-free (Node built-ins, ../lib/lane-mode and
+// ../lib/script-guards behind it): the gate jobs run it straight from a checkout
+// without `bun install`.
 // Usage: NEEDS='{"test":{"result":"success"}}' ALLOWED_SKIPS='qa-metrics' LANE_SET=full bun ./scripts/ci/evaluate-gate.ts
 
 import { appendFileSync } from 'node:fs';

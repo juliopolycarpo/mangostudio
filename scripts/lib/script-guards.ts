@@ -1,5 +1,5 @@
-// The guards and small helpers every script under `scripts/` shares: the JSON object and
-// positive-integer guards, SHA-256 digests, and POSIX path separators.
+// The guards and small helpers every script under `scripts/` shares: the JSON object,
+// positive-integer, repository and commit guards, SHA-256 digests, and POSIX path separators.
 //
 // Dependency-free (Node built-ins only, no TypeBox): `lib/rust-lanes.ts` and the CI `changes`
 // jobs import this module before `bun install` has run.
@@ -88,6 +88,27 @@ export function requirePositiveSafeInteger(value: unknown, label: string): numbe
     throw invalidValue(label, 'positive safe integer', value);
   }
   return value;
+}
+
+/**
+ * True for an `owner/name` that is safe to place in a GitHub API path: two segments of the
+ * characters GitHub allows, neither of them `.` or `..`, which would climb out of `repos/`.
+ * // Usage: isGitHubRepository(process.env.GITHUB_REPOSITORY) // true for 'owner/repo'
+ */
+export function isGitHubRepository(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) &&
+    !value.split('/').some((part) => part === '.' || part === '..')
+  );
+}
+
+/**
+ * True for a full commit SHA: 40 lowercase hex characters, never an abbreviation.
+ * // Usage: isCommitSha(run.head_sha)
+ */
+export function isCommitSha(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 }
 
 /**

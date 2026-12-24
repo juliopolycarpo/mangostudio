@@ -14,6 +14,7 @@ import type { CanaryReleaseExpectation } from '../lib/canary-release';
 import type { CanaryTagRunner } from '../lib/canary-tags';
 import { parseDistributionManifest } from '../lib/distribution-manifest';
 import type { NpmCommandResult } from '../lib/npm-publish';
+import { isGitHubRepository } from '../lib/script-guards';
 import {
   BunCanaryTagProcess,
   type CanaryTagProcess,
@@ -153,11 +154,7 @@ function readPinnedInput(path: string, expectedHash: string | undefined): string
 }
 
 function validateRepository(repository: unknown): asserts repository is string {
-  if (
-    typeof repository !== 'string' ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
-    repository.split('/').some((part) => part === '.' || part === '..')
-  ) {
+  if (!isGitHubRepository(repository)) {
     throw new Error(
       `Invalid canary audit REPO: expected owner/repository; received ${JSON.stringify(repository)}`
     );

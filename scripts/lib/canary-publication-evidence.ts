@@ -8,7 +8,13 @@ import { parseGitHubTimestamp } from './github-timestamp';
 import { createReleaseAssetPlan, selectCanaryAssets } from './release-assets';
 import { ALL_BINARY_TARGETS } from './release-targets';
 import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+  sha256OfBytes,
+} from './script-guards';
 
 /** Durable publication identity; the publisher attests its SHA256SUMS separately from the original builder bundle. */
 export interface CanaryPromotionReceipt {
@@ -183,14 +189,13 @@ export function parseCanaryPromotionReceipt(
   const selected = requireJsonRecord(receipt.selectedRun, 'frozen selected run');
   if (
     receipt.schemaVersion !== 1 ||
-    typeof receipt.workflowRevision !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(receipt.workflowRevision) ||
+    !isCommitSha(receipt.workflowRevision) ||
     typeof receipt.manifestSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(receipt.manifestSha256) ||
     source.repository !== repository ||
     source.sourceSha !== sourceSha ||
-    !/^[a-f0-9]{40}$/.test(sourceSha) ||
-    !/^[\w.-]+\/[\w.-]+$/.test(repository)
+    !isCommitSha(sourceSha) ||
+    !isGitHubRepository(repository)
   ) {
     throw new Error(
       `Invalid promotion receipt: expected schema 1 ${repository}@${sourceSha}, workflow revision and manifest SHA256`
@@ -216,10 +221,7 @@ export function parseCanaryPromotionReceipt(
   if (Number(qualification.builderAttempt) > Number(source.runAttempt))
     throw new Error('Invalid builder attempt: expected no later than qualified source attempt');
   parseGitHubTimestamp(distribution.builtAt, 'build completion time');
-  if (
-    source.pushBeforeSha !== undefined &&
-    (typeof source.pushBeforeSha !== 'string' || !/^[a-f0-9]{40}$/.test(source.pushBeforeSha))
-  )
+  if (source.pushBeforeSha !== undefined && !isCommitSha(source.pushBeforeSha))
     throw new Error('Invalid push-before SHA: expected full SHA');
   assertJobReceipts(qualification.ciJobs, Number(source.runAttempt));
   const relevance = requireJsonRecord(qualification.relevance, 'qualification relevance');

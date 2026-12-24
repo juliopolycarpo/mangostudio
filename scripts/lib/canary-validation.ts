@@ -7,7 +7,12 @@ import { needsCompiledProtocolValidation, touchesProtocolSurface } from './proto
 import { ALL_BINARY_TARGETS } from './release-targets';
 import { runtimeBuildJobName } from './runtime-base-reuse';
 import { classifyChangedPaths } from './rust-lanes';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen selection supplied by the canary source job. */
@@ -593,15 +598,12 @@ export function qualifyCanarySource(
   source: CanaryValidationSource,
   api: CanaryValidationApi
 ): CanaryValidationReceipt {
-  if (
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source.repository) ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha)
-  ) {
+  if (!isGitHubRepository(source.repository) || !isCommitSha(source.sourceSha)) {
     throw new Error(
       `Invalid frozen canary source: expected owner/repository and full source SHA; received ${JSON.stringify(source)}`
     );
   }
-  if (source.pushBeforeSha !== undefined && !/^[a-f0-9]{40}$/.test(source.pushBeforeSha)) {
+  if (source.pushBeforeSha !== undefined && !isCommitSha(source.pushBeforeSha)) {
     throw new Error(
       `Invalid verified push before SHA: ${source.pushBeforeSha}; expected full 40-character SHA`
     );

@@ -8,7 +8,7 @@ import {
   STANDARD_RETRY_POLICY,
   UnstableListing,
 } from './github-retry';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import { isGitHubRepository, requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
 
 /** Captured gh result; credentials stay in gh's normal environment and keychain. */
 export interface GhCommandResult {
@@ -76,7 +76,7 @@ export class CanaryGitHub {
     private readonly runner: GhCommandRunner = ghRunner,
     sleep?: (milliseconds: number) => Promise<void>
   ) {
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+    if (!isGitHubRepository(repository)) {
       throw new Error(`Invalid GitHub repository: ${repository}; expected owner/repository`);
     }
     this.base = `repos/${repository}`;

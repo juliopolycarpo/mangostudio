@@ -1,7 +1,12 @@
 import { type CanaryDistribution, resolveCanaryDistribution } from './canary-promotion';
 import { type ApprovedArtifact, type ArtifactEvidence } from './distribution-artifact';
 import { parseGitHubTimestamp } from './github-timestamp';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen CI identity selected before resolving any distribution metadata. */
@@ -25,10 +30,10 @@ export function resolveCanaryPromotionSource(
   version: string,
   api: CanaryPromotionApi
 ): CanaryDistribution {
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source.repository)) {
+  if (!isGitHubRepository(source.repository)) {
     throw new Error(`Promotion repository: expected owner/repo; received ${source.repository}`);
   }
-  if (!/^[a-f0-9]{40}$/.test(source.sourceSha)) {
+  if (!isCommitSha(source.sourceSha)) {
     throw new Error(
       `Promotion source SHA: expected full lowercase SHA; received ${source.sourceSha}`
     );

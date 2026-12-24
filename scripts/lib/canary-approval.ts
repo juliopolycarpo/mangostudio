@@ -12,6 +12,8 @@ import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver, normalizeVersion } from './release-version';
 import {
   invalidValue,
+  isCommitSha,
+  isGitHubRepository,
   requireJsonRecord,
   requirePositiveSafeInteger,
   sha256OfBytes,
@@ -620,8 +622,7 @@ function validateCanaryRun(
     run.path !== '.github/workflows/canary.yml' ||
     !['schedule', 'workflow_dispatch'].includes(String(run.event)) ||
     run.head_branch !== 'main' ||
-    typeof run.head_sha !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(run.head_sha) ||
+    !isCommitSha(run.head_sha) ||
     run.html_url !== `https://github.com/${repository}/actions/runs/${id}`
   )
     throw new Error(
@@ -635,9 +636,9 @@ function validateSelection(source: CanarySource, version: string, revision: stri
   const short = typeof source.sourceSha === 'string' ? source.sourceSha.slice(0, 7) : '';
   const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    !/^[\w.-]+\/[\w.-]+$/.test(source.repository) ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha) ||
-    !/^[a-f0-9]{40}$/.test(revision) ||
+    !isGitHubRepository(source.repository) ||
+    !isCommitSha(source.sourceSha) ||
+    !isCommitSha(revision) ||
     source.workflowPath !== '.github/workflows/ci.yml' ||
     source.runUrl !== `https://github.com/${source.repository}/actions/runs/${source.runId}` ||
     !isValidSemver(version) ||

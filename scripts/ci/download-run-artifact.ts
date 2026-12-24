@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { downloadRunArtifact, downloadSourceRunId } from '../lib/run-artifact';
+import { isGitHubRepository } from '../lib/script-guards';
 
 // Run artifact download through the GitHub CLI, replacing actions/download-artifact,
 // which has stalled after finishing (#1735). The current run's artifact unless
@@ -10,7 +11,7 @@ const name = process.env.ARTIFACT_NAME ?? '';
 const destination = process.env.DOWNLOAD_DIR ?? '';
 const mode = process.env.EXTRACT_MODE;
 
-if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+if (!isGitHubRepository(repository)) {
   throw new Error(`GITHUB_REPOSITORY: expected owner/repo | received ${repository}`);
 }
 const runId = downloadSourceRunId(process.env);

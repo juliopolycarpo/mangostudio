@@ -7,7 +7,13 @@ import {
 } from './canary-source';
 import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+  sha256OfBytes,
+} from './script-guards';
 import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** One canary execution remains tied to this selection across full workflow reruns. */
@@ -252,7 +258,7 @@ export function writeCanarySourceSnapshot(
   if (
     typeof selection.restored !== 'boolean' ||
     selection.executionRevision !== identity.executionRevision ||
-    !/^[a-f0-9]{40}$/.test(identity.executionRevision) ||
+    !isCommitSha(identity.executionRevision) ||
     source.sourceSha !== identity.sourceSha
   )
     throw new Error(
@@ -345,10 +351,8 @@ function parseSource(raw: unknown): CanarySource {
   for (const key of ['runId', 'runAttempt', 'runNumber', 'workflowId'])
     requirePositiveSafeInteger(source[key], `CI ${key}`);
   if (
-    typeof source.repository !== 'string' ||
-    !/^[\w.-]+\/[\w.-]+$/.test(source.repository) ||
-    typeof source.sourceSha !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(source.sourceSha) ||
+    !isGitHubRepository(source.repository) ||
+    !isCommitSha(source.sourceSha) ||
     source.workflowPath !== '.github/workflows/ci.yml' ||
     source.runUrl !== `https://github.com/${source.repository}/actions/runs/${source.runId}`
   )
@@ -382,10 +386,7 @@ function validateVersion(version: string, channel: string, sha: string): void {
 function validateExecution(execution: CanarySourceExecution): void {
   requirePositiveSafeInteger(execution.runId, 'canary run ID');
   requirePositiveSafeInteger(execution.runAttempt, 'canary run attempt');
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(execution.repository) ||
-    !/^[a-f0-9]{40}$/.test(execution.executionRevision)
-  )
+  if (!isGitHubRepository(execution.repository) || !isCommitSha(execution.executionRevision))
     throw new Error(
       'Invalid canary execution: expected owner/repository and full workflow execution SHA'
     );
