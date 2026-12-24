@@ -93,7 +93,7 @@ export function McpSettingsPage() {
       title={s.title}
       description={s.description}
       actions={
-        isLoading || error ? undefined : (
+        isLoading || (error && servers.length === 0) ? undefined : (
           <div className="flex gap-2">
             <Button
               variant="secondary"
@@ -119,11 +119,10 @@ export function McpSettingsPage() {
         )
       }
     >
+      {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
       {isLoading ? (
         <SettingsLoading shape="card" count={2} />
-      ) : error ? (
-        <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-      ) : servers.length === 0 ? (
+      ) : error && servers.length === 0 ? null : servers.length === 0 ? (
         <Card padded={false}>
           <EmptyState
             icon={<Server size={ICON_LG} />}

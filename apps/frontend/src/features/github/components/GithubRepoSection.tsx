@@ -339,14 +339,15 @@ function PrsPane({
  *
  * Split out so the outcomes are a run of early returns instead of a nested
  * ternary:
+ *  - the machine refuses `gh` writes: one quiet line saying so;
+ *  - a form is open: the form, also while the list of another filter loads,
+ *    because it holds the typed title and body;
  *  - the list is still loading: nothing, because whether this machine may write
  *    is not known yet and a button that vanishes a moment later is worse than
  *    none;
- *  - the machine refuses `gh` writes: one quiet line saying so;
  *  - the list failed: the button stays. A failed read says nothing about
  *    consent, so it is not taken for a refusal; the list's own error is
  *    already on screen, and the runtime still decides the press;
- *  - a form is open: the form;
  *  - otherwise the button, or the no-branch explanation.
  */
 function CreatePrControl({
@@ -366,7 +367,6 @@ function CreatePrControl({
 }) {
   const { t } = useI18n(githubMessages);
 
-  if (writeAccess === 'pending') return null;
   if (writeAccess === 'refused') {
     return <p className="text-xs text-fg-muted">{t.github.createPr.readOnly}</p>;
   }
@@ -380,6 +380,7 @@ function CreatePrControl({
       />
     );
   }
+  if (writeAccess === 'pending') return null;
   if (branchName) {
     return (
       <Button

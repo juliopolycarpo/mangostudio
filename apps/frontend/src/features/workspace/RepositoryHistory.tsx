@@ -67,8 +67,27 @@ export function RepositoryHistory({
   if (history.isLoading) {
     return <EmptyState icon={<Spinner />} title={t.git.history.loading} className="min-h-36" />;
   }
-  if (history.error) return <Callout tone="danger" title={t.git.history.loadError} />;
-  if (commits.length === 0) return <EmptyState title={t.git.history.empty} className="min-h-36" />;
+  const loadError = history.error ? (
+    <Callout
+      tone="danger"
+      title={t.git.history.loadError}
+      action={
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() =>
+            void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())
+          }
+        >
+          {t.common.retry}
+        </Button>
+      }
+    />
+  ) : null;
+  if (commits.length === 0) {
+    return loadError ?? <EmptyState title={t.git.history.empty} className="min-h-36" />;
+  }
 
   return (
     <div className="space-y-2">
@@ -105,6 +124,7 @@ export function RepositoryHistory({
           </li>
         ))}
       </RowList>
+      {loadError}
       {history.hasNextPage ? (
         <Button
           type="button"

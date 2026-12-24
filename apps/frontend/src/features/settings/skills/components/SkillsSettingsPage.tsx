@@ -24,11 +24,10 @@ export function SkillsSettingsPage() {
 
   return (
     <SettingsPage title={s.title} description={s.description}>
+      {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
       {isLoading ? (
         <SettingsLoading shape="card" count={2} />
-      ) : error || !sources ? (
-        <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-      ) : (
+      ) : !sources ? null : (
         <>
           <SkillSourceToggles sources={sources} />
 

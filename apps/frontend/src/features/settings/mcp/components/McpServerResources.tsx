@@ -55,71 +55,72 @@ export function McpServerResources({ server }: McpServerResourcesProps) {
   if (resourcesQuery.isLoading) {
     return <SettingsLoading count={2} />;
   }
-  if (resourcesQuery.error) {
-    return <Callout tone="danger">{s.loadError}</Callout>;
-  }
+  const loadError = resourcesQuery.error ? <Callout tone="danger">{s.loadError}</Callout> : null;
   if (resourcesQuery.data === null) {
-    return <EmptyState title={s.notSupported} className="min-h-0 py-4" />;
+    return loadError ?? <EmptyState title={s.notSupported} className="min-h-0 py-4" />;
   }
 
   const resources = resourcesQuery.data?.resources ?? [];
   if (resources.length === 0) {
-    return <EmptyState title={s.empty} className="min-h-0 py-4" />;
+    return loadError ?? <EmptyState title={s.empty} className="min-h-0 py-4" />;
   }
 
   return (
-    <ul className="divide-y divide-stroke">
-      {resources.map((resource) => (
-        <li key={resource.uri} className="space-y-2 py-2">
-          <div className="flex items-start justify-between gap-4">
-            <div className="min-w-0 space-y-0.5">
-              <p className="flex items-center gap-1.5 break-all text-sm font-medium text-fg">
-                <FileText size={ICON_SM} className="shrink-0 text-fg-muted" aria-hidden="true" />
-                {resource.name}
-              </p>
-              <p className="break-all font-mono text-xs text-fg-muted">{resource.uri}</p>
-              {resource.description && (
-                <p className="text-xs text-fg-muted">{resource.description}</p>
-              )}
-              {resource.mimeType && (
-                <p className="font-mono text-micro text-fg-subtle">{resource.mimeType}</p>
-              )}
+    <>
+      {loadError}
+      <ul className="divide-y divide-stroke">
+        {resources.map((resource) => (
+          <li key={resource.uri} className="space-y-2 py-2">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 space-y-0.5">
+                <p className="flex items-center gap-1.5 break-all text-sm font-medium text-fg">
+                  <FileText size={ICON_SM} className="shrink-0 text-fg-muted" aria-hidden="true" />
+                  {resource.name}
+                </p>
+                <p className="break-all font-mono text-xs text-fg-muted">{resource.uri}</p>
+                {resource.description && (
+                  <p className="text-xs text-fg-muted">{resource.description}</p>
+                )}
+                {resource.mimeType && (
+                  <p className="font-mono text-micro text-fg-subtle">{resource.mimeType}</p>
+                )}
+              </div>
+              <Button
+                variant="subtle"
+                size="sm"
+                className="shrink-0"
+                loading={preview?.uri === resource.uri && preview.loading}
+                onClick={() => void handlePreview(resource.uri)}
+              >
+                <Eye size={ICON_SM} />
+                {s.preview}
+              </Button>
             </div>
-            <Button
-              variant="subtle"
-              size="sm"
-              className="shrink-0"
-              loading={preview?.uri === resource.uri && preview.loading}
-              onClick={() => void handlePreview(resource.uri)}
-            >
-              <Eye size={ICON_SM} />
-              {s.preview}
-            </Button>
-          </div>
 
-          {preview?.uri === resource.uri && !preview.loading && (
-            <div className="rounded-sm bg-canvas px-3 py-2">
-              {preview.error ? (
-                <StatusNote tone="danger">{preview.error}</StatusNote>
-              ) : (
-                preview.response?.contents.map((content) => (
-                  <div key={content.uri} className="space-y-1">
-                    {content.text !== undefined ? (
-                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-mono text-xs text-fg">
-                        {content.text}
-                      </pre>
-                    ) : (
-                      <p className="text-xs text-fg-muted">
-                        {formatMessage(s.binaryNotice, { mime: content.mimeType ?? 'binary' })}
-                      </p>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
+            {preview?.uri === resource.uri && !preview.loading && (
+              <div className="rounded-sm bg-canvas px-3 py-2">
+                {preview.error ? (
+                  <StatusNote tone="danger">{preview.error}</StatusNote>
+                ) : (
+                  preview.response?.contents.map((content) => (
+                    <div key={content.uri} className="space-y-1">
+                      {content.text !== undefined ? (
+                        <pre className="max-h-48 overflow-auto whitespace-pre-wrap font-mono text-xs text-fg">
+                          {content.text}
+                        </pre>
+                      ) : (
+                        <p className="text-xs text-fg-muted">
+                          {formatMessage(s.binaryNotice, { mime: content.mimeType ?? 'binary' })}
+                        </p>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

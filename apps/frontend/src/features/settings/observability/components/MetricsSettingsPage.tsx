@@ -185,15 +185,16 @@ export function MetricsSettingsPage() {
         />
       ))}
 
-      {isLoading ? (
-        <SettingsLoading shape="card" count={1} />
-      ) : error ? (
+      {error && (
         <SettingsLoadError
           message={labels.failedToLoad}
           onRetry={() => void refetch()}
           retrying={isFetching}
         />
-      ) : data?.providers.length ? (
+      )}
+      {isLoading ? (
+        <SettingsLoading shape="card" count={1} />
+      ) : !data ? null : data.providers.length ? (
         data.providers.map((providerMetrics) => (
           <SettingsSection
             key={providerMetrics.provider}

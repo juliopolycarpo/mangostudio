@@ -43,15 +43,16 @@ export function LogsSettingsPage() {
       {/* The discovery card below is this page's own query, not the probe log's:
           an unreachable metrics endpoint says nothing about how the agents were
           discovered, and gating it behind that request only delays it. */}
-      {isLoading ? (
-        <SettingsLoading shape="card" count={1} />
-      ) : error ? (
+      {error && (
         <SettingsLoadError
           message={labels.failedToLoad}
           onRetry={() => void refetch()}
           retrying={isFetching}
         />
-      ) : data?.entries.length ? (
+      )}
+      {isLoading ? (
+        <SettingsLoading shape="card" count={1} />
+      ) : !data ? null : data.entries.length ? (
         <SettingsSection>
           {data.entries.map((entry) => (
             <div key={entry.id} className="space-y-1 px-4 py-3">

@@ -122,19 +122,22 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
 
         <div className="space-y-2 pt-1">
           <MicroLabel as="p">{s.cliHeading}</MicroLabel>
+          {external.isError ? (
+            <Callout tone="warning" data-testid="onboarding-agents-failed">
+              {s.probeFailed}
+            </Callout>
+          ) : null}
           {external.isLoading ? (
             <div className="flex justify-center py-4">
               <Spinner size="md" label={t.common.loading} />
             </div>
-          ) : external.isError ? (
+          ) : external.agents.length === 0 ? (
             // A refused probe and a machine with no CLIs on it both arrive as an
             // empty list. Only one of them is an answer, and telling the person
             // "none found" about the other sends them to install what they have.
-            <Callout tone="warning" data-testid="onboarding-agents-failed">
-              {s.probeFailed}
-            </Callout>
-          ) : external.agents.length === 0 ? (
-            <p className="text-sm text-fg-muted">{s.noneFound}</p>
+            external.isError ? null : (
+              <p className="text-sm text-fg-muted">{s.noneFound}</p>
+            )
           ) : isolationWithdrawn(external.agents) ? (
             // Local's agent sign-ins belong to the OS account the hub runs as.
             // Once a second person has an account here they are no longer this

@@ -167,16 +167,7 @@ export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string 
         {s.chatgptHistoryToggle}
       </MicroLabel>
 
-      {historyQuery.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <Spinner size="sm" />
-          {s.chatgptHistoryLoading}
-        </div>
-      ) : historyQuery.isError ? (
+      {historyQuery.isError ? (
         <Callout
           tone="danger"
           action={
@@ -188,7 +179,17 @@ export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string 
         >
           {s.failedToLoad}
         </Callout>
-      ) : samples.length === 0 ? (
+      ) : null}
+      {historyQuery.isLoading ? (
+        <div
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
+          role="status"
+          className="flex items-center gap-2 text-xs text-fg-muted"
+        >
+          <Spinner size="sm" />
+          {s.chatgptHistoryLoading}
+        </div>
+      ) : !historyQuery.data ? null : samples.length === 0 ? (
         <p className="text-xs text-fg-muted">{s.chatgptHistoryEmpty}</p>
       ) : (
         <UsageHistoryChart samples={samples} locale={locale} s={s} />

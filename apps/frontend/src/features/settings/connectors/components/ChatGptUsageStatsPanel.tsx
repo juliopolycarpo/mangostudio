@@ -200,16 +200,7 @@ export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string })
         {s.chatgptStatsToggle}
       </MicroLabel>
 
-      {statsQuery.isLoading ? (
-        <div
-          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
-          role="status"
-          className="flex items-center gap-2 text-xs text-fg-muted"
-        >
-          <Spinner size="sm" />
-          {s.chatgptStatsLoading}
-        </div>
-      ) : statsQuery.isError ? (
+      {statsQuery.isError ? (
         <Callout
           tone="danger"
           action={
@@ -221,8 +212,18 @@ export function ChatGptUsageStatsPanel({ connectorId }: { connectorId: string })
         >
           {s.failedToLoad}
         </Callout>
-      ) : (
-        <StatsBody stats={statsQuery.data?.stats ?? null} locale={locale} s={s} />
+      ) : null}
+      {statsQuery.isLoading ? (
+        <div
+          // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
+          role="status"
+          className="flex items-center gap-2 text-xs text-fg-muted"
+        >
+          <Spinner size="sm" />
+          {s.chatgptStatsLoading}
+        </div>
+      ) : !statsQuery.data ? null : (
+        <StatsBody stats={statsQuery.data.stats ?? null} locale={locale} s={s} />
       )}
     </section>
   );

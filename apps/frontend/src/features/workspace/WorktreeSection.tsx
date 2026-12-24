@@ -80,7 +80,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
     }
   };
 
-  const worktrees = worktreesQuery.data?.worktrees ?? [];
+  const worktrees = worktreesQuery.data?.worktrees;
 
   return (
     <section>
@@ -89,7 +89,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
           The panel header's refresh also refetches this list. */}
       <GroupHeading
         title={labels.title}
-        count={worktrees.length > 1 ? worktrees.length : undefined}
+        count={worktrees && worktrees.length > 1 ? worktrees.length : undefined}
       >
         <IconButton
           label={labels.add}
@@ -110,12 +110,28 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
         </div>
       ) : null}
 
+      {worktreesQuery.error ? (
+        <Callout
+          tone="danger"
+          className="mb-3"
+          title={labels.loadError}
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void worktreesQuery.refetch()}
+            >
+              {t.common.retry}
+            </Button>
+          }
+        />
+      ) : null}
+
       <WorktreeList
         worktrees={worktrees}
         loading={worktreesQuery.isLoading}
-        error={worktreesQuery.error}
         pending={removeMutation.isPending}
-        onRetry={() => void worktreesQuery.refetch()}
         onRemove={(worktree) => {
           setForce(false);
           setRemoveTarget(worktree);
@@ -146,37 +162,21 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
 function WorktreeList({
   worktrees,
   loading,
-  error,
   pending,
-  onRetry,
   onRemove,
 }: {
-  readonly worktrees: readonly GitWorktree[];
+  readonly worktrees: readonly GitWorktree[] | undefined;
   readonly loading: boolean;
-  readonly error: Error | null;
   readonly pending: boolean;
-  readonly onRetry: () => void;
   readonly onRemove: (worktree: GitWorktree) => void;
 }) {
   const { t } = useI18n(gitMessages);
   const labels = t.git.worktrees;
 
-  if (error) {
-    return (
-      <Callout
-        tone="danger"
-        title={labels.loadError}
-        action={
-          <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-            {t.common.retry}
-          </Button>
-        }
-      />
-    );
-  }
   if (loading) {
     return <EmptyState icon={<Spinner />} title={labels.loading} className="min-h-24 py-4" />;
   }
+  if (!worktrees) return null;
   // A repository always has a main worktree, so a single row is a standing fact
   // and not an empty list. One quiet line: an `EmptyState` title is 14px in
   // `fg` and outshouts the section's own micro-label.

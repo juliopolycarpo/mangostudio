@@ -67,9 +67,10 @@ export function ProviderSettingsPage() {
 
   if (isLoading) return <SettingsLoading shape="card" />;
 
-  if (error || !descriptor) {
-    return <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />;
-  }
+  const loadError = error ? (
+    <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
+  ) : null;
+  if (!descriptor) return loadError;
 
   const providerName = t.providers[descriptor.provider] ?? descriptor.displayName;
 
@@ -87,12 +88,15 @@ export function ProviderSettingsPage() {
   }
 
   return (
-    <ProviderSettingsEditor
-      key={provider}
-      provider={provider}
-      descriptor={descriptor}
-      providerName={providerName}
-    />
+    <div className="space-y-6">
+      {loadError}
+      <ProviderSettingsEditor
+        key={provider}
+        provider={provider}
+        descriptor={descriptor}
+        providerName={providerName}
+      />
+    </div>
   );
 }
 

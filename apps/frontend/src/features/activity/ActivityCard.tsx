@@ -47,10 +47,9 @@ export function ActivityCard({ limit, compact = false, className }: ActivityCard
   const { t } = useI18n();
   const plural = usePlural();
   const labels = t.home.activity;
-  const { events, isLoading, isError } = useActivity({ limit });
+  const { events, isLoading } = useActivity({ limit });
   const lastSeenAt = useActivityBookmark();
 
-  if (isError) return null;
   if (isLoading) {
     return (
       <SectionCard label={labels.label} tone="neutral" className={className}>

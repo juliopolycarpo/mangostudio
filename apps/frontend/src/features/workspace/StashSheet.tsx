@@ -122,11 +122,10 @@ export function StashSheet({
           </Button>
         </div>
 
+        {stashesQuery.error ? <Callout tone="danger" title={labels.loadError} /> : null}
         {stashesQuery.isLoading ? (
           <EmptyState icon={<Spinner />} title={labels.loading} className="min-h-24" />
-        ) : stashesQuery.error ? (
-          <Callout tone="danger" title={labels.loadError} />
-        ) : stashesQuery.data?.stashes.length ? (
+        ) : !stashesQuery.data ? null : stashesQuery.data.stashes.length ? (
           <RowList>
             {stashesQuery.data.stashes.map((stash) => (
               <li key={stash.index} className="space-y-2 p-3">

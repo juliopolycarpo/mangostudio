@@ -43,48 +43,48 @@ export function McpServerTools({ server }: McpServerToolsProps) {
     return <SettingsLoading count={2} />;
   }
 
-  if (toolsQuery.error) {
-    return <Callout tone="danger">{s.toolsLoadError}</Callout>;
-  }
-
+  const loadError = toolsQuery.error ? <Callout tone="danger">{s.toolsLoadError}</Callout> : null;
   const tools = toolsQuery.data?.tools ?? [];
   if (tools.length === 0) {
-    return <EmptyState title={s.noToolsDiscovered} className="min-h-0 py-4" />;
+    return loadError ?? <EmptyState title={s.noToolsDiscovered} className="min-h-0 py-4" />;
   }
 
   const enabledByName = new Map(descriptors.map((d) => [d.name, d.enabled]));
 
   return (
-    <ul className="divide-y divide-stroke">
-      {tools.map((tool) => {
-        const settingsName = buildToolSettingsName(server.slug, tool.name);
-        const enabled = enabledByName.get(settingsName) ?? true;
-        return (
-          <li key={tool.name}>
-            <SettingsRow
-              as="label"
-              className="px-0 py-2"
-              label={<span className="break-all font-mono">{tool.name}</span>}
-              hint={tool.description}
-            >
-              <ToggleSwitch
-                checked={enabled}
-                disabled={isPending}
-                onChange={() =>
-                  updateToolSetting(
-                    { toolName: settingsName, body: { enabled: !enabled } },
-                    {
-                      onError: (error) =>
-                        toast(resolveApiErrorMessage(error, t.settings.tools.saveError), 'error'),
-                    }
-                  )
-                }
-                aria-label={tool.name}
-              />
-            </SettingsRow>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {loadError}
+      <ul className="divide-y divide-stroke">
+        {tools.map((tool) => {
+          const settingsName = buildToolSettingsName(server.slug, tool.name);
+          const enabled = enabledByName.get(settingsName) ?? true;
+          return (
+            <li key={tool.name}>
+              <SettingsRow
+                as="label"
+                className="px-0 py-2"
+                label={<span className="break-all font-mono">{tool.name}</span>}
+                hint={tool.description}
+              >
+                <ToggleSwitch
+                  checked={enabled}
+                  disabled={isPending}
+                  onChange={() =>
+                    updateToolSetting(
+                      { toolName: settingsName, body: { enabled: !enabled } },
+                      {
+                        onError: (error) =>
+                          toast(resolveApiErrorMessage(error, t.settings.tools.saveError), 'error'),
+                      }
+                    )
+                  }
+                  aria-label={tool.name}
+                />
+              </SettingsRow>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

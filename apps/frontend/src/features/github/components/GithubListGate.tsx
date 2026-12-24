@@ -40,15 +40,19 @@ export function GithubListGate<TOk extends { state: 'ok' }>({
   if (query.isPending) {
     return <EmptyState icon={<Spinner />} title={t.github.loading} className="min-h-24 py-4" />;
   }
-  if (query.isError || !query.data) {
-    return <Callout tone="danger" title={errorLabel} />;
-  }
+  const loadError = query.isError ? <Callout tone="danger" title={errorLabel} /> : null;
+  if (!query.data) return loadError;
   if (query.data.state !== 'ok') return <GithubNotConnected state={query.data.state} />;
 
   const rows = children(query.data as TOk);
-  if (rows.length === 0) {
-    return <EmptyState icon={emptyIcon} title={emptyLabel} className="min-h-24 py-4" />;
-  }
-
-  return <ul className="space-y-0.5">{rows}</ul>;
+  return (
+    <>
+      {loadError}
+      {rows.length === 0 ? (
+        <EmptyState icon={emptyIcon} title={emptyLabel} className="min-h-24 py-4" />
+      ) : (
+        <ul className="space-y-0.5">{rows}</ul>
+      )}
+    </>
+  );
 }

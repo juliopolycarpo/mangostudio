@@ -88,15 +88,18 @@ export function InstanceDiff({
   if (leftQuery.isPending || rightQuery.isPending) {
     return <LibraryPageState variant="loading" />;
   }
-  if (leftQuery.error || rightQuery.error || !preview) {
-    return <LibraryPageState variant="error" title={l.diff.error} />;
-  }
+  const loadError =
+    leftQuery.error || rightQuery.error ? (
+      <LibraryPageState variant="error" title={l.diff.error} />
+    ) : null;
+  if (!preview) return loadError;
 
   const truncated = Boolean(leftQuery.data?.truncated || rightQuery.data?.truncated);
   const noVisibleDifference = preview.files[0].lines.length === 0;
 
   return (
     <div className="space-y-3 text-xs" data-testid="instance-diff">
+      {loadError}
       {/*
         001 deliberately does not normalize line endings, so a CRLF/LF split is a
         real divergence that a line diff renders as nothing at all. Without this
