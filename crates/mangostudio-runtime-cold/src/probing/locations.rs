@@ -1333,4 +1333,15 @@ mod tests {
         let fs = FakeFs::default();
         assert!(!nearest_existing_writable("/a/b/c", "linux", &fs));
     }
+
+    #[test]
+    fn nearest_existing_writable_ends_at_a_missing_windows_drive() {
+        let mut fs = FakeFs::default();
+        // The current directory, which is not above a path on another drive.
+        for relative in [".", "Z:"] {
+            fs.existing.insert(relative.to_string());
+            fs.writable.insert(relative.to_string());
+        }
+        assert!(!nearest_existing_writable("Z:\\skills\\new", "win32", &fs));
+    }
 }
