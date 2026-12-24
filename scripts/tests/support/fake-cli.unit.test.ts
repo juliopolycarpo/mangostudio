@@ -4,12 +4,9 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { removeTreeWithRetry } from '../../lib/remove-tree';
-import {
-  fakeCliEnvironment,
-  installCompiledFakeCli,
-  installFakeCli,
-  prepareFakeCli,
-} from './fake-cli';
+import { CompiledFakeCli, fakeCliEnvironment, useFakeCli } from './fake-cli';
+
+const installFakeCli = useFakeCli();
 
 test('runs the named CLI fixture through native PATH and preserves argv, bytes and exit', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mango fake cli-'));
@@ -53,25 +50,30 @@ test('uses one PATH key and the native delimiter when an ambient host provides P
 
 test.skipIf(process.platform !== 'linux')('reports a signaled launcher child as failure', () => {
   const directory = mkdtempSync(join(tmpdir(), 'mango killed cli-'));
+  const launcher = new CompiledFakeCli();
   try {
-    installCompiledFakeCli(directory, 'mango-fixture', 'process.kill(process.pid, "SIGTERM");');
+    launcher.install(directory, 'mango-fixture', 'process.kill(process.pid, "SIGTERM");');
     const command = Bun.spawnSync([join(directory, 'mango-fixture')]);
     expect(command.exitCode, command.stderr.toString()).toBe(1);
   } finally {
+    launcher.dispose();
     removeTreeWithRetry(directory);
   }
 });
 
-test('prepareFakeCli has nothing to compile off Windows', () => {
-  expect(prepareFakeCli('linux')).toBeUndefined();
-  expect(prepareFakeCli('darwin')).toBeUndefined();
-});
+test('compiles the launcher once, until it is disposed', () => {
+  const launcher = new CompiledFakeCli();
+  try {
+    const path = launcher.path();
+    expect(existsSync(path), `(fake cli): expected a compiled launcher | received: ${path}`).toBe(
+      true
+    );
+    expect(launcher.path()).toBe(path);
 
-test('prepareFakeCli compiles the Windows launcher once and reuses it', () => {
-  const launcher = prepareFakeCli('win32');
-  expect(
-    launcher !== undefined && existsSync(launcher),
-    `(fake cli): expected a compiled launcher | received: ${launcher}`
-  ).toBe(true);
-  expect(prepareFakeCli('win32')).toBe(launcher);
-});
+    launcher.dispose();
+
+    expect(existsSync(path), `(fake cli): expected no launcher | received: ${path}`).toBe(false);
+  } finally {
+    launcher.dispose();
+  }
+}, 60_000);

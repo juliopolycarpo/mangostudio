@@ -1,15 +1,17 @@
-// Runs one `bun test` lane as several worker processes and folds their reports
-// back into the lane's single result.
+// Runs one `bun test` lane as one or more processes and folds their reports back
+// into the lane's single result.
 //
-// Why processes of their own and not `bun test --parallel=N`: Bun's workers
-// share one process, and that process is where oven-sh/bun#37968 aborts whole
-// files (see docs/reference/testing.md, "Known upstream blocker"). A worker here
-// is a complete `bun test` that owns its file subset (`--shard=i/N`, or the
-// explicit files of a weighted lane: see `partitionByWeight`), its
-// temporary HOME (the launcher gives every process a fresh one), its in-memory
-// database, its OS-assigned ports and its own JUnit report, so nothing is shared
-// between workers but the checkout. That is the shape the sharded CI lanes
-// already run in.
+// A lane with `bunWorkers` (api-unit, root) is one process: `withBunWorkers` gives
+// its command Bun's own `--parallel=N`, and Bun hands out the files. This module
+// then supplies what Bun does not: the census that notices a file with no cases,
+// the report check, and the bounded cancellation of the whole process tree.
+//
+// The api-integration lane is several. Its files share a module graph, so which
+// files run together must be a function of the commit, and Bun's `--no-isolate`
+// workers take files as they come free. Isolated, the lane costs over half as much
+// CPU again. Each of its workers is a complete `bun test` over the explicit
+// files `partitionByWeight` gives it, with its own temporary HOME, in-memory
+// database, OS-assigned ports and JUnit report: the shape of the sharded CI lanes.
 //
 // The lane is only as good as its weakest worker, so the verdict is strict:
 // a worker that fails, is killed, is cancelled, never starts or leaves no whole
@@ -29,7 +31,7 @@ import { Glob } from 'bun';
 
 import { ROOT_DIR } from './config';
 import { endOfOpenTag, type JunitCounts, parseJunitXml, readAttributes } from './junit-report';
-import { type FileWeights, type HostFacts, laneWeights } from './test-lane-weights';
+import { type FileWeights, LANE_WEIGHTS } from './test-lane-weights';
 import type { TestLane } from './test-lanes';
 import { type Leftover, WORKER_TOKEN_ENV } from './test-worker-settle';
 
@@ -121,18 +123,6 @@ export interface WorkerLaneSpec {
 }
 
 /**
- * What this machine has that decides whether a heavy test file runs. The
- * `powershell.exe` probe is the one `install-ps1-layout.unit.test.ts` skips on
- * (`Bun.which('powershell.exe')`), read once per `laneSpec`.
- *
- * @example
- * detectHostFacts().powershell; // => false on a CI Linux runner, true on WSL with interop
- */
-function detectHostFacts(): HostFacts {
-  return { powershell: Bun.which('powershell.exe') !== null };
-}
-
-/**
  * The spec for a lane that declares `workers`, from the serial command its
  * package script runs. Every worker starts through `scripts/with-test-home.ts`,
  * so each has a temporary HOME of its own and never the developer's.
@@ -145,8 +135,7 @@ export function laneSpec(
   lane: TestLane,
   command: readonly string[],
   launcher?: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-  host: HostFacts = detectHostFacts()
+  platform: NodeJS.Platform = process.platform
 ): WorkerLaneSpec {
   if (!lane.workers) {
     throw new Error(
@@ -159,11 +148,7 @@ export function laneSpec(
     command,
     testDir: lane.workers.testDir,
     alsoRuns: lane.workers.alsoRuns,
-    // Windows splits by weight too, with its own table where timings differ. By
-    // `--shard` the root lane's two workers took 660 s and 371 s of 366 files.
-    // One worker still runs the serial command: `planWorkers` uses weights only
-    // when it plans more than one.
-    weights: laneWeights(lane.id, platform, host),
+    weights: LANE_WEIGHTS[lane.id],
     launcher: launcher ?? [process.execPath, join(ROOT_DIR, 'scripts', 'with-test-home.ts')],
     // Windows keeps the serial default and Bun's orphan cleanup. It has no
     // POSIX process group for the replacement settlement guard to inspect.
@@ -191,9 +176,12 @@ export interface WorkerPlan {
   readonly env: Readonly<Record<string, string>>;
 }
 
-/** `api-unit worker 3/4`, the name every message about a worker starts with. */
-const workerName = (plan: Pick<WorkerPlan, 'laneId' | 'index' | 'count'>): string =>
-  `${plan.laneId} worker ${plan.index}/${plan.count}`;
+/**
+ * `api-integration worker 3/4`, the name every message about a worker starts with;
+ * the lane's own id when one process runs all of it.
+ */
+export const workerName = (plan: Pick<WorkerPlan, 'laneId' | 'index' | 'count'>): string =>
+  plan.count === 1 ? plan.laneId : `${plan.laneId} worker ${plan.index}/${plan.count}`;
 
 /**
  * The lane's command split at its test directory: the lane's own arguments, and
@@ -216,6 +204,47 @@ export function splitLaneCommand(
     );
   }
   return { lane: command.slice(0, at + 1), extra: command.slice(at + 1) };
+}
+
+/**
+ * The command of a `bunWorkers` lane at a width: Bun's own `--parallel` workers,
+ * and, for a run of the whole lane, the timings file that lets Bun start the
+ * slowest files first. The timings decide order only: every file has a module
+ * graph of its own, so an old or missing file costs time and changes no result.
+ *
+ * @example
+ * withBunWorkers(['bun', 'test', 'scripts'], 6);
+ * // => ['bun', 'test', '--parallel=6', 'scripts']
+ */
+export function withBunWorkers(
+  command: readonly string[],
+  width: number,
+  timingsPath?: string
+): readonly string[] {
+  const [program, subcommand, ...rest] = command;
+  return [
+    program as string,
+    subcommand as string,
+    `--parallel=${width}`,
+    ...(timingsPath ? [`--timings=${timingsPath}`, '--update-timings'] : []),
+    ...rest,
+  ];
+}
+
+/**
+ * Removes a timings file that is not JSON. Bun refuses to start on one, so a run
+ * killed while it wrote the file would fail every later run of the lane.
+ *
+ * @example
+ * discardUnreadableTimings('/repo/.mango/artifacts/test-workers/root-timings.json');
+ */
+export function discardUnreadableTimings(path: string): void {
+  if (!existsSync(path)) return;
+  try {
+    JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    rmSync(path, { force: true });
+  }
 }
 
 const OWNED_FLAGS = ['--reporter', '--reporter-outfile', '--shard', '--no-orphans'];
@@ -842,12 +871,12 @@ export function judgeWorkers(input: JudgeInput): LaneVerdict {
 }
 
 /**
- * The lines the lane prints when it ends: one for the lane, one per worker, and
- * every failure.
+ * The lines the lane prints when it ends: one for the lane, one per worker when
+ * there are several, and every failure.
  *
  * @example
- * formatLaneSummary('api-unit', verdict, 73_100)[0];
- * // => 'api-unit: 4 workers, 427 files, 5227 cases (5174 passed, 53 skipped, 0 failed) in 73.1s'
+ * formatLaneSummary('api-integration', verdict, 73_100)[0];
+ * // => 'api-integration: 4 workers, 170 files, 1778 cases (1740 passed, 38 skipped, 0 failed) in 73.1s'
  */
 export function formatLaneSummary(
   laneId: string,
@@ -856,9 +885,10 @@ export function formatLaneSummary(
 ): readonly string[] {
   const { totals, workers } = verdict;
   const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
+  const split = workers.length > 1;
   return [
-    `${laneId}: ${workers.length} worker${workers.length === 1 ? '' : 's'}, ${totals.files} files, ${totals.cases} cases (${totals.passed} passed, ${totals.skipped + totals.todo} skipped, ${totals.failed} failed) in ${seconds(wallMs)}`,
-    ...workers.map(
+    `${laneId}: ${split ? `${workers.length} workers, ` : ''}${totals.files} files, ${totals.cases} cases (${totals.passed} passed, ${totals.skipped + totals.todo} skipped, ${totals.failed} failed) in ${seconds(wallMs)}`,
+    ...(split ? workers : []).map(
       (worker) =>
         `  ${worker.name}: ${worker.ended}, ${worker.files} files, ${worker.cases} cases, ${seconds(worker.durationMs)}`
     ),

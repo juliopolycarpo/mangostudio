@@ -498,7 +498,7 @@ describe('qualification inputs and seals', () => {
     );
   });
 
-  test('accepts the API unit worker script with modules or a global per file isolated', async () => {
+  test('accepts the API unit worker script of this source and of older baselines', async () => {
     const source = await checkout();
     const manifestPath = join(source.root, 'package.json');
     const manifest = await Bun.file(manifestPath).json();
@@ -521,8 +521,10 @@ describe('qualification inputs and seals', () => {
     const current: string = scripts['test:unit'];
     expect(current).toContain(' --isolate=modules ');
     expect(await apiUnitScript(current)).toBe(current);
-    const previous = current.replace(' --isolate=modules', '');
-    expect(await apiUnitScript(previous)).toBe(previous);
+    for (const isolation of [' --parallel=1 --isolate=modules', ' --parallel=1']) {
+      const previous = current.replace(' --isolate=modules', isolation);
+      expect(await apiUnitScript(previous)).toBe(previous);
+    }
     await expect(
       apiUnitScript(current.replace('--isolate=modules', '--no-isolate'))
     ).rejects.toThrow(/Invalid apps\/api\/package\.json test:unit: .*--no-isolate/);

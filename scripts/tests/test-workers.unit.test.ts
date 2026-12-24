@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
-import {
-  type HostFacts,
-  LANE_WEIGHTS,
-  NO_HOST_FACTS,
-  WINDOWS_LANE_WEIGHTS,
-} from '../lib/test-lane-weights';
+import { LANE_WEIGHTS } from '../lib/test-lane-weights';
 import { laneById } from '../lib/test-lanes';
 import { WORKER_TOKEN_ENV } from '../lib/test-worker-settle';
 import {
   DEFAULT_FILE_WEIGHT,
   describeCaseDifference,
+  discardUnreadableTimings,
   discoverTestFiles,
   formatLaneSummary,
   judgeWorkers,
@@ -28,6 +32,7 @@ import {
   runWorkers,
   splitLaneCommand,
   type StartWorker,
+  withBunWorkers,
   type WorkerLaneSpec,
   WORKERS_ENV,
 } from '../lib/test-workers';
@@ -413,159 +418,69 @@ describe('planWorkers with weights', () => {
     );
   });
 
-  it.each(['root', 'api-integration'] as const)(
-    'carries the tracked weights of %s into its spec',
-    (id) => {
-      const command = ['bun', 'test', laneById(id).workers?.testDir ?? ''];
+  it('carries the tracked weights of api-integration into its spec, on every platform', () => {
+    const command = ['bun', 'test', 'tests/integration'];
 
-      expect(laneSpec(laneById(id), command, undefined, 'linux', NO_HOST_FACTS).weights).toBe(
-        LANE_WEIGHTS[id]
-      );
+    for (const platform of ['linux', 'win32'] as const) {
+      expect(
+        laneSpec(laneById('api-integration'), command, undefined, platform).weights,
+        `(api-integration on ${platform}): expected its LANE_WEIGHTS entry`
+      ).toBe(LANE_WEIGHTS['api-integration']);
     }
-  );
-
-  describe('the host-conditional PowerShell weight of the root lane', () => {
-    const INSTALL_PS1 = 'scripts/tests/install-ps1-layout.unit.test.ts';
-    const WITH_POWERSHELL: HostFacts = { powershell: true };
-    const command = ['bun', 'test', 'scripts'];
-    // Heavy listed files, the install layout suite and three unlisted ones.
-    const files = [
-      'check-cache',
-      'exec-process-tree',
-      'import-cycles',
-      'install-ps1-layout',
-      'run-tests-watchdog',
-      'supervision-fixtures',
-      'wait-for-health-shell',
-      'a-plain',
-      'b-plain',
-      'c-plain',
-    ].map((name) => `scripts/tests/${name}.unit.test.ts`);
-    const groupsOf = (host: HostFacts, count: number) =>
-      planWorkers(laneSpec(laneById('root'), command, undefined, 'linux', host), count, '/r', files)
-        .map((plan) => plan.files)
-        .map((group) => group?.map((file) => file.replace('./', '')));
-
-    it('leaves the plan a host without PowerShell gets as it was, the CI plan', () => {
-      // The groups below are what `partitionByWeight` gave this file list before the
-      // conditional weight existed: two workers (a 4-core CI runner) and three.
-      expect(groupsOf(NO_HOST_FACTS, 2)).toEqual([
-        [
-          'scripts/tests/check-cache.unit.test.ts',
-          'scripts/tests/import-cycles.unit.test.ts',
-          'scripts/tests/wait-for-health-shell.unit.test.ts',
-        ],
-        [
-          'scripts/tests/a-plain.unit.test.ts',
-          'scripts/tests/b-plain.unit.test.ts',
-          'scripts/tests/c-plain.unit.test.ts',
-          'scripts/tests/exec-process-tree.unit.test.ts',
-          INSTALL_PS1,
-          'scripts/tests/run-tests-watchdog.unit.test.ts',
-          'scripts/tests/supervision-fixtures.unit.test.ts',
-        ],
-      ]);
-      expect(groupsOf(NO_HOST_FACTS, 3)).toEqual([
-        [
-          'scripts/tests/check-cache.unit.test.ts',
-          'scripts/tests/wait-for-health-shell.unit.test.ts',
-        ],
-        [
-          'scripts/tests/a-plain.unit.test.ts',
-          'scripts/tests/c-plain.unit.test.ts',
-          'scripts/tests/run-tests-watchdog.unit.test.ts',
-          'scripts/tests/supervision-fixtures.unit.test.ts',
-        ],
-        [
-          'scripts/tests/b-plain.unit.test.ts',
-          'scripts/tests/exec-process-tree.unit.test.ts',
-          'scripts/tests/import-cycles.unit.test.ts',
-          INSTALL_PS1,
-        ],
-      ]);
-      expect(
-        laneSpec(laneById('root'), command, undefined, 'linux', NO_HOST_FACTS).weights,
-        '(root weights): expected the CI table itself without PowerShell | received: a copy'
-      ).toBe(LANE_WEIGHTS.root);
-    });
-
-    it('weighs the install layout suite only where PowerShell is on the host', () => {
-      const without = laneSpec(laneById('root'), command, undefined, 'linux', NO_HOST_FACTS);
-      const withPs = laneSpec(laneById('root'), command, undefined, 'linux', WITH_POWERSHELL);
-
-      expect(without.weights?.[INSTALL_PS1]).toBeUndefined();
-      expect(withPs.weights?.[INSTALL_PS1]).toBe(75);
-      // Every other weight is the shared table's.
-      expect({ ...withPs.weights, [INSTALL_PS1]: undefined }).toEqual({
-        ...LANE_WEIGHTS.root,
-        [INSTALL_PS1]: undefined,
-      });
-    });
-
-    it('keeps the suite off the worker of the heaviest unconditional files', () => {
-      const groups = groupsOf(WITH_POWERSHELL, 3);
-      const holder = groups.find((group) => group?.includes(INSTALL_PS1)) ?? [];
-
-      expect(
-        holder.filter((file) => /check-cache|import-cycles|exec-process-tree/.test(file)),
-        `(root split with PowerShell): expected ${INSTALL_PS1} apart from the other heavy files | received: ${JSON.stringify(holder)}`
-      ).toEqual([]);
-    });
-
-    it('never applies on Windows, whose table weighs the file itself, nor to other lanes', () => {
-      const win = laneSpec(laneById('root'), command, undefined, 'win32', WITH_POWERSHELL);
-      const integration = laneSpec(
-        laneById('api-integration'),
-        ['bun', 'test', 'tests/integration'],
-        undefined,
-        'linux',
-        WITH_POWERSHELL
-      );
-
-      expect(win.weights).toBe(WINDOWS_LANE_WEIGHTS.root);
-      expect(integration.weights).toBe(LANE_WEIGHTS['api-integration']);
-    });
   });
+});
 
-  it('gives the root lane its own table on Windows and api-integration the shared one', () => {
-    const rootCommand = ['bun', 'test', 'scripts'];
-    const integrationCommand = ['bun', 'test', 'tests/integration'];
+describe('withBunWorkers', () => {
+  const command = ['bun', 'test', '--isolate=modules', 'scripts'];
 
-    expect(laneSpec(laneById('root'), rootCommand, undefined, 'win32').weights).toBe(
-      WINDOWS_LANE_WEIGHTS.root
-    );
-    expect(
-      laneSpec(laneById('api-integration'), integrationCommand, undefined, 'win32').weights
-    ).toBe(LANE_WEIGHTS['api-integration']);
-  });
-
-  it('splits the root lane by weight at two workers on Windows and runs one worker serially', () => {
-    const command = ['bun', 'test', 'scripts'];
-    const spec = laneSpec(laneById('root'), command, undefined, 'win32');
-    const files = [
-      'scripts/tests/check-cache.unit.test.ts',
-      'scripts/tests/a.unit.test.ts',
-      'scripts/tests/b.unit.test.ts',
-    ];
-
-    const two = planWorkers(spec, 2, '/reports/run-1', files);
-    const one = planWorkers(spec, 1, '/reports/run-1', files);
-
-    expect(
-      two.map((plan) => plan.files),
-      '(root on win32): expected the heavy file alone on worker 1 | received a --shard split'
-    ).toEqual([
-      ['scripts/tests/check-cache.unit.test.ts'],
-      ['scripts/tests/a.unit.test.ts', 'scripts/tests/b.unit.test.ts'],
+  it('asks Bun for the width and keeps the rest of the command in order', () => {
+    expect(withBunWorkers(command, 6)).toEqual([
+      'bun',
+      'test',
+      '--parallel=6',
+      '--isolate=modules',
+      'scripts',
     ]);
-    expect(one[0]?.files, '(root on win32): expected the serial command at one worker').toBeNull();
-    expect(one[0]?.argv).toEqual(expect.not.arrayContaining(['--shard=1/1']));
   });
 
-  it('leaves the api unit lane on --shard', () => {
-    const command = ['bun', 'test', 'tests/unit'];
+  it('reads and refreshes the timings file when it is given one', () => {
+    expect(withBunWorkers(command, 2, '/out/root-timings.json')).toEqual([
+      'bun',
+      'test',
+      '--parallel=2',
+      '--timings=/out/root-timings.json',
+      '--update-timings',
+      '--isolate=modules',
+      'scripts',
+    ]);
+  });
+});
 
-    expect(laneSpec(laneById('api-unit'), command, undefined, 'linux').weights).toBeUndefined();
+describe('discardUnreadableTimings', () => {
+  const timingsWith = (content: string): string => {
+    const path = join(mkdtempSync(join(tmpdir(), 'mangostudio-timings-')), 'root-timings.json');
+    writeFileSync(path, content);
+    return path;
+  };
+
+  it.each([
+    ['removes a file cut off while it was written', '{"version":1,"files":{"a.te', false],
+    ['keeps a whole file', '{"version":1,"files":{"a.test.ts":12}}', true],
+  ])('%s', (_label, content, kept) => {
+    const path = timingsWith(content);
+    try {
+      discardUnreadableTimings(path);
+      expect(
+        existsSync(path),
+        `(timings file ${JSON.stringify(content)}): expected kept: ${kept}`
+      ).toBe(kept);
+    } finally {
+      rmSync(dirname(path), { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a file that does not exist yet', () => {
+    expect(() => discardUnreadableTimings('/nowhere/root-timings.json')).not.toThrow();
   });
 });
 
@@ -963,7 +878,7 @@ describe('a worker that leaves a process behind fails the lane', () => {
     const runs = await runWorkers(plans, writingWorker(reportOf(lane), disk));
     const verdict = judgeWorkers({ runs, readReport: disk.read, census: null, testDir: TEST_DIR });
     expect(verdict.failures).toEqual([
-      'api-unit worker 1/1 could not be checked for leftover processes | expected: a readable process table | received: worker requested settlement but provided no guard',
+      'api-unit could not be checked for leftover processes | expected: a readable process table | received: worker requested settlement but provided no guard',
     ]);
   });
 
@@ -1131,6 +1046,19 @@ describe('formatLaneSummary', () => {
     expect(lines[1]).toContain('api-unit worker 1/2: exit 0, 2 files, 4 cases');
     expect(lines[2]).toContain('api-unit worker 2/2: exit 1, 0 files, 0 cases');
     expect(lines.filter((line) => line.startsWith('FAILED '))).toHaveLength(2);
+  });
+
+  it('names a lane that ran as one process by its id alone', async () => {
+    const lane = fakeLane(4, 2);
+    const disk = new FakeReportDisk();
+    const verdict = await judgeFakeLane(lane, 1, crashingWorker(1), disk);
+
+    const lines = formatLaneSummary('root', verdict, 1_000);
+    expect(lines[0]).toStartWith('root: 0 files, 0 cases');
+    expect(lines.slice(1)).toEqual([
+      'FAILED api-unit failed | expected: exit code 0 | received: 1',
+      expect.stringContaining('FAILED api-unit wrote no report'),
+    ]);
   });
 });
 

@@ -13,7 +13,9 @@ import {
   writeCanarySourceSnapshot,
 } from '../lib/canary-source-snapshot';
 import { removeTreeWithRetry } from '../lib/remove-tree';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+
+const installFakeCli = useFakeCli();
 
 const REPO = 'owner/repo';
 const BASE = `repos/${REPO}`;

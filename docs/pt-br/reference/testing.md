@@ -88,6 +88,25 @@ invisível para o `--changed`, então o CI continua rodando tudo.
 | e2e         | —                  | root (browser-smoke)  | Playwright Chromium | —           |
 | scripts     | `//#test:scripts`  | root                  | bun test            | sim         |
 
+### Workers das lanes
+
+`scripts/run-test-workers.ts` executa as lanes largas do `bun run test`:
+
+- **Unit da API e scripts da raiz** são um único `bun test --parallel=N --isolate=modules`. O
+  Bun distribui os arquivos, indica o arquivo de um worker que morre e escreve o relatório
+  JUnit. O runner cuida do que o Bun não faz: reprova um arquivo sem nenhum caso de teste,
+  define a largura, encerra toda a árvore de processos em uma interrupção e descarta um
+  arquivo de timings cortado, com o qual o Bun se recusa a iniciar.
+- **Integration da API** continua dividida em processos separados, por pesos versionados em
+  `scripts/lib/test-lane-weights.ts`. Os arquivos dela compartilham o grafo de módulos, então
+  os vizinhos de um arquivo precisam ser função do commit. Isolar os módulos custa 58% mais CPU
+  e de 5 a 18 s a mais por execução.
+
+A largura padrão é seis (quatro na integration), limitada à metade dos núcleos. No Windows é um,
+e dois nos scripts da raiz. `MANGO_TEST_WORKERS=<1-8>` substitui o padrão. O relatório vai para
+`.mango/artifacts/test-workers/<lane>.xml`, longe da evidência de cobertura. As medições estão no
+[guia em inglês](../../reference/testing.md#api-unit-workers).
+
 ## Browser Smoke
 
 Suíte Playwright Chromium em `tests/browser-smoke/`. Cobre o fluxo completo de auth contra uma stack real em `:3001` — um único servidor entregando a API e o frontend.
@@ -241,7 +260,8 @@ As lanes unit e integration da API rodam em um home descartável. O código sob 
 `scripts/with-test-home.ts`, que cria um `<tmpdir>/mangostudio-test-home-<aleatório>` novo,
 inicia os testes com `HOME` (e `USERPROFILE`) apontando para ele e o remove quando a execução
 termina. `test:unit` e `test:integration` chegam ao launcher pelo runner de workers
-(`scripts/run-test-workers.ts`), que dá a cada processo seu próprio home. Isso cobre
+(`scripts/run-test-workers.ts`): a lane unit tem um home só, e cada worker da integration tem
+o seu. Isso cobre
 `bun run test`, os shards de CI atrás do watchdog, o
 orquestrador de cobertura e um `bun run test:unit` direto em `apps/api`; o workflow noturno de
 ordem aleatória encapsula o seu `bun test` da mesma forma. Os outros pontos de entrada de CI que
@@ -302,7 +322,10 @@ diretório no diretório temporário do SO.
 
 As lanes de frontend, shared, protocol e scripts da raiz foram verificadas com um spy de
 `node:fs` e não leem nem escrevem o home real (apenas percursos `lstat` dos ancestrais do
-próprio home nos testes de contenção de caminho), então não ficam atrás do launcher.
+próprio home nos testes de contenção de caminho), então não precisam do launcher. As lanes de
+frontend, shared e protocol rodam sem ele, assim como `test:scripts`, o comando dos scripts da
+raiz na cobertura e no CI. Só a execução comum dos scripts da raiz (`test:scripts:workers`) passa
+por ele, pelo runner de workers.
 
 O suporte da API vive em `apps/api/tests/support/`:
 

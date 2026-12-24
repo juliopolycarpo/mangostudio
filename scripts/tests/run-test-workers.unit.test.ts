@@ -1,7 +1,7 @@
 /**
  * The runner's own decisions: what it exits with, when it splits and when it
  * does not, and what an interrupt does. The workers are named fakes; the lane is
- * the real `api-unit` one, so the file census is the real `tests/unit` tree.
+ * a real one, so the file census is the real `apps/api/tests` tree.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { parseJunitXml } from '../lib/junit-report';
-import { laneById, workerReportPath } from '../lib/test-lanes';
+import { laneById, workerReportPath, workerTimingsPath } from '../lib/test-lanes';
 import {
   describeCaseDifference,
   discoverTestFiles,
@@ -18,7 +18,7 @@ import {
   type WorkerPlan,
   WORKERS_ENV,
 } from '../lib/test-workers';
-import { main, type RunnerDeps, selectedRunCommand, systemDeps } from '../run-test-workers';
+import { main, type RunnerDeps, systemDeps } from '../run-test-workers';
 import {
   crashingWorker,
   diskWorker,
@@ -31,25 +31,19 @@ import {
   withWorker,
 } from './support/test-worker-fakes';
 
-const LANE_COMMAND = ['bun', 'test', '--timeout', '15000', '--parallel=1', 'tests/unit'];
-const ARGV = ['--lane=api-unit', '--', ...LANE_COMMAND];
+// The lane split across processes, and the one Bun's own workers run.
+const LANE_COMMAND = ['bun', 'test', '--timeout', '15000', 'tests/integration'];
+const ARGV = ['--lane=api-integration', '--', ...LANE_COMMAND];
 const REAL_FILES: FakeTestFile[] = discoverTestFiles(
   join(ROOT_DIR, 'apps', 'api'),
-  'tests/unit'
+  'tests/integration'
 ).map((path) => ({ path, cases: ['one', 'two'] }));
 
-const INTEGRATION_ARGV = [
-  '--lane=api-integration',
-  '--',
-  'bun',
-  'test',
-  '--timeout',
-  '15000',
-  'tests/integration',
-];
-const INTEGRATION_FILES: FakeTestFile[] = discoverTestFiles(
+const UNIT_COMMAND = ['bun', 'test', '--timeout', '15000', '--isolate=modules', 'tests/unit'];
+const UNIT_ARGV = ['--lane=api-unit', '--', ...UNIT_COMMAND];
+const UNIT_FILES: FakeTestFile[] = discoverTestFiles(
   join(ROOT_DIR, 'apps', 'api'),
-  'tests/integration'
+  'tests/unit'
 ).map((path) => ({ path, cases: ['one'] }));
 
 const scratch: string[] = [];
@@ -63,7 +57,7 @@ afterEach(() => {
 });
 
 /** Deps whose workers are `start`, with the merged report in a throwaway directory. */
-function harness(start: StartWorker, env: Record<string, string> = {}) {
+function harness(start: StartWorker, env: RunnerDeps['env'] = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'mangostudio-runner-'));
   scratch.push(dir);
   const started: number[] = [];
@@ -74,7 +68,8 @@ function harness(start: StartWorker, env: Record<string, string> = {}) {
     env,
     cpus: 34,
     platform: 'linux',
-    mergedPath: join(dir, 'out', 'api-unit.xml'),
+    mergedPath: join(dir, 'out', 'lane.xml'),
+    rootDir: dir,
     start: (plan) => {
       started.push(plan.index);
       return start(plan);
@@ -122,14 +117,14 @@ describe('run-test-workers', () => {
     expect(merged.tests, `expected merged cases: ${REAL_FILES.length * 2}`).toBe(
       REAL_FILES.length * 2
     );
-    expect(run.lines[0]).toContain(`api-unit: 3 workers, ${REAL_FILES.length} files`);
+    expect(run.lines[0]).toContain(`api-integration: 3 workers, ${REAL_FILES.length} files`);
   });
 
   it('puts the merged report in the worker directory and leaves the coverage evidence alone', async () => {
     const run = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '2' });
     const root = mkdtempSync(join(tmpdir(), 'mangostudio-runner-root-'));
     scratch.push(root);
-    const lane = laneById('api-unit');
+    const lane = laneById('api-integration');
     const coveragePath = join(root, lane.junitPath);
     mkdirSync(join(coveragePath, '..'), { recursive: true });
     writeFileSync(coveragePath, 'the coverage lane’s own report');
@@ -148,36 +143,13 @@ describe('run-test-workers', () => {
     ).toBe('the coverage lane’s own report');
   });
 
-  it('starts six workers on a wide machine when nothing overrides it', async () => {
-    const run = harness(diskWorker(REAL_FILES));
-    expect(await main(ARGV, run.deps)).toBe(0);
-    expect(run.started.sort()).toEqual([1, 2, 3, 4, 5, 6]);
-  });
-
-  it('runs one worker, unsharded, on Windows unless the width is set', async () => {
-    const seen: string[][] = [];
-    const run = harness((plan) => {
-      seen.push([...plan.argv]);
-      return diskWorker(REAL_FILES)(plan);
-    });
-    const windows: RunnerDeps = { ...run.deps, platform: 'win32' };
-
-    expect(await main(ARGV, windows)).toBe(0);
-    expect(run.started).toEqual([1]);
-    expect(seen[0]?.some((arg) => arg.startsWith('--shard'))).toBe(false);
-
-    const wide = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '3' });
-    expect(await main(ARGV, { ...wide.deps, platform: 'win32' })).toBe(0);
-    expect(wide.started.sort()).toEqual([1, 2, 3]);
-  });
-
   it('exits 1 and names the worker when one is killed', async () => {
     const run = harness(withWorker(2, killedWorker('SIGKILL'), diskWorker(REAL_FILES)), {
       [WORKERS_ENV]: '3',
     });
     expect(await main(ARGV, run.deps)).toBe(1);
     expect(run.lines.filter((line) => line.startsWith('FAILED '))[0]).toContain(
-      'api-unit worker 2/3 was killed by SIGKILL'
+      'api-integration worker 2/3 was killed by SIGKILL'
     );
     expect(existsSync(run.mergedPath)).toBe(false);
   });
@@ -187,7 +159,7 @@ describe('run-test-workers', () => {
       [WORKERS_ENV]: '2',
     });
     expect(await main(ARGV, run.deps)).toBe(1);
-    expect(run.lines.join('\n')).toContain('api-unit worker 1/2 wrote no report');
+    expect(run.lines.join('\n')).toContain('api-integration worker 1/2 wrote no report');
   });
 
   it('exits 1 when a worker exits non-zero', async () => {
@@ -221,7 +193,7 @@ describe('run-test-workers', () => {
     }
   });
 
-  it('runs a selected command as one process, as before, and drops the old merged report', async () => {
+  it('runs a selected command as one process and drops the old merged report', async () => {
     const run = harness(diskWorker(REAL_FILES));
     mkdirSync(join(run.mergedPath, '..'), { recursive: true });
     writeFileSync(run.mergedPath, 'a previous run’s report');
@@ -234,96 +206,103 @@ describe('run-test-workers', () => {
     expect(existsSync(run.mergedPath)).toBe(false);
   });
 
-  describe('a selected root-lane run', () => {
-    const ROOT_COMMAND = ['bun', 'test', '--timeout', '15000', 'scripts'];
-    const ROOT_ARGV = ['--lane=root', '--', ...ROOT_COMMAND];
+  describe('a lane that Bun’s own workers run', () => {
+    /** Runs the unit lane with a worker that passes, and returns the plans it was started with. */
+    async function unitPlans(
+      env: RunnerDeps['env'],
+      deps: Partial<RunnerDeps> = {}
+    ): Promise<WorkerPlan[]> {
+      const plans: WorkerPlan[] = [];
+      const worker = diskWorker(UNIT_FILES);
+      const run = harness((plan) => {
+        plans.push(plan);
+        return worker(plan);
+      }, env);
+      expect(await main(UNIT_ARGV, { ...run.deps, ...deps })).toBe(0);
+      return plans;
+    }
 
-    it('runs --changed under Bun’s own --parallel at the lane width, in one process', async () => {
-      const run = harness(diskWorker([]), { [WORKERS_ENV]: '4' });
+    it.each([
+      { label: 'six on a wide machine', env: {}, cpus: 34, platform: 'linux' as const, width: 6 },
+      { label: 'half the cores', env: {}, cpus: 6, platform: 'linux' as const, width: 3 },
+      { label: 'one on Windows', env: {}, cpus: 34, platform: 'win32' as const, width: 1 },
+      {
+        label: 'the override, on Windows too',
+        env: { [WORKERS_ENV]: '3' },
+        cpus: 34,
+        platform: 'win32' as const,
+        width: 3,
+      },
+    ])('is one process at the lane width: $label', async ({ env, cpus, platform, width }) => {
+      const plans = await unitPlans(env, { cpus, platform });
 
-      const code = await main([...ROOT_ARGV, '--changed=abc123'], run.deps);
+      expect(plans, 'expected one bun test for the whole lane').toHaveLength(1);
+      const { argv, files } = plans[0] as WorkerPlan;
+      expect(argv).toContain(`--parallel=${width}`);
+      expect(argv).toContain('--no-orphans');
+      expect(argv.at(-1)).toBe('tests/unit');
+      expect(argv.some((arg) => arg.startsWith('--shard'))).toBe(false);
+      expect(files).toBeNull();
+    });
 
-      expect(code).toBe(7);
+    it('orders by a timings file of its own, and drops one a killed run cut off', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'mangostudio-runner-timings-'));
+      scratch.push(dir);
+      const timings = join(dir, workerTimingsPath(laneById('api-unit')));
+      mkdirSync(join(timings, '..'), { recursive: true });
+      writeFileSync(timings, '{"version":1,"files":{"tests/un');
+
+      const [plan] = await unitPlans({}, { rootDir: dir });
+
+      expect(plan?.argv).toContain(`--timings=${timings}`);
+      expect(plan?.argv).toContain('--update-timings');
+      expect(existsSync(timings), `expected the cut-off ${timings} removed before the run`).toBe(
+        false
+      );
+    });
+
+    // Bun passes a run whose file registers no test; only the census notices.
+    it('fails when a file reports no case, naming the file', async () => {
+      const run = harness(diskWorker(UNIT_FILES.slice(1)));
+
+      expect(await main(UNIT_ARGV, run.deps)).toBe(1);
+      expect(run.lines.join('\n')).toContain(`no worker reported ${UNIT_FILES[0]?.path}`);
+    });
+
+    it('keeps its width on a selected run, with no report and no timings', async () => {
+      const run = harness(diskWorker(UNIT_FILES), { [WORKERS_ENV]: '4' });
+
+      expect(await main([...UNIT_ARGV, '--changed=abc123'], run.deps)).toBe(7);
       expect(run.started, 'expected no worker for a selected run').toEqual([]);
       expect(run.serial).toEqual([
-        ['bun', 'test', '--parallel=4', '--timeout', '15000', 'scripts', '--changed=abc123'],
+        ['bun', 'test', '--parallel=4', ...UNIT_COMMAND.slice(2), '--changed=abc123'],
       ]);
-    });
-
-    it('takes the default width of half the cores, capped at six', async () => {
-      const run = harness(diskWorker([]));
-
-      await main([...ROOT_ARGV, '--changed=abc123'], run.deps);
-
-      expect(run.serial[0]?.[2]).toBe('--parallel=6');
-    });
-
-    it('keeps the serial command at width one, so MANGO_TEST_WORKERS=1 restores it', async () => {
-      const run = harness(diskWorker([]), { [WORKERS_ENV]: '1' });
-
-      await main([...ROOT_ARGV, '--changed=abc123'], run.deps);
-
-      expect(run.serial).toEqual([[...ROOT_COMMAND, '--changed=abc123']]);
-    });
-
-    it('keeps the serial command on Windows, even at an explicit width', async () => {
-      const run = harness(diskWorker([]), { [WORKERS_ENV]: '4' });
-
-      await main([...ROOT_ARGV, '--changed=abc123'], { ...run.deps, platform: 'win32' });
-
-      expect(run.serial).toEqual([[...ROOT_COMMAND, '--changed=abc123']]);
-    });
-  });
-
-  describe('selectedRunCommand', () => {
-    const base = ['bun', 'test', '--timeout', '15000', 'scripts'];
-
-    it('leaves a name filter, a second argument and another lane as they were', () => {
-      expect(selectedRunCommand('root', [...base, 'names'], ['names'], 6)).toEqual([
-        ...base,
-        'names',
-      ]);
-      expect(
-        selectedRunCommand('root', [...base, '--changed=a', 'x'], ['--changed=a', 'x'], 6)
-      ).toEqual([...base, '--changed=a', 'x']);
-      expect(selectedRunCommand('api-unit', [...base, '--changed=a'], ['--changed=a'], 6)).toEqual([
-        ...base,
-        '--changed=a',
-      ]);
-    });
-
-    it('does not add a second --parallel to a command that has one', () => {
-      const command = ['bun', 'test', '--parallel=2', 'scripts', '--changed=a'];
-
-      expect(selectedRunCommand('root', command, ['--changed=a'], 6)).toBe(command);
     });
   });
 
   it('splits the integration lane the same way, and fails it when a worker leaks a process', async () => {
-    const run = harness(diskWorker(INTEGRATION_FILES), { [WORKERS_ENV]: '4' });
-    expect(await main(INTEGRATION_ARGV, run.deps)).toBe(0);
+    const run = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '4' });
+    expect(await main(ARGV, run.deps)).toBe(0);
     expect(run.started.sort()).toEqual([1, 2, 3, 4]);
-    expect(run.lines[0]).toContain(`api-integration: 4 workers, ${INTEGRATION_FILES.length} files`);
+    expect(run.lines[0]).toContain(`api-integration: 4 workers, ${REAL_FILES.length} files`);
 
     const leaky = harness(
-      withLeftovers(diskWorker(INTEGRATION_FILES), [
-        { pid: 4242, command: 'mangostudio-runtime serve' },
-      ]),
+      withLeftovers(diskWorker(REAL_FILES), [{ pid: 4242, command: 'mangostudio-runtime serve' }]),
       { [WORKERS_ENV]: '2' }
     );
-    expect(await main(INTEGRATION_ARGV, leaky.deps)).toBe(1);
+    expect(await main(ARGV, leaky.deps)).toBe(1);
     expect(leaky.lines.filter((line) => line.startsWith('FAILED '))[0]).toContain(
       'api-integration worker 1/2 left processes behind | expected live descendants: 0 | received: 1 (pid 4242: mangostudio-runtime serve)'
     );
   });
 
   it('defaults the integration lane to four workers and preserves every case and outcome', async () => {
-    const files = INTEGRATION_FILES.map((file, index) => ({
+    const files = REAL_FILES.map((file, index) => ({
       ...file,
       outcome: index % 7 === 0 ? ('skip' as const) : ('pass' as const),
     }));
     const run = harness(diskWorker(files));
-    expect(await main(INTEGRATION_ARGV, run.deps)).toBe(0);
+    expect(await main(ARGV, run.deps)).toBe(0);
     expect(run.started.sort()).toEqual([1, 2, 3, 4]);
     const serial = parseJunitXml(reportOf(files));
     const merged = parseJunitXml(readFileSync(run.mergedPath, 'utf8'));
@@ -332,12 +311,12 @@ describe('run-test-workers', () => {
 
   it('retains serial Windows integration with Bun orphan cleanup', async () => {
     const plans: WorkerPlan[] = [];
-    const worker = diskWorker(INTEGRATION_FILES);
+    const worker = diskWorker(REAL_FILES);
     const run = harness((plan) => {
       plans.push(plan);
       return worker(plan);
     });
-    expect(await main(INTEGRATION_ARGV, { ...run.deps, platform: 'win32' })).toBe(0);
+    expect(await main(ARGV, { ...run.deps, platform: 'win32' })).toBe(0);
     expect(run.started).toEqual([1]);
     expect(plans[0]?.settle).toBe(false);
     expect(plans[0]?.argv).toContain('--no-orphans');

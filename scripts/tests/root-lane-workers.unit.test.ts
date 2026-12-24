@@ -1,5 +1,5 @@
 /**
- * The root scripts lane as one worker-split lane: what its plain script runs,
+ * The root scripts lane under Bun's own workers: what its plain script runs,
  * what the coverage script keeps doing, what the runner makes of a lane with
  * this tree, and what Turbo hashes for it. The worker verdict itself is
  * tested in test-workers.unit.test.ts; here the lane is the real `root` one,
@@ -18,10 +18,9 @@ import { createRootScriptsCommand } from '../lib/test';
 import { laneById, workerReportPath } from '../lib/test-lanes';
 import {
   discoverTestFiles,
-  laneSpec,
-  planWorkers,
   splitLaneCommand,
   type StartWorker,
+  type WorkerPlan,
   WORKERS_ENV,
 } from '../lib/test-workers';
 import { main, type RunnerDeps } from '../run-test-workers';
@@ -32,7 +31,6 @@ import {
   type FakeTestFile,
   killedWorker,
   silentWorker,
-  withWorker,
 } from './support/test-worker-fakes';
 import { hermeticTurboEnv } from './support/turbo-run';
 
@@ -84,6 +82,7 @@ function harness(start: StartWorker, env: Record<string, string> = {}) {
     cpus: 34,
     platform: 'linux',
     mergedPath: join(dir, 'out', 'root.xml'),
+    rootDir: dir,
     start: (plan) => {
       started.push(plan.index);
       return start(plan);
@@ -112,7 +111,7 @@ describe('the root lane is declared as a worker lane', () => {
     ).toBe(true);
   });
 
-  it('is split by a plain script whose command is the serial lane without its report flags', () => {
+  it('goes wide through a plain script that isolates modules and leaves the runner its own flags', () => {
     const command = laneCommand(scripts[WORKERS_SCRIPT] ?? '');
 
     expect(
@@ -121,35 +120,29 @@ describe('the root lane is declared as a worker lane', () => {
     ).toEqual([]);
     expect(
       command.join(' '),
-      `expected the same bun test arguments as the coverage script apart from the JUnit flags the runner owns | received: ${command.join(' ')}`
-    ).toBe('bun test --timeout 15000 scripts');
+      `expected no --parallel, JUnit or timings flag, which the runner sets | received: ${command.join(' ')}`
+    ).toBe('bun test --timeout 15000 --isolate=modules scripts');
   });
 
-  it('starts every worker through the temporary-home launcher with its own files and report', () => {
-    const spec = laneSpec(
-      laneById('root'),
-      laneCommand(scripts[WORKERS_SCRIPT] ?? ''),
-      undefined,
-      'linux'
-    );
-    const plans = planWorkers(spec, 4, tmpdir(), laneFiles());
+  it('starts through the temporary-home launcher, as one process at the repository root', async () => {
+    const plans: WorkerPlan[] = [];
+    const worker = diskWorker(REAL_FILES);
+    const run = harness((plan) => {
+      plans.push(plan);
+      return worker(plan);
+    });
 
-    expect(spec.alsoRuns).toEqual(laneById('root').workers?.alsoRuns);
-    expect(plans.flatMap((plan) => plan.files ?? []).sort()).toEqual(laneFiles());
-    for (const plan of plans) {
-      const launcher = plan.argv.slice(0, spec.launcher.length);
-      expect(
-        launcher.at(-1)?.replaceAll('\\', '/'),
-        `expected worker ${plan.index}/${plan.count} to start through scripts/with-test-home.ts | received: ${plan.argv.join(' ')}`
-      ).toEndWith('/scripts/with-test-home.ts');
-      expect(plan.argv.some((arg) => arg.startsWith('--shard'))).toBe(false);
-      expect(plan.argv.filter((arg) => arg.startsWith('./'))).toEqual(
-        (plan.files ?? []).map((file) => `./${file}`)
-      );
-      expect(plan.argv).toContain('--no-orphans');
-      expect(plan.argv).toContain(`--reporter-outfile=${plan.reportPath}`);
-      expect(plan.cwd, 'expected the workers to run at the repository root').toBe(ROOT_DIR);
-    }
+    expect(await main(laneArgv(), run.deps)).toBe(0);
+
+    expect(plans).toHaveLength(1);
+    const { argv, cwd, reportPath } = plans[0] as WorkerPlan;
+    expect(
+      argv[1]?.replaceAll('\\', '/'),
+      `expected the lane to start through scripts/with-test-home.ts | received: ${argv.join(' ')}`
+    ).toEndWith('/scripts/with-test-home.ts');
+    expect(argv).toContain('--no-orphans');
+    expect(argv).toContain(`--reporter-outfile=${reportPath}`);
+    expect(cwd).toBe(ROOT_DIR);
   });
 });
 
@@ -228,7 +221,7 @@ describe('the coverage script and the CI shards stay what they were', () => {
     expect(script).toContain('$MANGOSTUDIO_BUN_TEST_ARGS');
   });
 
-  it('runs a sharded command as one process, which is how CI reaches it', async () => {
+  it('runs a sharded command as a selection, with no census', async () => {
     const run = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '4' });
     const command = [...laneCommand(scripts[WORKERS_SCRIPT] ?? ''), '--shard=2/8'];
 
@@ -236,7 +229,7 @@ describe('the coverage script and the CI shards stay what they were', () => {
 
     expect(code, 'expected the serial runner’s exit code').toBe(7);
     expect(run.started, 'expected no worker for a command that selects files').toEqual([]);
-    expect(run.serial).toEqual([command]);
+    expect(run.serial).toEqual([['bun', 'test', '--parallel=4', ...command.slice(2)]]);
   });
 
   it('gives the unit phase the workers task and the coverage phase the serial one', () => {
@@ -259,30 +252,31 @@ describe('the coverage script and the CI shards stay what they were', () => {
 
 describe('the runner over the root tree', () => {
   it.each([
-    { label: 'six on a large POSIX host', cpus: 34, platform: 'linux' as const, count: 6 },
-    { label: 'half the cores on a smaller host', cpus: 6, platform: 'linux' as const, count: 3 },
-    { label: 'one on a single-core host', cpus: 1, platform: 'linux' as const, count: 1 },
-    { label: 'two on Windows', cpus: 34, platform: 'win32' as const, count: 2 },
-    { label: 'one on a two-core Windows host', cpus: 2, platform: 'win32' as const, count: 1 },
-  ])('defaults to $label when the worker override is absent', async ({ cpus, platform, count }) => {
-    const run = harness(diskWorker(REAL_FILES));
+    { label: 'six on a large POSIX host', cpus: 34, platform: 'linux' as const, width: 6 },
+    { label: 'half the cores on a smaller host', cpus: 6, platform: 'linux' as const, width: 3 },
+    { label: 'one on a single-core host', cpus: 1, platform: 'linux' as const, width: 1 },
+    { label: 'two on Windows', cpus: 34, platform: 'win32' as const, width: 2 },
+    { label: 'one on a two-core Windows host', cpus: 2, platform: 'win32' as const, width: 1 },
+  ])('defaults to $label when the worker override is absent', async ({ cpus, platform, width }) => {
+    const widths: (string | undefined)[] = [];
+    const worker = diskWorker(REAL_FILES);
+    const run = harness((plan) => {
+      widths.push(plan.argv.find((arg) => arg.startsWith('--parallel=')));
+      return worker(plan);
+    });
 
     expect(await main(laneArgv(), { ...run.deps, cpus, platform })).toBe(0);
-    expect(run.started).toHaveLength(count);
-    expect(run.lines[0]).toContain(
-      `root: ${count} worker${count === 1 ? '' : 's'}, ${REAL_FILES.length} files`
-    );
+    expect(widths).toEqual([`--parallel=${width}`]);
   });
 
-  it('census the real scripts tree and exits 0 when every worker passes', async () => {
+  it('census the real scripts tree and exits 0 when every file reports', async () => {
     expect(REAL_FILES.length, 'expected the scripts tree to hold test files').toBeGreaterThan(100);
     const run = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '4' });
 
     expect(await main(laneArgv(), run.deps)).toBe(0);
 
-    expect(run.started.sort()).toEqual([1, 2, 3, 4]);
     expect(parseJunitXml(readFileSync(run.mergedPath, 'utf8')).tests).toBe(REAL_FILES.length * 2);
-    expect(run.lines[0]).toContain(`root: 4 workers, ${REAL_FILES.length} files`);
+    expect(run.lines[0]).toContain(`root: ${REAL_FILES.length} files`);
   });
 
   it('writes its merged report beside the other workers’ and not over the coverage evidence', () => {
@@ -295,35 +289,17 @@ describe('the runner over the root tree', () => {
     expect(workerReportPath(lane)).not.toBe(lane.junitPath);
   });
 
-  it('fails the lane, naming the worker, when one is killed', async () => {
-    const run = harness(withWorker(3, killedWorker('SIGKILL'), diskWorker(REAL_FILES)), {
-      [WORKERS_ENV]: '4',
-    });
+  it.each([
+    ['is killed', killedWorker('SIGKILL'), 'root was killed by SIGKILL'],
+    ['exits non-zero', crashingWorker(3), 'root failed'],
+    ['exits 0 and leaves no report', silentWorker, 'root wrote no report'],
+  ])('fails the lane, with no merged report, when bun test %s', async (_label, worker, message) => {
+    const run = harness(worker);
 
     expect(await main(laneArgv(), run.deps)).toBe(1);
 
-    expect(run.lines.filter((line) => line.startsWith('FAILED '))[0]).toContain(
-      'root worker 3/4 was killed by SIGKILL'
-    );
+    expect(run.lines.join('\n')).toContain(message);
     expect(existsSync(run.mergedPath), 'expected no merged report from a failed lane').toBe(false);
-  });
-
-  it('fails the lane when a worker exits non-zero', async () => {
-    const run = harness(withWorker(2, crashingWorker(3), diskWorker(REAL_FILES)), {
-      [WORKERS_ENV]: '4',
-    });
-
-    expect(await main(laneArgv(), run.deps)).toBe(1);
-    expect(run.lines.join('\n')).toContain('root worker 2/4 failed');
-  });
-
-  it('fails the lane when a worker exits 0 and leaves no report', async () => {
-    const run = harness(withWorker(1, silentWorker, diskWorker(REAL_FILES)), {
-      [WORKERS_ENV]: '4',
-    });
-
-    expect(await main(laneArgv(), run.deps)).toBe(1);
-    expect(run.lines.join('\n')).toContain('root worker 1/4 wrote no report');
   });
 
   it('fails the lane when a file its filter selects outside scripts is run by no worker', async () => {
@@ -345,13 +321,6 @@ describe('the runner over the root tree', () => {
 
     expect(await main(laneArgv(), run.deps)).toBe(1);
     expect(run.lines.join('\n')).toContain(`no worker reported ${REAL_FILES[0]?.path}`);
-  });
-
-  it('runs two workers on Windows unless the width is set', async () => {
-    const run = harness(diskWorker(REAL_FILES));
-
-    expect(await main(laneArgv(), { ...run.deps, platform: 'win32' })).toBe(0);
-    expect(run.started.sort()).toEqual([1, 2]);
   });
 });
 

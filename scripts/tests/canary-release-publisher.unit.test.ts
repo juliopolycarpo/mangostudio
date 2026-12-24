@@ -12,7 +12,9 @@ import {
   publishVerifiedCanaryRelease,
 } from '../lib/canary-release-publisher';
 import { removeTreeWithRetry } from '../lib/remove-tree';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+
+const installFakeCli = useFakeCli();
 
 const REPOSITORY = 'owner/repo';
 const SOURCE = 'a'.repeat(40);

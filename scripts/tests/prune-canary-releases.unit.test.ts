@@ -9,8 +9,10 @@ import {
   type ReleaseListEntry,
   selectCanaryReleasesToPrune,
 } from '../release/prune-canary-releases';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
 import { useScratchDirs } from './support/scratch-dirs';
+
+const installFakeCli = useFakeCli();
 
 // Lists one stale canary and records every call, so a deletion is visible.
 const FAKE_GH = `import { appendFileSync } from 'node:fs';

@@ -1,38 +1,41 @@
+import { afterAll, beforeAll } from 'bun:test';
 import { copyFileSync, linkSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 
-let compiledLauncher: string | undefined;
-const executableSuffix = process.platform === 'win32' ? '.exe' : '';
+import { removeTreeWithRetry } from '../../lib/remove-tree';
+
+/** Installs a Bun script as a command named `name` in `directory`. */
+export type InstallFakeCli = (directory: string, name: string, source: string) => void;
 
 /**
- * Install a named Bun fixture that a subprocess can find through native PATH lookup.
- * @example installFakeCli(directory, 'gh', 'console.log(JSON.stringify({ id: 42 }));');
+ * Returns the installer of named Bun fixtures that a subprocess finds through native PATH
+ * lookup. Call it at the top of the file: Windows needs a compiled launcher, and the hooks this
+ * registers compile it before the first test and remove it after the last. `bun build --compile`
+ * took most of a 15 s test timeout on a loaded Windows runner (issue #2661), so it runs under a
+ * bound of its own. Elsewhere a fake CLI is a plain script and the hooks do nothing.
+ *
+ * A file pays for its own launcher. A preload cannot share one: with `--isolate=modules` it
+ * runs again for every file of the lane, and compiled about 400 of them.
+ *
+ * @example
+ * const installFakeCli = useFakeCli();
+ * it('reads gh', () => installFakeCli(directory, 'gh', 'console.log(JSON.stringify({ id: 42 }));'));
  */
-export function installFakeCli(directory: string, name: string, source: string): void {
-  if (process.platform === 'win32') {
-    installCompiledFakeCli(directory, name, source);
-    return;
-  }
+export function useFakeCli(platform: NodeJS.Platform = process.platform): InstallFakeCli {
+  if (platform !== 'win32') return installScript;
+  const launcher = new CompiledFakeCli();
+  beforeAll(() => {
+    launcher.path();
+  }, 120_000);
+  afterAll(() => launcher.dispose());
+  return (directory, name, source) => launcher.install(directory, name, source);
+}
+
+const installScript: InstallFakeCli = (directory, name, source) => {
   const script = source.startsWith('#!') ? source : `#!/usr/bin/env bun\n${source}`;
   writeFileSync(join(directory, name), script, { mode: 0o755 });
-}
-
-/**
- * Install the compiled fixture launcher and the script it runs.
- * @example installCompiledFakeCli(directory, 'gh', 'console.log("fixture");');
- */
-export function installCompiledFakeCli(directory: string, name: string, source: string): void {
-  const executable = join(directory, `${name}${executableSuffix}`);
-  const launcher = compiledLauncherPath();
-  writeFileSync(`${executable}.ts`, source);
-  try {
-    linkSync(launcher, executable);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    copyFileSync(launcher, executable);
-  }
-}
+};
 
 /**
  * Put the fixture directory first in the child's single native PATH value.
@@ -53,31 +56,43 @@ export function fakeCliEnvironment(
 }
 
 /**
- * Compile the Windows launcher now rather than inside the first test that
- * installs a fake CLI. `bun build --compile` took most of a 15 s test timeout on
- * a loaded Windows runner (issue #2661), so the preload pays it in a hook with
- * its own bound. Elsewhere a fake CLI is a plain script and there is nothing to
- * prepare. Returns the launcher path, or undefined off Windows.
- * @example beforeAll(() => { prepareFakeCli(); }, 120_000);
+ * A native executable that runs the script beside it, compiled on first use.
+ *
+ * @example
+ * const launcher = new CompiledFakeCli();
+ * launcher.install(directory, 'gh', 'console.log("fixture");');
+ * launcher.dispose();
  */
-export function prepareFakeCli(platform: NodeJS.Platform = process.platform): string | undefined {
-  return platform === 'win32' ? compiledLauncherPath() : undefined;
+export class CompiledFakeCli {
+  private launcher: string | undefined;
+
+  /** The launcher's path; compiles it on the first call. */
+  path(): string {
+    return (this.launcher ??= compileLauncher());
+  }
+
+  /** Puts the launcher in `directory` as `name`, with the script it runs. */
+  install(directory: string, name: string, source: string): void {
+    const executable = join(directory, `${name}${executableSuffix}`);
+    const launcher = this.path();
+    writeFileSync(`${executable}.ts`, source);
+    try {
+      linkSync(launcher, executable);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+      copyFileSync(launcher, executable);
+    }
+  }
+
+  /** Removes the launcher. The next use compiles a new one. */
+  dispose(): void {
+    if (!this.launcher) return;
+    removeTreeWithRetry(dirname(this.launcher));
+    this.launcher = undefined;
+  }
 }
 
-/** The worker's launcher, compiled on first use. */
-function compiledLauncherPath(): string {
-  return (compiledLauncher ??= compileLauncher());
-}
-
-/**
- * Remove the launcher's private cache after the Bun worker finishes its suite.
- * @example afterAll(disposeCompiledFakeCli);
- */
-export function disposeCompiledFakeCli(): void {
-  if (!compiledLauncher) return;
-  rmSync(dirname(compiledLauncher), { recursive: true, force: true });
-  compiledLauncher = undefined;
-}
+const executableSuffix = process.platform === 'win32' ? '.exe' : '';
 
 function compileLauncher(): string {
   const directory = mkdtempSync(join(tmpdir(), 'mango-fake-cli-'));

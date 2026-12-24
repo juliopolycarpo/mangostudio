@@ -143,7 +143,7 @@
       ],
       "env": ["CI", "MANGOSTUDIO_*"],
     },
-    // The same tests as `//#test:scripts`, split across worker processes by
+    // The same tests as `//#test:scripts`, run on Bun's own workers by
     // scripts/run-test-workers.ts (the `bun run test` unit phase; the coverage
     // phase and CI's shards keep the task above, which is the one that writes
     // the coverage evidence `root.xml`). Cached, so the runner and everything

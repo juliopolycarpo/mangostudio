@@ -12,7 +12,7 @@ import {
   sweepWorker,
   WORKER_TOKEN_ENV,
 } from './test-worker-settle';
-import type { WorkerExit, WorkerHandle, WorkerPlan } from './test-workers';
+import { type WorkerExit, type WorkerHandle, workerName, type WorkerPlan } from './test-workers';
 
 /** Where a worker's output lines go; the real ones are `process.stdout` and `process.stderr`. */
 export interface LineSinks {
@@ -316,7 +316,7 @@ export function startWorkerProcess(
     // lane's cleanup problem, reported by name beside the worker's own result.
     if (leadsGroup && token) {
       const who = { pgid: child.pid, token };
-      const label = `${plan.laneId} worker ${plan.index}/${plan.count}`;
+      const label = workerName(plan);
       try {
         const notes = plan.settle
           ? noteWorkerPausers(who, { table, label })

@@ -56,13 +56,20 @@ export interface TestLane {
    */
   readonly lcovPath?: string;
   /**
-   * Set on a lane whose plain (non-coverage) run `scripts/run-test-workers.ts`
-   * splits across worker processes. The coverage script of the same lane is not
+   * Set on a lane whose plain (non-coverage) run goes wide through
+   * `scripts/run-test-workers.ts`. The coverage script of the same lane is not
    * affected: Bun's LCOV is not union-mergeable across processes (see below).
    */
   readonly workers?: {
     /** Workspace-relative directory of the lane's files, the last argument of its test script. */
     readonly testDir: string;
+    /**
+     * The lane is one `bun test --parallel=<width>` and Bun hands out the files. Only
+     * for a lane that gives each file its own modules (`--isolate=modules`): which
+     * files share a worker then changes from run to run. A lane without it is
+     * split across processes of its own.
+     */
+    readonly bunWorkers?: boolean;
     /**
      * Each worker must prove it left no process behind: it leads a process group
      * of its own, runs without `--no-orphans` (which would kill the evidence), and
@@ -109,6 +116,17 @@ export const workerReportPath = (lane: Pick<TestLane, 'id'>): string =>
   `.mango/artifacts/test-workers/${lane.id}.xml`;
 
 /**
+ * Where the plain run of a `bunWorkers` lane keeps its `--timings`. Apart from
+ * `TIMINGS_DIR`: those snapshots decide CI's shard partition and are an input of a
+ * cached task, and a plain run must change neither.
+ *
+ * @example
+ * workerTimingsPath(laneById('root')); // => '.mango/artifacts/test-workers/root-timings.json'
+ */
+export const workerTimingsPath = (lane: Pick<TestLane, 'id'>): string =>
+  `.mango/artifacts/test-workers/${lane.id}-timings.json`;
+
+/**
  * Where each lane's `--timings` file lives.
  *
  * For a sharded lane, a timing snapshot is part of the partition. Without
@@ -139,9 +157,8 @@ export const TEST_LANES: readonly TestLane[] = [
     // the JUnit report. A hit must describe the same partition as a fresh run.
     timingsPath: `${TIMINGS_DIR}/root.json`,
     // The plain run (`test:scripts:workers`, the unit phase of `bun run test`)
-    // is split across worker processes, balanced by the tracked weights in
-    // `test-lane-weights.ts`; `test:scripts` stays one `bun test`
-    // because it is the coverage phase's and CI's, and writes `junitPath`.
+    // uses Bun's own workers; `test:scripts` stays one process because it is the
+    // coverage phase's and CI's, and writes `junitPath`.
     //
     // `scripts` is a substring filter, not a directory: `bun test scripts` also
     // runs the two api files below, whose names end in `-scripts`. They are in
@@ -149,16 +166,13 @@ export const TEST_LANES: readonly TestLane[] = [
     // `root-lane-workers.unit.test.ts` fails when this list and the filter's
     // matches disagree.
     //
-    // No `defaultWidth`: with the weighted split six workers beat four (median
-    // wall 76.5 s against 104.9 s), so the lane takes the runner's default of
-    // six. docs/reference/testing.md has the measurements.
-    //
     // `windowsWidth`: the Windows runner is serial by default and this lane then took 560 to
     // 660 s of the native qualification's 900 s `bun run test` deadline (the 907 s worst of
     // 115 passing runs). Two workers halve the critical path; the loopback `ECONNRESET` that
     // keeps the other lanes serial was measured in the api-unit lane only.
     workers: {
       testDir: 'scripts',
+      bunWorkers: true,
       windowsWidth: 2,
       alsoRuns: [
         'apps/api/tests/integration/modules/environments/wsl-runtime-scripts.integration.test.ts',
@@ -171,13 +185,12 @@ export const TEST_LANES: readonly TestLane[] = [
   // The api workspace is two lanes, not one, because its two suites need
   // opposite isolation settings. Unit stays isolated (`--isolate=modules`: a
   // module graph per file, one global per worker): dropping isolation there
-  // costs 172 failures (measured; see docs/reference/testing.md). Its plain `test:unit` run goes wide as several
-  // processes that each keep `--parallel=1` (`workers` below);
-  // `test:coverage:unit` goes wide inside one invocation, as `--parallel=4`
-  // in-process workers, which Bun 1.4.3 made safe (oven-sh/bun#44581). It stays
-  // one invocation because a union of per-process LCOV carried 3,501 extra
-  // zero-hit line keys on two strict comparisons and nobody has explained why;
-  // in-process workers write a single LCOV. Integration runs with no
+  // costs 172 failures (measured; see docs/reference/testing.md). Both its runs go
+  // wide with Bun's own workers, which 1.4.3 made safe (oven-sh/bun#44581):
+  // `test:unit` at the runner's width (`workers` below), `test:coverage:unit` at
+  // `--parallel=4`. The coverage run stays one invocation because a union of
+  // per-process LCOV carried 3,501 extra zero-hit line keys on two strict
+  // comparisons and nobody has explained why; one invocation writes a single LCOV. Integration runs with no
   // `--parallel` at all — it passes without isolation by design, and Bun's
   // isolate machinery is what intermittently wedges the whole invocation in CI
   // (oven-sh/bun#39709 — the runner never exits, or `spawnSync` stalls inside
@@ -200,7 +213,7 @@ export const TEST_LANES: readonly TestLane[] = [
     junitPath: `${JUNIT_DIR}/api-unit.xml`,
     timingsPath: `${TIMINGS_DIR}/api-unit.json`,
     lcovPath: '.mango/artifacts/coverage/api-unit/lcov.info',
-    workers: { testDir: 'tests/unit' },
+    workers: { testDir: 'tests/unit', bunWorkers: true },
     manifest: 'apps/api/package.json',
     coverageScript: 'test:coverage:unit',
   },

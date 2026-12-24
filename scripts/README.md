@@ -22,7 +22,7 @@ scripts/
 ├── fix.ts            Apply Bun lint and format fixes (bun run fix)
 ├── test.ts           Run unit/integration/e2e/coverage lanes, whole, sharded, or --changed (bun run test; --rust adds nextest and doctests)
 ├── run-test-workers.ts
-│                     Run one test lane in worker processes with one merged report (API unit/integration, root test:scripts:workers)
+│                     Run one test lane wide with one report: Bun's workers (API unit, root test:scripts:workers) or processes (API integration)
 ├── run-weighted-shard.ts
 │                     Run a lane's bun test command for one CI shard by tracked weights (API integration test:coverage:integration)
 ├── verify.ts         check → test --coverage → build --all (bun run verify)
@@ -80,7 +80,7 @@ importing the specific module in new code:
 | `runtime-build.ts`         | Cargo runtime per release target: triple map, glibc floor, prebuilt-dir resolution, staged-binary checks |
 | `executable-header.ts`     | ELF / Mach-O / PE header reader: format, CPU, ELF interpreter, highest `GLIBC_` version                  |
 | `test-workers.ts`          | Test-lane worker plan, weighted partition, strict verdict, JUnit merge (+ test-worker-process.ts)        |
-| `test-lane-weights.ts`     | Tracked per-file weights that balance the root and API integration lanes' workers and CI shards          |
+| `test-lane-weights.ts`     | Tracked per-file weights that balance the API integration lane's workers and CI shards                   |
 | `weighted-shard.ts`        | Rewrites a `--shard=i/N` lane command into the shard's weighted file list                                |
 | `junit-report.ts`          | Reads Bun's JUnit XML; shared by the QA gate and the worker lanes                                        |
 | `actions-lint/`            | Pinned workflow static analysis: manifest, bootstrap, tasks                                              |
@@ -179,10 +179,10 @@ hash cache in `.mango/pass-stamps` means unchanged files are not read again. The
   still running. A child registered after `stopping` is still sent SIGTERM. A nested runner starts
   none; the guardian of the runner above covers its group. The cost is one extra Bun process per
   root runner, which the runner does not wait for: about 1 ms on a `runCommand` call.
-  - **Test workers.** A lane that splits (`scripts/run-test-workers.ts`) starts a guardian of its
-    own for its workers, which it spawns without `runCommand`. Killing the root runner already
-    reached them through the lane's group. Killing the lane script alone did not: its six root-lane
-    workers ran on until their files finished, and with the guardian they are gone within 2 s. The
+  - **Test workers.** The lane runner (`scripts/run-test-workers.ts`) starts a guardian of its
+    own for the processes of its lane, which it spawns without `runCommand`. Killing the root runner already
+    reached them through the lane's group. Killing the lane script alone did not: six
+    root-lane workers ran on until their files finished, and with the guardian they are gone within 2 s. The
     coverage runner needs none: its lanes are not detached and stay in the group the runner above
     signals.
     A lane script started under Bun's `--no-orphans` policy loses its guardian with it, because Bun

@@ -136,46 +136,30 @@ describe('API lane scripts start bun test through the temporary-home launcher', 
     }
   });
 
-  test('apps/api test:unit splits the lane across workers that each start through the launcher', () => {
-    const call = runnerCall(scripts['test:unit'] ?? '');
-    if (!call) {
-      throw new Error(
-        `apps/api test:unit must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test ... | received: ${scripts['test:unit']}`
-      );
-    }
-    const spec = laneSpec(laneById(call.laneId), call.command);
-    expect(
-      spec.launcher.at(-1)?.replaceAll('\\', '/'),
-      'the workers must start through the temporary-home launcher'
-    ).toEndWith(`/${LAUNCHER}`);
-
-    for (const plan of planWorkers(spec, 4, tmpdir())) {
+  test.each(['test:unit', 'test:integration'])(
+    'apps/api %s starts every process of the lane through the launcher',
+    (name) => {
+      const call = runnerCall(scripts[name] ?? '');
+      if (!call) {
+        throw new Error(
+          `apps/api ${name} must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=<id> -- bun test ... | received: ${scripts[name]}`
+        );
+      }
+      const spec = laneSpec(laneById(call.laneId), call.command);
       expect(
-        plan.argv.slice(0, spec.launcher.length + 2),
-        `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER}, which gives it a temporary HOME of its own | received: ${plan.argv.join(' ')}`
-      ).toEqual([...spec.launcher, 'bun', 'test']);
-    }
-  });
+        spec.launcher.at(-1)?.replaceAll('\\', '/'),
+        'the workers must start through the temporary-home launcher'
+      ).toEndWith(`/${LAUNCHER}`);
 
-  test('apps/api test:integration splits the lane across workers that each start through the launcher', () => {
-    const call = runnerCall(scripts['test:integration'] ?? '');
-    if (!call) {
-      throw new Error(
-        `apps/api test:integration must run through the worker runner | expected: ... bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test ... | received: ${scripts['test:integration']}`
-      );
+      const files = discoverTestFiles(spec.cwd, spec.testDir);
+      for (const plan of planWorkers(spec, 4, tmpdir(), files)) {
+        expect(
+          plan.argv.slice(0, spec.launcher.length + 2),
+          `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER}, which gives it a temporary HOME | received: ${plan.argv.join(' ')}`
+        ).toEqual([...spec.launcher, 'bun', 'test']);
+      }
     }
-    const spec = laneSpec(laneById(call.laneId), call.command);
-    const files = discoverTestFiles(spec.cwd, spec.testDir);
-    for (const plan of planWorkers(spec, 4, tmpdir(), files)) {
-      expect(
-        plan.argv.slice(0, spec.launcher.length + 2),
-        `worker ${plan.index}/${plan.count} must start bun test through ${LAUNCHER} | received: ${plan.argv.join(' ')}`
-      ).toEqual([...spec.launcher, 'bun', 'test']);
-      expect(plan.argv, 'the integration lane stays out of isolate mode').not.toContain(
-        '--isolate'
-      );
-    }
-  });
+  );
 
   test('the coverage lane stays one process: partitioned LCOV was not reproducible', () => {
     expect(
