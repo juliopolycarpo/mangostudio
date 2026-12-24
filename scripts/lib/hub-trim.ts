@@ -9,6 +9,7 @@
  * build: it scans the bundled program, dependencies included, for each feature's API names.
  */
 
+import { escapeRegExp } from './escape-reg-exp';
 import type { ReleasePlatformId } from './release-targets';
 
 /** How a program names one feature. */
@@ -76,10 +77,6 @@ export function trimmedHubFeatures(platform: ReleasePlatformId): Bun.Build.TrimF
   return platform.startsWith('windows')
     ? names.filter((feature) => !WINDOWS_FEATURES.has(feature))
     : names;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** `\b` does not hold next to `$`, so member names are bounded by what an identifier may contain. */

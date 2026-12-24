@@ -19,28 +19,11 @@
 //! for a different one without adding a new line at all.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-/// The crates that make up the runtime host as `(crate name, crate directory)`. Each is scanned
-/// through its `src/`. Every directory is its own `CARGO_MANIFEST_DIR` join so
-/// `scripts/lib/crate-inputs.ts` records these three crates as inputs of this test, not the whole
-/// `crates/` directory (which would force every crate edit to select the rust lane through it).
-fn host_crates() -> [(&'static str, PathBuf); 3] {
-    [
-        (
-            "mangostudio-runtime",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime"),
-        ),
-        (
-            "mangostudio-runtime-core",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-core"),
-        ),
-        (
-            "mangostudio-runtime-cold",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-cold"),
-        ),
-    ]
-}
+#[path = "support/host_crates.rs"]
+mod host_crates;
+use host_crates::host_crates;
 
 /// The one file that may parse configuration from the environment.
 const CONFIG_PARSER: &str = "mangostudio-runtime-core/src/config.rs";

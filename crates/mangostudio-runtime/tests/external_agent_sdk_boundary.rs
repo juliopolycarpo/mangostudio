@@ -1,5 +1,7 @@
 //! Pins the SDK integration to the private adapter and one real-SDK executable fixture.
-use std::path::{Path, PathBuf};
+#[path = "support/host_crates.rs"]
+mod host_crates;
+use host_crates::host_crates;
 
 const SDK_CRATES: &[&str] = &[
     "mango_external_agents",
@@ -7,26 +9,6 @@ const SDK_CRATES: &[&str] = &[
     "mango_agent_claude",
     "mango_agent_codex",
 ];
-/// The crates that make up the runtime host as `(crate name, crate directory)`. Every directory is
-/// its own `CARGO_MANIFEST_DIR` join so `scripts/lib/crate-inputs.ts` records these three crates as
-/// inputs of this test, not the whole `crates/` directory (which would force every crate edit to
-/// select the rust lane through it).
-fn host_crates() -> [(&'static str, PathBuf); 3] {
-    [
-        (
-            "mangostudio-runtime",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime"),
-        ),
-        (
-            "mangostudio-runtime-core",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-core"),
-        ),
-        (
-            "mangostudio-runtime-cold",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../mangostudio-runtime-cold"),
-        ),
-    ]
-}
 /// Paths are relative to `crates/`, so they name the crate that owns the file.
 const ADAPTER_DIR: &str = "mangostudio-runtime-cold/src/external_agents/adapter/";
 const FIXTURES: &[&str] = &[

@@ -305,7 +305,8 @@ impl SetupOutcome {
 /// Runs one non-interactive setup call: merges `request`'s preset with its
 /// `--allow` overrides and writes the result (plus a `setup.state` record
 /// stamped `configured`, `wall_clock.now()`, and `request`'s authority) to
-/// `slot`'s `runtime.json` under `mango_home`.
+/// `slot`'s `runtime.json` under `mango_home`. `audit` turns the audit log on
+/// or off in the same write; `None` leaves it as it is.
 ///
 /// # Errors
 /// The [`WriteError`] that kept the answer from reaching `runtime.json`.
@@ -329,6 +330,7 @@ impl SetupOutcome {
 ///     },
 ///     &home,
 ///     &SystemWallClock,
+///     None,
 /// )
 /// .unwrap();
 /// assert_eq!(outcome.profile, ManifestProfile::Readonly);
@@ -340,19 +342,6 @@ impl SetupOutcome {
 /// # std::fs::remove_dir_all(&home).unwrap();
 /// ```
 pub fn run_non_interactive_setup(
-    request: &NonInteractiveSetupRequest<'_>,
-    mango_home: &Path,
-    wall_clock: &dyn WallClock,
-) -> Result<SetupOutcome, WriteError> {
-    run_non_interactive_setup_with_audit(request, mango_home, wall_clock, None)
-}
-
-/// Writes the consent answer and an optional audit switch under the same slot lock.
-///
-/// ```ignore
-/// run_non_interactive_setup_with_audit(&request, home, &clock, Some(true))?;
-/// ```
-pub fn run_non_interactive_setup_with_audit(
     request: &NonInteractiveSetupRequest<'_>,
     mango_home: &Path,
     wall_clock: &dyn WallClock,
@@ -515,6 +504,7 @@ mod tests {
             },
             &home,
             &FixedWallClock::new(std::time::UNIX_EPOCH),
+            None,
         )
         .unwrap();
         assert_eq!(outcome.profile, ManifestProfile::Readonly);
@@ -533,7 +523,7 @@ mod tests {
     #[test]
     fn setup_can_write_audit_with_consent_in_one_update() {
         let home = scratch_home("audit-with-consent");
-        run_non_interactive_setup_with_audit(
+        run_non_interactive_setup(
             &NonInteractiveSetupRequest {
                 slot: RuntimeSlot::Host,
                 profile: (ManifestProfile::Readonly, SetupAuthority::Cli),
@@ -563,6 +553,7 @@ mod tests {
             },
             &home,
             &FixedWallClock::new(std::time::UNIX_EPOCH),
+            None,
         )
         .unwrap();
         assert!(outcome.allow.shell, "the override must win over the preset");
@@ -588,6 +579,7 @@ mod tests {
             },
             &home,
             &clock,
+            None,
         )
         .unwrap();
         let stored = read_runtime_slot_config(RuntimeSlot::Host, &home)

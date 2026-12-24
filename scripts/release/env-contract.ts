@@ -1,3 +1,5 @@
+import { escapeRegExp } from '../lib/escape-reg-exp';
+
 export interface ReleaseScriptEnvContract {
   readonly requiredEnv?: readonly string[];
   readonly tokenEnvFlag?: string;
@@ -90,8 +92,4 @@ function commandIncludesArg(command: string, arg: string): boolean {
 function valueAfterArg(command: string, arg: string): string | undefined {
   const match = new RegExp(`(^|\\s)${escapeRegExp(arg)}\\s+([A-Z0-9_]+)(\\s|$)`).exec(command);
   return match?.[2];
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

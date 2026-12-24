@@ -7,6 +7,7 @@ import {
   TURBO_CHECK_TASKS,
 } from '../lib/check';
 import { ROOT_DIR } from '../lib/config';
+import { escapeRegExp } from '../lib/escape-reg-exp';
 import { createImportCycleCommand } from '../lib/import-cycle-command';
 import { readText } from './support/read-text';
 
@@ -56,9 +57,6 @@ describe('check script', () => {
       ).toContain(text);
     }
   });
-
-  /** The label as a RegExp literal: every metacharacter, backslash included, is escaped. */
-  const escapeRegExp = (text: string): string => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
   test('stamps the seven source scans, off for --force, CI and report runs', () => {
     const checkScript = readText('scripts/check.ts');
