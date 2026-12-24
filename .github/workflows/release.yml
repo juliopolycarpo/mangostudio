@@ -586,9 +586,8 @@ jobs:
     environment: release
     timeout-minutes: 10
     permissions:
-      actions: read # list and download this run's distribution artifact with gh
       attestations: read # fetch build provenance for gh attestation verify
-      contents: read
+      contents: read # checkout and the published release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -602,15 +601,18 @@ jobs:
 
       - uses: $/.github/actions/setup-mango
 
-      - uses: $/.github/actions/download-distribution
-        with:
-          artifact-name: ${{ needs.build.outputs.checksums_artifact }}
-          source-sha: ${{ needs.build.outputs.source_sha }}
-          version: ${{ needs.build.outputs.version }}
-          channel: release
-          scope: checksums
-          runtime-profile: shipping
-          verify-attestation: "true"
+      - name: Download the published checksums
+        # From the release, not from this run's build: a second dispatch for the
+        # same tag builds other bytes, and the release keeps the first ones.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          source scripts/release/retry.sh
+          retry_command 5 60 gh release download "v${VERSION}" --repo "$REPO" --pattern SHA256SUMS --dir release-assets --clobber
+          retry_command 5 60 gh attestation verify release-assets/SHA256SUMS --repo "$REPO" \
+            --signer-workflow "$REPO/.github/workflows/release.yml"
 
       - name: Render formula and push to juliopolycarpo/homebrew-tap
         env:
@@ -642,9 +644,8 @@ jobs:
     environment: release
     timeout-minutes: 10
     permissions:
-      actions: read # list and download this run's distribution artifact with gh
       attestations: read # fetch build provenance for gh attestation verify
-      contents: read
+      contents: read # checkout and the published release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -658,15 +659,18 @@ jobs:
 
       - uses: $/.github/actions/setup-mango
 
-      - uses: $/.github/actions/download-distribution
-        with:
-          artifact-name: ${{ needs.build.outputs.checksums_artifact }}
-          source-sha: ${{ needs.build.outputs.source_sha }}
-          version: ${{ needs.build.outputs.version }}
-          channel: release
-          scope: checksums
-          runtime-profile: shipping
-          verify-attestation: "true"
+      - name: Download the published checksums
+        # From the release, not from this run's build: a second dispatch for the
+        # same tag builds other bytes, and the release keeps the first ones.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          source scripts/release/retry.sh
+          retry_command 5 60 gh release download "v${VERSION}" --repo "$REPO" --pattern SHA256SUMS --dir release-assets --clobber
+          retry_command 5 60 gh attestation verify release-assets/SHA256SUMS --repo "$REPO" \
+            --signer-workflow "$REPO/.github/workflows/release.yml"
 
       - name: Render manifest and push to juliopolycarpo/scoop-bucket
         env:

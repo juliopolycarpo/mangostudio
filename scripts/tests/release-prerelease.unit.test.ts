@@ -64,9 +64,9 @@ interface StepRun {
 
 function runStepScript(
   script: string,
-  options: { env: Record<string, string>; bin: Record<string, string> }
+  options: { env: Record<string, string>; bin: Record<string, string>; dir?: string }
 ): StepRun {
-  const dir = makeDir('release-prerelease-');
+  const dir = options.dir ?? makeDir('release-prerelease-');
   const binDir = join(dir, 'bin');
   mkdirSync(binDir, { recursive: true });
   for (const [name, source] of Object.entries(options.bin)) {
@@ -79,8 +79,10 @@ function runStepScript(
   for (const helper of ['publish-release.sh', 'retry.sh']) {
     copyFileSync(join(ROOT_DIR, 'scripts/release', helper), join(dir, 'scripts/release', helper));
   }
-  mkdirSync(join(dir, 'release-assets'), { recursive: true });
-  writeFileSync(join(dir, 'release-assets', 'SHA256SUMS'), 'checksums\n');
+  if (!existsSync(join(dir, 'release-assets'))) {
+    mkdirSync(join(dir, 'release-assets'));
+    writeFileSync(join(dir, 'release-assets', 'SHA256SUMS'), 'checksums of this build\n');
+  }
   writeFileSync(join(dir, 'RELEASE_NOTES.md'), 'notes\n');
 
   const argvLog = join(dir, 'argv.log');
@@ -497,5 +499,59 @@ describe('the Docker step keeps the floating tags on the last stable', () => {
         prerelease
       ).toBe(true);
     }
+  });
+});
+
+interface ScriptStep {
+  readonly id?: string;
+  readonly run?: string;
+}
+
+// Named fake of the read-only `gh` calls the tap and bucket jobs make. The release was
+// published by an earlier build, so its checksums differ from the ones in the checkout.
+const FAKE_PUBLISHED_RELEASE_GH = argvRecorder(`
+if [ "$1 $2" = "release download" ]; then
+  printf 'checksums of the published release\\n' > release-assets/SHA256SUMS
+fi`);
+// Named fake of `bun ./scripts/release/<script>`: prints the checksums a renderer is given.
+const FAKE_RENDERER_BUN = argvRecorder(`
+while [ "$#" -gt 1 ]; do
+  if [ "$1" = "--sums" ]; then cat "$2"; fi
+  shift
+done`);
+
+/** Runs the shell steps of the tap or bucket job in order, in one working directory. */
+function runDistRepoJob(job: string): { output: string; calls: string[] } {
+  const { jobs } = Bun.YAML.parse(releaseWorkflow) as {
+    jobs: Record<string, { steps: ScriptStep[] }>;
+  };
+  const dir = makeDir('release-dist-repo-');
+  let output = '';
+  let calls: string[] = [];
+  for (const { run } of jobs[job]?.steps ?? []) {
+    if (run === undefined) continue;
+    const step = runStepScript(run, {
+      dir,
+      env: { VERSION: '0.2.0', REPO: 'example/mangostudio', GH_TOKEN: 'fake' },
+      bin: { gh: FAKE_PUBLISHED_RELEASE_GH, bun: FAKE_RENDERER_BUN },
+    });
+    expect(step.exitCode, step.output).toBe(0);
+    output += step.output;
+    calls = step.argv;
+  }
+  return { output, calls };
+}
+
+describe.each(['homebrew', 'scoop'])('the %s job', (job) => {
+  test('renders the checksums of the published release, not of a second build', () => {
+    const { output, calls } = runDistRepoJob(job);
+
+    expect(output).toContain('checksums of the published release');
+    expect(output).not.toContain('checksums of this build');
+    // The download is outside the build's own trust chain, so its provenance is checked.
+    const verified = calls.findIndex((call) => call.startsWith('attestation|verify|'));
+    const pushed = calls.findIndex((call) => call.includes('push-dist-repo.ts'));
+    expect(verified, calls.join('\n')).toBeGreaterThan(-1);
+    expect(verified).toBeLessThan(pushed);
   });
 });

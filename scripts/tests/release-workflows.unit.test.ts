@@ -1797,8 +1797,6 @@ describe('release workflow binary gate', () => {
         'github-release': 'assets',
         docker: 'assets',
         'npm-publish': 'npm',
-        homebrew: 'checksums',
-        scoop: 'checksums',
         'verify-build': 'assets',
       },
       'canary.yml': { 'npm-canary': 'npm', 'github-release-canary': 'assets' },
