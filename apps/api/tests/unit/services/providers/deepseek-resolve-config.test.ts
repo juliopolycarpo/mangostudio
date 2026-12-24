@@ -1,32 +1,24 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
-import { getDb } from '../../../../src/db/database';
 import { resolveClientConfig } from '../../../../src/services/providers/deepseek/index';
 import {
   deleteSecretMetadata,
   upsertSecretMetadata,
 } from '../../../../src/services/secret-store/metadata';
+import { ensureTestUsers } from '../../../support/factories';
 
 const TEST_USER = 'deepseek-enabled-models-user';
 const ROW_EMPTY = 'deepseek-row-empty-enabled';
 const ROW_CHAT = 'deepseek-row-chat-only';
 const ROW_REASONER = 'deepseek-row-reasoner-only';
 
-beforeAll(async () => {
-  const now = new Date().toISOString();
-  await getDb()
-    .insertInto('user')
-    .values({
-      id: TEST_USER,
-      name: 'DeepSeek Enabled Models User',
-      email: 'deepseek-enabled-models@mangostudio.test',
-      emailVerified: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-});
+beforeAll(() =>
+  ensureTestUsers({
+    id: TEST_USER,
+    name: 'DeepSeek Enabled Models User',
+    email: 'deepseek-enabled-models@mangostudio.test',
+  })
+);
 
 afterEach(async () => {
   delete process.env.DEEPSEEK_API_KEY;

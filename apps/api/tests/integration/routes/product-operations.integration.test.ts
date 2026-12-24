@@ -25,11 +25,7 @@ import {
   readOperation,
 } from '../../../src/modules/operations/application/product-operation';
 import { drainProductOperationWork } from '../../../src/modules/operations/application/product-operation-work';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
+import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -43,6 +39,7 @@ import {
   type UserFixture,
 } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import { waitUntil } from '../../support/wait-until';
 
@@ -78,7 +75,6 @@ class ControlledProvider implements AIProvider {
 let user: UserFixture;
 let chatId: string;
 let provider: ControlledProvider;
-let previous: AIProvider;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 let restore: () => void;
 const db = getDb();
@@ -115,9 +111,8 @@ beforeEach(async () => {
   chatId = (await insertTestChat(user.id)).id;
   await insertTestConnector(user.id, { enabledModels: ['operation-test'] });
   invalidateProviderRoutingCache(user.id);
-  previous = getProvider('openai-compatible');
   provider = new ControlledProvider();
-  registerProvider(provider);
+  installProvider(provider);
   const harness = createAuthenticatedApiTestApp(
     user,
     chatRoutes,
@@ -140,9 +135,10 @@ afterEach(async () => {
         .executeTakeFirst())
   );
   restore();
-  registerProvider(previous);
-  invalidateProviderRoutingCache(user.id);
 });
+
+// Below the hook that waits for running operations, which may still call the fake.
+const installProvider = useProviderOverride();
 
 /**
  * The restart test starts two cold `bun` processes that each load the module

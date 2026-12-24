@@ -11,15 +11,18 @@ import {
   UnsupportedChatRunnerError,
 } from '../../../../src/modules/generation/application/send-text-message';
 import { EmptyTextTurnError } from '../../../../src/modules/generation/application/text-turn-content';
+import type { TextGenerationRequest } from '../../../../src/services/providers/types';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider, TextGenerationRequest } from '../../../../src/services/providers/types';
+  ensureTestUsers,
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+} from '../../../support/factories';
 import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
@@ -29,7 +32,6 @@ const TEST_USER = {
   email: 'send-text-attachments@mangostudio.test',
 };
 
-let previousOpenAICompatibleProvider: AIProvider | null = null;
 const createdUploadFiles: string[] = [];
 
 // Write attachment fixtures into a unique per-run uploads directory instead of the
@@ -43,23 +45,7 @@ beforeAll(async () => {
   uploadsDir = mkdtempSync(join(tmpdir(), 'mango-send-text-uploads-'));
   config.uploads.dir = uploadsDir;
 
-  try {
-    const now = new Date().toISOString();
-    await getDb()
-      .insertInto('user')
-      .values({
-        id: TEST_USER.id,
-        name: TEST_USER.name,
-        email: TEST_USER.email,
-        emailVerified: 0,
-        image: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .execute();
-  } catch {
-    // user may already exist from another test in coverage mode
-  }
+  await ensureTestUsers(TEST_USER);
 });
 
 afterAll(() => {
@@ -73,12 +59,9 @@ afterEach(() => {
   for (const filePath of createdUploadFiles.splice(0)) {
     rmSync(filePath, { force: true });
   }
-
-  if (previousOpenAICompatibleProvider) {
-    registerProvider(previousOpenAICompatibleProvider);
-  }
-  previousOpenAICompatibleProvider = null;
 });
+
+const installProvider = useProviderOverride();
 
 describe('sendTextMessage attachments', () => {
   it('links uploaded attachments to the persisted user message', async () => {
@@ -93,19 +76,8 @@ describe('sendTextMessage attachments', () => {
     const chatId = chat.id;
     const relativePath = `Send-Text-Attachment-Chat_${chatId}/${now}/${attachmentId}-reference.png`;
     writeStoredAttachment(relativePath, new Uint8Array([1, 2, 3, 4]));
-    await seedConnector(modelId);
-    await db
-      .insertInto('messages')
-      .values({
-        id: `previous-message-${now}`,
-        chatId,
-        role: 'user',
-        text: 'Earlier request',
-        timestamp: now - 10,
-        isGenerating: 0,
-        interactionMode: 'chat',
-      })
-      .execute();
+    await insertTestConnector(TEST_USER.id, { enabledModels: [modelId] });
+    await insertTestMessage(chatId, { text: 'Earlier request', timestamp: now - 10 });
     await db
       .insertInto('chat_attachments')
       .values({
@@ -182,7 +154,7 @@ describe('sendTextMessage attachments', () => {
     const chatId = chat.id;
     const relativePath = `Send-Text-Attachment-Only-Chat_${chatId}/${now}/${attachmentId}-brief.txt`;
     writeStoredAttachment(relativePath, new Uint8Array([98, 114, 105, 101, 102]));
-    await seedConnector(modelId);
+    await insertTestConnector(TEST_USER.id, { enabledModels: [modelId] });
     await db
       .insertInto('chat_attachments')
       .values({
@@ -262,13 +234,7 @@ describe('sendTextMessage attachments', () => {
 
   it('rejects turns on a chat configured with a non-default runner', async () => {
     const db = getDb();
-    const chat = await createChat({ title: 'Send Text Runner Chat', userId: TEST_USER.id }, db);
-    const chatId = chat.id;
-    await db
-      .updateTable('chats')
-      .set({ runnerKind: 'mangostudio', runnerAgentId: 'explore' })
-      .where('id', '=', chatId)
-      .execute();
+    const { id: chatId } = await insertTestChat(TEST_USER.id, { runnerAgentId: 'explore' });
 
     let caughtError: unknown;
     try {
@@ -305,7 +271,7 @@ describe('sendTextMessage activity signal', () => {
     const db = getDb();
     const modelId = `send-text-activity-model-${Date.now()}`;
     registerTextProvider([], 'Activity response');
-    await seedConnector(modelId);
+    await insertTestConnector(TEST_USER.id, { enabledModels: [modelId] });
     const chat = await createChat({ title: 'Send Text Activity Chat', userId: TEST_USER.id }, db);
 
     await sendTextMessage(
@@ -353,12 +319,7 @@ describe('sendTextMessage failed turn', () => {
 
   /** Registers a provider whose call fails (or is cut short by `signal`) after the user message is saved. */
   function registerFailingTextProvider(failure: Error): void {
-    try {
-      previousOpenAICompatibleProvider = getProvider('openai-compatible');
-    } catch {
-      previousOpenAICompatibleProvider = null;
-    }
-    registerProvider({
+    installProvider({
       providerType: 'openai-compatible',
       generateText: () => Promise.reject(failure),
       listModels: () => Promise.resolve([]),
@@ -369,7 +330,7 @@ describe('sendTextMessage failed turn', () => {
 
   async function seedFailedTurnChat(label: string): Promise<{ chatId: string; modelId: string }> {
     const modelId = `send-text-failed-${label}-${Date.now()}`;
-    await seedConnector(modelId);
+    await insertTestConnector(TEST_USER.id, { enabledModels: [modelId] });
     const chat = await createChat(
       { title: `Send Text Failed ${label}`, userId: TEST_USER.id },
       getDb()
@@ -452,13 +413,7 @@ function registerTextProvider(
   capturedRequests: TextGenerationRequest[],
   responseText: string
 ): void {
-  try {
-    previousOpenAICompatibleProvider = getProvider('openai-compatible');
-  } catch {
-    previousOpenAICompatibleProvider = null;
-  }
-
-  registerProvider({
+  installProvider({
     providerType: 'openai-compatible',
     generateText: (request) => {
       capturedRequests.push(request);
@@ -475,27 +430,4 @@ function writeStoredAttachment(relativePath: string, bytes: Uint8Array): void {
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, bytes);
   createdUploadFiles.push(filePath);
-}
-
-async function seedConnector(modelId: string): Promise<void> {
-  const now = Date.now();
-  await getDb()
-    .insertInto('secret_metadata')
-    .values({
-      id: `send-text-connector-${modelId}`,
-      name: `Send Text ${modelId}`,
-      provider: 'openai-compatible',
-      configured: 1,
-      source: 'config-file',
-      maskedSuffix: 'test',
-      updatedAt: now,
-      lastValidatedAt: now,
-      lastValidationError: null,
-      enabledModels: JSON.stringify([modelId]),
-      userId: TEST_USER.id,
-      baseUrl: null,
-      organizationId: null,
-      projectId: null,
-    })
-    .execute();
 }

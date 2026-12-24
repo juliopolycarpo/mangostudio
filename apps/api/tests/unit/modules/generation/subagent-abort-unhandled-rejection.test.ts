@@ -15,17 +15,14 @@ import {
   runSubagentTurn,
   type SubagentRuntimeInput,
 } from '../../../../src/modules/generation/application/subagent-runner';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
+import { invalidateProviderRoutingCache } from '../../../../src/services/providers/core/provider-registry';
 import type {
   AgentEvent,
   AgentTurnRequest,
   AIProvider,
 } from '../../../../src/services/providers/types';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 
 const USER_ID = 'user-subagent-abort-lookup';
 const MODEL = 'subagent-abort-model';
@@ -69,7 +66,7 @@ function delegationInput(signal: AbortSignal): SubagentRuntimeInput {
   };
 }
 
-let previousProvider: AIProvider;
+const installProvider = useProviderOverride();
 let provider: SilentProvider;
 let unhandled: unknown[];
 const recordUnhandled = (reason: unknown): void => {
@@ -98,15 +95,13 @@ beforeAll(async () => {
 beforeEach(async () => {
   unhandled = [];
   process.on('unhandledRejection', recordUnhandled);
-  previousProvider = getProvider('openai-compatible');
   provider = new SilentProvider();
-  registerProvider(provider);
+  installProvider(provider);
   await insertTestConnector(USER_ID, { id: `${USER_ID}-connector`, enabledModels: [MODEL] });
 });
 
 afterEach(async () => {
   process.off('unhandledRejection', recordUnhandled);
-  registerProvider(previousProvider);
   await getDb().deleteFrom('secret_metadata').where('userId', '=', USER_ID).execute();
   invalidateProviderRoutingCache(USER_ID);
 });

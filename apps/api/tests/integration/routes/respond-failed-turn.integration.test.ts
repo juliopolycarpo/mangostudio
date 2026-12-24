@@ -11,25 +11,20 @@ import { getDb } from '../../../src/db/database';
 import { respondRoutes } from '../../../src/modules/generation/http/respond-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { GenerationDeadlineError } from '../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
 const PROVIDER_DETAIL = 'secret-vendor-host text generation';
 
 let restoreAuth: () => void;
-let previousProvider: AIProvider | null = null;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 let chatId: string;
 let modelId: string;
 
 function registerRejectingProvider(failure: Error): void {
-  registerProvider({
+  installProvider({
     providerType: 'openai-compatible',
     warmup: () => Promise.resolve(),
     generateText: () => Promise.reject(failure),
@@ -49,18 +44,13 @@ beforeEach(async () => {
   chatId = chat.id;
   modelId = `respond-failed-turn-model-${chat.id}`;
   await insertTestConnector(user.id, { enabledModels: [modelId] });
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
 });
 
 afterEach(() => {
   restoreAuth();
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
 });
+
+const installProvider = useProviderOverride();
 
 function postRespond(signal?: AbortSignal): Request {
   return new Request('http://localhost/respond', {
@@ -132,7 +122,7 @@ describe('POST /respond when the provider call fails', () => {
 
   it('records a client disconnect as a client_disconnect interruption', async () => {
     const clientDisconnect = new AbortController();
-    registerProvider({
+    installProvider({
       providerType: 'openai-compatible',
       warmup: () => Promise.resolve(),
       generateText: (request) =>
