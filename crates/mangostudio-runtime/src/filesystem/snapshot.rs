@@ -633,6 +633,14 @@ fn plan_replay<'a>(
         }
         current.insert(entry.path.clone(), observed);
     }
+    // A path the hub says nothing about counts as unchanged.
+    for path in operations.iter().flat_map(SnapshotRevertOperation::paths) {
+        if !current.contains_key(path) {
+            let observed = hasher.hash_if_present(policy, path, cancel)?;
+            let observed = observed.unwrap_or_else(|| ABSENT_HASH.to_owned());
+            current.insert(path.to_path_buf(), observed);
+        }
+    }
     if let Some((_, path)) = reverted_moves
         .iter()
         .find(|(set, _)| pending_moves.contains(*set))
@@ -690,17 +698,16 @@ fn replay_operation(
     let path = operation.path();
     let source = operation.restore_source()?;
     if let SnapshotRevertOperation::Move { moved_to, .. } = operation {
-        let expected = current_content(current, moved_to);
+        let expected = &current[moved_to];
         let moved_hash = io::assert_regular(policy, moved_to, "revert move")
             .and_then(|_| io::move_current(policy, moved_to, path, expected))
             .map_err(|error| {
-                let gone =
-                    io::is_not_found(&error) && matches!(expected, io::CurrentContent::Sha256(_));
+                let gone = io::is_not_found(&error) && expected != ABSENT_HASH;
                 if gone || io::detail_str(&error, "kind") == Some("file_changed") {
                     return snapshot_conflict(moved_to);
                 }
                 let taken = io::detail_flag(&error, "alreadyExists") == Some(true);
-                if taken && current_content(current, path) == io::CurrentContent::Absent {
+                if taken && current[path] == ABSENT_HASH {
                     return snapshot_conflict(path);
                 }
                 error
@@ -715,13 +722,19 @@ fn replay_operation(
         }
         current.insert(path.to_path_buf(), moved_hash);
     }
-    let expected = current_content(current, path);
-    let restored = match source {
-        Some(source) => restore_content(service, policy, chat_id, path, source, expected),
-        None => remove_created_file(policy, path, expected).map(|()| {
-            lock(&service.state.ledger).forget(chat_id, path);
-            ABSENT_HASH.to_owned()
-        }),
+    let expected = match current[path].as_str() {
+        ABSENT_HASH => io::CurrentContent::Absent,
+        sha256 => io::CurrentContent::Sha256(sha256),
+    };
+    let restored = match (source, expected) {
+        (Some(source), _) => restore_content(service, policy, chat_id, path, source, expected),
+        (None, io::CurrentContent::Absent) => Ok(ABSENT_HASH.to_owned()),
+        (None, io::CurrentContent::Sha256(sha256)) => {
+            io::delete_current(policy, path, sha256).map(|()| {
+                lock(&service.state.ledger).forget(chat_id, path);
+                ABSENT_HASH.to_owned()
+            })
+        }
     };
     let restored = restored.map_err(|error| {
         if io::is_destination_conflict(&error) {
@@ -731,17 +744,6 @@ fn replay_operation(
     })?;
     current.insert(path.to_path_buf(), restored);
     Ok(())
-}
-
-fn current_content<'a>(
-    current: &'a HashMap<PathBuf, String>,
-    path: &Path,
-) -> io::CurrentContent<'a> {
-    match current.get(path).map(String::as_str) {
-        None => io::CurrentContent::Unknown,
-        Some(ABSENT_HASH) => io::CurrentContent::Absent,
-        Some(sha256) => io::CurrentContent::Sha256(sha256),
-    }
 }
 
 /// Proves every staged upload a revert names still matches the digest the hub
@@ -796,19 +798,6 @@ fn restore_content(
         ReadObservation::WholeFile,
     );
     Ok(digest.sha256)
-}
-
-fn remove_created_file(
-    policy: &super::policy::CompiledPolicy,
-    path: &Path,
-    current: io::CurrentContent<'_>,
-) -> Result<(), RemoteError> {
-    io::assert_current_content(policy, path, current)?;
-    match io::delete_file(policy, path) {
-        Ok(()) => Ok(()),
-        Err(error) if io::is_not_found(&error) => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 fn snapshot_conflict(path: &Path) -> RemoteError {
