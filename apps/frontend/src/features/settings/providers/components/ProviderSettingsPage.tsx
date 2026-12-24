@@ -3,7 +3,10 @@
  * Shows runtime controls for a single provider based on its descriptor.
  */
 
-import type { UpdateProviderRuntimeSettingsBody } from '@mangostudio/shared/provider-settings';
+import type {
+  ProviderRuntimeSettings,
+  UpdateProviderRuntimeSettingsBody,
+} from '@mangostudio/shared/provider-settings';
 import { Link, useParams } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -33,13 +36,12 @@ function areProviderSettingsEqual(
   return JSON.stringify(left ?? {}) === JSON.stringify(right ?? {});
 }
 
-function formFromDescriptor(
-  settings: UpdateProviderRuntimeSettingsBody
-): UpdateProviderRuntimeSettingsBody {
+function formFromDescriptor(settings: ProviderRuntimeSettings): UpdateProviderRuntimeSettingsBody {
   return {
     thinkingEnabled: settings.thinkingEnabled,
     reasoningEffort: settings.reasoningEffort,
-    maxOutputTokens: settings.maxOutputTokens,
+    // Null, not absent: an absent field is left out of the save, and the limit would stay.
+    maxOutputTokens: settings.maxOutputTokens ?? null,
     maxToolIterations: settings.maxToolIterations,
     providerCompactionEnabled: settings.providerCompactionEnabled,
     promptCachePreference: settings.promptCachePreference,

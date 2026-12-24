@@ -73,7 +73,7 @@ export function ToolSettingsSection({
             normalize={Math.trunc}
             value={form.maxOutputTokens ?? ''}
             onCommit={(maxOutputTokens) => onChange({ ...form, maxOutputTokens })}
-            onClear={() => onChange({ ...form, maxOutputTokens: undefined })}
+            onClear={() => onChange({ ...form, maxOutputTokens: null })}
             placeholder={s.maxOutputTokensPlaceholder}
           />
         </SettingsRow>
