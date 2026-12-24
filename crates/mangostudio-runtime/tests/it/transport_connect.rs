@@ -10,7 +10,9 @@ use mango_protocol::session::{Session, SessionOptions};
 use mango_protocol::transports::websocket::WebSocketOptions;
 use mango_protocol::transports::websocket::server::{AcceptOptions, accept_websocket};
 use mangostudio_runtime::runtime_home::RuntimeSlot;
-use mangostudio_runtime::transport::connect::{ConnectConfig, ConnectOutcome, FixedJitter, run};
+use mangostudio_runtime::transport::connect::{
+    ConnectConfig, ConnectOutcome, FixedJitter, HEALTHY_CONNECTION, run,
+};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -354,12 +356,13 @@ async fn an_invalid_hub_hello_identity_leaves_the_audit_line_unidentified() {
 }
 
 /// Refuses the first `refusals` dials before any upgrade, then accepts
-/// every later one, completes its handshake and closes it with `code`.
-/// Counts accepted sessions in `accepted`.
+/// every later one, completes its handshake and closes it with `code` once
+/// `lifetime` has passed. Counts accepted sessions in `accepted`.
 async fn fake_hub_refusing_then_closing_each_with(
     listener: TcpListener,
     refusals: usize,
     code: u16,
+    lifetime: Duration,
     accepted: Arc<AtomicUsize>,
 ) {
     for _ in 0..refusals {
@@ -382,6 +385,7 @@ async fn fake_hub_refusing_then_closing_each_with(
         if session.ready().await.is_ok() {
             accepted.fetch_add(1, Ordering::SeqCst);
         }
+        tokio::time::sleep(lifetime).await;
         session.close(code, Some("test hub closing")).await;
     }
 }
@@ -423,7 +427,7 @@ fn spawn_run(
 
 /// Waits until `log` holds `count` reconnect lines, then returns them.
 async fn reconnect_lines(log: &CollectingLog, count: usize) -> Vec<String> {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         loop {
             let lines: Vec<String> = log
                 .messages()
@@ -445,21 +449,19 @@ async fn reconnect_lines(log: &CollectingLog, count: usize) -> Vec<String> {
     })
 }
 
-/// A dial that served resets the failure streak: after two refused dials
-/// (0.5s, then 1s at zero jitter) a served connection waits the first
-/// window again, not the third (2s).
-#[tokio::test]
-async fn a_served_connection_resets_the_backoff() {
+/// Runs against a hub that refuses two dials and closes every later one after `lifetime`, and
+/// returns the first three reconnect lines. Full jitter makes each delay its whole window.
+async fn three_reconnects_with_a_connection_lasting(lifetime: Duration) -> Vec<String> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let accepted = Arc::new(AtomicUsize::new(0));
     let hub = tokio::spawn(fake_hub_refusing_then_closing_each_with(
         listener,
         2,
         close_codes::INTERNAL,
-        Arc::clone(&accepted),
+        lifetime,
+        Arc::new(AtomicUsize::new(0)),
     ));
-    let (cancel, log, handle, _home) = spawn_run(addr, 0.0);
+    let (cancel, log, handle, _home) = spawn_run(addr, 1.0);
 
     let lines = reconnect_lines(&log, 3).await;
     cancel.cancel();
@@ -469,17 +471,61 @@ async fn a_served_connection_resets_the_backoff() {
         .unwrap();
     hub.abort();
 
-    let delays: Vec<&str> = lines
-        .iter()
-        .map(|line| line.rsplit("Reconnecting in ").next().unwrap_or("?"))
-        .collect();
-    assert!(
-        delays == ["0s.", "1s.", "0s."] && lines[2].contains("Connection to the hub ended (4500"),
-        "expected delays [0s., 1s., 0s.] with the reset after the served dial | received: {lines:?}"
-    );
     assert!(
         outcome == ConnectOutcome::Stopped,
         "expected: Stopped | received: {outcome:?}"
+    );
+    assert!(
+        lines[2].contains("Connection to the hub ended (4500"),
+        "expected the third dial to complete its handshake | received: {lines:?}"
+    );
+    lines
+}
+
+fn reconnect_delays(lines: &[String]) -> Vec<&str> {
+    lines
+        .iter()
+        .map(|line| line.rsplit("Reconnecting in ").next().unwrap_or("?"))
+        .collect()
+}
+
+/// A connection that lasted starts over at the first window, not the third (4s).
+#[tokio::test]
+async fn a_served_connection_resets_the_backoff() {
+    let lines =
+        three_reconnects_with_a_connection_lasting(HEALTHY_CONNECTION + Duration::from_secs(1))
+            .await;
+    assert!(
+        reconnect_delays(&lines) == ["1s.", "2s.", "1s."],
+        "expected delays [1s., 2s., 1s.] after a connection that lasted | received: {lines:?}"
+    );
+}
+
+/// A hub that accepts the `hello` and closes at once is not worth the base delay again.
+#[tokio::test]
+async fn a_connection_closed_right_after_its_hello_keeps_the_backoff_growing() {
+    let lines = three_reconnects_with_a_connection_lasting(Duration::ZERO).await;
+    assert!(
+        reconnect_delays(&lines) == ["1s.", "2s.", "4s."],
+        "expected delays [1s., 2s., 4s.] after a hello that was closed at once | received: {lines:?}"
+    );
+}
+
+/// The shortest wait is half a second, which must not read as none.
+#[tokio::test]
+async fn a_wait_below_one_second_is_not_logged_as_zero() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let (cancel, log, handle, _home) = spawn_run(addr, 0.0);
+
+    let lines = reconnect_lines(&log, 1).await;
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+
+    assert!(
+        reconnect_delays(&lines)[0] == "1s.",
+        "expected a 0.5s wait to be logged as 1s. | received: {lines:?}"
     );
 }
 
@@ -494,6 +540,7 @@ async fn a_rate_limited_close_waits_thirty_seconds() {
         listener,
         0,
         close_codes::RATE_LIMITED,
+        Duration::ZERO,
         Arc::clone(&accepted),
     ));
     let (cancel, log, handle, _home) = spawn_run(addr, 0.0);
@@ -525,6 +572,7 @@ async fn cancel_during_the_backoff_sleep_returns_stopped_promptly() {
         listener,
         0,
         close_codes::RATE_LIMITED,
+        Duration::ZERO,
         Arc::new(AtomicUsize::new(0)),
     ));
     let (cancel, log, handle, _home) = spawn_run(addr, 0.0);
