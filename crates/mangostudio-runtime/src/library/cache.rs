@@ -1,10 +1,11 @@
 //! The two memo levels `apps/shared/src/library/machine/cache.ts`'s
-//! `LibraryCache` keeps, with the same identity, bounds and invalidation.
+//! `LibraryCache` keeps, with the same bounds and invalidation.
 //!
-//! - **Instance hashes**, keyed by the path a scan read and guarded by a
-//!   fingerprint (`path\0size\0mtime` for a file, the whole leaf listing for
-//!   a directory): an unchanged fingerprint never reopens the bytes, a size
-//!   or mtime change always does, and a failed recompute evicts the entry.
+//! - **Instance hashes**, keyed by the path a scan read and what it read it as
+//!   (kind, format and slug), and guarded by a fingerprint (`key\0size\0mtime`
+//!   for a file, the whole leaf listing for a directory): an unchanged
+//!   fingerprint never reopens the bytes, a size or mtime change always does,
+//!   and a failed recompute evicts the entry.
 //! - **Scans**, keyed by the sorted `scope\0location\0path` signature and
 //!   served for [`LIBRARY_SCAN_CACHE_TTL_MS`] from the moment the call that
 //!   started them arrived. A `force` rescan clears every scan memo, not just
@@ -142,10 +143,10 @@ impl Default for LibraryCache {
 }
 
 impl LibraryCache {
-    /// `getOrComputeInstanceHash`: returns the memo for `path` when its
+    /// `getOrComputeInstanceHash`: returns the memo for `key` when its
     /// fingerprint still matches and `force` is off, otherwise runs
     /// `compute` and stores its answer. A failed compute leaves no entry
-    /// behind for `path` at all.
+    /// behind for `key` at all.
     ///
     /// # Example
     ///
@@ -154,13 +155,13 @@ impl LibraryCache {
     /// ```
     pub(crate) fn instance_hash<E>(
         &self,
-        path: &str,
+        key: &str,
         fingerprint: &str,
         force: bool,
         compute: impl FnOnce() -> Result<CachedInstanceHash, E>,
     ) -> Result<Arc<CachedInstanceHash>, E> {
         if !force
-            && let Some((cached_fingerprint, value)) = lock(&self.instance_hashes).get(path)
+            && let Some((cached_fingerprint, value)) = lock(&self.instance_hashes).get(key)
             && cached_fingerprint == fingerprint
         {
             return Ok(Arc::clone(value));
@@ -169,13 +170,13 @@ impl LibraryCache {
             Ok(value) => {
                 let value = Arc::new(value);
                 lock(&self.instance_hashes).insert(
-                    path.to_string(),
+                    key.to_string(),
                     (fingerprint.to_string(), Arc::clone(&value)),
                 );
                 Ok(value)
             }
             Err(error) => {
-                lock(&self.instance_hashes).remove(path);
+                lock(&self.instance_hashes).remove(key);
                 Err(error)
             }
         }

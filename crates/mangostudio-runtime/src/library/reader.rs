@@ -400,6 +400,14 @@ fn resolve_read_path(
 
 type Hashed = (std::sync::Arc<CachedInstanceHash>, u64);
 
+/// The memo key of an instance: its path, and everything [`describe_instance`]
+/// goes by. One file can be read under several slugs (a link beside its target,
+/// or Claude's hooks and settings) and each has its own title and validity.
+fn memo_key(location: &LocationDefinition, slug: &str, path: &str) -> String {
+    let LocationDefinition { kind, format, .. } = location;
+    format!("{kind}\0{}\0{slug}\0{path}", format.as_str())
+}
+
 fn hash_file(
     location: &LocationDefinition,
     slug: &str,
@@ -408,7 +416,7 @@ fn hash_file(
     metadata: &FileMeta,
     context: &ScanContext<'_>,
 ) -> Result<Hashed, WalkError> {
-    let key = read_path.to_string_lossy();
+    let key = memo_key(location, slug, &read_path.to_string_lossy());
     let fingerprint = format!("{key}\0{}\0{}", metadata.size, metadata.mtime_ms);
     let value = context
         .cache
@@ -622,7 +630,7 @@ fn hash_directory(
     let newest = leaves.iter().fold(root_metadata.mtime_ms, |newest, leaf| {
         newest.max(leaf.mtime_ms)
     });
-    let key = path.to_string_lossy();
+    let key = memo_key(location, slug, &path.to_string_lossy());
     let value = context
         .cache
         .instance_hash(&key, &fingerprint, context.force, || {
