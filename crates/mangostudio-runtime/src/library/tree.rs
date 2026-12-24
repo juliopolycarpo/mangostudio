@@ -1,6 +1,5 @@
 //! `library.read-tree`: a whole resource's bytes, for writing it on another
-//! machine — `readLibraryTree` from `instance-reader.ts` plus the service's
-//! containment and refusal mapping.
+//! machine, with the service's containment and refusal mapping.
 //!
 //! The walk is the scan's own [`collect_leaf_files`], so the entry-count,
 //! total-byte and depth caps that bound a scan bound a transfer too. It is

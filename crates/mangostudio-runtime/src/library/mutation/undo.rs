@@ -1,8 +1,6 @@
 //! `library.undo`'s engine — restore is undo; there is no separate restore
-//! method. A port of `executeLibraryUndo` in
-//! `apps/shared/src/library/machine/undo-writes.ts`, shared by propagation
-//! and removal sets: every entry that carries a backup is restored, every
-//! entry that does not (a path the apply created) is removed.
+//! method. Propagation and removal sets share it: every entry that carries a
+//! backup is restored, every entry that does not (a path the apply created) is removed.
 //!
 //! The manifest is untrusted input: a JSON file under a caller-supplied
 //! root. Every destination is re-contained in the registry location it

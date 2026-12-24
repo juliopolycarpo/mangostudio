@@ -1,5 +1,5 @@
 //! The stdio transport: exactly one session, spoken over this process's own
-//! standard input and output. Mirrors `cli.ts`'s `serveStdio`.
+//! standard input and output.
 //!
 //! **stdout carries protocol frames and nothing else** — guaranteed here by
 //! never writing to it directly; every write goes through

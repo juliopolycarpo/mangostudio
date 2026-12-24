@@ -1,6 +1,5 @@
 //! `library.apply`'s engine: write, verify, record the manifest, and
-//! compensate on failure — a port of `executePropagationWrites` in
-//! `apps/shared/src/library/machine/apply-writes.ts`.
+//! compensate on failure.
 //!
 //! Every operation is one bounded effect (one file, or one directory swap)
 //! followed by a re-hash of what actually landed. The loop stops at the
@@ -9,10 +8,10 @@
 //! what it wrote, newest first. `partial` is true only when that rollback
 //! itself failed, and then the backup set is kept and named.
 //!
-//! One documented correction: when every write landed but recording the
-//! manifest (or the retention pass that follows it) failed and the rollback
-//! succeeded, TypeScript answers an empty success (`applied: []`,
-//! `failed: []`). This engine adds the `write-failed` row saying so.
+//! When every write landed but recording the manifest (or the retention pass
+//! that follows it) failed and the rollback succeeded, the result carries a
+//! `write-failed` row: without it, `applied: []` and `failed: []` would read
+//! as an empty success.
 
 use std::sync::Arc;
 

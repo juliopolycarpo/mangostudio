@@ -1,7 +1,7 @@
 //! The installer's child environment: an allowlist over the toolchain-adjusted host snapshot.
 //!
-//! Mirrors `buildInstallEnvironment` in `apps/runtime/src/services/install.ts`. Inheriting the
-//! whole environment would hand a third-party installer every credential this runtime holds.
+//! Inheriting the whole environment would hand a third-party installer every credential this
+//! runtime holds.
 
 use std::collections::BTreeMap;
 
@@ -37,8 +37,7 @@ const INSTALL_ENV_KEYS: [&str; 20] = [
 /// PowerShell 5.1 can hang in module autoload on its first pipeline output (`Write-Output`,
 /// `irm … | iex`) until the recipe times out. The Windows CI runner showed this under the install
 /// allowlist, and the same allowlist plus `PSModulePath` streamed at once. It names module
-/// directories, not credentials, and `WIN32_INSTALL_ENV_KEYS` in
-/// `apps/runtime/src/services/install.ts` forwards it too.
+/// directories, not credentials.
 const WIN32_INSTALL_ENV_KEYS: [&str; 12] = [
     "SystemRoot",
     "WINDIR",

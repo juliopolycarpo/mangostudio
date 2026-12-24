@@ -4,10 +4,6 @@
 //! genuinely new policy this module owns — bounded directory listing for
 //! `workspace.browse` and the read+execute directory check for
 //! `workspace.validate`.
-//!
-//! Mirrors `apps/runtime/src/services/workspace.ts`'s `browseWorkspace`,
-//! `resolveContainedWorkspacePath`, and `validateWorkdir` — see that file
-//! for the algorithmic source of truth every choice below cites.
 
 use std::path::{Path, PathBuf};
 
@@ -174,10 +170,9 @@ struct BrowseEntry {
 /// in `read_dir`'s own order.
 ///
 /// This also cannot reuse an `lstat`-based `is_directory` flag: that answer
-/// is `symlink`-unaware, where `browseWorkspace`'s own `isDirectoryEntry`
-/// follows a symlink to see what it actually points at. This function does
-/// that itself, costing an extra `stat` only for an entry that is actually a
-/// symlink — an ordinary file or directory costs no more syscalls than
+/// is `symlink`-unaware, and a symlink to a directory must be listed. This
+/// function follows the link itself, costing an extra `stat` only for an
+/// entry that is actually a symlink — an ordinary file or directory costs no more syscalls than
 /// `lstat` alone.
 fn read_workspace_directory(
     dir: &Path,
@@ -217,13 +212,11 @@ fn read_workspace_directory(
 }
 
 /// The host's filesystem roots: a fixed `["/"]` everywhere but Windows,
-/// where every mounted drive letter is probed once per process and cached —
-/// mirrors `listFilesystemRoots`/`probeWindowsDrives`'s own `cachedRoots`
-/// comment that mounted drives don't change mid-process. A
+/// where every mounted drive letter is probed once per process and cached: a
+/// drive mounted later shows up after a restart. A
 /// [`tokio::sync::OnceCell`], not a plain [`std::sync::OnceLock`], so two
 /// concurrent first callers await the same probe rather than each running
-/// it — the same de-duplication a shared `Promise` gives the TypeScript
-/// side.
+/// it.
 #[cfg(not(windows))]
 async fn filesystem_roots() -> Vec<String> {
     vec!["/".to_string()]
@@ -246,8 +239,7 @@ async fn filesystem_roots() -> Vec<String> {
         .clone()
 }
 
-/// Every message `browseWorkspace`'s own `BROWSER_REASON_MESSAGES` table
-/// declares, keyed the same way.
+/// The message for each `workspace_browser` reason.
 fn browse_reason_message(reason: &str) -> &'static str {
     match reason {
         "invalid-path" => "Directory browsing requires an absolute path.",
@@ -259,12 +251,9 @@ fn browse_reason_message(reason: &str) -> &'static str {
 }
 
 /// Maps a [`WorkspacePathError`] from resolving `workspace.browse`'s own
-/// input onto the wire shape `browseWorkspace` actually throws: every shape
-/// failure becomes `kind: "workspace_browser"`, `code: "VALIDATION"`,
-/// `reason: "invalid-path"` — never `kind: "workdir_validation"`, which
-/// `WorkspacePathError`'s own kind on the TypeScript side never survives
-/// past `browseWorkspace`'s `catch`, since it is caught there and rethrown
-/// as a `WorkspaceBrowserError` instead. Only `workspace.validate` (see
+/// input onto its wire shape: every shape failure becomes
+/// `kind: "workspace_browser"`, `code: "VALIDATION"`,
+/// `reason: "invalid-path"`. Only `workspace.validate` (see
 /// [`build_validate_result`]) ever reports `workdir_validation` on the wire.
 fn browse_path_shape_error(error: WorkspacePathError) -> RemoteError {
     match error {
@@ -280,12 +269,10 @@ fn browse_path_shape_error(error: WorkspacePathError) -> RemoteError {
     }
 }
 
-/// Maps a `std::fs::read_dir` failure onto the wire shape `browseWorkspace`
-/// throws for the same failure: a recognised reason (not found, not a
-/// directory, permission denied) becomes `kind: "workspace_browser"`,
-/// `code: "FILESYSTEM"`; anything else is re-thrown bare, mirroring
-/// `browseWorkspace`'s own `throw error` fallthrough in `filesystemReason`'s
-/// caller.
+/// Maps a `std::fs::read_dir` failure onto its wire shape: a recognised
+/// reason (not found, not a directory, permission denied) becomes
+/// `kind: "workspace_browser"`, `code: "FILESYSTEM"`; anything else is a bare
+/// `INTERNAL` error with no `kind`.
 fn browse_filesystem_error(io_error: std::io::Error) -> RemoteError {
     match workdir_filesystem_reason(io_error.kind()) {
         Some(reason) => RemoteError::new(codes::INTERNAL, browse_reason_message(reason))
@@ -297,10 +284,8 @@ fn browse_filesystem_error(io_error: std::io::Error) -> RemoteError {
 }
 
 /// Maps an [`std::io::ErrorKind`] onto `workdir_validation`'s reason
-/// vocabulary, mirroring `filesystemReason`'s `ENOENT`/`ENOTDIR`/`EACCES`/
-/// `EPERM` switch. `std::io::ErrorKind::PermissionDenied` already covers
-/// both `EACCES` and `EPERM` on Unix, so no `EPERM`-specific arm is needed
-/// here the way `filesystemReason` needs a second `case` for it.
+/// vocabulary. `std::io::ErrorKind::PermissionDenied` covers both `EACCES`
+/// and `EPERM` on Unix.
 fn workdir_filesystem_reason(kind: std::io::ErrorKind) -> Option<&'static str> {
     match kind {
         std::io::ErrorKind::NotFound => Some("not-found"),
@@ -334,10 +319,9 @@ async fn build_validate_result(params: ValidateParams) -> Result<Value, RemoteEr
 }
 
 /// Maps a [`WorkspacePathError`] from resolving `workspace.validate`'s own
-/// input onto its thrown wire shape: `kind: "workdir_validation"`,
-/// `code: "VALIDATION"` — `WorkspacePathError`'s own kind on the TypeScript
-/// side, since `validateWorkdir` never catches it (unlike `browseWorkspace`,
-/// see [`browse_path_shape_error`]).
+/// input onto its wire shape: `kind: "workdir_validation"`,
+/// `code: "VALIDATION"` (`workspace.browse` answers another kind, see
+/// [`browse_path_shape_error`]).
 fn workdir_validation_error(error: WorkspacePathError) -> RemoteError {
     match error {
         WorkspacePathError::Empty | WorkspacePathError::NotAbsolute => {
@@ -424,27 +408,14 @@ fn canonical_outcome(path: &Path) -> ValidationOutcome {
 /// [`WorkspaceContainmentError::Escaped`] is the only variant that becomes a
 /// `kind: "workspace_containment"` error. [`WorkspaceContainmentError::RootUnavailable`]
 /// and [`WorkspaceContainmentError::Unresolvable`] become a plain
-/// `codes::INTERNAL` error with **no** `kind` detail at all — mirroring
-/// `resolveContainedWorkspacePath` in `workspace.ts`, where only the
-/// relative-path-escape check raises the typed `WorkspaceContainmentError`;
-/// a `root` that fails to resolve is an uncaught, generic error the
-/// TypeScript session never wraps at all. This is arguably an inconsistency
-/// in the TypeScript reference (an unresolvable `root` and an unresolvable
-/// `path` are, from a caller's point of view, both "this crate could not
-/// even tell you", and it seems accidental that one gets a `kind` and the
-/// other does not) — but conformance fidelity, not this handler's own
-/// opinion, is what a corpus checks, so it is mirrored exactly rather than
-/// "fixed" here.
+/// `codes::INTERNAL` error with **no** `kind` detail at all. Runtimes have
+/// always answered that way, and a hub tells an escape from a path nobody
+/// could resolve by the `kind`, so adding one here is a wire change.
 ///
-/// Separately: `Ok(None)` and every `Unresolvable`/`RootUnavailable` case
-/// here are stricter than the TypeScript reference, which answers
-/// `{ relativePath: null }` for *any* `realpath` failure on the resolved
-/// candidate (a symlink cycle included) rather than treating it as a thrown
-/// error. That is a deliberate divergence already built into
-/// [`crate::workspace::resolve_contained_workspace_path`] itself (see its
-/// own module docs), not something this handler introduces or could
-/// suppress without reopening the containment gap that function exists to
-/// close.
+/// `{ relativePath: null }` means only "does not exist". A path that exists
+/// but cannot be verified, a symlink cycle included, is an error:
+/// answering `null` for it would reopen the containment gap
+/// [`crate::workspace::resolve_contained_workspace_path`] exists to close.
 async fn build_resolve_contained_result(
     params: ResolveContainedParams,
 ) -> Result<Value, RemoteError> {
@@ -927,9 +898,7 @@ mod tests {
         .unwrap();
         // `resolve_contained_workspace_path` returns a `PathBuf` component
         // (`real_path.strip_prefix(&real_root)`), which renders with this
-        // platform's own separator — mirrors `workspace.ts`'s own
-        // `relative(realRoot, realPath)` (Node's `path.relative`), which
-        // answers backslash-separated paths on Windows too. The catalog
+        // platform's own separator, a backslash on Windows. The catalog
         // types `relativePath` as a bare string with no separator
         // constraint, so a native-separator assertion here is the correct
         // one, not a normalized-to-forward-slash literal.

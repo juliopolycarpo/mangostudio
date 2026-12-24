@@ -1,9 +1,6 @@
-//! `runtime.health`: one machine truth, mirroring
-//! `apps/runtime/src/health.ts`'s `collectRuntimeHealth` — narrowed on
-//! purpose. See this module's own doc comments for exactly what is built
-//! and what is skipped, and why.
+//! `runtime.health`: one machine truth.
 //!
-//! # Scope cut from the TypeScript report
+//! # What the report carries
 //!
 //! Built: `schemaVersion`, `slot`, `version`, `digest`, `sourceSha`,
 //! `profile`, `allow`, `setup`, `audit` (from [`crate::consent::config`]),
@@ -16,14 +13,11 @@
 //! - `auditError` — this crate has no "read the audit log's last write
 //!   error" port yet, and building one is out of scope for this change.
 //!
-//! # Two deliberate divergences from the TypeScript report
+//! # Two fields that are easy to misread
 //!
-//! - **`source` never reports `"source-checkout"`.** The TypeScript value
-//!   existed because `apps/runtime` could run either as a compiled binary or
-//!   as a workspace entry executed through `bun run` — detected by
-//!   checking whether the running executable's own basename is `bun`. This
-//!   crate is always a compiled binary; there is no "run from source
-//!   without compiling" mode for it to detect. `resolve_runtime_source_for_current_exe` answers
+//! - **`source` never reports `"source-checkout"`.** The schema still allows
+//!   it for a runtime interpreted from source, which a compiled binary never
+//!   is. `resolve_runtime_source_for_current_exe` answers
 //!   `"provisioned"` when [`crate::runtime_home::slot_for_path`] places the
 //!   current executable inside a slot directory, `"bundled"` otherwise.
 //! - **`platform`/`arch` are mapped to Node's own naming**, not Rust's:
@@ -60,8 +54,7 @@ use crate::runtime_home::{
 };
 use crate::subprocess::{ChildBudget, ChildRunError, run_bounded_child};
 
-/// Bound on the `git --version` probe. Matches `apps/runtime/src/manifest.ts`'s
-/// `VERSION_PROBE_TIMEOUT_MS`: a `--version` that cannot answer in two
+/// Bound on the `git --version` probe: a `--version` that cannot answer in two
 /// seconds is not a git this machine can use.
 const GIT_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -465,21 +458,17 @@ async fn read_slot_state_and_source(
 }
 
 /// [`resolve_runtime_slot_config`], with one further rule the generic
-/// resolver does not — and, mirroring `resolveRuntimeSlotConfig`'s own
-/// TypeScript twin, must not — apply itself: an unreadable, malformed, or
+/// resolver does not apply itself: an unreadable, malformed, or
 /// schema-invalid `runtime.json` denies every capability, the same `none`
 /// preset [`crate::consent::source::ConsentSource::refresh`] already
 /// applies to the exact same read failure for the exact same file.
 ///
-/// Mirrors `apps/runtime/src/health.ts`'s `collectRuntimeHealth`
-/// (`denyEverything`): "an unreadable config is an unknown answer, and an
-/// unknown answer is never yes. Reporting the [slot] default here would
-/// advertise capabilities every gated call refuses." Before this, a
-/// corrupted `host`/`wsl` config (whose slot default is `full`) made this
-/// crate's own `runtime.health` report — and `hello.capabilities`, since
-/// both callers share this resolution — claim capabilities the real
-/// authorization gate was already refusing, and let `detect_shells`/
-/// `probe_git` run for a slot the config layer could not actually vouch
+/// An unreadable config is an unknown answer, and an unknown answer is never
+/// yes. With the slot default instead, a corrupted `host`/`wsl` config
+/// (whose default is `full`) would make `runtime.health` — and
+/// `hello.capabilities`, since both callers share this resolution — claim
+/// capabilities the real authorization gate refuses, and let
+/// `detect_shells`/`probe_git` run for a slot the config layer cannot vouch
 /// for.
 fn resolve_slot_config_fail_closed(
     slot: RuntimeSlot,
@@ -640,9 +629,7 @@ fn invalidate_git_probe_cache() {
 ///
 /// Only a *successful* probe is cached: a probe that timed out or failed to
 /// spawn says nothing about whether `git` is actually usable, and caching
-/// it would announce git as permanently absent over one transient hang —
-/// mirrors `apps/runtime/src/manifest.ts`'s own `versionProbeCache` comment
-/// making exactly this choice.
+/// it would announce git as permanently absent over one transient hang.
 ///
 /// # Errors
 /// [`GitProbeCancelled`] only when `cancel` fired before the probe
@@ -1208,8 +1195,7 @@ fn version_probe_timeout() -> std::time::Duration {
 static VERSION_PROBE_TIMEOUT_OVERRIDE: std::sync::Mutex<Option<std::time::Duration>> =
     std::sync::Mutex::new(None);
 
-/// `git version 2.51.0` becomes `Some("2.51.0")`. Mirrors
-/// `apps/runtime/src/manifest.ts`'s `parseGitVersion`: only the first line
+/// `git version 2.51.0` becomes `Some("2.51.0")`. Only the first line
 /// is read (a `git` on `PATH` is often a wrapper that prints more after the
 /// version), and the fixed prefix is stripped case-insensitively.
 fn parse_git_version(output: &str) -> Option<String> {
@@ -1386,11 +1372,9 @@ mod tests {
     /// leave `allow`/`profile` at the slot's own default (`full`, for a
     /// `host` slot) rather than denying everything, even though the report
     /// also carries `lastError` naming the read failure right next to it.
-    /// Mirrors `apps/runtime/src/health.ts`'s `collectRuntimeHealth`
-    /// (`denyEverything`), and the fail-closed rule
-    /// `crate::consent::source::ConsentSource::refresh` already applies to
-    /// the identical read failure on the identical file — reporting the
-    /// slot default here advertised capabilities the real authorization
+    /// `crate::consent::source::ConsentSource::refresh` fails closed on the
+    /// identical read failure on the identical file, so reporting the
+    /// slot default advertised capabilities the real authorization
     /// gate was already refusing.
     #[tokio::test]
     async fn a_malformed_config_denies_everything_even_on_a_slot_that_defaults_to_full() {

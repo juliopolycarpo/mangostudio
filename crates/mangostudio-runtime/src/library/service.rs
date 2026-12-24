@@ -1,5 +1,4 @@
-//! The five `library.*` read handlers and their registration — the read
-//! half of `apps/runtime/src/services/library/service.ts`.
+//! The five `library.*` read handlers and their registration.
 //!
 //! Every handler re-reads consent before touching the filesystem (the
 //! registry's guard already refused a denied call; this keeps a mid-call

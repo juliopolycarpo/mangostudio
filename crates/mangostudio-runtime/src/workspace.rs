@@ -9,8 +9,7 @@
 //! and bind the operation to verified directory handles
 //! (`crate::filesystem::capability`).
 //!
-//! Mirrors `apps/runtime/src/services/workspace.ts` and
-//! `apps/runtime/src/services/fs-path-policy.ts`. The hub's own containment
+//! The hub's own containment
 //! check (against a chat's working directory) is necessarily lexical: it
 //! reasons about the path string, not the filesystem it runs on top of.
 //! This module is the runtime-side half, which *is* on that filesystem and

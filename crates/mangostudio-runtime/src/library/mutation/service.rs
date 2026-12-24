@@ -1,22 +1,18 @@
 //! The five write-lane handlers — `library.apply`, `library.remove`,
 //! `library.undo`, `library.backups` and `library.gc` — and the owner that
-//! serializes them, the write half of
-//! `apps/runtime/src/services/library/service.ts`.
+//! serializes them.
 //!
 //! # Ownership and cancellation
 //!
-//! Every mutation of one backup root runs alone (`write-queue.ts`): the
-//! hub's own queue releases when its deadline fires, while the work here
-//! carries on until its compensation finishes, so a retry must wait for it
+//! Every mutation of one backup root runs alone: the hub's own queue
+//! releases when its deadline fires, while the work here carries on until its compensation finishes, so a retry must wait for it
 //! where the files are. The owner is a process-wide path lock on the
 //! resolved backup root, acquired by the handler and then *moved into* the
 //! blocking worker that performs the mutation, so it is held until the work
 //! actually ends — never merely until the RPC stops waiting.
 //!
 //! - Cancelled before the owner is held, or once held but before the first
-//!   effect: the call is refused with `CANCELLED` and nothing is written
-//!   (the TypeScript host answers a failure row here instead; nothing on
-//!   disk differs).
+//!   effect: the call is refused with `CANCELLED` and nothing is written.
 //! - Consent is re-read under the owner, immediately before the first
 //!   effect, and refused with `DENIED` if it no longer grants the method.
 //! - Cancelled, or consent withdrawn, while effects are running: the

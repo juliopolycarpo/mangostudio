@@ -1,8 +1,7 @@
 //! The three CLI transport entry points: [`stdio`], [`serve`], and
 //! [`connect`].
 //!
-//! Each mirrors one `apps/runtime/src` module (`cli.ts`'s `serveStdio`,
-//! `serve.ts`, `connect.ts`) and wires the same building blocks —
+//! Each wires the same building blocks —
 //! [`crate::registry::Registry`], [`crate::consent`], [`crate::serve::serve`]
 //! — onto one of `mango_protocol`'s transports. See [`crate::supervisor`]
 //! for the ownership and state-transition model all three share, and this
@@ -56,10 +55,9 @@ pub const RUNTIME_PEER_NAME: &str = "mangostudio-runtime";
 /// re-export can never drift from the topic the contract actually declares.
 pub(crate) use mangostudio_runtime_contract::catalog::RUNTIME_HEARTBEAT_TOPIC;
 
-/// Constant-time bearer-token comparison, mirroring `serve.ts`'s
-/// `tokensEqual` (`Buffer` lengths compared first — Node's own
-/// `timingSafeEqual` throws on a length mismatch rather than timing it —
-/// then a constant-time byte comparison of the equal-length remainder).
+/// Constant-time bearer-token comparison: lengths first, then a
+/// constant-time comparison of the equal-length bytes. Only the token's
+/// length can leak through timing.
 ///
 /// # Example
 ///
@@ -114,9 +112,7 @@ pub fn runtime_peer(runtime_version: &str) -> PeerInfo {
 /// A fresh [`Registry`] every time, never shared across connections:
 /// [`Registry::into_contract_handlers`] consumes it, matching one call to
 /// [`crate::serve::serve`] per session — a reconnect (`connect`'s redial, a
-/// new hub connection superseding the old one in `serve`) builds a new one,
-/// mirroring `apps/runtime/src/session.ts`'s `createRuntimeSession`, which
-/// takes a fresh `RuntimeHostDefinition` per call for the same reason.
+/// new hub connection superseding the old one in `serve`) builds a new one.
 pub(crate) struct SessionHost {
     pub registry: Registry,
     pub authorization: Arc<dyn Authorization>,
@@ -362,9 +358,8 @@ pub(crate) async fn hello_capabilities(
 /// second time; never a detached, fire-and-forget timer).
 ///
 /// `at` is [`epoch_millis`], an integer — matching `runtime.heartbeat`'s
-/// declared schema (`{ "type": "integer" }`) and `serve.ts`'s own
-/// `Date.now()`, not [`crate::ports::wall_clock::format_iso8601_millis`]'s
-/// string. Every payload goes
+/// declared schema (`{ "type": "integer" }`), not
+/// [`crate::ports::wall_clock::format_iso8601_millis`]'s string. Every payload goes
 /// through [`crate::event_check::checked_emit`] rather than
 /// [`Session::emit`] directly, so a future drift back to the wrong shape
 /// fails this loop's own log instead of reaching a hub that validates

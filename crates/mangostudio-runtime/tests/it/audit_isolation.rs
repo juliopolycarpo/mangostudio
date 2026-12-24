@@ -257,8 +257,8 @@ async fn a_panicking_authorization_port_records_error_not_denied() {
 
 /// A handler still running when its session tears down is aborted after the
 /// handler grace; the call must still leave exactly one audit line — an
-/// `error` with `CANCELLED`, the same shape `consent-gate.ts` records for an
-/// aborted call — since the effect it started may yet complete.
+/// `error` with `CANCELLED`, like any other cancelled call — since the
+/// effect it started may yet complete.
 #[tokio::test]
 async fn a_handler_aborted_after_the_handler_grace_is_still_audited_once() {
     let audit = Arc::new(RecordingAudit::new());

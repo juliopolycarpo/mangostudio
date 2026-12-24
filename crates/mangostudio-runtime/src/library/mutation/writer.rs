@@ -1,6 +1,4 @@
-//! One resource write into a registry location, with its pre-write backup —
-//! a port of `writeDirectoryResource` and `writeFileResource` in
-//! `apps/shared/src/library/machine/resource-writer.ts`.
+//! One resource write into a registry location, with its pre-write backup.
 //!
 //! A directory is staged in full beside the destination and swapped in by
 //! rename, so a failure while staging leaves the original and a failed swap

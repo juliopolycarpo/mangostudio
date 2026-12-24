@@ -1,5 +1,5 @@
 //! The `connect` transport: this runtime dials the hub, instead of waiting
-//! to be dialled. Mirrors `connect.ts`.
+//! to be dialled.
 //!
 //! The WebSocket transport carries no reconnect of its own, so the backoff
 //! lives here, and it reads the hub's close code before deciding whether to
@@ -38,9 +38,7 @@ const JITTER_RATIO: f64 = 0.5;
 /// Bounds the WebSocket upgrade itself. Matches
 /// [`mango_protocol::session::DEFAULT_HANDSHAKE_TIMEOUT`] in value, used
 /// twice over — once as the dial's own deadline, once (separately) as the
-/// session's own `hello` timeout — mirroring `connect.ts`'s
-/// `HANDSHAKE_TIMEOUT_MS`, which the same way bounds both `connectWebSocket`
-/// and `createRuntimeSession`.
+/// session's own `hello` timeout.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// The cadence this runtime tells the hub it is still here. Shared with
 /// `serve`'s own heartbeat — see `crate::transport::serve::HEARTBEAT_INTERVAL`.
@@ -110,9 +108,8 @@ impl Jitter for FixedJitter {
     }
 }
 
-/// Full jitter: uniform over the upper half of each doubled window. Mirrors
-/// `connect.ts`'s `backoffDelay` exactly, `jitter.unit()` standing in for
-/// `Math.random()`.
+/// Full jitter: uniform over the upper half of each doubled window, with
+/// `jitter.unit()` as the random draw.
 ///
 /// # Example
 ///
@@ -164,9 +161,8 @@ pub enum ConnectOutcome {
     UpdateCommitted,
 }
 
-/// What one `connect` invocation dials with. Bundled into one struct —
-/// mirroring `connect.ts`'s own `RuntimeConnectOptions` — rather than
-/// threaded through [`run`] and `run_one_connection` as five separate
+/// What one `connect` invocation dials with. Bundled into one struct rather
+/// than threaded through [`run`] and `run_one_connection` as five separate
 /// arguments.
 pub struct ConnectConfig {
     /// The hub's WebSocket URL.
@@ -257,9 +253,8 @@ fn stopped(cancel: &CancellationToken, restart: &UpdateRestart) -> Option<Connec
 }
 
 /// One dial, from opening the socket to releasing everything it built —
-/// unconditionally, on every path out of this function, mirroring
-/// `connect.ts`'s `finally`: `session.close_now` then a full driver join
-/// happens whether the hub closed the connection, the handshake failed, or
+/// unconditionally, on every path out of this function: `session.close_now`
+/// then a full driver join happens whether the hub closed the connection, the handshake failed, or
 /// `cancel` fired while this was waiting.
 async fn run_one_connection(
     config: &ConnectConfig,
@@ -377,10 +372,8 @@ async fn run_one_connection(
     attempt
 }
 
-/// Reads a closure into a retry decision. Mirrors `connect.ts`'s
-/// `classifyClosure` exactly, `closure.fatal` standing in for its
-/// `isFatalCloseCode(closure.code)` check — the two are the same table,
-/// this crate's own [`SessionClosure::fatal`] having already computed it.
+/// Reads a closure into a retry decision. [`SessionClosure::fatal`] already
+/// says which close codes redialling cannot fix.
 fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt {
     let detail = closure
         .reason
@@ -420,8 +413,7 @@ fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt
 }
 
 /// What to tell the operator about a close that redialling cannot fix. Each
-/// one names the single thing that would change the answer — mirrors
-/// `connect.ts`'s `fatalClosureMessage`.
+/// one names the single thing that would change the answer.
 fn fatal_closure_message(code: u16, detail: &str) -> String {
     match code {
         close_codes::UNAUTHORIZED => format!(

@@ -1,8 +1,7 @@
 //! Recording every call's outcome to `audit.log`, for real.
 //!
-//! Mirrors `apps/runtime/src/audit-log.ts`: one JSON line per call, size-
-//! bounded rotation, a bounded in-memory buffer for a line a write could
-//! not yet land, and a sidecar `.error` file naming the last write failure.
+//! One JSON line per call, size-bounded rotation, a bounded in-memory buffer
+//! for a line a write could not yet land, and a sidecar `.error` file naming the last write failure.
 //!
 //! Entries carry no `params`; [`crate::ports::audit`]'s module docs give the
 //! reason.
@@ -20,9 +19,7 @@ use crate::ports::audit::{Audit, AuditEntry, Outcome, lock};
 use crate::ports::wall_clock::{WallClock, format_iso8601_millis};
 use crate::runtime_home::atomic::{Rename, RenameRetryPolicy, StdRename, rename_with_retry};
 
-/// Written before any hub has identified itself — mirrors `audit-log.ts`'s
-/// own local `UNIDENTIFIED_HUB`, not exported from the shared contract
-/// there either.
+/// Written before any hub has identified itself.
 const UNIDENTIFIED_HUB: &str = "unidentified hub";
 
 /// Rotate once the active file would exceed one megabyte.
@@ -45,8 +42,7 @@ const DEFAULT_MAX_FILES: u32 = 3;
 const MAX_BUFFERED_RECORDS: usize = 1_024;
 
 /// Methods whose successful calls are per-interaction rather than
-/// per-operation. Mirrors `audit-log.ts`'s `HIGH_FREQUENCY_METHODS`: a
-/// terminal sends one `terminal.write` per keystroke and one `terminal.ack`
+/// per-operation. A terminal sends one `terminal.write` per keystroke and one `terminal.ack`
 /// per output window, so recording their successes would rotate the whole
 /// retention window (`DEFAULT_MAX_BYTES` x `DEFAULT_MAX_FILES`) away in
 /// hours and put keystroke timing on disk. `terminal.open`, `.attach`,
@@ -54,8 +50,7 @@ const MAX_BUFFERED_RECORDS: usize = 1_024;
 const HIGH_FREQUENCY_METHODS: [&str; 3] = ["terminal.write", "terminal.ack", "terminal.resize"];
 
 /// Whether one call earns a line. A denial or a failure always does; only
-/// the successful high-frequency legs are dropped. Mirrors
-/// `audit-log.ts`'s `shouldRecordAudit`.
+/// the successful high-frequency legs are dropped.
 ///
 /// Usage: `should_record("terminal.write", Outcome::Ok)` is `false`.
 fn should_record(method: &str, outcome: Outcome) -> bool {
@@ -81,8 +76,7 @@ impl HubIdentity {
     /// than trusted: `capabilities.hub` must be exactly `{ host, user }`,
     /// both non-empty strings of at most 255 characters, as the shared
     /// `HubIdentitySchema` requires. Anything else is `None`, so an audit
-    /// line never names a host taken from an unvalidated field. Mirrors
-    /// `session.ts`'s `hubIdentityOf`.
+    /// line never names a host taken from an unvalidated field.
     ///
     /// # Example
     ///
@@ -172,7 +166,7 @@ impl State {
 }
 
 /// Records every call's outcome (bar a successful keystroke-rate terminal
-/// leg, as `audit-log.ts` drops) as one JSON line per call in `audit.log`,
+/// leg, see `should_record`) as one JSON line per call in `audit.log`,
 /// under `slot`'s runtime-home directory.
 ///
 /// # Example
@@ -282,8 +276,7 @@ impl FileAudit {
             hub.map_or_else(|| UNIDENTIFIED_HUB.to_string(), |hub| hub.label());
     }
 
-    /// Drains every currently buffered line, retrying its write. Mirrors
-    /// `audit-log.ts`'s own drain-on-close loop; a line that still cannot
+    /// Drains every currently buffered line, retrying its write. A line that still cannot
     /// be written is put back (in order) while the buffer has room, and
     /// reported via the sidecar error file. If producers refilled the
     /// buffer to its cap meanwhile, that oldest line is dropped instead and
@@ -470,12 +463,9 @@ impl FileAudit {
             "outcome".to_string(),
             Value::String(outcome_str(entry.outcome).to_string()),
         );
-        // Rounded to a whole millisecond, matching `audit-log.ts`'s own
-        // `Math.max(0, Math.round(durationMs))` (the `max(0, ...)` half is
-        // structurally unreachable here: `Duration` cannot be negative).
-        // Without the rounding, `serde_json` would serialise a value like
-        // `5.0` as `"5.0"` rather than `"5"` — a wire difference from every
-        // TypeScript-written line, which is always a whole number.
+        // Rounded to a whole millisecond, as an integer: every line an older
+        // runtime wrote to the same `audit.log` holds a whole number, and
+        // `serde_json` would write a float `5.0` as `5.0`, not `5`.
         object.insert(
             "durationMs".to_string(),
             json!((entry.duration.as_secs_f64() * 1000.0).round() as u64),

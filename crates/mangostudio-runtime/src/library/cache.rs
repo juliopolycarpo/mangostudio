@@ -507,8 +507,6 @@ mod tests {
         );
     }
 
-    /// `library-service.test.ts` "does not cancel a coalesced scan when a
-    /// different caller aborts".
     #[tokio::test]
     async fn one_caller_cancelling_never_fails_a_coalesced_caller() {
         let cache = Arc::new(LibraryCache::default());

@@ -1,17 +1,14 @@
 //! `library.remove`'s engine: back up, stage aside, verify gone, record the
-//! manifest, then commit — a port of `executeRemovalWrites` in
-//! `apps/shared/src/library/machine/remove-writes.ts` and
-//! `stageResourceRemoval` in `tree-removal.ts`.
+//! manifest, then commit.
 //!
 //! A removal never walks a tree deleting as it goes. It renames the whole
 //! destination to a dot-prefixed sibling (one atomic step the scanner
 //! skips), proves the destination is gone, and deletes the staged tree only
 //! once the manifest that can restore it is on disk; any failure before
-//! that renames every staged tree home. Two documented corrections to the
-//! TypeScript engine: a manifest that cannot be written on the failure path
-//! becomes a failure row (TypeScript rejects the whole call and loses the
-//! report), and a retention failure after a committed removal is logged
-//! rather than turned into an error for a removal that did happen.
+//! that renames every staged tree home. A manifest that cannot be written on
+//! the failure path becomes a failure row, because rejecting the whole call
+//! would lose the report. A retention failure after a committed removal is
+//! logged rather than turned into an error for a removal that did happen.
 
 use serde::Serialize;
 

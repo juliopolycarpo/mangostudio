@@ -151,8 +151,7 @@ fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<Se
 
 /// The mode an installed systemd unit or launchd plist runs, read from
 /// its command line: `ExecStart=… connect|serve`, or the last
-/// `<string>connect|serve</string>` argument. Mirrors
-/// `runtime-service.ts`'s `modeFromUnitBody`.
+/// `<string>connect|serve</string>` argument.
 ///
 /// Usage: `mode_from_unit_body("ExecStart=/x/mangostudio-runtime serve\n")`
 /// is `Some(ServiceMode::Serve)`.
