@@ -1,10 +1,13 @@
 import type { GalleryItem } from '@mangostudio/shared/types';
 import { LayoutGrid } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
+import { Button } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Spinner } from '@/components/ui/Spinner';
+import { useLoadMoreOnVisible } from '@/features/sidebar/hooks/use-load-more-on-visible';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG } from '@/lib/icon-sizes';
 
@@ -22,32 +25,55 @@ const GALLERY_GRID = 'grid grid-cols-2 gap-3 pb-12 sm:gap-6 lg:grid-cols-3 xl:gr
 
 export function GalleryPage() {
   const [selectedImage, setSelectedImage] = useState<GalleryItem | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const { t } = useI18n();
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, status } = useGalleryQuery();
+  const {
+    data,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    refetch,
+    status,
+  } = useGalleryQuery();
 
   const items = data?.pages.flatMap((page) => page.items) || [];
 
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) {
-          void fetchNextPage();
-        }
-      },
-      { threshold: 0.1 }
-    );
+  useLoadMoreOnVisible({
+    rootRef: scrollRef,
+    sentinelRef: loadMoreRef,
+    // A failed page waits for the retry below; asking again by itself would
+    // repeat for as long as the end stays in view.
+    enabled: hasNextPage && !isFetchingNextPage && !isFetchNextPageError,
+    loadedKey: data?.pages.length,
+    onVisible: () => void fetchNextPage(),
+  });
 
-    if (loadMoreRef.current) {
-      observer.observe(loadMoreRef.current);
-    }
-
-    return () => observer.disconnect();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  const loadError = error ? (
+    <Callout
+      tone="danger"
+      className="col-span-full"
+      title={t.gallery.loadError}
+      action={
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={isFetching}
+          onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}
+        >
+          {t.common.retry}
+        </Button>
+      }
+    />
+  ) : null;
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-4 sm:gap-8 sm:p-6">
+    <div ref={scrollRef} className="flex h-full flex-col gap-6 overflow-y-auto p-4 sm:gap-8 sm:p-6">
       <h1 className="shrink-0 text-title font-semibold text-fg">{t.gallery.title}</h1>
 
       {status === 'pending' ? (
@@ -58,16 +84,20 @@ export function GalleryPage() {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <EmptyState
-          icon={<LayoutGrid size={ICON_LG} />}
-          title={t.gallery.empty}
-          className="flex-1 py-20"
-        />
+        (loadError ?? (
+          <EmptyState
+            icon={<LayoutGrid size={ICON_LG} />}
+            title={t.gallery.empty}
+            className="flex-1 py-20"
+          />
+        ))
       ) : (
         <div className={GALLERY_GRID}>
           {items.map((item) => (
             <GalleryTile key={item.id} item={item} onView={setSelectedImage} />
           ))}
+
+          {loadError}
 
           <div ref={loadMoreRef} className="col-span-full flex h-10 items-center justify-center">
             {isFetchingNextPage && <Spinner size="md" label={t.common.loading} />}

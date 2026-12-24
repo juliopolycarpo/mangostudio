@@ -3,10 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 import type { GalleryItem } from '@mangostudio/shared/types';
 import userEvent from '@testing-library/user-event';
 
-import { render, screen, waitFor } from '../../support/harness/render';
+import { act, fireEvent, render, screen, waitFor } from '../../support/harness/render';
+import {
+  type FakeIntersectionObserverHandle,
+  installFakeIntersectionObserver,
+} from '../../support/mocks/fake-intersection-observer';
 
-const { fetchNextPageMock, galleryQueryState } = {
+const { fetchNextPageMock, refetchMock, galleryQueryState } = {
   fetchNextPageMock: jest.fn(),
+  refetchMock: jest.fn(),
   galleryQueryState: {
     current: {
       data: undefined as
@@ -16,19 +21,20 @@ const { fetchNextPageMock, galleryQueryState } = {
           }
         | undefined,
       hasNextPage: false,
+      isFetching: false,
       isFetchingNextPage: false,
-      status: 'pending' as 'pending' | 'success',
+      isFetchNextPageError: false,
+      error: null as Error | null,
+      status: 'pending' as 'pending' | 'success' | 'error',
     },
   },
 };
 
 void mock.module('../../../src/features/gallery/queries', () => ({
   useGalleryQuery: () => ({
-    data: galleryQueryState.current.data,
+    ...galleryQueryState.current,
     fetchNextPage: fetchNextPageMock,
-    hasNextPage: galleryQueryState.current.hasNextPage,
-    isFetchingNextPage: galleryQueryState.current.isFetchingNextPage,
-    status: galleryQueryState.current.status,
+    refetch: refetchMock,
   }),
 }));
 
@@ -45,67 +51,36 @@ const TEST_ITEM: GalleryItem = {
   createdAt: 1,
 };
 
-let intersectionCallback: IntersectionObserverCallback | null = null;
-const OriginalIntersectionObserver = globalThis.IntersectionObserver;
-
-class TestIntersectionObserver {
-  readonly root: Element | Document | null = null;
-  readonly rootMargin = '';
-  readonly thresholds: readonly number[] = [];
-
-  constructor(callback: IntersectionObserverCallback) {
-    intersectionCallback = callback;
-  }
-
-  observe() {
-    // noop in tests
-  }
-
-  unobserve() {
-    // noop in tests
-  }
-
-  disconnect() {
-    // noop in tests
-  }
-
-  takeRecords(): IntersectionObserverEntry[] {
-    return [];
-  }
-}
+let observer: FakeIntersectionObserverHandle;
 
 function setGalleryState(overrides: Partial<(typeof galleryQueryState)['current']>) {
   galleryQueryState.current = {
     data: undefined,
     hasNextPage: false,
+    isFetching: false,
     isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    error: null,
     status: 'success',
     ...overrides,
   };
 }
 
-function triggerIntersection(isIntersecting: boolean) {
-  if (!intersectionCallback) {
-    throw new Error('Intersection observer callback was not registered.');
-  }
-
-  intersectionCallback(
-    [{ isIntersecting } as IntersectionObserverEntry],
-    {} as IntersectionObserver
-  );
+/** Scrolls the end of the grid into view. It carries no id, which the fake reads as ''. */
+function scrollToEnd() {
+  act(() => observer.setInView(['']));
 }
 
 describe('GalleryPage', () => {
   beforeEach(() => {
     fetchNextPageMock.mockReset();
+    refetchMock.mockReset();
     setGalleryState({ status: 'pending' });
-    intersectionCallback = null;
-    globalThis.IntersectionObserver =
-      TestIntersectionObserver as unknown as typeof IntersectionObserver;
+    observer = installFakeIntersectionObserver();
   });
 
   afterEach(() => {
-    globalThis.IntersectionObserver = OriginalIntersectionObserver;
+    observer.restore();
   });
 
   it('renders the empty state after loading completes with no images', async () => {
@@ -145,7 +120,7 @@ describe('GalleryPage', () => {
     });
   });
 
-  it('requests the next gallery page when the sentinel becomes visible', async () => {
+  it('requests the next gallery page when the sentinel becomes visible', () => {
     setGalleryState({
       data: { pages: [{ items: [TEST_ITEM], nextCursor: 'cursor-2' }], pageParams: [null] },
       hasNextPage: true,
@@ -153,11 +128,44 @@ describe('GalleryPage', () => {
     });
 
     render(<GalleryPage />);
+    scrollToEnd();
 
-    triggerIntersection(true);
+    expect(fetchNextPageMock).toHaveBeenCalledTimes(1);
+  });
 
-    await waitFor(() => {
-      expect(fetchNextPageMock).toHaveBeenCalledTimes(1);
+  it('leaves a failed next page to the retry button', () => {
+    setGalleryState({
+      data: { pages: [{ items: [TEST_ITEM], nextCursor: 'cursor-2' }], pageParams: [null] },
+      hasNextPage: true,
+      isFetchNextPageError: true,
+      error: new Error('hub unavailable'),
+      status: 'error',
     });
+
+    render(<GalleryPage />);
+    scrollToEnd();
+
+    expect(
+      fetchNextPageMock.mock.calls.length,
+      '(gallery): expected requests without a click after a failed page: 0'
+    ).toBe(0);
+    expect(screen.getByAltText(TEST_ITEM.prompt)).toBeInTheDocument();
+    expect(screen.getByText('Could not load your images.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(fetchNextPageMock).toHaveBeenCalledTimes(1);
+    expect(refetchMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a failed first page as an error with a retry, not as an empty gallery', () => {
+    setGalleryState({ error: new Error('hub unavailable'), status: 'error' });
+
+    render(<GalleryPage />);
+
+    expect(screen.queryByText(/your creations will appear here/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Could not load your images.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refetchMock).toHaveBeenCalledTimes(1);
   });
 });
