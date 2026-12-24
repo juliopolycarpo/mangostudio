@@ -1654,6 +1654,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn hash_returns_null_for_a_path_below_a_file() {
+        let (home, service) = fixture();
+        std::fs::write(home.join("was-directory"), b"now a file").unwrap();
+        let below = home.join("was-directory").join("a.txt");
+        let result = service
+            .hash_snapshot(SnapshotHashParams { path: below }, CancellationToken::new())
+            .await;
+        assert_eq!(
+            result.as_ref().map_err(|error| error.message.as_str()),
+            Ok(&json!({"hash": null})),
+            "expected a path below a file to be absent"
+        );
+    }
+
+    #[tokio::test]
     async fn hash_reports_size_and_modification_time_of_a_present_file_only() {
         let (home, service) = fixture();
         let present = home.join("stat-bytes");

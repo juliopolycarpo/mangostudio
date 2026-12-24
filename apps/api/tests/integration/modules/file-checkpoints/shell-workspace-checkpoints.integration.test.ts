@@ -179,6 +179,16 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     expect(read('out/build.bin')).toBe('artifact\n');
   });
 
+  it('restores the files of a directory the command replaced with a file', async () => {
+    await initRepository({ 'dir/a.txt': 'a-original\n', 'dir/sub/b.txt': 'b-original\n' });
+    await runBash("rm -r dir; printf 'now a file\\n' > dir");
+
+    expect(await storedSources()).toEqual([]);
+    expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
+    expect(read('dir/a.txt')).toBe('a-original\n');
+    expect(read('dir/sub/b.txt')).toBe('b-original\n');
+  });
+
   it('restores the uncommitted bytes a file held before the command, not HEAD', async () => {
     await initRepository({ 'a.txt': 'committed\n' });
     writeFileSync(join(workdir, 'a.txt'), 'uncommitted work\n');

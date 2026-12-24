@@ -436,6 +436,15 @@ pub(super) fn path_is_file(policy: &CompiledPolicy, path: &Path) -> Result<bool,
     })
 }
 
+/// Whether nothing is at a path. That includes a path below a file, which Unix
+/// reports as "not a directory".
+fn is_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 /// What `snapshot.hash` reports beside the digest, read from the path's own
 /// directory entry rather than from whatever a link points at.
 #[derive(Debug, PartialEq)]
@@ -483,7 +492,7 @@ pub(super) fn snapshot_stat(
                 metadata.modified().ok(),
                 metadata.file_type().is_symlink(),
             ))),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) if is_absent(&error) => Ok(None),
             Err(error) => Err(io_error(error)),
         };
     }
@@ -499,7 +508,7 @@ pub(super) fn snapshot_stat(
                 .map(cap_std::time::SystemTime::into_std),
             metadata.file_type().is_symlink(),
         ))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if is_absent(&error) => Ok(None),
         Err(error) => Err(io_error(error)),
     })
 }
@@ -512,7 +521,7 @@ fn resolved_path_is_file(policy: &CompiledPolicy, path: &Path) -> Result<bool, R
     policy.check(path)?;
     match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if is_absent(&error) => Ok(false),
         Err(error) => Err(io_error(error)),
     }
 }
