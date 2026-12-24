@@ -1,7 +1,7 @@
 import type { Environment } from '@mangostudio/shared/environments';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 import { Cable, Check, Pencil, Plus, Server, Trash2, Unplug, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -111,6 +111,10 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const slotBytes = useRuntimeSlotBytesQuery(environment.id, removing && removableRuntime);
   const busy = connect.isPending || disconnect.isPending || update.isPending || remove.isPending;
   const state = environment.status.state;
+  // An attempt can take minutes (a cold image pull may run for half an hour), so its button stops
+  // it. The hub answers a Connect only when it settles, which makes a pending one an attempt too.
+  const canDisconnect = state === 'connected' || state === 'connecting' || connect.isPending;
+  const connectStopped = useRef(false);
   const updating = environment.status.updating === true;
   // The flag only means something while the attempt is still open; a stale one
   // on a settled status would read as a hang that is already over.
@@ -119,12 +123,18 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const runConnectionAction = async () => {
     setActionError(null);
     try {
-      if (state === 'connected') {
+      if (canDisconnect) {
+        connectStopped.current = connect.isPending;
         await disconnect.mutateAsync(environment.id);
-      } else {
-        await connect.mutateAsync(environment.id);
+        return;
       }
+      connectStopped.current = false;
+      await connect.mutateAsync(environment.id).catch((error: unknown) => {
+        // The hub refuses the attempt it was asked to stop; that is not a failure to report.
+        if (!connectStopped.current) throw error;
+      });
     } catch (error) {
+      connectStopped.current = false;
       setActionError(resolveApiErrorMessage(error, labels.actionFailed));
     }
   };
@@ -286,11 +296,16 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
         <Button
           variant="secondary"
           size="sm"
-          onClick={() => void runConnectionAction()}
-          disabled={busy || state === 'connecting' || !environment.enabled}
+          onClick={(event) => {
+            // The second half of a double click on Connect would stop what the first one started.
+            if (event.detail < 2) void runConnectionAction();
+          }}
+          disabled={
+            disconnect.isPending || update.isPending || remove.isPending || !environment.enabled
+          }
         >
-          {state === 'connected' ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
-          {state === 'connected' ? labels.disconnect : labels.connect}
+          {canDisconnect ? <Unplug size={ICON_MD} /> : <Cable size={ICON_MD} />}
+          {canDisconnect ? labels.disconnect : labels.connect}
         </Button>
 
         {!environment.virtual && editing ? (
