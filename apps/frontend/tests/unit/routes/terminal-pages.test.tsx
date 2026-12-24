@@ -262,6 +262,24 @@ describe('/terminal route', () => {
     expect(within(rows[1]).getByRole('button', { name: 'Open here' })).toBeEnabled();
   });
 
+  it('offers a retry when the list cannot be read', async () => {
+    const user = userEvent.setup();
+    mockLocalEnvironment();
+    fetchScenario.respondWithJson('GET', '/api/terminals?environmentId=local', {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalIndexPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the terminals.');
+    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+
+    mockLocalEnvironment();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No terminals are open for this environment')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   describe('when the machine in the URL changes', () => {
     const terminalOn = (environmentId: string, id: string) => ({
       id,
