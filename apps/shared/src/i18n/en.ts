@@ -1299,7 +1299,7 @@ export const messages: CoreMessages = {
       'managed-but-not-on-path':
         'The {manager} alias {defaultAlias} is not on PATH, so its Node does not run in new shells.',
       'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
-      'cli-not-installed': 'The {targetId} CLI is not installed, so MangoStudio cannot invoke it.',
+      'cli-not-installed': 'No command for {targetId} was found, so MangoStudio cannot invoke it.',
       'config-home-missing':
         '{configHome} does not exist, so there is no configuration to read or write yet.',
       'not-authenticated': '{targetId} is not signed in, so its calls will be rejected.',
