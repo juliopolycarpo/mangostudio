@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { resolveCanaryDistributionToFiles } from '../ci/resolve-canary-distribution';
@@ -10,12 +9,14 @@ import {
   resolveCanaryPromotionSource,
 } from '../lib/canary-promotion-source';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
 import { ghFailure, ghServing, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 
 const installFakeCli = useFakeCli();
+
+const makeDir = useScratchDirs();
 
 const source = { repository: 'owner/repo', runId: 100, runAttempt: 3, sourceSha: 'a'.repeat(40) };
 const version = '1.0.0-canary.aaaaaaa';
@@ -333,72 +334,68 @@ test.each([
   'incomplete-pages',
   'changing-count',
 ])('promotion metadata CLI: %s', (mode) => {
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-metadata-boundaries-cli-'));
-  try {
-    const valuesPath = join(directory, 'values.json');
-    writeFileSync(valuesPath, JSON.stringify(Object.fromEntries(new FakePromotionApi().values)));
-    installFakeCli(directory, 'gh', fakePromotionGitHubCli);
-    const planPath = join(directory, 'plan.json');
-    const outputs = join(directory, 'outputs');
-    const result = Bun.spawnSync(['bun', './scripts/ci/resolve-canary-distribution.ts'], {
-      env: {
-        ...fakeCliEnvironment(directory),
-        FAKE_API_MODE: mode,
-        FAKE_API_VALUES: valuesPath,
-        REPO: source.repository,
-        SOURCE_RUN_ID: String(source.runId),
-        SOURCE_RUN_ATTEMPT: String(source.runAttempt),
-        SOURCE_SHA: source.sourceSha,
-        VERSION: version,
-        PLAN_PATH: planPath,
-        GITHUB_OUTPUT: outputs,
-      },
-    });
-    expect(result.exitCode).toBe(mode === 'success' ? 0 : 1);
-    if (mode === 'success') {
-      const expected = resolveCanaryPromotionSource(source, version, new FakePromotionApi());
-      expect(JSON.parse(readFileSync(planPath, 'utf8'))).toEqual(expected);
-      const output = readFileSync(outputs, 'utf8');
-      for (const scope of ['checksums', 'assets', 'npm'] as const) {
-        expect(output).toContain(`${scope}_id=${expected[scope].artifactId}\n`);
-        expect(output).toContain(`${scope}_name=${expected[scope].artifactName}\n`);
-        expect(output).toContain(`${scope}_digest=${expected[scope].digest}\n`);
-      }
-      expect(output).toContain(`builder_attempt=1\nbuilt_at=${completedAt}\n`);
-    } else {
-      expect(existsSync(planPath)).toBe(false);
-      expect(existsSync(outputs)).toBe(false);
-      if (mode === 'signed-get-failure' || mode === 'signed-list-failure') {
-        const stderr = result.stderr.toString();
-        // The failure names the request and gh's exit; the URL and its query
-        // credential are redacted from the echoed stderr.
-        expect(stderr).not.toContain('https://example.invalid/artifact.zip');
-        expect(stderr).not.toContain('fixture-canary-credential');
-        const request =
-          mode === 'signed-get-failure'
-            ? 'GET repos/owner/repo/actions/workflows/ci.yml'
-            : `GET repos/owner/repo/actions/runs/${source.runId}/jobs?filter=all&per_page=30 (all pages)`;
-        expect(stderr).toContain(
-          `GitHub API ${request}: expected successful gh exit 0 | received: exit 7 | stderr: fixture-signed-url-marker <url>`
-        );
-        return;
-      }
-      const message =
-        mode === 'api-failure'
-          ? 'GitHub API GET repos/owner/repo/actions/workflows/ci.yml: expected successful gh exit 0 | received: exit 1 | stderr: fixture denied API read'
-          : mode === 'empty-pages'
-            ? 'expected nonempty paginated array'
-            : mode === 'malformed-page'
-              ? 'expected page.jobs array'
-              : mode === 'missing-count'
-                ? 'expected page.total_count nonnegative safe integer'
-                : mode === 'incomplete-pages'
-                  ? 'expected complete jobs collection'
-                  : 'expected stable total_count';
-      expect(result.stderr.toString()).toContain(message);
+  const directory = makeDir('fix-canary-metadata-boundaries-cli-');
+  const valuesPath = join(directory, 'values.json');
+  writeFileSync(valuesPath, JSON.stringify(Object.fromEntries(new FakePromotionApi().values)));
+  installFakeCli(directory, 'gh', fakePromotionGitHubCli);
+  const planPath = join(directory, 'plan.json');
+  const outputs = join(directory, 'outputs');
+  const result = Bun.spawnSync(['bun', './scripts/ci/resolve-canary-distribution.ts'], {
+    env: {
+      ...fakeCliEnvironment(directory),
+      FAKE_API_MODE: mode,
+      FAKE_API_VALUES: valuesPath,
+      REPO: source.repository,
+      SOURCE_RUN_ID: String(source.runId),
+      SOURCE_RUN_ATTEMPT: String(source.runAttempt),
+      SOURCE_SHA: source.sourceSha,
+      VERSION: version,
+      PLAN_PATH: planPath,
+      GITHUB_OUTPUT: outputs,
+    },
+  });
+  expect(result.exitCode).toBe(mode === 'success' ? 0 : 1);
+  if (mode === 'success') {
+    const expected = resolveCanaryPromotionSource(source, version, new FakePromotionApi());
+    expect(JSON.parse(readFileSync(planPath, 'utf8'))).toEqual(expected);
+    const output = readFileSync(outputs, 'utf8');
+    for (const scope of ['checksums', 'assets', 'npm'] as const) {
+      expect(output).toContain(`${scope}_id=${expected[scope].artifactId}\n`);
+      expect(output).toContain(`${scope}_name=${expected[scope].artifactName}\n`);
+      expect(output).toContain(`${scope}_digest=${expected[scope].digest}\n`);
     }
-  } finally {
-    removeTreeWithRetry(directory);
+    expect(output).toContain(`builder_attempt=1\nbuilt_at=${completedAt}\n`);
+  } else {
+    expect(existsSync(planPath)).toBe(false);
+    expect(existsSync(outputs)).toBe(false);
+    if (mode === 'signed-get-failure' || mode === 'signed-list-failure') {
+      const stderr = result.stderr.toString();
+      // The failure names the request and gh's exit; the URL and its query
+      // credential are redacted from the echoed stderr.
+      expect(stderr).not.toContain('https://example.invalid/artifact.zip');
+      expect(stderr).not.toContain('fixture-canary-credential');
+      const request =
+        mode === 'signed-get-failure'
+          ? 'GET repos/owner/repo/actions/workflows/ci.yml'
+          : `GET repos/owner/repo/actions/runs/${source.runId}/jobs?filter=all&per_page=30 (all pages)`;
+      expect(stderr).toContain(
+        `GitHub API ${request}: expected successful gh exit 0 | received: exit 7 | stderr: fixture-signed-url-marker <url>`
+      );
+      return;
+    }
+    const message =
+      mode === 'api-failure'
+        ? 'GitHub API GET repos/owner/repo/actions/workflows/ci.yml: expected successful gh exit 0 | received: exit 1 | stderr: fixture denied API read'
+        : mode === 'empty-pages'
+          ? 'expected nonempty paginated array'
+          : mode === 'malformed-page'
+            ? 'expected page.jobs array'
+            : mode === 'missing-count'
+              ? 'expected page.total_count nonnegative safe integer'
+              : mode === 'incomplete-pages'
+                ? 'expected complete jobs collection'
+                : 'expected stable total_count';
+    expect(result.stderr.toString()).toContain(message);
   }
 });
 
@@ -408,7 +405,7 @@ describe('resolveCanaryDistributionToFiles over the shared retry client', () => 
   const BAD_GATEWAY = 'gh: Bad Gateway (HTTP 502)';
 
   function setup() {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-resolve-retry-'));
+    const directory = makeDir('fix-canary-resolve-retry-');
     const files = {
       planPath: join(directory, 'plan.json'),
       githubOutputPath: join(directory, 'out'),
@@ -425,50 +422,38 @@ describe('resolveCanaryDistributionToFiles over the shared retry client', () => 
   }
 
   test('a 502 on the first read is retried and the plan and outputs are written', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      runner.script(WORKFLOW_ARGS, ghFailure(BAD_GATEWAY));
-      const plan = resolveCanaryDistributionToFiles(source, version, files, api);
-      expect(plan).toEqual(resolveCanaryPromotionSource(source, version, new FakePromotionApi()));
-      expect(JSON.parse(readFileSync(files.planPath, 'utf8'))).toEqual(plan);
-      expect(readFileSync(files.githubOutputPath, 'utf8')).toContain(
-        `builder_attempt=1\nbuilt_at=${completedAt}\n`
-      );
-      expect(runner.callsOf(WORKFLOW_ARGS)).toBe(2);
-      expect(environment.waits).toEqual([5_000]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const { files, environment, runner, api } = setup();
+    runner.script(WORKFLOW_ARGS, ghFailure(BAD_GATEWAY));
+    const plan = resolveCanaryDistributionToFiles(source, version, files, api);
+    expect(plan).toEqual(resolveCanaryPromotionSource(source, version, new FakePromotionApi()));
+    expect(JSON.parse(readFileSync(files.planPath, 'utf8'))).toEqual(plan);
+    expect(readFileSync(files.githubOutputPath, 'utf8')).toContain(
+      `builder_attempt=1\nbuilt_at=${completedAt}\n`
+    );
+    expect(runner.callsOf(WORKFLOW_ARGS)).toBe(2);
+    expect(environment.waits).toEqual([5_000]);
   });
 
   test('a persistent 502 on the jobs listing names the request and writes nothing', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      const jobsArgs = ['api', '--paginate', '--slurp', `${API_BASE}${jobsPath}`];
-      runner.always(jobsArgs, ghFailure(BAD_GATEWAY));
-      expect(() => resolveCanaryDistributionToFiles(source, version, files, api)).toThrow(
-        `GitHub API GET ${API_BASE}${jobsPath} (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
-      );
-      expect(runner.callsOf(jobsArgs)).toBe(3);
-      expect(environment.waits).toEqual([5_000, 10_000]);
-      expect(existsSync(files.planPath)).toBe(false);
-      expect(existsSync(files.githubOutputPath)).toBe(false);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const { files, environment, runner, api } = setup();
+    const jobsArgs = ['api', '--paginate', '--slurp', `${API_BASE}${jobsPath}`];
+    runner.always(jobsArgs, ghFailure(BAD_GATEWAY));
+    expect(() => resolveCanaryDistributionToFiles(source, version, files, api)).toThrow(
+      `GitHub API GET ${API_BASE}${jobsPath} (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
+    );
+    expect(runner.callsOf(jobsArgs)).toBe(3);
+    expect(environment.waits).toEqual([5_000, 10_000]);
+    expect(existsSync(files.planPath)).toBe(false);
+    expect(existsSync(files.githubOutputPath)).toBe(false);
   });
 
   test('a 404 is not retried', () => {
-    const { directory, files, environment, runner, api } = setup();
-    try {
-      runner.always(WORKFLOW_ARGS, ghFailure('gh: Not Found (HTTP 404)'));
-      expect(() => resolveCanaryDistributionToFiles(source, version, files, api)).toThrow(
-        `GitHub API GET ${API_BASE}workflows/ci.yml: expected successful gh exit 0 | received: exit 1 | stderr: gh: Not Found (HTTP 404)`
-      );
-      expect(runner.calls).toHaveLength(1);
-      expect(environment.waits).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const { files, environment, runner, api } = setup();
+    runner.always(WORKFLOW_ARGS, ghFailure('gh: Not Found (HTTP 404)'));
+    expect(() => resolveCanaryDistributionToFiles(source, version, files, api)).toThrow(
+      `GitHub API GET ${API_BASE}workflows/ci.yml: expected successful gh exit 0 | received: exit 1 | stderr: gh: Not Found (HTTP 404)`
+    );
+    expect(runner.calls).toHaveLength(1);
+    expect(environment.waits).toEqual([]);
   });
 });

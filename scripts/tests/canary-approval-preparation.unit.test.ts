@@ -20,8 +20,8 @@ import type { CanarySource } from '../lib/canary-source';
 import type { CanaryValidationReceipt } from '../lib/canary-validation';
 import type { DistributionManifest } from '../lib/distribution-manifest';
 import { createReleaseAssetPlan, selectCanaryAssets } from '../lib/release-assets';
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const installFakeCli = useFakeCli();
 
@@ -507,151 +507,140 @@ class FakeApprovalChildCommands {
       );
   }
 }
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+const makeDir = useScratchDirs();
 
 const prepareCli = resolve(import.meta.dir, '../ci/prepare-canary-approval.ts');
 const stageCli = resolve(import.meta.dir, '../ci/stage-approved-canary.ts');
 
 test('default prepare CLI maps source outputs, invokes named child fakes and emits frozen pointer outputs', async () => {
   const f = await recovered();
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-prepare-cli-'));
-  try {
-    new FakeApprovalChildCommands(directory, f.acquisition).install();
-    const output = join(directory, 'output');
-    const gha = join(directory, 'gha');
-    const run = Bun.spawnSync({
-      cmd: [process.execPath, prepareCli],
-      cwd: directory,
-      env: {
-        ...fakeCliEnvironment(join(directory, 'bin')),
-        REPO: f.source.repository,
-        VERSION: f.version,
-        GITHUB_SHA: f.input.executionRevision,
-        GITHUB_RUN_ATTEMPT: '2',
-        OUTPUT_DIR: output,
-        GITHUB_OUTPUT: gha,
-        SOURCE_OUTPUTS_JSON: JSON.stringify({ source: f.source }),
-        SELECTION_JSON: undefined,
-        EXPECTED_APPROVAL_SHA256: hash(f.payload),
-        VERIFIED_PUSH_BEFORE_SHA: 'c'.repeat(40),
-      },
-    });
-    expect(run.stderr.toString()).toBe('');
-    expect(run.exitCode).toBe(0);
-    expect(readFileSync(join(output, 'approval.tar.gz'))).toEqual(Buffer.from(f.payload));
-    expect(readFileSync(join(output, 'promotion.json'), 'utf8')).toBe(
-      f.acquisition.promotionRaw ?? ''
-    );
-    expect(readFileSync(gha, 'utf8')).toContain(`approved_run_id=10\n`);
-    expect(readFileSync(gha, 'utf8')).toContain(
-      `approval_execution_revision=${f.receipt.workflowRevision}\n`
-    );
-    expect(readFileSync(gha, 'utf8')).toContain(`assets_id=2\n`);
-    expect(readFileSync(gha, 'utf8')).toContain('qualification_json={"current":');
-    expect(readFileSync(join(output, 'assets/SHA256SUMS'), 'utf8')).toContain(
-      'promotion-approval.tar.gz'
-    );
-    const expectedRaw = readFileSync(join(output, 'expected-release.json'), 'utf8');
-    expect(readFileSync(gha, 'utf8')).toContain(`expected_release_sha256=${hash(expectedRaw)}\n`);
-    expect(
-      JSON.parse(readFileSync(join(output, 'qualification-current.json'), 'utf8')).source
-        .pushBeforeSha
-    ).toBeUndefined();
-    const changed = Bun.spawnSync({
-      cmd: [process.execPath, prepareCli],
-      cwd: directory,
-      env: {
-        ...fakeCliEnvironment(join(directory, 'bin')),
-        REPO: f.source.repository,
-        VERSION: f.version,
-        GITHUB_SHA: f.input.executionRevision,
-        GITHUB_RUN_ATTEMPT: '2',
-        OUTPUT_DIR: join(directory, 'changed-output'),
-        GITHUB_OUTPUT: gha,
-        SELECTION_JSON: JSON.stringify({ source: f.source }),
-        EXPECTED_APPROVAL_SHA256: hash(f.payload),
-        FAKE_RUN_NUMBER: '99',
-      },
-    });
-    expect(changed.exitCode).toBe(1);
-    expect(changed.stderr.toString()).toContain('Frozen CI identity mismatch');
-  } finally {
-    removeTreeWithRetry(directory);
-  }
+  const directory = makeDir('fix-canary-approval-acquisition-prepare-cli-');
+  new FakeApprovalChildCommands(directory, f.acquisition).install();
+  const output = join(directory, 'output');
+  const gha = join(directory, 'gha');
+  const run = Bun.spawnSync({
+    cmd: [process.execPath, prepareCli],
+    cwd: directory,
+    env: {
+      ...fakeCliEnvironment(join(directory, 'bin')),
+      REPO: f.source.repository,
+      VERSION: f.version,
+      GITHUB_SHA: f.input.executionRevision,
+      GITHUB_RUN_ATTEMPT: '2',
+      OUTPUT_DIR: output,
+      GITHUB_OUTPUT: gha,
+      SOURCE_OUTPUTS_JSON: JSON.stringify({ source: f.source }),
+      SELECTION_JSON: undefined,
+      EXPECTED_APPROVAL_SHA256: hash(f.payload),
+      VERIFIED_PUSH_BEFORE_SHA: 'c'.repeat(40),
+    },
+  });
+  expect(run.stderr.toString()).toBe('');
+  expect(run.exitCode).toBe(0);
+  expect(readFileSync(join(output, 'approval.tar.gz'))).toEqual(Buffer.from(f.payload));
+  expect(readFileSync(join(output, 'promotion.json'), 'utf8')).toBe(
+    f.acquisition.promotionRaw ?? ''
+  );
+  expect(readFileSync(gha, 'utf8')).toContain(`approved_run_id=10\n`);
+  expect(readFileSync(gha, 'utf8')).toContain(
+    `approval_execution_revision=${f.receipt.workflowRevision}\n`
+  );
+  expect(readFileSync(gha, 'utf8')).toContain(`assets_id=2\n`);
+  expect(readFileSync(gha, 'utf8')).toContain('qualification_json={"current":');
+  expect(readFileSync(join(output, 'assets/SHA256SUMS'), 'utf8')).toContain(
+    'promotion-approval.tar.gz'
+  );
+  const expectedRaw = readFileSync(join(output, 'expected-release.json'), 'utf8');
+  expect(readFileSync(gha, 'utf8')).toContain(`expected_release_sha256=${hash(expectedRaw)}\n`);
+  expect(
+    JSON.parse(readFileSync(join(output, 'qualification-current.json'), 'utf8')).source
+      .pushBeforeSha
+  ).toBeUndefined();
+  const changed = Bun.spawnSync({
+    cmd: [process.execPath, prepareCli],
+    cwd: directory,
+    env: {
+      ...fakeCliEnvironment(join(directory, 'bin')),
+      REPO: f.source.repository,
+      VERSION: f.version,
+      GITHUB_SHA: f.input.executionRevision,
+      GITHUB_RUN_ATTEMPT: '2',
+      OUTPUT_DIR: join(directory, 'changed-output'),
+      GITHUB_OUTPUT: gha,
+      SELECTION_JSON: JSON.stringify({ source: f.source }),
+      EXPECTED_APPROVAL_SHA256: hash(f.payload),
+      FAKE_RUN_NUMBER: '99',
+    },
+  });
+  expect(changed.exitCode).toBe(1);
+  expect(changed.stderr.toString()).toContain('Frozen CI identity mismatch');
 });
 test('default prepare CLI publisher pin refuses a fresh CI origin and produces no approval', () => {
   const f = fixture();
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-pin-cli-'));
-  try {
-    new FakeApprovalChildCommands(directory, f.acquisition).install();
-    const run = Bun.spawnSync({
-      cmd: [process.execPath, prepareCli],
-      cwd: directory,
-      env: {
-        ...fakeCliEnvironment(join(directory, 'bin')),
-        REPO: f.source.repository,
-        VERSION: f.version,
-        GITHUB_SHA: f.input.executionRevision,
-        GITHUB_RUN_ATTEMPT: '2',
-        OUTPUT_DIR: join(directory, 'output'),
-        GITHUB_OUTPUT: join(directory, 'gha'),
-        SELECTION_JSON: JSON.stringify({ source: f.source }),
-        EXPECTED_APPROVAL_SHA256: '0'.repeat(64),
-      },
-    });
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr.toString()).toContain('refusing new approval');
-    expect(() => readFileSync(join(directory, 'output/approval.tar.gz'))).toThrow();
-  } finally {
-    removeTreeWithRetry(directory);
-  }
+  const directory = makeDir('fix-canary-approval-acquisition-pin-cli-');
+  new FakeApprovalChildCommands(directory, f.acquisition).install();
+  const run = Bun.spawnSync({
+    cmd: [process.execPath, prepareCli],
+    cwd: directory,
+    env: {
+      ...fakeCliEnvironment(join(directory, 'bin')),
+      REPO: f.source.repository,
+      VERSION: f.version,
+      GITHUB_SHA: f.input.executionRevision,
+      GITHUB_RUN_ATTEMPT: '2',
+      OUTPUT_DIR: join(directory, 'output'),
+      GITHUB_OUTPUT: join(directory, 'gha'),
+      SELECTION_JSON: JSON.stringify({ source: f.source }),
+      EXPECTED_APPROVAL_SHA256: '0'.repeat(64),
+    },
+  });
+  expect(run.exitCode).toBe(1);
+  expect(run.stderr.toString()).toContain('refusing new approval');
+  expect(() => readFileSync(join(directory, 'output/approval.tar.gz'))).toThrow();
 });
 test('default stage CLI copies original files and metadata with the frozen builder time', async () => {
   const f = fixture();
   const prepared = await prepareCanaryApproval(f.input, new FakeApprovalServices(f.acquisition));
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-stage-cli-'));
-  try {
-    const approvalDir = join(directory, 'approval');
-    const assetDir = join(directory, 'assets');
-    const stageDir = join(directory, 'staged');
-    mkdirSync(approvalDir);
-    mkdirSync(assetDir);
-    writeFileSync(join(approvalDir, 'promotion.json'), prepared.promotionRaw);
-    writeFileSync(join(approvalDir, 'promotion-checksums.tar.gz'), f.acquisition.checksumsBundle);
-    writeFileSync(join(approvalDir, 'approval.tar.gz'), prepared.approvalPayload);
-    const manifestPath = join(directory, 'original-manifest.json');
-    writeFileSync(manifestPath, f.acquisition.manifestRaw);
-    for (const file of f.manifest.files)
-      writeFileSync(join(assetDir, file.path.replace('release-assets/', '')), f.bytes);
-    const env = {
-      ...process.env,
-      APPROVAL_DIR: approvalDir,
-      ASSET_DIR: assetDir,
-      STAGE_DIR: stageDir,
-      MANIFEST_PATH: manifestPath,
-      REPO: f.source.repository,
-      SOURCE_SHA: f.source.sourceSha,
-      EXPECTED_APPROVAL_SHA256: prepared.payloadSha256,
-      EXPECTED_RELEASE_SHA256: prepared.expectedSha256,
-    };
-    const run = Bun.spawnSync({ cmd: [process.execPath, stageCli], env });
-    expect(run.stderr.toString()).toBe('');
-    expect(run.exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(join(stageDir, 'canary-manifest.json'), 'utf8')).builtAt).toBe(
-      f.receipt.distribution.builtAt
-    );
-    expect(readFileSync(join(stageDir, 'promotion-approval.tar.gz'))).toEqual(
-      Buffer.from(prepared.approvalPayload)
-    );
-    writeFileSync(manifestPath, `${f.acquisition.manifestRaw}\n`);
-    const mismatch = Bun.spawnSync({ cmd: [process.execPath, stageCli], env });
-    expect(mismatch.exitCode).toBe(1);
-    expect(mismatch.stderr.toString()).toContain('Mixed distribution manifest');
-  } finally {
-    removeTreeWithRetry(directory);
-  }
+  const directory = makeDir('fix-canary-approval-acquisition-stage-cli-');
+  const approvalDir = join(directory, 'approval');
+  const assetDir = join(directory, 'assets');
+  const stageDir = join(directory, 'staged');
+  mkdirSync(approvalDir);
+  mkdirSync(assetDir);
+  writeFileSync(join(approvalDir, 'promotion.json'), prepared.promotionRaw);
+  writeFileSync(join(approvalDir, 'promotion-checksums.tar.gz'), f.acquisition.checksumsBundle);
+  writeFileSync(join(approvalDir, 'approval.tar.gz'), prepared.approvalPayload);
+  const manifestPath = join(directory, 'original-manifest.json');
+  writeFileSync(manifestPath, f.acquisition.manifestRaw);
+  for (const file of f.manifest.files)
+    writeFileSync(join(assetDir, file.path.replace('release-assets/', '')), f.bytes);
+  const env = {
+    ...process.env,
+    APPROVAL_DIR: approvalDir,
+    ASSET_DIR: assetDir,
+    STAGE_DIR: stageDir,
+    MANIFEST_PATH: manifestPath,
+    REPO: f.source.repository,
+    SOURCE_SHA: f.source.sourceSha,
+    EXPECTED_APPROVAL_SHA256: prepared.payloadSha256,
+    EXPECTED_RELEASE_SHA256: prepared.expectedSha256,
+  };
+  const run = Bun.spawnSync({ cmd: [process.execPath, stageCli], env });
+  expect(run.stderr.toString()).toBe('');
+  expect(run.exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(join(stageDir, 'canary-manifest.json'), 'utf8')).builtAt).toBe(
+    f.receipt.distribution.builtAt
+  );
+  expect(readFileSync(join(stageDir, 'promotion-approval.tar.gz'))).toEqual(
+    Buffer.from(prepared.approvalPayload)
+  );
+  writeFileSync(manifestPath, `${f.acquisition.manifestRaw}\n`);
+  const mismatch = Bun.spawnSync({ cmd: [process.execPath, stageCli], env });
+  expect(mismatch.exitCode).toBe(1);
+  expect(mismatch.stderr.toString()).toContain('Mixed distribution manifest');
 });
 
 test('acquisition authentication failure stops before qualification', async () => {
@@ -688,37 +677,33 @@ test.each([
   'default prepare CLI preserves safe $script refusal: $expected',
   ({ script, reason, expected }) => {
     const f = fixture();
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-child-reason-'));
+    const directory = makeDir('fix-canary-approval-acquisition-child-reason-');
     const token = 'ghp_supersecretDoNotExpose012345678901234567';
-    try {
-      new FakeApprovalChildCommands(directory, f.acquisition, {
-        script,
-        stdout: `Authorization: Bearer ${token}\n`,
-        stderr: `${reason}\nraw transport Authorization: Bearer ${token}\n`,
-      }).install();
-      const run = Bun.spawnSync({
-        cmd: [process.execPath, prepareCli],
-        cwd: directory,
-        env: {
-          ...fakeCliEnvironment(join(directory, 'bin')),
-          REPO: f.source.repository,
-          VERSION: f.version,
-          GITHUB_SHA: f.input.executionRevision,
-          GITHUB_RUN_ATTEMPT: '2',
-          OUTPUT_DIR: join(directory, 'output'),
-          GITHUB_OUTPUT: join(directory, 'gha'),
-          SELECTION_JSON: JSON.stringify({ source: f.source }),
-          EXPECTED_APPROVAL_SHA256: undefined,
-        },
-      });
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr.toString()).toContain(expected);
-      expect(run.stderr.toString()).not.toContain(token);
-      expect(run.stdout.toString()).not.toContain(token);
-      expect(run.stderr.toString()).not.toContain('raw transport');
-    } finally {
-      removeTreeWithRetry(directory);
-    }
+    new FakeApprovalChildCommands(directory, f.acquisition, {
+      script,
+      stdout: `Authorization: Bearer ${token}\n`,
+      stderr: `${reason}\nraw transport Authorization: Bearer ${token}\n`,
+    }).install();
+    const run = Bun.spawnSync({
+      cmd: [process.execPath, prepareCli],
+      cwd: directory,
+      env: {
+        ...fakeCliEnvironment(join(directory, 'bin')),
+        REPO: f.source.repository,
+        VERSION: f.version,
+        GITHUB_SHA: f.input.executionRevision,
+        GITHUB_RUN_ATTEMPT: '2',
+        OUTPUT_DIR: join(directory, 'output'),
+        GITHUB_OUTPUT: join(directory, 'gha'),
+        SELECTION_JSON: JSON.stringify({ source: f.source }),
+        EXPECTED_APPROVAL_SHA256: undefined,
+      },
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr.toString()).toContain(expected);
+    expect(run.stderr.toString()).not.toContain(token);
+    expect(run.stdout.toString()).not.toContain(token);
+    expect(run.stderr.toString()).not.toContain('raw transport');
   }
 );
 

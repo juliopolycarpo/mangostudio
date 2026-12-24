@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import type { GhCommandResult } from '../lib/canary-github';
@@ -11,10 +10,12 @@ import {
   type CanaryReleasePublisherClient,
   publishVerifiedCanaryRelease,
 } from '../lib/canary-release-publisher';
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const installFakeCli = useFakeCli();
+
+const makeDir = useScratchDirs();
 
 const REPOSITORY = 'owner/repo';
 const SOURCE = 'a'.repeat(40);
@@ -446,65 +447,61 @@ function httpJson(body: unknown): string {
   return `HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(body)}`;
 }
 test.each([true, false])('CLI pins same-run plan digest before gh reads; valid=%s', (valid) => {
-  const directory = mkdtempSync(join(tmpdir(), 'canary-publisher-cli-'));
-  try {
-    const { expected } = fixture();
-    const raw = JSON.stringify(expected);
-    const planPath = join(directory, 'expected.json');
-    writeFileSync(planPath, raw);
-    installFakeCli(directory, 'gh', fakeGhExecutable);
-    const responses: Record<string, { exitCode: number; stdout: string }> = {};
-    responses[JSON.stringify(['api', '--include', `repos/${REPOSITORY}/releases/tags/${TAG}`])] = {
-      exitCode: 0,
-      stdout: httpJson(releaseRecord(false)),
-    };
-    responses[JSON.stringify(['api', '--include', `repos/${REPOSITORY}/git/ref/tags/${TAG}`])] = {
-      exitCode: 0,
-      stdout: httpJson({ object: { type: 'commit', sha: SOURCE } }),
-    };
-    responses[
-      JSON.stringify([
-        'api',
-        '--paginate',
-        '--slurp',
-        `repos/${REPOSITORY}/releases/1/assets?per_page=100`,
-      ])
-    ] = {
-      exitCode: 0,
-      stdout: JSON.stringify([
-        expected.assets.map((asset, index) => ({
-          id: index + 1,
-          name: asset.name,
-          size: asset.size,
-          digest: `sha256:${asset.sha256}`,
-          state: 'uploaded',
-        })),
-      ]),
-    };
-    const responsesPath = join(directory, 'responses.json');
-    writeFileSync(responsesPath, JSON.stringify(responses));
-    const trace = join(directory, 'trace');
-    const proc = Bun.spawnSync(['bun', './scripts/release/publish-canary.ts'], {
-      env: {
-        ...fakeCliEnvironment(directory),
-        EXPECTED_RELEASE: planPath,
-        EXPECTED_RELEASE_SHA256: valid ? sha256(Buffer.from(raw)) : 'f'.repeat(64),
-        ASSET_DIR: join(directory, 'intentionally-absent-assets'),
-        REPO: REPOSITORY,
-        FAKE_GH_RESPONSES: responsesPath,
-        FAKE_GH_TRACE: trace,
-      },
-    });
-    expect(proc.exitCode).toBe(valid ? 0 : 1);
-    if (valid) {
-      expect(JSON.parse(proc.stdout.toString()).outcome).toBe('noop');
-      expect(readFileSync(trace, 'utf8').trim().split('\n')).toHaveLength(3);
-    } else {
-      expect(proc.stderr.toString()).toContain('Expected release plan SHA256');
-      expect(existsSync(trace)).toBe(false);
-    }
-  } finally {
-    removeTreeWithRetry(directory);
+  const directory = makeDir('canary-publisher-cli-');
+  const { expected } = fixture();
+  const raw = JSON.stringify(expected);
+  const planPath = join(directory, 'expected.json');
+  writeFileSync(planPath, raw);
+  installFakeCli(directory, 'gh', fakeGhExecutable);
+  const responses: Record<string, { exitCode: number; stdout: string }> = {};
+  responses[JSON.stringify(['api', '--include', `repos/${REPOSITORY}/releases/tags/${TAG}`])] = {
+    exitCode: 0,
+    stdout: httpJson(releaseRecord(false)),
+  };
+  responses[JSON.stringify(['api', '--include', `repos/${REPOSITORY}/git/ref/tags/${TAG}`])] = {
+    exitCode: 0,
+    stdout: httpJson({ object: { type: 'commit', sha: SOURCE } }),
+  };
+  responses[
+    JSON.stringify([
+      'api',
+      '--paginate',
+      '--slurp',
+      `repos/${REPOSITORY}/releases/1/assets?per_page=100`,
+    ])
+  ] = {
+    exitCode: 0,
+    stdout: JSON.stringify([
+      expected.assets.map((asset, index) => ({
+        id: index + 1,
+        name: asset.name,
+        size: asset.size,
+        digest: `sha256:${asset.sha256}`,
+        state: 'uploaded',
+      })),
+    ]),
+  };
+  const responsesPath = join(directory, 'responses.json');
+  writeFileSync(responsesPath, JSON.stringify(responses));
+  const trace = join(directory, 'trace');
+  const proc = Bun.spawnSync(['bun', './scripts/release/publish-canary.ts'], {
+    env: {
+      ...fakeCliEnvironment(directory),
+      EXPECTED_RELEASE: planPath,
+      EXPECTED_RELEASE_SHA256: valid ? sha256(Buffer.from(raw)) : 'f'.repeat(64),
+      ASSET_DIR: join(directory, 'intentionally-absent-assets'),
+      REPO: REPOSITORY,
+      FAKE_GH_RESPONSES: responsesPath,
+      FAKE_GH_TRACE: trace,
+    },
+  });
+  expect(proc.exitCode).toBe(valid ? 0 : 1);
+  if (valid) {
+    expect(JSON.parse(proc.stdout.toString()).outcome).toBe('noop');
+    expect(readFileSync(trace, 'utf8').trim().split('\n')).toHaveLength(3);
+  } else {
+    expect(proc.stderr.toString()).toContain('Expected release plan SHA256');
+    expect(existsSync(trace)).toBe(false);
   }
 });
 

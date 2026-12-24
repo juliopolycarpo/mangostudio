@@ -1,23 +1,18 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import { parseLcovSummary } from './parse-lcov';
 
-const tempDirs: string[] = [];
+const makeDir = useScratchDirs();
 
 const writeTempFile = async (contents: string): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-lcov-'));
-  tempDirs.push(dir);
+  const dir = makeDir('mango-lcov-');
   const path = join(dir, 'lcov.info');
   await writeFile(path, contents, 'utf8');
   return path;
 };
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
 
 describe('parseLcovSummary', () => {
   it('summarizes line and function coverage across LCOV records', async () => {

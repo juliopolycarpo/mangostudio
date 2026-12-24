@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 
 import { fixtureHomeEnv, homeEnv } from '../lib/temp-home';
 import { testHomeEnv } from '../lib/test-home';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const directoryKeys = [
   'HOME',
@@ -27,20 +30,19 @@ describe('temporary home environment', () => {
   });
 
   it('confines inherited directory overrides in an actual child process', async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'mango-home-env-'));
+    const sandbox = makeDir('mango-home-env-');
     const home = join(sandbox, 'home');
     const external = join(sandbox, 'external');
     mkdirSync(home, { mode: 0o700 });
     mkdirSync(external);
     const ambient = { ...process.env };
     for (const key of directoryKeys) ambient[key] = external;
-    try {
-      for (const overrides of [fixtureHomeEnv(home), testHomeEnv(home, ambient)]) {
-        const child = Bun.spawn(
-          [
-            process.execPath,
-            '-e',
-            `
+    for (const overrides of [fixtureHomeEnv(home), testHomeEnv(home, ambient)]) {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `
           const { mkdirSync, writeFileSync } = require('node:fs');
           const { join } = require('node:path');
           const { homedir } = require('node:os');
@@ -51,25 +53,22 @@ describe('temporary home environment', () => {
           }
           console.log(JSON.stringify({ roots, home: homedir() }));
         `,
-          ],
-          { env: { ...ambient, ...overrides }, stdout: 'pipe', stderr: 'pipe' }
-        );
-        const [stdout, stderr, exit] = await Promise.all([
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-          child.exited,
-        ]);
-        expect(exit, stderr).toBe(0);
-        const report = JSON.parse(stdout);
-        expect(report.home).toBe(home);
-        for (const key of directoryKeys) {
-          const path = relative(home, report.roots[key]);
-          expect(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path), key).toBe(false);
-        }
-        expect(readdirSync(external)).toEqual([]);
+        ],
+        { env: { ...ambient, ...overrides }, stdout: 'pipe', stderr: 'pipe' }
+      );
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(exit, stderr).toBe(0);
+      const report = JSON.parse(stdout);
+      expect(report.home).toBe(home);
+      for (const key of directoryKeys) {
+        const path = relative(home, report.roots[key]);
+        expect(path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path), key).toBe(false);
       }
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
+      expect(readdirSync(external)).toEqual([]);
     }
   });
 });

@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { copyFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { useScratchDirs } from './support/scratch-dirs';
 import { hermeticTurboEnv } from './support/turbo-run';
 
 /** What one real `turbo run build --dry=json` says about the frontend build task. */
@@ -21,7 +21,7 @@ interface FrontendBuildPlan {
  * touches ROOT_DIR's own `.git`.
  */
 class GitCheckoutFixture {
-  readonly root = realpathSync(mkdtempSync(join(tmpdir(), 'mango-frontend-git-metadata-')));
+  readonly root = realpathSync(makeDir('mango-frontend-git-metadata-'));
 
   constructor() {
     mkdirSync(join(this.root, 'apps/frontend/src'), { recursive: true });
@@ -111,10 +111,6 @@ class GitCheckoutFixture {
     expect(task, 'expected @mangostudio/frontend#build in the fixture Turbo graph').toBeDefined();
     return { hash: task?.hash ?? '', inputs: task?.inputs ?? {} };
   }
-
-  dispose(): void {
-    rmSync(this.root, { recursive: true, force: true });
-  }
 }
 
 /** The hashed paths whose content differs between two plans, for a mismatch message. */
@@ -124,19 +120,11 @@ function differingInputs(before: FrontendBuildPlan, after: FrontendBuildPlan): s
     .sort();
 }
 
-const fixtures: GitCheckoutFixture[] = [];
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) fixture.dispose();
-});
-function checkout(): GitCheckoutFixture {
-  const fixture = new GitCheckoutFixture();
-  fixtures.push(fixture);
-  return fixture;
-}
+const makeDir = useScratchDirs();
 
 describe('frontend build task hash and git metadata', () => {
   test('ignores git index, ref and log churn that is not a source change', () => {
-    const fixture = checkout();
+    const fixture = new GitCheckoutFixture();
     const before = fixture.plan();
     // Touching a tracked file makes the next `git status` rewrite `.git/index`,
     // which is what a test running git in the checkout does mid-lane.
@@ -155,7 +143,7 @@ describe('frontend build task hash and git metadata', () => {
   });
 
   test('still hashes .git/info/exclude, which changes what the Tailwind scanner may read', () => {
-    const fixture = checkout();
+    const fixture = new GitCheckoutFixture();
     const before = fixture.plan();
     writeFileSync(join(fixture.root, '.git/info/exclude'), 'apps/frontend/src/generated\n');
     const after = fixture.plan();

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -11,6 +10,9 @@ import {
   treePaths,
 } from '../bench/runtime-requests';
 import { parseCandidate } from '../bench/runtime-session';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 describe('runtime-requests benchmark fixtures', () => {
   it('builds unique tree paths with the expected count and both directory shapes', () => {
@@ -44,22 +46,19 @@ describe('runtime-requests benchmark fixtures', () => {
   });
 
   it('prepares every scenario, writing its fixture and a batch size', async () => {
-    const scratch = await mkdtemp(join(tmpdir(), 'requests-bench-test-'));
-    try {
-      for (const scenario of REQUEST_SCENARIOS) {
-        const workload = await prepareWorkload(scenario, scratch, {
-          patternFiles: 400,
-          listFiles: 1_000,
-          payloadMiB: 1,
-        });
-        expect(workload.callsPerSample).toBeGreaterThan(0);
-      }
-      expect((await readFile(join(scratch, 'small.txt'), 'utf8')).length).toBeGreaterThanOrEqual(
-        1_024
-      );
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
+    const scratch = makeDir('requests-bench-test-');
+    for (const scenario of REQUEST_SCENARIOS) {
+      const workload = await prepareWorkload(scenario, scratch, {
+        patternFiles: 400,
+        listFiles: 1_000,
+        payloadMiB: 1,
+      });
+      expect(workload.callsPerSample).toBeGreaterThan(0);
     }
+    expect((await readFile(join(scratch, 'small.txt'), 'utf8')).length).toBeGreaterThanOrEqual(
+      1_024
+    );
+
     // About 1,400 small files across the scenarios; the list tree's shape
     // makes 1,000 its floor. On a loaded Windows runner the writes alone ran
     // past the 15 s default.

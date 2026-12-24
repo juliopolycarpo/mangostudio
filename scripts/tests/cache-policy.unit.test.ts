@@ -1,15 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { SCOPED_CACHE_FAMILIES } from '../ci/cache-families';
@@ -20,6 +10,7 @@ import { PROTOCOL_TRIGGER_FILES } from '../lib/protocol';
 import { RUST_WORKSPACE_PATHS } from '../lib/rust-lanes';
 import { evaluateWriteScope, runCompositeStep } from './support/cache-scoped-steps';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   extractJobBlock,
   extractJobBlocks,
@@ -37,6 +28,8 @@ import {
   parseWithInputs,
   workflowFiles,
 } from './support/workflow-files';
+
+const makeDir = useScratchDirs();
 
 const CACHE_ACTION_SHA = '55cc8345863c7cc4c66a329aec7e433d2d1c52a9';
 const EXPRESSION_START = '$' + '{{';
@@ -711,17 +704,7 @@ function jobEnv(file: string, job: string): Record<string, string> {
 }
 
 function withTempDir<T>(body: (dir: string) => Promise<T> | T): Promise<T> | T {
-  const dir = mkdtempSync(join(tmpdir(), 'cache-policy-'));
-  const cleanup = () => rmSync(dir, { recursive: true, force: true });
-  try {
-    const result = body(dir);
-    if (result instanceof Promise) return result.finally(cleanup);
-    cleanup();
-    return result;
-  } catch (error) {
-    cleanup();
-    throw error;
-  }
+  return body(makeDir('cache-policy-'));
 }
 
 describe('QA canonical Check evidence', () => {

@@ -6,14 +6,16 @@
  * This runs real Bun over a throwaway tree, so a Bun release that changes any
  * of it fails here rather than as a lane that quietly skips a file.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, it } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
 import { discoverTestFiles } from '../lib/test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 import { readPidFile, signalPid } from './support/signal-pid';
+
+const makeSuiteDir = useScratchDirs('all');
 
 const TEST_DIR = 'tests/unit';
 // One file per name and extension pattern Bun runs, in nested and flat places.
@@ -41,7 +43,7 @@ const FILE_NAMES = [
 let root = '';
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'mangostudio-shard-contract-'));
+  root = makeSuiteDir('mangostudio-shard-contract-');
   FILE_NAMES.forEach((name, position) => {
     const path = join(root, TEST_DIR, name);
     mkdirSync(dirname(path), { recursive: true });
@@ -52,8 +54,6 @@ beforeAll(() => {
   });
   writeFileSync(join(root, TEST_DIR, 'helper.ts'), 'export const helper = 1;\n');
 });
-
-afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 /** The files whose cases `bun test` reported, as the report spells them, in the order it ran them. */
 function reportedFiles(

@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { hermeticTurboEnv } from './support/turbo-run';
+
+const makeDir = useScratchDirs();
 
 const TURBO = join(import.meta.dir, '../../node_modules/.bin/turbo');
 const PROTOCOL_PACKAGE = '@mangostudio/protocol';
@@ -34,7 +36,7 @@ function buildHash(root: string): string {
 }
 
 function createProtocolFixture(): string {
-  const root = mkdtempSync(join(tmpdir(), 'mango-protocol-turbo-'));
+  const root = makeDir('mango-protocol-turbo-');
   const protocol = join(root, 'packages/protocol');
   mkdirSync(join(protocol, 'src'), { recursive: true });
   mkdirSync(join(root, 'spec/schema/1'), { recursive: true });
@@ -74,13 +76,9 @@ describe('protocol Turbo build cache inputs', () => {
       ['LICENSE', 'Apache-2.0\n'],
     ]) {
       const root = createProtocolFixture();
-      try {
-        const baseline = buildHash(root);
-        writeFileSync(join(root, path), contents);
-        expect(buildHash(root), path).not.toBe(baseline);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      const baseline = buildHash(root);
+      writeFileSync(join(root, path), contents);
+      expect(buildHash(root), path).not.toBe(baseline);
     }
   });
 });

@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { scanCrateInputs } from '../lib/crate-inputs';
@@ -23,6 +22,9 @@ import {
   rustTestInputFiles,
 } from '../lib/rust-workspace-lane';
 import { withTurboForce } from '../lib/test';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 // A pass stamp skips a task that already passed with the same inputs. The
 // failure that matters is a stamp that says "passed" for inputs that were never
@@ -32,12 +34,8 @@ let root: string;
 let stampDir: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'mango-pass-stamp-'));
+  root = makeDir('mango-pass-stamp-');
   stampDir = join(root, PASS_STAMP_DIR);
-});
-
-afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
 });
 
 function writeInput(path: string, content: string): void {

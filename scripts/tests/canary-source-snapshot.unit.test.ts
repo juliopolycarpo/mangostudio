@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { CanarySource } from '../lib/canary-source';
@@ -12,10 +11,12 @@ import {
   resolveCanarySourceSnapshot,
   writeCanarySourceSnapshot,
 } from '../lib/canary-source-snapshot';
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const installFakeCli = useFakeCli();
+
+const makeDir = useScratchDirs();
 
 const REPO = 'owner/repo';
 const BASE = `repos/${REPO}`;
@@ -563,99 +564,95 @@ if (!response) {
 process.stdout.write(response);
 `;
 test.each([false, true])('CLI recovery=%s freezes source before checkout', (recovery) => {
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-snapshot-cli-'));
-  try {
-    const responses: Record<string, string> = {};
-    const response = (path: string, body: unknown) => {
-      responses[JSON.stringify(['api', '--include', path])] =
-        `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(body)}`;
-    };
-    response(BASE, { id: 1, full_name: REPO });
-    response(`${BASE}/actions/workflows/canary.yml`, {
-      id: 20,
-      path: '.github/workflows/canary.yml',
-      state: 'active',
-    });
-    response(`${BASE}/actions/workflows/ci.yml`, {
-      id: 5,
-      path: '.github/workflows/ci.yml',
-      state: 'active',
-    });
-    const attempt = recovery ? 3 : 1;
-    response(`${BASE}/actions/runs/200/attempts/${attempt}`, canaryRun(attempt));
-    response(`${BASE}/actions/runs/10/attempts/1`, ciRun());
-    responses[
-      JSON.stringify([
-        'api',
-        '--paginate',
-        '--slurp',
-        `${BASE}/actions/runs/200/jobs?filter=all&per_page=30`,
-      ])
-    ] = JSON.stringify([{ total_count: 1, jobs: [sourceJob(1, 'pending')] }]);
-    responses[
-      JSON.stringify([
-        'api',
-        '--paginate',
-        '--slurp',
-        `${BASE}/actions/workflows/5/runs?branch=main&event=push&status=success&per_page=100&created=>=${REQUEST_WINDOW_PLACEHOLDER}`,
-      ])
-    ] = JSON.stringify([
-      { total_count: 1, workflow_runs: [ciRun({ created_at: isoSecondsBeforeNow(DAY_MS) })] },
-    ]);
-    const responsesPath = join(directory, 'responses.json');
-    writeFileSync(responsesPath, JSON.stringify(responses));
-    installFakeCli(directory, 'gh', fakeSnapshotGh);
-    const trace = join(directory, 'trace');
-    const selectionPath = join(directory, 'selection.json');
-    const snapshotPath = join(directory, 'snapshot', 'source.json');
-    const outputs = join(directory, 'outputs');
-    const env = {
-      ...fakeCliEnvironment(directory),
-      REPO,
-      GITHUB_RUN_ID: '200',
-      GITHUB_RUN_ATTEMPT: String(attempt),
-      RECOVER_SOURCE_RUN_ID: recovery ? '10' : '',
-      RECOVER_SOURCE_ATTEMPT: recovery ? '1' : '',
-      RECOVER_APPROVAL_SHA256: recovery ? '4'.repeat(64) : '',
-      GITHUB_SHA: EXECUTION,
-      SELECTION_PATH: selectionPath,
-      SNAPSHOT_PATH: snapshotPath,
-      GITHUB_OUTPUT: outputs,
-      FAKE_TRACE: trace,
-      FAKE_RESPONSES: responsesPath,
-    };
-    const resolved = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'resolve'], {
-      env,
-    });
-    expect(resolved.stderr.toString()).toBe('');
-    expect(resolved.exitCode).toBe(0);
-    expect(existsSync(snapshotPath)).toBe(false);
-    expect(JSON.parse(readFileSync(selectionPath, 'utf8')).source).toEqual(selected);
-    const callsBefore = readFileSync(trace, 'utf8');
-    if (recovery) {
-      expect(callsBefore).not.toContain('/jobs?');
-      expect(callsBefore).not.toContain('/artifacts?');
-      expect(callsBefore).not.toContain('/runs?');
-      expect(readFileSync(outputs, 'utf8')).toContain(`expected_approval_sha256=${'4'.repeat(64)}`);
-    }
-    const written = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'write'], {
-      env: { ...env, SOURCE_SHA: SHA, VERSION, CHANNEL: 'canary' },
-    });
-    expect(written.stderr.toString()).toBe('');
-    expect(written.exitCode).toBe(0);
-    expect(JSON.parse(readFileSync(snapshotPath, 'utf8'))).toEqual({
-      schemaVersion: 1,
-      source: selected,
-      version: VERSION,
-      channel: 'canary',
-      executionRevision: EXECUTION,
-    });
-    expect(readFileSync(trace, 'utf8')).toBe(callsBefore);
-    expect(readFileSync(outputs, 'utf8')).toContain(`sha=${SHA}`);
-    expect(readFileSync(outputs, 'utf8')).toContain(`version=${VERSION}`);
-  } finally {
-    removeTreeWithRetry(directory);
+  const directory = makeDir('fix-canary-approval-acquisition-snapshot-cli-');
+  const responses: Record<string, string> = {};
+  const response = (path: string, body: unknown) => {
+    responses[JSON.stringify(['api', '--include', path])] =
+      `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(body)}`;
+  };
+  response(BASE, { id: 1, full_name: REPO });
+  response(`${BASE}/actions/workflows/canary.yml`, {
+    id: 20,
+    path: '.github/workflows/canary.yml',
+    state: 'active',
+  });
+  response(`${BASE}/actions/workflows/ci.yml`, {
+    id: 5,
+    path: '.github/workflows/ci.yml',
+    state: 'active',
+  });
+  const attempt = recovery ? 3 : 1;
+  response(`${BASE}/actions/runs/200/attempts/${attempt}`, canaryRun(attempt));
+  response(`${BASE}/actions/runs/10/attempts/1`, ciRun());
+  responses[
+    JSON.stringify([
+      'api',
+      '--paginate',
+      '--slurp',
+      `${BASE}/actions/runs/200/jobs?filter=all&per_page=30`,
+    ])
+  ] = JSON.stringify([{ total_count: 1, jobs: [sourceJob(1, 'pending')] }]);
+  responses[
+    JSON.stringify([
+      'api',
+      '--paginate',
+      '--slurp',
+      `${BASE}/actions/workflows/5/runs?branch=main&event=push&status=success&per_page=100&created=>=${REQUEST_WINDOW_PLACEHOLDER}`,
+    ])
+  ] = JSON.stringify([
+    { total_count: 1, workflow_runs: [ciRun({ created_at: isoSecondsBeforeNow(DAY_MS) })] },
+  ]);
+  const responsesPath = join(directory, 'responses.json');
+  writeFileSync(responsesPath, JSON.stringify(responses));
+  installFakeCli(directory, 'gh', fakeSnapshotGh);
+  const trace = join(directory, 'trace');
+  const selectionPath = join(directory, 'selection.json');
+  const snapshotPath = join(directory, 'snapshot', 'source.json');
+  const outputs = join(directory, 'outputs');
+  const env = {
+    ...fakeCliEnvironment(directory),
+    REPO,
+    GITHUB_RUN_ID: '200',
+    GITHUB_RUN_ATTEMPT: String(attempt),
+    RECOVER_SOURCE_RUN_ID: recovery ? '10' : '',
+    RECOVER_SOURCE_ATTEMPT: recovery ? '1' : '',
+    RECOVER_APPROVAL_SHA256: recovery ? '4'.repeat(64) : '',
+    GITHUB_SHA: EXECUTION,
+    SELECTION_PATH: selectionPath,
+    SNAPSHOT_PATH: snapshotPath,
+    GITHUB_OUTPUT: outputs,
+    FAKE_TRACE: trace,
+    FAKE_RESPONSES: responsesPath,
+  };
+  const resolved = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'resolve'], {
+    env,
+  });
+  expect(resolved.stderr.toString()).toBe('');
+  expect(resolved.exitCode).toBe(0);
+  expect(existsSync(snapshotPath)).toBe(false);
+  expect(JSON.parse(readFileSync(selectionPath, 'utf8')).source).toEqual(selected);
+  const callsBefore = readFileSync(trace, 'utf8');
+  if (recovery) {
+    expect(callsBefore).not.toContain('/jobs?');
+    expect(callsBefore).not.toContain('/artifacts?');
+    expect(callsBefore).not.toContain('/runs?');
+    expect(readFileSync(outputs, 'utf8')).toContain(`expected_approval_sha256=${'4'.repeat(64)}`);
   }
+  const written = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'write'], {
+    env: { ...env, SOURCE_SHA: SHA, VERSION, CHANNEL: 'canary' },
+  });
+  expect(written.stderr.toString()).toBe('');
+  expect(written.exitCode).toBe(0);
+  expect(JSON.parse(readFileSync(snapshotPath, 'utf8'))).toEqual({
+    schemaVersion: 1,
+    source: selected,
+    version: VERSION,
+    channel: 'canary',
+    executionRevision: EXECUTION,
+  });
+  expect(readFileSync(trace, 'utf8')).toBe(callsBefore);
+  expect(readFileSync(outputs, 'utf8')).toContain(`sha=${SHA}`);
+  expect(readFileSync(outputs, 'utf8')).toContain(`version=${VERSION}`);
 });
 
 test('missing named current source job is not permission to query latest CI', async () => {
@@ -668,53 +665,49 @@ test('missing named current source job is not permission to query latest CI', as
 });
 
 test('CLI rejects an extra whitespace-only ZIP member instead of trimming it away', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'fix-canary-approval-acquisition-snapshot-zip-'));
-  try {
-    const { deps, raw } = restoredFixture();
-    const responses: Record<string, string> = {};
-    for (const [path, response] of deps.values)
-      responses[JSON.stringify(['api', '--include', path])] =
-        `HTTP/2.0 ${response.status} Status\r\n\r\n${JSON.stringify(response.body)}`;
-    for (const [pageKey, values] of deps.pages) {
-      const separator = pageKey.lastIndexOf('|');
-      const path = pageKey.slice(0, separator);
-      const key = pageKey.slice(separator + 1);
-      responses[JSON.stringify(['api', '--paginate', '--slurp', path])] = JSON.stringify([
-        { total_count: values.length, [key]: values },
-      ]);
-    }
-    for (const [path, response] of deps.binaries)
-      responses[JSON.stringify(['api', '--include', path])] =
-        `HTTP/2.0 ${response.status} Status\r\n\r\n${Buffer.from(response.body).toString()}`;
-    const responsePath = join(directory, 'responses.json');
-    writeFileSync(responsePath, JSON.stringify(responses));
-    installFakeCli(directory, 'gh', fakeSnapshotGh);
-    installFakeCli(
-      directory,
-      'unzip',
-      `#!/usr/bin/env bun\nconst args=process.argv.slice(2);if(args[0]==='-Z1')process.stdout.write('source.json\\n \\n');else if(args[0]==='-p'&&args[2]==='source.json')process.stdout.write(process.env.FAKE_SNAPSHOT_RAW);else process.exit(99);\n`
-    );
-    const result = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'resolve'], {
-      env: {
-        ...fakeCliEnvironment(directory),
-        REPO,
-        GITHUB_RUN_ID: '200',
-        GITHUB_RUN_ATTEMPT: '3',
-        GITHUB_SHA: EXECUTION,
-        SELECTION_PATH: join(directory, 'selection.json'),
-        SNAPSHOT_PATH: join(directory, 'source.json'),
-        GITHUB_OUTPUT: join(directory, 'outputs'),
-        FAKE_RESPONSES: responsePath,
-        FAKE_TRACE: join(directory, 'trace'),
-        FAKE_SNAPSHOT_RAW: raw,
-      },
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.stderr.toString()).toContain('expected sole source.json');
-    expect(existsSync(join(directory, 'selection.json'))).toBe(false);
-  } finally {
-    removeTreeWithRetry(directory);
+  const directory = makeDir('fix-canary-approval-acquisition-snapshot-zip-');
+  const { deps, raw } = restoredFixture();
+  const responses: Record<string, string> = {};
+  for (const [path, response] of deps.values)
+    responses[JSON.stringify(['api', '--include', path])] =
+      `HTTP/2.0 ${response.status} Status\r\n\r\n${JSON.stringify(response.body)}`;
+  for (const [pageKey, values] of deps.pages) {
+    const separator = pageKey.lastIndexOf('|');
+    const path = pageKey.slice(0, separator);
+    const key = pageKey.slice(separator + 1);
+    responses[JSON.stringify(['api', '--paginate', '--slurp', path])] = JSON.stringify([
+      { total_count: values.length, [key]: values },
+    ]);
   }
+  for (const [path, response] of deps.binaries)
+    responses[JSON.stringify(['api', '--include', path])] =
+      `HTTP/2.0 ${response.status} Status\r\n\r\n${Buffer.from(response.body).toString()}`;
+  const responsePath = join(directory, 'responses.json');
+  writeFileSync(responsePath, JSON.stringify(responses));
+  installFakeCli(directory, 'gh', fakeSnapshotGh);
+  installFakeCli(
+    directory,
+    'unzip',
+    `#!/usr/bin/env bun\nconst args=process.argv.slice(2);if(args[0]==='-Z1')process.stdout.write('source.json\\n \\n');else if(args[0]==='-p'&&args[2]==='source.json')process.stdout.write(process.env.FAKE_SNAPSHOT_RAW);else process.exit(99);\n`
+  );
+  const result = Bun.spawnSync(['bun', './scripts/ci/freeze-canary-source.ts', 'resolve'], {
+    env: {
+      ...fakeCliEnvironment(directory),
+      REPO,
+      GITHUB_RUN_ID: '200',
+      GITHUB_RUN_ATTEMPT: '3',
+      GITHUB_SHA: EXECUTION,
+      SELECTION_PATH: join(directory, 'selection.json'),
+      SNAPSHOT_PATH: join(directory, 'source.json'),
+      GITHUB_OUTPUT: join(directory, 'outputs'),
+      FAKE_RESPONSES: responsePath,
+      FAKE_TRACE: join(directory, 'trace'),
+      FAKE_SNAPSHOT_RAW: raw,
+    },
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.stderr.toString()).toContain('expected sole source.json');
+  expect(existsSync(join(directory, 'selection.json'))).toBe(false);
 });
 
 test('restored selection keeps its frozen CI workflow ID when current workflow registration changes', async () => {

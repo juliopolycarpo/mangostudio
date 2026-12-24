@@ -1,13 +1,11 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -33,8 +31,10 @@ import {
 import type { AotOrderCompileOptions } from '../lib/build';
 import { ROOT_DIR } from '../lib/config';
 import { captureCommand } from '../lib/exec';
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { isAlive } from './support/process-liveness';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const FAKE_HUB = join(import.meta.dir, 'support', 'fake-recording-hub.ts');
 const FAKE_RUNTIME_SOURCE = '#!/usr/bin/env bun\nsetInterval(() => undefined, 1000);\n';
@@ -107,11 +107,7 @@ describe.skipIf(process.platform === 'win32')('placeRuntimeBeside', () => {
   let workDir: string;
 
   beforeEach(() => {
-    workDir = mkdtempSync(join(tmpdir(), 'aot-order-runtime-'));
-  });
-
-  afterEach(() => {
-    rmSync(workDir, { recursive: true, force: true });
+    workDir = makeDir('aot-order-runtime-');
   });
 
   test('copies the runtime next to the hub under the name the hub looks for, executable', () => {
@@ -154,11 +150,7 @@ describe('runtimeChildPids', () => {
   };
 
   beforeEach(() => {
-    procRoot = mkdtempSync(join(tmpdir(), 'aot-order-proc-'));
-  });
-
-  afterEach(() => {
-    rmSync(procRoot, { recursive: true, force: true });
+    procRoot = makeDir('aot-order-proc-');
   });
 
   test('finds only the direct children of the hub that run the runtime', () => {
@@ -302,13 +294,9 @@ describe.skipIf(process.platform !== 'linux')('recordAotOrder', () => {
   };
 
   beforeEach(() => {
-    workDir = mkdtempSync(join(tmpdir(), 'aot-order-test-'));
+    workDir = makeDir('aot-order-test-');
     orderFile = join(workDir, 'nested', 'hub.order');
     chmodSync(FAKE_HUB, 0o755);
-  });
-
-  afterEach(() => {
-    rmSync(workDir, { recursive: true, force: true });
   });
 
   test('stops the hub, reads the file it wrote and returns its summary', async () => {
@@ -710,12 +698,8 @@ describe('compileWithAotOrder', () => {
   });
 
   beforeEach(() => {
-    orderDir = join(mkdtempSync(join(tmpdir(), 'aot-order-plan-')), 'linux-x64');
+    orderDir = join(makeDir('aot-order-plan-'), 'linux-x64');
     steps = new FakeAotOrderSteps(orderDir);
-  });
-
-  afterEach(() => {
-    rmSync(join(orderDir, '..'), { recursive: true, force: true });
   });
 
   test('ships a binary compiled with the order recorded from its own recording build', async () => {
@@ -898,45 +882,40 @@ describe('compileWithAotOrder', () => {
 // one-function program, so it costs well under a second.
 describe.skipIf(process.platform !== 'linux')('the installed Bun', () => {
   test('records an order file that aotOrder accepts without a warning', async () => {
-    const work = mkdtempSync(join(tmpdir(), 'aot-order-bun-'));
-    try {
-      writeFileSync(
-        join(work, 'entry.ts'),
-        'function hot(n: number) { return n * 2; }\nconsole.log(hot(21));\n'
-      );
-      // Through the real child script: Bun prints an unusable order file on stderr only.
-      const compile = async (order: AotOrderCompileOptions, outfile: string): Promise<string> => {
-        const config: Bun.BuildConfig = {
-          entrypoints: [join(work, 'entry.ts')],
-          target: 'bun',
-          compile: { aot: true, outfile, ...order },
-        };
-        const built = await captureCommand(
-          [process.execPath, join(ROOT_DIR, 'scripts/compile-hub.ts'), JSON.stringify(config)],
-          { cwd: work }
-        );
-        expect(`exit ${built.exitCode}: ${built.stderr}`).toStartWith('exit 0: ');
-        return built.stderr;
+    const work = makeDir('aot-order-bun-');
+    writeFileSync(
+      join(work, 'entry.ts'),
+      'function hot(n: number) { return n * 2; }\nconsole.log(hot(21));\n'
+    );
+    // Through the real child script: Bun prints an unusable order file on stderr only.
+    const compile = async (order: AotOrderCompileOptions, outfile: string): Promise<string> => {
+      const config: Bun.BuildConfig = {
+        entrypoints: [join(work, 'entry.ts')],
+        target: 'bun',
+        compile: { aot: true, outfile, ...order },
       };
-      const recordingBinary = join(work, 'record');
-      const order = join(work, 'hub.order');
-      await compile({ aotRecordOrder: true }, recordingBinary);
-      const run = Bun.spawn([recordingBinary], {
-        env: { ...process.env, BUN_AOT_ORDER_OUT: order },
-        stdout: 'ignore',
-      });
-      await run.exited;
+      const built = await captureCommand(
+        [process.execPath, join(ROOT_DIR, 'scripts/compile-hub.ts'), JSON.stringify(config)],
+        { cwd: work }
+      );
+      expect(`exit ${built.exitCode}: ${built.stderr}`).toStartWith('exit 0: ');
+      return built.stderr;
+    };
+    const recordingBinary = join(work, 'record');
+    const order = join(work, 'hub.order');
+    await compile({ aotRecordOrder: true }, recordingBinary);
+    const run = Bun.spawn([recordingBinary], {
+      env: { ...process.env, BUN_AOT_ORDER_OUT: order },
+      stdout: 'ignore',
+    });
+    await run.exited;
 
-      expect(parseAotOrder(readFileSync(order, 'utf8')).functionCount).toBeGreaterThan(0);
-      expect(aotOrderWarning(await compile({ aotOrder: order }, join(work, 'shipped')))).toBeNull();
+    expect(parseAotOrder(readFileSync(order, 'utf8')).functionCount).toBeGreaterThan(0);
+    expect(aotOrderWarning(await compile({ aotOrder: order }, join(work, 'shipped')))).toBeNull();
 
-      writeFileSync(order, 'not an order file\n');
-      expect(
-        aotOrderWarning(await compile({ aotOrder: order }, join(work, 'unordered')))
-      ).toContain('is not an order file');
-    } finally {
-      // Holds a binary the compiler just wrote; Windows can keep it locked for a moment.
-      removeTreeWithRetry(work);
-    }
+    writeFileSync(order, 'not an order file\n');
+    expect(aotOrderWarning(await compile({ aotOrder: order }, join(work, 'unordered')))).toContain(
+      'is not an order file'
+    );
   });
 });

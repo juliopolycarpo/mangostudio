@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { bumpLockstepVersions, setPackageVersion } from '../lib/prepare-release';
@@ -12,6 +11,7 @@ import {
   readPackageVersion,
   WORKSPACE_CARGO_LOCKFILE,
 } from '../lib/release-version';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // Named fake repo: seeds every lockstep manifest into an isolated temp dir so
 // the filesystem-backed bump is tested without touching the real workspace.
@@ -19,7 +19,7 @@ class TempRepo {
   readonly dir: string;
 
   constructor() {
-    this.dir = mkdtempSync(join(tmpdir(), 'mango-prepare-'));
+    this.dir = makeDir('mango-prepare-');
   }
 
   writeRaw(relativePath: string, content: string): void {
@@ -78,10 +78,6 @@ class TempRepo {
       ].join('\n')
     );
   }
-
-  cleanup(): void {
-    rmSync(this.dir, { recursive: true, force: true });
-  }
 }
 
 let repo: TempRepo;
@@ -90,9 +86,7 @@ beforeEach(() => {
   repo = new TempRepo();
 });
 
-afterEach(() => {
-  repo.cleanup();
-});
+const makeDir = useScratchDirs();
 
 describe('setPackageVersion', () => {
   test('rewrites only the top-level version field, preserving formatting', () => {

@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import {
   assertLockstep,
   lockedCrateVersion,
@@ -14,6 +13,8 @@ import {
   workspaceVersion,
   writeVersions,
 } from './versions';
+
+const makeDir = useScratchDirs();
 
 const CARGO_TOML =
   '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nversion = "0.1.0"\nedition = "2024"\n\n' +
@@ -35,7 +36,7 @@ class FakeRepository {
   constructor(readonly root: string) {}
 
   static async create(): Promise<FakeRepository> {
-    const root = await mkdtemp(join(tmpdir(), 'mango-versions-'));
+    const root = makeDir('mango-versions-');
     const repo = new FakeRepository(root);
     await repo.write(
       MANIFESTS.protocolPackage,
@@ -54,18 +55,11 @@ class FakeRepository {
   read(file: string): Promise<string> {
     return Bun.file(join(this.root, file)).text();
   }
-
-  async destroy(): Promise<void> {
-    await rm(this.root, { recursive: true, force: true });
-  }
 }
 
 let repo: FakeRepository;
 beforeEach(async () => {
   repo = await FakeRepository.create();
-});
-afterEach(async () => {
-  await repo.destroy();
 });
 
 describe('SEMVER_PATTERN', () => {

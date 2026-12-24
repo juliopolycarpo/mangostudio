@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,7 +17,10 @@ import {
   IsolatedCanaryTagRunner,
   runPromoteCanaryTagsCli,
 } from '../release/promote-canary-tags';
+import { useScratchDirs } from './support/scratch-dirs';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
+
+const makeDir = useScratchDirs();
 
 const SOURCE = 'a'.repeat(40);
 const OLD = 'b'.repeat(40);
@@ -167,84 +170,72 @@ describe('canary command adapters', () => {
     ).toEqual({ exitCode: 7, stdout: 'fixture-out', stderr: 'fixture-err' });
   });
   test('pinned npm uses empty user/global configuration in an isolated project directory', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-tag-recovery-runner-'));
-    try {
-      const process = new RecordingTagProcess();
-      const runner = new IsolatedCanaryTagRunner(
-        directory,
-        {
-          ...OIDC,
-          NPM_CONFIG_REGISTRY: 'https://wrong.example',
-          npm_config_userconfig: '/wrong/npmrc',
-          PATH: '/fixture/path',
-        },
-        process
-      );
-      await runner.run([
+    const directory = makeDir('fix-canary-tag-recovery-runner-');
+    const process = new RecordingTagProcess();
+    const runner = new IsolatedCanaryTagRunner(
+      directory,
+      {
+        ...OIDC,
+        NPM_CONFIG_REGISTRY: 'https://wrong.example',
+        npm_config_userconfig: '/wrong/npmrc',
+        PATH: '/fixture/path',
+      },
+      process
+    );
+    await runner.run([
+      'bunx',
+      '--package',
+      'npm@11.21.2',
+      'npm',
+      'dist-tag',
+      'add',
+      `mangostudio@${VERSION}`,
+      'canary',
+    ]);
+    expect(process.calls).toHaveLength(1);
+    expect(process.calls[0]).toEqual({
+      command: [
         'bunx',
         '--package',
         'npm@11.21.2',
         'npm',
+        '--userconfig',
+        join(directory, 'user.npmrc'),
+        '--globalconfig',
+        join(directory, 'global.npmrc'),
         'dist-tag',
         'add',
         `mangostudio@${VERSION}`,
         'canary',
-      ]);
-      expect(process.calls).toHaveLength(1);
-      expect(process.calls[0]).toEqual({
-        command: [
-          'bunx',
-          '--package',
-          'npm@11.21.2',
-          'npm',
-          '--userconfig',
-          join(directory, 'user.npmrc'),
-          '--globalconfig',
-          join(directory, 'global.npmrc'),
-          'dist-tag',
-          'add',
-          `mangostudio@${VERSION}`,
-          'canary',
-        ],
-        cwd: directory,
-        env: { ...OIDC, PATH: '/fixture/path' },
-      });
-      expect(readFileSync(join(directory, '.npmrc'), 'utf8')).toBe('');
-      expect(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))).toEqual({
-        private: true,
-      });
-      expect(readFileSync(join(directory, 'user.npmrc'), 'utf8')).toBe('');
-      expect(readFileSync(join(directory, 'global.npmrc'), 'utf8')).toBe('');
-      await runner.run(['node', '--version']);
-      expect(process.calls[1]?.command).toEqual(['node', '--version']);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+      ],
+      cwd: directory,
+      env: { ...OIDC, PATH: '/fixture/path' },
+    });
+    expect(readFileSync(join(directory, '.npmrc'), 'utf8')).toBe('');
+    expect(JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'))).toEqual({
+      private: true,
+    });
+    expect(readFileSync(join(directory, 'user.npmrc'), 'utf8')).toBe('');
+    expect(readFileSync(join(directory, 'global.npmrc'), 'utf8')).toBe('');
+    await runner.run(['node', '--version']);
+    expect(process.calls[1]?.command).toEqual(['node', '--version']);
   });
   test('runner refuses a populated project directory without overwriting it', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-tag-recovery-populated-'));
-    try {
-      writeFileSync(join(directory, 'package.json'), 'owner-fixture-content');
-      expect(() => new IsolatedCanaryTagRunner(directory, OIDC, new RecordingTagProcess())).toThrow(
-        'expected empty owned scratch directory'
-      );
-      expect(readFileSync(join(directory, 'package.json'), 'utf8')).toBe('owner-fixture-content');
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-tag-recovery-populated-');
+    writeFileSync(join(directory, 'package.json'), 'owner-fixture-content');
+    expect(() => new IsolatedCanaryTagRunner(directory, OIDC, new RecordingTagProcess())).toThrow(
+      'expected empty owned scratch directory'
+    );
+    expect(readFileSync(join(directory, 'package.json'), 'utf8')).toBe('owner-fixture-content');
   });
   test('runner refuses a different npm pin before spawning it', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-tag-recovery-pin-'));
-    try {
-      const process = new RecordingTagProcess();
-      const runner = new IsolatedCanaryTagRunner(directory, OIDC, process);
-      expect(() => runner.run(['bunx', '--package', 'npm@11.5.1', 'npm', '--version'])).toThrow(
-        'expected bunx --package npm@11.21.2 npm'
-      );
-      expect(process.calls).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-tag-recovery-pin-');
+    const process = new RecordingTagProcess();
+    const runner = new IsolatedCanaryTagRunner(directory, OIDC, process);
+    expect(() => runner.run(['bunx', '--package', 'npm@11.5.1', 'npm', '--version'])).toThrow(
+      'expected bunx --package npm@11.21.2 npm'
+    );
+    expect(process.calls).toEqual([]);
   });
   test('public registry adapter preserves actual statuses and downloaded bytes', async () => {
     const http = new FakeRegistryFetch();
@@ -444,37 +435,29 @@ describe('canary tag CLI identity', () => {
   test.each([{ SOURCE_SHA: OLD }, { VERSION: '1.2.2' }])(
     'rejects manifest/source mismatch %j before vendor commands',
     async (override) => {
-      const directory = mkdtempSync(join(tmpdir(), 'fix-canary-tag-recovery-cli-'));
-      try {
-        const path = join(directory, 'manifest.json');
-        writeFileSync(path, JSON.stringify(manifestFixture()));
-        await expect(
-          runPromoteCanaryTagsCli([path], { ...OIDC, REPO: 'owner/repo', ...override })
-        ).rejects.toThrow('Canary tag manifest identity mismatch');
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-      }
+      const directory = makeDir('fix-canary-tag-recovery-cli-');
+      const path = join(directory, 'manifest.json');
+      writeFileSync(path, JSON.stringify(manifestFixture()));
+      await expect(
+        runPromoteCanaryTagsCli([path], { ...OIDC, REPO: 'owner/repo', ...override })
+      ).rejects.toThrow('Canary tag manifest identity mismatch');
     }
   );
   test('injects read/command/ancestry boundaries and refuses missing packages before writes', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'fix-canary-tag-recovery-cli-'));
-    try {
-      const path = join(directory, 'manifest.json');
-      writeFileSync(path, JSON.stringify(manifestFixture()));
-      const registry = new AbsentRegistry();
-      const runner = new ProbeOnlyRunner();
-      await expect(
-        runPromoteCanaryTagsCli(
-          [path],
-          { ...OIDC, REPO: 'owner/repo', SOURCE_SHA: SOURCE, VERSION },
-          { registry, runner, ancestry: new UnusedAncestry(), visibility: { retryDelaysMs: [] } }
-        )
-      ).rejects.toThrow('requires all seven verified packages');
-      expect(registry.reads).toBe(14);
-      expect(runner.calls).toHaveLength(2);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const directory = makeDir('fix-canary-tag-recovery-cli-');
+    const path = join(directory, 'manifest.json');
+    writeFileSync(path, JSON.stringify(manifestFixture()));
+    const registry = new AbsentRegistry();
+    const runner = new ProbeOnlyRunner();
+    await expect(
+      runPromoteCanaryTagsCli(
+        [path],
+        { ...OIDC, REPO: 'owner/repo', SOURCE_SHA: SOURCE, VERSION },
+        { registry, runner, ancestry: new UnusedAncestry(), visibility: { retryDelaysMs: [] } }
+      )
+    ).rejects.toThrow('requires all seven verified packages');
+    expect(registry.reads).toBe(14);
+    expect(runner.calls).toHaveLength(2);
   });
 });
 
@@ -541,7 +524,7 @@ test.each(['headers', 'body'] as const)(
 );
 
 test('TTL kills and reaps an active command instead of leaving it running', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'canary-deadline-command-'));
+  const directory = makeDir('canary-deadline-command-');
   const marker = join(directory, 'pid');
   const controller = new AbortController();
   const command = new BunCanaryTagProcess();
@@ -575,7 +558,6 @@ test('TTL kills and reaps an active command instead of leaving it running', asyn
   } finally {
     controller.abort();
     await completion;
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 

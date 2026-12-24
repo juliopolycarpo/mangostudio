@@ -1,21 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 
 import { classifyPublishFailure, type NpmCommandResult } from '../lib/npm-publish';
 import { sanitizeNpmPublishResult } from '../lib/npm-publish-diagnostics';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 class FakeRegistryCommands {
-  readonly root = mkdtempSync(join(tmpdir(), 'npm-publish-diagnostics-'));
+  readonly root = makeDir('npm-publish-diagnostics-');
   readonly calls = join(this.root, 'calls.json');
 
   constructor() {
@@ -79,47 +73,39 @@ class FakeRegistryCommands {
       }
     );
   }
-
-  dispose(): void {
-    rmSync(this.root, { recursive: true, force: true });
-  }
 }
 
 test.skipIf(process.platform === 'win32').each([false, true])(
   'CLI retains safe token request and exchange diagnostics with legacy=%s',
   (legacy) => {
     const registry = new FakeRegistryCommands();
-    try {
-      const child = registry.run([], legacy);
-      const output = child.stdout.toString() + child.stderr.toString();
-      expect(child.exitCode, output).toBe(1);
-      expect(output).toContain('npm error code ENEEDAUTH');
-      expect(output).toContain('GitHub token request HTTP 200');
-      expect(output).toContain('npm token exchange HTTP 404');
-      expect(output).toContain('npm token exchange failed');
-      for (const secret of [
-        'QUERY_SECRET',
-        'UPSTREAM_SECRET',
-        'HEADER_SECRET',
-        'JWT_SECRET',
-        'REQUEST_TOKEN_SECRET',
-      ]) {
-        expect(output).not.toContain(secret);
-      }
-      expect(JSON.parse(readFileSync(registry.calls, 'utf8'))).toEqual([
-        '--yes',
-        'npm@11.21.2',
-        '--loglevel=verbose',
-        'publish',
-        '--access',
-        'public',
-        '--tag',
-        'canary',
-        '--provenance',
-      ]);
-    } finally {
-      registry.dispose();
+    const child = registry.run([], legacy);
+    const output = child.stdout.toString() + child.stderr.toString();
+    expect(child.exitCode, output).toBe(1);
+    expect(output).toContain('npm error code ENEEDAUTH');
+    expect(output).toContain('GitHub token request HTTP 200');
+    expect(output).toContain('npm token exchange HTTP 404');
+    expect(output).toContain('npm token exchange failed');
+    for (const secret of [
+      'QUERY_SECRET',
+      'UPSTREAM_SECRET',
+      'HEADER_SECRET',
+      'JWT_SECRET',
+      'REQUEST_TOKEN_SECRET',
+    ]) {
+      expect(output).not.toContain(secret);
     }
+    expect(JSON.parse(readFileSync(registry.calls, 'utf8'))).toEqual([
+      '--yes',
+      'npm@11.21.2',
+      '--loglevel=verbose',
+      'publish',
+      '--access',
+      'public',
+      '--tag',
+      'canary',
+      '--provenance',
+    ]);
   }
 );
 
@@ -127,15 +113,11 @@ test.skipIf(process.platform === 'win32')(
   'CLI dry run reads registry without invoking npm or requiring authentication',
   () => {
     const registry = new FakeRegistryCommands();
-    try {
-      const child = registry.run(['--dry-run']);
-      const output = child.stdout.toString() + child.stderr.toString();
-      expect(child.exitCode, output).toBe(0);
-      expect(output).toContain('2 dry-run. Auth: not-published');
-      expect(existsSync(registry.calls)).toBe(false);
-    } finally {
-      registry.dispose();
-    }
+    const child = registry.run(['--dry-run']);
+    const output = child.stdout.toString() + child.stderr.toString();
+    expect(child.exitCode, output).toBe(0);
+    expect(output).toContain('2 dry-run. Auth: not-published');
+    expect(existsSync(registry.calls)).toBe(false);
   }
 );
 

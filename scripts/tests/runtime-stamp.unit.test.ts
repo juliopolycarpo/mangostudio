@@ -1,14 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { readMachOSignature, readPeCheckSum } from '../lib/executable-header';
@@ -25,6 +16,9 @@ import {
   stampRuntimeFile,
 } from '../lib/runtime-stamp';
 import { fakeElf, fakePe, fakeSignedMachO, withTail } from './support/executable-fixtures';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 /** The slot `src/main.rs` links in: the magic, then zeros (unstamped). */
 function unstampedSlot(): Uint8Array {
@@ -278,11 +272,7 @@ describe('stampRuntimeFile', () => {
   let directory: string;
 
   beforeEach(() => {
-    directory = mkdtempSync(join(tmpdir(), 'runtime-stamp-unit-'));
-  });
-
-  afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
+    directory = makeDir('runtime-stamp-unit-');
   });
 
   function write(name: string, bytes: Uint8Array): string {

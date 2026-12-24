@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { SCOPED_CACHE_FAMILIES } from '../ci/cache-families';
@@ -16,11 +15,14 @@ import {
 import { RUST_CACHE_FAMILIES } from '../ci/rust-cache/families';
 import { ROOT_DIR } from '../lib/config';
 import { ADVISORY_RETRY_POLICY, GitHubRetry } from '../lib/github-retry';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   RecordedRetryEnvironment,
   ScriptedGitHubHttp,
   type ScriptedReply,
 } from './support/scripted-github-http';
+
+const makeDir = useScratchDirs();
 
 const scopedKey = (family: string) => `Linux-X64-v1-${family}-main-check-bun-revision`;
 const rustKey = (family: string) =>
@@ -344,42 +346,38 @@ class PathRoutedGitHubHttp extends ScriptedGitHubHttp {
 
 describe('bounded read-only adapter', () => {
   test('starts without installed packages and exits successfully after a configuration failure', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'cache-report-no-install-'));
-    try {
-      // Same layout as the repository, so the shared retry module resolves as it
-      // does in CI. Copying only these files proves the import graph needs no
-      // installed package.
-      for (const path of [
-        'ci/report-cache-usage.ts',
-        'ci/cache-families.ts',
-        'ci/cache-usage/github.ts',
-        'ci/rust-cache/families.ts',
-        'lib/github-retry.ts',
-        // The report imports the shared guards, which must load with Node built-ins alone.
-        'lib/script-guards.ts',
-      ]) {
-        const destination = join(directory, 'scripts', path);
-        mkdirSync(dirname(destination), { recursive: true });
-        copyFileSync(join(ROOT_DIR, 'scripts', path), destination);
-      }
-      const process = Bun.spawn([Bun.which('bun') ?? 'bun', './report-cache-usage.ts'], {
-        cwd: join(directory, 'scripts/ci'),
-        env: {
-          GITHUB_REPOSITORY: '../../invalid',
-          GITHUB_TOKEN: 'unused-test-token',
-          GITHUB_STEP_SUMMARY: join(directory, 'summary.md'),
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const output = await new Response(process.stdout).text();
-      expect(await process.exited).toBe(0);
-      expect(output).toContain(
-        'Skipped advisory cache report: Invalid repository "../../invalid"; expected owner/repo'
-      );
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
+    const directory = makeDir('cache-report-no-install-');
+    // Same layout as the repository, so the shared retry module resolves as it
+    // does in CI. Copying only these files proves the import graph needs no
+    // installed package.
+    for (const path of [
+      'ci/report-cache-usage.ts',
+      'ci/cache-families.ts',
+      'ci/cache-usage/github.ts',
+      'ci/rust-cache/families.ts',
+      'lib/github-retry.ts',
+      // The report imports the shared guards, which must load with Node built-ins alone.
+      'lib/script-guards.ts',
+    ]) {
+      const destination = join(directory, 'scripts', path);
+      mkdirSync(dirname(destination), { recursive: true });
+      copyFileSync(join(ROOT_DIR, 'scripts', path), destination);
     }
+    const process = Bun.spawn([Bun.which('bun') ?? 'bun', './report-cache-usage.ts'], {
+      cwd: join(directory, 'scripts/ci'),
+      env: {
+        GITHUB_REPOSITORY: '../../invalid',
+        GITHUB_TOKEN: 'unused-test-token',
+        GITHUB_STEP_SUMMARY: join(directory, 'summary.md'),
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const output = await new Response(process.stdout).text();
+    expect(await process.exited).toBe(0);
+    expect(output).toContain(
+      'Skipped advisory cache report: Invalid repository "../../invalid"; expected owner/repo'
+    );
   });
 
   test('uses the supported GET endpoint and version with a bounded signal, without mutations', async () => {

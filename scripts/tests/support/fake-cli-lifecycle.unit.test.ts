@@ -1,37 +1,36 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { useScratchDirs } from './scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const ROOT = join(import.meta.dir, '../../..');
 const FAKE_CLI = JSON.stringify(pathToFileURL(join(import.meta.dir, 'fake-cli.ts')).href);
 const INTENTIONAL_FAILURE = 'fixture failed after installing its launcher';
 
 function runFixtureSuite(sources: readonly string[]) {
-  const directory = mkdtempSync(join(tmpdir(), 'mango-fake-cli-suite-test-'));
-  try {
-    const files = sources.map((source, index) => {
-      const path = join(directory, `fixture-${index}.test.ts`);
-      writeFileSync(path, source);
-      return path;
-    });
-    const environment = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !/^(?:TMPDIR|TEMP|TMP)$/iu.test(name))
-    );
-    const result = Bun.spawnSync([process.execPath, 'test', '--isolate=modules', ...files], {
-      cwd: ROOT,
-      env: { ...environment, TMPDIR: directory, TEMP: directory, TMP: directory },
-      timeout: 20_000,
-    });
-    return {
-      exitCode: result.exitCode,
-      diagnostics: result.stdout.toString() + result.stderr.toString(),
-      cacheDirectories: readdirSync(directory).filter((name) => name.startsWith('mango-fake-cli-')),
-    };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  const directory = makeDir('mango-fake-cli-suite-test-');
+  const files = sources.map((source, index) => {
+    const path = join(directory, `fixture-${index}.test.ts`);
+    writeFileSync(path, source);
+    return path;
+  });
+  const environment = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(?:TMPDIR|TEMP|TMP)$/iu.test(name))
+  );
+  const result = Bun.spawnSync([process.execPath, 'test', '--isolate=modules', ...files], {
+    cwd: ROOT,
+    env: { ...environment, TMPDIR: directory, TEMP: directory, TMP: directory },
+    timeout: 20_000,
+  });
+  return {
+    exitCode: result.exitCode,
+    diagnostics: result.stdout.toString() + result.stderr.toString(),
+    cacheDirectories: readdirSync(directory).filter((name) => name.startsWith('mango-fake-cli-')),
+  };
 }
 
 /** A file whose tests share the launcher of one `useFakeCli('win32')`; the last one can fail. */

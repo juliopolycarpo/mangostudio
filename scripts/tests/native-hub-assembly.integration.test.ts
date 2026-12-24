@@ -1,16 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { type HubBuildRecord, readHubBuildRecords } from '../lib/hub-build';
@@ -19,6 +17,9 @@ import { ALL_BINARY_TARGETS, type BinaryTarget, runtimeBinaryName } from '../lib
 import { type RuntimeArtifactIdentity, writeRuntimeArtifactReceipt } from '../lib/runtime-artifact';
 import { prebuiltRuntimePath } from '../lib/runtime-build';
 import { fakeElf, fakeMachO, fakePe } from './support/executable-fixtures';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 let root: string;
 const identity = { sourceSha: 'a'.repeat(40), version: '1.0.0' };
@@ -43,7 +44,7 @@ function fakeTargetExecutable(target: BinaryTarget, runtime: boolean): Uint8Arra
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), 'native-hub-assembly-'));
+  root = makeDir('native-hub-assembly-');
   const recordDir = join(root, '.mango/hub-builds');
   mkdirSync(recordDir, { recursive: true });
   for (const [index, target] of ALL_BINARY_TARGETS.entries()) {
@@ -73,8 +74,6 @@ beforeEach(() => {
     writeFileSync(join(recordDir, `${target.arch}.json`), JSON.stringify(record));
   }
 });
-
-afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function stageSplitInputs(profile: RuntimeArtifactIdentity['profile']) {
   const runtimeDir = join(root, '.mango/runtime-prebuilt');

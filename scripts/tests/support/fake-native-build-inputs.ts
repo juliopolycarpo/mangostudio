@@ -1,19 +1,11 @@
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
 import { ALL_BINARY_TARGETS, type ReleasePlatformId } from '../../lib/release-targets';
 import { cargoRuntimeOutputPath } from '../../lib/runtime-build';
 import { RELEASE_STAMP_MAGIC, RELEASE_STAMP_SLOT_BYTES } from '../../lib/runtime-stamp';
+import { createScratchDirs } from './scratch-dirs';
 
 const SOURCE_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 
@@ -26,7 +18,8 @@ function unstampedReleaseSlot(): Uint8Array {
 
 /** Minimal source inputs and named git/cargo/bun fakes for the real packaging CLI. */
 export class FakeNativeBuildInputs {
-  readonly root = mkdtempSync(join(tmpdir(), 'native-build-command-'));
+  private readonly scratch = createScratchDirs();
+  readonly root = this.scratch.make('native-build-command-');
   readonly command = join(this.root, 'scripts/lib/build.mjs');
   readonly runtimeCommand = join(this.root, 'scripts/lib/build-runtime.mjs');
   readonly fakeBin = join(this.root, 'fake-bin');
@@ -214,6 +207,6 @@ export class FakeNativeBuildInputs {
 
   /** Remove only the fixture's temporary inputs and outputs. @example fake.dispose(); */
   dispose(): void {
-    rmSync(this.root, { recursive: true, force: true });
+    this.scratch.removeAll();
   }
 }

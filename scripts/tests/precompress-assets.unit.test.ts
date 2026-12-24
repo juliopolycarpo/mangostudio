@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 
@@ -15,6 +14,9 @@ import {
   type VariantCoding,
   writePrecompressedVariants,
 } from '../lib/precompress-assets';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const COMPRESSIBLE_JS = 'export const greeting = "hello precompressed world";\n'.repeat(80);
 
@@ -22,8 +24,8 @@ let distDir: string;
 let variantsDir: string;
 
 beforeEach(() => {
-  distDir = mkdtempSync(join(tmpdir(), 'precompress-dist-'));
-  variantsDir = mkdtempSync(join(tmpdir(), 'precompress-out-'));
+  distDir = makeDir('precompress-dist-');
+  variantsDir = makeDir('precompress-out-');
   mkdirSync(join(distDir, 'assets'), { recursive: true });
   mkdirSync(join(distDir, 'fonts'), { recursive: true });
   writeFileSync(join(distDir, 'index.html'), `<html>${'<p>shell</p>'.repeat(60)}</html>`);
@@ -36,11 +38,6 @@ beforeEach(() => {
   );
   writeFileSync(join(distDir, 'fonts', 'inter.woff2'), COMPRESSIBLE_JS);
   writeFileSync(join(distDir, 'icon.png'), COMPRESSIBLE_JS);
-});
-
-afterEach(() => {
-  rmSync(distDir, { recursive: true, force: true });
-  rmSync(variantsDir, { recursive: true, force: true });
 });
 
 describe('isCompressible', () => {
@@ -191,11 +188,7 @@ describe('writePrecompressedVariants with a compression cache', () => {
   let cacheDir: string;
 
   beforeEach(() => {
-    cacheDir = mkdtempSync(join(tmpdir(), 'precompress-cache-'));
-  });
-
-  afterEach(() => {
-    rmSync(cacheDir, { recursive: true, force: true });
+    cacheDir = makeDir('precompress-cache-');
   });
 
   test('compresses nothing on a rebuild of unchanged files, with identical output', () => {

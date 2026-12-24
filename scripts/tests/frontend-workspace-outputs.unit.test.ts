@@ -1,15 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -19,6 +17,7 @@ import {
   directoryIdentity,
   isSameDirectory,
 } from '../lib/frontend-workspace-outputs';
+import { useScratchDirs } from './support/scratch-dirs';
 
 /**
  * Stands in for the filesystem's identity read. It names the first directory it sees and every
@@ -39,7 +38,7 @@ class FakeNeighbouringIdentities {
 }
 
 class FakeFrontendWorkspace {
-  readonly root = mkdtempSync(join(tmpdir(), 'mango-frontend-workspace-'));
+  readonly root = makeDir('mango-frontend-workspace-');
   readonly frontend = join(this.root, 'apps/frontend');
   readonly dist = join(this.frontend, 'dist');
   readonly entry = join(this.dist, 'index.html');
@@ -114,9 +113,7 @@ beforeEach(() => {
   workspace = new FakeFrontendWorkspace();
 });
 
-afterEach(() => {
-  rmSync(workspace.root, { recursive: true, force: true });
-});
+const makeDir = useScratchDirs();
 
 describe('frontend workspace cache outputs', () => {
   test('publishes a clean cache hit without retaining a previous chunk', async () => {

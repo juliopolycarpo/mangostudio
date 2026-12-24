@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readExecutableHeader } from '../lib/executable-header';
@@ -36,6 +35,9 @@ import {
 } from './support/executable-fixtures';
 import { readText } from './support/read-text';
 import { walkRuntimeImports } from './support/runtime-imports';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 function target(platform: ReleasePlatformId) {
   const found = ALL_BINARY_TARGETS.find((candidate) => candidate.arch === platform);
@@ -381,151 +383,123 @@ describe('runtime version check', () => {
   });
 
   test('verifyRuntimeBinary reports a file that is not an executable', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-verify-'));
-    try {
-      const path = join(dir, 'mangostudio-runtime');
-      writeFileSync(path, 'not a binary');
-      chmodSync(path, 0o755);
-      const result = await verifyRuntimeBinary({
-        path,
-        target: target('linux-x64'),
-        version: '0.1.1',
-        hostPlatform: 'linux-x64',
-        enforceGlibcFloor: true,
-      });
-      expect(result.header).toBeNull();
-      expect(result.problems).toEqual([
-        `${path}: expected an executable of at least 64 bytes (ELF, Mach-O, or PE32+) | received: 12 bytes`,
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = makeDir('runtime-verify-');
+    const path = join(dir, 'mangostudio-runtime');
+    writeFileSync(path, 'not a binary');
+    chmodSync(path, 0o755);
+    const result = await verifyRuntimeBinary({
+      path,
+      target: target('linux-x64'),
+      version: '0.1.1',
+      hostPlatform: 'linux-x64',
+      enforceGlibcFloor: true,
+    });
+    expect(result.header).toBeNull();
+    expect(result.problems).toEqual([
+      `${path}: expected an executable of at least 64 bytes (ELF, Mach-O, or PE32+) | received: 12 bytes`,
+    ]);
   });
 
   test('verifyRuntimeBinary rejects a binary that embeds a Cargo registry path', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-verify-'));
-    try {
-      const path = join(dir, 'mangostudio-runtime.exe');
-      const leak = '/home/builder/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio/x.rs';
-      writeFileSync(
-        path,
-        Buffer.concat([withTail(fakePe('arm64'), releaseStampSlot('0.1.1')), Buffer.from(leak)])
-      );
-      const result = await verifyRuntimeBinary({
-        path,
-        target: target('windows-arm64'),
-        version: '0.1.1',
-        hostPlatform: 'linux-x64',
-        enforceGlibcFloor: true,
-      });
-      expect(result.problems).toEqual([
-        `${path}: expected no build path in the binary (remap it with --remap-path-prefix) | received: .cargo/registry/ (1 occurrence)`,
-      ]);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = makeDir('runtime-verify-');
+    const path = join(dir, 'mangostudio-runtime.exe');
+    const leak = '/home/builder/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio/x.rs';
+    writeFileSync(
+      path,
+      Buffer.concat([withTail(fakePe('arm64'), releaseStampSlot('0.1.1')), Buffer.from(leak)])
+    );
+    const result = await verifyRuntimeBinary({
+      path,
+      target: target('windows-arm64'),
+      version: '0.1.1',
+      hostPlatform: 'linux-x64',
+      enforceGlibcFloor: true,
+    });
+    expect(result.problems).toEqual([
+      `${path}: expected no build path in the binary (remap it with --remap-path-prefix) | received: .cargo/registry/ (1 occurrence)`,
+    ]);
   });
 
   test('verifyRuntimeBinary fails a target this host cannot run when its stamp is wrong', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-verify-'));
-    try {
-      const path = join(dir, 'mangostudio-runtime.exe');
-      const verify = async (slot: Uint8Array) => {
-        writeFileSync(path, withTail(fakePe('arm64'), slot));
-        return verifyRuntimeBinary({
-          path,
-          target: target('windows-arm64'),
-          version: '0.1.1-canary.1234abc',
-          hostPlatform: 'linux-x64',
-          enforceGlibcFloor: true,
-        });
-      };
-
-      expect((await verify(releaseStampSlot())).problems).toEqual([
-        `${path}: expected release stamp: 0.1.1-canary.1234abc | received: unstamped`,
-      ]);
-      expect((await verify(releaseStampSlot('0.1.1'))).problems).toEqual([
-        `${path}: expected release stamp: 0.1.1-canary.1234abc | received: 0.1.1`,
-      ]);
-      expect((await verify(releaseStampSlot('0.1.1-canary.1234abc'))).problems).toEqual([]);
-      writeFileSync(path, fakePe('arm64'));
-      const missing = await verifyRuntimeBinary({
+    const dir = makeDir('runtime-verify-');
+    const path = join(dir, 'mangostudio-runtime.exe');
+    const verify = async (slot: Uint8Array) => {
+      writeFileSync(path, withTail(fakePe('arm64'), slot));
+      return verifyRuntimeBinary({
         path,
         target: target('windows-arm64'),
-        version: '0.1.1',
+        version: '0.1.1-canary.1234abc',
         hostPlatform: 'linux-x64',
         enforceGlibcFloor: true,
       });
-      expect(missing.problems[0]).toContain(
-        'expected release stamp: 0.1.1 | received: expected exactly 1 release stamp slot'
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    };
+
+    expect((await verify(releaseStampSlot())).problems).toEqual([
+      `${path}: expected release stamp: 0.1.1-canary.1234abc | received: unstamped`,
+    ]);
+    expect((await verify(releaseStampSlot('0.1.1'))).problems).toEqual([
+      `${path}: expected release stamp: 0.1.1-canary.1234abc | received: 0.1.1`,
+    ]);
+    expect((await verify(releaseStampSlot('0.1.1-canary.1234abc'))).problems).toEqual([]);
+    writeFileSync(path, fakePe('arm64'));
+    const missing = await verifyRuntimeBinary({
+      path,
+      target: target('windows-arm64'),
+      version: '0.1.1',
+      hostPlatform: 'linux-x64',
+      enforceGlibcFloor: true,
+    });
+    expect(missing.problems[0]).toContain(
+      'expected release stamp: 0.1.1 | received: expected exactly 1 release stamp slot'
+    );
   });
 
   test('verifyRuntimeBinary does not run a binary built for another machine', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-verify-'));
-    try {
-      const path = join(dir, 'mangostudio-runtime.exe');
-      writeFileSync(path, withTail(fakePe('arm64'), releaseStampSlot('0.1.1')));
-      const result = await verifyRuntimeBinary({
-        path,
-        target: target('windows-arm64'),
-        version: '0.1.1',
-        hostPlatform: 'linux-x64',
-        enforceGlibcFloor: true,
-      });
-      expect(result).toEqual({
-        header: { format: 'pe', arch: 'arm64', interpreter: null, maxGlibc: null, dllImports: [] },
-        reportedVersion: null,
-        problems: [],
-      });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = makeDir('runtime-verify-');
+    const path = join(dir, 'mangostudio-runtime.exe');
+    writeFileSync(path, withTail(fakePe('arm64'), releaseStampSlot('0.1.1')));
+    const result = await verifyRuntimeBinary({
+      path,
+      target: target('windows-arm64'),
+      version: '0.1.1',
+      hostPlatform: 'linux-x64',
+      enforceGlibcFloor: true,
+    });
+    expect(result).toEqual({
+      header: { format: 'pe', arch: 'arm64', interpreter: null, maxGlibc: null, dllImports: [] },
+      reportedVersion: null,
+      problems: [],
+    });
   });
 });
 
 describe('assertUnstampedRuntime', () => {
   function writeRuntime(bytes: Uint8Array): { dir: string; path: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-unstamped-'));
+    const dir = makeDir('runtime-unstamped-');
     const path = join(dir, 'mangostudio-runtime');
     writeFileSync(path, bytes);
     return { dir, path };
   }
 
   test('accepts a binary whose slot is empty', () => {
-    const { dir, path } = writeRuntime(
+    const { path } = writeRuntime(
       withTail(fakeElf({ arch: 'x64', interpreter: null }), releaseStampSlot())
     );
-    try {
-      expect(() => assertUnstampedRuntime(path)).not.toThrow();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(() => assertUnstampedRuntime(path)).not.toThrow();
   });
 
   test('refuses a binary that already carries a version, naming it', () => {
-    const { dir, path } = writeRuntime(
+    const { path } = writeRuntime(
       withTail(fakeElf({ arch: 'x64', interpreter: null }), releaseStampSlot('0.1.1'))
     );
-    try {
-      expect(() => assertUnstampedRuntime(path)).toThrow(
-        `expected an unstamped runtime at ${path} | received release stamp: 0.1.1`
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    expect(() => assertUnstampedRuntime(path)).toThrow(
+      `expected an unstamped runtime at ${path} | received release stamp: 0.1.1`
+    );
   });
 
   test('refuses a binary with no stamp slot', () => {
-    const { dir, path } = writeRuntime(fakeElf({ arch: 'x64', interpreter: null }));
-    try {
-      expect(() => assertUnstampedRuntime(path)).toThrow('exactly 1 release stamp slot');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const { path } = writeRuntime(fakeElf({ arch: 'x64', interpreter: null }));
+    expect(() => assertUnstampedRuntime(path)).toThrow('exactly 1 release stamp slot');
   });
 });
 
@@ -536,7 +510,7 @@ describe('build-runtime --prebuilt-unstamped', () => {
     foreign === 'linux-arm64' ? '/lib/ld-linux-aarch64.so.1' : '/lib64/ld-linux-x86-64.so.2';
 
   function runBuild(prebuilt: Uint8Array, extra: readonly string[] = []) {
-    const dir = mkdtempSync(join(tmpdir(), 'runtime-prebuilt-'));
+    const dir = makeDir('runtime-prebuilt-');
     const input = join(dir, 'base');
     writeFileSync(input, prebuilt);
     const out = join(dir, 'out');
@@ -575,14 +549,10 @@ describe('build-runtime --prebuilt-unstamped', () => {
         releaseStampSlot()
       )
     );
-    try {
-      expect(run.output).toContain('prebuilt unstamped base');
-      expect(run.exitCode).toBe(0);
-      const staged = readFileSync(join(run.out, foreign, 'mangostudio-runtime'));
-      expect(readReleaseStamp(staged).version).toBe('dev');
-    } finally {
-      rmSync(run.dir, { recursive: true, force: true });
-    }
+    expect(run.output).toContain('prebuilt unstamped base');
+    expect(run.exitCode).toBe(0);
+    const staged = readFileSync(join(run.out, foreign, 'mangostudio-runtime'));
+    expect(readReleaseStamp(staged).version).toBe('dev');
   });
 
   test('refuses an already stamped base before staging anything', () => {
@@ -592,14 +562,10 @@ describe('build-runtime --prebuilt-unstamped', () => {
         releaseStampSlot('0.1.1')
       )
     );
-    try {
-      expect(run.exitCode).not.toBe(0);
-      expect(run.output).toContain('expected an unstamped runtime');
-      expect(run.output).toContain('received release stamp: 0.1.1');
-      expect(existsSync(join(run.out, foreign))).toBe(false);
-    } finally {
-      rmSync(run.dir, { recursive: true, force: true });
-    }
+    expect(run.exitCode).not.toBe(0);
+    expect(run.output).toContain('expected an unstamped runtime');
+    expect(run.output).toContain('received release stamp: 0.1.1');
+    expect(existsSync(join(run.out, foreign))).toBe(false);
   });
 
   test('refuses a base for a binary of the wrong CPU, as cargo output would be', () => {
@@ -609,12 +575,8 @@ describe('build-runtime --prebuilt-unstamped', () => {
         releaseStampSlot()
       )
     );
-    try {
-      expect(run.exitCode).not.toBe(0);
-      expect(run.output).toContain('failed verification');
-    } finally {
-      rmSync(run.dir, { recursive: true, force: true });
-    }
+    expect(run.exitCode).not.toBe(0);
+    expect(run.output).toContain('failed verification');
   });
 
   test('refuses more than one platform', () => {
@@ -622,12 +584,8 @@ describe('build-runtime --prebuilt-unstamped', () => {
       withTail(fakeElf({ arch: 'x64', interpreter: loader }), releaseStampSlot()),
       ['--platform', 'linux-x64,linux-arm64']
     );
-    try {
-      expect(run.exitCode).not.toBe(0);
-      expect(run.output).toContain('expected --prebuilt-unstamped with exactly one platform');
-    } finally {
-      rmSync(run.dir, { recursive: true, force: true });
-    }
+    expect(run.exitCode).not.toBe(0);
+    expect(run.output).toContain('expected --prebuilt-unstamped with exactly one platform');
   });
 });
 

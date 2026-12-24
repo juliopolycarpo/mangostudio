@@ -16,6 +16,9 @@ import {
 } from '../lib/native-bun-qualification-process';
 import { fixtureChildEnvironment } from './support/child-supervision';
 import { waitFor } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 async function retainedFailure(
   promise: Promise<string>,
@@ -108,18 +111,14 @@ async function waitForVersionFixturePid(resolveHome: () => string): Promise<numb
 }
 
 test('waits for a PID when the version fixture start marker is initially empty', async () => {
-  const fixture = await mkdtemp(join(tmpdir(), 'runtime-version-marker-test-'));
+  const fixture = makeDir('runtime-version-marker-test-');
   const marker = join(fixture, 'started');
-  try {
-    await Bun.write(marker, '');
-    const [pid] = await Promise.all([
-      waitForVersionFixturePid(() => fixture),
-      Bun.write(marker, '42'),
-    ]);
-    expect(pid).toBe(42);
-  } finally {
-    await rm(fixture, { recursive: true, force: true });
-  }
+  await Bun.write(marker, '');
+  const [pid] = await Promise.all([
+    waitForVersionFixturePid(() => fixture),
+    Bun.write(marker, '42'),
+  ]);
+  expect(pid).toBe(42);
 });
 
 describe('runtime version ownership', () => {
@@ -133,7 +132,7 @@ describe('runtime version ownership', () => {
   test.skipIf(process.platform === 'win32')(
     'real hanging executable is canceled after its start marker and retains its home',
     async () => {
-      const fixture = await mkdtemp(join(tmpdir(), 'runtime-version-test-'));
+      const fixture = makeDir('runtime-version-test-');
       const path = join(fixture, 'hang');
       await Bun.write(
         path,
@@ -178,7 +177,6 @@ describe('runtime version ownership', () => {
         }
         if (failure?.commandReceipt?.settlement.empty)
           await rm(failure.home, { recursive: true, force: true });
-        await rm(fixture, { recursive: true, force: true });
       }
     }
   );
@@ -433,16 +431,12 @@ class ExitingDescendantHost {
 }
 
 test('descendant cleanup accepts exit between census and signal', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'runtime-version-cleanup-'));
+  const directory = makeDir('runtime-version-cleanup-');
   const host = new ExitingDescendantHost();
   const fixture = new ControlledVersionDescendant(directory, host);
-  try {
-    await Bun.write(join(directory, 'descendant-process.json'), JSON.stringify(host.row));
-    await fixture.settle();
-    expect(host.calls).toBe(1);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  await Bun.write(join(directory, 'descendant-process.json'), JSON.stringify(host.row));
+  await fixture.settle();
+  expect(host.calls).toBe(1);
 });
 
 class FailedDescendantCleanup {
@@ -543,6 +537,7 @@ class FixtureVersionRunner {
 test.skipIf(process.platform === 'win32')(
   'real fast child with a live same-group descendant retains its home',
   async () => {
+    // Not a scratch directory of the helper: it is kept when the descendant did not settle.
     const directory = await mkdtemp(join(tmpdir(), 'runtime-version-descendant-'));
     const fixture = new ControlledVersionDescendant(directory);
     await fixture.create();

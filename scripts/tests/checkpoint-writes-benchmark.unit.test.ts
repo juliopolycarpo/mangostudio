@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import {
   EXTERNAL_TEXT_LIMITS,
@@ -30,6 +29,9 @@ import {
   summarizeTimedAndTracedRuns,
 } from '../bench/checkpoint-writes';
 import { externalTurnEvents } from '../bench/external-turn-replay';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const DATABASE = '/home/bench/hub/database.sqlite';
 
@@ -391,29 +393,25 @@ describe('external turn scenarios', () => {
   it.skipIf(process.platform !== 'linux')(
     'replays a turn against a database of its own, checks the reload and leaves nothing behind',
     async () => {
-      const homeParent = mkdtempSync(join(tmpdir(), 'external-replay-'));
-      try {
-        const measure = await runExternalScenario(
-          {
-            name: 'small',
-            shape: {
-              activities: 2,
-              reasoningChars: 0,
-              proseChars: 80,
-              inputChars: 40,
-              resultChars: 40,
-            },
+      const homeParent = makeDir('external-replay-');
+      const measure = await runExternalScenario(
+        {
+          name: 'small',
+          shape: {
+            activities: 2,
+            reasoningChars: 0,
+            proseChars: 80,
+            inputChars: 40,
+            resultChars: 40,
           },
-          { hubDir: resolve(import.meta.dir, '../..'), homeParent }
-        );
+        },
+        { hubDir: resolve(import.meta.dir, '../..'), homeParent }
+      );
 
-        // Per activity: a reasoning phase opened and closed, two deltas, a start and a result.
-        expect(measure.events).toBe(12);
-        expect(measure.wcharBytes).toBeGreaterThan(measure.transcriptBytes);
-        expect(readdirSync(homeParent)).toEqual([]);
-      } finally {
-        rmSync(homeParent, { recursive: true, force: true });
-      }
+      // Per activity: a reasoning phase opened and closed, two deltas, a start and a result.
+      expect(measure.events).toBe(12);
+      expect(measure.wcharBytes).toBeGreaterThan(measure.transcriptBytes);
+      expect(readdirSync(homeParent)).toEqual([]);
     },
     60_000
   );

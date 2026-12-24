@@ -1,19 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { extractJobBlock, extractStepBlocks, parseNeedsList } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 // Neither release path is reachable from a branch build, and a scratch tag is
 // not an option: immutable releases are enabled on this repository, so a
@@ -72,7 +66,7 @@ function runStepScript(
   script: string,
   options: { env: Record<string, string>; bin: Record<string, string> }
 ): StepRun {
-  const dir = mkdtempSync(join(tmpdir(), 'release-prerelease-'));
+  const dir = makeDir('release-prerelease-');
   const binDir = join(dir, 'bin');
   mkdirSync(binDir, { recursive: true });
   for (const [name, source] of Object.entries(options.bin)) {
@@ -90,65 +84,48 @@ function runStepScript(
   writeFileSync(join(dir, 'RELEASE_NOTES.md'), 'notes\n');
 
   const argvLog = join(dir, 'argv.log');
-  try {
-    const proc = Bun.spawnSync({
-      // The shell GitHub actually gives a `run:` with no `shell:` key on Linux:
-      // `bash -e {0}`. Not `-o pipefail`, which is only added when the step asks
-      // for `shell: bash` — asserting a stricter contract than production would
-      // let a script that CI still breaks on pass here.
-      cmd: ['bash', '--noprofile', '--norc', '-e', '-c', script],
-      cwd: dir,
-      env: {
-        PATH: `${binDir}:${process.env.PATH ?? ''}`,
-        ARGV_LOG: argvLog,
-        ...options.env,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+  const proc = Bun.spawnSync({
+    // The shell GitHub actually gives a `run:` with no `shell:` key on Linux:
+    // `bash -e {0}`. Not `-o pipefail`, which is only added when the step asks
+    // for `shell: bash` — asserting a stricter contract than production would
+    // let a script that CI still breaks on pass here.
+    cmd: ['bash', '--noprofile', '--norc', '-e', '-c', script],
+    cwd: dir,
+    env: {
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      ARGV_LOG: argvLog,
+      ...options.env,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
 
-    return {
-      exitCode: proc.exitCode,
-      output: proc.stdout.toString() + proc.stderr.toString(),
-      argv: existsSync(argvLog) ? readFileSync(argvLog, 'utf8').split('\n').filter(Boolean) : [],
-    };
-  } finally {
-    // `mkdtempSync` has no owner but this call: without the removal every run of
-    // this file leaves a temp tree behind, one per publish/build invocation.
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return {
+    exitCode: proc.exitCode,
+    output: proc.stdout.toString() + proc.stderr.toString(),
+    argv: existsSync(argvLog) ? readFileSync(argvLog, 'utf8').split('\n').filter(Boolean) : [],
+  };
 }
 
 describe('the resolve step classifies the version it is releasing', () => {
   const runResolveStep = (
     env: Record<string, string>
   ): { exitCode: number | null; stderr: string; outputLines: string[] } => {
-    const dir = mkdtempSync(join(tmpdir(), 'release-resolve-'));
+    const dir = makeDir('release-resolve-');
     const output = join(dir, 'github-output');
     writeFileSync(output, '');
-    try {
-      const proc = Bun.spawnSync({
-        cmd: [
-          'bash',
-          '--noprofile',
-          '--norc',
-          '-e',
-          '-c',
-          stepScript('prepare', 'Resolve version'),
-        ],
-        cwd: dir,
-        env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, INPUT_VERSION: '', ...env },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      return {
-        exitCode: proc.exitCode,
-        stderr: proc.stderr.toString(),
-        outputLines: readFileSync(output, 'utf8').split('\n').filter(Boolean),
-      };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const proc = Bun.spawnSync({
+      cmd: ['bash', '--noprofile', '--norc', '-e', '-c', stepScript('prepare', 'Resolve version')],
+      cwd: dir,
+      env: { PATH: process.env.PATH ?? '', GITHUB_OUTPUT: output, INPUT_VERSION: '', ...env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    return {
+      exitCode: proc.exitCode,
+      stderr: proc.stderr.toString(),
+      outputLines: readFileSync(output, 'utf8').split('\n').filter(Boolean),
+    };
   };
 
   const resolve = (env: Record<string, string>): { version: string; prerelease: string } => {

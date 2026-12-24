@@ -1,13 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -32,6 +24,9 @@ import {
   testHomeEnv,
   testTempEnv,
 } from '../lib/test-home';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const host: TemporaryHomeHost = { tmpDir: '/tmp', realHome: '/home/dev' };
 
@@ -384,15 +379,11 @@ describe('runWithTestHome', () => {
   });
 
   test('keeps a nested launcher from recording a temporary home as the real one', async () => {
-    const outer = mkdtempSync(join(tmpdir(), TEST_HOME_PREFIX));
-    try {
-      const seen = await probe({ ...process.env, HOME: outer, [REAL_HOME_ENV]: '/home/original' });
+    const outer = makeDir(TEST_HOME_PREFIX);
+    const seen = await probe({ ...process.env, HOME: outer, [REAL_HOME_ENV]: '/home/original' });
 
-      expect(seen.realHome).toBe('/home/original');
-      expect(seen.home).not.toBe(outer);
-    } finally {
-      rmSync(outer, { recursive: true, force: true });
-    }
+    expect(seen.realHome).toBe('/home/original');
+    expect(seen.home).not.toBe(outer);
   });
 
   test('starts the child without the VERSION the shell exported', async () => {
@@ -459,25 +450,19 @@ describe('runWithTestHome', () => {
   });
 
   test("returns the child's exit code and still removes the home", async () => {
-    const marker = mkdtempSync(join(tmpdir(), 'with-test-home-marker-'));
-    try {
-      const code = await runWithTestHome(
-        [
-          'bun',
-          '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(join(marker, 'home'))}, process.env.HOME); process.exit(7)`,
-        ],
-        process.env
-      );
-      const home = await Bun.file(join(marker, 'home')).text();
+    const marker = makeDir('with-test-home-marker-');
+    const code = await runWithTestHome(
+      [
+        'bun',
+        '-e',
+        `require('node:fs').writeFileSync(${JSON.stringify(join(marker, 'home'))}, process.env.HOME); process.exit(7)`,
+      ],
+      process.env
+    );
+    const home = await Bun.file(join(marker, 'home')).text();
 
-      expect(code, `expected exit code: 7 | received: ${code}`).toBe(7);
-      expect(existsSync(home), `expected the test home removed | still exists: ${home}`).toBe(
-        false
-      );
-    } finally {
-      rmSync(marker, { recursive: true, force: true });
-    }
+    expect(code, `expected exit code: 7 | received: ${code}`).toBe(7);
+    expect(existsSync(home), `expected the test home removed | still exists: ${home}`).toBe(false);
   });
 
   test('reports 128 plus the signal when the child is killed', async () => {
@@ -552,14 +537,10 @@ describe('runWithTestHome', () => {
   });
 
   test('refuses an ordinary temp directory as a test home and keeps its contents', () => {
-    const decoy = mkdtempSync(join(tmpdir(), 'not-a-test-home-'));
+    const decoy = makeDir('not-a-test-home-');
     mkdirSync(join(decoy, '.mango'));
-    try {
-      expect(() => assertTemporaryHome(decoy, TEST_HOME_KIND)).toThrow('refusing test home');
-      expect(existsSync(join(decoy, '.mango'))).toBe(true);
-    } finally {
-      rmSync(decoy, { recursive: true, force: true });
-    }
+    expect(() => assertTemporaryHome(decoy, TEST_HOME_KIND)).toThrow('refusing test home');
+    expect(existsSync(join(decoy, '.mango'))).toBe(true);
   });
 });
 
@@ -661,15 +642,11 @@ describe('the test temp directory', () => {
   });
 
   test('listTempLeftovers lists nothing for an empty directory and sorted names otherwise', () => {
-    const root = mkdtempSync(join(tmpdir(), 'with-test-home-leftovers-'));
-    try {
-      expect(listTempLeftovers(root)).toEqual([]);
-      mkdirSync(join(root, 'b'));
-      mkdirSync(join(root, 'a'));
-      expect(listTempLeftovers(root)).toEqual(['a', 'b']);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = makeDir('with-test-home-leftovers-');
+    expect(listTempLeftovers(root)).toEqual([]);
+    mkdirSync(join(root, 'b'));
+    mkdirSync(join(root, 'a'));
+    expect(listTempLeftovers(root)).toEqual(['a', 'b']);
   });
 
   describe('PowerShell policy-probe files', () => {
@@ -680,13 +657,9 @@ describe('the test temp directory', () => {
     ];
 
     test('are ignored on Windows, case-insensitively', () => {
-      const root = mkdtempSync(join(tmpdir(), 'with-test-home-probe-'));
-      try {
-        for (const name of probeNames) writeFileSync(join(root, name), '');
-        expect(listTempLeftovers(root, 'win32')).toEqual([]);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      const root = makeDir('with-test-home-probe-');
+      for (const name of probeNames) writeFileSync(join(root, name), '');
+      expect(listTempLeftovers(root, 'win32')).toEqual([]);
     });
 
     test('never hide another leftover, including near-miss names', () => {
@@ -697,13 +670,9 @@ describe('the test temp directory', () => {
         'x__PSScriptPolicyTest_a1b2.c3d.ps1',
         '__PSScriptPolicyTest_a1b2.c3d.ps2',
       ];
-      const root = mkdtempSync(join(tmpdir(), 'with-test-home-probe-'));
-      try {
-        for (const name of [...probeNames, ...lookalikes]) writeFileSync(join(root, name), '');
-        expect(listTempLeftovers(root, 'win32')).toEqual([...lookalikes].sort());
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      const root = makeDir('with-test-home-probe-');
+      for (const name of [...probeNames, ...lookalikes]) writeFileSync(join(root, name), '');
+      expect(listTempLeftovers(root, 'win32')).toEqual([...lookalikes].sort());
     });
 
     test('still count as leaks off Windows', () => {

@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { createReleaseAssetPlan, selectCanaryAssets } from '../lib/release-assets';
 import { createCanaryManifestFromDigests, stageCanaryAssets } from '../release/stage-canary-assets';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 /** The sha-stamped version the binaries report, their file names and their tag. */
 const VERSION = '1.2.3-canary.abcdef0';
@@ -35,15 +37,11 @@ function stage() {
 }
 
 beforeEach(() => {
-  workDir = mkdtempSync(join(tmpdir(), 'canary-stage-'));
+  workDir = makeDir('canary-stage-');
   inDir = join(workDir, 'release-assets');
   outDir = join(workDir, 'github-canary-assets');
   mkdirSync(inDir, { recursive: true });
   seedBuiltAssets();
-});
-
-afterEach(() => {
-  rmSync(workDir, { force: true, recursive: true });
 });
 
 describe('stageCanaryAssets', () => {

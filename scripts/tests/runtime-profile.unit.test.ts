@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -9,6 +8,7 @@ import { ALL_BINARY_TARGETS } from '../lib/release-targets';
 import { unstampedArtifactName } from '../lib/runtime-input-digest';
 import { runCompositeStep } from './support/cache-scoped-steps';
 import { readText } from './support/read-text';
+import { createScratchDirs } from './support/scratch-dirs';
 import {
   extractJobBlock,
   extractJobBlocks,
@@ -48,8 +48,10 @@ const RUST_CACHE_ACTION = '.github/actions/rust-cache/action.yml';
 // The digest the composite's `profile` step prints for the root manifest, from the script as
 // shipped. The key's prefix is `v0-rust-profile-<digest>`, from the action's `prefix-key` input.
 const ROOT_PROFILE_DIGEST = await (async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mango-runtime-profile-digest-'));
+  // Runs while the file is collected, where no hook would remove the directory.
+  const scratch = createScratchDirs();
   try {
+    const dir = scratch.make('mango-runtime-profile-digest-');
     copyFileSync(join(ROOT_DIR, 'Cargo.toml'), join(dir, 'Cargo.toml'));
     const run = await runCompositeStep(
       'profile',
@@ -65,7 +67,7 @@ const ROOT_PROFILE_DIGEST = await (async () => {
     }
     return digest;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    scratch.removeAll();
   }
 })();
 const ROOT_PROFILE_PREFIX = `v0-rust-profile-${ROOT_PROFILE_DIGEST}`;
