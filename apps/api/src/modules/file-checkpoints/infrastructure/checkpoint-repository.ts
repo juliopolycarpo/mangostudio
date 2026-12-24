@@ -14,9 +14,9 @@ const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
 
 /**
  * The message's snapshot of what currently sits at `path`, or undefined when
- * nothing does. The last mutation to start there wins, and a `movedTo` row
- * carried its content away — that hands the path back, so the next mutation on
- * it needs a snapshot of its own.
+ * nothing does. The last mutation to touch it wins. A move carried content away
+ * from the path or put another file there, so the next mutation on it needs a
+ * snapshot of its own.
  */
 export async function findCheckpointRow(
   db: Kysely<Database>,
@@ -29,7 +29,7 @@ export async function findCheckpointRow(
     .selectAll()
     .where('chatId', '=', chatId)
     .where('messageId', '=', messageId)
-    .where('path', '=', path)
+    .where((eb) => eb.or([eb('path', '=', path), eb('movedTo', '=', path)]))
     .orderBy('id', 'desc')
     .executeTakeFirst();
   return latest?.movedTo === null ? latest : undefined;
