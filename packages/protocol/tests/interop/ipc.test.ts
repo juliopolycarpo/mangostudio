@@ -9,7 +9,6 @@ import { connect as connectSocket, type Socket } from 'node:net';
 import legacyHello from '../../../../spec/fixtures/1/legacy-hello.json';
 import { CLOSE_CODES } from '../../src/close';
 import { LineDecoder } from '../../src/codec/ndjson';
-import type { Port } from '../../src/port';
 import { Session } from '../../src/session';
 import { CONFORMANCE_A } from '../../src/testing/conformance';
 import { connectIpc, type IpcServer, listenIpc } from '../../src/transports/ipc';
@@ -75,20 +74,18 @@ describeInterop('interop: local socket (Rust serves, TypeScript dials)', () => {
 describeInterop('interop: local socket (TypeScript serves, Rust dials)', () => {
   it('completes the handshake and serves every case', async () => {
     const path = address();
-    let accepted: ((port: Port) => void) | undefined;
-    const connection = new Promise<Port>((resolve) => {
-      accepted = resolve;
-    });
-    const server = await listenIpc(path, (port) => accepted?.(port));
+    // The session listens from the moment of the accept: `startPeer` returns some
+    // turns later, and a hello that arrives with nobody listening is lost.
+    const accepted = Promise.withResolvers<Session>();
+    const server = await listenIpc(path, (port) =>
+      accepted.resolve(new Session(port, { peer: CONFORMANCE_A, livenessIntervalMs: false }))
+    );
     servers.push(server);
 
     const peer = await startPeer(['--connect', server.path]);
     running.push(peer);
 
-    const session = new Session(await connection, {
-      peer: CONFORMANCE_A,
-      livenessIntervalMs: false,
-    });
+    const session = await accepted.promise;
     try {
       await expectMangoPeerBehaviour(session);
     } catch (cause) {
