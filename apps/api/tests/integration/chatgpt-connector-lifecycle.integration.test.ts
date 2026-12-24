@@ -347,6 +347,19 @@ describe('ChatGPT connector lifecycle E2E', () => {
     });
   });
 
+  it('keeps the models enabled while the user signs in again', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(harness.user, settingsRoutes);
+    restoreAuth = restore;
+    const connectorId = await connectChatGpt(app);
+
+    const signIn = await startChatGptOAuth(harness.user.id, { name: 'chatgpt-e2e', connectorId });
+    await enableModel(app, connectorId, 'gpt-5.5');
+    expect((await fetch(signIn.authorizeUrl)).status).toBe(200);
+
+    const connector = await assertConnectorListed(app, connectorId, { needsReauth: false });
+    expect(connector.enabledModels).toEqual(['gpt-5.5']);
+  });
+
   it('expires a pending loopback session and frees the callback port', async () => {
     let now = Date.now();
     const first = await startChatGptOAuth(

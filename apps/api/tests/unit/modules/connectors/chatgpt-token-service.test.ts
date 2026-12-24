@@ -11,7 +11,7 @@ import {
   chatGptSecretName,
   createChatGptTokenService,
 } from '../../../../src/modules/connectors/infrastructure/chatgpt/token-service';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
+import type { SecretValidationOutcome } from '../../../../src/services/secret-store/metadata';
 import { makeTokenBundle, makeTokenEndpointResponse } from '../../../support/chatgpt';
 import { createMockSecretStore } from '../../../support/mocks/mock-secret-store';
 
@@ -50,7 +50,7 @@ function makeHarness(options: {
   ]);
 
   let refreshCalls = 0;
-  const upserts: SecretMetadataInput[] = [];
+  const validations: Array<SecretValidationOutcome & { id: string }> = [];
 
   const service = createChatGptTokenService({
     secretStore,
@@ -66,9 +66,9 @@ function makeHarness(options: {
           })
       );
     },
-    upsertMetadata: (input) => {
-      upserts.push(input);
-      return Promise.resolve();
+    recordValidation: (id, outcome) => {
+      validations.push({ id, ...outcome });
+      return Promise.resolve(true);
     },
   });
 
@@ -76,7 +76,7 @@ function makeHarness(options: {
     row,
     secretStore,
     service,
-    upserts,
+    validations,
     refreshCalls: () => refreshCalls,
   };
 }
@@ -89,7 +89,7 @@ describe('chatgpt token service', () => {
 
     expect(bundle.refreshToken).toBe('refresh-token-1');
     expect(harness.refreshCalls()).toBe(0);
-    expect(harness.upserts).toHaveLength(0);
+    expect(harness.validations).toHaveLength(0);
   });
 
   it('refreshes inside the skew window and persists the rotated bundle', async () => {
@@ -106,11 +106,11 @@ describe('chatgpt token service', () => {
     expect(stored).toBeDefined();
     expect(JSON.parse(stored as string).refreshToken).toBe('refresh-token-rotated');
 
-    expect(harness.upserts).toHaveLength(1);
-    expect(harness.upserts[0]).toMatchObject({
+    expect(harness.validations).toHaveLength(1);
+    expect(harness.validations[0]).toMatchObject({
       id: harness.row.id,
-      lastValidatedAt: NOW,
-      lastValidationError: null,
+      validatedAt: NOW,
+      error: null,
     });
   });
 
@@ -138,11 +138,11 @@ describe('chatgpt token service', () => {
     await expect(harness.service.ensureFreshTokens(harness.row)).rejects.toBeInstanceOf(
       ChatGptReauthRequiredError
     );
-    expect(harness.upserts).toHaveLength(1);
-    expect(harness.upserts[0]).toMatchObject({
+    expect(harness.validations).toHaveLength(1);
+    expect(harness.validations[0]).toMatchObject({
       id: harness.row.id,
-      lastValidatedAt: NOW,
-      lastValidationError: CHATGPT_REAUTH_REQUIRED_CODE,
+      validatedAt: NOW,
+      error: CHATGPT_REAUTH_REQUIRED_CODE,
     });
   });
 
