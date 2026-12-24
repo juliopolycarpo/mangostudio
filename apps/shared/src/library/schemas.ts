@@ -11,6 +11,7 @@ import {
   LibraryTargetIdSchema,
   ResourceKindSchema,
 } from './choices';
+import { PROPAGATION_PREVIEW_MAX_RESOURCES } from './limits';
 
 export {
   CUSTOM_INSTRUCTION_LOCATION_ID,
@@ -522,7 +523,12 @@ export const PropagationPreviewEntrySchema = Type.Object({
   destinations: Type.Array(PropagationDestinationSchema),
 });
 
-export const PROPAGATION_PREVIEW_MAX_RESOURCES = 200;
+/**
+ * Every machine a preview reads. No upper bound: the wizards send all the
+ * account's enabled machines, and leaving one out would hide a copy from the
+ * last-copy guard. An id that names no machine only yields a blocked snapshot.
+ */
+const LibraryPreviewEnvironmentIdsSchema = Type.Array(LibraryEnvironmentIdSchema, { minItems: 1 });
 
 export const PropagationPreviewRequestSchema = Type.Object({
   resourceKeys: Type.Array(Type.String({ minLength: 1 }), {
@@ -538,9 +544,7 @@ export const PropagationPreviewRequestSchema = Type.Object({
    * alone, which is what a client that predates cross-machine propagation could
    * only have meant.
    */
-  environmentIds: Type.Optional(
-    Type.Array(LibraryEnvironmentIdSchema, { minItems: 1, maxItems: 16 })
-  ),
+  environmentIds: Type.Optional(LibraryPreviewEnvironmentIdsSchema),
   /** Reserved: profiles are not selectable yet. Omitted requests use the active profile. */
   profileId: Type.Optional(ProfileIdSchema),
 });
@@ -1023,9 +1027,7 @@ export const RemovalPreviewRequestSchema = Type.Object({
    * is offered as a place to remove from *and* counted by the last-copy guard —
    * the two cannot be separated without the guard lying.
    */
-  environmentIds: Type.Optional(
-    Type.Array(LibraryEnvironmentIdSchema, { minItems: 1, maxItems: 16 })
-  ),
+  environmentIds: Type.Optional(LibraryPreviewEnvironmentIdsSchema),
   /** Reserved: profiles are not selectable yet. Omitted requests use the active profile. */
   profileId: Type.Optional(ProfileIdSchema),
 });

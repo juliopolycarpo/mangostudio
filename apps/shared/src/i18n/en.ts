@@ -955,6 +955,7 @@ export const messages: CoreMessages = {
       selectedCount: '{count} selected',
       clearSelection: 'Clear selection',
       propagate: 'Propagate',
+      selectionOverLimit: 'Select at most {max} to propagate at once.',
       loadError: 'The library could not be loaded.',
       retry: 'Try again',
       locationGroup: 'In {location}',

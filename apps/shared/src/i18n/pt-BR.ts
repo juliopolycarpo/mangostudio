@@ -2346,6 +2346,7 @@ export const messages = {
       selectedCount: '{count} selecionados',
       clearSelection: 'Limpar seleção',
       propagate: 'Propagar',
+      selectionOverLimit: 'Selecione no máximo {max} para propagar de uma vez.',
       loadError: 'Não foi possível carregar a biblioteca.',
       retry: 'Tentar novamente',
       locationGroup: 'Em {location}',
