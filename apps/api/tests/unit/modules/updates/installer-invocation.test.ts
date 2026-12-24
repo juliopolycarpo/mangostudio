@@ -3,8 +3,8 @@ import { describe, expect, it } from 'bun:test';
 import {
   buildScriptEnv,
   installerArgv,
+  rollbackFlags,
   selfInstallFlags,
-  useVersionFlags,
 } from '../../../../src/modules/updates/infrastructure/installer-invocation';
 
 const noPwsh = () => null;
@@ -58,10 +58,10 @@ describe('selfInstallFlags', () => {
   });
 });
 
-describe('useVersionFlags', () => {
+describe('rollbackFlags', () => {
   it('asks for a pointer swap only, per shell', () => {
-    expect(useVersionFlags('sh', '0.1.0')).toEqual(['--use', '0.1.0']);
-    expect(useVersionFlags('ps1', '0.1.0')).toEqual(['-Use', '0.1.0']);
+    expect(rollbackFlags('sh')).toEqual(['--rollback']);
+    expect(rollbackFlags('ps1')).toEqual(['-Rollback']);
   });
 });
 

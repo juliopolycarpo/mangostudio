@@ -118,11 +118,13 @@ export function selfInstallFlags(
 }
 
 /**
- * The flags for the script's `--use`/`-Use` path — no download, just a pointer
- * swap back to a version already on disk. // Usage: useVersionFlags('ps1', '0.1.0')
+ * The flags for the script's `--rollback`/`-Rollback` path — no download, just a
+ * pointer swap back to a version already on disk. The script reads the record and
+ * picks the version, so that rule exists once per shell and not here as well.
+ * // Usage: rollbackFlags('ps1')
  */
-export function useVersionFlags(kind: InstallerKind, version: string): string[] {
-  return kind === 'sh' ? ['--use', version] : ['-Use', version];
+export function rollbackFlags(kind: InstallerKind): string[] {
+  return kind === 'sh' ? ['--rollback'] : ['-Rollback'];
 }
 
 /**
