@@ -167,12 +167,11 @@ export function setupTestEnvironment(): Promise<void> {
   // `getConfig()` load from disk, which the safety net in `src/lib/config.ts`
   // then has to catch. The canonical test config is the idempotent teardown.
   //
-  // Hook order (verified on Bun 1.4.0 and 1.4.2): every suite-local `afterEach` runs
-  // before this preload-registered one, so a local teardown that still reads
-  // its own override sees it. Two rules combine to give that — `describe`
-  // scopes unwind inner→outer like Jest, *and* hooks sharing a scope run in
-  // reverse registration order, which is what covers a test file's own
-  // top-level `afterEach` (same root scope as this one, registered later).
+  // Hook order (checked by `unit/support/hook-order.test.ts`): every suite-local
+  // `afterEach` runs before this preload-registered one, so a local teardown
+  // that still reads its own override sees it. `describe` scopes unwind
+  // inner→outer, then the file's own top-level hooks run, then the preload's.
+  // Hooks that share one scope run in registration order.
   beforeEach(installBaseTestConfig);
   afterEach(async () => {
     resetManagedConfigFile();

@@ -18,6 +18,7 @@ import { createFakeBackoffClock } from '../../../support/external-agents/fake-ba
 import { closedSessionRefusal } from '../../../support/external-agents/fake-external-runtime';
 import { createScriptedSessionHandle } from '../../../support/external-agents/scripted-session-handle';
 import { insertTestUser } from '../../../support/factories';
+import { waitUntil } from '../../../support/wait-until';
 
 let userId = '';
 let chatId = '';
@@ -407,10 +408,7 @@ describe('reporting a long wait', () => {
 
     const { outcome, reports } = submitReportingWaits({ handle, signal: stop.signal });
     // Abort once the loop has announced its wait, so the clear belongs to the stop.
-    for (let tick = 0; reports.length === 0; tick += 1) {
-      if (tick > 1_000) throw new Error('expected a wait report within 1s | received: none');
-      await new Promise((resolve) => setTimeout(resolve, 1));
-    }
+    await waitUntil(() => reports.length > 0, 'a wait report');
     stop.abort();
 
     expect((await outcome).kind).toBe('stopped');

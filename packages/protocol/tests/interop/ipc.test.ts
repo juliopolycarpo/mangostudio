@@ -24,11 +24,6 @@ import {
 
 const describeInterop = INTEROP_ENABLED ? describe : describe.skip;
 
-const sockets = useSocketTestHome('interop');
-
-/** An address no other case in this run is using; removed after the case. */
-const address = (): string => sockets.nextAddress();
-
 const running: RunningPeer[] = [];
 const servers: IpcServer[] = [];
 
@@ -36,6 +31,12 @@ afterEach(async () => {
   for (const peer of running.splice(0)) peer.stop();
   for (const server of servers.splice(0)) await server.close();
 });
+
+// After the hook that stops the peers: hooks of one scope run in registration order.
+const sockets = useSocketTestHome('interop');
+
+/** An address no other case in this run is using; removed after the case. */
+const address = (): string => sockets.nextAddress();
 
 describeInterop('interop: local socket (Rust serves, TypeScript dials)', () => {
   it('completes the handshake and serves every case', async () => {

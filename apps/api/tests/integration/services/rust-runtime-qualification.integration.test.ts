@@ -1043,7 +1043,7 @@ describe('Real Rust runtime qualification', () => {
           );
           // No request was left to answer, so the owner wrote the audit line itself.
           const audit = join(mangoHome, 'runtime', 'remote', 'audit.log');
-          await waitUntilAsync(async () => {
+          await waitUntil(async () => {
             const text = await readFile(audit, 'utf8').catch(() => '');
             return text.includes('"method":"install.run"');
           }, 'an install.run audit line recorded by the run owner');
@@ -1092,18 +1092,3 @@ describe('Real Rust runtime qualification', () => {
     );
   });
 });
-
-/** {@link waitUntil} for an asynchronous condition. */
-async function waitUntilAsync(
-  condition: () => Promise<boolean>,
-  what: string,
-  timeoutMs = 10_000
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await condition())) {
-    if (Date.now() >= deadline) {
-      throw new Error(`expected ${what} | received: nothing within ${timeoutMs}ms`);
-    }
-    await Bun.sleep(20);
-  }
-}

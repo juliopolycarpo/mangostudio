@@ -23,6 +23,7 @@ import type { ManagedRuntimeConnection } from '../../../src/services/runtime-cli
 import { spawnRuntimeChild } from '../../../src/services/runtime-client/spawn-runtime-child';
 import { DeferredSpawnPort } from '../../support/mocks/deferred-spawn-port';
 import { TEST_RUNTIME_MANIFEST } from '../../support/runtime-fixture';
+import { waitUntil } from '../../support/wait-until';
 
 /** Records the order of the launcher's spawn and the hub's handshake-start callback. */
 class OrderedLaunch {
@@ -36,18 +37,6 @@ class OrderedLaunch {
   readonly onHandshakeStart = (): void => {
     this.events.push('handshake-start');
   };
-}
-
-/**
- * Polls on timers, not microtasks, so a condition that never holds fails with
- * its name instead of starving the event loop until the test times out.
- */
-async function until(condition: () => boolean, what: string): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (condition()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`expected ${what} within 1000ms | received: none`);
 }
 
 function stdioDefinition() {
@@ -143,7 +132,7 @@ describe('RuntimeConnectionManager handshaking phase', () => {
 
     const connecting = manager.connect('user-1', 'devbox');
     // `connect` resolves the definition before it spawns; wait for the spawn.
-    await until(() => child.spawnCallCount > 0, 'a spawned child');
+    await waitUntil(() => child.spawnCallCount > 0, 'a spawned child');
 
     expect(manager.getStatus('user-1', 'devbox')).toEqual({
       state: 'connecting',
@@ -168,7 +157,7 @@ describe('RuntimeConnectionManager handshaking phase', () => {
     });
 
     const connecting = manager.connect('user-1', 'devbox').catch((error: unknown) => error);
-    await until(() => child.spawnCallCount > 0, 'a spawned child');
+    await waitUntil(() => child.spawnCallCount > 0, 'a spawned child');
     expect(manager.getStatus('user-1', 'devbox').handshaking).toBe(true);
 
     manager.disconnect('user-1', 'devbox');
@@ -196,7 +185,10 @@ describe('RuntimeConnectionManager handshaking phase', () => {
     });
 
     const connecting = manager.connect('user-1', 'devbox');
-    await until(() => manager.getStatus('user-1', 'devbox').handshaking === true, 'handshaking');
+    await waitUntil(
+      () => manager.getStatus('user-1', 'devbox').handshaking === true,
+      'handshaking'
+    );
 
     expect(manager.getStatus('user-1', 'devbox')).toEqual({
       state: 'connecting',
