@@ -84,15 +84,16 @@ When an install is needed:
   cannot flush a directory there), and only then is it renamed into place, so
   a record on disk never sits beside files that did not reach it. An
   incomplete tree is moved to `.launcher-trash-<version>.*` first and deleted
-  after the new one is in, so a hub that holds its files on Windows blocks the
-  move instead of being half deleted. On Windows the launcher first tries to open the two binaries
-  without sharing, before downloading, and moves nothing for that check. It
-  catches a running hub but not every blocker (another open handle in the
-  tree, or a process whose working directory is inside it); then the swap
-  fails after the download and the verified files are adopted by the next
-  start. On Unix a running binary does not block the move. If the
-  tree cannot be replaced, the installed build starts with a warning when its
-  binaries are intact.
+  after the new one is in. A running hub does not block the move: it keeps
+  running from the moved tree. On Windows its executable cannot be deleted
+  meanwhile, so that trash directory stays until a start after the hub has
+  exited. What blocks the move on Windows is a process with a file of the tree
+  open, such as a scanner, or with its working directory inside it. The launcher
+  first tries to open the two binaries without sharing, before downloading, and
+  moves nothing for that check. A blocker elsewhere in the tree passes it; then
+  the swap fails after the download and the verified files are adopted by the
+  next start. If the tree cannot be replaced, the installed build starts with a
+  warning when its binaries are intact.
 - A start with no version directory first moves back a trash tree whose
   binaries are intact (an update died after setting the only good copy aside).
   Scratch names are matched exactly (`<pid>-<nanos>` after the version), so a
