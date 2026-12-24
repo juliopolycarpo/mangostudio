@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { getAuth, resetAuth } from '../../../src/auth';
 import * as database from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
+import { trackAuthStartup } from '../../support/harness/auth-startup';
 import {
   authRunsOverRealDatabase,
   createAuthenticatedApiTestApp,
@@ -18,7 +19,7 @@ const FAKE_STREAM_DATABASE = { selectFrom: () => ({}) } as unknown as ReturnType
 
 /** Names which database the memoized auth instance runs over, so a failure reads as a value. */
 function describeAuthDatabase(): 'real database' | 'fake database' {
-  return authRunsOverRealDatabase(getAuth()) ? 'real database' : 'fake database';
+  return authRunsOverRealDatabase(trackAuthStartup(getAuth())) ? 'real database' : 'fake database';
 }
 
 afterEach(() => {
@@ -49,7 +50,7 @@ describe('createAuthenticatedApiTestApp', () => {
     // file in the unisolated lane as a signed-in user: unauthenticated routes returned 200.
     it('puts back the real getSession when only the last of two mounts is restored', () => {
       loadConfigForTest({ auth: { ...BASE_TEST_AUTH } });
-      const auth = getAuth();
+      const auth = trackAuthStartup(getAuth());
       const realGetSession = auth.api.getSession;
 
       createAuthenticatedApiTestApp(USER);
@@ -80,7 +81,7 @@ describe('createAuthenticatedApiTestApp', () => {
     it('keeps an auth instance that already runs over the real database', () => {
       loadConfigForTest({ auth: { ...BASE_TEST_AUTH } });
       resetAuth();
-      const warmedAuth = getAuth();
+      const warmedAuth = trackAuthStartup(getAuth());
       const getDbSpy = spyOn(database, 'getDb').mockReturnValue(FAKE_STREAM_DATABASE);
 
       const { restore } = createAuthenticatedApiTestApp(USER);
@@ -94,7 +95,7 @@ describe('createAuthenticatedApiTestApp', () => {
       loadConfigForTest({ auth: { ...BASE_TEST_AUTH } });
       resetAuth();
       const getDbSpy = spyOn(database, 'getDb').mockReturnValue(FAKE_STREAM_DATABASE);
-      getAuth(); // memoized over the fake, and never restored
+      trackAuthStartup(getAuth()); // memoized over the fake, and never restored
       getDbSpy.mockRestore();
 
       expect(() => createAuthenticatedApiTestApp(USER)).toThrow(

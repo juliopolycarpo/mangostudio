@@ -7,6 +7,7 @@ import { getAuthSecretValidationMessage, getConfig } from '../../../src/lib/conf
 import { REALTIME_WEBSOCKET_OPTIONS } from '../../../src/modules/realtime/http/realtime-routes';
 import { closedBodies } from '../../../src/plugins/closed-bodies';
 import { assertTestEnvironmentReady } from '../setup/test-environment';
+import { trackAuthStartup } from './auth-startup';
 import { closedResponses } from './closed-responses';
 type ApiTestPlugin = Parameters<Elysia['use']>[0];
 
@@ -94,7 +95,7 @@ export function createAuthenticatedApiTestApp(
     );
   }
 
-  const auth = getAuth();
+  const auth = trackAuthStartup(getAuth());
   if (!authRunsOverRealDatabase(auth) && isRealKysely(getDb())) {
     // The database is real again, so this instance was memoized under a fake by an earlier test
     // that never called its `restore()`. Drop it so the next caller rebuilds, and fail here
