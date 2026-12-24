@@ -53,6 +53,10 @@ import { vendorSelection } from '@mangostudio/shared/external-agents/values';
 import type { ExternalTurnRequest } from '@mangostudio/shared/generation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
+
+import { useI18n } from './use-i18n';
+
 /** Shared so a chat with no vendor choice keeps the same identity every render. */
 const NO_EXTERNAL_TURN_REQUEST: ExternalTurnRequest = {};
 
@@ -120,6 +124,8 @@ export function useExternalTurnRequest(
   currentChatId: string | null,
   options: ExternalTurnRequestOptions = {}
 ): ExternalTurnRequestState {
+  const { t } = useI18n();
+  const { toast } = useToast();
   const [scoped, setScoped] = useState<ScopedExternalTurnRequest>({
     chatId: currentChatId,
     touched: false,
@@ -202,8 +208,9 @@ export function useExternalTurnRequest(
         persist: false,
       };
       setScoped(scopedRef.current);
+      toast(t.chat.runnerModelChangeFailed, 'error');
     });
-  }, [scoped]);
+  }, [scoped, t, toast]);
 
   const getExternalTurnRequest = useCallback(() => {
     const current = scopedRef.current;

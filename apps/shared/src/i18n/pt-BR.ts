@@ -44,6 +44,7 @@ export const messages = {
     renameFailed: 'Não foi possível renomear o chat. Tente novamente.',
     modelChangeFailed: 'Não foi possível trocar o modelo. Tente novamente.',
     runnerChangeFailed: 'Não foi possível trocar o executor. Tente novamente.',
+    runnerModelChangeFailed: 'Não foi possível salvar o modelo e o esforço. Tente novamente.',
     permissionsChangeFailed: 'Não foi possível alterar as permissões. Tente novamente.',
     toolRestrictionChangeFailed:
       'Não foi possível alterar a restrição de ferramentas. Tente novamente.',

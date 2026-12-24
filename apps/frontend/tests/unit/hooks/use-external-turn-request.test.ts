@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
+import { en } from '@mangostudio/shared/i18n';
+
 import { useExternalTurnRequest } from '../../../src/hooks/use-external-turn-request';
-import { act, flushAsyncRender, renderHook } from '../../support/harness/render';
+import { act, flushAsyncRender, renderHook, screen } from '../../support/harness/render';
 
 describe('useExternalTurnRequest', () => {
   it('keeps a vendor choice for the chat it was made in', () => {
@@ -366,6 +368,7 @@ describe('a write that does not land', () => {
     expect(result.current.externalTurnRequest).toEqual({ model: 'opus' });
     // The send path reads through a ref, so it has to see the rollback too.
     expect(result.current.getExternalTurnRequest()).toBeUndefined();
+    expect(screen.getByText(en.chat.runnerModelChangeFailed)).toBeInTheDocument();
   });
 
   /** A pick made while the failing write was in flight is not undone by it. */
