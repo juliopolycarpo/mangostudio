@@ -9,6 +9,7 @@ import { getConfig, loadConfigForTest } from '../../../../src/lib/config';
 import {
   createProviderSecretService,
   isPlaceholderConfigSecretValue,
+  onConfigFileConnectorsChanged,
   runExclusiveConfigFileWork,
   setProviderSecretSyncTtlForTest,
 } from '../../../../src/services/providers/core/secret-service';
@@ -208,6 +209,34 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
     await Promise.all(users.map((userId) => service.syncConfigFileConnectors(userId)));
 
     expect(metadata.getRows().map(({ name }) => name)).toEqual(['shared']);
+  });
+
+  it('tells listeners about an added, replaced and removed key, and nothing else', async () => {
+    setProviderSecretSyncTtlForTest(0);
+    const tomlFilePath = join(mkdtempSync(join(tmpdir(), 'mango-secret-listener-')), 'config.toml');
+    const metadata = createMetadataHarness();
+    const service = createProviderSecretService(
+      { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
+      { secretStore: new InMemorySecretStore(), tomlFilePath, ...metadata }
+    );
+    const heard: string[] = [];
+    const stop = onConfigFileConnectorsChanged((provider) => heard.push(provider));
+    const syncWith = async (contents: string): Promise<number> => {
+      writeFileSync(tomlFilePath, contents);
+      heard.length = 0;
+      await service.syncConfigFileConnectors('user-1');
+      return heard.length;
+    };
+
+    try {
+      expect(await syncWith('[openai_api_keys]\nmain = "sk-live-first-value-1111"\n')).toBe(1);
+      expect(await syncWith('[openai_api_keys]\nmain = "sk-live-first-value-1111"\n')).toBe(0);
+      expect(await syncWith('[openai_api_keys]\nmain = "sk-live-second-value-2222"\n')).toBe(1);
+      expect(await syncWith('')).toBe(1);
+    } finally {
+      stop();
+      removeFixtureDirSync({ role: 'config file', path: join(tomlFilePath, '..') });
+    }
   });
 
   it('removes placeholder config entries instead of syncing them into metadata', async () => {

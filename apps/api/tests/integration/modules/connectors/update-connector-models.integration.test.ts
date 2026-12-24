@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { getDb } from '../../../../src/db/database';
 import { removeConnector } from '../../../../src/modules/connectors/application/remove-connector';
@@ -9,12 +12,14 @@ import {
   getProvider,
   registerProvider,
 } from '../../../../src/services/providers/core/provider-registry';
+import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
 import type { AIProvider, ModelInfo } from '../../../../src/services/providers/types';
 import {
   listSecretMetadata,
   upsertSecretMetadata,
 } from '../../../../src/services/secret-store/metadata';
 import { insertTestConnector, insertTestUser } from '../../../support/factories';
+import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const MODEL = 'model-moved-between-keys';
 const LISTED_MODEL: ModelInfo = {
@@ -121,6 +126,30 @@ describe('updateConnectorModels', () => {
     expect(await offeredTextModels(otherUser.id)).toContain(MODEL);
 
     await removeConnector(remover.id, sharedId);
+
+    expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBeUndefined();
+    expect(await offeredTextModels(otherUser.id)).not.toContain(MODEL);
+  });
+
+  it('drops a key deleted from config.toml from every user', async () => {
+    const reader = await insertTestUser();
+    const otherUser = await insertTestUser();
+    const sharedId = `shared-deleted-by-hand-${reader.id}`;
+    const directory = mkdtempSync(join(tmpdir(), 'mango-config-key-'));
+    const tomlFilePath = join(directory, 'config.toml');
+    writeFileSync(tomlFilePath, '[openai_api_keys]\n');
+    await insertSharedConnector(sharedId, [MODEL]);
+    expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBe(sharedId);
+    expect(await offeredTextModels(otherUser.id)).toContain(MODEL);
+
+    try {
+      await createProviderSecretService(
+        { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
+        { tomlFilePath }
+      ).syncConfigFileConnectors(reader.id);
+    } finally {
+      removeFixtureDirSync({ role: 'config file', path: directory });
+    }
 
     expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBeUndefined();
     expect(await offeredTextModels(otherUser.id)).not.toContain(MODEL);

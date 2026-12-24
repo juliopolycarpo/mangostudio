@@ -13,8 +13,12 @@ import { parseStringArray } from '../../utils/json';
 import { listAllSecretMetadata } from '../secret-store/metadata';
 import { MODEL_LIST_RETRY_MS } from './core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withPromiseTimeout } from './core/probe-timeout';
-import { getProvider, listRegisteredProviderTypes } from './core/provider-registry';
-import { ProviderApiKeyMissingError } from './core/secret-service';
+import {
+  getProvider,
+  invalidateProviderRuntimeCache,
+  listRegisteredProviderTypes,
+} from './core/provider-registry';
+import { onConfigFileConnectorsChanged, ProviderApiKeyMissingError } from './core/secret-service';
 import type { AIProvider, ModelInfo } from './types';
 
 const TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -79,8 +83,8 @@ interface UnifiedModelCatalogService {
     userId: string,
     modelId: string
   ): ModelInfo['capabilities'] | undefined;
-  invalidate(userId: string): void;
-  recalculate(userId: string): void;
+  invalidate(userId?: string): void;
+  recalculate(userId?: string): void;
 }
 
 /**
@@ -111,7 +115,13 @@ export function createUnifiedModelCatalogService(
   let evictedFloor = 0;
   const invalidatedAt = new Map<string, number>();
 
-  function markInvalidated(userId: string): void {
+  /** Without a user, marks everyone: the floor rejects every operation started so far. */
+  function markInvalidated(userId?: string): void {
+    if (userId === undefined) {
+      evictedFloor = ++epoch;
+      invalidatedAt.clear();
+      return;
+    }
     invalidatedAt.delete(userId);
     invalidatedAt.set(userId, ++epoch);
     if (invalidatedAt.size <= MAX_CATALOG_ENTRIES) return;
@@ -364,14 +374,20 @@ export function createUnifiedModelCatalogService(
     },
 
     /**
-     * Invalidates the cached catalog for a user, forcing a full provider refresh
-     * on next access. Use this when a connector is added or removed so that the
+     * Invalidates the cached catalog of a user, or of everyone, forcing a full
+     * provider refresh on next access. Use this when a connector is added or removed so that the
      * provider model list is re-fetched. Also cancels any in-flight refresh so
      * the very next getUnifiedModelCatalog call starts a fresh one that sees the
      * new connector.
      */
-    invalidate(userId: string): void {
+    invalidate(userId?: string): void {
       markInvalidated(userId);
+      if (userId === undefined) {
+        for (const cache of [fullCatalogs, snapshots, retryAt, refreshPromises, dirtySnapshots]) {
+          cache.clear();
+        }
+        return;
+      }
       fullCatalogs.delete(userId);
       snapshots.delete(userId);
       retryAt.delete(userId);
@@ -380,13 +396,18 @@ export function createUnifiedModelCatalogService(
     },
 
     /**
-     * Recalculates the snapshot for a user without discarding the cached provider
-     * model list. Use this when only enabled models have changed (connector model
+     * Recalculates the snapshot of a user, or of everyone, without discarding the
+     * cached provider model list. Use this when only enabled models have changed (connector model
      * enable/disable) so the snapshot is recomputed from the DB without an
      * expensive full provider re-fetch.
      */
-    recalculate(userId: string): void {
+    recalculate(userId?: string): void {
       markInvalidated(userId);
+      if (userId === undefined) {
+        for (const knownUserId of snapshots.keys()) dirtySnapshots.add(knownUserId);
+        refreshPromises.clear();
+        return;
+      }
       dirtySnapshots.add(userId);
       refreshPromises.delete(userId);
     },
@@ -394,6 +415,13 @@ export function createUnifiedModelCatalogService(
 }
 
 const unifiedCatalogService = createUnifiedModelCatalogService();
+
+// Every user runs on the connectors of `config.toml`, so an edit there reaches
+// all of them, like a change to a shared connector in Settings.
+onConfigFileConnectorsChanged((provider) => {
+  invalidateProviderRuntimeCache(provider);
+  unifiedCatalogService.recalculate();
+});
 
 export const getUnifiedModelCatalog =
   unifiedCatalogService.getUnifiedModelCatalog.bind(unifiedCatalogService);
