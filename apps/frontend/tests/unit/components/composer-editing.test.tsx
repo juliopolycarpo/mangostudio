@@ -192,6 +192,32 @@ describe('composer editing', () => {
       }
     });
 
+    it('puts the files back when the message was not sent after all', async () => {
+      const scenario = createFetchScenario();
+      scenario
+        .respondWithJson('POST', '/api/upload/chat', { body: { attachment: uploaded } })
+        .install();
+
+      try {
+        const user = userEvent.setup();
+        const onSubmit = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+        renderComposer({ chatId: 'chat-1', onSubmit });
+        const box = screen.getByRole('textbox');
+        box.focus();
+        await user.paste(fileClipboard(PNG()));
+        await screen.findByText('screenshot.png');
+
+        await user.type(box, 'what is wrong here?{Enter}');
+        expect(await screen.findByText('screenshot.png')).toBeInTheDocument();
+
+        await user.type(box, 'what is wrong here?{Enter}');
+        expect(onSubmit).toHaveBeenLastCalledWith('what is wrong here?', ['att-1']);
+        expect(screen.queryByText('screenshot.png')).toBeNull();
+      } finally {
+        scenario.restore();
+      }
+    });
+
     it('files an upload that finishes late under the chat it started in', async () => {
       const { scenario, answer } = holdUpload();
 

@@ -29,7 +29,7 @@ import { findLatestInterruptedTurn } from './lib/interrupted-turn';
 
 interface ChatPageProps {
   chatId: string | null;
-  onSubmit: (prompt: string, attachmentIds?: string[]) => void;
+  onSubmit: ComponentProps<typeof InputBar>['onSubmit'];
   disabled: boolean;
   isGenerating: boolean;
   onStop: () => void;

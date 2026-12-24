@@ -92,7 +92,11 @@ const CHIP_ROW_DEFAULTS = {
 } satisfies Partial<ComposerChipRowProps>;
 
 interface Props extends Partial<ForwardedChipRowProps> {
-  onSubmit: (prompt: string, attachmentIds?: string[]) => void;
+  /**
+   * May resolve to false: nothing was sent, and the text is already back in the
+   * draft. The composer then puts back the files that went with it.
+   */
+  onSubmit: (prompt: string, attachmentIds?: string[]) => void | Promise<boolean>;
   chatId?: string | null;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -454,9 +458,12 @@ export function InputBar({
     }
     const attachmentIds = pendingAttachments.map((attachment) => attachment.id);
     history.record(prompt);
-    onSubmit(prompt, attachmentIds.length > 0 ? attachmentIds : undefined);
+    const outcome = onSubmit(prompt, attachmentIds.length > 0 ? attachmentIds : undefined);
     setPrompt('');
     discardPendingAttachments();
+    void outcome?.then((sent) => {
+      if (!sent) handleAttachments(pendingAttachments);
+    });
   };
 
   const handleInsertPrompt = (text: string) => {

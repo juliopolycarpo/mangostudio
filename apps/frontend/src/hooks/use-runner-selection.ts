@@ -9,13 +9,21 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useToast } from '@/components/ui/Toast';
 import type { ChatWithContext } from '@/features/chat/queries';
 import { agentSettingsListQueryOptions } from '@/features/settings/agents/queries';
+
+import { useI18n } from './use-i18n';
 
 const DEFAULT_AGENT_ID = 'default';
 const DEFAULT_RUNNER: ChatRunnerConfiguration = { kind: 'mangostudio', agentId: DEFAULT_AGENT_ID };
 /** No choice made. Resolved restrictively server-side, never to a vendor default. */
 const EMPTY_PERMISSIONS: ChatRunnerPermissions = {};
+
+type SelectionField = 'runner' | 'runnerPermissions';
+
+/** Names one chat's runner or permission choice in the set of choices the hub did not store. */
+const choiceKey = (chatId: string, field: SelectionField) => `${field}:${chatId}`;
 
 interface RunnerSelectionOverride {
   readonly chatId: string | null;
@@ -42,6 +50,8 @@ export function useRunnerSelection({
   defaultWorkdir,
   addRecentWorkdir,
 }: UseRunnerSelectionParams) {
+  const { t } = useI18n();
+  const { toast } = useToast();
   const [runnerOverride, setRunnerOverride] = useState<RunnerSelectionOverride | null>(null);
   const [permissionsOverride, setPermissionsOverride] = useState<RunnerPermissionsOverride | null>(
     null
@@ -72,31 +82,49 @@ export function useRunnerSelection({
    *
    * The next write starts after this one, so the hub stores the choices in the
    * order they were made and the last one wins.
+   *
+   * It resolves to the choices the hub refused in this run of writes, by
+   * {@link choiceKey}, so a write that fails before another one succeeds still
+   * reaches the send that waits for both. A later stored choice of the same kind
+   * takes its key out: that one is what the user wants.
    */
-  const pendingSelectionWrite = useRef<Promise<boolean> | null>(null);
+  const pendingSelectionWrite = useRef<Promise<ReadonlySet<string>> | null>(null);
 
-  /** Resolves to whether the hub stored the write; `onSettled` runs either way. */
+  /**
+   * Resolves to whether the hub stored the write; `onSettled` runs either way.
+   * A refusal is reported here, since every picker drops the result.
+   */
   const writeSelection = useCallback(
     (
       chatId: string,
-      updates: Pick<UpdateChatBody, 'runner' | 'runnerPermissions'>,
+      field: SelectionField,
+      updates: Pick<UpdateChatBody, SelectionField>,
       onSettled: () => void
     ): Promise<boolean> => {
-      const send = () => updateChat(chatId, updates);
+      const key = choiceKey(chatId, field);
+      const store = async (refusedBefore: ReadonlySet<string>): Promise<ReadonlySet<string>> => {
+        const refused = new Set(refusedBefore);
+        try {
+          await updateChat(chatId, updates);
+          refused.delete(key);
+        } catch {
+          refused.add(key);
+          toast(
+            field === 'runner' ? t.chat.runnerChangeFailed : t.chat.permissionsChangeFailed,
+            'error'
+          );
+        }
+        return refused;
+      };
       const previous = pendingSelectionWrite.current;
-      const write = (previous ? previous.then(send) : send())
-        .then(
-          () => true,
-          () => false
-        )
-        .finally(() => {
-          if (pendingSelectionWrite.current === write) pendingSelectionWrite.current = null;
-          onSettled();
-        });
+      const write = (previous ? previous.then(store) : store(new Set())).finally(() => {
+        if (pendingSelectionWrite.current === write) pendingSelectionWrite.current = null;
+        onSettled();
+      });
       pendingSelectionWrite.current = write;
-      return write;
+      return write.then((refused) => !refused.has(key));
     },
-    [updateChat]
+    [t, toast, updateChat]
   );
 
   /**
@@ -112,7 +140,7 @@ export function useRunnerSelection({
       const override = { chatId, runner };
       setRunnerOverride(override);
       if (!chatId) return Promise.resolve(false);
-      return writeSelection(chatId, { runner }, () =>
+      return writeSelection(chatId, 'runner', { runner }, () =>
         setRunnerOverride((current) => (current === override ? null : current))
       );
     },
@@ -125,7 +153,7 @@ export function useRunnerSelection({
       const override = { chatId, permissions };
       setPermissionsOverride(override);
       if (!chatId) return Promise.resolve(false);
-      return writeSelection(chatId, { runnerPermissions: permissions }, () =>
+      return writeSelection(chatId, 'runnerPermissions', { runnerPermissions: permissions }, () =>
         setPermissionsOverride((current) => (current === override ? null : current))
       );
     },
@@ -134,16 +162,20 @@ export function useRunnerSelection({
 
   /**
    * Settles the open runner and permission writes before the caller acts on
-   * the selection.
+   * the selection. Resolves to false when the hub refused one for `chatId`: it
+   * still holds the choice the user replaced, which may allow more, so the
+   * caller must not start a turn.
    *
    * Free unless a write is actually open, which is only the moment right after
-   * the picker was used. This closes the dispatch half of the race — the turn
-   * runs on the runner the user chose. The label half survives a *rejected*
-   * write: the turn header is already on screen by then, and closing that would
-   * take the hub naming the runner it actually used on the wire.
+   * the picker was used. A refusal from before that is not reported again: the
+   * picker already shows the stored choice, and the next send is made on it.
    */
-  const whenRunnerPersisted = useCallback(async () => {
-    await pendingSelectionWrite.current;
+  const whenRunnerPersisted = useCallback(async (chatId: string): Promise<boolean> => {
+    const refused = await pendingSelectionWrite.current;
+    return !(
+      refused?.has(choiceKey(chatId, 'runner')) ||
+      refused?.has(choiceKey(chatId, 'runnerPermissions'))
+    );
   }, []);
 
   const runnerAgentSelection = useCallback(
@@ -233,24 +265,23 @@ export function useRunnerSelection({
    * whose permissions are most likely to have been chosen deliberately — runs on
    * the chat defaults instead.
    *
-   * Returns the agent selection that was actually bound, rather than leaving
-   * the caller to re-read `selectedAgentId` afterwards: that value is a stale
-   * closure captured before this awaited call, so it can still show the
-   * override this function just reverted after a rejected persist.
+   * Returns the agent selection that was bound, rather than leaving the caller
+   * to re-read `selectedAgentId` afterwards: that value is a stale closure
+   * captured before this awaited call. Null when the hub refused the runner or
+   * the permissions: the chat holds its defaults then, not what the user chose,
+   * and the caller must not start the turn. The folder is set either way,
+   * because the chat stays.
    */
   const bindNewChat = useCallback(
     async (chatId: string) => {
       const pendingRunner = runnerOverride?.chatId === null ? runnerOverride.runner : null;
       const pendingPermissions =
         permissionsOverride?.chatId === null ? permissionsOverride.permissions : null;
-      let effectiveRunner: ChatRunnerConfiguration = DEFAULT_RUNNER;
-      if (pendingRunner && (await applyRunner(chatId, pendingRunner))) {
-        effectiveRunner = pendingRunner;
-      }
-
       // Awaited before the caller opens the turn stream, so the hub reads the
       // chosen pair rather than racing the write it was sent alongside.
-      if (pendingPermissions) await applyPermissions(chatId, pendingPermissions);
+      const runnerStored = !pendingRunner || (await applyRunner(chatId, pendingRunner));
+      const permissionsStored =
+        !pendingPermissions || (await applyPermissions(chatId, pendingPermissions));
 
       if (!workdirDefaultedChatIds.current.has(chatId)) {
         workdirDefaultedChatIds.current.add(chatId);
@@ -263,7 +294,8 @@ export function useRunnerSelection({
         }
       }
 
-      return runnerAgentSelection(effectiveRunner);
+      if (!runnerStored || !permissionsStored) return null;
+      return runnerAgentSelection(pendingRunner ?? DEFAULT_RUNNER);
     },
     [
       addRecentWorkdir,

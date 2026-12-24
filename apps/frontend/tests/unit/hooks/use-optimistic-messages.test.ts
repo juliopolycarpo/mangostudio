@@ -79,6 +79,31 @@ describe('appendOptimisticMessages', () => {
   });
 });
 
+describe('removeOptimisticMessages', () => {
+  it('takes only the named rows out of the cache', () => {
+    const { result } = renderOptimistic();
+    const rows = ['m-kept', 'm-user', 'm-ai'].map((id) => makeMessage(id, id));
+
+    act(() => {
+      result.current.queryClient.setQueryData(messageKeys.list('test-chat'), makeCache(rows));
+      result.current.removeOptimisticMessages('test-chat', ['m-user', 'm-ai']);
+    });
+
+    const cache = result.current.queryClient.getQueryData<MessagesCache>(
+      messageKeys.list('test-chat')
+    );
+    expect(cache?.pages[0]?.messages.map((message) => message.id)).toEqual(['m-kept']);
+  });
+
+  it('is a no-op when the cache is cold', () => {
+    const { result } = renderOptimistic();
+
+    act(() => result.current.removeOptimisticMessages('test-chat', ['m-user']));
+
+    expect(result.current.queryClient.getQueryData(messageKeys.list('test-chat'))).toBeUndefined();
+  });
+});
+
 describe('updateOptimisticMessage', () => {
   it('applies partial updates to a matching message in the cache', () => {
     const msg = makeMessage('m-upd', 'Original');

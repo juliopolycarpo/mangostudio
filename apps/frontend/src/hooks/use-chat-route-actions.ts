@@ -31,7 +31,7 @@ export function useChatRouteActions({
   const { t } = useI18n();
   const { toast } = useToast();
 
-  // The three below report their own failure: every caller fires them from a click
+  // The four below report their own failure: every caller fires them from a click
   // or a chord and drops the promise.
   const handleNewChat = useCallback(async () => {
     try {
@@ -60,6 +60,18 @@ export function useChatRouteActions({
         await chats.updateChat(chatId, { textModel });
       } catch {
         toast(t.chat.modelChangeFailed, 'error');
+      }
+    },
+    [chats, t, toast]
+  );
+
+  /** Null takes the chat's own answer back, so the workspace setting applies. */
+  const handleChangeToolRestriction = useCallback(
+    async (chatId: string, restrictToolsToWorkdir: boolean | null) => {
+      try {
+        await chats.updateChat(chatId, { restrictToolsToWorkdir });
+      } catch {
+        toast(t.chat.toolRestrictionChangeFailed, 'error');
       }
     },
     [chats, t, toast]
@@ -210,6 +222,7 @@ export function useChatRouteActions({
     handleNewChat,
     handleRenameChat,
     handleChangeChatModel,
+    handleChangeToolRestriction,
     handleNewChatWithRunner,
     handleNewChatInWorkdir,
     handleSelectChat,

@@ -160,6 +160,7 @@ type TextGenerationProps = Parameters<typeof useTextGeneration>[0];
 function makeProps(overrides: Partial<TextGenerationProps> = {}) {
   const updateOptimisticMessage = jest.fn();
   const appendOptimisticMessages = jest.fn();
+  const removeOptimisticMessages = jest.fn();
   return {
     chats: {
       currentChatId: 'chat-1',
@@ -172,6 +173,7 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
     optimistic: {
       appendOptimisticMessages,
       updateOptimisticMessage,
+      removeOptimisticMessages,
     } as unknown as TextGenerationProps['optimistic'],
     thinkingEnabled: true,
     reasoningEffort: 'medium' as const,
@@ -184,6 +186,8 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
     // read `.mock.calls` — `jest.mocked` has no Bun equivalent to regain that
     // typing.
     updateOptimisticMessage,
+    appendOptimisticMessages,
+    removeOptimisticMessages,
   };
 }
 
@@ -394,7 +398,7 @@ describe('useTextGeneration — text deltas reach the cache once per frame', () 
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let turn: Promise<void> = Promise.resolve();
+    let turn: Promise<boolean> = Promise.resolve(true);
     await act(async () => {
       turn = result.current.handleRespond('test prompt');
       await Promise.resolve();
@@ -592,11 +596,11 @@ describe('useTextGeneration — a runner switch still being written', () => {
    * immediate, and the label it writes is the runner the user chose.
    */
   it('opens the stream only after an in-flight runner switch settles', async () => {
-    let settleRunnerWrite: (() => void) | undefined;
+    let settleRunnerWrite: ((stored: boolean) => void) | undefined;
     const props = makeProps({
       getExternalRunnerTargetId: () => 'codex',
       whenRunnerPersisted: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           settleRunnerWrite = resolve;
         }),
     });
@@ -605,7 +609,7 @@ describe('useTextGeneration — a runner switch still being written', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded: Promise<void> | undefined;
+    let responded: Promise<boolean> | undefined;
     await act(async () => {
       responded = result.current.handleRespond('ping');
       await Promise.resolve();
@@ -615,7 +619,7 @@ describe('useTextGeneration — a runner switch still being written', () => {
     expect(props.optimistic.appendOptimisticMessages).toHaveBeenCalled();
 
     await act(async () => {
-      settleRunnerWrite?.();
+      settleRunnerWrite?.(true);
       await responded;
     });
 
@@ -625,10 +629,10 @@ describe('useTextGeneration — a runner switch still being written', () => {
   // A stop pressed while the switch is still open must still cancel the turn:
   // the abort controller is registered before the wait, not after it.
   it('still honours a stop pressed during the wait', async () => {
-    let settleRunnerWrite: (() => void) | undefined;
+    let settleRunnerWrite: ((stored: boolean) => void) | undefined;
     const props = makeProps({
       whenRunnerPersisted: () =>
-        new Promise<void>((resolve) => {
+        new Promise<boolean>((resolve) => {
           settleRunnerWrite = resolve;
         }),
     });
@@ -640,7 +644,7 @@ describe('useTextGeneration — a runner switch still being written', () => {
     await act(async () => {
       const responded = result.current.handleRespond('stop me');
       result.current.handleStop();
-      settleRunnerWrite?.();
+      settleRunnerWrite?.(true);
       await responded;
     });
 
@@ -1328,6 +1332,24 @@ describe('useTextGeneration — a first message whose chat cannot be started', (
     expect(mockStream).not.toHaveBeenCalled();
   });
 
+  it('sends nothing when the hub refused the runner or permissions chosen before the chat existed', async () => {
+    const props = propsWithoutChat(jest.fn().mockResolvedValue({ id: 'chat-new' }), {
+      onChatCreated: () => Promise.resolve(null),
+    });
+    const { result } = renderHook(() => useTextGeneration(props));
+
+    let sent: boolean | undefined;
+    await act(async () => {
+      sent = await result.current.handleRespond('hello');
+    });
+
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(sent).toBe(false);
+    expect(result.current.isGenerating).toBe(false);
+    expect(getComposerDraft('chat-new')).toBe('hello');
+    expect(screen.getAllByText(en.chat.sendStoppedUnsavedChoice)).toHaveLength(1);
+  });
+
   it('starts one chat when a second send arrives while it is being created', async () => {
     const creation = createDeferred<{ id: string }>();
     const createChat = jest.fn(() => creation.promise);
@@ -1479,7 +1501,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
           }),
         { initialProps: { openChatId: 'chat-1' } }
       );
-      let turn: Promise<void> | undefined;
+      let turn: Promise<boolean> | undefined;
       act(() => {
         turn = view.result.current.handleRespond('ping');
       });
@@ -1729,7 +1751,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded!: Promise<void>;
+    let responded!: Promise<boolean>;
 
     await act(async () => {
       responded = result.current.handleRespond('draw');
@@ -1799,7 +1821,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
     );
 
     const { result } = renderHook(() => useTextGeneration(props));
-    let responded!: Promise<void>;
+    let responded!: Promise<boolean>;
 
     await act(async () => {
       responded = result.current.handleRespond('draw');
@@ -1858,7 +1880,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
 
     const { result } = renderHook(() => useTextGeneration(props));
 
-    let firstTurn!: Promise<void>;
+    let firstTurn!: Promise<boolean>;
     await act(async () => {
       firstTurn = result.current.handleRespond('draw');
       await Promise.resolve();
@@ -1875,7 +1897,7 @@ describe('useTextGeneration — interrupted turn actions', () => {
       await firstTurn;
     });
 
-    let secondTurn!: Promise<void>;
+    let secondTurn!: Promise<boolean>;
     await act(async () => {
       secondTurn = result.current.handleRespond('again');
       await Promise.resolve();
@@ -2013,6 +2035,62 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       messagesInvalidations(invalidateSpy),
       'expected no transcript re-read after a pre-stream refusal | received a re-read that replaces the refusal'
     ).toHaveLength(0);
+  });
+
+  // The hub still holds the choice the user replaced. It may allow more than the new one, so a
+  // turn sent now would run with permissions the user has just taken away.
+  describe('a send that waited for a runner or permission change the hub refused', () => {
+    const refusedChoice = () =>
+      makeProps({
+        whenRunnerPersisted: jest.fn(() => Promise.resolve(false)),
+        chats: {
+          currentChatId: 'chat-1',
+          currentChat: { id: 'chat-1', title: '2026-12-24 10:00', createdAt: 1, updatedAt: 1 },
+          updateChat: jest.fn().mockResolvedValue(undefined),
+        } as unknown as TextGenerationProps['chats'],
+      });
+
+    beforeEach(() => {
+      setComposerDraft('chat-1', '');
+    });
+
+    it('is not sent, and leaves the text in the composer and nothing in the transcript', async () => {
+      const props = refusedChoice();
+      const { result } = renderWithQueryClient(props);
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('delete the old builds');
+      });
+
+      const requests = mockStream.mock.calls.length;
+      expect(
+        requests,
+        `(turn after a refused permission change): expected requests: 0 | received: ${requests}`
+      ).toBe(0);
+      expect(props.whenRunnerPersisted).toHaveBeenCalledWith('chat-1');
+      expect(sent).toBe(false);
+      expect(getComposerDraft('chat-1')).toBe('delete the old builds');
+      expect(screen.getByText(en.chat.sendStoppedUnsavedChoice)).toBeInTheDocument();
+      expect(result.current.generation.isGenerating).toBe(false);
+      const [, shown] = props.appendOptimisticMessages.mock.calls[0] as [string, { id: string }[]];
+      expect(props.removeOptimisticMessages).toHaveBeenCalledWith(
+        'chat-1',
+        shown.map((row) => row.id)
+      );
+      // Naming the chat after a message it does not hold would be wrong too.
+      expect(props.chats.updateChat).not.toHaveBeenCalled();
+    });
+
+    it('stops a review the same way, without putting its label in the composer', async () => {
+      const { result } = renderWithQueryClient(refusedChoice());
+
+      await act(() => result.current.generation.handleReviewChanges());
+
+      expect(mockReviewStream).not.toHaveBeenCalled();
+      expect(getComposerDraft('chat-1')).toBe('');
+      expect(screen.getByText(en.chat.sendStoppedUnsavedChoice)).toBeInTheDocument();
+    });
   });
 
   // The composer clears on submit, and a refusal stores nothing, so a reload loses the rows too:
@@ -2547,7 +2625,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     const { result } = renderWithQueryClient(props);
     const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
 
-    let turn!: Promise<void>;
+    let turn!: Promise<boolean>;
     await act(async () => {
       turn = result.current.generation.handleRespond('draw');
       await Promise.resolve();
@@ -2761,7 +2839,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       }
     );
 
-    let secondTurn!: Promise<void>;
+    let secondTurn!: Promise<boolean>;
     await act(async () => {
       secondTurn = result.current.generation.handleRespond('again');
       await Promise.resolve();

@@ -43,6 +43,12 @@ export const messages = {
     deleteFailed: 'Não foi possível excluir o chat. Tente novamente.',
     renameFailed: 'Não foi possível renomear o chat. Tente novamente.',
     modelChangeFailed: 'Não foi possível trocar o modelo. Tente novamente.',
+    runnerChangeFailed: 'Não foi possível trocar o executor. Tente novamente.',
+    permissionsChangeFailed: 'Não foi possível alterar as permissões. Tente novamente.',
+    toolRestrictionChangeFailed:
+      'Não foi possível alterar a restrição de ferramentas. Tente novamente.',
+    sendStoppedUnsavedChoice:
+      'Nada foi enviado, porque o novo executor ou as novas permissões não foram salvos. Confira e envie de novo.',
     sectionLabel: 'Chats',
     streaming: 'Gerando…',
     input: {

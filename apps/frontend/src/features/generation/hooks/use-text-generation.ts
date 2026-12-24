@@ -151,19 +151,23 @@ interface UseTextGenerationOptions {
    * enough runs on the runner the user just replaced, whatever the composer
    * shows. Resolves immediately when no write is open, which is every send but
    * the one right after a switch.
+   *
+   * False when the hub refused the write. It still holds the choice the user
+   * replaced, which may allow more, so the turn is not sent.
    */
-  whenRunnerPersisted?: () => Promise<void>;
+  whenRunnerPersisted?: (chatId: string) => Promise<boolean>;
   /**
    * Applies the selection the empty state was holding — runner and default
    * workdir — to a chat auto-created by this turn. Awaited before the stream
    * opens so the first turn resolves against the same configuration every
    * later turn will, and its return value (not `getAgentSelection`) is what
-   * that first turn runs as.
+   * that first turn runs as. Null when the hub refused that selection, which
+   * stops the turn as {@link whenRunnerPersisted} does.
    */
   onChatCreated?: (chatId: string) => Promise<{
     readonly agentId: string;
     readonly agentName?: string;
-  }>;
+  } | null>;
 }
 
 type RecoveryRequest = NonNullable<RespondStreamBody['recovery']>;
@@ -328,7 +332,8 @@ export function useTextGeneration({
   const { toast } = useToast();
   const pendingSubagentName = t.chat.feed.subagentPendingName;
   const stream = useChatStream({ currentChatId });
-  const { appendOptimisticMessages, updateOptimisticMessage } = optimistic;
+  const { appendOptimisticMessages, updateOptimisticMessage, removeOptimisticMessages } =
+    optimistic;
   const activeTurnRef = useRef<{ readonly chatId: string; readonly messageId: string } | null>(
     null
   );
@@ -471,12 +476,22 @@ export function useTextGeneration({
     [chats, queryClient]
   );
 
+  /**
+   * Resolves to false when nothing was sent and the prompt went back to the
+   * composer, which then puts its attachments back too.
+   */
   const runTurn = useCallback(
-    async ({ prompt, toolIntent, attachmentIds, recovery, review }: RunTurnOptions) => {
-      if (stream.abortControllerRef.current || chatCreationRef.current) return;
+    async ({
+      prompt,
+      toolIntent,
+      attachmentIds,
+      recovery,
+      review,
+    }: RunTurnOptions): Promise<boolean> => {
+      if (stream.abortControllerRef.current || chatCreationRef.current) return true;
       // Before anything is created or shown: the composer already refuses this,
       // and this is the backstop for any other way a turn can be started.
-      if (isModelResolving && !getExternalRunnerTargetId?.()) return;
+      if (isModelResolving && !getExternalRunnerTargetId?.()) return true;
       setModelUnavailable(null);
       stream.clearFallbackNotice();
       stream.setIsGenerating(true);
@@ -505,18 +520,25 @@ export function useTextGeneration({
           activeChatTitle = newChat.title;
           activeEnvironmentId = newChat.environmentId ?? null;
           createdChatDuringRequest = true;
-          boundAgentSelection = (await onChatCreated?.(newChat.id)) ?? null;
+          if (onChatCreated) {
+            boundAgentSelection = await onChatCreated(newChat.id);
+            if (!boundAgentSelection) {
+              giveMessageBack();
+              toast(t.chat.sendStoppedUnsavedChoice, 'error');
+              return false;
+            }
+          }
         } catch (error) {
           console.error('[respond] Failed to start a chat for this message', error);
           giveMessageBack();
           toast(resolveApiErrorMessage(error, t.chat.newChatFailed), 'error');
-          return;
+          return false;
         } finally {
           chatCreationRef.current = null;
         }
         if (creation.signal.aborted) {
           giveMessageBack();
-          return;
+          return false;
         }
       }
 
@@ -539,23 +561,6 @@ export function useTextGeneration({
         ? (externalTurnRequest?.model ?? externalTargetId)
         : model;
       const agentSelection = boundAgentSelection ?? getAgentSelection();
-
-      // A review's prompt is the button's own label, the same words every time.
-      // Renaming a chat to it would replace a timestamp with something even
-      // less descriptive.
-      if (
-        !recovery &&
-        !review &&
-        shouldRenameChatFromPrompt(chatTitleSettings, activeChatTitle, createdChatDuringRequest)
-      ) {
-        startChatAutoRename({
-          chats,
-          chatId: activeChatId,
-          prompt,
-          chatTitleSettings,
-          currentModel: model,
-        });
-      }
 
       const optimisticUserMsgId = `optimistic-user-${crypto.randomUUID()}`;
       const optimisticAiMsgId = `optimistic-ai-${crypto.randomUUID()}`;
@@ -604,6 +609,15 @@ export function useTextGeneration({
       // refusal and its sign-in command exist. A re-read would replace them with the server's
       // rows, which hold neither.
       let refusedBeforeStart = false;
+      let givenBack = false;
+      // The composer cleared on submit and nothing was stored, so a reload would lose the text for
+      // good. Back into the draft, unless the user has already typed something else; a review's
+      // prompt is a button label and a recovery's is ours, not theirs.
+      const giveMessageBack = () => {
+        if (recovery || review || getComposerDraft(activeChatId) !== '') return;
+        setComposerDraft(activeChatId, prompt);
+        givenBack = true;
+      };
       // Text deltas reach the cache once per frame; see `STREAMED_DELTA_CHUNK_TYPES`. Every other
       // write below flushes first, so the cache never sees a row's updates out of order.
       const streamUpdates = new StreamUpdateCoalescer((update) =>
@@ -616,7 +630,29 @@ export function useTextGeneration({
         // opens — but the echo above and the abort controller are what make the
         // composer feel immediate, and a stop pressed during this wait still
         // lands because the controller is already registered.
-        await whenRunnerPersisted?.();
+        if (whenRunnerPersisted && !(await whenRunnerPersisted(activeChatId))) {
+          removeOptimisticMessages(activeChatId, [optimisticUserMsgId, optimisticAiMsgId]);
+          giveMessageBack();
+          toast(t.chat.sendStoppedUnsavedChoice, 'error');
+          return !givenBack;
+        }
+
+        // A review's prompt is the button's own label, the same words every time.
+        // Renaming a chat to it would replace a timestamp with something even
+        // less descriptive.
+        if (
+          !recovery &&
+          !review &&
+          shouldRenameChatFromPrompt(chatTitleSettings, activeChatTitle, createdChatDuringRequest)
+        ) {
+          startChatAutoRename({
+            chats,
+            chatId: activeChatId,
+            prompt,
+            chatTitleSettings,
+            currentModel: model,
+          });
+        }
 
         await sendWithExternalConsent(activeChatId, () => {
           const onChunk = (chunk: StreamChunk) => {
@@ -853,12 +889,7 @@ export function useTextGeneration({
             ?.pages.flatMap((page) => page.messages)
             .filter((row) => row.id === optimisticUserMsgId || row.id === optimisticAiMsgId);
           if (rows?.length) refusalRows.current.set(activeChatId, rows);
-          // The composer cleared on submit and nothing was stored, so a reload would lose the
-          // text for good. Back into the draft, unless the user has already typed something
-          // else; a review's prompt is a button label and a recovery's is ours, not theirs.
-          if (!recovery && !review && getComposerDraft(activeChatId) === '') {
-            setComposerDraft(activeChatId, prompt);
-          }
+          giveMessageBack();
         }
         if (streamThrew && !refusalIsOnlyCopy) {
           pendingTranscriptReconciles.current.add(activeChatId);
@@ -894,6 +925,7 @@ export function useTextGeneration({
           void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
         }
       }
+      return !givenBack;
     },
     [
       chats,
@@ -903,6 +935,7 @@ export function useTextGeneration({
       t,
       appendOptimisticMessages,
       updateOptimisticMessage,
+      removeOptimisticMessages,
       queryClient,
       thinkingEnabled,
       reasoningEffort,
@@ -927,7 +960,7 @@ export function useTextGeneration({
       attachmentIds?: string[],
       recovery?: RecoveryRequest
     ) => {
-      await runTurn({ prompt, toolIntent, attachmentIds, recovery });
+      return await runTurn({ prompt, toolIntent, attachmentIds, recovery });
     },
     [runTurn]
   );

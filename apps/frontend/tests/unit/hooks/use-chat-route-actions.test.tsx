@@ -116,6 +116,17 @@ describe('a request the hub refuses', () => {
     expect(screen.getByText(en.chat.modelChangeFailed)).toBeInTheDocument();
   });
 
+  it('reports a tool restriction that could not be changed', async () => {
+    const { result, updateChat } = setup();
+    updateChat.mockImplementation(refuse);
+
+    expect(await outcomeOf(() => result.current.handleChangeToolRestriction('chat-1', true))).toBe(
+      'settled'
+    );
+    expect(updateChat).toHaveBeenCalledWith('chat-1', { restrictToolsToWorkdir: true });
+    expect(screen.getByText(en.chat.toolRestrictionChangeFailed)).toBeInTheDocument();
+  });
+
   it('reports a chat for a folder that could not be created', async () => {
     const { result, createChat, navigate } = setup();
     createChat.mockImplementation(refuse);
