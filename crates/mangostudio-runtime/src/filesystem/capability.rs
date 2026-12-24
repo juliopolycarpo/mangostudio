@@ -353,6 +353,9 @@ pub(super) fn open_checked_child(
     let dir = match parent.open_dir_nofollow(name) {
         Ok(dir) => dir,
         Err(error) if is_vanished_or_replaced_directory(&error) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(io_error(error).with_detail("unreadable", true));
+        }
         Err(error) => return Err(io_error(error)),
     };
     let final_path = directory_final_path(&dir)?;
@@ -366,6 +369,12 @@ pub(super) fn open_checked_child(
 /// resolves outside the policy, as opposed to failing to read its path.
 pub(super) fn is_outside_policy_error(error: &RemoteError) -> bool {
     detail_flag(error, "outsidePolicy") == Some(true)
+}
+
+/// Whether [`open_checked_child`] failed because this process may not open the
+/// directory.
+pub(super) fn is_unreadable_error(error: &RemoteError) -> bool {
+    detail_flag(error, "unreadable") == Some(true)
 }
 
 /// Whether a no-follow directory open failed because the name is gone, is not
