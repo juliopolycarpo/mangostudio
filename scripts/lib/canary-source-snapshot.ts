@@ -8,6 +8,7 @@ import {
 import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver, normalizeVersion } from './release-version';
 import { requireJsonRecord, requirePositiveSafeInteger, sha256OfBytes } from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** One canary execution remains tied to this selection across full workflow reruns. */
 interface CanarySourceSnapshot {
@@ -99,10 +100,7 @@ export async function resolveCanarySourceSnapshot(
     };
   }
   const allJobs = (
-    await deps.github.list(
-      `${base}/actions/runs/${execution.runId}/jobs?filter=all&per_page=100`,
-      'jobs'
-    )
+    await deps.github.list(workflowRunJobsPath(execution.repository, execution.runId), 'jobs')
   )
     .map((job) => requireJsonRecord(job, 'source job'))
     .filter((job) => job.name === SOURCE_JOB);

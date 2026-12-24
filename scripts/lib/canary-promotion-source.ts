@@ -2,6 +2,7 @@ import { type CanaryDistribution, resolveCanaryDistribution } from './canary-pro
 import { type ApprovedArtifact, type ArtifactEvidence } from './distribution-artifact';
 import { parseGitHubTimestamp } from './github-timestamp';
 import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen CI identity selected before resolving any distribution metadata. */
 export type CanaryPromotionSelection = Pick<
@@ -71,7 +72,7 @@ export function resolveCanaryPromotionSource(
       `Frozen CI attempt: expected successful ${source.repository} ci.yml main push ${source.sourceSha}, run ${source.runId} attempt ${source.runAttempt} at ${expectedUrl}; received ${JSON.stringify(rawRun)}`
     );
   }
-  const jobs = api.list(`${base}/runs/${source.runId}/jobs?filter=all&per_page=100`, 'jobs');
+  const jobs = api.list(workflowRunJobsPath(source.repository, source.runId), 'jobs');
   const producers = jobs
     .map((job) => requireJsonRecord(job, 'CI job'))
     .filter((job) => job.name === 'Distribution / Build immutable distribution');

@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 
 import type { CanaryApprovalAcquisition } from '../lib/canary-approval';
-import { canaryApprovalChildFailure } from '../lib/canary-approval-diagnostics';
+import {
+  canaryApprovalChildFailure,
+  canaryDistributionResolutionFailure,
+} from '../lib/canary-approval-diagnostics';
 import {
   type CanaryApprovalPreparationServices,
   parseCanaryApprovalSelection,
@@ -758,6 +761,26 @@ test.each([
   expect(message).not.toContain('@secret');
   expect(message.length).toBeLessThan(300);
 });
+test.each([
+  [
+    'a GitHub outage',
+    '27 | throw\nerror: GitHub API GET repos/o/r/actions/runs/7/jobs (all pages): expected successful gh exit 0 | received: exit 1 | stderr: gh: Server Error (HTTP 502)\n      at read',
+    'GitHub read failed with a server error (HTTP 5xx)',
+  ],
+  [
+    'artifacts that are gone',
+    'error: Distribution artifact: expected one unexpired checksums artifact; received []\n',
+    'Original CI distribution unavailable',
+  ],
+  ['a resolver that printed nothing', '', 'Original CI distribution unavailable'],
+])('a failed distribution lookup tells %s apart', (_name, stderr, expected) => {
+  const failure = canaryDistributionResolutionFailure(Buffer.from(stderr));
+  expect(failure).toStartWith('Original CI distribution unavailable');
+  expect(
+    canaryApprovalChildFailure('acquisition', 1, Buffer.alloc(0), Buffer.from(failure))
+  ).toContain(expected);
+});
+
 test('bounds child diagnostic scanning and withholds unknown credential-bearing output', () => {
   const message = canaryApprovalChildFailure(
     'acquisition',

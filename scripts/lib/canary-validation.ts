@@ -8,6 +8,7 @@ import { ALL_BINARY_TARGETS } from './release-targets';
 import { runtimeBuildJobName } from './runtime-base-reuse';
 import { classifyChangedPaths } from './rust-lanes';
 import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import { workflowRunJobsPath } from './workflow-run-jobs';
 
 /** Frozen selection supplied by the canary source job. */
 export interface CanaryValidationSource {
@@ -117,7 +118,7 @@ function listRunJobs(
   runId: number
 ): Record<string, unknown>[] {
   return api
-    .list(`repos/${repository}/actions/runs/${runId}/jobs?filter=all&per_page=100`, 'jobs')
+    .list(workflowRunJobsPath(repository, runId), 'jobs')
     .map((job) => requireJsonRecord(job, `run ${runId} job`));
 }
 

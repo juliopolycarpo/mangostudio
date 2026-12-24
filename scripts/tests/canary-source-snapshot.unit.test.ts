@@ -154,7 +154,7 @@ class FakeSnapshotDependencies implements CanarySourceSnapshotDependencies {
       status: 200,
       body: canaryRun(attempt),
     });
-    this.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, [
+    this.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, [
       sourceJob(attempt, 'pending'),
     ]);
     this.pages.set(`${RUNS_PATH}|workflow_runs`, [ciRun()]);
@@ -174,7 +174,7 @@ function restoredFixture(options: { missing?: boolean; expired?: boolean; raw?: 
     });
   const zip = Buffer.from(`named snapshot ZIP ${hash(Buffer.from(raw))}`);
   const original = sourceJob(1);
-  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, [
+  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, [
     sourceJob(3, 'pending'),
     original,
   ]);
@@ -251,8 +251,8 @@ test('full rerun restores original application and CI identity even after a newe
 });
 test('earliest successful source job wins rather than a later full rerun source job', async () => {
   const { deps, context } = restoredFixture();
-  const jobs = deps.pages.get(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`) ?? [];
-  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, [
+  const jobs = deps.pages.get(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`) ?? [];
+  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, [
     sourceJob(2),
     ...jobs,
   ]);
@@ -274,7 +274,7 @@ test.each(['missing', 'expired'])(
 );
 test('missing earliest snapshot cannot be replaced by a later available snapshot', async () => {
   const { deps, context, artifact } = restoredFixture({ missing: true });
-  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, [
+  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, [
     sourceJob(1),
     sourceJob(2),
     sourceJob(3, 'pending'),
@@ -291,7 +291,7 @@ test.each(['failure', 'cancelled'])(
   'no earlier successful source job after %s permits initial selection rules',
   async (conclusion) => {
     const deps = new FakeSnapshotDependencies(3);
-    deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, [
+    deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, [
       sourceJob(1, conclusion),
       sourceJob(3, 'pending'),
     ]);
@@ -465,7 +465,7 @@ test.each([
 test('metadata authentication and incomplete pages never become initial selection', async () => {
   const { deps, context } = restoredFixture();
   deps.failures.set(
-    `${BASE}/actions/runs/200/jobs?filter=all&per_page=100`,
+    `${BASE}/actions/runs/200/jobs?filter=all&per_page=30`,
     new Error('Named fake incomplete source job pages')
   );
   await expect(resolveCanarySourceSnapshot(context, deps)).rejects.toThrow(
@@ -586,7 +586,7 @@ test.each([false, true])('CLI recovery=%s freezes source before checkout', (reco
         'api',
         '--paginate',
         '--slurp',
-        `${BASE}/actions/runs/200/jobs?filter=all&per_page=100`,
+        `${BASE}/actions/runs/200/jobs?filter=all&per_page=30`,
       ])
     ] = JSON.stringify([{ total_count: 1, jobs: [sourceJob(1, 'pending')] }]);
     responses[
@@ -657,7 +657,7 @@ test.each([false, true])('CLI recovery=%s freezes source before checkout', (reco
 
 test('missing named current source job is not permission to query latest CI', async () => {
   const deps = new FakeSnapshotDependencies();
-  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=100|jobs`, []);
+  deps.pages.set(`${BASE}/actions/runs/200/jobs?filter=all&per_page=30|jobs`, []);
   await expect(resolveCanarySourceSnapshot(execution, deps)).rejects.toThrow(
     'expected named source job for current attempt'
   );

@@ -7,7 +7,7 @@ import { ghFailure, ghJson, ghPages, ScriptedGhRunner } from './support/scripted
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 
 const WORKFLOW = 'repos/owner/repo/actions/workflows/ci.yml';
-const JOBS = 'repos/owner/repo/actions/runs/7/jobs?filter=all&per_page=100';
+const JOBS = 'repos/owner/repo/actions/runs/7/jobs?filter=all&per_page=30';
 const BAD_GATEWAY = 'gh: Bad Gateway (HTTP 502)';
 
 function fixture() {

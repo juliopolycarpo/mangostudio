@@ -102,7 +102,7 @@ class FakeQualificationApi implements CanaryValidationApi {
       tree: { sha: 'd'.repeat(40) },
     });
     this.values.set('actions/runs/100/attempts/2', run(100, 'ci.yml', 42));
-    this.values.set('actions/runs/100/jobs?filter=all&per_page=100', jobs(100, runNames));
+    this.values.set('actions/runs/100/jobs?filter=all&per_page=30', jobs(100, runNames));
     // No runtime reused a base: the source run holds no reuse record.
     this.values.set('actions/runs/100/artifacts?per_page=100', []);
     this.values.set(`compare/${'b'.repeat(40)}...${source.sourceSha}`, {
@@ -145,7 +145,7 @@ class FakeQualificationApi implements CanaryValidationApi {
         `actions/workflows/${id}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`,
         [run(id, workflow, id)]
       );
-      this.values.set(`actions/runs/${id}/jobs?filter=all&per_page=100`, jobs(id, names));
+      this.values.set(`actions/runs/${id}/jobs?filter=all&per_page=30`, jobs(id, names));
     }
   }
   readonly failures = new Map<string, string>();
@@ -169,7 +169,7 @@ class FakeQualificationApi implements CanaryValidationApi {
       status: 'completed',
       conclusion: 'skipped',
     }));
-    this.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
+    this.values.set('actions/runs/45/jobs?filter=all&per_page=30', [
       ...jobs(45, ['Analyze (javascript-typescript)']),
       ...skipped,
     ]);
@@ -243,7 +243,7 @@ class FakeQualificationApi implements CanaryValidationApi {
       }),
     ]);
     this.values.set(
-      `actions/runs/${runId}/jobs?filter=all&per_page=100`,
+      `actions/runs/${runId}/jobs?filter=all&per_page=30`,
       jobs(runId, names).map((job, index) => ({
         ...job,
         conclusion: options.conclusions?.[index] ?? 'success',
@@ -637,7 +637,7 @@ describe('canary required validation producers', () => {
         api.recordRange(source.pushBeforeSha as string, source.sourceSha, [
           'docs/protocol/README.md',
         ]);
-        api.values.set('actions/runs/44/jobs?filter=all&per_page=100', [
+        api.values.set('actions/runs/44/jobs?filter=all&per_page=30', [
           ...jobs(44, ['Protocol Gate']),
           ...jobs(44, ['TypeScript', 'cargo-deny', 'Schema equality and round trip']).map(
             (job) => ({ ...job, id: job.id + 10, conclusion: 'skipped' })
@@ -1242,7 +1242,7 @@ describe('canary required validation producers', () => {
 
     test('a failed Rust leg is never treated as skipped', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', [
         ...jobs(45, ['Analyze (javascript-typescript)', 'Analyze (rust)']),
         { ...jobs(45, ['Analyze (rust, windows)'])[0], conclusion: 'failure' },
       ]);
@@ -1253,7 +1253,7 @@ describe('canary required validation producers', () => {
 
     test('one analyzed and one skipped Rust leg is a partial verdict', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', [
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', [
         ...jobs(45, ['Analyze (javascript-typescript)', 'Analyze (rust)']),
         { ...jobs(45, ['Analyze (rust, windows)'])[0], conclusion: 'skipped' },
       ]);
@@ -1264,7 +1264,7 @@ describe('canary required validation producers', () => {
 
     test('the JavaScript analysis stays required when the Rust legs are skipped', () => {
       const api = skippedApi();
-      api.values.set('actions/runs/45/jobs?filter=all&per_page=100', []);
+      api.values.set('actions/runs/45/jobs?filter=all&per_page=30', []);
       api.recordRustAnalyses([{ commit: analyzed }]);
       api.recordRange(analyzed, source.sourceSha, ['docs/guide.md']);
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1334,7 +1334,7 @@ describe('canary required validation producers', () => {
             }
           : job
       );
-      api.values.set('actions/runs/100/jobs?filter=all&per_page=100', reusing);
+      api.values.set('actions/runs/100/jobs?filter=all&per_page=30', reusing);
       api.values.set('actions/runs/100/artifacts?per_page=100', [
         {
           id: 77,
@@ -1419,7 +1419,7 @@ describe('canary required validation producers', () => {
     test('a source run without a runtime build job cannot be explained and is rejected', () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).filter((job) => job.name !== runtimeBuildJobName(PLATFORM))
       );
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1430,7 +1430,7 @@ describe('canary required validation producers', () => {
     test('a failed runtime build job rejects the source before any reuse is read', () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).map((job) =>
           job.name === runtimeBuildJobName(PLATFORM) ? { ...job, conclusion: 'failure' } : job
         )
@@ -1472,7 +1472,7 @@ describe('canary required validation producers', () => {
     test(`smoke ${conclusion} blocks promotion despite successful Gate`, () => {
       const api = new FakeQualificationApi();
       api.values.set(
-        'actions/runs/100/jobs?filter=all&per_page=100',
+        'actions/runs/100/jobs?filter=all&per_page=30',
         jobs(100, runNames).map((job) => (job.name === ciNames[2] ? { ...job, conclusion } : job))
       );
       expect(() => qualifyCanarySource(source, api)).toThrow(
@@ -1482,7 +1482,7 @@ describe('canary required validation producers', () => {
   }
   test('an older successful job cannot hide a failed rerun job', () => {
     const api = new FakeQualificationApi();
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
       ...jobs(100, runNames),
       { ...jobs(100, runNames)[2], run_attempt: 2, conclusion: 'failure' },
     ]);
@@ -1493,7 +1493,7 @@ describe('canary required validation producers', () => {
   test('rebuilding the distribution invalidates older smoke qualification', () => {
     const api = new FakeQualificationApi();
     api.values.set(
-      'actions/runs/100/jobs?filter=all&per_page=100',
+      'actions/runs/100/jobs?filter=all&per_page=30',
       jobs(100, runNames).map((job) =>
         job.name === ciNames[1] || job.name === 'CI Gate' ? { ...job, run_attempt: 2 } : job
       )
@@ -1504,9 +1504,9 @@ describe('canary required validation producers', () => {
   });
   test('missing and ambiguous mandatory jobs cannot be interpreted as successful skips', () => {
     const api = new FakeQualificationApi();
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', jobs(100, runNames).slice(1));
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', jobs(100, runNames).slice(1));
     expect(() => qualifyCanarySource(source, api)).toThrow('CI Gate: expected exactly one');
-    api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+    api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
       ...jobs(100, runNames),
       ...jobs(100, ['CI Gate']),
     ]);
@@ -1653,7 +1653,7 @@ test('qualifies the frozen successful attempt while a later rerun changes mutabl
     run(100, 'ci.yml', 42, { run_attempt: 3, status: 'in_progress', conclusion: null })
   );
   const previous = jobs(100, runNames);
-  api.values.set('actions/runs/100/jobs?filter=all&per_page=100', [
+  api.values.set('actions/runs/100/jobs?filter=all&per_page=30', [
     ...previous,
     ...previous.map((job) => ({
       ...job,
@@ -1722,11 +1722,11 @@ describe('qualifyCanarySourceToFiles over the shared retry client', () => {
         'api',
         '--paginate',
         '--slurp',
-        `${BASE}actions/runs/100/jobs?filter=all&per_page=100`,
+        `${BASE}actions/runs/100/jobs?filter=all&per_page=30`,
       ];
       runner.always(jobsRead, ghFailure(BAD_GATEWAY));
       expect(() => qualifyCanarySourceToFiles(source, files, api)).toThrow(
-        `GitHub API GET ${BASE}actions/runs/100/jobs?filter=all&per_page=100 (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
+        `GitHub API GET ${BASE}actions/runs/100/jobs?filter=all&per_page=30 (all pages): expected successful gh exit 0 | received: exit 1 | stderr: ${BAD_GATEWAY}`
       );
       expect(runner.callsOf(jobsRead)).toBe(3);
       expect(environment.waits).toEqual([5_000, 10_000]);
