@@ -48,9 +48,10 @@ const formatSuiteBreakdown = (
 };
 
 const outcomeBits = (
-  counts: Pick<LaneTally, 'failed' | 'skipped' | 'todo' | 'recovered'>
+  counts: Pick<LaneTally, 'failed' | 'skipped' | 'todo' | 'recovered'> & Pick<LaneResult, 'errors'>
 ): string[] => {
   const bits: string[] = [];
+  if (counts.errors) bits.push(`${formatNumber(counts.errors)} unhandled errors`);
   if (counts.failed > 0) bits.push(`${formatNumber(counts.failed)} failed`);
   if (counts.skipped > 0) bits.push(`${formatNumber(counts.skipped)} skipped`);
   if (counts.todo > 0) bits.push(`${formatNumber(counts.todo)} todo`);

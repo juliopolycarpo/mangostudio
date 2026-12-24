@@ -18,7 +18,6 @@ export type {
   LocBucket,
   LocStats,
   Metrics,
-  TestErrorHeadline,
   TestSuiteStats,
   ToolingCheckStats,
 } from '../model/metrics';

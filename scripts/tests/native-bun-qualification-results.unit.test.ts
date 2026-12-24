@@ -485,6 +485,21 @@ describe('authoritative worker evidence', () => {
     );
   });
 
+  // The root lane ignores error lines in its log, because its tests print fixtures.
+  test('rejects an unhandled error the report of the root lane carries', () => {
+    const xml = workerRootXml
+      .replace('tests="3"', 'tests="4"')
+      .replace(
+        '</testsuites>',
+        '<testcase file="scripts/root.test.ts" name="(unhandled error)"><failure message="boom" /></testcase></testsuites>'
+      );
+    const reports = { ...workerReports(), root: parseJunitXml(xml) };
+
+    expect(parseNativeTestLog(workerLog(), workerInventory, reports)[0].errors).toContain(
+      '1 unhandled root errors'
+    );
+  });
+
   test('rejects each worker actual filtered footer while ignoring quoted fixture footers', () => {
     const filtered = workerLog().replace('[root 2/2] 1 skip', '[root 2/2] 9 filtered out');
     expect(

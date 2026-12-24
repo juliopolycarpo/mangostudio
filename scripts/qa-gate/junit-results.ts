@@ -4,17 +4,14 @@
 // This replaces parsing the runner log. The XML itself is read by
 // ../lib/junit-report.ts (counts come from `<testcase>` elements, not the header).
 //
-// What JUnit cannot carry is unhandled errors: Bun's `# Unhandled error
-// between tests` block leaves the report at `failures="0"` with no failing
-// case while the run exits 1. Those counts and headlines come from
-// ./unhandled-errors.ts instead.
+// Unhandled errors are in the report too, as failed cases named `(unhandled
+// error)`. They are counted as errors and never as failed tests.
 
 import { ALL_WORKSPACE_NAMES, type WorkspaceName } from '../lib/config';
 import { MAX_HEADLINES } from '../lib/junit-report';
 import type { TestLane } from '../lib/test-lanes';
 import type { LaneResult, TestSuiteStats } from './collect/types';
 import { type Measurement, presentValue } from './model/states';
-import type { UnhandledErrors } from './unhandled-errors';
 
 // The parser lives in scripts/lib/junit-report.ts so the worker lanes can use it
 // without loading the QA gate. Re-exported: this is where its callers import it.
@@ -61,32 +58,31 @@ const passCountsByWorkspace = (
 };
 
 /**
- * Build the QA fragment's tests entry from the folded lanes plus the unhandled
- * errors JUnit cannot carry. The counters are lower bounds whenever a lane is
- * not `measured`; the caller states that with a `partial` measurement.
+ * Build the QA fragment's tests entry from the folded lanes. The counters are
+ * lower bounds whenever a lane is not `measured`; the caller states that with a
+ * `partial` measurement.
  *
  * Failure fields stay omitted on a green run so stored baselines and the
  * rendered report are unchanged by this switch. `parseMiss` keeps its meaning:
  * nothing structured explains the outcome — a non-zero exit with no JUnit
  * failures, or a configured lane that delivered no results at all (Bun can
  * fail to write JUnit and still exit 0).
- * // Usage: buildTestSuiteStats(outcomes, errors, 0, 91);
+ * // Usage: buildTestSuiteStats(outcomes, 0, 91);
  */
 export const buildTestSuiteStats = (
   outcomes: readonly LaneOutcome[],
-  unhandledErrors: UnhandledErrors,
   exitCode: number | null,
   durationSeconds: number | null
 ): TestSuiteStats => {
   const passedByWorkspace = passCountsByWorkspace(outcomes);
   const failed = sumPresent(outcomes, (lane) => lane.failed);
+  const errors = sumPresent(outcomes, (lane) => lane.errors ?? 0);
   // Bun's `file` attribute is workspace-relative, so the same path in two
   // lanes is two files; each lane already counts its own distinct files.
   const failedFiles = sumPresent(outcomes, (lane) => lane.failedFiles);
-  const headlines = [
-    ...outcomes.flatMap(({ result }) => presentValue(result)?.headlines ?? []),
-    ...unhandledErrors.headlines,
-  ].slice(0, MAX_HEADLINES);
+  const headlines = outcomes
+    .flatMap(({ result }) => presentValue(result)?.headlines ?? [])
+    .slice(0, MAX_HEADLINES);
 
   const stats: TestSuiteStats = {
     exitCode,
@@ -95,8 +91,7 @@ export const buildTestSuiteStats = (
     ...passedByWorkspace,
   };
 
-  const hasFailureSignal =
-    failed > 0 || failedFiles > 0 || unhandledErrors.errors > 0 || headlines.length > 0;
+  const hasFailureSignal = failed > 0 || failedFiles > 0 || errors > 0 || headlines.length > 0;
   // A lane with no readable result is not an empty shard slice: every
   // configured lane is expected to deliver at least one report across the
   // shard set. Bun can print `JUnitReportFailed` and still exit 0, which would
@@ -108,7 +103,7 @@ export const buildTestSuiteStats = (
       ...stats,
       failed,
       failedFiles,
-      errors: unhandledErrors.errors,
+      errors,
       ...(headlines.length > 0 ? { headlines } : {}),
       ...(unreadableLane ? { parseMiss: true } : {}),
     };

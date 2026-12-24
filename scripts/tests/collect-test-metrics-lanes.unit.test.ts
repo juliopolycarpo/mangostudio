@@ -42,15 +42,18 @@ const writeRun = async (root: string, lost: readonly string[] = []): Promise<voi
   }
 };
 
-const collect = async (dir: string, shardCount?: number): Promise<TestMetricsFragment> => {
+const collect = async (
+  dir: string,
+  shardCount?: number,
+  suiteExitCode = 0
+): Promise<TestMetricsFragment> => {
   const summary = join(dir, 'shard-summary.json');
   await Bun.write(
     summary,
     JSON.stringify({
       shards: SHARDS + TEST_LANES.filter((lane) => !lane.sharded).length,
-      exitCode: 0,
+      exitCode: suiteExitCode,
       durationSeconds: 12,
-      unhandledErrors: { errors: 0, headlines: [] },
     })
   );
   const proc = Bun.spawn({
@@ -81,6 +84,37 @@ describe('collect-test-metrics per-lane results', () => {
         expect(result && 'value' in result && result.value.passed).toBe(lane.sharded ? 10 : 5);
       }
       expect(fragment.tests.state).toBe('measured');
+    },
+    COLLECT_TIMEOUT
+  );
+
+  // A real Bun 1.5.0 report with one failed test and one error raised between tests.
+  it(
+    'counts an unhandled error once, as an error and not as a failed test',
+    async () => {
+      const dir = makeTemp();
+      await writeRun(join(dir, 'shards'));
+      const shared = TEST_LANES.find((lane) => lane.id === 'shared');
+      await Bun.write(
+        join(dir, 'shards/test-shard-1', shared?.junitPath ?? ''),
+        Bun.file(join(import.meta.dir, '../qa-gate/testing/fixtures/junit-bun-unhandled.xml'))
+      );
+
+      const { tests, lanes } = await collect(dir, SHARDS, 1);
+
+      expect(tests.state).toBe('measured');
+      expect('value' in tests && tests.value).toMatchObject({
+        exitCode: 1,
+        failed: 1,
+        failedFiles: 1,
+        errors: 1,
+        headlines: [
+          { message: '(unhandled error): boom between tests', originatedIn: 'tests/b.test.ts' },
+          { originatedIn: 'tests/b.test.ts' },
+        ],
+      });
+      const lane = lanes?.shared;
+      expect(lane && 'value' in lane && lane.value).toMatchObject({ failed: 1, errors: 1 });
     },
     COLLECT_TIMEOUT
   );

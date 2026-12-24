@@ -581,9 +581,8 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   // The shape neither `(fail)` nor `N fail` can see: Bun reported only
-  // `# Unhandled error between tests` / `N error(s)` (JUnit stays green;
-  // scripts/qa-gate/unhandled-errors.ts exists for this) and then crashed.
-  // A clean retry must not hide that signal.
+  // `# Unhandled error between tests` / `N error(s)` and then crashed, so it wrote
+  // no JUnit report. A clean retry must not hide that signal.
   it('reports a non-zero exit when a crash cut off an unhandled-error heading', async () => {
     const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');

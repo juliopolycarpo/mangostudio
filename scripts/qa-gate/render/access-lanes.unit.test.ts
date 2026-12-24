@@ -60,12 +60,13 @@ describe('tallyLanes', () => {
   it('sums measured lanes and calls the total complete', () => {
     const tally = tallyLanes([
       measured(makeLaneResult({ passed: 10, failed: 1, skipped: 2, todo: 3, recovered: 1 })),
-      measured(makeLaneResult({ passed: 5 })),
+      measured(makeLaneResult({ passed: 5, errors: 2 })),
     ]);
 
     expect(tally).toEqual({
       passed: 15,
       failed: 1,
+      errors: 2,
       skipped: 2,
       todo: 3,
       recovered: 1,

@@ -1104,7 +1104,7 @@ from another commit.
 > Once `main` has a sharded baseline, both sides are sharded and the delta is
 > real signal again. A drop after that is a drop.
 
-#### JUnit, and the one thing it cannot carry
+#### JUnit is the one source of test counts
 
 Every lane writes JUnit to `.mango/artifacts/junit/<lane>.xml`, and
 `scripts/qa-gate/junit-results.ts` counts `<testcase>` elements out of the
@@ -1113,25 +1113,20 @@ test-job directories. Counts come from the elements rather than the
 emits `tests`/`assertions`/`failures`/`skipped` and nests a `<testsuite>` once
 per `describe`, so summing headers double-counts. A `<testcase>` is a leaf.
 
-Unhandled errors are the exception. An error raised between tests prints a
-`# Unhandled error between tests` block and a `N error` summary line and exits
-1, while the JUnit report reads `failures="0"` with no failing `<testcase>`
-(measured on 1.4.0-canary.1, re-verified on 1.4.2). So the failure class in
-[Unhandled Errors With Green Test Counts](#unhandled-errors-with-green-test-counts)
-exists only in the log, and each test job — the shards and the frontend job
-alike — extracts it with `scripts/qa-gate/unhandled-errors.ts` before the log
-leaves the job. If you ever replace that with a structured source, check the
-reporter first rather than assuming the XML grew an `errors` count.
+An error raised between tests, and a file that throws while loading, is a failed
+`<testcase name="(unhandled error)">` with no `line` attribute (Bun 1.5.0 on;
+1.4.2 left it out of the report). `scripts/lib/junit-report.ts` counts those as
+errors, never as failed tests. The case's `file` is the file that was running,
+which need not be the one that leaked; the stack inside `<failure>` names the
+source. `scripts/tests/junit-unhandled-errors.unit.test.ts` runs the installed
+Bun and compares its report with the `N errors` line of the log, so a Bun that
+drops them again fails a test. See
+[Unhandled Errors With Green Test Counts](#unhandled-errors-with-green-test-counts).
 
-A missing log is not a clean run. The extractor exits 1 naming the path instead
-of printing `{"errors":0}`, and it writes to a temp name first, so a failed
-extraction leaves no `unhandled-errors.json` to upload (the step is skipped only
-when the test step itself never started, where the job is already red). The
-merge job reads an absent, empty or malformed file as unknown: that shard is
-listed in the summary's `unhandledErrorsUnavailable` with the path and expected
-shape, the merge exits 1 after still emitting the summary and every shard's own
-exit code, and the QA fragment marks the suite `partial` (a lower bound) instead
-of reporting zero unhandled errors.
+A missing or cut-off report is not a clean run. `merge-test-shards.ts` lists it in
+the summary's `reportErrors` with its path and exits 1 after still emitting the
+summary and every shard's own exit code, and the QA fragment marks the suite
+`partial` (a lower bound) instead of reporting zero failures and zero errors.
 
 > `scripts/test.ts` clears `.mango/artifacts/junit/` before any lane starts, so a
 > lane that did not run this time cannot contribute last run's counts, and leaves
@@ -1234,8 +1229,8 @@ crash gets one same-seed retry so the rest of the lane's file list still runs.
 Both are annotated `::warning` so an infra failure does not read as an ordering
 finding — but neither is allowed to hide one. The watchdog scans the hung or
 crashed attempt's log for Bun's inline `(fail)` lines, its `N fail` summary, and the
-unhandled-error signal (`# Unhandled error between tests` / `N error(s)`)
-that JUnit cannot carry, and reports non-zero when any is present even if the
+unhandled-error signal (`# Unhandled error between tests` / `N error(s)`),
+because such an attempt never wrote its JUnit report, and reports non-zero when any is present even if the
 retry came back clean: the retry proves the runner recovered, not that the
 failures did not happen. A retried night keeps attempt 1 at
 `run.log.attempt-1` and uploads it even when the step itself is green, since a
