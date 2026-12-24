@@ -10,6 +10,7 @@ import {
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
+import { runTrackedReply } from '../../generation/application/reply-shutdown';
 import { resolveModel } from '../../generation/application/resolve-model';
 import {
   persistAiResponse,
@@ -139,19 +140,21 @@ async function generateSummary(params: {
   );
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
-  const result = await generateTextWithIdleDeadline(provider, {
-    userId: params.userId,
-    history: [],
-    prompt: formatSummaryPrompt(history),
-    systemPrompt: SUMMARY_SYSTEM_PROMPT,
-    modelName: params.modelName,
-    signal: params.signal,
-    generationConfig: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      enableProviderCompaction: false,
-    },
-  });
+  const result = await runTrackedReply(params.signal, (signal) =>
+    generateTextWithIdleDeadline(provider, {
+      userId: params.userId,
+      history: [],
+      prompt: formatSummaryPrompt(history),
+      systemPrompt: SUMMARY_SYSTEM_PROMPT,
+      modelName: params.modelName,
+      signal,
+      generationConfig: {
+        thinkingEnabled: false,
+        reasoningEffort: 'medium',
+        enableProviderCompaction: false,
+      },
+    })
+  );
 
   return result.text.trim();
 }
