@@ -42,25 +42,47 @@ _release_state() {
 # Existence of the release is not proof the last attempt finished: `gh` can die
 # between the first uploaded asset and the publish call. Immutability makes that
 # unrepairable, so it has to be reported rather than skipped over silently.
+#
+# An asset with another digest than GitHub recorded is only a warning. That is
+# what a second dispatch for the same tag looks like, the documented way to retry
+# npm or crates.io with a legacy token: it builds the archives again, while the
+# release keeps the first ones. Failing here would skip the jobs that need this
+# one. The tap and bucket jobs read their checksums from the release instead.
 _assert_assets_published() {
   local tag="$1"
   shift
 
   local listing
-  if ! listing="$(retry_command 3 30 gh release view "$tag" --json assets --jq '.assets[].name')"; then
+  if ! listing="$(retry_command 3 30 gh release view "$tag" --json assets --jq '.assets[] | "\(.digest) \(.name)"')"; then
     echo "Failed to list the assets already published on ${tag}" >&2
     return 1
   fi
 
-  local path name missing=0
+  local path name published built missing=0 different=''
   for path in "$@"; do
     name="$(basename "$path")"
-    if ! printf '%s\n' "$listing" | grep -Fxq "$name"; then
+    published="$(printf '%s\n' "$listing" | awk -v name="$name" '$2 == name { print $1 }')"
+    if [ -z "$published" ]; then
       echo "::error::${tag} is published without ${name}; immutable releases cannot be repaired, so cut the next version instead"
       missing=1
+      continue
     fi
+    built="sha256:$(_sha256 "$path")" || return
+    [ "$published" = "$built" ] || different="${different} ${name}"
   done
+  if [ -n "$different" ]; then
+    echo "::warning::${tag} keeps the assets it was published with; this run built other bytes for:${different}"
+  fi
   [ "$missing" -eq 0 ]
+}
+
+# macOS has shasum only.
+_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 <"$1" | cut -d ' ' -f 1
+  fi
 }
 
 publish_release() {

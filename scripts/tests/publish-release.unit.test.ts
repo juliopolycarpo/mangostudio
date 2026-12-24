@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { sha256OfBytes } from '../lib/script-guards';
 import { useScratchDirs } from './support/scratch-dirs';
 
 const makeDir = useScratchDirs();
@@ -12,7 +13,8 @@ const SCRIPT = join(ROOT_DIR, 'scripts/release/publish-release.sh');
 // Fake `gh` backed by a state file, because every branch of the helper is a
 // reaction to release *state* (missing / draft / published) rather than to an
 // exit code alone. STATE_FILE is what a real repository would remember between
-// two `gh` calls; ASSETS_FILE is the published asset list.
+// two `gh` calls; ASSETS_FILE is the published asset list, as `<digest> <name>`
+// or as bare names, whichever the `--jq` expression asks for.
 //
 // GH_LOG is space-joined for readable assertions, but space-joining erases
 // argument boundaries: `--notes "a b"` and `--notes a b` log identically, so
@@ -30,7 +32,8 @@ if [ "$1" = "release" ] && [ "$2" = "view" ]; then
   fi
   case "$*" in
     *isDraft*) printf '%s\\n' "$state" ;;
-    *assets*) cat "$ASSETS_FILE" ;;
+    *digest*) cat "$ASSETS_FILE" ;;
+    *assets*) cut -d ' ' -f 2 "$ASSETS_FILE" ;;
   esac
   exit 0
 fi
@@ -84,8 +87,8 @@ function runPublishRelease(options: {
   args: string[];
   /** Release state the fake repository starts in: missing, draft or published. */
   state?: 'missing' | 'draft' | 'published';
-  /** Asset names already attached when the release starts out published. */
-  publishedAssets?: string[];
+  /** Assets attached when the release starts out published, content by name. */
+  publishedAssets?: Record<string, string>;
   env?: Record<string, string | undefined>;
   /**
    * Call the helper from an `if` condition, which disables errexit for the
@@ -113,7 +116,10 @@ function runPublishRelease(options: {
   const statePath = join(dir, 'state');
   writeFileSync(statePath, options.state ?? 'missing');
   const assetsPath = join(dir, 'assets.list');
-  writeFileSync(assetsPath, `${(options.publishedAssets ?? []).join('\n')}\n`);
+  const listing = Object.entries(options.publishedAssets ?? {}).map(
+    ([name, content]) => `sha256:${sha256OfBytes(content)} ${name}\n`
+  );
+  writeFileSync(assetsPath, listing.join(''));
   const createCountFile = join(dir, 'create.count');
   writeFileSync(createCountFile, '0');
 
@@ -203,19 +209,36 @@ describe('scripts/release/publish-release.sh', () => {
     const result = runPublishRelease({
       args: STANDARD_ARGS,
       state: 'published',
-      publishedAssets: ['a.tar.gz', 'b.zip'],
+      publishedAssets: { 'a.tar.gz': 'a', 'b.zip': 'b' },
     });
 
     expect(result.exitCode).toBe(0);
     expect(result.log.filter((line) => line.startsWith('release create'))).toEqual([]);
     expect(result.stdout).toContain('already published');
+    expect(result.stdout).not.toContain('::warning::');
+  });
+
+  test('names the assets a second build made different, and keeps the job green', () => {
+    // The legacy-token dispatch rebuilds the same tag: the crates.io job needs this
+    // one, so other bytes must not fail it, but they must not pass unnoticed.
+    const result = runPublishRelease({
+      args: STANDARD_ARGS,
+      state: 'published',
+      publishedAssets: { 'a.tar.gz': 'a', 'b.zip': 'bytes of the first build' },
+    });
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    const warning = result.stdout.split('\n').find((line) => line.startsWith('::warning::'));
+    expect(warning).toBe(
+      '::warning::v1.2.3-canary.abc1234 keeps the assets it was published with; this run built other bytes for: b.zip'
+    );
   });
 
   test('fails on a published release that is missing an asset, since it cannot be repaired', () => {
     const result = runPublishRelease({
       args: STANDARD_ARGS,
       state: 'published',
-      publishedAssets: ['a.tar.gz'],
+      publishedAssets: { 'a.tar.gz': 'a' },
     });
 
     expect(result.exitCode).not.toBe(0);
@@ -261,7 +284,7 @@ describe('scripts/release/publish-release.sh', () => {
     const result = runPublishRelease({
       args: STANDARD_ARGS,
       state: 'published',
-      publishedAssets: [],
+      publishedAssets: {},
       callInCondition: true,
     });
 
