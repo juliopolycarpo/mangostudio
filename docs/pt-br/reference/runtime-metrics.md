@@ -359,52 +359,12 @@ e em HEAD.
 - Inicialização do hub: `bun run scripts/bench/startup.ts .mango/out/linux-x64/mangostudio --runs 15`
   (com `--warm` para um reinício) contra binários com e sem as flags.
 
-## Requalificar a linha de base atual
+## Medir a prontidão de novo
 
 Os números acima pertencem às revisões registradas. Não qualificam uma nova árvore de dependências,
-compilador ou artefato. O roteiro atual mantém o perfil de distribuição, sem candidato de otimização:
-
-```bash
-# Só imprime o roteiro; não compila nem inicia uma medição.
-bun scripts/bench/rust-costs.ts
-# Executar em um host ocioso e checkout limpo, já commitado.
-bun scripts/bench/rust-costs.ts --execute --out /tmp/rust-cost-receipts \
-  --attribution --startup-hub /caminho/do/hub/compilado
-```
-
-São três builds release com target vazio para runtime e launcher, dez builds sem alterações e dez
-com nova versão do runtime. Os dois últimos são cargas diferentes, não uma comparação de otimização.
-O roteiro usa oito jobs, dependências travadas, features padrão e target explícito
-`x86_64-unknown-linux-gnu`. Targets privados ficam no worktree, em ext4. Os caches de registro,
-toolchain e páginas do SO continuam aquecidos. A alocação em disco é verificada entre tentativas com
-orçamento de 40 GiB para targets e artefatos, e limite de três horas para o lote. Reserve espaço extra
-para um build individual. O diretório de recibos deve ser novo; tentativas anteriores não são apagadas.
-
-Os lotes executáveis recusam seletores de ambiente Cargo de build/cache/perfil, seletores de
-linker/rustflags por target e substituições diretas de compilador/saída/incremental.
-`RUSTC_BOOTSTRAP` e `RUSTC_STAGE` não podem estar definidos. Valores vazios também são recusados, pois
-scripts de build usam a presença dessas variáveis para escolher testes de features. O selo inclui os
-dois nomes de configuração Cargo em cada diretório ancestral e no Cargo home, inclusive arquivos
-ausentes ou ignorados pela precedência. `config` sem extensão precede `config.toml`. Configurações
-externas ativas só podem conter ajustes de registro/rede/credenciais; includes e substituições de
-compilador/perfil/saída são recusados. Os recibos guardam caminhos e hashes, não os valores. Essas
-regras valem para novos lotes; estudos preservados mantêm suas fontes e regras de admissão originais.
-
-Os recibos guardam revisão, selo das entradas Rust/Cargo, toolchain, árvore de todos os alvos,
-metadados estáveis com features padrão/completas e árvore fuzz separada. Uma tentativa aceita precisa
-terminar com sucesso, entradas inalteradas e árvore de processos vazia. Builds sem alteração não podem
-recompilar unidades nem mudar o hash do binário. Uma nova versão não deve recompilar unidade alguma: deve manter o binário sem carimbo idêntico, relatar
-a versão esperada na cópia carimbada, mudar o hash dessa cópia e preservar os hashes das bibliotecas. Só o runtime tem carga de nova versão: o harness grava a versão numa cópia da saída do cargo com `scripts/lib/runtime-stamp.ts`, porque a versão da release não é mais input de compilação; o launcher usa metadados Cargo e não é restampado. O launcher downloader nunca é executado para identificar sua versão: ela vem dos metadados Cargo selados, sem instalar um hub ou acessar o estado real do usuário. Tempo decorrido (resolução de 10 ms na saída), CPU final e RSS máximo individual do GNU time
-ficam separados das amostras de RSS/CPU da árvore de processos.
-
-`--attribution` produz outro artefato, com símbolos, para `cargo bloat`. A atribuição só é qualificada
-quando os hashes SHA-256 de `.text` coincidem; divergências permanecem explícitas. Um binário GNU do
-host não atribui custos a outro artefato de distribuição feito com Zig. Os recibos preservam tamanho
-do arquivo e das seções, metadados ELF e hashes do arquivo e do código.
-
-`--startup-hub` executa os scripts existentes sob supervisão: dois aquecimentos identificados e vinte
-amostras por modo (hello e primeira resposta health do runtime, hub com banco novo e hub com banco já
-migrado). O hub precisa de seu próprio recibo de build da revisão atual. Também é possível executar:
+compilador ou artefato. O driver do estudo controlado abaixo, `scripts/bench/rust-costs.ts`, foi
+removido depois do estudo; o commit `6204eefd9` ainda o contém. Os scripts de inicialização que ele
+usava continuam mantidos:
 
 ```bash
 bun scripts/bench/runtime-handshake.ts /caminho/runtime --runs 20 --warmups 2 \
@@ -415,7 +375,7 @@ bun scripts/bench/startup.ts /caminho/hub --runs 20 --warmups 2 --warm \
   --resources --json --output hub-migrated-readiness.json
 ```
 
-Falhas e aquecimentos ficam no recibo e uma falha interrompe o lote. Com `--output`, cada início e término é sincronizado em JSONL (`--journal` altera o caminho), e as amostras concluídas são salvas por troca atômica. Um timeout externo preserva as anteriores e identifica a tentativa interrompida. O driver sempre habilita isso; sem caminho de saída ou journal, o JSON standalone só aparece no término normal. `HOME`, `USERPROFILE` e estado da
+Falhas e aquecimentos ficam no recibo e uma falha interrompe o lote. Com `--output`, cada início e término é sincronizado em JSONL (`--journal` altera o caminho), e as amostras concluídas são salvas por troca atômica. Um timeout externo preserva as anteriores e identifica a tentativa interrompida. Sem caminho de saída ou journal, o JSON standalone só aparece no término normal. `HOME`, `USERPROFILE` e estado da
 aplicação são isolados. A prontidão HTTP exige pid, porta e início recente do próprio filho.
 `--resources` usa procfs Linux e registra intervalo, unidades, ausências e censo de limpeza. O limite é o instante real de prontidão, não o fim do censo posterior. Sem observações anteriores ao limite, as métricas permanecem nulas e a amostra não é qualificada. RSS é a
 maior soma simultânea observada; páginas compartilhadas contam em cada processo. Zero ticks de CPU
@@ -427,23 +387,6 @@ Erros de recursos, ausência de observações terminais ou identidades restantes
 confirmação e preservam o diretório privado, mesmo quando o escopo nativo separado está vazio. Sem
 observações anteriores à prontidão, a amostra continua sendo uma falha de custo; evidência terminal
 vazia e bem-sucedida ainda permite a limpeza normal.
-
-O driver trata SIGINT/SIGTERM cancelando o comando supervisionado ativo, encerrando sua árvore
-verificada, registrando a tentativa interrompida e parando o lote. Timeouts externos com SIGKILL
-exigem um supervisor externo: o processo morto não consegue executar sua própria limpeza.
-Cancelamento e prazo simultâneos compartilham a operação de limpeza iniciada; o relato terminal
-aguarda seu término e preserva as duas causas de parada.
-
-Os comandos de metadados travados usam limite explícito de stdout de máquina: 8 MiB por linha UTF-8,
-com teto de 16 MiB. Isso preserva o JSON compacto completo do Cargo sem alterar os limites padrão do
-relator de texto ou do stderr. Ultrapassar o limite continua sendo erro; o stdout bruto é preservado.
-
-A primeira tentativa de admissão, em `5e267450`, gerou metadados válidos com 329 pacotes e 1.691.503
-bytes, mas a proteção genérica de texto de 1 MiB rejeitou a linha depois que o Cargo saiu com sucesso.
-O lote parou antes de qualquer build, aquecimento ou tentativa de prontidão. Nenhuma amostra de tempo
-ou recurso foi aceita; todas as cargas posteriores ficaram não executadas. A admissão falha permanece
-registrada, e um estudo posterior recebe outro identificador e seus próprios gates de revisão,
-correção e limpeza.
 
 ## Linha de base Rust controlada, 2026-10-23
 

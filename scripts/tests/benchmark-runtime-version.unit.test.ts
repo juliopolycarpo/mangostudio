@@ -8,9 +8,9 @@ import { settleBenchmarkWork } from '../bench/benchmark-child-scope';
 import { assertBenchmarkPlatform } from '../bench/benchmark-platform';
 import { runtimeVersion, RuntimeVersionError } from '../bench/runtime-version';
 import {
+  type NativeCommandOptions,
   type NativeCommandReceipt,
   type NativeProcess,
-  type NativeProcessCommandOptions,
   runNativeCommand,
   snapshotNativeProcesses,
 } from '../lib/native-bun-qualification-process';
@@ -48,8 +48,7 @@ class HeldSupervisor {
   readonly result = new Promise<NativeCommandReceipt>((_resolve, reject) => {
     this.reject = reject;
   });
-  readonly run = (_options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> =>
-    this.result;
+  readonly run = (_options: NativeCommandOptions): Promise<NativeCommandReceipt> => this.result;
   async release(): Promise<void> {
     this.reject(new Error('late rejection'));
     await this.result.catch(() => {});
@@ -58,7 +57,7 @@ class HeldSupervisor {
 
 class ReceiptSupervisor {
   constructor(readonly receipt: NativeCommandReceipt) {}
-  readonly run = (_options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> =>
+  readonly run = (_options: NativeCommandOptions): Promise<NativeCommandReceipt> =>
     Promise.resolve(this.receipt);
 }
 
@@ -143,7 +142,7 @@ describe('runtime version ownership', () => {
       let home = '';
       const { runNativeCommand } = await import('../lib/native-bun-qualification-process');
       class StartMarkerRunner {
-        readonly run = (options: NativeProcessCommandOptions) => {
+        readonly run = (options: NativeCommandOptions) => {
           home = options.out;
           return runNativeCommand(options);
         };
@@ -246,7 +245,7 @@ test('invalid deadline options fail before launching the supervisor', async () =
 
 test('unobserved fast root is refused before accepting empty scope', async () => {
   class UnobservedRunner {
-    readonly run = async (options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> => {
+    readonly run = async (options: NativeCommandOptions): Promise<NativeCommandReceipt> => {
       await Bun.write(join(options.out, 'logs', 'runtime-version.stdout.log'), 'version');
       return receipt();
     };
@@ -269,7 +268,7 @@ test('cancellation during version read retains home and preserves abort reason',
   const controller = new AbortController();
   const base = receipt();
   class SuccessfulRunner {
-    readonly run = async (options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> => {
+    readonly run = async (options: NativeCommandOptions): Promise<NativeCommandReceipt> => {
       await Bun.write(join(options.out, 'logs', 'runtime-version.stdout.log'), 'version');
       return { ...base, settlement: { ...base.settlement, rootObserved: true } };
     };
@@ -484,7 +483,7 @@ class FixtureVersionRunner {
       wrapperPid: this.wrapperPid,
     });
 
-  readonly run = async (options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> => {
+  readonly run = async (options: NativeCommandOptions): Promise<NativeCommandReceipt> => {
     this.home = options.out;
     const original = options.snapshot;
     if (!original) throw new Error('version fixture: expected production snapshot callback');
@@ -589,7 +588,7 @@ test.skipIf(process.platform === 'win32')(
 test('Windows admission refuses before allocating or invoking a command', async () => {
   class UnexpectedRunner {
     calls = 0;
-    readonly run = (_options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> => {
+    readonly run = (_options: NativeCommandOptions): Promise<NativeCommandReceipt> => {
       this.calls++;
       return Promise.resolve(receipt());
     };
@@ -610,7 +609,7 @@ test('platform admission accepts POSIX and rejects Windows', () => {
 test('an already canceled version probe never invokes its supervisor', async () => {
   class UnstartedSupervisor {
     calls = 0;
-    readonly run = (_options: NativeProcessCommandOptions): Promise<NativeCommandReceipt> => {
+    readonly run = (_options: NativeCommandOptions): Promise<NativeCommandReceipt> => {
       this.calls++;
       return Promise.resolve(receipt());
     };
