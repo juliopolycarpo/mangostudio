@@ -308,7 +308,13 @@ impl Service {
             // lands while it runs cannot report an idempotent success or
             // begin replay.
             io::check_cancel(&cancel)?;
+            let mut in_the_way =
+                directories_in_the_way(&policy, &params.operations, &steps, &current)?;
             for step in &steps {
+                for directory in in_the_way.remove(step.path).unwrap_or_default() {
+                    io::remove_empty_directory(&policy, &directory)
+                        .map_err(|error| conflict_at(&directory, error))?;
+                }
                 run_step(&self, &policy, &params.chat_id, step, &mut current)?;
             }
             Ok(result)
@@ -766,6 +772,64 @@ fn connected_paths<'a>(
         }
     }
     set_of
+}
+
+/// The directories that stand where a step puts a file back, by the path of the
+/// step and deepest first. The turn replaced the file with a directory, which
+/// the revert has to remove once it is empty.
+///
+/// A directory that will still hold something then is a conflict, found here
+/// before the first change.
+fn directories_in_the_way<'a>(
+    policy: &super::policy::CompiledPolicy,
+    operations: &[SnapshotRevertOperation],
+    steps: &[Step<'a>],
+    current: &PathStates<'_>,
+) -> Result<HashMap<&'a Path, Vec<PathBuf>>, RemoteError> {
+    let leaving: HashSet<&Path> = operations
+        .iter()
+        .filter_map(|operation| match operation {
+            SnapshotRevertOperation::Create { path } => Some(path.as_path()),
+            SnapshotRevertOperation::Move { moved_to, .. } => Some(moved_to.as_path()),
+            SnapshotRevertOperation::Restore { .. } => None,
+        })
+        .collect();
+    let mut in_the_way = HashMap::new();
+    for step in steps {
+        let puts_back = !matches!(step.change, Change::Delete);
+        if puts_back && current[step.path] == ABSENT_HASH && !in_the_way.contains_key(step.path) {
+            let mut directories = Vec::new();
+            collect_emptied(policy, step.path, &leaving, &mut directories)?;
+            in_the_way.insert(step.path, directories);
+        }
+    }
+    Ok(in_the_way)
+}
+
+/// Adds the directory at `path` and those below it, deepest first, if they hold
+/// nothing but files of `leaving`. A directory without any is not one the
+/// revert empties, and stays.
+fn collect_emptied(
+    policy: &super::policy::CompiledPolicy,
+    path: &Path,
+    leaving: &HashSet<&Path>,
+    directories: &mut Vec<PathBuf>,
+) -> Result<(), RemoteError> {
+    let Some(entries) = io::directory_entries(policy, path)? else {
+        return Ok(());
+    };
+    if !leaving.iter().any(|file| file.starts_with(path)) {
+        return Err(snapshot_conflict(path));
+    }
+    for (entry, is_directory) in entries {
+        if is_directory {
+            collect_emptied(policy, &entry, leaving, directories)?;
+        } else if !leaving.contains(entry.as_path()) {
+            return Err(snapshot_conflict(&entry));
+        }
+    }
+    directories.push(path.to_path_buf());
+    Ok(())
 }
 
 /// Runs one step if its paths still hold what `current` says, and records what
@@ -2777,5 +2841,107 @@ mod tests {
                 "{malformed:?}: {staged:?}"
             );
         }
+    }
+
+    /// A turn that replaced the file `a` with a directory of two files.
+    fn file_replaced_by_directory(home: &Path) -> (PathBuf, impl Fn() -> SnapshotRevertParams) {
+        let file = home.join("a");
+        let [inner, nested] = [file.join("b"), file.join("sub").join("c")];
+        std::fs::create_dir_all(file.join("sub")).unwrap();
+        std::fs::write(&inner, b"inner").unwrap();
+        std::fs::write(&nested, b"nested").unwrap();
+        let root = home.to_path_buf();
+        let replaced = file.clone();
+        let params = move || SnapshotRevertParams {
+            chat_id: "chat".to_owned(),
+            containment_root: Some(root.clone()),
+            expected: vec![
+                SnapshotExpectedPath {
+                    path: replaced.clone(),
+                    after_hash: ABSENT_HASH.to_owned(),
+                },
+                expected(inner.clone(), b"inner"),
+                expected(nested.clone(), b"nested"),
+            ],
+            operations: vec![
+                SnapshotRevertOperation::Create {
+                    path: nested.clone(),
+                },
+                SnapshotRevertOperation::Create {
+                    path: inner.clone(),
+                },
+                restore(replaced.clone(), "YmVmb3Jl"),
+            ],
+        };
+        (file, params)
+    }
+
+    #[tokio::test]
+    async fn a_file_replaced_by_a_directory_comes_back() {
+        let (home, service) = fixture();
+        let (file, params) = file_replaced_by_directory(&home);
+        // The second round starts where a revert stopped that had deleted the
+        // files and not yet the directories.
+        for stopped_before in [false, true] {
+            if stopped_before {
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir_all(file.join("sub")).unwrap();
+            }
+            let result = revert(&service, params()).await;
+            assert_eq!(
+                result.map_err(|error| error.message),
+                Ok(json!({"revertedFiles": 3})),
+                "stopped before: {stopped_before}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), b"before");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_directory_with_anything_else_in_it_is_kept_and_nothing_changes() {
+        for (extra, is_directory) in [("sub/kept.log", false), ("empty", true)] {
+            let (home, service) = fixture();
+            let (file, params) = file_replaced_by_directory(&home);
+            let extra = file.join(extra);
+            if is_directory {
+                std::fs::create_dir(&extra).unwrap();
+            } else {
+                std::fs::write(&extra, b"not part of the turn").unwrap();
+            }
+            let error = revert(&service, params())
+                .await
+                .expect_err("a directory with other content is not removed");
+            let details = error.details.as_ref().unwrap();
+            assert_eq!(details["kind"], "snapshot_conflict", "{error:?}");
+            assert_eq!(
+                details["resolvedPath"].as_str().map(PathBuf::from),
+                Some(extra.clone()),
+                "expected the entry in the way to be named"
+            );
+            assert!(extra.exists());
+            assert_eq!(std::fs::read(file.join("b")).unwrap(), b"inner");
+            assert_eq!(std::fs::read(file.join("sub/c")).unwrap(), b"nested");
+        }
+    }
+
+    #[test]
+    fn only_an_empty_directory_is_removed() {
+        let home = scratch_dir("filesystem-snapshot-empty-directory");
+        let policy = PathPolicy::default().compile().unwrap();
+        let directory = home.join("directory");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("file"), b"content").unwrap();
+        assert_eq!(
+            io::directory_entries(&policy, &directory).unwrap(),
+            Some(vec![(directory.join("file"), false)])
+        );
+        let file = io::directory_entries(&policy, &directory.join("file"));
+        assert_eq!(file.unwrap(), None, "a file has no entries");
+
+        let error = io::remove_empty_directory(&policy, &directory).unwrap_err();
+        assert!(io::is_destination_conflict(&error), "received {error:?}");
+        std::fs::remove_file(directory.join("file")).unwrap();
+        io::remove_empty_directory(&policy, &directory).unwrap();
+        assert!(!directory.exists());
     }
 }

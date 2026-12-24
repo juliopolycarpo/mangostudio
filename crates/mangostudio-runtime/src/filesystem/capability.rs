@@ -577,6 +577,19 @@ pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
     fs::remove_file(final_path_from_handle(dir)?.join(name))
 }
 
+/// Removes an empty directory that is a direct child of `dir`, with the Windows
+/// path handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn remove_empty_child_directory(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    dir.remove_dir(name)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn remove_empty_child_directory(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    fs::remove_dir(final_path_from_handle(dir)?.join(name))
+}
+
 fn check_file_handle(
     policy: &CompiledPolicy,
     requested: &Path,
