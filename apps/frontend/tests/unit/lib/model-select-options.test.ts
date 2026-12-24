@@ -2,9 +2,9 @@
  * The shared model-picker option list.
  *
  * Three settings fields build the same list; what is pinned here is the order
- * — fallback first, then each list in the order it was handed over, so a model
- * the catalog no longer carries stays in front of the live ones instead of
- * disappearing from its own field.
+ * — fallback first, then a selected model the catalog no longer carries, then
+ * the live ones — so a retired model stays visible in its own field instead of
+ * disappearing from it.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -12,26 +12,28 @@ import { describe, expect, it } from 'bun:test';
 import { modelSelectOptions } from '../../../src/lib/model-select-options';
 
 const FALLBACK = { value: 'current_model', label: 'Use the current model' };
+const GPT_5 = { modelId: 'gpt-5', displayName: 'GPT-5' };
+const GPT_5_ROW = { value: 'gpt-5', label: 'GPT-5' };
 
 describe('modelSelectOptions', () => {
   it('puts the fallback first and maps each model to a row', () => {
-    expect(modelSelectOptions(FALLBACK, [{ modelId: 'gpt-5', displayName: 'GPT-5' }])).toEqual([
+    expect(modelSelectOptions(FALLBACK, 'gpt-5', [GPT_5])).toEqual([FALLBACK, GPT_5_ROW]);
+  });
+
+  it('adds a selected model the list no longer carries in front of the live ones', () => {
+    expect(modelSelectOptions(FALLBACK, 'retired', [GPT_5])).toEqual([
       FALLBACK,
-      { value: 'gpt-5', label: 'GPT-5' },
+      { value: 'retired', label: 'retired' },
+      GPT_5_ROW,
     ]);
   });
 
-  it('keeps the lists in the order they were given', () => {
-    const options = modelSelectOptions(
-      FALLBACK,
-      [{ modelId: 'retired', displayName: 'Retired model' }],
-      [{ modelId: 'gpt-5', displayName: 'GPT-5' }]
-    );
-
-    expect(options.map((option) => option.value)).toEqual(['current_model', 'retired', 'gpt-5']);
+  it.each(['current_model', ''])('adds no row when the fallback %p is selected', (value) => {
+    const fallback = { ...FALLBACK, value };
+    expect(modelSelectOptions(fallback, value, [GPT_5])).toEqual([fallback, GPT_5_ROW]);
   });
 
   it('is just the fallback when no model is offered', () => {
-    expect(modelSelectOptions(FALLBACK, [], [])).toEqual([FALLBACK]);
+    expect(modelSelectOptions(FALLBACK, 'current_model', [])).toEqual([FALLBACK]);
   });
 });

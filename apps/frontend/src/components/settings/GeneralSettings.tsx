@@ -135,16 +135,6 @@ export function GeneralSettings({
     terminal: TerminalSquare,
   } satisfies Readonly<Record<WorkspacePanelId, typeof FolderGit2>>;
   const [isWorkdirPickerOpen, setWorkdirPickerOpen] = useState(false);
-  const missingTitleModelOption =
-    chatTitleSettings.preferredModel !== 'current_model' &&
-    !availableTitleModels.some((model) => model.modelId === chatTitleSettings.preferredModel)
-      ? [
-          {
-            modelId: chatTitleSettings.preferredModel,
-            displayName: chatTitleSettings.preferredModel,
-          },
-        ]
-      : [];
 
   return (
     <SettingsPage title={t.settings.tabs.general}>
@@ -395,7 +385,7 @@ export function GeneralSettings({
               disabled={!chatTitleSettings.autoRenameEnabled}
               options={modelSelectOptions(
                 { value: 'current_model', label: s.chatTitleModelCurrent },
-                missingTitleModelOption,
+                chatTitleSettings.preferredModel,
                 availableTitleModels
               )}
             />

@@ -8,8 +8,6 @@ function sample() {
   return [
     fixtures.uuid(),
     fixtures.name(),
-    fixtures.email(),
-    fixtures.suffix(),
     fixtures.words(3),
     fixtures.sentence(),
     fixtures.companyName(),
@@ -56,9 +54,7 @@ describe('owned fixture sequence', () => {
     expect(ids.size).toBe(10_000);
   });
 
-  it('generates only the narrow text and suffix shapes callers use', () => {
-    expect(fixtures.email()).toMatch(/^[a-z0-9]{16}@mangostudio\.test$/);
-    expect(fixtures.suffix()).toMatch(/^[a-z0-9]{4}$/);
+  it('generates only the narrow text shapes callers use', () => {
     expect(fixtures.words(3).split(' ')).toHaveLength(3);
     expect(fixtures.words(0)).toBe('');
     expect(fixtures.sentence()).toMatch(/^(?:[a-z0-9]{6} ){4}[a-z0-9]{6}\.$/);

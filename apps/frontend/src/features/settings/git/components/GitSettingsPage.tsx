@@ -55,17 +55,6 @@ export function GitSettingsPage({
     setCommitMessageSystemPrompt(nextPrompt);
   };
 
-  const missingModel =
-    settings.commitMessage.preferredModel &&
-    !catalog.textModels.some((model) => model.modelId === settings.commitMessage.preferredModel)
-      ? [
-          {
-            modelId: settings.commitMessage.preferredModel,
-            displayName: settings.commitMessage.preferredModel,
-          },
-        ]
-      : [];
-
   return (
     <SettingsPage title={labels.title} description={labels.description}>
       <SettingsSection>
@@ -99,7 +88,7 @@ export function GitSettingsPage({
             ariaLabel={commitMessageLabels.modelLabel}
             options={modelSelectOptions(
               { value: '', label: commitMessageLabels.modelCurrent },
-              missingModel,
+              settings.commitMessage.preferredModel,
               catalog.textModels
             )}
           />
