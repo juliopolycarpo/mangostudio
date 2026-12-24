@@ -14,6 +14,7 @@ import {
   requirePositiveSafeInteger,
   sha256OfBytes,
   sha256OfFile,
+  sha256OfFileStream,
   toPosixPath,
 } from '../lib/script-guards';
 import { useScratchDirs } from './support/scratch-dirs';
@@ -274,6 +275,28 @@ describe('sha256OfFile', () => {
   test('fails with the missing path when the file is absent', () => {
     const missing = join(tmpdir(), 'mangostudio-script-guards-missing', 'absent.bin');
     expect(messageOf(() => sha256OfFile(missing))).toContain(missing);
+  });
+});
+
+describe('sha256OfFileStream', () => {
+  test('matches the whole-file digest across several read chunks', async () => {
+    const filePath = join(makeScratchDir('mangostudio-script-guards-'), 'large.bin');
+    writeFileSync(filePath, new Uint8Array(1024 * 1024 + 3).fill(0x61));
+
+    expect(await sha256OfFileStream(filePath)).toBe(sha256OfFile(filePath));
+  });
+
+  test('hashes an empty file', async () => {
+    const filePath = join(makeScratchDir('mangostudio-script-guards-'), 'empty.bin');
+    writeFileSync(filePath, '');
+
+    expect(await sha256OfFileStream(filePath)).toBe(EMPTY_SHA256);
+  });
+
+  test('rejects with the missing path when the file is absent', async () => {
+    const missing = join(tmpdir(), 'mangostudio-script-guards-missing', 'absent.bin');
+    const failure = await sha256OfFileStream(missing).catch((error: unknown) => String(error));
+    expect(failure).toContain(missing);
   });
 });
 

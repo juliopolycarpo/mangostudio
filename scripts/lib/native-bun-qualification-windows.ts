@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   appendFile,
   type FileHandle,
@@ -26,6 +25,7 @@ import {
   nativeCompilerArtifacts,
   requireNativeBuildFeatures,
 } from './native-bun-qualification-source';
+import { sha256OfBytes } from './script-guards';
 
 export interface NativeWindowsTool {
   readonly path: string;
@@ -982,9 +982,7 @@ export async function runNativeWindowsJob(
     attested,
     'independently attested installed Hostx64/x64 VCTIP paths; nonempty for compiler mode'
   );
-  const actualHash = createHash('sha256')
-    .update(await io.read(context.helperPath))
-    .digest('hex');
+  const actualHash = sha256OfBytes(await io.read(context.helperPath));
   requireValue(
     actualHash === context.helperSha256,
     actualHash,

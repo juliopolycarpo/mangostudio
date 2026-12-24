@@ -275,7 +275,7 @@ async function environmentNotes(
     binary,
     binaryMiB: Math.round((size / 2 ** 20) * 10) / 10,
     runtimeVersion: version,
-    binarySha256: await sha256OfFile(binary),
+    binarySha256: sha256OfFile(binary),
     build: buildLabel ?? buildProfileOf(binary),
     cache: freshCopy
       ? 'fresh copy per run; page cache warm after the copy'
@@ -462,8 +462,8 @@ async function main(): Promise<void> {
       samples.length === runs &&
       !cleanupError &&
       !cancellation.signal.aborted &&
-      (await sha256OfFile(binary)) === environment.binarySha256,
-    artifactIdentityUnchanged: (await sha256OfFile(binary)) === environment.binarySha256,
+      sha256OfFile(binary) === environment.binarySha256,
+    artifactIdentityUnchanged: sha256OfFile(binary) === environment.binarySha256,
     phasesMs: {
       spawn: phase((sample) => sample.spawnMs),
       hello: phase((sample) => sample.helloMs),

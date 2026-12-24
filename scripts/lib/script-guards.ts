@@ -5,7 +5,7 @@
 // jobs import this module before `bun install` has run.
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { sep } from 'node:path';
 
 /** Longest `received` rendering a guard failure carries before it is cut. */
@@ -120,12 +120,22 @@ export function sha256OfBytes(bytes: Uint8Array | string): string {
 }
 
 /**
- * Lowercase hex SHA-256 of a file's bytes, read synchronously and whole. Streams belong to the
- * callers that hash artifacts too large to hold in memory.
+ * Lowercase hex SHA-256 of a file's bytes, read synchronously and whole. For a large file, or
+ * several hashed at once, use {@link sha256OfFileStream}.
  * // Usage: sha256OfFile('release-assets/app.tar.gz') // 'ba7816bf...'
  */
 export function sha256OfFile(filePath: string): string {
   return sha256OfBytes(readFileSync(filePath));
+}
+
+/**
+ * Lowercase hex SHA-256 of a file's bytes, streamed so the file is never held whole.
+ * // Usage: await sha256OfFileStream('bundle.tar') // 'ba7816bf...'
+ */
+export async function sha256OfFileStream(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
 }
 
 /**
