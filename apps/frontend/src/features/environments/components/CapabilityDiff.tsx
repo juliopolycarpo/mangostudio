@@ -6,10 +6,11 @@
  * table, not two tabs and a memory. It is a read-only composition of data both
  * columns already fetched — no new endpoint, no new cache.
  *
- * A cell has three states, not two. "Not installed" and "not reported" lead to
+ * A cell says why it has no version. "Not installed" and "not reported" lead to
  * completely different actions: one is a thing to install, the other is a
  * machine that will not answer the question, and collapsing them into a shared
- * empty cell would send someone installing software that is already there.
+ * empty cell would send someone installing software that is already there. A
+ * check that failed is a third case, and the only one with something to retry.
  */
 
 import type { AgentCliStatus, Environment, RuntimeStatus } from '@mangostudio/shared/environments';
@@ -17,6 +18,7 @@ import { useQueries } from '@tanstack/react-query';
 import { Check, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Select } from '@/components/ui/Select';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
@@ -37,7 +39,7 @@ interface CapabilityDiffProps {
   readonly onClose: () => void;
 }
 
-type CellState = 'present' | 'absent' | 'not-permitted' | 'unknown';
+type CellState = 'present' | 'absent' | 'not-permitted' | 'failed' | 'unknown';
 
 interface Cell {
   readonly state: CellState;
@@ -57,6 +59,7 @@ const CELL_CLASS: Record<CellState, string> = {
   present: 'text-success',
   absent: 'text-fg-subtle',
   'not-permitted': 'text-info',
+  failed: 'text-danger',
   unknown: 'text-fg-subtle',
 };
 
@@ -70,27 +73,30 @@ function useColumn(environments: readonly Environment[], environmentId: string) 
   const environment = environments.find((candidate) => candidate.id === environmentId);
   const manifest = environment?.status.manifest;
   const permitted = manifest ? manifest.features.probing : true;
+  const enabled = permitted && environment?.status.state === 'connected';
   const [runtimes, agents] = useQueries({
     queries: [
-      {
-        ...runtimeStatusesQueryOptions(environmentId),
-        enabled: permitted && environment?.status.state === 'connected',
-      },
-      {
-        ...agentCliStatusesQueryOptions(environmentId),
-        enabled: permitted && environment?.status.state === 'connected',
-      },
+      { ...runtimeStatusesQueryOptions(environmentId), enabled },
+      { ...agentCliStatusesQueryOptions(environmentId), enabled },
     ],
   });
 
-  const connected = environment?.status.state === 'connected';
+  // An error on top of an earlier answer keeps that answer, as every tab does.
+  const runtimesFailed = enabled && runtimes.isLoadingError;
+  const agentsFailed = enabled && agents.isLoadingError;
   return {
     environment,
     permitted,
     shells: manifest?.shells ?? [],
-    runtimes: runtimes?.data ?? [],
-    agents: agents?.data ?? [],
-    isPending: permitted && connected && Boolean(runtimes?.isPending || agents?.isPending),
+    runtimes: runtimes.data ?? [],
+    agents: agents.data ?? [],
+    runtimesFailed,
+    agentsFailed,
+    isPending: enabled && (runtimes.isPending || agents.isPending),
+    retry: () => {
+      if (runtimesFailed) void runtimes.refetch();
+      if (agentsFailed) void agents.refetch();
+    },
   };
 }
 
@@ -102,7 +108,7 @@ type Column = ReturnType<typeof useColumn>;
 function runtimeCell(column: Column, id: string): Cell {
   if (!column.permitted) return { state: 'not-permitted' };
   const status = column.runtimes.find((entry: RuntimeStatus) => entry.id === id);
-  if (!status) return { state: 'unknown' };
+  if (!status) return { state: column.runtimesFailed ? 'failed' : 'unknown' };
   return status.effective
     ? { state: 'present', detail: status.effective.version ?? undefined }
     : { state: 'absent' };
@@ -111,7 +117,7 @@ function runtimeCell(column: Column, id: string): Cell {
 function agentCell(column: Column, targetId: string): Cell {
   if (!column.permitted) return { state: 'not-permitted' };
   const status = column.agents.find((entry: AgentCliStatus) => entry.targetId === targetId);
-  if (!status) return { state: 'unknown' };
+  if (!status) return { state: column.agentsFailed ? 'failed' : 'unknown' };
   return status.effective
     ? { state: 'present', detail: status.effective.version ?? undefined }
     : { state: 'absent' };
@@ -136,6 +142,9 @@ export function CapabilityDiff({
   const { resolve } = useToolIdentities();
   const left = useColumn(environments, leftId);
   const right = useColumn(environments, rightId);
+  const failedColumns = (leftId === rightId ? [left] : [left, right]).filter(
+    (column) => column.runtimesFailed || column.agentsFailed
+  );
 
   const runtimeIds = unique([
     ...left.runtimes.map((status) => status.id),
@@ -190,6 +199,22 @@ export function CapabilityDiff({
         </Button>
       </div>
 
+      {failedColumns.map((column) => (
+        <Callout
+          key={column.environment?.id}
+          tone="danger"
+          title={column.environment?.name}
+          data-testid="capability-diff-failure"
+          action={
+            <Button variant="secondary" size="sm" onClick={column.retry}>
+              {e.actions.retry}
+            </Button>
+          }
+        >
+          {e.loadError}
+        </Callout>
+      ))}
+
       {left.isPending || right.isPending ? (
         <EnvironmentPageState variant="loading" size="section" />
       ) : (
@@ -236,7 +261,7 @@ export function CapabilityDiff({
               ))}
             </tbody>
           </table>
-          {rows.length === 0 && (
+          {rows.length === 0 && failedColumns.length === 0 && (
             <EnvironmentPageState variant="empty" size="section" title={e.health.empty} />
           )}
         </div>
@@ -280,6 +305,7 @@ function DiffCell({ cell }: { readonly cell: Cell }) {
     present: scope.cellPresent,
     absent: scope.cellAbsent,
     'not-permitted': scope.cellNotPermitted,
+    failed: scope.cellFailed,
     unknown: scope.cellUnknown,
   }[cell.state];
 
