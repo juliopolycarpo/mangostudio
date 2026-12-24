@@ -53,6 +53,7 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
   const onSuccessRef = useRef(onSuccess);
   const activeSessionIdRef = useRef<string | null>(null);
   const cancelOnCleanupRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     onSuccessRef.current = onSuccess;
@@ -104,6 +105,13 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
           name: trimmedName,
           ...(connectorId ? { connectorId } : {}),
         });
+        // Closed while the request was open: nobody is left to finish or cancel
+        // the session this just started.
+        if (!mountedRef.current) {
+          popup.close();
+          void cancelChatGptOAuth(nextSession.sessionId);
+          return;
+        }
         popup.location.href = nextSession.authorizeUrl;
         activeSessionIdRef.current = nextSession.sessionId;
         cancelOnCleanupRef.current = true;
@@ -172,7 +180,10 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
           fail(messages.chatgptExpiredError, 'expired');
         }
       } catch (err) {
-        if (!stopped && !settled) fail(mapErrorMessage(err, messages));
+        // A poll that failed says nothing about the sign-in, which runs on the
+        // hub until it expires. Only the hub not knowing the session ends it.
+        const sessionGone = err instanceof ApiError && err.code === ERROR_CODES.NOT_FOUND;
+        if (sessionGone && !stopped && !settled) fail(mapErrorMessage(err, messages));
       }
     };
 
@@ -186,7 +197,9 @@ export function useChatGptOAuth({ messages, onSuccess }: UseChatGptOAuthOptions)
   }, [fail, messages, phase, session]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       const sessionId = activeSessionIdRef.current;
       if (!cancelOnCleanupRef.current || !sessionId) return;
       void cancelChatGptOAuth(sessionId);
