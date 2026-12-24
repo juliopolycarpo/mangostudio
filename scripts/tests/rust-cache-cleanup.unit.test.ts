@@ -487,7 +487,7 @@ describe('post-save cleanup', () => {
     { label: 'other branch', trigger: { ...MAIN_RUN, head_branch: 'work' } },
     { label: 'fork', trigger: { ...MAIN_RUN, head_repository: { full_name: 'fork/mangostudio' } } },
     { label: 'unknown workflow', trigger: { ...MAIN_RUN, path: '.github/workflows/unknown.yml' } },
-    { label: 'unfinished save', trigger: { ...MAIN_RUN, status: 'in_progress' } },
+    { label: 'unknown status', trigger: { ...MAIN_RUN, status: 'mystery' } },
   ])('rejects a $label trigger before any deletion', async ({ trigger }) => {
     const api = new FakeRustCacheApi();
     api.trigger = trigger;
@@ -502,6 +502,26 @@ describe('post-save cleanup', () => {
     expect(api.deletedIds).toEqual([]);
   });
 });
+
+test.each(['requested', 'pending', 'waiting', 'queued', 'in_progress'])(
+  'defers without reading a cache when the trigger was re-run and is %s',
+  async (status) => {
+    const api = new FakeRustCacheApi();
+    api.trigger = { ...MAIN_RUN, status };
+    const result = await cleanupRustCaches(api, {
+      repository: REPOSITORY,
+      runId: 42,
+      apply: true,
+      retry: inertRetry(),
+    });
+    expect(result).toEqual({
+      planned: [],
+      deletedIds: [],
+      deferred: `Cleanup trigger 42 is running again: ${status}`,
+    });
+    expect(api.deletedIds).toEqual([]);
+  }
+);
 
 class FakeGithubHttp extends ScriptedGitHubHttp {
   readonly environment = new RecordedRetryEnvironment();
@@ -689,7 +709,7 @@ describe('GitHub cache adapter', () => {
     expect(http.environment.waits).toEqual([5_000]);
   });
 
-  test('does not delete when the writer audit stays incomplete across every pass', async () => {
+  test('defers without a deletion when the writer audit stays incomplete across every pass', async () => {
     const http = new FakeGithubHttp();
     const run = { ...MAIN_RUN, status: 'requested' };
     const incompleteAudit = { status: 200, body: { total_count: 2, workflow_runs: [run] } };
@@ -700,12 +720,25 @@ describe('GitHub cache adapter', () => {
       incompleteAudit,
       incompleteAudit,
     ];
-    await expect(http.cleanup({ apply: true })).rejects.toThrow(
-      'Incomplete workflow_runs listing 1/2'
+    const result = await http.cleanup({ apply: true });
+    expect(result.deletedIds).toEqual([]);
+    expect(result.deferred).toBe(
+      'Main cache writers unknown: Incomplete workflow_runs listing 1/2; expected every entry; writer audit and cache revalidation gave up after 3 attempts (attempt schedule spent)'
     );
-    await expect(Promise.resolve(http.replies)).resolves.toEqual([]);
+    expect(http.replies).toEqual([]);
     expect(http.calls.map(({ init }) => init.method)).toEqual(['GET', 'GET', 'GET', 'GET', 'GET']);
     expect(http.environment.waits).toEqual([5_000, 10_000]);
+  });
+
+  test('a writer audit that GitHub refuses still fails the cleanup', async () => {
+    const http = new FakeGithubHttp();
+    http.replies = [
+      { status: 200, body: MAIN_RUN },
+      { status: 200, body: { total_count: 2, actions_caches: [NEW, OLD] } },
+      { status: 403, body: { message: 'Resource not accessible by integration' } },
+    ];
+    await expect(http.cleanup({ apply: true })).rejects.toThrow('returned 403');
+    expect(http.calls.map(({ init }) => init.method)).not.toContain('DELETE');
   });
 
   test('restarts an incomplete cache inventory from page one before planning', async () => {
