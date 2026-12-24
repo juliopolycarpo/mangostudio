@@ -6,7 +6,22 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Deserialize;
 
-/// What Git and GitHub CLI both need to run and to reach a server.
+/// The proxy and the certificates a child needs to reach a server from this machine's network. Git,
+/// GitHub CLI and installers all get them.
+pub const NETWORK: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// What Git and GitHub CLI both need to run, besides [`NETWORK`].
 ///
 /// Nothing here may name a command or another repository: `GIT_SSH_COMMAND`, `GIT_ASKPASS`,
 /// `GIT_PROXY_COMMAND`, `GIT_CONFIG_COUNT`, `GIT_DIR` and `GIT_WORK_TREE` stay out.
@@ -23,16 +38,6 @@ const COMMON: &[&str] = &[
     "TEMP",
     "XDG_CONFIG_HOME",
     "SSH_AUTH_SOCK",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
 ];
 const GIT: &[&str] = &[
     "GIT_CONFIG_GLOBAL",
@@ -149,7 +154,7 @@ fn selected_with_case(
     fold_case: bool,
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
-    for key in COMMON.iter().chain(extra) {
+    for key in COMMON.iter().chain(NETWORK).chain(extra) {
         if let Some((name, value)) = allowlisted_entry(source, key, fold_case) {
             env.insert(name.clone(), value.clone());
         }

@@ -206,8 +206,8 @@ offerable from a Windows hub when the environment is a WSL distribution; that is
 
 ## Execution Limits
 
-The runtime uses `Bun.spawn(argv)` with stdin disabled and stdout/stderr piped. It forwards only
-the runtime path/home/temp/XDG variables, proxy variables, the version-manager roots, and the
+The runtime starts the argv with stdin disabled and stdout/stderr piped. It forwards only the
+runtime path/home/temp/XDG variables, the proxy and certificate variables, the version-manager roots, and the
 small set of code-owned recipe overrides (nvm's `PROFILE`, Codex's `CODEX_NON_INTERACTIVE`) —
 read from _its_ environment, not the hub's. The `PATH` it starts from is the spawn environment
 described in [`environments.md`](../features/environments.md), so an installer sees the same Node

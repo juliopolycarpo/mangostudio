@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::commands::environment::allowlisted_entry;
+use crate::commands::environment::{NETWORK, allowlisted_entry};
 
-/// Host keys an installer legitimately needs on every platform.
-const INSTALL_ENV_KEYS: [&str; 20] = [
+/// Host keys an installer legitimately needs on every platform, besides [`NETWORK`].
+const INSTALL_ENV_KEYS: [&str; 14] = [
     "PATH",
     "HOME",
     "SHELL",
@@ -23,12 +23,6 @@ const INSTALL_ENV_KEYS: [&str; 20] = [
     "NVM_DIR",
     "FNM_DIR",
     "BUN_INSTALL",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
 ];
 
 /// win32-only keys: what lets PowerShell start, plus what winget and vendor scripts read.
@@ -86,7 +80,7 @@ pub(crate) fn install_environment(
         .find(|key| key.eq_ignore_ascii_case("PATH"))
         .map_or("PATH", String::as_str);
     let mut env = BTreeMap::new();
-    for key in INSTALL_ENV_KEYS.iter().chain(win32) {
+    for key in INSTALL_ENV_KEYS.iter().chain(NETWORK).chain(win32) {
         if *key == "PATH" {
             if let Some(value) = source.get(path_key) {
                 env.insert("PATH".to_owned(), value.clone());
@@ -157,6 +151,21 @@ mod tests {
                 ("NVM_DIR", "/home/tester/.nvm"),
             ]),
             "expected only allowlisted host keys and constant recipe keys"
+        );
+    }
+
+    #[test]
+    fn an_installer_gets_the_proxy_and_the_certificates() {
+        let source = map(&[
+            ("ALL_PROXY", "socks5h://proxy.test"),
+            ("SSL_CERT_DIR", "/etc/company/certs"),
+            ("SSL_CERT_FILE", "/etc/company/ca.pem"),
+            ("https_proxy", "http://proxy.test"),
+        ]);
+        assert_eq!(
+            install_environment(&source, &BTreeMap::new(), "linux"),
+            source,
+            "expected every proxy and certificate variable of the host"
         );
     }
 
