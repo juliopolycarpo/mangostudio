@@ -31,7 +31,7 @@ import {
   type EnvironmentProbingService,
   environmentProbingService,
 } from '../../environments/application/probing-service';
-import { LibraryFeatureUnavailableError } from '../domain/library-feature-error';
+import { assertLibrarySupported } from '../domain/library-feature-error';
 import { hubLibraryEnvFor } from '../infrastructure/location-probe';
 import { groupLibraryScanEntries } from './library-discovery';
 import type { SettingsSourcePayload } from './settings-inspection';
@@ -154,11 +154,7 @@ export function createEnvironmentLibraryService(
     if (force) resetLocationCache(scope.environmentId);
 
     const client = discoverOptions.client ?? (await resolveClient(scope));
-    if (!client.manifest.features.library) {
-      throw new LibraryFeatureUnavailableError(
-        `Environment "${scope.environmentId}" does not advertise library discovery.`
-      );
-    }
+    assertLibrarySupported(client, scope.environmentId);
 
     const settings = await getAppSettings(db, scope.userId);
     const locationSettings = libraryLocationsFor(settings);
@@ -247,11 +243,7 @@ export function createEnvironmentLibraryService(
       if (!instance) return null;
 
       const client = await resolveClient(scope);
-      if (!client.manifest.features.library) {
-        throw new LibraryFeatureUnavailableError(
-          `Environment "${scope.environmentId}" does not advertise library discovery.`
-        );
-      }
+      assertLibrarySupported(client, scope.environmentId);
 
       // The location is named, not resolved: the runtime turns it into a root
       // against its own layout, so the hub never guesses where another
@@ -286,11 +278,7 @@ export function createEnvironmentLibraryService(
     // a cache here would answer with the state they just changed.
     async readSettingsSources(scope) {
       const client = await resolveClient(scope);
-      if (!client.manifest.features.library) {
-        throw new LibraryFeatureUnavailableError(
-          `Environment "${scope.environmentId}" does not advertise library discovery.`
-        );
-      }
+      assertLibrarySupported(client, scope.environmentId);
       return client.library.settingsSources(
         { pathEnv: pathEnvParams(scope) },
         { timeoutMs: requestTimeoutMs }

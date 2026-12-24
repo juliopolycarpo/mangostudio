@@ -13,3 +13,20 @@ export class LibraryFeatureUnavailableError extends Error {
     this.name = 'LibraryFeatureUnavailableError';
   }
 }
+
+/**
+ * Refuses a machine that has no library RPCs, by the manifest of the very
+ * connection the caller is about to use.
+ *
+ * @example
+ * assertLibrarySupported(client, scope.environmentId);
+ */
+export function assertLibrarySupported(
+  client: { readonly manifest: { readonly features: { readonly library: boolean } } },
+  environmentId: string
+): void {
+  if (client.manifest.features.library) return;
+  throw new LibraryFeatureUnavailableError(
+    `Environment "${environmentId}" does not advertise library discovery.`
+  );
+}
