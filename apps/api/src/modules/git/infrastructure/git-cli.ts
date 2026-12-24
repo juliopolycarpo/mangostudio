@@ -66,6 +66,13 @@ export function isMissingWorkdirError(error: unknown): boolean {
 }
 
 /**
+ * Overrides user configuration that writes into the output callers parse.
+ * `log.showSignature` prints lines about a signed commit to stdout, ahead of
+ * the requested format, in `log`, `show` and `stash list`.
+ */
+const PARSEABLE_OUTPUT_CONFIG = ['-c', 'log.showSignature=false'] as const;
+
+/**
  * Runs Git via the runtime `git.exec` method and maps failures to GitCliError.
  *
  * Every Git call that reads repository state goes through here — status, diff,
@@ -87,7 +94,7 @@ export async function runGit(
     const runtime = await getRuntimeClient(options.userId, options.environmentId);
     result = await runtime.git.exec(
       {
-        args,
+        args: [...PARSEABLE_OUTPUT_CONFIG, ...args],
         cwd: options.cwd,
         timeoutMs: options.timeoutMs,
         acceptedExitCodes: options.acceptedExitCodes,

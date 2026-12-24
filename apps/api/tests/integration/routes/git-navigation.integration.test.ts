@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import {
+  type CommitResponse,
   GitBranchesResponseSchema,
   type GitCommitDetailsResponse,
   GitCommitDetailsResponseSchema,
@@ -35,6 +36,7 @@ import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
+const canSignWithSsh = hasGit && Bun.which('ssh-keygen') !== null;
 /**
  * Every git-backed case spawns real subprocesses, and `git-cli.ts` already gives each
  * command a 15s budget of its own. The test budget must sit above that so a hung command
@@ -57,6 +59,20 @@ async function createTempRepo(): Promise<string> {
   const path = await tempDirectory('mango-git-navigation-');
   await initFixtureRepository(path, { branch: 'main' });
   return path;
+}
+
+/**
+ * Signs every commit in `workdir` and has Git show the signature of each one it
+ * prints, the way `log.showSignature = true` does in a user's own configuration.
+ */
+async function showSignaturesOfSignedCommits(workdir: string): Promise<void> {
+  const key = join(await tempDirectory('mango-git-signing-key-'), 'signing');
+  const keygen = Bun.spawn(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', key]);
+  expect(await keygen.exited, '(ssh-keygen): expected exit 0').toBe(0);
+  await runFixtureGit(workdir, ['config', 'gpg.format', 'ssh']);
+  await runFixtureGit(workdir, ['config', 'user.signingKey', `${key}.pub`]);
+  await runFixtureGit(workdir, ['config', 'commit.gpgSign', 'true']);
+  await runFixtureGit(workdir, ['config', 'log.showSignature', 'true']);
 }
 
 async function createRouteFixture(workdir: string) {
@@ -291,6 +307,50 @@ describe('Git navigation routes', () => {
       expect(await runFixtureGit(workdir, ['log', '-1', '--format=%B'])).toBe(
         'feat(git): land the panel\n\nExplain the change.\n\nSigned-off-by: Co Author <co-author@mangostudio.test>\nSigned-off-by: Fixture <fixture@mangostudio.test>'
       );
+    },
+    GIT_NAVIGATION_TIMEOUT_MS
+  );
+
+  it.skipIf(!canSignWithSsh)(
+    'reads signed commits without the signature lines log.showSignature adds',
+    async () => {
+      const workdir = await createTempRepo();
+      await showSignaturesOfSignedCommits(workdir);
+      await writeFile(join(workdir, 'signed.txt'), 'signed\n');
+      await runFixtureGit(workdir, ['add', 'signed.txt']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      const committed = await postJson(app, '/git/commit', { chatId, title: 'signed commit' });
+      const { hash } = (await committed.json()) as CommitResponse;
+      const head = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+      const shown = await runFixtureGit(workdir, ['log', '-1', '--format=%H']);
+      expect(shown, 'expected Git to print a signature before the hash').not.toBe(head);
+
+      const read = async (path: string, query: Record<string, string> = {}) => {
+        const response = await getRoute(app, path, { chatId, ...query });
+        return { status: response.status, body: (await response.json()) as unknown };
+      };
+      const history = await read('/git/history');
+      const headMessage = await read('/git/head-message');
+      const details = await read('/git/commit', { hash: head });
+      const diff = await read('/git/diff', { path: 'signed.txt', commit: head });
+
+      expect
+        .soft(hash, `(new commit): expected hash: ${head} | received: ${JSON.stringify(hash)}`)
+        .toBe(head);
+      expect.soft(history, '(history): expected the one signed commit').toMatchObject({
+        status: 200,
+        body: { commits: [{ hash: head, subject: 'signed commit' }] },
+      });
+      expect.soft(headMessage, '(head message): expected the signed commit').toMatchObject({
+        status: 200,
+        body: { hash: head, title: 'signed commit' },
+      });
+      expect.soft(details, '(commit details): expected the signed commit').toMatchObject({
+        status: 200,
+        body: { commit: { hash: head, subject: 'signed commit' } },
+      });
+      expect((diff.body as GitDiffResponse).diff).toStartWith('diff --git');
     },
     GIT_NAVIGATION_TIMEOUT_MS
   );
