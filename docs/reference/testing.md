@@ -2187,8 +2187,8 @@ not a Turbo task because the native-Bun qualification inventory certifies the ex
 `bun run check` stamps seven source scans: the four import-cycle scans (`frontend:cycles`,
 `api:cycles`, `shared:cycles`, `root:cycles`), `root:node-env-branches`,
 `frontend:api-import-boundary` and `root:shared-import-boundary`. They are pure functions of
-the repository's JS, TS and JSON files, its symlinks and its installed workspace links. On an unchanged tree a full `bun run check` took 1.9 to 2.6 s with the scans
-replayed and 5.4 to 6.4 s with the stamps cleared (three interleaved pairs, one loaded
+the repository's JS, TS and JSON files, its symlinks and its installed workspace links. On an unchanged tree a full `bun run check` took 3.0 to 3.2 s with the scans
+replayed and 4.9 to 5.0 s with the stamps cleared (three interleaved pairs, one loaded
 Linux machine). Their stamps are off in CI, with `bun run check --force` (which also passes `--force` to Turbo), and for every
 run that writes a `--report-file`.
 
