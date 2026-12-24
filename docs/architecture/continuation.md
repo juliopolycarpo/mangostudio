@@ -143,8 +143,9 @@ between turns by design:
 Hashing a first-turn rule would drop the cursor on the second turn of every chat. Hashing the
 Create images hint would drop it twice, on the turn that uses it and on the next one. Editing a
 rule file that is sent every turn does change the hash, so the next turn replays with the
-new text. The runner and every provider adapter hash the same base through
-`computeContinuationPromptHash`.
+new text. `createContinuationEnvelope` stores the hash of that base with the cursor, and the
+runner compares it with the hash of the current turn's base in `decideContinuation`. Provider
+adapters do not compare it again.
 
 A rule file with the user role is put ahead of the user's message and never touches the
 hash. A first-turn one is also stored with the message (`messages.expandedText`), so a
@@ -162,8 +163,8 @@ constraint is:
 - If the current iteration has no tool results, the provider retries with a
   full replay.
 
-This logic lives in `responses-stream.ts` (lines 326-383) and
-`interactions-stream.ts` (lines 200-260).
+This logic lives in `core/responses-protocol/stream.ts` and `gemini/interactions-stream.ts`,
+under `apps/api/src/services/providers/`.
 
 ---
 
@@ -179,7 +180,7 @@ Continuation degradation events are surfaced through two channels:
 
 The `continuation_transition` part carries `recovered: false` during the
 turn and is flipped to `recovered: true` when the turn completes
-successfully (`stream-text-turn.ts` lines 534-539).
+successfully (`stream-text-turn-stages.ts`).
 
 ---
 
@@ -228,10 +229,7 @@ DeepSeek uses `turn-local` continuation strategy. Key rules:
 3. **No cross-turn reasoning** — `reasoning_content` is stripped from the final
    message (no pending tool calls). It is never persisted across user turns,
    which also preserves prompt prefix stability for cache hits.
-4. **Cache metrics** — `promptCacheHitTokens` and `promptCacheMissTokens` are
-   captured from the DeepSeek API usage response and stored in provider state
-   metadata for observability.
-5. **Stable prefix** — System prompt, tool definitions (in deterministic sorted
+4. **Stable prefix** — System prompt, tool definitions (in deterministic sorted
    order), and persisted history maintain a stable request prefix across turns
    to maximise DeepSeek context cache hit rates.
 
@@ -239,14 +237,14 @@ DeepSeek uses `turn-local` continuation strategy. Key rules:
 
 ## Common Failure Modes and Where to Debug
 
-| Symptom                                     | Likely cause                                   | Where to look                                                                 |
-| ------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- |
-| Every turn starts with `degrade_to_replay`  | `chats.lastProviderState` is null or malformed | Check the chat row in DB; look for `[continuation][clear]` log lines          |
-| `cursor_expired` mid-turn with tool results | Cursor went stale during tool execution        | `responses-stream.ts` or `interactions-stream.ts` cursor error handler        |
-| Provider mismatch on every switch           | `lastProviderState` has stale provider         | Expected — first turn after switch always degrades                            |
-| Wrong model called                          | `resolve-model.ts` selected different model    | Check `modelId` at top of `stream-text-turn.ts`                               |
-| Replay sends wrong messages                 | `replay-builder.ts` misformatting              | Unit tests in `apps/api/tests/unit/services/providers/replay-builder.test.ts` |
-| Stateless-loop leaks cross-turn             | `loopMessages` persisted as durable            | `decideTurnPersistence` filter — should return `null` for stateless modes     |
+| Symptom                                     | Likely cause                                   | Where to look                                                                      |
+| ------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Every turn starts with `degrade_to_replay`  | `chats.lastProviderState` is null or malformed | Check the chat row in DB; look for `[continuation][clear]` log lines               |
+| `cursor_expired` mid-turn with tool results | Cursor went stale during tool execution        | Cursor error handler in `responses-protocol/stream.ts` or `interactions-stream.ts` |
+| Provider mismatch on every switch           | `lastProviderState` has stale provider         | Expected — first turn after switch always degrades                                 |
+| Wrong model called                          | `resolve-model.ts` selected different model    | Check `modelId` at top of `stream-text-turn.ts`                                    |
+| Replay sends wrong messages                 | `replay-builder.ts` misformatting              | Unit tests in `apps/api/tests/unit/services/providers/replay-builder.test.ts`      |
+| Stateless-loop leaks cross-turn             | `loopMessages` persisted as durable            | `decideTurnPersistence` filter — should return `null` for stateless modes          |
 
 ---
 

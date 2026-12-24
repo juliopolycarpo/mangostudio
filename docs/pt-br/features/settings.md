@@ -247,4 +247,4 @@ Provider settings e tool settings sempre foram persistidos em banco desde sua in
 4. Atualize a normalização do application service para tratar dados parciais.
 5. Adicione a rota da API, se necessário.
 6. Adicione o hook do frontend e o componente de UI.
-7. Se o setting afetar comportamento no momento da geração, conecte-o ao serviço apropriado, como `stream-text-turn.ts` lendo `getAppSettings()` ou `getEnabledToolRuntime()`.
+7. Se o setting afetar comportamento no momento da geração, conecte-o ao serviço apropriado, como `resolve-turn-context.ts`, por onde todo turno de texto passa.

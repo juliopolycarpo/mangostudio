@@ -14,7 +14,7 @@ O DeepSeek é modelado como um provedor de primeira classe, e não apenas como u
 O DeepSeek usa continuação **turn-local**, sem cursor durável:
 
 1. **Todo turno do usuário começa do zero** — Replay completo do histórico persistido em toda request. Não existe `previous_response_id` nem `previous_interaction_id`.
-2. **Estado local ao turno** — `DeepSeekTurNLoopState` acumula `loopMessages` durante as iterações de tool call.
+2. **Estado local ao turno** — `streamStatelessChatTurn` acumula `loopMessages` durante as iterações de tool call.
 3. **Sem estado cross-turn** — `loopMessages` é filtrado por `decideTurnPersistence` e nunca é salvo em `chats.lastProviderState`.
 4. **Prefixo estável** — Prompt de sistema, definições de tools em ordem determinística e histórico persistido mantêm um prefixo estável entre turnos para maximizar cache hits.
 

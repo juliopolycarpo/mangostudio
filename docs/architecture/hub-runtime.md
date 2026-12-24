@@ -111,11 +111,10 @@ filesystem no checkpoint describes and no retry can resume from.
 So the useful cancellation points are the ones with nothing to undo — on entry, inside the
 path lock before the first write, and inside the loops that only read: walking a directory in
 `fs.glob` and `fs.grep`, hashing the expected set in `snapshot.revert`. Once bytes start
-moving, the call finishes and reports what it did. `apps/shared/src/runtime-contract/cancellation.ts` holds the one
-refusal every service raises; it carries the `AbortError` name the SDK session maps to
-`CANCELLED`, so a cancelled call is never reported as a failed one. The mapping reads that
-thrown name, not the signal being aborted: a mutation that failed after it had already begun
-still reports as that failure, including any paths already changed.
+moving, the call finishes and reports what it did. A service that stops at such a point returns
+`CANCELLED` itself, so a cancelled call is never reported as a failed one. The code comes from
+that decision, not from the token being cancelled: a mutation that failed after it had already
+begun still reports as that failure, including any paths already changed.
 
 Long-running calls are bounded on their own terms rather than left for a cancel to rescue: a
 shell command kills its process group and stops reading the pipes at its timeout, and `fs.grep`
@@ -1261,7 +1260,7 @@ container launch drops `pullingImage` when the handshake starts, since the pull 
 ### Consent, and which direction the isolation points
 
 There is no setup step. The mounted binary lives outside the runtime home, so
-`resolveRuntimeSlot` resolves it to `host`, whose default is full consent — the same case the
+`resolve_runtime_slot` resolves it to `host`, whose default is full consent — the same case the
 Docker image regression test pins. Nothing is written inside the container, and nothing needs
 to be: the container is gone at the end of the connection.
 
