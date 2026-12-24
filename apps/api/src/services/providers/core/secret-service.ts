@@ -211,7 +211,11 @@ export function createProviderSecretService(
 
       case 'environment': {
         const envVar = environmentKeyVariable(config.envVarPrefix, connector.name);
-        return process.env[envVar] || process.env[config.envVarPrefix] || null;
+        // The bare variable is the vendor's own key. For `openai-compatible` that is OpenAI's,
+        // and the connector's base URL belongs to somebody else.
+        const vendorKey =
+          config.provider === 'openai-compatible' ? undefined : process.env[config.envVarPrefix];
+        return process.env[envVar] || vendorKey || null;
       }
 
       case 'config-file': {

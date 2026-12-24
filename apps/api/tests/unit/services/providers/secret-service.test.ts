@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -90,6 +90,45 @@ describe('createProviderSecretService config path resolution', () => {
     setActiveConfigFilePath(pathB);
     expect(await service.resolveSecretValue(connector)).toBe('sk-live-bbbb');
   });
+});
+
+describe('createProviderSecretService environment connectors', () => {
+  const OPENAI_KEY = 'sk-live-openai-account-1111';
+  let bareKeyBefore: string | undefined;
+
+  beforeEach(() => {
+    bareKeyBefore = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = OPENAI_KEY;
+  });
+
+  afterEach(() => {
+    if (bareKeyBefore === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = bareKeyBefore;
+  });
+
+  it.each([
+    { provider: 'openai', expected: OPENAI_KEY },
+    // Its base URL is a third party's, which must never receive the OpenAI key.
+    { provider: 'openai-compatible', expected: null },
+  ] as const)(
+    'resolves $provider without a key of its own to $expected',
+    async ({ provider, expected }) => {
+      const service = createProviderSecretService(
+        {
+          provider,
+          tomlSection: 'unused',
+          envVarPrefix: 'OPENAI_API_KEY',
+        },
+        { secretStore: new InMemorySecretStore(), ...createMetadataHarness() }
+      );
+
+      const received = await service.resolveSecretValue(
+        makeRow({ provider, source: 'environment', name: 'missing on purpose' })
+      );
+
+      expect(received, `key resolved for ${provider}`).toBe(expected);
+    }
+  );
 });
 
 describe('createProviderSecretService syncConfigFileConnectors', () => {
