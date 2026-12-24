@@ -719,13 +719,7 @@ fn with_write_parent<T>(
     if !policy.is_unrestricted() {
         return capability::verified_parent(policy, path, true)?.with_parent(operation);
     }
-    // Names below an open directory skip the rules `std::fs` applies, such as
-    // dropping the dots and spaces at the end of a name. Apply them here, or a
-    // create would leave a file that no normal path reaches.
-    #[cfg(windows)]
-    let named = &std::path::absolute(path).map_err(io_error)?;
-    #[cfg(not(windows))]
-    let named = path;
+    let named = capability::with_host_name_rules(policy, path)?;
     let leaf = named
         .file_name()
         .ok_or_else(|| capability::missing_filename_error(path))?;
@@ -4078,7 +4072,18 @@ mod tests {
             write_atomic(&policy, &path, b"replaced", false).unwrap();
             assert_eq!(fs::read(root.join(&reachable)).unwrap(), b"replaced");
             assert_eq!(entry_names(&root), [reachable.as_os_str()], "name {name:?}");
-            fs::remove_file(root.join(&reachable)).unwrap();
+
+            write_atomic_if_unchanged(&policy, &path, b"replaced", b"edited").unwrap();
+            assert_eq!(entry_names(&root), [reachable.as_os_str()], "name {name:?}");
+            move_no_overwrite(&policy, &path, &root.join(format!("moved-{name}"))).unwrap();
+            let moved = format!("moved-{}", reachable.display());
+            assert_eq!(
+                entry_names(&root),
+                [std::ffi::OsStr::new(&moved)],
+                "name {name:?}"
+            );
+            assert_eq!(fs::read(root.join(&moved)).unwrap(), b"edited");
+            fs::remove_file(root.join(&moved)).unwrap();
         }
     }
 

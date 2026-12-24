@@ -5,6 +5,7 @@
 //! requested path, opens it once, then checks the opened object's final host
 //! path before giving that object to an operation.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -245,7 +246,7 @@ pub(super) fn verified_parent_if_present(
     path: &Path,
 ) -> Result<Option<VerifiedParent>, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
     let opened = Dir::open_ambient_dir(&ancestor, ambient_authority())
         .map_err(|error| open_error(&ancestor, error))?;
@@ -285,7 +286,7 @@ fn verified_parent_with_hook(
     after_resolution: impl FnOnce(),
 ) -> Result<VerifiedParent, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
     after_resolution();
 
@@ -661,6 +662,21 @@ fn open_or_create_child_with_hook(
         }
         Err(error) => Err(open_error(requested, error)),
     }
+}
+
+/// Applies the rules `std::fs` has for names to a path without a policy.
+///
+/// On Windows it drops the dots and spaces that end a name. Names used below an
+/// open directory skip that, so "notes." would become a file that no normal
+/// path reaches. A policy sees the path as it was asked for.
+pub(super) fn with_host_name_rules<'a>(
+    policy: &CompiledPolicy,
+    path: &'a Path,
+) -> Result<Cow<'a, Path>, RemoteError> {
+    if cfg!(windows) && policy.is_unrestricted() {
+        return std::path::absolute(path).map(Cow::Owned).map_err(io_error);
+    }
+    Ok(Cow::Borrowed(path))
 }
 
 fn absolute_normalized(path: &Path) -> Result<PathBuf, RemoteError> {
