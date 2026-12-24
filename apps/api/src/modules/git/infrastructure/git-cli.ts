@@ -65,6 +65,20 @@ export function isMissingWorkdirError(error: unknown): boolean {
   );
 }
 
+/** The message `map_terminal` in the same file gives a command past its output cap. */
+const OUTPUT_LIMIT_PATTERN = /^Git output exceeded \d+ bytes\.$/;
+
+/**
+ * True when the runtime stopped a Git call because it printed more than the
+ * runtime captures. Nothing of the output is returned.
+ *
+ * @example
+ * if (isOutputLimitError(error)) return await readDiffStat(); // a shorter answer
+ */
+export function isOutputLimitError(error: unknown): boolean {
+  return error instanceof GitCliError && OUTPUT_LIMIT_PATTERN.test(error.stderr);
+}
+
 /**
  * Overrides user configuration that writes into the output callers parse.
  * `log.showSignature` prints lines about a signed commit to stdout, ahead of

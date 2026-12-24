@@ -5,8 +5,8 @@ export const RECENT_COMMIT_SUBJECTS_LIMIT = 10;
 
 export interface BuildCommitContextInput {
   readonly status: GitStatus;
-  readonly stagedDiff: string;
-  readonly unstagedDiff: string;
+  /** The diff {@link describesStagedChanges} selects. */
+  readonly diff: string;
   readonly recentSubjects: readonly string[];
   readonly maxDiffBytes: number;
 }
@@ -140,14 +140,15 @@ function formatUntrackedNames(status: GitStatus): string | null {
     .join('\n')}`;
 }
 
+/** A commit takes the index; the worktree is described only while nothing is staged. */
+export function describesStagedChanges(status: GitStatus): boolean {
+  return status.staged.length > 0;
+}
+
 export function buildCommitContextWithMetadata(
   input: BuildCommitContextInput
 ): CommitContextResult {
-  const usesStagedDiff = input.status.staged.length > 0;
-  const diff = truncateDiff(
-    usesStagedDiff ? input.stagedDiff : input.unstagedDiff,
-    input.maxDiffBytes
-  );
+  const diff = truncateDiff(input.diff, input.maxDiffBytes);
   const untrackedNames = formatUntrackedNames(input.status);
   const recentSubjects = input.recentSubjects.slice(0, RECENT_COMMIT_SUBJECTS_LIMIT);
 
@@ -158,7 +159,7 @@ export function buildCommitContextWithMetadata(
       formatChangeBucket('Unstaged', input.status.unstaged),
       formatChangeBucket('Untracked', input.status.untracked),
       formatChangeBucket('Conflicted', input.status.conflicted),
-      `Selected diff (${usesStagedDiff ? 'staged' : 'unstaged'}):\n${diff.text || '(no textual diff)'}`,
+      `Selected diff (${describesStagedChanges(input.status) ? 'staged' : 'unstaged'}):\n${diff.text || '(no textual diff)'}`,
       untrackedNames,
       `Recent commit subjects:\n${
         recentSubjects.length > 0
