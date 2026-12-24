@@ -105,10 +105,18 @@ export function portableBackupName(name: string): boolean {
   );
 }
 
-function excludedName(name: string): boolean {
+/** Folders a runtime writes for itself. They are also plausible names for a skill. */
+const RUNTIME_FOLDER_NAME = /^(?:logs?|cache|audit|run)$/iu;
+
+/** Roots whose top-level entries are named by the user, one per skill or agent. */
+const USER_NAMED_ROOTS: ReadonlySet<string> = new Set(['skills', 'agents']);
+
+/** Whether the walk skips `name`, found directly in the archive folder `parent`. */
+function excludedName(name: string, parent: string): boolean {
   // safe-file stages writes beside the destination as .<basename>.<16 hex>.tmp.
   if (/^\..+\.[0-9a-f]{16}\.tmp$/iu.test(name)) return true;
-  return /^(?:\.env(?:\..*)?|\.?credentials(?:\..*)?|tokens?(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|auth\.json|.*\.(?:key|pem|p12|pfx)|node_modules|\.git|logs?|cache|audit|run)$/iu.test(
+  if (RUNTIME_FOLDER_NAME.test(name)) return !USER_NAMED_ROOTS.has(parent);
+  return /^(?:\.env(?:\..*)?|\.?credentials(?:\..*)?|tokens?(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|auth\.json|.*\.(?:key|pem|p12|pfx)|node_modules|\.git)$/iu.test(
     name
   );
 }
@@ -398,7 +406,7 @@ export async function captureBackup(
       }
       const folded = new Set<string>();
       for (const name of names.sort()) {
-        if (excludedName(name)) {
+        if (excludedName(name, prefix)) {
           manifest.exclusions.push(`${prefix}/${name}`);
           continue;
         }

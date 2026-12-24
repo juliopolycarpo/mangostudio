@@ -24,7 +24,7 @@ import Value from 'typebox/value';
 
 import { CAPTURE_LIMITS, captureBackup, portableBackupName } from '../../../src/backup/capture';
 import { acquireCaptureLock } from '../../../src/backup/capture-lock';
-import { parseBackupArgs } from '../../../src/cli/commands/backup';
+import { parseBackupArgs, skippedPathLines } from '../../../src/cli/commands/backup';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import { getConfig, getConfigEnvFilePath } from '../../../src/lib/config';
@@ -954,3 +954,66 @@ it.skipIf(process.platform === 'win32')(
     }
   }
 );
+
+it('keeps skills and agents that are named like a runtime folder', async () => {
+  const { config, output } = await fixture();
+  const names = ['audit', 'cache', 'log', 'logs', 'run', 'mine'];
+  for (const name of names) {
+    await mkdir(join(config.skills.dir, name), { recursive: true });
+    await writeFile(join(config.skills.dir, name, 'SKILL.md'), `skill ${name}`);
+  }
+  await mkdir(join(config.agents.dir, 'audit'), { recursive: true });
+  await writeFile(join(config.agents.dir, 'audit', 'AGENT.md'), 'agent audit');
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+
+  const captured = manifest.files.map((file) => file.path);
+  expect(captured.filter((path) => path.startsWith('skills/'))).toEqual(
+    [...names].sort().map((name) => `skills/${name}/SKILL.md`)
+  );
+  expect(captured).toContain('agents/audit/AGENT.md');
+});
+
+it('still skips secret names among skills, and runtime folders anywhere else', async () => {
+  const { config, output } = await fixture();
+  const skipped = [
+    [config.skills.dir, 'secrets'],
+    [config.skills.dir, '.git'],
+    [join(config.skills.dir, 'mine'), 'cache'],
+    [config.uploads.dir, 'logs'],
+  ] as const;
+  for (const [parent, name] of skipped) {
+    await mkdir(join(parent, name), { recursive: true });
+    await writeFile(join(parent, name, 'file.txt'), 'left out');
+  }
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: false, includeSecrets: false },
+    'test'
+  );
+
+  const expected = [
+    'uploads/.env',
+    'uploads/logs',
+    'skills/.git',
+    'skills/mine/cache',
+    'skills/secrets',
+  ];
+  expect(manifest.files.filter((file) => file.path.endsWith('/file.txt'))).toEqual([]);
+  expect(skippedPathLines(manifest.exclusions)).toEqual([
+    'Left out of the archive (5):',
+    ...expected.map((path) => `  "${path}"`),
+  ]);
+});
+
+it('prints no skipped paths when there are none, and shortens a long list', () => {
+  expect(skippedPathLines([])).toEqual([]);
+  const lines = skippedPathLines(Array.from({ length: 23 }, (_, index) => `skills/a${index}/.env`));
+  expect(lines).toHaveLength(22);
+  expect(lines.at(-1)).toBe("  and 3 more, listed in the archive's manifest.json");
+});

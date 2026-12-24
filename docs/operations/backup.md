@@ -61,6 +61,9 @@ Capture removes private result snapshots and marks accepted or running work unre
 
 The directory walk excludes .env variants, credential/token/secret files by name, private key
 formats, SSH identity filenames, .git, node_modules, caches, logs, audit and run directories.
+A skill or agent whose own folder is named `audit`, `cache`, `log`, `logs` or `run` is kept.
+One named like a secret (`secrets`, `tokens`, `credentials`) is still left out, so rename it
+before the backup. The command prints up to 20 skipped paths, and `manifest.json` lists all.
 It also excludes resolved managed secret paths and temporary files from atomic secret writes.
 All remaining user content is copied verbatim: conversations, uploads, skills and checkpoint
 contents may themselves contain secrets. This policy excludes application-managed credentials;
