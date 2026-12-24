@@ -1010,3 +1010,48 @@ fn garbage_on_stdio_closes_with_protocol_error_and_exits_one() {
         output.status.code()
     );
 }
+
+/// A damaged line is a hole in the receipt, so `audit` counts it on stderr instead of hiding it,
+/// and `--json` still prints one array of the records it could read.
+#[test]
+fn audit_says_how_many_lines_it_could_not_read() {
+    let home = scratch_mango_home("audit-unreadable-lines");
+    let slot = home.join("runtime").join("remote");
+    std::fs::create_dir_all(&slot).unwrap();
+    let record = |method: &str| {
+        serde_json::json!({
+            "ts": "2026-09-21T10:59:59Z", "method": method, "hub": "ada@desk",
+            "outcome": "ok", "durationMs": 1
+        })
+        .to_string()
+    };
+    let mut log = Vec::new();
+    // Two records an older runtime joined, the empty line that left behind, and torn bytes.
+    log.extend(format!("{}{}\n\n", record("fs.read"), record("fs.list")).bytes());
+    log.extend(b"\xff\xfe{\n");
+    log.extend(format!("{}\n", record("git.exec")).bytes());
+    std::fs::write(slot.join("audit.log"), log).unwrap();
+
+    let output = Command::new(binary_path())
+        .args(["audit", "--slot", "remote", "--json"])
+        .env("MANGO_HOME", &home)
+        .output()
+        .expect("the binary runs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("skipped 2 audit line(s) that could not be read"),
+        "expected stderr to count 2 unreadable lines | received: {stderr:?}, stdout {stdout:?}"
+    );
+    let records: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected a JSON array on stdout | {error}: {stdout:?}"));
+    assert_eq!(
+        records.as_array().map(|records| records
+            .iter()
+            .map(|record| record["method"].clone())
+            .collect::<Vec<_>>()),
+        Some(vec![serde_json::json!("git.exec")]),
+        "expected only the readable record on stdout | received: {stdout}"
+    );
+}
