@@ -65,9 +65,11 @@ export interface CredentialArgument {
 
 /** Expanded by the server from its own environment, so not a value. */
 const VARIABLE_REFERENCE_PATTERN = /\$\{[^}]*\}/g;
+/** `--auth oauth`, `Authorization: Bearer ${TOKEN}`: which kind of sign-in, not a secret. */
+const SCHEME_PATTERN = /^(?:basic|bearer|digest|none|oauth2?|true|false)$/i;
 /** `--token-file`, `--auth-type`: options about a credential that do not hold one. */
 const CREDENTIAL_DETAIL_PATTERN =
-  /[_-](?:file|path|dir|url|uri|type|mode|method|provider|limit|env|var|name)$/i;
+  /[_-](?:file|path|dir|url|uri|type|mode|method|provider|limit|budget|manager|env|var|name)$/i;
 
 /**
  * Finds the arguments of a stdio server that hold a credential: `--api-key=x`,
@@ -113,7 +115,7 @@ function findCredential(text: string, option?: string): FoundCredential | undefi
 function findNamedCredential(name: string, value: string): FoundCredential | undefined {
   // What is left once the references are out: `Bearer ${TOKEN}` holds nothing.
   const literal = value.replace(VARIABLE_REFERENCE_PATTERN, '').trim();
-  if (literal === '' || /^(?:basic|bearer)$/i.test(literal)) return undefined;
+  if (literal === '' || SCHEME_PATTERN.test(literal)) return undefined;
   // `--accessToken` and `auth.token` in the spelling the classifier knows.
   const words = name
     .replace(/^-+/, '')

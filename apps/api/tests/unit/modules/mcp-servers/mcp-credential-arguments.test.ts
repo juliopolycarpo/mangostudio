@@ -35,6 +35,7 @@ describe('findCredentialArguments', () => {
     [['C:\\Users\\dev\\auth\\server.js', './token/index.ts', '~/api_key/README.md']],
     [['run', 'auth:serve', 'ghcr.io/acme/auth:latest', '--port=8080', '--root=/srv/auth=v2']],
     [['--token-file', '/run/secrets/token', '--auth-type=oauth', '--max-tokens', '4096']],
+    [['--auth', 'oauth', '--auth=none', '--token-budget', '1000']],
     [['--no-auth', 'serve', '--token', '--verbose', '-e', 'GITHUB_TOKEN']],
     [['--header', 'Accept: application/json', '--header', `Authorization: Bearer ${REFERENCE}`]],
     [['--header', `Authorization:${REFERENCE}`, '--api-key=']],
