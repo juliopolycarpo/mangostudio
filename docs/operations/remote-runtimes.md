@@ -130,7 +130,10 @@ On Unix, the unit runs `~/.mango/runtime/remote/current/mangostudio-runtime`.
 On Windows, the task runs the stable
 `%USERPROFILE%\.mango\runtime\remote\mangostudio-runtime.cmd` shim. Both pass
 only the subcommand (`connect` or `serve`) — no hub URL, listen address, or
-tokens on the command line. Configure those first:
+tokens on the command line. The unit also sets `MANGO_HOME` to the home it was
+installed under, so a runtime kept outside `~/.mango` finds its configuration.
+Units written before this was added do not set it: run `service install` again.
+Configure the rest first:
 
 - **connect** — run `connect` once so `hubUrl` and a pairing token are stored.
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve

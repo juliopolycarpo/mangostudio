@@ -279,12 +279,19 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 fn quote_systemd_arg(value: &str) -> String {
-    // systemd reads `$$` as one literal `$` (and `%%` as one `%`). Rust's
-    // `replace` has no JS-style `$$` substitution rule, so write `$$` here.
-    let escaped = value.replace('%', "%%").replace('$', "$$");
+    // On a command line systemd reads `$$` as one literal `$`. Rust's `replace`
+    // has no JS-style `$$` substitution rule, so write `$$` here.
+    quote_systemd_word(&value.replace('$', "$$"))
+}
+
+/// One word of a unit setting. systemd reads `%%` as one `%`. `$` stays as it is: only a command
+/// line gives it a meaning, not `Environment=`.
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+fn quote_systemd_word(value: &str) -> String {
+    let escaped = value.replace('%', "%%");
     if escaped
         .chars()
-        .any(|char| char.is_whitespace() || char == '"' || char == '\\')
+        .any(|char| char.is_whitespace() || matches!(char, '"' | '\'' | '\\'))
     {
         format!("\"{}\"", escaped.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
@@ -293,10 +300,11 @@ fn quote_systemd_arg(value: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
-fn render_systemd(binary: &Path, mode: ServiceMode) -> String {
+fn render_systemd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nEnvironment={}\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
         mode.as_str(),
+        quote_systemd_word(&format!("MANGO_HOME={}", home.to_string_lossy())),
         quote_systemd_arg(&binary.to_string_lossy()),
         mode.as_str()
     )
@@ -311,9 +319,10 @@ fn xml_escape(text: &str) -> String {
 }
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-fn render_launchd(binary: &Path, mode: ServiceMode) -> String {
+fn render_launchd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>EnvironmentVariables</key><dict><key>MANGO_HOME</key><string>{}</string></dict><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\n",
+        xml_escape(&home.to_string_lossy()),
         xml_escape(&binary.to_string_lossy()),
         mode.as_str()
     )
@@ -374,7 +383,7 @@ fn operate(
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
             require(exec, "systemctl", &["--user", "show-environment"])?;
-            write_unit(&path, &render_systemd(&binary, mode))?;
+            write_unit(&path, &render_systemd(&binary, home, mode))?;
             require(exec, "systemctl", &["--user", "daemon-reload"])?;
             require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
             if !exec.run("loginctl", &["enable-linger"]).unwrap_or(false) {
@@ -470,7 +479,7 @@ fn operate(
         ServiceAction::Install => {
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
-            write_unit(&path, &render_launchd(&binary, mode))?;
+            write_unit(&path, &render_launchd(&binary, home, mode))?;
             let _ = exec.run("launchctl", &["bootout", &target]);
             require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
             require(exec, "launchctl", &["kickstart", "-k", &target])?;
@@ -2155,6 +2164,7 @@ mod tests {
     fn systemd_unit_names_current_and_thirty_second_stop_cap() {
         let text = render_systemd(
             Path::new("/tmp/remote/current/mangostudio-runtime"),
+            Path::new("/tmp"),
             ServiceMode::Connect,
         );
         assert!(text.contains("ExecStart=/tmp/remote/current/mangostudio-runtime connect"));
@@ -2166,6 +2176,7 @@ mod tests {
     fn systemd_unit_escapes_a_dollar_as_exactly_two_dollars() {
         let text = render_systemd(
             Path::new("/tmp/a$b/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/a$b"),
             ServiceMode::Connect,
         );
         assert!(
@@ -2178,11 +2189,63 @@ mod tests {
     fn launchd_plist_names_current_and_thirty_second_stop_cap() {
         let text = render_launchd(
             Path::new("/tmp/mango & co/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/mango & co"),
             ServiceMode::Serve,
         );
         assert!(text.contains("/current/mangostudio-runtime"));
         assert!(text.contains("/tmp/mango &amp; co/remote/current"));
         assert!(text.contains("<key>ExitTimeOut</key><integer>30</integer>"));
+    }
+
+    /// The service manager starts the runtime without the shell's environment, so a runtime
+    /// installed under a custom `MANGO_HOME` would otherwise read `~/.mango`.
+    #[test]
+    fn units_carry_the_mango_home_they_were_installed_under() {
+        let home = Path::new(r#"/data/50% o'mango $home "x""#);
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        let systemd = render_systemd(&binary, home, ServiceMode::Connect);
+        let expected = r#"Environment="MANGO_HOME=/data/50%% o'mango $home \"x\"""#;
+        assert!(
+            systemd.lines().any(|line| line == expected),
+            "expected the line {expected} | received unit:\n{systemd}"
+        );
+        let launchd = render_launchd(&binary, home, ServiceMode::Connect);
+        let expected = "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                        <string>/data/50% o'mango $home &quot;x&quot;</string></dict>";
+        assert!(
+            launchd.contains(expected),
+            "expected {expected} | received plist:\n{launchd}"
+        );
+    }
+
+    /// Units written before `MANGO_HOME` was added stay on disk until the next install.
+    #[test]
+    fn the_mode_is_read_from_units_with_and_without_a_mango_home() {
+        let home = Path::new("/data/mango");
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        for mode in [ServiceMode::Connect, ServiceMode::Serve] {
+            let systemd = render_systemd(&binary, home, mode);
+            let launchd = render_launchd(&binary, home, mode);
+            let old_systemd = systemd.replace("Environment=MANGO_HOME=/data/mango\n", "");
+            let old_launchd = launchd.replace(
+                "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                 <string>/data/mango</string></dict>",
+                "",
+            );
+            assert!(
+                !old_systemd.contains("MANGO_HOME") && !old_launchd.contains("MANGO_HOME"),
+                "expected old units without MANGO_HOME | received:\n{old_systemd}\n{old_launchd}"
+            );
+            for body in [&systemd, &launchd, &old_systemd, &old_launchd] {
+                let received = mode_from_unit_body(body);
+                assert!(
+                    received == Some(mode),
+                    "expected mode {} | received {:?} from:\n{body}",
+                    mode.as_str(),
+                    received.map(ServiceMode::as_str)
+                );
+            }
+        }
     }
 
     #[test]
@@ -2407,7 +2470,7 @@ mod tests {
         let binary = slot_current_binary_path(RuntimeSlot::Remote, &home);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&binary, ServiceMode::Serve),
+            &render_systemd(&binary, &home, ServiceMode::Serve),
         )
         .unwrap();
         let installed = operate(ServiceAction::Status, None, false, &home, &home, &fake).unwrap();
@@ -2672,7 +2735,7 @@ mod tests {
         let foreign_binary = slot_current_binary_path(RuntimeSlot::Remote, &foreign);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&foreign_binary, ServiceMode::Connect),
+            &render_systemd(&foreign_binary, &foreign, ServiceMode::Connect),
         )
         .unwrap();
         let fake = FakeExec(Mutex::new(Vec::new()));
