@@ -887,6 +887,9 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     writes: ['$HOME/.local/bin/codex', '$HOME/.codex', '%LOCALAPPDATA%\\Programs\\OpenAI\\Codex'],
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
+    // The script ends by asking whether to start Codex, on the terminal the hub was started
+    // from; nobody answers there, and the install would run into its time limit.
+    env: { CODEX_NON_INTERACTIVE: '1' },
     probe: [{ kind: 'agent', targetId: 'codex' }],
     download: CODEX_DOWNLOADS,
     argv: downloadedScriptArgv(CODEX_DOWNLOADS),

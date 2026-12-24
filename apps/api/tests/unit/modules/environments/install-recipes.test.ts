@@ -435,6 +435,14 @@ describe('install recipes', () => {
     });
   });
 
+  it.each(['codex.install', 'codex.update'] as const)('%s never asks a question', (id) => {
+    const env = INSTALL_RECIPES.find((recipe) => recipe.id === id)?.env;
+    expect(
+      env,
+      `(${id}): expected env: {"CODEX_NON_INTERACTIVE":"1"} | received: ${JSON.stringify(env)}`
+    ).toEqual({ CODEX_NON_INTERACTIVE: '1' });
+  });
+
   it('offers uninstall and update recipes as copy-only when no vendor shape exists', () => {
     for (const id of ['codex.uninstall', 'cursor.uninstall', 'antigravity.uninstall'] as const) {
       const recipe = getInstallRecipe(id);
