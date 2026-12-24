@@ -20,7 +20,6 @@ import {
   parsePersistedParts,
   parseSseEvents,
   realExecuteTool,
-  realGetAllToolDefinitions,
   realGetAllTools,
   realGetSafeEffectiveToolSettings,
   realGetTool,
@@ -66,7 +65,6 @@ describe('POST /respond/stream — tools', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: realGetAllTools,
-      getAllToolDefinitions: realGetAllToolDefinitions,
       executeTool: realExecuteTool,
       getTool: realGetTool,
       getSafeEffectiveToolSettings: realGetSafeEffectiveToolSettings,
@@ -237,7 +235,6 @@ describe('POST /respond/stream — tools', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: realGetAllTools,
-      getAllToolDefinitions: realGetAllToolDefinitions,
       executeTool: realExecuteTool,
       getTool: realGetTool,
       getSafeEffectiveToolSettings: realGetSafeEffectiveToolSettings,
@@ -393,7 +390,6 @@ describe('POST /respond/stream — tools', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: realGetAllTools,
-      getAllToolDefinitions: realGetAllToolDefinitions,
       executeTool: realExecuteTool,
       getTool: realGetTool,
       getSafeEffectiveToolSettings: realGetSafeEffectiveToolSettings,
@@ -437,7 +433,6 @@ describe('POST /respond/stream — tools', () => {
       );
       await mockModule('../../../src/services/tools', () => ({
         getAllTools: realGetAllTools,
-        getAllToolDefinitions: realGetAllToolDefinitions,
         executeTool: realExecuteTool,
         getTool: realGetTool,
         getSafeEffectiveToolSettings: realGetSafeEffectiveToolSettings,

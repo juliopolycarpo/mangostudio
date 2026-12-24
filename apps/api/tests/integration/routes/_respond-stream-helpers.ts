@@ -10,10 +10,7 @@ import { AgentSettingsError } from '../../../src/modules/agents/domain/agent-pro
 import * as subagentRunner from '../../../src/modules/generation/application/subagent-runner';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
 import * as realToolsNs from '../../../src/services/tools';
-import {
-  getToolDefinitionsForTools,
-  getToolDescriptorsForTools,
-} from '../../../src/services/tools/settings-policy';
+import { getToolDescriptorsForTools } from '../../../src/services/tools/settings-policy';
 import type {
   EffectiveToolSettings,
   RegisteredTool,
@@ -29,7 +26,6 @@ const mockModule = moduleMockerFor(import.meta.dir);
 // mock.module() updates live namespace bindings and a later spread would read the fake.
 const realTools = { ...realToolsNs };
 export const realGetAllTools = realTools.getAllTools;
-export const realGetAllToolDefinitions = realTools.getAllToolDefinitions;
 export const realExecuteTool = realTools.executeTool;
 export const realGetTool = realTools.getTool;
 export const realGetSafeEffectiveToolSettings = realTools.getSafeEffectiveToolSettings;
@@ -257,9 +253,6 @@ export async function mockToolsModule(tools: RegisteredTool[]): Promise<void> {
     registerTool: (tool: RegisteredTool) => toolsByName.set(tool.definition.name, tool),
     getTool,
     getAllTools,
-    getAllToolDefinitions: (
-      settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-    ) => getToolDefinitionsForTools(getAllTools(), settingsByToolName),
     getToolDescriptors: (
       settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
     ) => getToolDescriptorsForTools(getAllTools(), settingsByToolName),

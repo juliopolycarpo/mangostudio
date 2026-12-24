@@ -378,7 +378,7 @@ export function registerTools(): void {
 
 The complete path is `app.ts` → `registerApplicationServices()` → `registerTools()` →
 `registerMyTool()` → `registerTool(MY_TOOL)`. After startup, `getTool('my_tool')` and
-`getToolDescriptors()` discover it; `getAllToolDefinitions()` includes this default-enabled
-example. Per-turn capability resolution still applies the agent and user policies described
-above. Run the registration, preload-smoke, and strict-schema tests through the isolated
+`getToolDescriptors()` discover it. The example is enabled by default, and per-turn capability
+resolution adds its definition to the provider request when the agent and user policies
+described above allow it. Run the registration, preload-smoke, and strict-schema tests through the isolated
 [API test commands](../reference/testing.md); do not add an import to `tools/index.ts`.

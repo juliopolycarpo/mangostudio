@@ -398,7 +398,7 @@ export function registerTools(): void {
 
 O caminho completo é `app.ts` → `registerApplicationServices()` → `registerTools()` →
 `registerMyTool()` → `registerTool(MY_TOOL)`. Após a inicialização, `getTool('my_tool')` e
-`getToolDescriptors()` a descobrem; `getAllToolDefinitions()` inclui esse exemplo habilitado
-por padrão. A resolução de capacidades por turno continua aplicando as políticas de agente e
-usuário descritas acima. Execute os testes de registro, preload-smoke e strict schema pelos
+`getToolDescriptors()` a descobrem. O exemplo vem habilitado por padrão, e a resolução de
+capacidades por turno inclui sua definição na requisição ao provedor quando as políticas de
+agente e usuário descritas acima permitem. Execute os testes de registro, preload-smoke e strict schema pelos
 [comandos isolados de teste da API](../reference/testing.md); não adicione um import a `tools/index.ts`.

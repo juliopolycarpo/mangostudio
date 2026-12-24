@@ -82,7 +82,6 @@ describe('POST /respond/stream — provider cursor and switching', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 
@@ -193,7 +192,6 @@ describe('POST /respond/stream — provider cursor and switching', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 
@@ -271,7 +269,6 @@ describe('POST /respond/stream — provider cursor and switching', () => {
 
     await mockModule('../../../src/services/tools', () => ({
       getAllTools: () => [],
-      getAllToolDefinitions: () => [],
       executeTool: () => Promise.resolve({}),
     }));
 

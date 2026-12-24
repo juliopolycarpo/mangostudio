@@ -4,12 +4,12 @@ import { registerTools } from '../../../src/services/tools/register-tools';
 import {
   clearRegistry,
   executeTool,
-  getAllToolDefinitions,
   getAllTools,
   getTool,
   getToolDescriptors,
   registerTool,
 } from '../../../src/services/tools/registry';
+import { getToolDefinitionsForTools } from '../../../src/services/tools/settings-policy';
 import type { RegisteredTool, ToolContext, ToolExecutor } from '../../../src/services/tools/types';
 import { useIsolatedToolRegistry } from '../../support/setup/tool-registry-baseline';
 
@@ -60,7 +60,7 @@ describe('registerTool / getTool', () => {
   });
 });
 
-describe('getAllTools / getAllToolDefinitions', () => {
+describe('getAllTools / getToolDefinitionsForTools', () => {
   useIsolatedToolRegistry();
 
   it('returns all registered tools', () => {
@@ -69,9 +69,9 @@ describe('getAllTools / getAllToolDefinitions', () => {
     expect(getAllTools()).toHaveLength(2);
   });
 
-  it('returns only definitions via getAllToolDefinitions', () => {
+  it('returns only definitions via getToolDefinitionsForTools', () => {
     registerTool(makeTool('x'));
-    const defs = getAllToolDefinitions();
+    const defs = getToolDefinitionsForTools(getAllTools());
     expect(defs).toHaveLength(1);
     expect(defs[0].name).toBe('x');
     expect(defs[0].description).toBe('desc');
@@ -95,7 +95,8 @@ describe('getAllTools / getAllToolDefinitions', () => {
     registerTool(makeTool('enabled_tool'));
     registerTool(makeTool('disabled_tool'));
 
-    const defs = getAllToolDefinitions(
+    const defs = getToolDefinitionsForTools(
+      getAllTools(),
       new Map([['disabled_tool', { enabled: false, parameters: {} }]])
     );
 
@@ -131,7 +132,8 @@ describe('getAllTools / getAllToolDefinitions', () => {
       }),
     });
 
-    const defs = getAllToolDefinitions(
+    const defs = getToolDefinitionsForTools(
+      getAllTools(),
       new Map([['dynamic_schema_tool', { enabled: true, parameters: { maxItems: 2 } }]])
     );
 
