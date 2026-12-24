@@ -38,8 +38,9 @@ export interface WorktreeOwnership {
  *
  * The sibling workdirs and the worktree paths are read and resolved once per
  * request and reused by every list the request builds (a removal reads the list
- * twice, the second inside the repository lock). `signal` is the request's:
- * aborting it stops the pending lookups instead of leaving them to hold that lock.
+ * twice, the second inside the repository lock). `signal` is the request's
+ * and stops the pending lookups of a plain list; a mutation passes none, because
+ * it runs to its end once it holds that lock.
  *
  * A directory the runtime fails on is compared as written, like one that no
  * longer exists, so a single broken sibling workdir cannot fail the list for

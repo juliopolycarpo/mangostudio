@@ -44,7 +44,12 @@ import { getRepoRoot, getRepoStatus } from './git-status-service';
 
 type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
 
-const COMMIT_TIMEOUT_MS = 60_000;
+/**
+ * What every Git command of a mutation gets instead of the runtime's 15 s read
+ * default: a commit runs hooks, and a switch, a stash or a discard rewrites the
+ * tree through whatever filters the repository configures.
+ */
+export const GIT_MUTATION_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 120_000;
 const MERGE_CONFLICT_PATTERN = /CONFLICT|Merge conflict|needs merge/i;
 
@@ -164,7 +169,11 @@ function mapCommitFailure(error: unknown, operation: string): never {
 /** The repository one mutation holds the lock on, and Git bound to it. */
 interface LockedRepo {
   readonly root: string;
-  /** Runs Git in the root, on the caller's runtime, under the request's signal. */
+  /**
+   * Runs Git in the root, on the caller's runtime, within
+   * `GIT_MUTATION_TIMEOUT_MS`. Not under the request's signal: a client that
+   * goes away must not stop a write halfway.
+   */
   readonly git: (
     args: readonly string[],
     options?: Pick<RunGitOptions, 'timeoutMs' | 'acceptedExitCodes'>
@@ -183,20 +192,16 @@ interface RepoMutation {
   readonly mapFailure?: (error: unknown, operation: string) => never;
 }
 
-function bindRepo(
-  workdir: string,
-  root: string,
-  selection: GitRuntimeSelection,
-  signal: AbortSignal | undefined
-): LockedRepo {
-  const status = () => getRepoStatus(root, signal, selection);
+function bindRepo(workdir: string, root: string, selection: GitRuntimeSelection): LockedRepo {
+  const status = () => getRepoStatus(root, undefined, selection);
   return {
     root,
-    git: (args, options) => runGit(args, { ...options, cwd: root, signal, ...selection }),
+    git: (args, options) =>
+      runGit(args, { timeoutMs: GIT_MUTATION_TIMEOUT_MS, ...options, cwd: root, ...selection }),
     status,
     state: async () => ({ state: 'repo', workdir, root, status: await status() }),
-    branches: () => readBranches(root, signal, selection),
-    stashes: () => readStashList(root, signal, selection),
+    branches: () => readBranches(root, undefined, selection),
+    stashes: () => readStashList(root, undefined, selection),
   };
 }
 
@@ -210,6 +215,9 @@ function bindRepo(
  * is `withRepoMutationLock`'s, which widens that to every worktree of the
  * repository: these mutations write refs and reflogs under the shared common
  * directory, not only the per-worktree index.
+ *
+ * `signal` can stop the call until the lock is held, not after: see
+ * `withMutationLock`.
  *
  * Publishing comes after the lock is released and outside the failure mapping: a
  * failed write announces nothing, and a publish error is not a Git failure.
@@ -236,7 +244,7 @@ async function runRepoMutation<T>(
     result = await withRepoMutationLock(
       selection,
       root,
-      () => mutation(bindRepo(workdir, root, selection, signal)),
+      () => mutation(bindRepo(workdir, root, selection)),
       signal
     );
   } catch (error) {
@@ -268,14 +276,18 @@ export async function initRepo(
       if (!(await isGitAvailable(selection))) {
         throw new GitCliError(['init'], null, 'Git is not available.');
       }
-      await runGit(['init'], { cwd: workdir, signal, ...selection });
+      await runGit(['init'], {
+        cwd: workdir,
+        timeoutMs: GIT_MUTATION_TIMEOUT_MS,
+        ...selection,
+      });
       const result = await runGit(['rev-parse', '--show-toplevel'], {
         cwd: workdir,
-        signal,
         ...selection,
       });
       return { root: result.stdout.trim() };
-    }
+    },
+    signal
   );
   publishGitWriteInvalidation(invalidationTarget, 'init');
   return initialized;
@@ -403,8 +415,7 @@ export function commitChanges(
           amend,
           signOff: settings.signOff,
           signCommits: settings.signCommits,
-        }),
-        { timeoutMs: COMMIT_TIMEOUT_MS }
+        })
       );
 
       // `%D` rides along so the activity row can name the branch without a

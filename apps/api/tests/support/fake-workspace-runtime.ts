@@ -10,7 +10,7 @@ import {
 } from '../../src/services/runtime-client/runtime-connection-manager';
 import { createTargetPaths } from '../../src/services/runtime-client/target-paths';
 
-const POSIX_MANIFEST: RuntimeCapabilityManifest = {
+export const POSIX_MANIFEST: RuntimeCapabilityManifest = {
   platform: 'linux',
   arch: 'x64',
   pathStyle: 'posix',
