@@ -188,6 +188,10 @@ A turn takes thinking, reasoning effort and the tool iteration limit from the fi
 
 A built-in agent nobody saved carries none of the three. The other fields, provider compaction included, come from the provider's setting. `buildGenerationConfig()` turns the result into the provider call options for streamed turns, `/api/respond` and subagents.
 
+Without a saved value, thinking is off for every provider, provider compaction is on and a turn may take 1,000 tool iterations. The default effort is `medium`, or `high` for DeepSeek.
+
+Migration `072_carry_app_turn_settings_to_providers` moved the retired app-level values here. A provider with no saved settings received the values that differed from the defaults. Where the provider had saved settings, thinking and compaction stayed on only if both places had them on, and the lower iteration limit was kept. The app-level effort replaced a provider effort that was at its default or higher.
+
 ## Tool Settings
 
 Controls which tools are enabled and their parameter values per user.

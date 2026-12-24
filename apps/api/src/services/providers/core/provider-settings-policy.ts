@@ -64,7 +64,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'medium',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },
@@ -79,7 +79,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: true,
     maxOutputTokensLimit: 128_000,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'medium',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },
@@ -110,7 +110,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'medium',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },
@@ -124,7 +124,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'high',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },
@@ -140,7 +140,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: false,
     maxOutputTokensLimit: 128_000,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'medium',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },
@@ -156,7 +156,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     // The backend takes no max_output_tokens, so the adapter never sends one.
     maxOutputTokensLimit: null,
     defaults: {
-      thinkingEnabled: true,
+      thinkingEnabled: false,
       reasoningEffort: 'medium',
       maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
     },

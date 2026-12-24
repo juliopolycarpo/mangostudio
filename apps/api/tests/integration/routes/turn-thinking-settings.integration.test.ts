@@ -10,6 +10,7 @@ import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
 import type { ProviderRuntimeSettings } from '@mangostudio/shared/provider-settings';
 
 import { getDb } from '../../../src/db/database';
+import { carryAppTurnSettingsToProviders } from '../../../src/db/migrations/072_carry_app_turn_settings_to_providers';
 import {
   getAgentProfile,
   updateAgentProfile,
@@ -174,5 +175,84 @@ describe('POST /respond/stream turn settings', () => {
     await runTurn({ contextSettings });
 
     expect(configs[0]?.providerCompactionThreshold).toBe(contextSettings.warningThreshold);
+  });
+});
+
+/** Replaces the stored rows with what a release before migration 072 left behind. */
+async function upgradeFrom(
+  appSettings: Record<string, unknown>,
+  providerSettings?: ProviderRuntimeSettings
+): Promise<void> {
+  await getDb().deleteFrom('user_provider_settings').where('userId', '=', user.id).execute();
+  if (providerSettings) {
+    await upsertProviderSettings(getDb(), user.id, 'gemini', providerSettings);
+  }
+  await getDb()
+    .updateTable('user_app_settings')
+    .set({ settingsJson: JSON.stringify(appSettings) })
+    .where('userId', '=', user.id)
+    .execute();
+  await carryAppTurnSettingsToProviders.up(getDb());
+}
+
+describe('POST /respond/stream for an unsaved Default agent after an upgrade', () => {
+  const OLD_APP_SETTINGS = {
+    ...DEFAULT_APP_SETTINGS,
+    thinkingEnabled: true,
+    reasoningEffort: 'high',
+    maxToolIterations: 2,
+    contextSettings: { ...DEFAULT_APP_SETTINGS.contextSettings, providerCompactionEnabled: false },
+  };
+  const OLD_TURN = {
+    thinkingEnabled: true,
+    reasoningEffort: 'high',
+    enableProviderCompaction: false,
+  };
+
+  it('runs on the app-level choices when the provider was never configured', async () => {
+    await upgradeFrom(OLD_APP_SETTINGS);
+
+    await runTurn();
+
+    expect(configs[0]).toMatchObject(OLD_TURN);
+    expect(configs, 'provider calls until the tool iteration limit').toHaveLength(2);
+  });
+
+  it('runs on the app-level choices over a provider row left at its old defaults', async () => {
+    await upgradeFrom(OLD_APP_SETTINGS, {
+      provider: 'gemini',
+      thinkingEnabled: true,
+      reasoningEffort: 'medium',
+      maxToolIterations: 1000,
+      providerCompactionEnabled: true,
+    });
+
+    await runTurn();
+
+    expect(configs[0]).toMatchObject(OLD_TURN);
+    expect(configs, 'provider calls until the tool iteration limit').toHaveLength(2);
+  });
+
+  it('does not start to think or reason harder because a provider row says so', async () => {
+    await upgradeFrom(
+      { ...DEFAULT_APP_SETTINGS, thinkingEnabled: false, reasoningEffort: 'medium' },
+      PROVIDER_SETTINGS
+    );
+
+    await runTurn();
+
+    expect(configs[0]).toMatchObject({ thinkingEnabled: false, reasoningEffort: 'medium' });
+  });
+
+  it('does not think when nothing was ever stored', async () => {
+    await upgradeFrom({});
+
+    await runTurn({ maxToolIterations: 1 });
+
+    expect(configs[0]).toMatchObject({
+      thinkingEnabled: false,
+      reasoningEffort: 'medium',
+      enableProviderCompaction: true,
+    });
   });
 });

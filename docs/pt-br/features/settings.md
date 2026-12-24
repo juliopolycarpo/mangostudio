@@ -186,6 +186,10 @@ Um turno usa o raciocínio, o esforço de raciocínio e o limite de iterações 
 
 Um agente embutido que ninguém salvou não carrega nenhum dos três. Os outros campos, incluindo a compactação pelo provedor, vêm da configuração do provedor. `buildGenerationConfig()` transforma o resultado nas opções da chamada ao provedor em turnos com streaming, em `/api/respond` e em subagentes.
 
+Sem valor salvo, o raciocínio fica desligado em todos os provedores, a compactação pelo provedor fica ligada e um turno pode usar 1.000 iterações de tools. O esforço padrão é `medium`, ou `high` no DeepSeek.
+
+A migration `072_carry_app_turn_settings_to_providers` trouxe para cá os valores aposentados do nível do aplicativo. Um provedor sem configurações salvas recebeu os valores diferentes do padrão. Onde o provedor já tinha configurações salvas, raciocínio e compactação só continuaram ligados se estavam ligados nos dois lugares, e ficou o menor limite de iterações. O esforço do aplicativo substituiu o do provedor quando este estava no padrão ou era maior.
+
 ## Tool Settings
 
 Controlam quais tools ficam habilitadas e quais valores de parâmetro cada usuário usa.

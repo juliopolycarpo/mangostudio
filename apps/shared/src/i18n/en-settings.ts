@@ -409,10 +409,11 @@ export const messages: Pick<Messages, 'settings'> = {
       saving: 'Saving…',
       saveError: 'Failed to save provider settings',
       loadError: 'Failed to load providers',
-      perProviderSettings: 'Per-provider runtime settings override global defaults.',
+      perProviderSettings:
+        'Runtime settings for each provider. A value saved on an agent takes precedence.',
       noProviders: 'No AI providers available.',
       detailDescription:
-        'Runtime settings for {provider}. They override the global defaults for its turns.',
+        'Runtime settings for {provider}. A value saved on an agent takes precedence.',
       thinkingEnabled: 'Enable thinking',
       thinkingEnabledHint: 'Let the model reason before it answers. Slower, and uses more tokens.',
       thinkingAlwaysOnHint:

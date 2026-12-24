@@ -69,6 +69,7 @@ import { fileCheckpointSource } from './068_file_checkpoint_source';
 import { messageCascadeLookupIndexes } from './069_message_cascade_lookup_indexes';
 import { fileCheckpointBlobKeyIndex } from './070_file_checkpoint_blob_key_index';
 import { systemInstallOwner } from './071_system_install_owner';
+import { carryAppTurnSettingsToProviders } from './072_carry_app_turn_settings_to_providers';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -142,4 +143,5 @@ export const allMigrations = {
   '069_message_cascade_lookup_indexes': messageCascadeLookupIndexes,
   '070_file_checkpoint_blob_key_index': fileCheckpointBlobKeyIndex,
   '071_system_install_owner': systemInstallOwner,
+  '072_carry_app_turn_settings_to_providers': carryAppTurnSettingsToProviders,
 };

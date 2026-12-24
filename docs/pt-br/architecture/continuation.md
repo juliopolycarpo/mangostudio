@@ -151,7 +151,7 @@ Provedores stateful como OpenAI e Gemini suportam compactação no servidor por 
 - OpenAI: parâmetro `context_management` com `compact_threshold`
 - Gemini: compactação de interações embutida
 
-A compactação fica habilitada por padrão e pode ser desativada por request via `contextSettings.providerCompactionEnabled`.
+A compactação fica habilitada por padrão e pode ser desligada por provedor em Settings → Providers (`providerCompactionEnabled`).
 
 ### Continuação específica do DeepSeek
 

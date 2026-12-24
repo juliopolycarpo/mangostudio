@@ -983,10 +983,11 @@ export const messages = {
       saving: 'Salvando…',
       saveError: 'Falha ao salvar configurações do provedor',
       loadError: 'Falha ao carregar provedores',
-      perProviderSettings: 'Configurações por provedor substituem os padrões globais.',
+      perProviderSettings:
+        'Configurações de execução de cada provedor. Um valor salvo em um agente tem precedência.',
       noProviders: 'Nenhum provedor de IA disponível.',
       detailDescription:
-        'Configurações de execução de {provider}. Elas substituem os padrões globais nos turnos dele.',
+        'Configurações de execução de {provider}. Um valor salvo em um agente tem precedência.',
       thinkingEnabled: 'Ativar raciocínio',
       thinkingEnabledHint:
         'Deixa o modelo raciocinar antes de responder. Mais lento, e usa mais tokens.',

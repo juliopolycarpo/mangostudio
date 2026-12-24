@@ -49,6 +49,22 @@ describe('provider settings policy', () => {
     expect(flag('openai')).toBeUndefined();
   });
 
+  it('leaves thinking off for every provider until the user turns it on', () => {
+    const providers = [
+      'gemini',
+      'openai',
+      'openai-compatible',
+      'anthropic',
+      'deepseek',
+      'cursor',
+      'chatgpt',
+    ] as const;
+
+    expect(
+      providers.filter((provider) => normalizeProviderRuntimeSettings(provider, {}).thinkingEnabled)
+    ).toEqual([]);
+  });
+
   it('lets request settings override saved defaults', () => {
     const settings = mergeProviderRuntimeSettings(
       'deepseek',
