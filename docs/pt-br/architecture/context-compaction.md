@@ -57,12 +57,13 @@ Quando a severidade chega a `warning` ou acima, o `ContextWarningCallout` aparec
 
 ### `compactChatUseCase`
 
-1. Carrega o histórico completo de mensagens.
-2. Formata como pares `User: ... / Assistant: ...`.
-3. Chama um modelo dedicado de sumarização com um system prompt fixo.
-4. Persiste o resumo como um par de mensagens `system_event` + `text`.
-5. Limpa `chats.lastProviderState`, forçando replay no próximo turno.
-6. Atualiza `chats.lastContextState` com modo `compacted`.
+1. Recusa com 409 `CONFLICT` enquanto um turno está gerando no chat.
+2. Anota o horário da mensagem mais nova e carrega o histórico de mensagens.
+3. Formata como pares `User: ... / Assistant: ...`.
+4. Chama um modelo dedicado de sumarização com um system prompt fixo.
+5. Persiste o resumo como uma mensagem com uma parte `system_event` e uma `text`, no horário do passo 2, para que mensagens enviadas nesse meio-tempo fiquem depois dele e continuem no histórico.
+6. Limpa `chats.lastProviderState`, forçando replay no próximo turno.
+7. Atualiza `chats.lastContextState` com modo `compacted`.
 
 ### `summarizeToNewChatUseCase`
 

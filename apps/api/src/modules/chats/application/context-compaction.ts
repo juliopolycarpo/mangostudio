@@ -15,7 +15,7 @@ import {
   persistAiResponse,
   updateChatAfterTurn,
 } from '../../generation/infrastructure/conversation-persistence';
-import { loadHistory } from '../../messages/infrastructure/message-repository';
+import { loadHistory, loadRichHistory } from '../../messages/infrastructure/message-repository';
 import { ChatNotFoundError } from '../domain/chat-ownership';
 import {
   type ChatRecord,
@@ -44,6 +44,14 @@ export class ExternalChatCompactionUnsupportedError extends Error {
   constructor(chatId: string) {
     super(`Chat "${chatId}" is run by an external agent, which owns its own context.`);
     this.name = 'ExternalChatCompactionUnsupportedError';
+  }
+}
+
+/** A turn is still writing its answer, which a boundary placed now would cut off. */
+export class ChatTurnRunningCompactionError extends Error {
+  constructor(chatId: string) {
+    super(`Chat "${chatId}" has a turn running; compact it once the turn ends.`);
+    this.name = 'ChatTurnRunningCompactionError';
   }
 }
 
@@ -87,6 +95,25 @@ async function loadOwnedChat(
   const chat = await getById(chatId, db);
   if (chat?.userId !== userId) throw new ChatNotFoundError(chatId);
   return chat;
+}
+
+/**
+ * The time to store the summary under: that of the newest message there is now.
+ * The history restarts at the summary, so it has to sort after what it covers
+ * and before anything sent while it is written. Call it before the history is
+ * read: a message stored in between is then summarized and kept, never lost.
+ */
+async function readCompactionBoundary(
+  chatId: string,
+  db: Kysely<Database>
+): Promise<number | undefined> {
+  const newest = await db
+    .selectFrom('messages')
+    .select((eb) => [eb.fn.max('timestamp').as('timestamp'), eb.fn.max('isGenerating').as('busy')])
+    .where('chatId', '=', chatId)
+    .executeTakeFirst();
+  if (newest?.busy) throw new ChatTurnRunningCompactionError(chatId);
+  return newest?.timestamp ?? undefined;
 }
 
 function formatSummaryPrompt(history: Awaited<ReturnType<typeof loadHistory>>): string {
@@ -135,33 +162,35 @@ async function persistSummaryMessage(params: {
   modelName: string;
   summary: string;
   event: 'chat_compacted' | 'summary_handoff';
+  /** Where the summary sorts in the transcript; now when omitted. */
+  timestamp?: number;
   db: Kysely<Database>;
 }): Promise<{ summaryMessageId: string; contextInfo: ContextInfo }> {
   const summaryMessageId = generateId();
-  const timestamp = Date.now();
-  const parts = buildSummaryParts(params.event, params.summary);
-  const snapshot = buildPersistedContextSnapshot(
-    computeContextSnapshot({
-      modelName: params.modelName,
-      history: [{ id: summaryMessageId, role: 'ai', text: params.summary, parts }],
-      mode: 'compacted',
-    })
-  );
+  const now = Date.now();
 
   await persistAiResponse(
     {
       id: summaryMessageId,
       chatId: params.chatId,
       text: params.summary,
-      parts,
+      parts: buildSummaryParts(params.event, params.summary),
       providerState: null,
-      timestamp,
+      timestamp: params.timestamp ?? now,
       generationTime: '0.0s',
       modelName: params.modelName,
     },
     params.db
   );
 
+  const snapshot = buildPersistedContextSnapshot(
+    computeContextSnapshot({
+      modelName: params.modelName,
+      // The summary and whatever was sent while it was written.
+      history: await loadRichHistory(params.chatId, {}, params.db),
+      mode: 'compacted',
+    })
+  );
   await params.db
     .updateTable('chats')
     .set({
@@ -173,7 +202,7 @@ async function persistSummaryMessage(params: {
   // A compaction writes a summary message and moves the chat to the top of the
   // list. No feed row — nobody ran a turn — but the helper still tells every
   // other tab, which would otherwise show the pre-compaction ordering.
-  await updateChatAfterTurn(params.chatId, params.userId, timestamp, params.db);
+  await updateChatAfterTurn(params.chatId, params.userId, now, params.db);
 
   return { summaryMessageId, contextInfo: toContextInfo(snapshot) };
 }
@@ -189,6 +218,7 @@ export async function compactChatUseCase(
     userId: input.userId,
     type: 'text',
   });
+  const boundary = await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
     providerType: resolvedModel.providerType,
@@ -203,6 +233,7 @@ export async function compactChatUseCase(
     modelName: resolvedModel.modelId,
     summary,
     event: 'chat_compacted',
+    timestamp: boundary,
     db,
   });
 
