@@ -7,6 +7,7 @@ import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 import {
   buildRespondStreamRequest,
+  createTestStreamDb,
   makeRegisteredTool,
   mockDbWithMessageCapture,
   mockMultiAgentAppSettings,
@@ -114,6 +115,77 @@ describe('POST /respond/stream — subagent delegation', () => {
       status: 'completed',
       summary: 'Found the relevant files.',
     });
+  });
+
+  it("shows a subagent's image in the parent message and lists it in the gallery", async () => {
+    const insertedMessages: Array<Record<string, unknown>> = [];
+    const galleryRows: Array<Record<string, unknown>> = [];
+    const childToolResults: string[] = [];
+
+    await mockVerifiedChatOwnership();
+    mockSubagentAgentSettings({
+      subagentOverrides: { toolNames: ['generate_image'], toolsEnabled: true },
+    });
+    await mockProviderRegistry(
+      async function* streamSubagentImage(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.toolResults) {
+          if (req.agentId === 'user:explorer') {
+            childToolResults.push(req.toolResults[0]?.result ?? '');
+          }
+          yield { type: 'assistant_text_delta', text: 'I made the logo.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        const [callId, name, args] =
+          req.agentId === 'user:explorer'
+            ? ['image-1', 'generate_image', { prompt: 'A mango logo', model: 'test-image-model' }]
+            : ['delegate-1', 'delegate_to_agent', { agentId: 'user:explorer', task: 'Logo.' }];
+        yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+        yield { type: 'turn_completed', providerState: null };
+      },
+      { generateImage: () => Promise.resolve({ imageUrl: '/images/subagent-logo.png' }) }
+    );
+    const db = createTestStreamDb({
+      userId: TEST_USER.id,
+      insertedMessages,
+      onInsert: (table, values) => {
+        if (table === 'generated_images') galleryRows.push({ ...values });
+      },
+    });
+    await mockModule('../../../src/db/database', () => ({ getDb: () => db }));
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      buildRespondStreamRequest({
+        chatId: 'test-chat',
+        prompt: 'Have a logo made.',
+        model: 'test-model',
+        agentMode: 'agent',
+        agentId: 'default',
+      })
+    );
+    const events = parseSseEvents(await response.text());
+
+    expect(childToolResults[0]).toContain('/images/subagent-logo.png');
+    const image = {
+      toolCallId: 'delegate-1',
+      prompt: 'A mango logo',
+      imageUrl: '/images/subagent-logo.png',
+      modelName: 'test-image-model',
+    };
+    expect(events.filter(({ type }) => type === 'image_generation_completed')).toMatchObject([
+      image,
+    ]);
+    const aiMessage = insertedMessages.find((message) => message.role === 'ai');
+    const imageParts = parsePersistedParts(aiMessage?.parts).filter(
+      (part) => part.type === 'generated_image'
+    );
+    expect(imageParts).toMatchObject([{ ...image, status: 'completed' }]);
+    expect(galleryRows).toMatchObject([
+      { ...image, userId: TEST_USER.id, metadataJson: '{"quality":"1K"}' },
+    ]);
   });
 
   it('forces a summarize follow-up turn when the subagent runs tools but never streams text', async () => {

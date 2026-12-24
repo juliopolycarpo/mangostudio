@@ -34,7 +34,7 @@ export type StreamEvent =
   | { type: 'tool_call_started'; callId: string; name: string }
   | { type: 'tool_call_completed'; callId: string; name: string; arguments: string }
   | { type: 'tool_result'; callId: string; name: string; result: unknown; isError: boolean }
-  | ToolStreamEvent
+  | Exclude<ToolStreamEvent, { type: 'subagent_image' }>
   | { type: 'image_generation_started'; imageId: string; toolCallId: string; prompt: string }
   | {
       type: 'image_generation_completed';

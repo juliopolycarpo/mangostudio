@@ -21,7 +21,11 @@ import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../ser
 import { ASK_USER_QUESTION_TOOL_NAME } from '../../../services/tools/builtin/ask-user-question';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { TODO_READ_TOOL_NAME, TODO_WRITE_TOOL_NAME } from '../../../services/tools/builtin/todo';
-import type { EffectiveToolSettings, WorkdirPolicy } from '../../../services/tools/types';
+import type {
+  EffectiveToolSettings,
+  ToolContext,
+  WorkdirPolicy,
+} from '../../../services/tools/types';
 import { parseStringArray } from '../../../utils/json';
 import { noteUncheckpointedSource } from '../../file-checkpoints/application/note-uncheckpointed-source';
 import { appendSkillsPromptSection } from '../../skills/application/skills-prompt-section';
@@ -331,6 +335,8 @@ export async function runSubagentStreamLoop(
       workdir: input.workdir,
       workdirPolicy: input.workdirPolicy,
       signal: input.signal,
+      // The child's messages are never shown, so its images go to the parent's.
+      onImageGenerated: (image) => input.onEvent?.({ type: 'image_generated', image }),
     });
     isFirstIteration = false;
   }
@@ -618,6 +624,7 @@ async function executeSubagentTools(input: {
   readonly settingsByToolName: ReadonlyMap<string, EffectiveToolSettings>;
   readonly tools: Array<{ callId: string; name: string; isError?: boolean }>;
   readonly signal: AbortSignal;
+  readonly onImageGenerated: ToolContext['onImageGenerated'];
 }): Promise<NonNullable<AgentTurnRequest['toolResults']>> {
   return Promise.all(
     Array.from(input.calls.entries()).map(async ([callId, call]) => {
@@ -695,6 +702,7 @@ async function executeSubagentTools(input: {
               // provider request in flight after the delegating turn is stopped,
               // which is the hard kill this signal exists to replace.
               signal: input.signal,
+              onImageGenerated: input.onImageGenerated,
             },
             getSafeEffectiveToolSettings(tool, input.settingsByToolName.get(call.name))
           );

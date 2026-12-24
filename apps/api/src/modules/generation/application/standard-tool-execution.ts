@@ -41,6 +41,7 @@ import {
 } from '../../../services/tools/execution-timeout';
 import type {
   EffectiveToolSettings,
+  GeneratedToolImage,
   RegisteredTool,
   WorkdirPolicy,
 } from '../../../services/tools/types';
@@ -110,7 +111,8 @@ export interface DelegationRuntime {
 /**
  * The subset of stream events emitted by the tool-execution layer: generic
  * system notices plus subagent delegation progress. The full streamTextTurn
- * union is a superset, so these flow through unchanged.
+ * union is a superset, so these flow through unchanged, except
+ * `subagent_image`, which becomes an image of the delegating message.
  */
 export type ToolStreamEvent =
   | { type: 'system_event'; event: string; detail: string }
@@ -118,6 +120,7 @@ export type ToolStreamEvent =
   | { type: 'mcp_elicitation'; part: McpElicitationPart }
   | ({ type: 'mcp_elicitation_status' } & McpElicitationStatusEvent)
   | { type: 'subagent_started'; callId: string; agentId: string; agentName: string; task: string }
+  | { type: 'subagent_image'; callId: string; image: GeneratedToolImage }
   | { type: 'subagent_text'; callId: string; agentId: string; text: string }
   | {
       type: 'subagent_tool_call_started';
@@ -622,6 +625,8 @@ function toSubagentStreamEvent(callId: string, event: SubagentProgressEvent): To
       };
     case 'text':
       return { type: 'subagent_text', callId, agentId: event.agentId, text: event.text };
+    case 'image_generated':
+      return { type: 'subagent_image', callId, image: event.image };
     case 'tool_call_started':
       return {
         type: 'subagent_tool_call_started',

@@ -30,6 +30,17 @@ export interface WorkdirPolicy {
 }
 
 /** Runtime context injected into every tool call. */
+/** An image `generate_image` finished, with what its message part and gallery row need. */
+export interface GeneratedToolImage {
+  imageId: string;
+  prompt: string;
+  imageUrl: string;
+  modelName: string;
+  generationTime: string;
+  createdAt: number;
+  quality: string;
+}
+
 export interface ToolContext {
   userId: string;
   chatId: string;
@@ -49,6 +60,8 @@ export interface ToolContext {
   parameters: Record<string, unknown>;
   /** When aborted, long-running tools should stop work and release resources. */
   signal?: AbortSignal;
+  /** Called for each image as soon as it exists. Without it only the model hears of the image. */
+  onImageGenerated?: (image: GeneratedToolImage) => void;
   delegateToAgent?: (input: DelegateToAgentInput) => Promise<unknown>;
 }
 

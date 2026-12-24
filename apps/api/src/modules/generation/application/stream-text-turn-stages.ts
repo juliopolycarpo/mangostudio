@@ -596,9 +596,12 @@ async function* executePendingToolCalls(
         allParts: session.allParts,
         nextToolResults,
         includeSubagentTrace: multiAgentSettings.traceVisibility !== 'off',
+        generatedImageArtifacts: session.generatedImageArtifacts,
       });
       // The durable `running` marker was written by `beforeToolStart`, ahead of the tool.
-      await checkpointTurn(session, true);
+      // A paid image is durable at once too, as one the turn makes itself.
+      const isImage = item.kind === 'event' && item.event.type === 'subagent_image';
+      await checkpointTurn(session, true, isImage);
     }
   }
 
