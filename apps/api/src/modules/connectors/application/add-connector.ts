@@ -10,7 +10,10 @@ import { isDeprecatedProvider } from '@mangostudio/shared/provider-settings';
 
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { invalidateProviderModelCache } from '../../../services/providers/core/provider-registry';
-import { runExclusiveConfigFileWork } from '../../../services/providers/core/secret-service';
+import {
+  runExclusiveConfigFileWork,
+  runExclusiveEnvironmentKeyWork,
+} from '../../../services/providers/core/secret-service';
 import { maskSecret } from '../../../utils/secrets';
 import { toConnector } from '../domain/connector';
 import {
@@ -19,6 +22,7 @@ import {
 } from '../infrastructure/connector-repository';
 import { validateProviderKey } from '../infrastructure/provider-validation';
 import {
+  findTakenEnvironmentVariable,
   isConfigFileKeyNameTaken,
   persistSecret,
   removeSecret,
@@ -90,6 +94,17 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
       );
     }
 
+    if (body.source === 'environment') {
+      const envVar = await findTakenEnvironmentVariable(provider, body.name);
+      if (envVar) {
+        throw new ConnectorValidationError(
+          `The name "${body.name}" stores its key as ${envVar}, which is already in use. Choose another name.`,
+          ERROR_CODES.CONFLICT,
+          409
+        );
+      }
+    }
+
     await persistSecret(id, body.name, provider, body.source, apiKey);
 
     try {
@@ -110,12 +125,14 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
       });
     } catch (error) {
       // Without its row the name would stay taken, and the next sync would turn
-      // the key into a connector shared by every user.
-      if (body.source === 'config-file') await removeSecret(id, body.name, provider, body.source);
+      // a config-file key into a connector shared by every user.
+      if (body.source !== 'bun-secrets') await removeSecret(id, body.name, provider, body.source);
       throw error;
     }
   };
-  await (body.source === 'config-file' ? runExclusiveConfigFileWork(provider, store) : store());
+  if (body.source === 'config-file') await runExclusiveConfigFileWork(provider, store);
+  else if (body.source === 'environment') await runExclusiveEnvironmentKeyWork(store);
+  else await store();
 
   invalidateProviderModelCache(provider, userId);
   invalidateUnifiedCatalog(userId);
