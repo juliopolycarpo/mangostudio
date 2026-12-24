@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import {
   DEFAULT_USAGE_ALERT_THRESHOLD,
@@ -54,17 +55,19 @@ export function useChatGptUsageAlerts(connectors: Connector[]) {
           : s.chatgptUsageSecondaryFallback;
       if (event.kind === 'reset') {
         toast(
-          s.chatgptAlertWindowReset
-            .replace('{name}', event.connectorName)
-            .replace('{window}', windowName),
+          formatMessage(s.chatgptAlertWindowReset, {
+            name: event.connectorName,
+            window: windowName,
+          }),
           'success'
         );
       } else {
         toast(
-          s.chatgptAlertThresholdCrossed
-            .replace('{name}', event.connectorName)
-            .replace('{window}', windowName)
-            .replace('{percent}', String(Math.round(event.usedPercent))),
+          formatMessage(s.chatgptAlertThresholdCrossed, {
+            name: event.connectorName,
+            window: windowName,
+            percent: String(Math.round(event.usedPercent)),
+          }),
           'info'
         );
       }

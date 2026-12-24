@@ -13,6 +13,7 @@ import { useToast } from '@/components/ui/Toast';
 import { BranchPrTag, useBranchPrAnnotations } from '@/features/github/components/BranchPrTag';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
@@ -80,7 +81,7 @@ export function BranchControl({
     try {
       await switchMutation.mutateAsync(name);
       menuRef.current?.removeAttribute('open');
-      toast(labels.switched.replace('{branch}', name), 'success');
+      toast(formatMessage(labels.switched, { branch: name }), 'success');
     } catch (error) {
       if (error instanceof ApiError && error.code === ERROR_CODES.CHECKOUT_BLOCKED) {
         setBlockedSwitch({
@@ -97,7 +98,7 @@ export function BranchControl({
     try {
       await checkoutRemoteMutation.mutateAsync(remoteRef);
       menuRef.current?.removeAttribute('open');
-      toast(labels.switched.replace('{branch}', localName), 'success');
+      toast(formatMessage(labels.switched, { branch: localName }), 'success');
     } catch (error) {
       if (error instanceof ApiError && error.code === ERROR_CODES.CHECKOUT_BLOCKED) {
         setBlockedSwitch({
@@ -119,7 +120,7 @@ export function BranchControl({
       await createMutation.mutateAsync(name);
       setNewBranch('');
       menuRef.current?.removeAttribute('open');
-      toast(labels.created.replace('{branch}', name), 'success');
+      toast(formatMessage(labels.created, { branch: name }), 'success');
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
@@ -129,7 +130,7 @@ export function BranchControl({
     if (!blockedSwitch) return;
     try {
       await stashMutation.mutateAsync({
-        message: labels.stashMessage.replace('{branch}', blockedSwitch.name),
+        message: formatMessage(labels.stashMessage, { branch: blockedSwitch.name }),
         includeUntracked: true,
       });
       if (blockedSwitch.remoteRef) {
@@ -137,7 +138,7 @@ export function BranchControl({
       } else {
         await switchMutation.mutateAsync(blockedSwitch.name);
       }
-      toast(labels.switched.replace('{branch}', blockedSwitch.name), 'success');
+      toast(formatMessage(labels.switched, { branch: blockedSwitch.name }), 'success');
       setBlockedSwitch(null);
       menuRef.current?.removeAttribute('open');
     } catch (error) {
@@ -153,7 +154,7 @@ export function BranchControl({
       await renameMutation.mutateAsync({ name: renameTarget, newName });
       setRenameTarget(null);
       setRenameValue('');
-      toast(labels.renamed.replace('{branch}', newName), 'success');
+      toast(formatMessage(labels.renamed, { branch: newName }), 'success');
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
@@ -171,7 +172,7 @@ export function BranchControl({
         name: deleteTarget.name,
         ...(force ? { force: true } : {}),
       });
-      toast(labels.deleted.replace('{branch}', deleteTarget.name), 'success');
+      toast(formatMessage(labels.deleted, { branch: deleteTarget.name }), 'success');
       setDeleteTarget(null);
     } catch (error) {
       // Git only reports unmerged work when it refuses the safe delete, so the
@@ -235,7 +236,7 @@ export function BranchControl({
                         type="button"
                         disabled={pending || item.current}
                         onClick={() => void switchTo(item.name)}
-                        aria-label={labels.switchTo.replace('{branch}', item.name)}
+                        aria-label={formatMessage(labels.switchTo, { branch: item.name })}
                         title={item.name}
                         className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-2 text-left disabled:cursor-default"
                       >
@@ -256,7 +257,7 @@ export function BranchControl({
                         panelClassName="w-40"
                         trigger={(triggerProps) => (
                           <IconButton
-                            label={labels.itemMenu.replace('{branch}', item.name)}
+                            label={formatMessage(labels.itemMenu, { branch: item.name })}
                             {...triggerProps}
                           >
                             <MoreHorizontal size={ICON_SM} />
@@ -300,7 +301,7 @@ export function BranchControl({
                         type="button"
                         disabled={pending}
                         onClick={() => void checkoutRemote(item.ref, item.name)}
-                        aria-label={labels.checkoutRemote.replace('{branch}', item.ref)}
+                        aria-label={formatMessage(labels.checkoutRemote, { branch: item.ref })}
                         title={item.ref}
                         className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left transition-colors hover:bg-fill-hover disabled:cursor-default"
                       >
@@ -342,7 +343,7 @@ export function BranchControl({
       {renameTarget ? (
         <Dialog
           size="sm"
-          title={labels.renameTitle.replace('{branch}', renameTarget)}
+          title={formatMessage(labels.renameTitle, { branch: renameTarget })}
           onSubmit={(event) => void rename(event)}
           onClose={closeRename}
           footer={
@@ -375,7 +376,7 @@ export function BranchControl({
           title={
             deleteTarget.notMerged
               ? labels.deleteNotMergedTitle
-              : labels.deleteTitle.replace('{branch}', deleteTarget.name)
+              : formatMessage(labels.deleteTitle, { branch: deleteTarget.name })
           }
           description={deleteTarget.notMerged ? labels.deleteNotMergedHint : labels.deleteHint}
           confirmLabel={

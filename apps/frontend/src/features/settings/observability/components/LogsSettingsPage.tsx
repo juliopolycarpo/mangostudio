@@ -9,6 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityLogsQueryOptions } from '../queries';
@@ -29,10 +30,9 @@ export function LogsSettingsPage() {
       actions={
         data ? (
           <ObservabilityPageActions
-            updatedLabel={labels.generatedAtLabel.replace(
-              '{value}',
-              formatTimestamp(data.generatedAt, locale)
-            )}
+            updatedLabel={formatMessage(labels.generatedAtLabel, {
+              value: formatTimestamp(data.generatedAt, locale),
+            })}
             refreshLabel={labels.refresh}
             refreshing={isFetching}
             onRefresh={() => void refetch()}

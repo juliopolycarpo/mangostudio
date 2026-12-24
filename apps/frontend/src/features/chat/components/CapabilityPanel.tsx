@@ -131,12 +131,11 @@ export function CapabilityPanel({ capabilities, labels }: CapabilityPanelProps) 
 
       <CapabilitySection
         heading={labels.mcpSection}
-        countLabel={labels.toolCount.replace(
-          '{count}',
-          String(
+        countLabel={formatMessage(labels.toolCount, {
+          count: String(
             capabilities.mcpServers.reduce((total, server) => total + server.effectiveToolCount, 0)
-          )
-        )}
+          ),
+        })}
         manageLabel={labels.manageMcp}
         manageTo="/settings/mcp"
         managesAgent={

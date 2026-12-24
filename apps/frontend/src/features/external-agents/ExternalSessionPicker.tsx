@@ -38,6 +38,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError } from '@/lib/utils';
 import { listExternalNativeSessions } from '@/services/external-agent-service';
@@ -74,7 +75,7 @@ export function ExternalSessionPicker({
     <Dialog
       title={labels.title}
       onClose={onClose}
-      description={labels.subtitle.replace('{environment}', environmentName)}
+      description={formatMessage(labels.subtitle, { environment: environmentName })}
       size="lg"
       footer={
         <Button variant="secondary" onClick={onClose}>
@@ -294,8 +295,8 @@ function relativeAge(
   const elapsed = Date.now() - updatedAtMs;
   if (elapsed < 60_000) return labels.ageJustNow;
   const minutes = Math.floor(elapsed / 60_000);
-  if (minutes < 60) return labels.ageMinutes.replace('{count}', String(minutes));
+  if (minutes < 60) return formatMessage(labels.ageMinutes, { count: String(minutes) });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return labels.ageHours.replace('{count}', String(hours));
-  return labels.ageDays.replace('{count}', String(Math.floor(hours / 24)));
+  if (hours < 24) return formatMessage(labels.ageHours, { count: String(hours) });
+  return formatMessage(labels.ageDays, { count: String(Math.floor(hours / 24)) });
 }

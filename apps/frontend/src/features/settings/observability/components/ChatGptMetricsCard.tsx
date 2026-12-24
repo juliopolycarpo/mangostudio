@@ -9,6 +9,7 @@ import { ChatGptUsageMeter } from '@/features/settings/connectors/components/Cha
 import { ChatGptUsageStatsPanel } from '@/features/settings/connectors/components/ChatGptUsageStatsPanel';
 import { formatPlan } from '@/features/settings/connectors/lib/format-plan';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 interface ChatGptMetricsCardProps {
   connector: Connector;
@@ -32,8 +33,8 @@ export function ChatGptMetricsCard({ connector: c, onRedeemed }: ChatGptMetricsC
     <SettingsSection
       padded
       title={c.name}
-      description={s.chatgptSignedInAs.replace('{account}', account)}
-      action={<Badge>{s.chatgptPlanBadge.replace('{plan}', planLabel)}</Badge>}
+      description={formatMessage(s.chatgptSignedInAs, { account })}
+      action={<Badge>{formatMessage(s.chatgptPlanBadge, { plan: planLabel })}</Badge>}
     >
       {c.usage ? (
         <>

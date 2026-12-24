@@ -6,6 +6,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import { ModelToggleList } from './ModelToggleList';
 
@@ -128,7 +129,7 @@ export function ConnectorModelsModal({
         filteredTextModels.length === 0 &&
         filteredImageModels.length === 0 && (
           <EmptyState
-            title={t.common.noResultsFor.replace('{query}', () => modelSearchQuery)}
+            title={formatMessage(t.common.noResultsFor, { query: modelSearchQuery })}
             className="min-h-0 py-8"
           />
         )}

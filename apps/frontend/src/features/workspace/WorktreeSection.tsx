@@ -14,6 +14,7 @@ import { StatusDot, type StatusDotTone } from '@/components/ui/StatusDot';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -61,7 +62,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
     try {
       await addMutation.mutateAsync(input);
       setFormOpen(false);
-      toast(labels.added.replace('{path}', input.path), 'success');
+      toast(formatMessage(labels.added, { path: input.path }), 'success');
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
@@ -210,7 +211,7 @@ function WorktreeRow({
   const { t } = useI18n(gitMessages);
   const labels = t.git.worktrees;
   const removable = !worktree.isMain && !isCurrent;
-  const removeLabel = labels.removeLabel.replace('{path}', worktree.path);
+  const removeLabel = formatMessage(labels.removeLabel, { path: worktree.path });
   // Why the button is offered but cannot be pressed. Both reasons are ones the
   // server also refuses with a 409, so the panel states them up front.
   const blockedReason = worktree.isLocked
@@ -225,13 +226,15 @@ function WorktreeRow({
       <div className="min-w-0 flex-1">
         <p
           className="truncate text-sm font-medium text-fg"
-          title={labels.open.replace('{path}', worktree.path)}
+          title={formatMessage(labels.open, { path: worktree.path })}
         >
           {workdirLabel(worktree.path) ?? worktree.path}
         </p>
         <p className="truncate font-mono text-xs text-fg-muted">
           {worktree.branch ??
-            labels.detached.replace('{commit}', worktree.head ? shortHash(worktree.head) : '')}
+            formatMessage(labels.detached, {
+              commit: worktree.head ? shortHash(worktree.head) : '',
+            })}
         </p>
         <WorktreeBadges worktree={worktree} isCurrent={isCurrent} labels={labels} />
       </div>
@@ -302,14 +305,14 @@ function badgeTitle(
   if (key === 'locked') return lockTitle(worktree, labels);
   if (key === 'otherChat') return labels.otherChatReason;
   if (key === 'prunable' && worktree.prunableReason) {
-    return labels.prunableReason.replace('{reason}', worktree.prunableReason);
+    return formatMessage(labels.prunableReason, { reason: worktree.prunableReason });
   }
   return undefined;
 }
 
 function lockTitle(worktree: GitWorktree, labels: WorktreeLabels): string {
   return worktree.lockReason
-    ? labels.lockedReason.replace('{reason}', worktree.lockReason)
+    ? formatMessage(labels.lockedReason, { reason: worktree.lockReason })
     : labels.badges.locked;
 }
 

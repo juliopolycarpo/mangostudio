@@ -19,6 +19,7 @@ import { Select } from '@/components/ui/Select';
 import { Toggle } from '@/components/ui/Toggle';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 
 import {
   createEmptyFormState,
@@ -168,7 +169,7 @@ export function McpServerForm({
       </SettingsField>
       {carriesSecrets ? (
         <Callout tone="warning" title={s.remoteSecretNoticeTitle}>
-          {s.remoteSecretNotice.replace('{environment}', selectedEnvironmentName)}
+          {formatMessage(s.remoteSecretNotice, { environment: selectedEnvironmentName })}
         </Callout>
       ) : null}
 

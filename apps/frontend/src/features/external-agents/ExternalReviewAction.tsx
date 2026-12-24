@@ -27,6 +27,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
 import { ExternalRefusalError } from '@/lib/external-refusal-error';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
@@ -82,7 +83,7 @@ export function ExternalReviewAction({ chatId, hasChanges }: ExternalReviewActio
       </Button>
       <p className="text-xs text-fg-muted">
         {hasChanges
-          ? labels.hint.replace('{vendor}', t.externalAgents.target[targetId])
+          ? formatMessage(labels.hint, { vendor: t.externalAgents.target[targetId] })
           : labels.noChanges}
       </p>
     </div>

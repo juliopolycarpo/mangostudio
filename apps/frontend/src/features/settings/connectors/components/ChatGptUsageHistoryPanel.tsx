@@ -8,6 +8,7 @@ import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { getChatGptUsageHistory } from '../api';
@@ -70,7 +71,7 @@ function UsageHistoryChart({
   locale: Locale;
   s: ConnectorMessages;
 }) {
-  const title = s.chatgptHistoryChartTitle.replace('{days}', String(HISTORY_DAYS));
+  const title = formatMessage(s.chatgptHistoryChartTitle, { days: String(HISTORY_DAYS) });
   const points = toChartPoints(samples, Date.now());
   const linePath = points.map((p) => `${p.x},${p.y}`).join(' ');
   const firstPoint = points[0];
@@ -121,9 +122,10 @@ function UsageHistoryChart({
             />
           ))}
         {points.map((point) => {
-          const label = s.chatgptHistoryPoint
-            .replace('{time}', formatSampleTime(point.sample.sampledAt, locale))
-            .replace('{percent}', String(Math.round(point.sample.usedPercent)));
+          const label = formatMessage(s.chatgptHistoryPoint, {
+            time: formatSampleTime(point.sample.sampledAt, locale),
+            percent: String(Math.round(point.sample.usedPercent)),
+          });
           return (
             <circle
               key={point.sample.sampledAt}

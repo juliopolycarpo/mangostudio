@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { ChatDockNotice } from './ChatPageNotices';
@@ -93,10 +94,9 @@ export function InterruptedTurnNotice({
           {checkpoint.completedCalls.length > 0 && (
             <section className="space-y-2">
               <MicroLabel as="h3">
-                {t.chat.recovery.completedCalls.replace(
-                  '{count}',
-                  String(checkpoint.completedCalls.length)
-                )}
+                {formatMessage(t.chat.recovery.completedCalls, {
+                  count: String(checkpoint.completedCalls.length),
+                })}
               </MicroLabel>
               <div className="flex flex-wrap gap-2">
                 {checkpoint.completedCalls.map((call) => (
@@ -129,10 +129,9 @@ export function InterruptedTurnNotice({
           {checkpoint.incompleteCalls.length > 0 && (
             <section className="space-y-2">
               <MicroLabel as="h3">
-                {t.chat.recovery.incompleteCalls.replace(
-                  '{count}',
-                  String(checkpoint.incompleteCalls.length)
-                )}
+                {formatMessage(t.chat.recovery.incompleteCalls, {
+                  count: String(checkpoint.incompleteCalls.length),
+                })}
               </MicroLabel>
               <div className="grid gap-2 sm:grid-cols-2">
                 {checkpoint.incompleteCalls.map((call) => (

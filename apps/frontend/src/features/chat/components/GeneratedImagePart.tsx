@@ -152,9 +152,10 @@ export function GeneratedImagePart({ part }: Props) {
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-xs font-medium text-fg">
             {modelLabel
-              ? t.chat.feed.modelStatus
-                  .replace('{status}', t.chat.feed.statusGenerating)
-                  .replace('{model}', () => modelLabel)
+              ? formatMessage(t.chat.feed.modelStatus, {
+                  status: t.chat.feed.statusGenerating,
+                  model: modelLabel,
+                })
               : t.chat.feed.generatingImage}
           </span>
           <span className="text-xs text-fg-subtle">{part.prompt}</span>

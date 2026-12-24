@@ -111,7 +111,7 @@ export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) 
       ? testResult.ok
         ? {
             ok: true,
-            message: s.testSuccess.replace('{count}', String(testResult.tools?.length ?? 0)),
+            message: formatMessage(s.testSuccess, { count: String(testResult.tools?.length ?? 0) }),
           }
         : { ok: false, message: testResult.error ?? s.testFailed }
       : null;

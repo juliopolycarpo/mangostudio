@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { usePlural } from '@/hooks/use-plural';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 import { useChatGptResetRedeem } from '../hooks/use-chatgpt-reset-redeem';
@@ -45,7 +46,7 @@ export function ChatGptResetCreditAction({ connector, onRedeemed }: ChatGptReset
   };
 
   const confirmBody = [
-    s.chatgptRedeemConfirmBody.replace('{count}', String(availableCount)),
+    formatMessage(s.chatgptRedeemConfirmBody, { count: String(availableCount) }),
     lastWindowsReset !== null && lastWindowsReset > 0
       ? plural(
           { one: s.chatgptRedeemConfirmRestoresOne, other: s.chatgptRedeemConfirmRestoresOther },

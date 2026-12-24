@@ -7,8 +7,13 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { join } from 'node:path';
+
+import { Glob } from 'bun';
 
 import { formatClockTime, formatMessage, formatRelativeTime } from '@/lib/i18n-format';
+
+const SRC = join(import.meta.dir, '../../../src');
 
 const NOW = Date.UTC(2026, 7, 24, 12, 0, 0);
 const MINUTE = 60 * 1000;
@@ -39,6 +44,50 @@ describe('formatMessage', () => {
       'New chat with codex'
     );
     expect(formatMessage('New chat with {runner}')).toBe('New chat with {runner}');
+  });
+
+  it.each(['$&', '$$', '$`', "$'", '$1', '{path}'])('inserts %s as written', (value) => {
+    expect(formatMessage('Open {branch} in {path}', { branch: value, path: '/repo' })).toBe(
+      `Open ${value} in /repo`
+    );
+  });
+});
+
+describe('message template policy', () => {
+  // `template.replace('{name}', value)` reads `$&`, `$$`, `` $` `` and `$'` in the
+  // value as patterns, so a branch called `fix$$x` was shown and stashed as `fix$x`.
+  const HAND_FILLED = /\.replace(?:All)?\(\s*(?:['"`]|\/\\?)\{\w+\\?\}/g;
+
+  /** Each `file:line  call` in `source` that fills a `{name}` placeholder by hand. */
+  function handFilledPlaceholders(file: string, source: string): string[] {
+    return [...source.matchAll(HAND_FILLED)].map(
+      (match) => `${file}:${source.slice(0, match.index).split('\n').length}  ${match[0]}`
+    );
+  }
+
+  it.each([
+    `label.replace('{name}', name)`,
+    `label.replaceAll("{name}", name)`,
+    'label.replace(`{name}`, name)',
+    `label.replace(\n  '{name}',\n  name\n)`,
+    `label.replace(/{name}/g, name)`,
+    String.raw`label.replace(/\{name\}/g, name)`,
+  ])('recognizes the hand-filled placeholder in %j', (source) => {
+    expect(handFilledPlaceholders('a.ts', source)).toHaveLength(1);
+  });
+
+  it('fills every template in src through formatMessage', async () => {
+    const files = [...new Glob('**/*.{ts,tsx}').scanSync({ cwd: SRC })].sort();
+    const found: string[] = [];
+    for (const file of files) {
+      found.push(...handFilledPlaceholders(file, await Bun.file(join(SRC, file)).text()));
+    }
+
+    expect(files.length, `expected source files under ${SRC} | received none`).toBeGreaterThan(0);
+    expect(
+      found.join('\n'),
+      'expected formatMessage(template, { name }) from @/lib/i18n-format | received .replace calls'
+    ).toBe('');
   });
 });
 

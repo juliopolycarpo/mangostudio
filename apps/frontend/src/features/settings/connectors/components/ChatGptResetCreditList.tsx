@@ -3,6 +3,7 @@ import type { Messages } from '@mangostudio/shared/i18n';
 
 import { Badge } from '@/components/ui/Badge';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { cn } from '@/lib/utils';
 
 import { formatCompactDuration } from './ChatGptUsageMeter';
@@ -49,10 +50,9 @@ export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredi
         const meta: string[] = [];
         if (credit.grantedAt !== undefined) {
           meta.push(
-            s.chatgptCreditGranted.replace(
-              '{date}',
-              new Date(credit.grantedAt).toLocaleDateString(locale)
-            )
+            formatMessage(s.chatgptCreditGranted, {
+              date: new Date(credit.grantedAt).toLocaleDateString(locale),
+            })
           );
         }
         if (
@@ -61,7 +61,9 @@ export function ChatGptResetCreditList({ credits }: { credits: ChatGptResetCredi
           credit.expiresAt > now
         ) {
           meta.push(
-            s.chatgptCreditExpires.replace('{time}', formatCompactDuration(credit.expiresAt - now))
+            formatMessage(s.chatgptCreditExpires, {
+              time: formatCompactDuration(credit.expiresAt - now),
+            })
           );
         }
         return (

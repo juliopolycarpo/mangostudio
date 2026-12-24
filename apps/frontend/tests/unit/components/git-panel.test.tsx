@@ -100,6 +100,67 @@ describe('GitPanel', () => {
     expect(hooks.branchSwitch).toHaveBeenLastCalledWith('feat/history');
   });
 
+  // Git allows `$` in a branch name, and `String.replace` reads `$$` and `$&` in
+  // its replacement as patterns: the name came out as `fix$x` or with `{branch}` in it.
+  it.each(['fix$$x', 'a$&b', "c$'d"])(
+    'names the branch %s as written in the toast after a switch',
+    async (name) => {
+      const user = userEvent.setup();
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [
+          { name: 'main', current: true, ahead: 0, behind: 0 },
+          { name, current: false, ahead: 0, behind: 0 },
+        ],
+        remotes: [],
+      };
+      hooks.branchSwitch.mockResolvedValueOnce(undefined);
+
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByTitle(name));
+
+      const toast = await screen.findByText(/^Switched to /);
+      expect(toast.textContent).toBe(`Switched to ${name}.`);
+    }
+  );
+
+  it.each(['fix$$x', 'a$&b', "c$'d"])(
+    'names the branch %s as written in the stash message',
+    async (name) => {
+      const user = userEvent.setup();
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [
+          { name: 'main', current: true, ahead: 0, behind: 0 },
+          { name, current: false, ahead: 0, behind: 0 },
+        ],
+        remotes: [],
+      };
+      hooks.branchSwitch
+        .mockRejectedValueOnce(
+          new ApiError({
+            error: 'Local changes would be overwritten.',
+            code: 'CHECKOUT_BLOCKED',
+            details: { paths: 'src/panel.tsx' },
+          })
+        )
+        .mockResolvedValueOnce(undefined);
+
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByTitle(name));
+      await user.click(screen.getByRole('button', { name: 'Stash and switch' }));
+
+      expect(hooks.stashSave).toHaveBeenCalledWith({
+        message: `Before switching to ${name}`,
+        includeUntracked: true,
+      });
+    }
+  );
+
   it('creates and switches to a named branch from the branch menu', async () => {
     const user = userEvent.setup();
     hooks.data = repoState();

@@ -8,6 +8,7 @@ import { SplitButton } from '@/components/ui/SplitButton';
 import { useToast } from '@/components/ui/Toast';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -89,7 +90,7 @@ export function useCommitActions({
     onCommitted();
 
     if (action === 'commit') {
-      toast(commitLabels.success.replace('{hash}', committed), 'success');
+      toast(formatMessage(commitLabels.success, { hash: committed }), 'success');
       return;
     }
 
@@ -114,7 +115,7 @@ export function useCommitActions({
     // succeeded retires it, exactly as the branch-row buttons do.
     onRemoteFailure(null);
     const success = action === 'commit-and-sync' ? labels.synced : labels.pushed;
-    toast(success.replace('{hash}', committed), 'success');
+    toast(formatMessage(success, { hash: committed }), 'success');
   };
 
   return {
@@ -227,7 +228,7 @@ export function CommitActions({
       </div>
       {showStageHint ? (
         <p className="text-xs text-fg-muted">
-          {labels.nothingStagedHint.replace('{action}', labels.stageAllAndCommit)}
+          {formatMessage(labels.nothingStagedHint, { action: labels.stageAllAndCommit })}
         </p>
       ) : null}
     </div>

@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
 import { useChatGptOAuth } from '../hooks/use-chatgpt-oauth';
@@ -124,13 +125,12 @@ export function ConnectorRow({
             {isChatGpt ? (
               <span className="inline-flex basis-full flex-wrap items-center gap-x-2 gap-y-1 sm:basis-auto">
                 <span>
-                  {s.chatgptSignedInAs.replace(
-                    '{account}',
-                    c.accountLabel ?? c.maskedSuffix ?? s.chatgptAccountUnknown
-                  )}
+                  {formatMessage(s.chatgptSignedInAs, {
+                    account: c.accountLabel ?? c.maskedSuffix ?? s.chatgptAccountUnknown,
+                  })}
                 </span>
                 <MetaDot collapsible />
-                <Badge>{s.chatgptPlanBadge.replace('{plan}', planLabel)}</Badge>
+                <Badge>{formatMessage(s.chatgptPlanBadge, { plan: planLabel })}</Badge>
               </span>
             ) : (
               <span className="basis-full font-mono sm:basis-auto">{c.maskedSuffix ?? '****'}</span>

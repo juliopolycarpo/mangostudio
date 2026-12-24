@@ -53,6 +53,7 @@ import {
 import { useDismissable } from '@/hooks/use-dismissable';
 import { useI18n } from '@/hooks/use-i18n';
 import { agentIdentityTokens, MANGO_IDENTITY } from '@/lib/agent-identity';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
@@ -478,14 +479,14 @@ function ExternalRow({
 
   const explanation = reason
     ? reason === 'not-installed'
-      ? labels.selector.notInstalledIn.replace('{environment}', environmentName)
+      ? formatMessage(labels.selector.notInstalledIn, { environment: environmentName })
       : // `version-unsupported` is the one reason whose copy names a build, and
         // the build is the adapter's pin rather than anything this bundle knows.
         externalUnavailableText(reason, t, descriptor.requiredVersion)
     : signedOut
       ? labels.unavailable['signed-out']
       : notInstalled
-        ? labels.selector.notInstalledIn.replace('{environment}', environmentName)
+        ? formatMessage(labels.selector.notInstalledIn, { environment: environmentName })
         : descriptor.discoveryState === 'undetermined'
           ? labels.selector.discoveryUndeterminedHint
           : null;

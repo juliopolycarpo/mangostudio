@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -109,7 +110,7 @@ export function McpServerResources({ server }: McpServerResourcesProps) {
                       </pre>
                     ) : (
                       <p className="text-xs text-fg-muted">
-                        {s.binaryNotice.replace('{mime}', content.mimeType ?? 'binary')}
+                        {formatMessage(s.binaryNotice, { mime: content.mimeType ?? 'binary' })}
                       </p>
                     )}
                   </div>

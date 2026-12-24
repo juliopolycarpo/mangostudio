@@ -16,6 +16,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { formatCompactDuration } from '@/features/settings/connectors/components/ChatGptUsageMeter';
 import { connectorQueryOptions } from '@/features/settings/connectors/hooks/use-connectors';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
 
 import { observabilityMetricsQueryOptions } from '../queries';
@@ -119,10 +120,9 @@ function UsageSummary(props: {
 }) {
   const lastUsedAgo =
     props.usage.lastUsedAt !== undefined
-      ? props.labels.lastUsedAgoLabel.replace(
-          '{time}',
-          formatCompactDuration(props.now - props.usage.lastUsedAt)
-        )
+      ? formatMessage(props.labels.lastUsedAgoLabel, {
+          time: formatCompactDuration(props.now - props.usage.lastUsedAt),
+        })
       : null;
 
   return (
@@ -167,10 +167,9 @@ export function MetricsSettingsPage() {
       actions={
         data ? (
           <ObservabilityPageActions
-            updatedLabel={labels.generatedAtLabel.replace(
-              '{value}',
-              formatTimestamp(data.generatedAt, locale)
-            )}
+            updatedLabel={formatMessage(labels.generatedAtLabel, {
+              value: formatTimestamp(data.generatedAt, locale),
+            })}
             refreshLabel={labels.refresh}
             refreshing={isFetching}
             onRefresh={() => void refetch()}
@@ -203,10 +202,9 @@ export function MetricsSettingsPage() {
               // A count with no weight is easy to miss when it is not zero, so it
               // carries a tone: neutral while healthy, warning once a probe timed out.
               <Badge variant={providerMetrics.totalProbeTimeouts > 0 ? 'warning' : 'neutral'}>
-                {labels.totalProbeTimeoutsLabel.replace(
-                  '{value}',
-                  String(providerMetrics.totalProbeTimeouts)
-                )}
+                {formatMessage(labels.totalProbeTimeoutsLabel, {
+                  value: String(providerMetrics.totalProbeTimeouts),
+                })}
               </Badge>
             }
           >

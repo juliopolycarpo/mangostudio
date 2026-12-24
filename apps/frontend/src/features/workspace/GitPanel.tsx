@@ -35,6 +35,7 @@ import { useToast } from '@/components/ui/Toast';
 import { ExternalReviewAction } from '@/features/external-agents/ExternalReviewAction';
 import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
@@ -330,10 +331,9 @@ function RepositoryStatus({
   const [remoteFailure, setRemoteFailure] = useState<unknown>(null);
   const branchName = status.branch.name
     ? status.branch.name
-    : labels.detachedAt.replace(
-        '{commit}',
-        status.branch.detachedAt ? shortHash(status.branch.detachedAt) : 'HEAD'
-      );
+    : formatMessage(labels.detachedAt, {
+        commit: status.branch.detachedAt ? shortHash(status.branch.detachedAt) : 'HEAD',
+      });
   const upstream = status.branch.upstream;
   const [trackingBefore, trackingAfter = ''] = labels.branch.tracking.split('{upstream}');
 
@@ -491,7 +491,7 @@ function RepositoryStatus({
                 pending={anyPending}
                 onAction={(paths) => void mutatePaths('stage', paths)}
                 onDiff={(path) =>
-                  setDiffSelection({ path, title: labels.diff.view.replace('{path}', path) })
+                  setDiffSelection({ path, title: formatMessage(labels.diff.view, { path }) })
                 }
               />
               <ChangeGroup
@@ -502,7 +502,7 @@ function RepositoryStatus({
                 onAction={(paths) => void mutatePaths('stage', paths)}
                 onDiscard={setDiscardRequest}
                 onDiff={(path) =>
-                  setDiffSelection({ path, title: labels.diff.view.replace('{path}', path) })
+                  setDiffSelection({ path, title: formatMessage(labels.diff.view, { path }) })
                 }
               />
               <ChangeGroup
@@ -515,7 +515,7 @@ function RepositoryStatus({
                   setDiffSelection({
                     path,
                     staged: true,
-                    title: labels.diff.view.replace('{path}', path),
+                    title: formatMessage(labels.diff.view, { path }),
                   })
                 }
               />
@@ -624,8 +624,8 @@ function ChangeGroup({
 
   const allLabel =
     action === 'stage'
-      ? t.git.actions.stageAll.replace('{group}', title)
-      : t.git.actions.unstageAll.replace('{group}', title);
+      ? formatMessage(t.git.actions.stageAll, { group: title })
+      : formatMessage(t.git.actions.unstageAll, { group: title });
   const selections = onDiscard ? splitDiscardSelections(changes) : [];
   // "Everything" only means something once the group holds both kinds; with one
   // kind it would repeat the item above it.
@@ -649,7 +649,7 @@ function ChangeGroup({
             panelClassName="w-max min-w-56 max-w-72"
             trigger={(triggerProps) => (
               <IconButton
-                label={t.git.actions.groupMenu.replace('{group}', title)}
+                label={formatMessage(t.git.actions.groupMenu, { group: title })}
                 disabled={pending}
                 {...triggerProps}
               >
@@ -689,7 +689,7 @@ function ChangeGroup({
                     onDiscard(selections);
                   }}
                 >
-                  {t.git.discard.discardAll.replace('{group}', title)}
+                  {formatMessage(t.git.discard.discardAll, { group: title })}
                 </MenuItem>
               </>
             ) : null}
@@ -742,14 +742,14 @@ function FileChangeRow({
   const { t } = useI18n(gitMessages);
   const presentation = STATUS_PRESENTATION[change.status];
   const statusLabel = t.git.status[presentation.labelKey];
-  const actionLabel = (action === 'stage' ? t.git.actions.stage : t.git.actions.unstage).replace(
-    '{path}',
-    change.path
+  const actionLabel = formatMessage(
+    action === 'stage' ? t.git.actions.stage : t.git.actions.unstage,
+    { path: change.path }
   );
   const untracked = discardModeFor(change) === 'untracked';
-  const discardLabel = (untracked ? t.git.discard.deletePath : t.git.discard.restorePath).replace(
-    '{path}',
-    change.path
+  const discardLabel = formatMessage(
+    untracked ? t.git.discard.deletePath : t.git.discard.restorePath,
+    { path: change.path }
   );
   return (
     <li className="group flex min-h-8 min-w-0 items-center gap-2 px-3 py-0.5 transition-colors hover:bg-fill-hover">
@@ -765,7 +765,7 @@ function FileChangeRow({
       <button
         type="button"
         onClick={onDiff}
-        aria-label={t.git.actions.viewDiff.replace('{path}', change.path)}
+        aria-label={formatMessage(t.git.actions.viewDiff, { path: change.path })}
         className="flex min-w-0 flex-1 cursor-pointer text-left"
       >
         <FilePathLabel path={change.path} oldPath={change.oldPath} className="flex-1" />

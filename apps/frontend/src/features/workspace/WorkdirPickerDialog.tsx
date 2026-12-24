@@ -23,6 +23,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Select } from '@/components/ui/Select';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { workdirLabel } from '@/lib/paths';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
@@ -348,7 +349,7 @@ export function WorkdirPickerDialog({
                 // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- The status live region announces changes without implying a calculation output.
                 role="status"
               >
-                {s.truncatedNotice.replace('{count}', String(listing.data.entries.length))}
+                {formatMessage(s.truncatedNotice, { count: String(listing.data.entries.length) })}
               </Callout>
             ) : null}
             {listing.isLoading ? (
@@ -399,10 +400,11 @@ export function WorkdirPickerDialog({
             options={[
               {
                 value: 'inherit',
-                label: s.restrictToolsInherit.replace(
-                  '{state}',
-                  globalRestrictToolsToWorkdir ? s.restrictToolsGlobalOn : s.restrictToolsGlobalOff
-                ),
+                label: formatMessage(s.restrictToolsInherit, {
+                  state: globalRestrictToolsToWorkdir
+                    ? s.restrictToolsGlobalOn
+                    : s.restrictToolsGlobalOff,
+                }),
               },
               { value: 'on', label: s.restrictToolsOn },
               { value: 'off', label: s.restrictToolsOff },

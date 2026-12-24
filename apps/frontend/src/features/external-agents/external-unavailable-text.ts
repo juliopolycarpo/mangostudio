@@ -4,6 +4,8 @@ import type {
 } from '@mangostudio/shared/external-agents';
 import type { CoreMessages } from '@mangostudio/shared/i18n';
 
+import { formatMessage } from '@/lib/i18n-format';
+
 /**
  * The sentence for an unavailable reason, with `{version}` filled in.
  *
@@ -22,8 +24,7 @@ export function externalUnavailableText(
   requiredVersion?: string
 ): string {
   const version = requiredVersion ?? t.externalAgents.selector.unknownVersion;
-  // A function, not the string: a version is data, and `String.replace` reads `$&` in a string.
-  return t.externalAgents.unavailable[reason].replace('{version}', () => version);
+  return formatMessage(t.externalAgents.unavailable[reason], { version });
 }
 
 /**

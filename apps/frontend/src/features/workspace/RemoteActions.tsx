@@ -8,6 +8,7 @@ import { Callout } from '@/components/ui/Callout';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
@@ -96,9 +97,9 @@ export function RemoteActions({
   };
 
   const pushLabel = branch.upstream
-    ? labels.push.replace('{count}', String(branch.ahead))
+    ? formatMessage(labels.push, { count: String(branch.ahead) })
     : labels.publish;
-  const pullLabel = labels.pull.replace('{count}', String(branch.behind));
+  const pullLabel = formatMessage(labels.pull, { count: String(branch.behind) });
 
   return (
     <>

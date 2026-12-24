@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
 
 export interface ExternalDisclosureDialogProps {
@@ -62,7 +63,7 @@ export function ExternalDisclosureDialog({
 
   return (
     <Dialog
-      title={labels.title.replace('{vendor}', vendor)}
+      title={formatMessage(labels.title, { vendor })}
       onClose={onCancel}
       closeDisabled={busy}
       footer={
@@ -79,10 +80,10 @@ export function ExternalDisclosureDialog({
       }
     >
       <ul className="space-y-2 text-sm text-fg-muted">
-        <li>{labels.thirdParty.replace('{vendor}', vendor)}</li>
-        <li>{labels.dataFlow.replace('{vendor}', vendor)}</li>
-        <li>{labels.billing.replace('{vendor}', vendor)}</li>
-        <li>{labels.ownership.replace('{vendor}', vendor)}</li>
+        <li>{formatMessage(labels.thirdParty, { vendor })}</li>
+        <li>{formatMessage(labels.dataFlow, { vendor })}</li>
+        <li>{formatMessage(labels.billing, { vendor })}</li>
+        <li>{formatMessage(labels.ownership, { vendor })}</li>
         {/*
           Claude only. It runs the machine's own hooks, skills, plugins and MCP
           servers inside the turn — the one exposure a user cannot see from
@@ -93,7 +94,7 @@ export function ExternalDisclosureDialog({
         {targetId === 'claude' ? <li>{labels.inheritedConfigurationClaude}</li> : null}
       </ul>
 
-      <Callout tone="warning">{labels.autoExecution.replace('{vendor}', vendor)}</Callout>
+      <Callout tone="warning">{formatMessage(labels.autoExecution, { vendor })}</Callout>
 
       {/*
         The callout above says the level decides how much runs unattended.
@@ -102,10 +103,9 @@ export function ExternalDisclosureDialog({
       */}
       {permissionLevel ? (
         <p className="text-xs text-fg-muted">
-          {labels.permissionNow.replace(
-            '{level}',
-            t.externalAgents.permission.levelName[permissionLevel]
-          )}
+          {formatMessage(labels.permissionNow, {
+            level: t.externalAgents.permission.levelName[permissionLevel],
+          })}
         </p>
       ) : null}
 
@@ -120,7 +120,7 @@ export function ExternalDisclosureDialog({
           rel="noreferrer noopener"
           className="inline-flex items-center gap-1 text-accent-fg underline underline-offset-2"
         >
-          {labels.terms.replace('{vendor}', vendor)}
+          {formatMessage(labels.terms, { vendor })}
           <ExternalLink size={ICON_SM} className="shrink-0" aria-hidden="true" />
         </a>
         <a
@@ -129,7 +129,7 @@ export function ExternalDisclosureDialog({
           rel="noreferrer noopener"
           className="inline-flex items-center gap-1 text-accent-fg underline underline-offset-2"
         >
-          {labels.privacy.replace('{vendor}', vendor)}
+          {formatMessage(labels.privacy, { vendor })}
           <ExternalLink size={ICON_SM} className="shrink-0" aria-hidden="true" />
         </a>
       </p>
