@@ -76,7 +76,7 @@ function runStepScript(
   // The real helpers, not stand-ins: the `--prerelease` flag has to survive
   // publish_release's own argument splitting to reach `gh release create`.
   mkdirSync(join(dir, 'scripts', 'release'), { recursive: true });
-  for (const helper of ['publish-release.sh', 'retry.sh']) {
+  for (const helper of ['newer-stable-release.sh', 'publish-release.sh', 'retry.sh']) {
     copyFileSync(join(ROOT_DIR, 'scripts/release', helper), join(dir, 'scripts/release', helper));
   }
   if (!existsSync(join(dir, 'release-assets'))) {
@@ -96,6 +96,7 @@ function runStepScript(
     env: {
       PATH: `${binDir}:${process.env.PATH ?? ''}`,
       ARGV_LOG: argvLog,
+      GITHUB_OUTPUT: join(dir, 'github-output'),
       ...options.env,
     },
     stdout: 'pipe',
@@ -242,6 +243,7 @@ describe('release classification fails before any channel can publish', () => {
           'Build and publish images (retrying transient registry failures)',
           {
             docker: argvRecorder(),
+            gh: argvRecorder(),
           },
         ],
       ] as const) {
@@ -384,14 +386,26 @@ describe('all publishing channel decisions share the validated output boundary',
   );
 });
 
+// Named fake of `gh` for a repository whose published stable releases are `tags`.
+// `gh release view` reports the release as missing, which is the state a first
+// publish starts from; publish_release treats a non-zero exit as "missing" and
+// goes on to create.
+function fakeReleasesGh(tags: readonly string[], extra = ''): string {
+  return argvRecorder(`
+if [ "$1 $2" = "release view" ]; then exit 1; fi
+if [ "$1 $2" = "release list" ]; then printf '%s\\n' ${tags.join(' ')}; fi
+${extra}`);
+}
+
 describe('the GitHub Release step marks a pre-release as one', () => {
-  const publish = (prerelease: string): StepRun =>
+  const publish = (
+    prerelease: string,
+    version = '0.2.0-rc.1',
+    published: readonly string[] = []
+  ): StepRun =>
     runStepScript(stepScript('github-release', 'Create the GitHub Release'), {
-      env: { PRERELEASE: prerelease, VERSION: '0.2.0-rc.1', GH_TOKEN: 'fake' },
-      // `gh release view` must report the release as missing, which is the
-      // state a first publish starts from; publish_release treats a non-zero
-      // exit as "missing" and goes on to create.
-      bin: { gh: argvRecorder('[ "$1" = "release" ] && [ "$2" = "view" ] && exit 1') },
+      env: { PRERELEASE: prerelease, VERSION: version, GH_TOKEN: 'fake' },
+      bin: { gh: fakeReleasesGh(published) },
     });
 
   // Membership in the argument list, not a substring of the joined log: a
@@ -431,6 +445,17 @@ describe('the GitHub Release step marks a pre-release as one', () => {
     expect(argv).not.toContain('');
   });
 
+  test('a stable release older than a published one does not take the Latest marker', () => {
+    const older = publish('false', '0.2.0', ['v0.1.1', 'v0.2.1']);
+    expect(older.exitCode, older.output).toBe(0);
+    expect(createArgv(older)).toContain('--latest=false');
+    expect(createArgv(older)).not.toContain('--prerelease');
+
+    const newest = publish('false', '0.2.1', ['v0.1.1', 'v0.2.0']);
+    expect(newest.exitCode, newest.output).toBe(0);
+    expect(hasFlag(createArgv(newest), '--latest')).toBe(false);
+  });
+
   test('carries the release notes and the tag either way', () => {
     for (const prerelease of ['true', 'false']) {
       const create = publish(prerelease).argv.find((call) => call.startsWith('release|create'));
@@ -442,16 +467,21 @@ describe('the GitHub Release step marks a pre-release as one', () => {
 });
 
 describe('the Docker step keeps the floating tags on the last stable', () => {
-  const build = (prerelease: string): StepRun =>
+  const build = (
+    prerelease: string,
+    version = '0.2.0-rc.1',
+    published: readonly string[] = []
+  ): StepRun =>
     runStepScript(
       stepScript('docker', 'Build and publish images (retrying transient registry failures)'),
       {
         env: {
           PRERELEASE: prerelease,
-          VERSION: '0.2.0-rc.1',
+          VERSION: version,
           IMAGE: 'ghcr.io/juliopolycarpo/mangostudio',
+          GH_TOKEN: 'fake',
         },
-        bin: { docker: argvRecorder() },
+        bin: { docker: argvRecorder(), gh: fakeReleasesGh(published) },
       }
     );
 
@@ -487,6 +517,17 @@ describe('the Docker step keeps the floating tags on the last stable', () => {
     ]);
   });
 
+  test('a re-run of an older stable release leaves the floating tags where they are', () => {
+    const result = build('false', '0.2.0', ['v0.2.0', 'v0.2.1']);
+    expect(result.exitCode, result.output).toBe(0);
+    expect(tags(result).sort()).toEqual([
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0',
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0-alpine',
+      'ghcr.io/juliopolycarpo/mangostudio:0.2.0-bookworm',
+    ]);
+    expect(result.output).toContain('::notice::v0.2.1 is a newer stable release than v0.2.0');
+  });
+
   test('both image variants are still built in either mode', () => {
     for (const prerelease of ['true', 'false']) {
       const result = build(prerelease);
@@ -503,16 +544,16 @@ describe('the Docker step keeps the floating tags on the last stable', () => {
 });
 
 interface ScriptStep {
-  readonly id?: string;
+  readonly if?: string;
   readonly run?: string;
 }
 
 // Named fake of the read-only `gh` calls the tap and bucket jobs make. The release was
 // published by an earlier build, so its checksums differ from the ones in the checkout.
-const FAKE_PUBLISHED_RELEASE_GH = argvRecorder(`
+const FAKE_CHECKSUMS_DOWNLOAD = `
 if [ "$1 $2" = "release download" ]; then
   printf 'checksums of the published release\\n' > release-assets/SHA256SUMS
-fi`);
+fi`;
 // Named fake of `bun ./scripts/release/<script>`: prints the checksums a renderer is given.
 const FAKE_RENDERER_BUN = argvRecorder(`
 while [ "$#" -gt 1 ]; do
@@ -520,20 +561,32 @@ while [ "$#" -gt 1 ]; do
   shift
 done`);
 
-/** Runs the shell steps of the tap or bucket job in order, in one working directory. */
-function runDistRepoJob(job: string): { output: string; calls: string[] } {
+/**
+ * Runs the shell steps of the tap or bucket job for 0.2.0 in order, in one working directory,
+ * with `published` as the repository's stable releases.
+ */
+function runDistRepoJob(
+  job: string,
+  published: readonly string[]
+): { output: string; calls: string[] } {
   const { jobs } = Bun.YAML.parse(releaseWorkflow) as {
     jobs: Record<string, { steps: ScriptStep[] }>;
   };
   const dir = makeDir('release-dist-repo-');
   let output = '';
   let calls: string[] = [];
-  for (const { run } of jobs[job]?.steps ?? []) {
+  for (const { if: condition, run } of jobs[job]?.steps ?? []) {
     if (run === undefined) continue;
+    if (condition !== undefined) {
+      // The one condition these jobs use: an output of the release check is empty.
+      expect(condition).toBe("steps.current.outputs.newer == ''");
+      const outputs = readFileSync(join(dir, 'github-output'), 'utf8').split('\n');
+      if (!outputs.includes('newer=')) continue;
+    }
     const step = runStepScript(run, {
       dir,
       env: { VERSION: '0.2.0', REPO: 'example/mangostudio', GH_TOKEN: 'fake' },
-      bin: { gh: FAKE_PUBLISHED_RELEASE_GH, bun: FAKE_RENDERER_BUN },
+      bin: { gh: fakeReleasesGh(published, FAKE_CHECKSUMS_DOWNLOAD), bun: FAKE_RENDERER_BUN },
     });
     expect(step.exitCode, step.output).toBe(0);
     output += step.output;
@@ -544,7 +597,7 @@ function runDistRepoJob(job: string): { output: string; calls: string[] } {
 
 describe.each(['homebrew', 'scoop'])('the %s job', (job) => {
   test('renders the checksums of the published release, not of a second build', () => {
-    const { output, calls } = runDistRepoJob(job);
+    const { output, calls } = runDistRepoJob(job, ['v0.1.1', 'v0.2.0']);
 
     expect(output).toContain('checksums of the published release');
     expect(output).not.toContain('checksums of this build');
@@ -553,5 +606,12 @@ describe.each(['homebrew', 'scoop'])('the %s job', (job) => {
     const pushed = calls.findIndex((call) => call.includes('push-dist-repo.ts'));
     expect(verified, calls.join('\n')).toBeGreaterThan(-1);
     expect(verified).toBeLessThan(pushed);
+  });
+
+  test('pushes nothing for 0.2.0 once 0.2.1 is out, and says why', () => {
+    const { output, calls } = runDistRepoJob(job, ['v0.2.0', 'v0.2.1']);
+
+    expect(calls.filter((call) => call.includes('push-dist-repo.ts'))).toEqual([]);
+    expect(output).toContain('::notice::v0.2.1 is a newer stable release than v0.2.0');
   });
 });

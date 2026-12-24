@@ -116,17 +116,17 @@ every user of those channels. crates.io needs no gate at all: it excludes
 pre-release versions from `cargo install` resolution itself, so the version is
 published and only reachable by asking for it (`--version 0.2.0-rc.1`).
 
-Only the pre-release row sets the Latest marker explicitly. A stable release
-sends no `make_latest` at all, and the REST API defaults that to `true` for a
-newly published release — so **every stable tag takes the marker, in tag-push
-order, not in semver order**. `gh`'s own `--latest` help calls the default
-"automatic based on date and version"; that describes the `make_latest=legacy`
-value, which `gh release create` has no way to send (cli/cli#13828). The
-practical consequence is a backport: cutting `v1.2.4` after `v2.0.0` already
-shipped repoints `/releases/latest` at the older line. Nothing in this workflow
-guards that today — if the release train ever serves more than one line, the
-backport's `github-release` job needs `--latest=false` the way the pre-release
-row does.
+A stable tag moves Latest, the floating GHCR tags, the formula and the manifest only
+while no newer stable release is out. Each job asks GitHub right before it publishes
+(`scripts/release/newer-stable-release.sh`). A backport, or a re-run of a failed
+`v0.2.0` job after `v0.2.1` shipped, leaves them where they are and logs a notice, and
+`verify-homebrew` is skipped. The npm `latest` dist-tag has no such check.
+
+A stable release that is the newest sends no `make_latest` at all, and the REST API
+defaults that to `true` for a newly published release. `gh`'s own `--latest` help
+calls the default "automatic based on date and version"; that describes the
+`make_latest=legacy` value, which `gh release create` has no way to send
+(cli/cli#13828), so an older release has to pass `--latest=false` itself.
 
 That marker is the one thing every stable consumer agrees on:
 `scripts/install/install.sh` and `scripts/install/install.ps1` both resolve a
@@ -1136,7 +1136,9 @@ assets rather than re-uploading them — immutable releases mean nothing can be
 clobbered onto one. A second `workflow_dispatch` for the same tag, as the legacy-token
 recovery needs, builds the archives again with other bytes. The release keeps the first
 ones: `github-release` fails if an asset is missing, names the ones that differ in a
-warning, and the tap and the bucket get the checksums of the published release. For extra durability: build artifacts retain for 30 days, the `docker` job retries each
+warning, and the tap and the bucket get the checksums of the published release. Re-running
+a job of an older release does not move a current-version name back (see
+[Pre-release tags](#pre-release-tags)). For extra durability: build artifacts retain for 30 days, the `docker` job retries each
 multi-arch push against the verified distribution artifact, and the always-run
 `release-summary` job writes a per-channel ✅/❌ table naming the exact job to
 re-run, plus auth/provenance outcomes for npm and crates.io.

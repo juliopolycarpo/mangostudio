@@ -369,6 +369,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           source scripts/release/publish-release.sh
+          source scripts/release/newer-stable-release.sh
           tag="v${VERSION}"
           # `--latest=false` alongside `--prerelease` because the two answer
           # different questions: `--prerelease` labels the release, while the
@@ -379,10 +380,14 @@ jobs:
           # restatement, not the guard. It is passed anyway because a stable
           # release sends no `make_latest` at all and therefore takes the
           # marker by default; naming the field here is what makes the
-          # asymmetry between the two rows readable.
+          # asymmetry between the two rows readable. A stable release older
+          # than a published one gives the marker up too.
           flags=()
           if [ "$PRERELEASE" = "true" ]; then
             flags+=(--prerelease --latest=false)
+          else
+            newer="$(newer_stable_release "$VERSION")"
+            if [ -n "$newer" ]; then flags+=(--latest=false); fi
           fi
           publish_release "$tag" release-assets/* -- \
             --verify-tag \
@@ -441,20 +446,26 @@ jobs:
         # multi-arch push; GHCR pushes occasionally fail transiently and a single
         # retry avoids a full re-run. Floating tags are conditional below.
         env:
+          GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           VERSION: ${{ needs.build.outputs.version }}
           IMAGE: ghcr.io/${{ github.repository }}
         run: |
           source scripts/release/retry.sh
+          source scripts/release/newer-stable-release.sh
           # Version-pinned tags always publish; the floating ones (`latest`,
           # `bookworm`, `alpine`) name "the current version" and stay on the
           # last stable release, so `docker pull ghcr.io/…/mangostudio` never
-          # lands on a release candidate.
+          # lands on a release candidate, nor on an older release whose job was
+          # re-run.
           bookworm_tags=(--tag "${IMAGE}:${VERSION}" --tag "${IMAGE}:${VERSION}-bookworm")
           alpine_tags=(--tag "${IMAGE}:${VERSION}-alpine")
           if [ "$PRERELEASE" != "true" ]; then
-            bookworm_tags+=(--tag "${IMAGE}:latest" --tag "${IMAGE}:bookworm")
-            alpine_tags+=(--tag "${IMAGE}:alpine")
+            newer="$(newer_stable_release "$VERSION")"
+            if [ -z "$newer" ]; then
+              bookworm_tags+=(--tag "${IMAGE}:latest" --tag "${IMAGE}:bookworm")
+              alpine_tags+=(--tag "${IMAGE}:alpine")
+            fi
           fi
           retry_command 3 30 docker buildx build \
             --platform linux/amd64,linux/arm64 \
@@ -585,6 +596,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 10
+    outputs:
+      # The newer stable release that kept the formula where it is, or empty.
+      newer: ${{ steps.current.outputs.newer }}
     permissions:
       attestations: read # fetch build provenance for gh attestation verify
       contents: read # checkout and the published release
@@ -601,7 +615,18 @@ jobs:
 
       - uses: $/.github/actions/setup-mango
 
+      - id: current
+        name: Check that no newer stable release is out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          source scripts/release/newer-stable-release.sh
+          newer="$(newer_stable_release "$VERSION")"
+          echo "newer=${newer}" >> "$GITHUB_OUTPUT"
+
       - name: Download the published checksums
+        if: steps.current.outputs.newer == ''
         # From the release, not from this run's build: a second dispatch for the
         # same tag builds other bytes, and the release keeps the first ones.
         env:
@@ -615,6 +640,7 @@ jobs:
             --signer-workflow "$REPO/.github/workflows/release.yml"
 
       - name: Render formula and push to juliopolycarpo/homebrew-tap
+        if: steps.current.outputs.newer == ''
         env:
           VERSION: ${{ needs.build.outputs.version }}
           DIST_REPOS_TOKEN: ${{ secrets.DIST_REPOS_TOKEN }}
@@ -659,7 +685,18 @@ jobs:
 
       - uses: $/.github/actions/setup-mango
 
+      - id: current
+        name: Check that no newer stable release is out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          source scripts/release/newer-stable-release.sh
+          newer="$(newer_stable_release "$VERSION")"
+          echo "newer=${newer}" >> "$GITHUB_OUTPUT"
+
       - name: Download the published checksums
+        if: steps.current.outputs.newer == ''
         # From the release, not from this run's build: a second dispatch for the
         # same tag builds other bytes, and the release keeps the first ones.
         env:
@@ -673,6 +710,7 @@ jobs:
             --signer-workflow "$REPO/.github/workflows/release.yml"
 
       - name: Render manifest and push to juliopolycarpo/scoop-bucket
+        if: steps.current.outputs.newer == ''
         env:
           VERSION: ${{ needs.build.outputs.version }}
           DIST_REPOS_TOKEN: ${{ secrets.DIST_REPOS_TOKEN }}
@@ -989,6 +1027,8 @@ jobs:
   verify-homebrew:
     name: Verify Homebrew install
     needs: [build, homebrew]
+    # The formula names another version when the homebrew job left it alone.
+    if: needs.homebrew.outputs.newer == ''
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
