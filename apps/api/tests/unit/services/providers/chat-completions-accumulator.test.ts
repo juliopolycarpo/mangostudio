@@ -122,6 +122,25 @@ describe('createChatCompletionsAccumulator', () => {
     ]);
   });
 
+  it.each<[string, Pick<ToolCallDelta, 'id' | 'index'>]>([
+    ['empty ids at index 0', { index: 0, id: '' }],
+    ['empty ids and no index', { id: '' }],
+    ['neither id nor index', {}],
+  ])('keeps parallel calls apart with %s', (_shape, shape) => {
+    const { completed } = completeToolCallChunks([
+      { ...shape, function: { name: 'read_file', arguments: '{"path":"a.txt"}' } },
+      { ...shape, function: { name: 'read_file', arguments: '{"path":' } },
+      // A name on every chunk, also the last one, does not open a call of its own.
+      { ...shape, function: { name: 'read_file', arguments: '"b.txt"}' } },
+      { ...shape, function: { name: 'read_file', arguments: '' } },
+    ]);
+
+    expect(completed.map(({ name, args }) => [name, args])).toEqual([
+      ['read_file', '{"path":"a.txt"}'],
+      ['read_file', '{"path":"b.txt"}'],
+    ]);
+  });
+
   it('gives a call that never carries an id one stable id', () => {
     const { startedCallIds, completed } = completeToolCallChunks([
       { index: 0, id: '', function: { name: 'read_file', arguments: '{"path":' } },

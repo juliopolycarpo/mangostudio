@@ -104,10 +104,7 @@ function addSingleToolCallDelta(
   const argsDelta = readToolArguments(toolCallDelta.function);
 
   const pending = findPendingToolCall(index, id, pendingToolCalls);
-  // The API sends the id once, but compatible servers fill it on every chunk:
-  // empty, repeated, or newly generated each time. Only an unseen id that comes
-  // with a tool name opens another call where one is already pending.
-  if (pending && !(id && id !== pending.callId && name)) {
+  if (pending && !opensAnotherCall(pending, id, name, argsDelta)) {
     if (name) pending.name = name;
     if (!argsDelta) return [];
     pending.argsStr += argsDelta;
@@ -125,6 +122,32 @@ function addSingleToolCallDelta(
   };
   pendingToolCalls.push(toolCall);
   return createStartedEvents(toolCall, argsDelta);
+}
+
+/**
+ * Whether a delta opens a call beside the pending one. The API sends the id once, but
+ * compatible servers fill it on every chunk: empty, repeated, or newly generated each
+ * time. So a tool name is required, and with it an unseen id, or, from a server that
+ * sends no ids, a pending call whose arguments are already complete.
+ */
+function opensAnotherCall(
+  pending: PendingToolCall,
+  id: string,
+  name: string,
+  argsDelta: string
+): boolean {
+  if (!name) return false;
+  if (id) return id !== pending.callId;
+  return (argsDelta !== '' || name !== pending.name) && isCompleteJson(pending.argsStr);
+}
+
+function isCompleteJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** The call a delta continues, unless its id and name open a new one. */
