@@ -48,7 +48,6 @@ type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<
 interface ChatGptOAuthSession extends OAuthSessionBase {
   connectorName: string;
   targetConnectorId?: string;
-  enabledModels: string[];
 }
 
 const sessions = createOAuthSessionStore<ChatGptOAuthSession>();
@@ -73,6 +72,10 @@ async function completeSession(
   const connectorId = session.targetConnectorId ?? randomUUID();
   await getChatGptTokenService().persistBundle(connectorId, bundle);
 
+  // Read now, not when the sign-in started: models may have changed since.
+  const existing = session.targetConnectorId
+    ? await getSecretMetadataById(session.targetConnectorId, session.userId)
+    : null;
   const timestamp = now();
   await upsertSecretMetadata({
     id: connectorId,
@@ -84,7 +87,7 @@ async function completeSession(
     updatedAt: timestamp,
     lastValidatedAt: timestamp,
     lastValidationError: null,
-    enabledModels: session.enabledModels,
+    enabledModels: existing ? parseStringArray(existing.enabledModels) : [],
     userId: session.userId,
     baseUrl: null,
   });
@@ -114,7 +117,6 @@ export async function startChatGptOAuth(
 
   const now = deps.now ?? (() => Date.now());
   let targetConnectorId: string | undefined;
-  let enabledModels: string[] = [];
 
   if (body.connectorId) {
     const connector = await getSecretMetadataById(body.connectorId, userId);
@@ -122,7 +124,6 @@ export async function startChatGptOAuth(
       throw new ConnectorNotFoundError();
     }
     targetConnectorId = connector.id;
-    enabledModels = parseStringArray(connector.enabledModels);
   }
 
   // Single active session per user: a stale pending session would otherwise
@@ -139,7 +140,6 @@ export async function startChatGptOAuth(
     userId,
     connectorName,
     targetConnectorId,
-    enabledModels,
     status: 'pending',
     expiresAt,
     loopback: startChatGptLoopbackServer({

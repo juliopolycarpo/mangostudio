@@ -128,6 +128,34 @@ export async function upsertSecretMetadata(input: SecretMetadataInput): Promise<
     .execute();
 }
 
+/** Outcome of the last credential check of a stored connector. */
+export interface SecretValidationOutcome {
+  validatedAt: number;
+  /** Error code of a failed check, or null when the credential works. */
+  error: string | null;
+}
+
+/**
+ * Records a credential check without touching the settings the user can change
+ * meanwhile. Returns false when the connector no longer exists.
+ */
+// Usage: await recordSecretValidation(id, { validatedAt: Date.now(), error: null });
+export async function recordSecretValidation(
+  id: string,
+  outcome: SecretValidationOutcome
+): Promise<boolean> {
+  const { numUpdatedRows } = await getDb()
+    .updateTable('secret_metadata')
+    .set({
+      updatedAt: outcome.validatedAt,
+      lastValidatedAt: outcome.validatedAt,
+      lastValidationError: outcome.error,
+    })
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  return numUpdatedRows > 0n;
+}
+
 /**
  * Deletes a connector metadata record.
  *
