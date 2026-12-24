@@ -23,6 +23,37 @@ use crate::file_identity::{ObjectIdentity, object_identity};
 pub(super) struct Observed {
     pub bytes: Vec<u8>,
     pub mtime_ms: f64,
+    /// See [`mode_of`].
+    pub mode: Option<u32>,
+}
+
+/// The permission bits a checkpoint records and an undo restores, set-ID and
+/// sticky included. `None` on Windows, which has none.
+pub(super) fn mode_of(metadata: &Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        Some(metadata.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
+}
+
+/// The permissions for a recorded [`mode_of`], or `None` where there is nothing to apply.
+fn permissions_of(mode: Option<u32>) -> Option<fs::Permissions> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        mode.map(|mode| fs::Permissions::from_mode(mode & 0o7777))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        None
+    }
 }
 
 /// Metadata needed by filesystem operations after a regular-file check.
@@ -325,6 +356,7 @@ pub(super) fn read(
     let after = file.metadata().map_err(io_error)?;
     let stable = before.len() == after.len() && mtime(&before) == mtime(&after);
     Ok(Observed {
+        mode: mode_of(&after),
         bytes,
         mtime_ms: if stable { mtime(&after) } else { f64::NAN },
     })
@@ -719,6 +751,10 @@ pub(super) enum CurrentContent<'a> {
 /// the path stopped holding `current`; [`is_destination_conflict`] recognizes
 /// that refusal.
 ///
+/// The file gets the recorded `mode`, and never holds the content under a wider
+/// one. Without a record a replaced file keeps its own permissions, and a new
+/// one gets what the umask allows.
+///
 /// A stream is copied in fixed memory and checked against the digest its
 /// caller verified, so a source that changed after verification is never
 /// published. Nothing is fsynced, matching the TypeScript durability contract.
@@ -729,17 +765,18 @@ pub(super) enum CurrentContent<'a> {
 /// ```ignore
 /// let mut staged = File::open(staged_path)?;
 /// let content = Payload::Stream { source: &mut staged, sha256: &verified_sha256 };
-/// restore(&policy, path, content, CurrentContent::Absent)?;
+/// restore(&policy, path, content, Some(0o600), CurrentContent::Absent)?;
 /// ```
 pub(super) fn restore(
     policy: &CompiledPolicy,
     path: &Path,
     content: Payload<'_>,
+    mode: Option<u32>,
     current: CurrentContent<'_>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
-        let mode = inspect_destination_in(dir, leaf, path, || {})?;
-        let destination = match (current, &mode) {
+        let found = inspect_destination_in(dir, leaf, path, || {})?;
+        let destination = match (current, &found) {
             (CurrentContent::Absent, None) => Destination::Absent(&NATIVE_NO_REPLACE),
             (CurrentContent::Sha256(sha256), Some(_)) => Destination::Holding(sha256),
             (CurrentContent::Absent, Some(_)) | (CurrentContent::Sha256(_), None) => {
@@ -748,7 +785,7 @@ pub(super) fn restore(
         };
         let replacement = Replacement {
             bytes: content,
-            mode,
+            mode: permissions_of(mode).or(found),
             destination,
             reread: Reread::for_policy(policy),
         };
@@ -1248,7 +1285,8 @@ fn publish_absent(
     {
         return Ok(None);
     }
-    let created = write_exclusive_in(dir, leaf, path, create_error, |created| {
+    let private = mode.is_some();
+    let created = write_exclusive_in(dir, leaf, path, private, create_error, |created| {
         if let Some(mode) = mode {
             created.set_permissions(mode)?;
         }
@@ -1264,17 +1302,29 @@ fn publish_absent(
 /// After a failed `write_content` the partial file is removed, so a retry does
 /// not find the name taken. A name seen to hold another file by then stays;
 /// [`remove_if_same_object`] says what that check cannot see.
+///
+/// A `private` file starts readable by its owner only, before `write_content`
+/// gives it its permissions: a handle somebody opened on the empty file would
+/// otherwise read the content later.
 fn write_exclusive_in(
     dir: &Dir,
     leaf: &Path,
     path: &Path,
+    private: bool,
     to_error: fn(std::io::Error) -> RemoteError,
     write_content: impl FnOnce(&mut File) -> std::io::Result<()>,
 ) -> Result<f64, RemoteError> {
-    let mut file = dir
-        .open_with(leaf, CapOpenOptions::new().write(true).create_new(true))
-        .map_err(to_error)?
-        .into_std();
+    let mut options = CapOpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use cap_std::fs::OpenOptionsExt as _;
+
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = dir.open_with(leaf, &options).map_err(to_error)?.into_std();
     match write_content(&mut file).and_then(|()| file.metadata()) {
         Ok(metadata) => Ok(mtime(&metadata)),
         Err(cause) if remove_if_same_object(dir, leaf, &file) => Err(to_error(cause)),
@@ -2879,7 +2929,13 @@ mod tests {
             return create_new(policy, path, bytes);
         }
         let sha256 = fs::read(path).ok().map(|content| sha256_hex(&content));
-        restore(policy, path, Payload::Bytes(bytes), as_current(&sha256))
+        restore(
+            policy,
+            path,
+            Payload::Bytes(bytes),
+            None,
+            as_current(&sha256),
+        )
     }
 
     fn write_atomic_stream(
@@ -2890,7 +2946,7 @@ mod tests {
     ) -> Result<f64, RemoteError> {
         let content = Payload::Stream { source, sha256 };
         let current = fs::read(path).ok().map(|content| sha256_hex(&content));
-        restore(policy, path, content, as_current(&current))
+        restore(policy, path, content, None, as_current(&current))
     }
 
     fn as_current(sha256: &Option<String>) -> CurrentContent<'_> {
@@ -4531,6 +4587,31 @@ mod tests {
         }
     }
 
+    /// Without a rename that refuses a taken name the content is written under the final name,
+    /// where anybody the empty file lets in could keep it open.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_exclusive_create_is_never_open_to_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = scratch_dir("fs-exclusive-private");
+        let path = root.join("secret");
+        for (label, policy) in write_policies(&root) {
+            with_write_parent(&policy, &path, |dir, leaf| {
+                write_exclusive_in(dir, leaf, &path, true, create_error, |file| {
+                    let mode = file.metadata()?.permissions().mode() & 0o777;
+                    assert_eq!(
+                        mode, 0o600,
+                        "{label}: expected mode 600 before the content | received: {mode:o}"
+                    );
+                    Ok(())
+                })
+            })
+            .unwrap();
+            fs::remove_file(&path).unwrap();
+        }
+    }
+
     #[test]
     fn failed_exclusive_create_removes_only_the_file_it_created() {
         let root = scratch_dir("fs-exclusive-cleanup");
@@ -4540,7 +4621,7 @@ mod tests {
         for (label, policy) in write_policies(&root) {
             let create = |write_content: &dyn Fn(&mut File) -> std::io::Result<()>| {
                 with_write_parent(&policy, &path, |dir, leaf| {
-                    write_exclusive_in(dir, leaf, &path, create_error, write_content)
+                    write_exclusive_in(dir, leaf, &path, false, create_error, write_content)
                 })
                 .expect_err("the content write fails")
             };

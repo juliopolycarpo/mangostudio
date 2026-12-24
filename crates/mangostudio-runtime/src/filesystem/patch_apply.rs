@@ -16,7 +16,7 @@ use super::{
     params::Mutation,
     patch::{self, V4aUpdateHunk},
     policy::CompiledPolicy,
-    service::{ResponseBudget, Service, run_locked, snapshot_record, stale_deletion},
+    service::{Before, ResponseBudget, Service, run_locked, snapshot_record, stale_deletion},
 };
 use crate::result_value::object;
 use crate::tool_argument::tool_argument;
@@ -66,6 +66,7 @@ enum PlannedOperation {
         input_path: String,
         resolved_path: PathBuf,
         source: Vec<u8>,
+        source_mode: Option<u32>,
     },
     Update {
         input_path: String,
@@ -73,6 +74,7 @@ enum PlannedOperation {
         move_to: Option<String>,
         resolved_move_to: Option<PathBuf>,
         source: Vec<u8>,
+        source_mode: Option<u32>,
         content: String,
         has_content_changes: bool,
         line_numbers_valid_through_line: u64,
@@ -155,20 +157,20 @@ fn plan_operation(
             input_path,
             resolved_path,
         } => {
-            let source =
-                read_patch_target(service, &policy, &mutation.chat_id, resolved_path, cancel)?
-                    .bytes;
+            let observed =
+                read_patch_target(service, &policy, &mutation.chat_id, resolved_path, cancel)?;
             if mutation.capture_snapshot {
                 super::service::snapshot_limit(
                     resolved_path,
-                    source.len() as u64,
+                    observed.bytes.len() as u64,
                     super::service::snapshot_limit_bytes(mutation.snapshot_max_bytes),
                 )?;
             }
             Ok(PlannedOperation::Delete {
                 input_path: input_path.clone(),
                 resolved_path: resolved_path.clone(),
-                source,
+                source_mode: observed.mode,
+                source: observed.bytes,
             })
         }
         PatchOperation::Update {
@@ -226,6 +228,7 @@ fn plan_operation(
                 resolved_path: resolved_path.clone(),
                 move_to: move_to.clone(),
                 resolved_move_to: resolved_move_to.clone(),
+                source_mode: observed.mode,
                 source: observed.bytes,
                 content,
                 has_content_changes: !hunks.is_empty(),
@@ -329,8 +332,14 @@ fn commit_steps<'a>(
                 Box::new(|| {
                     let written = io::sha256_hex(content.as_bytes());
                     let current = io::CurrentContent::Sha256(&written);
-                    io::restore(policy, resolved_path, io::Payload::Bytes(source), current)
-                        .map(drop)
+                    io::restore(
+                        policy,
+                        resolved_path,
+                        io::Payload::Bytes(source),
+                        None,
+                        current,
+                    )
+                    .map(drop)
                 }),
             ),
             PlannedOperation::Delete { .. }
@@ -468,6 +477,7 @@ fn revalidate_operations(
                 input_path: _,
                 resolved_path,
                 source,
+                ..
             }
             | PlannedOperation::Update {
                 input_path: _,
@@ -665,6 +675,7 @@ fn patch_report<'a>(
                 input_path,
                 resolved_path,
                 source,
+                source_mode,
             } => {
                 files.push(json!({"path":input_path,"op":"delete"}));
                 push_snapshot(
@@ -672,7 +683,10 @@ fn patch_report<'a>(
                     params,
                     resolved_path,
                     "delete",
-                    Some(source),
+                    Some(Before {
+                        bytes: source,
+                        mode: *source_mode,
+                    }),
                     None,
                     "absent",
                 );
@@ -683,9 +697,14 @@ fn patch_report<'a>(
                 move_to,
                 resolved_move_to,
                 source,
+                source_mode,
                 ..
             } => {
                 let sha256 = content_hash();
+                let before = Before {
+                    bytes: source,
+                    mode: *source_mode,
+                };
                 if let Some(moved_to) = move_to {
                     files.push(
                         json!({"path":input_path,"op":"move","movedTo":moved_to,"sha256":sha256}),
@@ -695,7 +714,7 @@ fn patch_report<'a>(
                         params,
                         resolved_path,
                         "move",
-                        Some(source),
+                        Some(before),
                         resolved_move_to.as_deref(),
                         hashes.moved.expect("committed move has a destination hash"),
                     );
@@ -706,7 +725,7 @@ fn patch_report<'a>(
                         params,
                         resolved_path,
                         "edit",
-                        Some(source),
+                        Some(before),
                         None,
                         sha256,
                     );
@@ -755,7 +774,7 @@ fn push_snapshot(
     params: &ApplyPatchParams,
     path: &Path,
     op: &str,
-    before: Option<&[u8]>,
+    before: Option<Before<'_>>,
     moved_to: Option<&Path>,
     after_hash: &str,
 ) {

@@ -194,6 +194,7 @@ async function buildRevertOperations(
           type: 'restore',
           path: row.path,
           ...(await restoreContent(target, row, uploadedIds)),
+          ...restoreMode(row),
         });
         break;
       case 'move':
@@ -203,6 +204,7 @@ async function buildRevertOperations(
           path: row.path,
           movedTo: row.movedTo,
           ...(await restoreContent(target, row, uploadedIds)),
+          ...restoreMode(row),
         });
         break;
       default:
@@ -210,6 +212,11 @@ async function buildRevertOperations(
     }
   }
   return operations;
+}
+
+/** The permissions to restore; none recorded leaves them to the runtime. */
+function restoreMode(row: FileCheckpointSelect): { readonly mode?: number } {
+  return row.beforeMode === null ? {} : { mode: row.beforeMode };
 }
 
 /**

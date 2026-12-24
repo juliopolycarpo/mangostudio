@@ -156,6 +156,8 @@ pub(super) enum SnapshotRevertOperation {
         content_base64: Option<String>,
         staged_id: Option<String>,
         hash: Option<String>,
+        /// Permission bits the file had; absent when the capture recorded none.
+        mode: Option<u32>,
     },
     Move {
         path: PathBuf,
@@ -163,5 +165,7 @@ pub(super) enum SnapshotRevertOperation {
         content_base64: Option<String>,
         staged_id: Option<String>,
         hash: Option<String>,
+        /// Permission bits the file had; absent when the capture recorded none.
+        mode: Option<u32>,
     },
 }

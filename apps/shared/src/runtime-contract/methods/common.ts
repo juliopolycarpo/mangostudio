@@ -69,6 +69,17 @@ export const RuntimeSnapshotMaxBytesSchema = Type.Integer({
 });
 
 /**
+ * POSIX permission bits of a file, set-ID and sticky included. Absent on
+ * Windows, which has none, and from a runtime that predates the member: a
+ * restored file then gets the default permissions of a new one.
+ */
+export const RuntimeFileModeSchema = Type.Integer({
+  minimum: 0,
+  maximum: 0o7777,
+  description: 'POSIX permission bits of the file, 0 to 4095.',
+});
+
+/**
  * What a path held before a mutation touched it, when the call asked for a snapshot.
  *
  * A small file's bytes ride inline as `contentBase64`. A larger one is staged on
@@ -82,6 +93,7 @@ export const RuntimeBeforeSnapshotSchema = Type.Object({
   hash: Type.Optional(Type.String()),
   sizeBytes: Type.Optional(Type.Integer({ minimum: 0 })),
   stagedId: Type.Optional(Type.String()),
+  mode: Type.Optional(RuntimeFileModeSchema),
 });
 export type RuntimeBeforeSnapshot = Static<typeof RuntimeBeforeSnapshotSchema>;
 

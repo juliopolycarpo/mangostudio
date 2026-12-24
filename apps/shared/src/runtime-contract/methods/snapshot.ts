@@ -12,7 +12,11 @@ import Type, { type Static } from 'typebox';
 
 import { ReadonlyArraySchema } from '../../schema-helpers';
 import { SNAPSHOT_CHUNK_MAX_BYTES } from '../limits';
-import { RuntimeAckResultSchema, RuntimeSnapshotMaxBytesSchema } from './common';
+import {
+  RuntimeAckResultSchema,
+  RuntimeFileModeSchema,
+  RuntimeSnapshotMaxBytesSchema,
+} from './common';
 
 /** Base64 length of {@link SNAPSHOT_CHUNK_MAX_BYTES} bytes, padding included. */
 const SNAPSHOT_CHUNK_MAX_BASE64_LENGTH = Math.ceil(SNAPSHOT_CHUNK_MAX_BYTES / 3) * 4;
@@ -98,6 +102,8 @@ const RuntimeRestoreContentFields = {
   contentBase64: Type.Optional(Type.String()),
   stagedId: Type.Optional(RuntimeStagedIdSchema),
   hash: Type.Optional(Type.String()),
+  /** Permissions for the restored file; a runtime that predates the member ignores it. */
+  mode: Type.Optional(RuntimeFileModeSchema),
 };
 
 export const RuntimeSnapshotRevertParamsSchema = Type.Object({

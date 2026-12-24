@@ -341,6 +341,20 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     expect(read('a.txt')).toBe('a-original\n');
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'gives a script the command deleted its permissions back',
+    async () => {
+      await initRepository({ 'deploy.sh': 'echo deploy\n' });
+      const path = join(workdir, 'deploy.sh');
+      chmodSync(path, 0o755);
+      await runBash('rm deploy.sh');
+
+      expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
+      const mode = lstatSync(path).mode & 0o777;
+      expect(mode, `expected mode 755 | received: ${mode.toString(8)}`).toBe(0o755);
+    }
+  );
+
   // The revert dialog warns about concurrent writers only for turns whose rows
   // came from a before/after comparison; a builtin-only turn has no such row.
   describe('includesShellCapture in the revert preview', () => {
