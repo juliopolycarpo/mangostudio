@@ -45,6 +45,21 @@ async function offeredTextModels(userId: string): Promise<string[]> {
   return (await getUnifiedModelCatalog(userId)).textModels.map((model) => model.modelId);
 }
 
+/** Syncs the OpenAI keys of a `config.toml` with this content, as listing connectors does. */
+async function syncConfigFile(userId: string, toml: string): Promise<void> {
+  const directory = mkdtempSync(join(tmpdir(), 'mango-config-key-'));
+  const tomlFilePath = join(directory, 'config.toml');
+  writeFileSync(tomlFilePath, toml);
+  try {
+    await createProviderSecretService(
+      { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
+      { tomlFilePath }
+    ).syncConfigFileConnectors(userId);
+  } finally {
+    removeFixtureDirSync({ role: 'config file', path: directory });
+  }
+}
+
 describe('updateConnectorModels', () => {
   const installProvider = useProviderOverride();
   let listingsCleared: number;
@@ -128,24 +143,38 @@ describe('updateConnectorModels', () => {
     const reader = await insertTestUser();
     const otherUser = await insertTestUser();
     const sharedId = `shared-deleted-by-hand-${reader.id}`;
-    const directory = mkdtempSync(join(tmpdir(), 'mango-config-key-'));
-    const tomlFilePath = join(directory, 'config.toml');
-    writeFileSync(tomlFilePath, '[openai_api_keys]\n');
     await insertSharedConnector(sharedId, [MODEL]);
     expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBe(sharedId);
     expect(await offeredTextModels(otherUser.id)).toContain(MODEL);
 
-    try {
-      await createProviderSecretService(
-        { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
-        { tomlFilePath }
-      ).syncConfigFileConnectors(reader.id);
-    } finally {
-      removeFixtureDirSync({ role: 'config file', path: directory });
-    }
+    await syncConfigFile(reader.id, '[openai_api_keys]\n');
 
     expect(await lifecycle.prepareRuntime(otherUser.id, MODEL)).toBeUndefined();
     expect(await offeredTextModels(otherUser.id)).not.toContain(MODEL);
+  });
+
+  it('lists the models of a key added to config.toml, for every user', async () => {
+    const reader = await insertTestUser();
+    const otherUser = await insertTestUser();
+    const listed = [LISTED_MODEL];
+    installProvider({
+      ...getProvider('openai'),
+      ...lifecycle,
+      listModels: () => Promise.resolve([...listed]),
+    });
+    await getUnifiedModelCatalog(otherUser.id);
+
+    listed.push({ ...LISTED_MODEL, modelId: 'model-of-the-added-key' });
+    await syncConfigFile(reader.id, '[openai_api_keys]\nadded-by-hand = "sk-live-added-by-hand"\n');
+
+    try {
+      const { discoveredTextModels } = await getUnifiedModelCatalog(otherUser.id);
+      expect(discoveredTextModels.map((model) => model.modelId)).toContain(
+        'model-of-the-added-key'
+      );
+    } finally {
+      await getDb().deleteFrom('secret_metadata').where('name', '=', 'added-by-hand').execute();
+    }
   });
 
   it("leaves other users' catalogs alone when a user's own connector changes", async () => {

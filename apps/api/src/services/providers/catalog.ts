@@ -417,10 +417,10 @@ export function createUnifiedModelCatalogService(
 const unifiedCatalogService = createUnifiedModelCatalogService();
 
 // Every user runs on the connectors of `config.toml`, so an edit there reaches
-// all of them, like a change to a shared connector in Settings.
+// all of them, like a shared connector added or removed in Settings.
 onConfigFileConnectorsChanged((provider) => {
   invalidateProviderRuntimeCache(provider);
-  unifiedCatalogService.recalculate();
+  unifiedCatalogService.invalidate();
 });
 
 export const getUnifiedModelCatalog =
