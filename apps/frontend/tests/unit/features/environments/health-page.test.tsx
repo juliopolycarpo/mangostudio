@@ -12,6 +12,7 @@ import { HealthPage } from '../../../../src/features/environments/components/Hea
 import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
+import { chooseOption } from '../../../support/harness/select';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { agentCliStatus, runtimeStatus, versionManagerStatus } from './fixtures';
 
@@ -210,6 +211,31 @@ describe('HealthPage', () => {
 
     expect(await screen.findByText(labels.health.empty)).toBeInTheDocument();
     expect(screen.queryByTestId('health-list')).toBeNull();
+  });
+
+  it('offers to connect a machine that is away, without probing it', async () => {
+    installHealthScenario();
+    const away = localEnvironment({
+      id: 'ubuntu',
+      name: 'Ubuntu',
+      transportKind: 'ssh',
+      virtual: false,
+      status: { state: 'disconnected' },
+    });
+    scenario.respondWithJson('GET', '/api/environments', { body: [LOCAL, away] });
+
+    await renderWithRouter(<HealthPage />);
+    await screen.findAllByTestId('health-entry');
+    await chooseOption(labels.scope.label, 'Ubuntu');
+
+    const notice = await screen.findByTestId('environment-scope-notice');
+    expect(notice).toHaveAttribute('data-reason', 'disconnected');
+    expect(within(notice).getByRole('button', { name: labels.scope.connect })).toBeEnabled();
+    expect(screen.queryByTestId('environments-loading')).toBeNull();
+    const probes = scenario.fetchMock.mock.calls
+      .map(([input]) => (input instanceof Request ? input.url : input.toString()))
+      .filter((url) => url.includes('environmentId=ubuntu'));
+    expect(probes).toEqual([]);
   });
 
   it('says findings may be missing when one of its sources fails', async () => {
