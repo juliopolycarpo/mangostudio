@@ -75,8 +75,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    env:
-      DATABASE_PATH: /tmp/mangostudio-test.sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,9 +100,6 @@ jobs:
         with:
           name: ${{ inputs.timings_artifact }}
           path: .mango/artifacts/timings
-
-      - name: Run database migrations
-        run: bun run --filter @mangostudio/api migrate
 
       # Local is the Rust runtime the hub spawns, so every shard needs the
       # binary. Built once for the run by local-runtime.yml rather than here:
