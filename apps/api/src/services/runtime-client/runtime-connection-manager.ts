@@ -361,6 +361,17 @@ function retryDeadline(failureCount: number, errorCode: RuntimeErrorCode, dialIn
   return Date.now() + delay;
 }
 
+/**
+ * What a caller joins instead of opening a connection: the attempt in flight,
+ * else the live connection. The attempt comes first because it installs its
+ * connection before it has read which agents the runtime hosts.
+ */
+function joinableClient(
+  entry: RuntimeConnectionEntry | undefined
+): Promise<RuntimeClient> | RuntimeClient | undefined {
+  return entry?.connecting ?? entry?.connection?.client;
+}
+
 function describeBackoff(environmentId: string, entry: RuntimeConnectionEntry): string {
   if (entry.retryAfterMs === Number.POSITIVE_INFINITY) {
     return `Environment "${environmentId}" stopped retrying after ${entry.failureCount} failed connection attempt(s). Reconnect it once the cause is fixed.`;
@@ -587,8 +598,8 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const key = connectionKey(userId, environmentId);
     const entry = this.#entries.get(key);
-    if (entry?.connection) return entry.connection.client;
-    if (entry?.connecting) return await entry.connecting;
+    const joinable = joinableClient(entry);
+    if (joinable) return await joinable;
     return await this.connect(userId, environmentId);
   }
 
@@ -607,9 +618,8 @@ export class RuntimeConnectionManager {
    */
   async getExistingClient(userId: string, environmentId: string): Promise<RuntimeClient> {
     this.#assertRunning(userId, environmentId);
-    const entry = this.#entries.get(connectionKey(userId, environmentId));
-    if (entry?.connection) return entry.connection.client;
-    if (entry?.connecting) return await entry.connecting;
+    const joinable = joinableClient(this.#entries.get(connectionKey(userId, environmentId)));
+    if (joinable) return await joinable;
     throw unavailable(
       `Environment "${environmentId}" has no live connection; expected one opened by a user or another caller.`
     );
@@ -628,8 +638,8 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const key = connectionKey(userId, environmentId);
     const current = this.#entries.get(key);
-    if (current?.connection) return current.connection.client;
-    if (current?.connecting) return await current.connecting;
+    const joinable = joinableClient(current);
+    if (joinable) return await joinable;
     // Still synchronous with the caller here; the chain below loses it.
     const requestedBy = new Error('runtime connect requested');
 
