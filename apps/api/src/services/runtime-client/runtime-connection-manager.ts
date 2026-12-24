@@ -876,7 +876,6 @@ export class RuntimeConnectionManager {
     // The runtime is here; whatever the hub was still doing to reach it — a
     // pull, a provision — is now work towards a connection nobody needs.
     const supersededAbort = entry.abort;
-    entry.connecting = undefined;
     entry.status = { state: 'connecting', ...this.#cachedPeer(entry) };
     const abort = new AbortController();
     entry.abort = abort;
@@ -905,23 +904,28 @@ export class RuntimeConnectionManager {
       },
       'superseded'
     );
+    const adopting = raceAgainstAbort(opening, abort.signal, () => abort.signal.reason)
+      .then(() => this.#readHostedAgents(entry, revision, userId, environmentId))
+      .catch((error: unknown) => {
+        if (entry.revision === revision) {
+          entry.status = { state: 'disconnected', ...this.#cachedPeer(entry) };
+          this.#publish(userId);
+        }
+        throw normalizeUnavailable(error);
+      })
+      .finally(() => {
+        if (entry.connecting === adopting) entry.connecting = undefined;
+        if (entry.abort === abort) entry.abort = undefined;
+      });
+    // A caller that needs the runtime now joins this attempt. Dialing instead
+    // would supersede it, and the runtime does not dial in again after that.
+    entry.connecting = adopting;
     // Register the replacement before either callback can request shutdown.
     if (superseded) void this.#closeConnection(entry, superseded, 'superseded');
     supersededAbort?.abort(unavailable('Runtime connection was closed.'));
     this.#publish(userId);
 
-    try {
-      await raceAgainstAbort(opening, abort.signal, () => abort.signal.reason);
-      return await this.#readHostedAgents(entry, revision, userId, environmentId);
-    } catch (error) {
-      if (entry.revision === revision) {
-        entry.status = { state: 'disconnected', ...this.#cachedPeer(entry) };
-        this.#publish(userId);
-      }
-      throw normalizeUnavailable(error);
-    } finally {
-      if (entry.abort === abort) entry.abort = undefined;
-    }
+    return await adopting;
   }
 
   /**
