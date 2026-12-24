@@ -685,8 +685,7 @@ fn replace_atomic(
     payload: Payload<'_>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
-        let check = WritableCheck::for_policy(policy);
-        let mode = inspect_destination_in(dir, leaf, path, check, || {})?;
+        let mode = inspect_destination_in(dir, leaf, path, || {})?;
         let temp = temporary_name()?;
         let replacement = Replacement {
             bytes: payload,
@@ -797,7 +796,7 @@ pub(super) fn write_atomic_if_unchanged(
         let Some(identity) = matching_destination_identity_in(dir, leaf, expected)? else {
             return Err(destination_changed_error(path));
         };
-        let mode = inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, || {})?;
+        let mode = inspect_destination_in(dir, leaf, path, || {})?;
         let temp = temporary_name()?;
         write_replacement_in(
             dir,
@@ -885,65 +884,7 @@ fn inspect_destination_bound_after_metadata(
     path: &Path,
     after_metadata: impl FnOnce(),
 ) -> Result<Option<fs::Permissions>, RemoteError> {
-    parent.with_parent(|dir, leaf| {
-        inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, after_metadata)
-    })
-}
-
-/// How an overwrite finds out that the current file may be written.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WritableCheck {
-    /// Opens the file for writing without following a link, so the answer and
-    /// the preserved mode come from one object even if the name is swapped.
-    OpenHandle,
-    /// Asks for write permission by name. The replacement never writes through
-    /// the current file, and Linux refuses to open a running executable for
-    /// writing, so without a policy to enforce the open would only stop a
-    /// restore that the rename can do.
-    Permission,
-}
-
-impl WritableCheck {
-    fn for_policy(policy: &CompiledPolicy) -> Self {
-        if policy.is_unrestricted() {
-            Self::Permission
-        } else {
-            Self::OpenHandle
-        }
-    }
-}
-
-/// The permissions a replacement gives its new file. They are `std` ones
-/// because those carry every Windows attribute (hidden, system, not indexed),
-/// where the cap-std type keeps only read-only.
-#[cfg(not(windows))]
-fn permissions_by_name(
-    _dir: &Dir,
-    _leaf: &Path,
-    metadata: &cap_std::fs::Metadata,
-) -> std::io::Result<fs::Permissions> {
-    use cap_std::fs::PermissionsExt as _;
-    use std::os::unix::fs::PermissionsExt as _;
-
-    Ok(fs::Permissions::from_mode(metadata.permissions().mode()))
-}
-
-/// See the Unix version. An open that asks only for attributes never conflicts
-/// with how another process shares the file.
-#[cfg(windows)]
-fn permissions_by_name(
-    dir: &Dir,
-    leaf: &Path,
-    _metadata: &cap_std::fs::Metadata,
-) -> std::io::Result<fs::Permissions> {
-    use cap_std::fs::OpenOptionsExt as _;
-    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
-
-    let mut options = CapOpenOptions::new();
-    options.access_mode(FILE_READ_ATTRIBUTES);
-    options.follow(FollowSymlinks::No);
-    let file = dir.open_with(leaf, &options)?.into_std();
-    Ok(file.metadata()?.permissions())
+    parent.with_parent(|dir, leaf| inspect_destination_in(dir, leaf, path, after_metadata))
 }
 
 fn mode_allows_writing(permissions: &fs::Permissions) -> bool {
@@ -958,25 +899,10 @@ fn mode_allows_writing(permissions: &fs::Permissions) -> bool {
     }
 }
 
-#[cfg(unix)]
-fn access_allows_writing(dir: &Dir, leaf: &Path) -> bool {
-    use nix::fcntl::AtFlags;
-    use nix::unistd::{AccessFlags, faccessat};
-
-    faccessat(dir, leaf, AccessFlags::W_OK, AtFlags::empty()).is_ok()
-}
-
-/// The read-only attribute in [`mode_allows_writing`] is the whole check here.
-#[cfg(not(unix))]
-fn access_allows_writing(_dir: &Dir, _leaf: &Path) -> bool {
-    true
-}
-
 fn inspect_destination_in(
     dir: &cap_std::fs::Dir,
     leaf: &Path,
     path: &Path,
-    check: WritableCheck,
     after_metadata: impl FnOnce(),
 ) -> Result<Option<fs::Permissions>, RemoteError> {
     let metadata = match dir.symlink_metadata(leaf) {
@@ -993,13 +919,6 @@ fn inspect_destination_in(
             path.display()
         )));
     }
-    if check == WritableCheck::Permission {
-        let permissions = permissions_by_name(dir, leaf, &metadata).map_err(io_error)?;
-        if !mode_allows_writing(&permissions) || !access_allows_writing(dir, leaf) {
-            return Err(not_writable_error(path));
-        }
-        return Ok(Some(permissions));
-    }
     after_metadata();
     let file = open_write_probe(dir, leaf, path)?.into_std();
     let metadata = file.metadata().map_err(io_error)?;
@@ -1012,6 +931,8 @@ fn inspect_destination_in(
     if !mode_allows_writing(&metadata.permissions()) {
         return Err(not_writable_error(path));
     }
+    // `std` permissions carry every Windows attribute (hidden, system, not
+    // indexed), where the cap-std type keeps only read-only.
     Ok(Some(metadata.permissions()))
 }
 
@@ -1051,6 +972,44 @@ fn not_writable_error(path: &Path) -> RemoteError {
     ))
 }
 
+/// Whether a write open was refused only because the file is in use. The host
+/// checks permission first, so this file may be written; and a replacement
+/// renames over the name, which does not need the file to be free.
+#[cfg(not(windows))]
+fn is_in_use(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::ExecutableFileBusy
+}
+
+/// See the Unix version. Windows refuses when another handle does not share
+/// writing; if that handle does not share deletion either, the rename fails.
+#[cfg(windows)]
+fn is_in_use(error: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+
+    error.raw_os_error() == Some(ERROR_SHARING_VIOLATION.cast_signed())
+}
+
+/// No-follow options for a handle that serves only to read metadata.
+#[cfg(not(windows))]
+fn metadata_nofollow_options() -> CapOpenOptions {
+    read_nofollow_options()
+}
+
+/// See the Unix version. Asking only for attributes never conflicts with how
+/// another process shares the file.
+#[cfg(windows)]
+fn metadata_nofollow_options() -> CapOpenOptions {
+    use cap_std::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+
+    let mut options = read_nofollow_options();
+    options.access_mode(FILE_READ_ATTRIBUTES);
+    options
+}
+
+/// Opens the current file for writing to learn whether that is allowed. The
+/// caller only reads metadata from the handle, so the answer and the preserved
+/// mode come from one object even if the name is swapped.
 fn open_write_probe(
     dir: &cap_std::fs::Dir,
     leaf: &Path,
@@ -1067,6 +1026,12 @@ fn open_write_probe(
         options.custom_flags(nix::libc::O_NONBLOCK);
     }
     dir.open_with(leaf, &options)
+        .or_else(|error| {
+            if is_in_use(&error) {
+                return dir.open_with(leaf, &metadata_nofollow_options());
+            }
+            Err(error)
+        })
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::TooManyLinks {
                 return path_error(format!(
@@ -4905,28 +4870,75 @@ mod tests {
     /// executable although it refuses to open one for writing.
     #[cfg(target_os = "linux")]
     #[test]
-    fn unrestricted_replacement_restores_a_running_executable() {
+    fn replacement_restores_a_running_executable_but_not_a_read_only_one() {
+        use std::os::unix::fs::PermissionsExt as _;
+
         let root = scratch_dir("fs-write-running-executable");
-        // A multi-call binary picks its program from this name.
-        let program = root.join("sleep");
-        fs::copy("/bin/sleep", &program).unwrap();
-        let mut running = std::process::Command::new(&program)
-            .arg("60")
-            .spawn()
-            .unwrap();
-        let open_error = OpenOptions::new().write(true).open(&program).err();
+        for (label, policy) in write_policies(&root) {
+            // A multi-call binary picks its program from this name.
+            let program = root.join(label).join("sleep");
+            fs::create_dir(program.parent().unwrap()).unwrap();
+            fs::copy("/bin/sleep", &program).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let mut running = std::process::Command::new(&program)
+                .arg("60")
+                .spawn()
+                .unwrap();
+            let open_error = OpenOptions::new().write(true).open(&program).err();
 
-        let result = write_atomic(&unrestricted(), &program, b"restored", false);
-        running.kill().unwrap();
-        running.wait().unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o555)).unwrap();
+            let read_only = write_atomic(&policy, &program, b"refused", false);
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let writable = write_atomic(&policy, &program, b"restored", false);
+            running.kill().unwrap();
+            running.wait().unwrap();
 
-        assert_eq!(
-            open_error.map(|error| error.kind()),
-            Some(std::io::ErrorKind::ExecutableFileBusy),
-            "the fixture must be a running executable"
-        );
-        result.unwrap();
-        assert_eq!(fs::read(&program).unwrap(), b"restored");
+            assert_eq!(
+                open_error.map(|error| error.kind()),
+                Some(std::io::ErrorKind::ExecutableFileBusy),
+                "the fixture must be a running executable"
+            );
+            assert_eq!(
+                read_only.expect_err("mode 0555 is not writable").message,
+                not_writable_error(&program).message,
+                "{label} policy"
+            );
+            writable.unwrap_or_else(|error| panic!("{label} policy: {error:?}"));
+            assert_eq!(fs::read(&program).unwrap(), b"restored", "{label} policy");
+            assert_eq!(
+                fs::metadata(&program).unwrap().permissions().mode() & 0o777,
+                0o755,
+                "{label} policy"
+            );
+        }
+    }
+
+    /// Windows' counterpart: another process reads the file without sharing
+    /// writing, which stops a write open but not a rename over the name.
+    #[cfg(windows)]
+    #[test]
+    fn replacement_works_while_a_reader_does_not_share_writing() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+
+        let root = scratch_dir("fs-write-reader-without-write-sharing");
+        for (label, policy) in write_policies(&root) {
+            let path = root.join(label);
+            fs::write(&path, b"before").unwrap();
+            let _reader = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .open(&path)
+                .unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .expect_err("the fixture must refuse a write open");
+
+            write_atomic(&policy, &path, b"replaced", false)
+                .unwrap_or_else(|error| panic!("{label} policy: {error:?}"));
+            assert_eq!(fs::read(&path).unwrap(), b"replaced", "{label} policy");
+        }
     }
 
     /// A formatter or a watcher may save the file as soon as it appears.
