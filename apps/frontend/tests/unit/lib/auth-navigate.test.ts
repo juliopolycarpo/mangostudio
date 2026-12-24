@@ -132,4 +132,30 @@ describe('scheduleLoginRedirect', () => {
     await advanceTimersByTimeAsync(100);
     expect(navigate).toHaveBeenCalledTimes(1);
   });
+
+  it('reads the session again before it navigates, once per burst', async () => {
+    const { scheduleLoginRedirect, setAuthNavigate } = await loadModule();
+    const order: string[] = [];
+    let finishRefresh: () => void = () => undefined;
+    setAuthNavigate(
+      () => order.push('navigate'),
+      () => {
+        order.push('refresh');
+        return new Promise<void>((resolve) => {
+          finishRefresh = resolve;
+        });
+      }
+    );
+
+    scheduleLoginRedirect();
+    await advanceTimersByTimeAsync(100);
+    // Another request is refused while the session is being read.
+    scheduleLoginRedirect();
+    await advanceTimersByTimeAsync(100);
+    expect(order, 'steps before the session is known').toEqual(['refresh']);
+
+    finishRefresh();
+    await advanceTimersByTimeAsync(0);
+    expect(order, 'steps in all').toEqual(['refresh', 'navigate']);
+  });
 });

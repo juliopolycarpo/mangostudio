@@ -23,11 +23,14 @@ import '@xterm/xterm/css/xterm.css';
 // alongside the session request instead of after it.
 void preloadStartupLocale();
 
-setAuthNavigate(() => {
-  void router.navigate({ to: '/login' }).catch((error) => {
-    console.error('Failed to navigate to login:', error);
-  });
-});
+setAuthNavigate(
+  () => {
+    void router.navigate({ to: '/login' }).catch((error) => {
+      console.error('Failed to navigate to login:', error);
+    });
+  },
+  () => authClient.$store.atoms.session.get().refetch()
+);
 
 function App() {
   const { data: session, isPending } = authClient.useSession();
