@@ -436,6 +436,46 @@ describe('Runtime connection teardown ownership', () => {
     expect(await attempt).toMatchObject({ code: 'UNAVAILABLE' });
   });
 
+  it('joins an adoption still opening instead of starting a connect that ends it', async () => {
+    const dialer = new DeferredConnector();
+    dialer.opening.reject(new Error('expected nobody to dial while a runtime is dialing in'));
+    dialer.opening.promise.catch(() => undefined);
+    const manager = managerWith(dialer);
+    const inbound = new DeferredConnector();
+    const connection = closedConnection();
+    const adoption = manager.adopt('user-1', 'devbox', inbound.open).catch(failure);
+    await inbound.started.promise;
+
+    const callers = [
+      manager.getClient('user-1', 'devbox').catch(failure),
+      manager.getExistingClient('user-1', 'devbox').catch(failure),
+      manager.connect('user-1', 'devbox', { force: true }).catch(failure),
+    ];
+    await nextTurn();
+    inbound.opening.resolve(connection);
+
+    expect(await adoption, '(adoption): expected the dialed-in client | received a refusal').toBe(
+      connection.client
+    );
+    expect(await Promise.all(callers)).toEqual(callers.map(() => connection.client));
+    expect(dialer.opens, `expected hub dials: 0 | received: ${dialer.opens}`).toBe(0);
+    expect(connection.closeCalls, 'expected the dialed-in socket to stay open').toBe(0);
+    await manager.shutdown();
+  });
+
+  it('dials again after a failed adoption instead of joining it', async () => {
+    const dialer = new DeferredConnector();
+    const manager = managerWith(dialer);
+    const inbound = new DeferredConnector();
+    inbound.opening.reject(new Error('handshake refused'));
+    await manager.adopt('user-1', 'devbox', inbound.open).catch(failure);
+
+    const dialed = closedConnection();
+    dialer.opening.resolve(dialed);
+    expect(await manager.connect('user-1', 'devbox', { force: true })).toBe(dialed.client);
+    await manager.shutdown();
+  });
+
   it('awaits a superseded connection still closing when its replacement is released', async () => {
     const connector = new DeferredConnector();
     const connection = new DeferredConnection();

@@ -1598,6 +1598,42 @@ describe('RuntimeConnectionManager', () => {
       expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
     });
 
+    it.each(['connect', 'adopt'] as const)(
+      'holds a second caller until the read is done, during %s',
+      async (opener) => {
+        const answer = Promise.withResolvers<RuntimeHealthReport>();
+        const asked = Promise.withResolvers<void>();
+        const probe = healthProbe(HELLO, () => {
+          asked.resolve();
+          return answer.promise;
+        });
+        const manager = managerOver(probe);
+        const first =
+          opener === 'connect'
+            ? manager.connect('user-1', 'devbox')
+            : manager.adopt('user-1', 'devbox', () =>
+                Promise.resolve({ client: probe.client, close: () => undefined })
+              );
+        await asked.promise;
+
+        const early: string[] = [];
+        const callers = [
+          manager.getClient('user-1', 'devbox').then(() => early.push('getClient')),
+          manager.getExistingClient('user-1', 'devbox').then(() => early.push('getExistingClient')),
+          manager.connect('user-1', 'devbox').then(() => early.push('connect')),
+        ];
+        await new Promise((resolve) => setImmediate(resolve));
+        const received = early.join(', ') || 'none';
+        answer.reject(new RemoteError('TIMEOUT', 'no answer'));
+        await Promise.all([first, ...callers]);
+
+        expect(
+          received,
+          `(${opener}): expected callers answered before the hosted-agent read: none | received: ${received}`
+        ).toBe('none');
+      }
+    );
+
     it('asks once per connection, not once per caller', async () => {
       const probe = healthProbe(HELLO);
       const manager = managerOver(probe);
