@@ -23,10 +23,8 @@ import { useScratchDirs } from './support/scratch-dirs';
 
 // A fixture plan creates up to two platform archives and one frontend archive.
 // The serial/parallel comparison executes that plan twice in one test body.
-const ARCHIVE_OPERATION_TIMEOUT_MS = 3 * FIXTURE_COMMAND_TIMEOUT_MS;
-const ARCHIVE_TEST_TIMEOUT_MS =
-  2 * (ARCHIVE_OPERATION_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS) + 5_000;
-const commands = new FixtureCommands(undefined, ARCHIVE_OPERATION_TIMEOUT_MS);
+const ARCHIVE_TEST_TIMEOUT_MS = 2 * (FIXTURE_COMMAND_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS) + 5_000;
+const commands = new FixtureCommands();
 
 async function runArchiveFixture(operation: 'archive' | 'extract', input: unknown): Promise<void> {
   const result = await commands.run(

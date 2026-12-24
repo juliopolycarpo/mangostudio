@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from 'bun:test';
 import {
   cpSync,
   existsSync,
@@ -20,6 +28,10 @@ import { countCircularDeps } from '../qa-gate/collect/circular';
 import { runCapture } from '../qa-gate/collect/support';
 import { canonicalPath } from './support/canonical-path';
 import { readText } from './support/read-text';
+
+// These cases start the real scanner and check up to three times each: 2 to 7 s on a quiet
+// machine, over the lane's 15 s on an overloaded one. The limit covers this file only.
+setDefaultTimeout(60_000);
 
 const WORKSPACES = ['apps/api', 'apps/frontend', 'apps/shared', 'packages/protocol'];
 const NO_IMPORT_CYCLES = 'import/no-cycle';
@@ -995,7 +1007,7 @@ describe('import cycle checks', () => {
     expectCheck(required, 'fail', 'workspace check with an ignored type cycle');
     const direct = await countCycles(root, ['api-alias']);
     expectCycleCount(direct, 1, 'QA scan through a directory alias', required.output);
-  }, 30_000);
+  });
 
   test('excludes generated build trees and resolved imports into them', async () => {
     const root = createFixture();
