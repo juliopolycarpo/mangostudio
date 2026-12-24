@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { UpdateChatBody } from '@mangostudio/shared/chat';
+import { en } from '@mangostudio/shared/i18n';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import type { ChatWithContext } from '../../../src/features/chat/queries';
-import { act, renderHook, waitFor } from '../../support/harness/render';
+import { act, renderHook, screen, waitFor } from '../../support/harness/render';
 
 void mock.module('../../../src/features/settings/agents/queries', () => ({
   agentSettingsKeys: { all: ['agent-settings'] },
@@ -301,7 +302,7 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
     expect(result.current.selectedAgentId).toBe('explore');
   });
 
-  it('returns the effective agent selection, falling back after a rejected persist', async () => {
+  it('returns no selection to run on after a rejected persist, and says it was not saved', async () => {
     const rejectingUpdateChatRunner = jest.fn(() => Promise.reject(new Error('nope')));
     const { result } = renderHook(
       (props: SelectionProps) =>
@@ -320,15 +321,16 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
 
     act(() => result.current.setRunnerAgentId('explore'));
 
-    let selection: { agentId: string; agentName?: string } | undefined;
+    let selection: Awaited<ReturnType<typeof result.current.bindNewChat>> | undefined;
     await act(async () => {
       selection = await result.current.bindNewChat('chat-new');
     });
 
-    // The persist failed, so the turn must run as the agent the chat actually
-    // stores — not the optimistic pick `getAgentSelection` would otherwise
-    // have kept reading from a stale closure.
-    expect(selection).toEqual({ agentId: 'default', agentName: undefined });
+    // The chat holds the default agent, which is not the one the user chose, so
+    // the caller gets nothing to start a turn on.
+    expect(selection).toBeNull();
+    expect(screen.getByText(en.chat.runnerChangeFailed)).toBeInTheDocument();
+    expect(updateChatWorkdir).toHaveBeenCalledWith('chat-new', '/srv/projects/default');
   });
 
   it('persists the permissions picked before any chat existed', async () => {
@@ -389,10 +391,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       result.current.setRunnerPermissions({ level: 'full-access', routing: 'auto-review' })
     );
     await act(async () => {
-      await result.current.bindNewChat('chat-new');
+      expect(await result.current.bindNewChat('chat-new')).toBeNull();
     });
 
     expect(rejecting).toHaveBeenCalled();
+    expect(screen.getByText(en.chat.permissionsChangeFailed)).toBeInTheDocument();
     expect(result.current.runnerPermissions).not.toEqual({
       level: 'full-access',
       routing: 'auto-review',
@@ -540,7 +543,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     act(() => result.current.setRunnerTarget('codex'));
 
     let waited = false;
-    const pending = result.current.whenRunnerPersisted().then(() => {
+    const pending = result.current.whenRunnerPersisted(CHAT.id).then(() => {
       waited = true;
     });
     await Promise.resolve();
@@ -560,7 +563,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     const updateChatRunner = jest.fn(() => Promise.resolve());
     const { result } = renderSelection(updateChatRunner);
 
-    await expect(result.current.whenRunnerPersisted()).resolves.toBeUndefined();
+    await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(true);
     expect(updateChatRunner).not.toHaveBeenCalled();
   });
 
@@ -574,7 +577,7 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
     // The rejection's `.catch` handler updates state, so the wait for it has
     // to sit inside `act`, not around it.
     await act(async () => {
-      await expect(result.current.whenRunnerPersisted()).resolves.toBeUndefined();
+      await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(false);
     });
     await waitFor(() =>
       expect(result.current.runner).toEqual({
@@ -582,6 +585,9 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
         agentId: 'default',
       })
     );
+    // The refusal belonged to the send that waited for it.
+    await expect(result.current.whenRunnerPersisted(CHAT.id)).resolves.toBe(true);
+    expect(screen.getAllByText(en.chat.runnerChangeFailed)).toHaveLength(1);
   });
 });
 
@@ -592,12 +598,16 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
 class FakeStoredChat {
   record: ChatWithContext = { ...CHAT, workdir: '/srv/projects/bound' };
   readonly received: UpdateChatBody[] = [];
-  private readonly answers: Array<() => void> = [];
+  private readonly answers: Array<(refused: boolean) => void> = [];
 
   readonly updateChat = (_chatId: string, updates: UpdateChatBody): Promise<void> => {
     this.received.push(updates);
-    return new Promise((resolve) => {
-      this.answers.push(() => {
+    return new Promise((resolve, reject) => {
+      this.answers.push((refused) => {
+        if (refused) {
+          reject(new Error('refused'));
+          return;
+        }
         this.record = { ...this.record, ...updates };
         resolve();
       });
@@ -605,11 +615,11 @@ class FakeStoredChat {
   };
 
   /** Answers the oldest open write and lets its settling reach the hook. */
-  async answerNext(): Promise<void> {
+  async answerNext({ refused = false } = {}): Promise<void> {
     const answer = this.answers.shift();
     if (!answer) throw new Error('(chat write): expected an open write | received: none');
     await act(async () => {
-      answer();
+      answer(refused);
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -675,7 +685,7 @@ describe('useRunnerSelection stored selection', () => {
 
     act(() => result.current.setRunnerPermissions(READ_ONLY));
     let permissionsAtSend: unknown = 'not sent';
-    const send = result.current.whenRunnerPersisted().then(() => {
+    const send = result.current.whenRunnerPersisted(CHAT.id).then(() => {
       permissionsAtSend = stored.record.runnerPermissions;
     });
     // Room for a send that does not wait to go out first.
@@ -685,5 +695,36 @@ describe('useRunnerSelection stored selection', () => {
     await stored.answerNext();
     await send;
     expect(permissionsAtSend).toEqual(READ_ONLY);
+  });
+
+  // Stricter permissions, then another runner: the last write alone would say "stored".
+  it('stops a send for a refused permission change although a later runner change was stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerTarget('codex'));
+    const mayRun = result.current.whenRunnerPersisted(CHAT.id);
+    const otherChatMayRun = result.current.whenRunnerPersisted('chat-elsewhere');
+    await stored.answerNext({ refused: true });
+    await stored.answerNext();
+
+    expect(await mayRun).toBe(false);
+    expect(await otherChatMayRun).toBe(true);
+    expect(screen.getByText(en.chat.permissionsChangeFailed)).toBeInTheDocument();
+  });
+
+  it('lets a send go when the choice after a refused one was stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(FULL_ACCESS));
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    const mayRun = result.current.whenRunnerPersisted(CHAT.id);
+    await stored.answerNext({ refused: true });
+    await stored.answerNext();
+
+    expect(await mayRun).toBe(true);
+    expect(stored.record.runnerPermissions).toEqual(READ_ONLY);
   });
 });

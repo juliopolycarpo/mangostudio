@@ -40,7 +40,7 @@ function ChatRoute() {
   return (
     <ChatPage
       chatId={app.currentChatId}
-      onSubmit={(prompt, attachmentIds) => void app.handleSubmit(prompt, attachmentIds)}
+      onSubmit={(prompt, attachmentIds) => app.handleSubmit(prompt, attachmentIds)}
       disabled={app.isGenerating}
       isGenerating={app.isGenerating}
       onStop={app.handleStop}
@@ -111,7 +111,7 @@ function ChatRoute() {
       onRestrictToolsToWorkdirOverrideChange={
         app.currentChatId
           ? (restrictToolsToWorkdir) =>
-              app.updateChat(app.currentChatId as string, { restrictToolsToWorkdir })
+              app.handleChangeToolRestriction(app.currentChatId as string, restrictToolsToWorkdir)
           : undefined
       }
       onResumeInterruptedTurn={app.handleResumeInterruptedTurn}

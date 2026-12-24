@@ -63,10 +63,10 @@ export function useAppState() {
   // when the callback was created.
   //
   // This is the *selected* runner, which is what the turn header should name
-  // while the turn streams. It can be ahead of the stored one — the selector
-  // writes optimistically — but only a write that is then rejected leaves the
-  // two permanently disagreeing; `whenRunnerPersisted` settles the rest before
-  // the stream opens, so the hub dispatches on the runner shown here.
+  // while the turn streams. It can be ahead of the stored one, because the
+  // selector writes optimistically. `whenRunnerPersisted` settles that before the
+  // stream opens, and a refused write stops the send, so the hub dispatches on
+  // the runner shown here.
   const runnerRef = useRef(runnerSelection.runner);
   runnerRef.current = runnerSelection.runner;
   const getExternalRunnerTargetId = useCallback(() => {
@@ -157,6 +157,7 @@ export function useAppState() {
     handleNewChat: chatActions.handleNewChat,
     handleRenameChat: chatActions.handleRenameChat,
     handleChangeChatModel: chatActions.handleChangeChatModel,
+    handleChangeToolRestriction: chatActions.handleChangeToolRestriction,
     handleNewChatWithRunner: chatActions.handleNewChatWithRunner,
     handleNewChatInWorkdir: chatActions.handleNewChatInWorkdir,
     handleSelectChat: chatActions.handleSelectChat,

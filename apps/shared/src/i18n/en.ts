@@ -51,6 +51,12 @@ export const messages: CoreMessages = {
     deleteFailed: 'Could not delete the chat. Try again.',
     renameFailed: 'Could not rename the chat. Try again.',
     modelChangeFailed: 'Could not change the model. Try again.',
+    runnerChangeFailed: 'Could not change the runner. Try again.',
+    runnerModelChangeFailed: 'Could not save the model and effort. Try again.',
+    permissionsChangeFailed: 'Could not change the permissions. Try again.',
+    toolRestrictionChangeFailed: 'Could not change the tool restriction. Try again.',
+    sendStoppedUnsavedChoice:
+      'Nothing was sent, because the new runner or permissions were not saved. Check them and send again.',
     sectionLabel: 'Chats',
     streaming: 'Generating…',
     input: {

@@ -2,11 +2,12 @@ import type { ToolIntent } from '@mangostudio/shared/generation';
 import { useCallback, useState } from 'react';
 
 interface UseGenerationControlsParams {
+  /** Resolves to false when the message was given back to the composer. */
   readonly handleRespond: (
     prompt: string,
     toolIntent?: ToolIntent,
     attachmentIds?: string[]
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly stopGeneration: () => void;
 }
 
@@ -19,8 +20,8 @@ export function useGenerationControls({
   const handleSubmit = useCallback(
     (prompt: string, attachmentIds?: string[]) => {
       const intent = imageToolIntent ? ('image_generation_requested' as const) : undefined;
-      void handleRespond(prompt, intent, attachmentIds);
       setImageToolIntent(false);
+      return handleRespond(prompt, intent, attachmentIds);
     },
     [handleRespond, imageToolIntent]
   );

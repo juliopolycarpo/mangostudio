@@ -47,5 +47,23 @@ export function useOptimisticMessages() {
     [queryClient]
   );
 
-  return { appendOptimisticMessages, updateOptimisticMessage };
+  /** Takes back the rows of a turn that was never sent. */
+  const removeOptimisticMessages = useCallback(
+    (chatId: string, msgIds: readonly string[]) => {
+      queryClient.setQueryData<MessagesCache>(
+        messageKeys.list(chatId),
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              messages: page.messages.filter((message) => !msgIds.includes(message.id)),
+            })),
+          }
+      );
+    },
+    [queryClient]
+  );
+
+  return { appendOptimisticMessages, updateOptimisticMessage, removeOptimisticMessages };
 }
