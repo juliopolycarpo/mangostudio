@@ -176,6 +176,12 @@ type TranscriptListQueryData = {
   pages: Array<{ messages: Message[] }>;
 };
 
+/** Puts an unsent message back in the draft, in front of what was typed since. */
+function returnToComposer(chatId: string | null, prompt: string): void {
+  const typedSince = getComposerDraft(chatId);
+  setComposerDraft(chatId, typedSince.trim() ? `${prompt}\n\n${typedSince}` : prompt);
+}
+
 /**
  * Puts back the rows of a refused send that a re-read replaced, at the end of the newest page.
  *
@@ -512,7 +518,7 @@ export function useTextGeneration({
         // when it was never created.
         const giveMessageBack = () => {
           stream.setIsGenerating(false);
-          if (getComposerDraft(activeChatId) === '') setComposerDraft(activeChatId, prompt);
+          returnToComposer(activeChatId, prompt);
         };
         try {
           const newChat = await chats.createChat();
@@ -611,11 +617,10 @@ export function useTextGeneration({
       let refusedBeforeStart = false;
       let givenBack = false;
       // The composer cleared on submit and nothing was stored, so a reload would lose the text for
-      // good. Back into the draft, unless the user has already typed something else; a review's
-      // prompt is a button label and a recovery's is ours, not theirs.
+      // good. A review's prompt is a button label and a recovery's is ours, not the user's.
       const giveMessageBack = () => {
-        if (recovery || review || getComposerDraft(activeChatId) !== '') return;
-        setComposerDraft(activeChatId, prompt);
+        if (recovery || review) return;
+        returnToComposer(activeChatId, prompt);
         givenBack = true;
       };
       // Text deltas reach the cache once per frame; see `STREAMED_DELTA_CHUNK_TYPES`. Every other
@@ -630,10 +635,11 @@ export function useTextGeneration({
         // opens — but the echo above and the abort controller are what make the
         // composer feel immediate, and a stop pressed during this wait still
         // lands because the controller is already registered.
-        if (whenRunnerPersisted && !(await whenRunnerPersisted(activeChatId))) {
+        const isChoiceStored = (await whenRunnerPersisted?.(activeChatId)) ?? true;
+        if (!isChoiceStored || controller.signal.aborted) {
           removeOptimisticMessages(activeChatId, [optimisticUserMsgId, optimisticAiMsgId]);
           giveMessageBack();
-          toast(t.chat.sendStoppedUnsavedChoice, 'error');
+          if (!isChoiceStored) toast(t.chat.sendStoppedUnsavedChoice, 'error');
           return !givenBack;
         }
 
@@ -844,7 +850,10 @@ export function useTextGeneration({
           const reasonText = unavailableReasonText(error, t);
           // The hub refused this send before it stored anything, so these optimistic rows are
           // the only copy of the refusal: keep them past the re-read in `finally`.
-          if (reasonText) refusedBeforeStart = true;
+          // Every error status is answered before the first row is written; a dropped connection
+          // throws something else, and the hub may well have the turn then.
+          const isRefusedSend = !recovery && !review && error instanceof ApiError;
+          if (reasonText || isRefusedSend) refusedBeforeStart = true;
           const errorText =
             reasonText ?? resolveApiErrorMessage(error, t.errors.textGenerationFailed);
           const alreadyHasError = settledParts.some((part) => part.type === 'error');

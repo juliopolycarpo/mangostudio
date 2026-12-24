@@ -626,9 +626,11 @@ describe('useTextGeneration — a runner switch still being written', () => {
     expect(mockStream).toHaveBeenCalled();
   });
 
-  // A stop pressed while the switch is still open must still cancel the turn:
-  // the abort controller is registered before the wait, not after it.
-  it('still honours a stop pressed during the wait', async () => {
+  // A stop pressed while the switch is still open must still cancel the turn: the
+  // abort controller is registered before the wait, not after it. Nothing was sent
+  // by then, so the message goes back instead of vanishing.
+  it('sends nothing after a stop pressed during the wait, and gives the text back', async () => {
+    setComposerDraft('chat-1', '');
     let settleRunnerWrite: ((stored: boolean) => void) | undefined;
     const props = makeProps({
       whenRunnerPersisted: () =>
@@ -636,24 +638,20 @@ describe('useTextGeneration — a runner switch still being written', () => {
           settleRunnerWrite = resolve;
         }),
     });
-    mockStream.mockImplementation(
-      makeAbortableStreamFn([{ type: 'text', text: 'partial answer', done: false }])
-    );
 
     const { result } = renderHook(() => useTextGeneration(props));
+    let sent: boolean | undefined;
     await act(async () => {
       const responded = result.current.handleRespond('stop me');
       result.current.handleStop();
       settleRunnerWrite?.(true);
-      await responded;
+      sent = await responded;
     });
 
-    await waitFor(() => expect(result.current.isGenerating).toBe(false));
-    expect(props.optimistic.updateOptimisticMessage).toHaveBeenCalledWith(
-      'chat-1',
-      expect.stringContaining('optimistic-ai'),
-      { isGenerating: false }
-    );
+    expect(result.current.isGenerating).toBe(false);
+    expect(mockStream).not.toHaveBeenCalled();
+    expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({ sent: false, draft: 'stop me' });
+    expect(props.optimistic.removeOptimisticMessages).toHaveBeenCalled();
   });
 });
 
@@ -1590,6 +1588,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 
     await act(async () => {
       const responsePromise = result.current.handleRespond('stop me');
+      await waitFor(() => expect(mockStream).toHaveBeenCalled());
       result.current.handleStop();
       await responsePromise;
     });
@@ -1623,6 +1622,7 @@ describe('useTextGeneration — stream metadata and abort lifecycle', () => {
 
     await act(async () => {
       const responsePromise = result.current.handleRespond('draw');
+      await waitFor(() => expect(mockStream).toHaveBeenCalled());
       result.current.handleStop();
       await responsePromise;
     });
@@ -2122,6 +2122,27 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       ).toBe('write the migration');
     });
 
+    it.each<[string, ConstructorParameters<typeof ApiError>[0]]>([
+      ['no usable model', { error: 'No text model available.', code: 'NO_MODEL' }],
+      ['a refused attachment', { error: 'Attachment not found.', code: 'VALIDATION' }],
+      ['an answer that is not JSON', null],
+    ])('goes back after %s, and the refusal stays in the transcript', async (_reason, body) => {
+      mockStream.mockImplementation(() => Promise.reject(new ApiError(body)));
+      const { result } = renderWithQueryClient(makeProps());
+      const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({
+        sent: false,
+        draft: 'write the migration',
+      });
+      expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
+    });
+
     it('goes back when the refusal arrives as a stream chunk', async () => {
       const props = makeProps();
       mockStream.mockImplementation(
@@ -2147,7 +2168,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       ).toBe('write the migration');
     });
 
-    it('does not replace what the user has typed since', async () => {
+    it('goes in front of what the user has typed since', async () => {
       const props = makeProps();
       mockStream.mockImplementation(() => {
         setComposerDraft('chat-1', 'something newer');
@@ -2159,9 +2180,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
         await result.current.generation.handleRespond('write the migration');
       });
 
-      expect(getComposerDraft('chat-1'), 'expected the newer draft to stay').toBe(
-        'something newer'
-      );
+      expect(getComposerDraft('chat-1')).toBe('write the migration\n\nsomething newer');
     });
 
     it('is not restored for a send that failed for another reason', async () => {

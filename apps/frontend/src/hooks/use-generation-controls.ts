@@ -18,10 +18,13 @@ export function useGenerationControls({
   const [imageToolIntent, setImageToolIntent] = useState(false);
 
   const handleSubmit = useCallback(
-    (prompt: string, attachmentIds?: string[]) => {
+    async (prompt: string, attachmentIds?: string[]) => {
       const intent = imageToolIntent ? ('image_generation_requested' as const) : undefined;
       setImageToolIntent(false);
-      return handleRespond(prompt, intent, attachmentIds);
+      const sent = await handleRespond(prompt, intent, attachmentIds);
+      // The message is back in the composer, so what it asked for is too.
+      if (!sent && intent) setImageToolIntent(true);
+      return sent;
     },
     [handleRespond, imageToolIntent]
   );
