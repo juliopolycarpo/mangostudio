@@ -57,12 +57,13 @@ When severity reaches `warning` or above, the `ContextWarningCallout` appears in
 
 ### `compactChatUseCase`
 
-1. Loads full message history.
-2. Formats as `User: ... / Assistant: ...` pairs.
-3. Calls a dedicated summarization model with a fixed system prompt.
-4. Persists the summary as a `system_event` + `text` message pair.
-5. Clears `chats.lastProviderState` (forces replay on next turn).
-6. Updates `chats.lastContextState` with mode `compacted`.
+1. Refuses with 409 `CONFLICT` while a turn is generating in the chat.
+2. Notes the time of the newest message, then loads the message history.
+3. Formats as `User: ... / Assistant: ...` pairs.
+4. Calls a dedicated summarization model with a fixed system prompt.
+5. Persists the summary as one message with a `system_event` and a `text` part, at the time from step 2, so messages sent meanwhile come after it and stay in the history.
+6. Clears `chats.lastProviderState` (forces replay on next turn).
+7. Updates `chats.lastContextState` with mode `compacted`.
 
 ### `summarizeToNewChatUseCase`
 

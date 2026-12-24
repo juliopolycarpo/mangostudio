@@ -32,6 +32,7 @@ import {
 } from '../../operations/application/product-operation';
 import { WorkdirValidationError } from '../../workspaces/application/workdir-validation';
 import {
+  ChatTurnRunningCompactionError,
   compactChatUseCase,
   EmptyChatCompactionError,
   ExternalChatCompactionUnsupportedError,
@@ -76,6 +77,9 @@ function compactionFailure(err: unknown) {
   }
   if (err instanceof ExternalChatCompactionUnsupportedError) {
     return status(409, apiError(err.message, ERROR_CODES.UNSUPPORTED));
+  }
+  if (err instanceof ChatTurnRunningCompactionError) {
+    return status(409, apiError(err.message, ERROR_CODES.CONFLICT));
   }
   if (err instanceof NoModelAvailableError) {
     const refusal = modelUnavailableResponse(err);

@@ -690,7 +690,6 @@ describe('POST /chats/:id/compact', () => {
     await insertSummaryConnector('summary-model');
 
     const db = getDb();
-    // Compact writes Date.now(); keep fixtures older so the summary sorts last.
     const base = Date.now() - 10_000;
     const { id: chatId } = await insertTestChat(TEST_USER.id, {
       textModel: 'summary-model',
@@ -744,6 +743,29 @@ describe('POST /chats/:id/compact', () => {
 
     expect(chat?.lastProviderState).toBeNull();
     expect(chat?.lastContextState).toContain('compacted');
+  });
+});
+
+describe('POST /chats/:id/compact during a turn', () => {
+  it('answers 409 CONFLICT while the chat has a generating message', async () => {
+    registerSummaryProvider('Unused summary');
+    await insertSummaryConnector('summary-model');
+    const { id: chatId } = await insertTestChat(TEST_USER.id);
+    await insertTestMessage(chatId, { role: 'ai', text: 'partial', isGenerating: true });
+
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(
+      new Request(`http://localhost/chats/${chatId}/compact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'summary-model' }),
+      })
+    );
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'CONFLICT' });
   });
 });
 
