@@ -535,12 +535,10 @@ pub(super) fn verify_opened_file(
 fn existing_parent_and_missing(
     target: &Path,
 ) -> Result<(PathBuf, Vec<OsString>, OsString), RemoteError> {
-    let leaf = target.file_name().map(OsString::from).ok_or_else(|| {
-        path_error(format!(
-            "Cannot use \"{}\" as a filesystem target: it has no filename.",
-            target.display()
-        ))
-    })?;
+    let leaf = target
+        .file_name()
+        .map(OsString::from)
+        .ok_or_else(|| missing_filename_error(target))?;
     let parent = target.parent().ok_or_else(|| {
         path_error(format!(
             "Cannot use \"{}\" as a filesystem target: it has no parent directory.",
@@ -584,6 +582,13 @@ fn existing_parent_and_missing(
             Err(error) => return Err(open_error(&ancestor, error)),
         }
     }
+}
+
+pub(super) fn missing_filename_error(target: &Path) -> RemoteError {
+    path_error(format!(
+        "Cannot use \"{}\" as a filesystem target: it has no filename.",
+        target.display()
+    ))
 }
 
 fn open_or_create_child(

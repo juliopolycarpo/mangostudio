@@ -9,7 +9,8 @@ use std::time::UNIX_EPOCH;
 #[cfg(all(test, target_os = "linux"))]
 use cap_fs_ext::MetadataExt as _;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt as _};
-use cap_std::fs::{OpenOptions as CapOpenOptions, Permissions as CapPermissions};
+use cap_std::ambient_authority;
+use cap_std::fs::{Dir, OpenOptions as CapOpenOptions, Permissions as CapPermissions};
 use mango_protocol::error::{RemoteError, codes};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -651,18 +652,10 @@ pub(super) fn write_atomic(
     bytes: &[u8],
     exclusive: bool,
 ) -> Result<f64, RemoteError> {
-    if policy.is_unrestricted() {
-        return write_atomic_unrestricted(path, bytes, exclusive);
-    }
-    let parent = capability::verified_parent(policy, path, true)?;
     if exclusive {
-        return write_exclusive_bound(&parent, path, bytes, io_error);
+        return write_exclusive(policy, path, bytes, io_error);
     }
-    parent.with_parent(|dir, leaf| {
-        let mode = inspect_destination_in(dir, leaf, path, || {})?;
-        let temp = temporary_name()?;
-        write_replacement_in(dir, leaf, path, &temp, Payload::Bytes(bytes), mode)
-    })
+    replace_atomic(policy, path, Payload::Bytes(bytes))
 }
 
 /// Replaces `path` with the content of `source`, copied in fixed memory.
@@ -684,20 +677,55 @@ pub(super) fn write_atomic_stream(
     source: &mut File,
     sha256: &str,
 ) -> Result<f64, RemoteError> {
-    let payload = Payload::Stream { source, sha256 };
-    if policy.is_unrestricted() {
-        let parent = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(parent).map_err(io_error)?;
-        let mode = inspect_destination(path)?;
-        let temp = temporary_path(path)?;
-        return write_replacement(&temp, path, payload, mode);
-    }
-    let parent = capability::verified_parent(policy, path, true)?;
-    parent.with_parent(|dir, leaf| {
-        let mode = inspect_destination_in(dir, leaf, path, || {})?;
+    replace_atomic(policy, path, Payload::Stream { source, sha256 })
+}
+
+fn replace_atomic(
+    policy: &CompiledPolicy,
+    path: &Path,
+    payload: Payload<'_>,
+) -> Result<f64, RemoteError> {
+    with_write_parent(policy, path, |dir, leaf| {
+        let check = WritableCheck::for_policy(policy);
+        let mode = inspect_destination_in(dir, leaf, path, check, || {})?;
         let temp = temporary_name()?;
         write_replacement_in(dir, leaf, path, &temp, payload, mode)
     })
+}
+
+/// Creates missing parents of `path`, then runs `operation` with the open
+/// parent directory and the leaf below it.
+///
+/// Any restriction goes through [`capability::verified_parent`], which
+/// authorizes the parent and re-opens it without following links. With no
+/// policy there is nothing to authorize, so the parent is opened as named; that
+/// also keeps ancestors that can be searched but not listed usable on hosts
+/// where opening a directory needs read permission.
+///
+/// # Example
+///
+/// ```ignore
+/// with_write_parent(&policy, path, |dir, leaf| dir.create(leaf).map_err(io_error))?;
+/// ```
+fn with_write_parent<T>(
+    policy: &CompiledPolicy,
+    path: &Path,
+    operation: impl FnOnce(&Dir, &Path) -> Result<T, RemoteError>,
+) -> Result<T, RemoteError> {
+    if !policy.is_unrestricted() {
+        return capability::verified_parent(policy, path, true)?.with_parent(operation);
+    }
+    let leaf = path
+        .file_name()
+        .ok_or_else(|| capability::missing_filename_error(path))?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = fs::create_dir_all(parent)
+        .and_then(|()| Dir::open_ambient_dir(parent, ambient_authority()))
+        .map_err(|error| parent_creation_error(path, parent, error))?;
+    operation(&dir, Path::new(leaf))
 }
 
 /// Replaces a file only while its current bytes still match an observed state.
@@ -726,7 +754,7 @@ pub(super) fn write_atomic_if_unchanged(
         let Some(identity) = matching_destination_identity_in(dir, leaf, expected)? else {
             return Err(destination_changed_error(path));
         };
-        let mode = inspect_destination_in(dir, leaf, path, || {})?;
+        let mode = inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, || {})?;
         let temp = temporary_name()?;
         write_replacement_in_with_hook(
             dir,
@@ -746,49 +774,13 @@ pub(super) fn write_atomic_if_unchanged(
     })
 }
 
-fn write_atomic_unrestricted(
-    path: &Path,
-    bytes: &[u8],
-    exclusive: bool,
-) -> Result<f64, RemoteError> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(io_error)?;
-    if exclusive {
-        return write_exclusive(path, bytes).map_err(io_error);
-    }
-    let mode = inspect_destination(path)?;
-    let temp = temporary_path(path)?;
-    write_replacement(&temp, path, Payload::Bytes(bytes), mode)
-}
-
-fn write_exclusive(path: &Path, bytes: &[u8]) -> std::io::Result<f64> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = file
-        .write_all(bytes)
-        .and_then(|()| file.metadata())
-        .map(|metadata| mtime(&metadata));
-    drop(file);
-    if result.is_err() {
-        let _ = fs::remove_file(path);
-    }
-    result
-}
-
 /// Creates parents and publishes only to a previously absent path.
 pub(super) fn create_new(
     policy: &CompiledPolicy,
     path: &Path,
     bytes: &[u8],
 ) -> Result<f64, RemoteError> {
-    let created = if policy.is_unrestricted() {
-        let parent = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(parent).map_err(|error| parent_creation_error(path, parent, error))?;
-        write_exclusive(path, bytes).map_err(create_error)
-    } else {
-        let parent = capability::verified_parent(policy, path, true)?;
-        write_exclusive_bound(&parent, path, bytes, create_error)
-    };
-    created.map_err(|error| {
+    write_exclusive(policy, path, bytes, create_error).map_err(|error| {
         let refused_open = detail_flag(&error, "alreadyExists") == Some(false);
         if refused_open && windows_refused_directory(policy, path) {
             return error.with_detail("alreadyExists", true);
@@ -802,45 +794,6 @@ fn create_error(error: std::io::Error) -> RemoteError {
     io_error(error).with_detail("alreadyExists", already_exists)
 }
 
-fn inspect_destination(path: &Path) -> Result<Option<fs::Permissions>, RemoteError> {
-    let metadata = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_error(error)),
-        Ok(metadata) => metadata,
-    };
-    if metadata.is_symlink() {
-        let target = fs::read_link(path).ok().map_or_else(String::new, |target| {
-            format!(" to \"{}\"", target.display())
-        });
-        return Err(path_error(format!(
-            "Cannot write \"{}\": it is a symbolic link{target}. Write to the link target instead.",
-            path.display()
-        )));
-    }
-    if !metadata.is_file() {
-        return Err(path_error(format!(
-            "Cannot write \"{}\": the path exists and is not a regular file.",
-            path.display()
-        )));
-    }
-    #[cfg(unix)]
-    let writable = {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o222 != 0
-            && nix::unistd::access(path, nix::unistd::AccessFlags::W_OK).is_ok()
-    };
-    #[cfg(not(unix))]
-    let writable = !metadata.permissions().readonly();
-    if !writable {
-        return Err(not_writable_error(path));
-    }
-    Ok(Some(metadata.permissions()))
-}
-
-fn temporary_path(path: &Path) -> Result<PathBuf, RemoteError> {
-    Ok(path.with_file_name(temporary_name()?))
-}
-
 fn temporary_name() -> Result<OsString, RemoteError> {
     let mut random = [0; 8];
     getrandom::fill(&mut random)
@@ -849,66 +802,38 @@ fn temporary_name() -> Result<OsString, RemoteError> {
     Ok(OsString::from(format!(".mango-{suffix}.tmp")))
 }
 
-fn write_replacement(
-    temp: &Path,
-    path: &Path,
-    bytes: Payload<'_>,
-    mode: Option<fs::Permissions>,
-) -> Result<f64, RemoteError> {
-    write_replacement_with_hook(temp, path, bytes, mode, |_| {})
-}
-
-fn write_replacement_with_hook(
-    temp: &Path,
-    path: &Path,
-    mut bytes: Payload<'_>,
-    mode: Option<fs::Permissions>,
-    mut before_write: impl FnMut(&Path),
-) -> Result<f64, RemoteError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if mode.is_some() {
-        use std::os::unix::fs::OpenOptionsExt as _;
-
-        options.mode(0o600);
-    }
-    let mut file = options.open(temp).map_err(io_error)?;
-    let prepared = (|| {
-        before_write(temp);
-        bytes.write_to(&mut file)?;
-        if let Some(mode) = mode {
-            file.set_permissions(mode)?;
-        }
-        file.metadata().map(|metadata| mtime(&metadata))
-    })();
-    drop(file);
-    let result = prepared.and_then(|mtime| fs::rename(temp, path).map(|()| mtime));
-    if result.is_err() {
-        // Only this successful create_new owns cleanup. A name collision must
-        // never remove another writer's temporary file.
-        let _ = fs::remove_file(temp);
-    }
-    result.map_err(io_error)
-}
-
-/// Creates `path` through its verified parent, mapping a failed open with
-/// `open_error` so callers choose how an existing name is reported.
-fn write_exclusive_bound(
-    parent: &VerifiedParent,
+/// Creates `path` below its write parent, wording a failed open or a cleaned-up
+/// write with `to_error` so callers choose how an existing name is reported.
+fn write_exclusive(
+    policy: &CompiledPolicy,
     path: &Path,
     bytes: &[u8],
-    open_error: fn(std::io::Error) -> RemoteError,
+    to_error: fn(std::io::Error) -> RemoteError,
 ) -> Result<f64, RemoteError> {
-    parent.with_parent(|dir, leaf| {
-        let mut file = dir
-            .open_with(leaf, CapOpenOptions::new().write(true).create_new(true))
-            .map_err(open_error)?;
-        file.write_all(bytes)
-            .and_then(|()| file.into_std().metadata())
-            .map(|metadata| mtime(&metadata))
-            .map_err(|cause| exclusive_create_uncertain_error(path, cause))
+    with_write_parent(policy, path, |dir, leaf| {
+        write_exclusive_in(dir, leaf, path, to_error, |file| file.write_all(bytes))
     })
+}
+
+/// A failed `write_content` leaves nothing behind, so a retry does not find the
+/// name taken by a partial file. A name that no longer holds the created file is
+/// another writer's and stays.
+fn write_exclusive_in(
+    dir: &Dir,
+    leaf: &Path,
+    path: &Path,
+    to_error: fn(std::io::Error) -> RemoteError,
+    write_content: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> Result<f64, RemoteError> {
+    let mut file = dir
+        .open_with(leaf, CapOpenOptions::new().write(true).create_new(true))
+        .map_err(to_error)?
+        .into_std();
+    match write_content(&mut file).and_then(|()| file.metadata()) {
+        Ok(metadata) => Ok(mtime(&metadata)),
+        Err(cause) if remove_if_same_object(dir, leaf, &file) => Err(to_error(cause)),
+        Err(cause) => Err(exclusive_create_uncertain_error(path, cause)),
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -917,13 +842,65 @@ fn inspect_destination_bound_after_metadata(
     path: &Path,
     after_metadata: impl FnOnce(),
 ) -> Result<Option<CapPermissions>, RemoteError> {
-    parent.with_parent(|dir, leaf| inspect_destination_in(dir, leaf, path, after_metadata))
+    parent.with_parent(|dir, leaf| {
+        inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, after_metadata)
+    })
+}
+
+/// How an overwrite finds out that the current file may be written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WritableCheck {
+    /// Opens the file for writing without following a link, so the answer and
+    /// the preserved mode come from one object even if the name is swapped.
+    OpenHandle,
+    /// Asks for write permission by name. The replacement never writes through
+    /// the current file, and Linux refuses to open a running executable for
+    /// writing, so without a policy to enforce the open would only stop a
+    /// restore that the rename can do.
+    Permission,
+}
+
+impl WritableCheck {
+    fn for_policy(policy: &CompiledPolicy) -> Self {
+        if policy.is_unrestricted() {
+            Self::Permission
+        } else {
+            Self::OpenHandle
+        }
+    }
+}
+
+fn mode_allows_writing(permissions: &CapPermissions) -> bool {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::PermissionsExt as _;
+        permissions.mode() & 0o222 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        !permissions.readonly()
+    }
+}
+
+#[cfg(unix)]
+fn access_allows_writing(dir: &Dir, leaf: &Path) -> bool {
+    use nix::fcntl::AtFlags;
+    use nix::unistd::{AccessFlags, faccessat};
+
+    faccessat(dir, leaf, AccessFlags::W_OK, AtFlags::empty()).is_ok()
+}
+
+/// The read-only attribute in [`mode_allows_writing`] is the whole check here.
+#[cfg(not(unix))]
+fn access_allows_writing(_dir: &Dir, _leaf: &Path) -> bool {
+    true
 }
 
 fn inspect_destination_in(
     dir: &cap_std::fs::Dir,
     leaf: &Path,
     path: &Path,
+    check: WritableCheck,
     after_metadata: impl FnOnce(),
 ) -> Result<Option<CapPermissions>, RemoteError> {
     let metadata = match dir.symlink_metadata(leaf) {
@@ -940,6 +917,13 @@ fn inspect_destination_in(
             path.display()
         )));
     }
+    if check == WritableCheck::Permission {
+        let permissions = metadata.permissions();
+        if !mode_allows_writing(&permissions) || !access_allows_writing(dir, leaf) {
+            return Err(not_writable_error(path));
+        }
+        return Ok(Some(permissions));
+    }
     after_metadata();
     let file = open_write_probe(dir, leaf, path)?;
     let metadata = file.metadata().map_err(io_error)?;
@@ -949,14 +933,7 @@ fn inspect_destination_in(
             path.display()
         )));
     }
-    #[cfg(unix)]
-    let writable = {
-        use cap_std::fs::PermissionsExt as _;
-        metadata.permissions().mode() & 0o222 != 0
-    };
-    #[cfg(not(unix))]
-    let writable = !metadata.permissions().readonly();
-    if !writable {
+    if !mode_allows_writing(&metadata.permissions()) {
         return Err(not_writable_error(path));
     }
     Ok(Some(metadata.permissions()))
@@ -1090,7 +1067,6 @@ fn write_replacement_in_with_hook(
         options.mode(0o600);
     }
     let mut file = dir.open_with(temp, &options).map_err(io_error)?;
-    let streamed_payload = matches!(bytes, Payload::Stream { .. });
     let prepared = (|| -> std::io::Result<()> {
         hook(ReplacementHookPhase::BeforeWrite, Path::new(temp));
         bytes.write_to(&mut file)?;
@@ -1101,16 +1077,16 @@ fn write_replacement_in_with_hook(
     })();
     let temp_path = Path::new(temp);
     let file = file.into_std();
-    if let Err(cause) = prepared {
-        // A failed stream can leave up to a gigabyte behind, so unlike the
-        // small in-memory payloads it cleans up when the name still holds the
-        // very file this call created: nothing was published, and the handle
-        // proves ownership.
-        if streamed_payload && remove_temporary_if_same_object(dir, temp, &file) {
-            return Err(io_error(cause));
+    // Nothing is published yet, so a temporary name that still holds the file
+    // this call created can go. Otherwise it is another writer's and stays.
+    let discard = |cause: std::io::Error| {
+        if remove_if_same_object(dir, temp_path, &file) {
+            io_error(cause)
+        } else {
+            temporary_write_uncertain_error(path, temp_path, cause)
         }
-        return Err(temporary_write_uncertain_error(path, temp_path, cause));
-    }
+    };
+    prepared.map_err(discard)?;
     let metadata = file
         .metadata()
         .map_err(|cause| temporary_write_uncertain_error(path, temp_path, cause))?;
@@ -1151,8 +1127,7 @@ fn write_replacement_in_with_hook(
             }
         }
     }
-    dir.rename(temp, dir, leaf)
-        .map_err(|cause| temporary_write_uncertain_error(path, temp_path, cause))?;
+    dir.rename(temp, dir, leaf).map_err(discard)?;
     if !temporary_matches(dir, leaf, identity, &expected_hash) {
         return Err(published_write_uncertain_error(
             path,
@@ -1190,16 +1165,16 @@ fn destination_changed_error(path: &Path) -> RemoteError {
     .with_detail("kind", "file_changed")
 }
 
-/// Removes `temp` only when it still names the file behind `owned`, the
+/// Removes `name` only when it still names the file behind `owned`, the
 /// handle this call created it with. Returns whether the name is gone.
-fn remove_temporary_if_same_object(dir: &cap_std::fs::Dir, temp: &OsString, owned: &File) -> bool {
+fn remove_if_same_object(dir: &Dir, name: &Path, owned: &File) -> bool {
     let Ok(owned_identity) = owned
         .metadata()
         .and_then(|metadata| object_identity(owned, &metadata))
     else {
         return false;
     };
-    let Ok(named) = dir.open_with(temp, &read_nofollow_options()) else {
+    let Ok(named) = dir.open_with(name, &read_nofollow_options()) else {
         return false;
     };
     let named = named.into_std();
@@ -1212,7 +1187,7 @@ fn remove_temporary_if_same_object(dir: &cap_std::fs::Dir, temp: &OsString, owne
     // Close our extra handle first; a name still open elsewhere cannot be
     // removed on every platform.
     drop(named);
-    named_identity == owned_identity && dir.remove_file(temp).is_ok()
+    named_identity == owned_identity && dir.remove_file(name).is_ok()
 }
 
 fn temporary_matches(
@@ -3572,20 +3547,24 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
+    /// macOS refuses file names that are not UTF-8, so only Linux can host this.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn temporary_path_keeps_a_non_utf8_parent_and_uses_a_bounded_leaf() {
-        use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    fn replacement_keeps_a_non_utf8_parent_and_uses_a_bounded_temporary_leaf() {
+        use std::os::unix::ffi::OsStringExt as _;
 
-        let parent = PathBuf::from(OsString::from_vec(b"parent-\xff".to_vec()));
-        let path = parent.join("s".repeat(234));
-        let temporary = temporary_path(&path).unwrap();
+        let root = scratch_dir("fs-io-replacement-non-utf8-parent");
+        let parent = root.join(OsString::from_vec(b"parent-\xff".to_vec()));
+        let path = parent.join("s".repeat(255));
 
-        assert_eq!(
-            temporary.parent().unwrap().as_os_str().as_bytes(),
-            parent.as_os_str().as_bytes()
-        );
-        assert!(temporary.file_name().unwrap().as_bytes().len() < 255);
+        for (label, policy) in write_policies(&root) {
+            for content in [b"first".as_slice(), b"second"] {
+                write_atomic(&policy, &path, content, false)
+                    .unwrap_or_else(|error| panic!("{label} policy: {error:?}"));
+                assert_eq!(fs::read(&path).unwrap(), content, "{label} policy");
+            }
+            assert_eq!(entry_names(&parent), [path.file_name().unwrap()]);
+        }
     }
 
     #[cfg(unix)]
@@ -3608,54 +3587,6 @@ mod tests {
         assert_eq!(
             fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
             0o640
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn unrestricted_replacement_temp_is_private_only_when_preserving_an_existing_mode() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = scratch_dir("fs-io-unrestricted-replacement-private-temp");
-        let destination = root.join("destination");
-        let temporary = root.join("temporary");
-        fs::write(&destination, b"before").unwrap();
-        fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
-        let mode = fs::metadata(&destination).unwrap().permissions();
-        let capture = BeforeWriteModeCapture::new(&root);
-
-        write_replacement_with_hook(
-            &temporary,
-            &destination,
-            Payload::Bytes(b"after"),
-            Some(mode),
-            |temporary| capture.record(temporary),
-        )
-        .unwrap();
-
-        assert_eq!(capture.mode() & 0o077, 0);
-        assert_eq!(
-            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
-
-        let default_mode = default_creation_mode(&root.join("default"));
-        let new_destination = root.join("new-destination");
-        let new_temporary = root.join("new-temporary");
-        let new_capture = BeforeWriteModeCapture::new(&root);
-        write_replacement_with_hook(
-            &new_temporary,
-            &new_destination,
-            Payload::Bytes(b"new"),
-            None,
-            |temporary| new_capture.record(temporary),
-        )
-        .unwrap();
-
-        assert_eq!(new_capture.mode(), default_mode);
-        assert_eq!(
-            fs::metadata(&new_destination).unwrap().permissions().mode() & 0o777,
-            default_mode
         );
     }
 
@@ -4043,6 +3974,23 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap(), b"external source");
         assert!(!destination.exists());
         assert_eq!(fs::read(&temporary).unwrap(), b"captured source");
+    }
+
+    /// Both write lanes: no policy at all, and one confined to `root`.
+    fn write_policies(root: &Path) -> [(&'static str, CompiledPolicy); 2] {
+        [
+            ("unrestricted", unrestricted()),
+            ("restricted", copy_fallback_policy(root)),
+        ]
+    }
+
+    fn entry_names(directory: &Path) -> Vec<OsString> {
+        let mut names: Vec<_> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
@@ -4659,18 +4607,225 @@ mod tests {
     }
 
     #[test]
-    fn replacement_cleanup_removes_only_the_temporary_file_it_created() {
-        let dir = scratch_dir("fs-replacement-cleanup");
-        let temp = dir.join("temporary");
-        let destination = dir.join("destination");
-        fs::write(&temp, b"another writer").unwrap();
-        assert!(write_replacement(&temp, &destination, Payload::Bytes(b"ours"), None).is_err());
-        assert_eq!(fs::read(&temp).unwrap(), b"another writer");
-        fs::remove_file(&temp).unwrap();
-        fs::create_dir(&destination).unwrap();
-        assert!(write_replacement(&temp, &destination, Payload::Bytes(b"ours"), None).is_err());
-        assert!(!temp.exists());
-        assert!(destination.is_dir());
+    fn failed_publication_removes_only_the_temporary_file_it_created() {
+        let root = scratch_dir("fs-replacement-cleanup");
+        let destination = root.join("destination");
+        let temp = OsString::from("temporary");
+
+        for (label, policy) in write_policies(&root) {
+            let publish = || {
+                with_write_parent(&policy, &destination, |dir, leaf| {
+                    let payload = Payload::Bytes(b"ours");
+                    write_replacement_in(dir, leaf, &destination, &temp, payload, None)
+                })
+                .expect_err("neither an occupied temporary nor a directory can be written")
+            };
+            fs::write(root.join(&temp), b"another writer").unwrap();
+            publish();
+            assert_eq!(
+                fs::read(root.join(&temp)).unwrap(),
+                b"another writer",
+                "{label} policy"
+            );
+            fs::remove_file(root.join(&temp)).unwrap();
+
+            fs::create_dir(&destination).unwrap();
+            let error = publish();
+            assert_eq!(
+                entry_names(&root),
+                ["destination"],
+                "{label} policy: expected the unpublished temporary to be removed | received: {error:?}"
+            );
+            assert!(destination.is_dir(), "{label} policy");
+            assert_eq!(
+                detail_flag(&error, "pathsMayHaveChanged"),
+                None,
+                "{label} policy: nothing changed on disk | received: {error:?}"
+            );
+            fs::remove_dir(&destination).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_write_keeps_a_temporary_name_taken_over_by_another_writer() {
+        let root = scratch_dir("fs-replacement-foreign-temporary");
+        let source_path = root.join("source");
+        let destination = root.join("destination");
+        let temp = OsString::from("temporary");
+        fs::write(&source_path, b"changed after verification").unwrap();
+
+        for (label, policy) in write_policies(&root) {
+            let mut source = File::open(&source_path).unwrap();
+            let error = with_write_parent(&policy, &destination, |dir, leaf| {
+                write_replacement_in_with_hook(
+                    dir,
+                    leaf,
+                    &destination,
+                    &temp,
+                    Replacement {
+                        bytes: Payload::Stream {
+                            source: &mut source,
+                            sha256: "the verified digest",
+                        },
+                        mode: None,
+                        expected: None,
+                    },
+                    |phase, temp| {
+                        if phase == ReplacementHookPhase::BeforeWrite {
+                            fs::remove_file(root.join(temp)).unwrap();
+                            fs::write(root.join(temp), b"another writer").unwrap();
+                        }
+                    },
+                )
+            })
+            .expect_err("a stream that misses its digest is never published");
+
+            assert_eq!(
+                fs::read(root.join(&temp)).unwrap(),
+                b"another writer",
+                "{label} policy"
+            );
+            assert_eq!(
+                detail_flag(&error, "pathsMayHaveChanged"),
+                Some(true),
+                "{label} policy | received: {error:?}"
+            );
+            assert!(!destination.exists(), "{label} policy");
+            fs::remove_file(root.join(&temp)).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_exclusive_create_removes_only_the_file_it_created() {
+        let root = scratch_dir("fs-exclusive-cleanup");
+        let path = root.join("created");
+        let disk_full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+
+        for (label, policy) in write_policies(&root) {
+            let create = |write_content: &dyn Fn(&mut File) -> std::io::Result<()>| {
+                with_write_parent(&policy, &path, |dir, leaf| {
+                    write_exclusive_in(dir, leaf, &path, create_error, write_content)
+                })
+                .expect_err("the content write fails")
+            };
+
+            let error = create(&|file| {
+                file.write_all(b"partial")?;
+                Err(disk_full())
+            });
+            assert!(
+                !path.exists(),
+                "{label} policy: expected no partial file | received: {error:?}"
+            );
+            assert_eq!(error.message, disk_full().to_string(), "{label} policy");
+            assert_eq!(detail_flag(&error, "alreadyExists"), Some(false));
+
+            let error = create(&|_| {
+                fs::remove_file(&path).unwrap();
+                fs::write(&path, b"another writer").unwrap();
+                Err(disk_full())
+            });
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                b"another writer",
+                "{label} policy"
+            );
+            assert_eq!(
+                detail_flag(&error, "pathsMayHaveChanged"),
+                Some(true),
+                "{label} policy | received: {error:?}"
+            );
+            fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn every_write_names_a_regular_file_that_blocks_its_parent() {
+        let root = scratch_dir("fs-write-blocked-parent");
+        let blocker = root.join("blocker");
+        let source_path = root.join("source");
+        let path = blocker.join("nested/file");
+        fs::write(&blocker, b"file").unwrap();
+        fs::write(&source_path, b"content").unwrap();
+
+        for (label, policy) in write_policies(&root) {
+            let mut source = File::open(&source_path).unwrap();
+            for (operation, result) in [
+                ("create", create_new(&policy, &path, b"content")),
+                ("exclusive", write_atomic(&policy, &path, b"content", true)),
+                ("replace", write_atomic(&policy, &path, b"content", false)),
+                (
+                    "stream",
+                    write_atomic_stream(&policy, &path, &mut source, &sha256_hex(b"content")),
+                ),
+            ] {
+                let error = result.expect_err("a regular file cannot hold children");
+                assert_eq!(
+                    detail_str(&error, "notDirectoryParent"),
+                    blocker.to_str(),
+                    "{label} policy, {operation} | received: {error:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn write_parent_refuses_a_path_without_a_filename() {
+        let policy = unrestricted();
+        let error = with_write_parent(&policy, Path::new("/"), |_, _| Ok(()))
+            .expect_err("the filesystem root names no file");
+        assert_eq!(
+            error.message,
+            "Cannot use \"/\" as a filesystem target: it has no filename."
+        );
+    }
+
+    /// A replacement renames over the file, which Linux allows for a running
+    /// executable although it refuses to open one for writing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unrestricted_replacement_restores_a_running_executable() {
+        let root = scratch_dir("fs-write-running-executable");
+        // A multi-call binary picks its program from this name.
+        let program = root.join("sleep");
+        fs::copy("/bin/sleep", &program).unwrap();
+        let mut running = std::process::Command::new(&program)
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let open_error = OpenOptions::new().write(true).open(&program).err();
+
+        let result = write_atomic(&unrestricted(), &program, b"restored", false);
+        running.kill().unwrap();
+        running.wait().unwrap();
+
+        assert_eq!(
+            open_error.map(|error| error.kind()),
+            Some(std::io::ErrorKind::ExecutableFileBusy),
+            "the fixture must be a running executable"
+        );
+        result.unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"restored");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unrestricted_writes_work_in_a_directory_that_cannot_be_listed() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = scratch_dir("fs-write-unlistable-parent");
+        let parent = root.join("drop-box");
+        let path = parent.join("file");
+        fs::create_dir(&parent).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o300)).unwrap();
+
+        let created = create_new(&unrestricted(), &path, b"created");
+        let replaced = write_atomic(&unrestricted(), &path, b"replaced", false);
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+
+        created.unwrap();
+        replaced.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replaced");
     }
 
     #[test]
