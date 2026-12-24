@@ -25,7 +25,11 @@ import {
   transitionAttempt,
 } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
 import { reconcileStaleTurns } from '../../../../src/modules/generation/application/turn-recovery';
-import { insertTestUser } from '../../../support/factories';
+import {
+  insertTestExternalChat,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
 
 let userId = '';
 let chatId = '';
@@ -56,19 +60,14 @@ const PENDING_APPROVAL_PART: ExternalApprovalPart = {
 
 async function insertGeneratingMessage(parts: MessagePart[]): Promise<string> {
   const id = `message-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id,
-      chatId,
-      role: 'ai',
-      text: 'partial answer',
-      timestamp: Date.now(),
-      isGenerating: 1,
-      interactionMode: 'agent',
-      parts: JSON.stringify(parts),
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    id,
+    role: 'ai',
+    text: 'partial answer',
+    isGenerating: true,
+    interactionMode: 'agent',
+    parts: JSON.stringify(parts),
+  });
   return id;
 }
 
@@ -88,21 +87,7 @@ beforeEach(async () => {
   const user = await insertTestUser();
   userId = user.id;
   chatId = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, { id: chatId });
 });
 
 /** A turn that checkpointed three activities and died with a fourth running. */

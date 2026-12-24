@@ -1,8 +1,14 @@
 import { fixtures } from '@mangostudio/shared/test-utils';
 import type { SecretSource } from '@mangostudio/shared/types';
+import type { Insertable } from 'kysely';
 
 import { getDb } from '../../../src/db/database';
+import type { Database } from '../../../src/db/types';
 import { chatSearchKey } from '../../../src/modules/chats/domain/chat-search-key';
+import {
+  type CreateMessageData,
+  insertMessage,
+} from '../../../src/modules/messages/infrastructure/message-repository';
 
 export interface UserFixture {
   id: string;
@@ -110,43 +116,94 @@ export async function ensureTestUsers(...users: readonly UserFixture[]): Promise
   }
 }
 
+/** Any chat column a test may set; `searchText` always follows from the others. */
+type TestChatColumns = Omit<Partial<Insertable<Database['chats']>>, 'searchText' | 'userId'>;
+
 /**
- * Creates a chat row in the test database with generated fixture data.
- * Returns the inserted chat so tests can reference its id in request bodies.
- * // Usage: const chat = await insertTestChat(user.id);
+ * Creates a chat row in the test database with generated fixture data. The
+ * overrides may set any column, and `searchText` is computed from the row that
+ * results. Returns the inserted chat so tests can reference its id in request
+ * bodies.
+ * // Usage: const chat = await insertTestChat(user.id, { workdir });
  */
 export async function insertTestChat(
   userId: string,
-  overrides: Partial<ChatFixture> = {}
+  overrides: TestChatColumns = {}
 ): Promise<ChatFixture> {
-  const chat: ChatFixture = {
-    id: fixtures.uuid(),
-    title: fixtures.words(3),
-    userId,
-    ...overrides,
-  };
+  const {
+    id = fixtures.uuid(),
+    title = fixtures.words(3),
+    workdir = null,
+    runnerKind = 'mangostudio',
+    runnerAgentId = 'default',
+    runnerTargetId = null,
+    ...columns
+  } = overrides;
 
   await getDb()
     .insertInto('chats')
     .values({
-      id: chat.id,
-      title: chat.title,
       createdAt: Date.now() - 1000,
       updatedAt: Date.now(),
       model: null,
-      userId: chat.userId,
-      runnerKind: 'mangostudio',
-      runnerAgentId: 'default',
-      searchText: chatSearchKey({
-        title: chat.title,
-        workdir: null,
-        runnerKind: 'mangostudio',
-        runnerTargetId: null,
-      }),
+      ...columns,
+      id,
+      title,
+      userId,
+      workdir,
+      runnerKind,
+      runnerAgentId,
+      runnerTargetId,
+      searchText: chatSearchKey({ title, workdir, runnerKind, runnerTargetId }),
     })
     .execute();
 
-  return chat;
+  return { id, title, userId };
+}
+
+/**
+ * Creates a chat a vendor's agent runs: Codex on the Local environment in
+ * `/work/repo`, with no permissions chosen, unless the overrides say otherwise.
+ * // Usage: const chat = await insertTestExternalChat(user.id, { runnerTargetId: 'cursor' });
+ */
+export function insertTestExternalChat(
+  userId: string,
+  overrides: TestChatColumns = {}
+): Promise<ChatFixture> {
+  return insertTestChat(userId, {
+    runnerKind: 'external',
+    runnerAgentId: null,
+    runnerTargetId: 'codex',
+    workdir: '/work/repo',
+    environmentId: 'local',
+    ...overrides,
+  });
+}
+
+/**
+ * Creates a message row through the production insert and returns its id. The
+ * default is a finished, empty user message in chat mode.
+ * // Usage: const messageId = await insertTestMessage(chat.id, { role: 'ai', text: 'Hi' });
+ */
+export async function insertTestMessage(
+  chatId: string,
+  overrides: Partial<Omit<CreateMessageData, 'chatId'>> = {}
+): Promise<string> {
+  const id = overrides.id ?? fixtures.uuid();
+  await insertMessage(
+    {
+      role: 'user',
+      text: '',
+      timestamp: Date.now(),
+      isGenerating: false,
+      interactionMode: 'chat',
+      ...overrides,
+      id,
+      chatId,
+    },
+    getDb()
+  );
+  return id;
 }
 
 /**

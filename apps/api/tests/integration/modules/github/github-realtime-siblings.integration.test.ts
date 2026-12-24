@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import type { RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 
-import { getDb } from '../../../../src/db/database';
 import { publishGithubWriteInvalidation } from '../../../../src/modules/github/application/github-realtime-service';
 import {
   createRealtimeBus,
@@ -45,8 +44,7 @@ afterEach(async () => {
 });
 
 async function bindChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
 }
 

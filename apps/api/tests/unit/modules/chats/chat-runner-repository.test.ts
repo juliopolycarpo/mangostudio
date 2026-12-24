@@ -9,21 +9,14 @@ import {
   RunnerKindImmutableError,
   updateChat,
 } from '../../../../src/modules/chats/infrastructure/chat-repository';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 
 async function insertMessage(chatId: string): Promise<void> {
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `msg-${chatId}`,
-      chatId,
-      role: 'user',
-      text: 'first turn',
-      timestamp: Date.now(),
-      isGenerating: 0,
-      interactionMode: 'agent',
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    id: `msg-${chatId}`,
+    text: 'first turn',
+    interactionMode: 'agent',
+  });
 }
 
 describe('chat runner mapping', () => {

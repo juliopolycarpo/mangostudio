@@ -7,7 +7,6 @@ import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-cont
 import type { TerminalAvailability, TerminalSessionResponse } from '@mangostudio/shared/terminal';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
 import {
   createTerminalSessionService,
@@ -314,12 +313,7 @@ describe('terminal HTTP routes with a fake runtime', () => {
 
   it('defaults cwd to the chat workdir and stamps MANGOSTUDIO_CHAT_ID', async () => {
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await getDb()
-      .updateTable('chats')
-      .set({ workdir: '/repo/chat' })
-      .where('id', '=', chat.id)
-      .execute();
+    const chat = await insertTestChat(user.id, { workdir: '/repo/chat' });
     const app = authedApp(routes, user);
 
     const response = await app.handle(

@@ -10,7 +10,6 @@ import {
 } from '@mangostudio/shared/git';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { gitFixtureEnv } from '../../support/git-fixture-env';
@@ -30,10 +29,6 @@ async function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
   return realpath(path);
-}
-
-async function bindWorkdir(chatId: string, workdir: string): Promise<void> {
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chatId).execute();
 }
 
 async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
@@ -112,17 +107,11 @@ describe('POST /git/state/batch', () => {
 
       const [user, otherUser] = await Promise.all([insertTestUser(), insertTestUser()]);
       const [inRepoA, inRepoB, notARepo, noWorkdir, foreign] = await Promise.all([
+        insertTestChat(user.id, { workdir: repo }),
+        insertTestChat(user.id, { workdir: repo }),
+        insertTestChat(user.id, { workdir: emptyDir }),
         insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(user.id),
-        insertTestChat(otherUser.id),
-      ]);
-      await Promise.all([
-        bindWorkdir(inRepoA.id, repo),
-        bindWorkdir(inRepoB.id, repo),
-        bindWorkdir(notARepo.id, emptyDir),
-        bindWorkdir(foreign.id, repo),
+        insertTestChat(otherUser.id, { workdir: repo }),
       ]);
       const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
       restoreAuth = restore;
@@ -158,8 +147,7 @@ describe('POST /git/state/batch', () => {
   it.skipIf(!hasGit)('reports a clean repository with a zero changed-file count', async () => {
     const repo = await createFixtureRepo();
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, repo);
+    const chat = await insertTestChat(user.id, { workdir: repo });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 
@@ -205,10 +193,9 @@ describe('POST /git/state/batch', () => {
 
     const user = await insertTestUser();
     const [drifted, headless] = await Promise.all([
-      insertTestChat(user.id),
-      insertTestChat(user.id),
+      insertTestChat(user.id, { workdir: tracking }),
+      insertTestChat(user.id, { workdir: detached }),
     ]);
-    await Promise.all([bindWorkdir(drifted.id, tracking), bindWorkdir(headless.id, detached)]);
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 

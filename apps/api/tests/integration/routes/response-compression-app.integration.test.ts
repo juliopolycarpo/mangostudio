@@ -18,7 +18,7 @@ import { PROBLEM_JSON_ACCEPT, PROBLEM_JSON_MEDIA_TYPE } from '@mangostudio/share
 import { app, COMPRESSED_API_ROUTES } from '../../../src/app';
 import { getDb } from '../../../src/db/database';
 import { COMPRESSION_MAX_BYTES } from '../../../src/plugins/response-compression';
-import { insertTestChat } from '../../support/factories';
+import { insertTestChat, insertTestMessage } from '../../support/factories';
 import { listenOnEphemeralPort, stopEphemeralServer } from '../../support/listen-ephemeral';
 
 const lanAddress = Object.values(networkInterfaces())
@@ -64,18 +64,11 @@ beforeAll(async () => {
     .join('; ');
   // A transcript far below the threshold, on an allowlisted route that returns a plain value.
   smallChatId = (await insertTestChat(body.user.id, { title: 'Small transcript' })).id;
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `${smallChatId}-m1`,
-      chatId: smallChatId,
-      role: 'user',
-      text: 'hello',
-      timestamp: 1_700_000_000_000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(smallChatId, {
+    id: `${smallChatId}-m1`,
+    text: 'hello',
+    timestamp: 1_700_000_000_000,
+  });
   bulkyChatId = (await insertTestChat(body.user.id, { title: 'Bulky transcript' })).id;
   hugeChatId = (await insertTestChat(body.user.id, { title: 'Huge transcript' })).id;
   const messageRows = (chatId: string, count: number, chars: number) =>

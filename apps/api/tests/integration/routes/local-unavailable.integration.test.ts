@@ -19,7 +19,6 @@ import { Elysia } from 'elysia';
 import Value from 'typebox/value';
 
 import { app } from '../../../src/app';
-import { getDb } from '../../../src/db/database';
 import {
   ENVIRONMENT_UNAVAILABLE_REASONS,
   EnvironmentUnavailableError,
@@ -73,8 +72,7 @@ function managerWith(connector: () => Promise<never>): RuntimeConnectionManager 
 
 beforeEach(async () => {
   user = await insertTestUser();
-  chatId = (await insertTestChat(user.id)).id;
-  await getDb().updateTable('chats').set({ workdir: '/tmp' }).where('id', '=', chatId).execute();
+  chatId = (await insertTestChat(user.id, { workdir: '/tmp' })).id;
   // Real detection, so the settings routes that probe Local really do.
   setLibraryLocationDefaultsForTest(null);
   manager = managerWith(refuseLocalConnect);

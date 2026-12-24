@@ -15,7 +15,6 @@ import {
 import type { TSchema } from 'typebox';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import {
   createGithubCache,
   type GithubCache,
@@ -188,12 +187,7 @@ function createPanelPlugin(
 
 async function createChatWithWorkdir() {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb()
-    .updateTable('chats')
-    .set({ workdir: '/remote/repo' })
-    .where('id', '=', chat.id)
-    .execute();
+  const chat = await insertTestChat(user.id, { workdir: '/remote/repo' });
   return { user, chat };
 }
 

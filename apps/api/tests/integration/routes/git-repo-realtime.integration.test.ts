@@ -17,7 +17,6 @@ import {
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
@@ -72,8 +71,7 @@ async function createRepoWithRemote(parent: string, name: string): Promise<strin
 }
 
 async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
 }
 

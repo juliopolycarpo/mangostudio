@@ -5,36 +5,17 @@ import { TODO_WRITE_TOOL_NAME } from '@mangostudio/shared/todos';
 import { getDb } from '../../../../src/db/database';
 import { appendTodosPromptSection } from '../../../../src/modules/todos/application/todos-prompt-section';
 import { replaceChatTodos } from '../../../../src/modules/todos/infrastructure/todo-repository';
+import { ensureTestUsers, insertTestChat } from '../../../support/factories';
 
 const ALLOWED = new Set([TODO_WRITE_TOOL_NAME]);
 
 async function seedChat(chatId: string, userId: string) {
-  const db = getDb();
-  await db
-    .insertInto('user')
-    .values({
-      id: userId,
-      name: 'Prompt Owner',
-      email: `${userId}@mangostudio.test`,
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-  await db
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: `Chat ${chatId}`,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers({
+    id: userId,
+    name: 'Prompt Owner',
+    email: `${userId}@mangostudio.test`,
+  });
+  await insertTestChat(userId, { id: chatId });
 }
 
 describe('appendTodosPromptSection', () => {

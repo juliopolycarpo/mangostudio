@@ -52,8 +52,10 @@ For per-task file maps, use `docs/reference/agent-playbooks.md`.
 - Integration tests must use `apps/api/tests/support/harness/create-api-test-app.ts`.
 - Integration test URLs use the plugin group path directly, without `/api`.
 - Validate public response shapes with `Value.Check(Schema, payload)` when the contract matters.
-- Reuse `tests/support/factories` (`insertTestUser`, `insertTestChat`) instead of
-  hand-seeding `user`/`chats` rows.
+- Reuse `tests/support/factories` (`insertTestUser`, `insertTestChat`, `insertTestExternalChat`,
+  `insertTestMessage`) instead of hand-seeding `user`/`chats`/`messages` rows; their overrides take
+  the columns a test needs. Write raw rows only when the row itself is the subject: a legacy or
+  corrupt one, a migration, or a bulk insert.
 
 ### Test environment bootstrap
 

@@ -13,7 +13,12 @@ import {
   summarizeToNewChatUseCase,
 } from '../../../../src/modules/chats/application/context-compaction';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
-import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
+import {
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
 import { advanceFakeClock } from '../../../support/fake-clock';
 import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
@@ -70,18 +75,11 @@ async function seedCompactableChat(options: FakeLongTextProviderOptions) {
   const chat = await insertTestChat(user.id);
   const modelId = `compaction-deadline-model-${chat.id}`;
   await insertTestConnector(user.id, { enabledModels: [modelId] });
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `compaction-deadline-seed-${chat.id}`,
-      chatId: chat.id,
-      role: 'user',
-      text: 'Where did we leave off?',
-      timestamp: Date.now() - 1000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(chat.id, {
+    id: `compaction-deadline-seed-${chat.id}`,
+    text: 'Where did we leave off?',
+    timestamp: Date.now() - 1000,
+  });
   const fake = createFakeLongTextProvider(options);
   installProvider(fake.provider);
   return { userId: user.id, chatId: chat.id, modelId, fake };

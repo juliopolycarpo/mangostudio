@@ -30,7 +30,12 @@ import { getRuntimeConnectionManager } from '../../../../src/services/runtime-cl
 import { executeMoveFile } from '../../../../src/services/tools/builtin/move-file';
 import { snapshotCaptureParams } from '../../../../src/services/tools/file-mutation-snapshot';
 import type { ToolContext } from '../../../../src/services/tools/types';
-import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
+import {
+  type ChatFixture,
+  insertTestChat,
+  insertTestMessage,
+  type UserFixture,
+} from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { LocalRuntimeLossWatch } from '../../../support/local-runtime-loss-watch';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
@@ -61,25 +66,7 @@ beforeEach(async () => {
   sparseBlobPaths = [];
   chat = await insertTestChat(user.id);
   messageId = fixtures.uuid();
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      imageUrl: null,
-      referenceImage: null,
-      timestamp: Date.now(),
-      isGenerating: 0,
-      generationTime: null,
-      modelName: null,
-      styleParams: null,
-      interactionMode: 'chat',
-      parts: null,
-      providerState: null,
-    })
-    .execute();
+  await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
 });
 
 afterEach(async () => {

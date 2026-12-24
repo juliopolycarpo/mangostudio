@@ -30,7 +30,7 @@ import {
   createFakeExternalRuntime,
   type FakeExternalRuntime,
 } from '../../../support/external-agents/fake-external-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
 
 const CONFIGURATION: ExternalAgentConfiguration = {
   level: 'default',
@@ -42,21 +42,7 @@ let userId = '';
 let chatId = '';
 
 async function insertExternalChat(owner: string, id: string): Promise<void> {
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: owner,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(owner, { id });
 }
 
 function baseInput(overrides: Partial<EnsureExternalSessionInput> = {}) {

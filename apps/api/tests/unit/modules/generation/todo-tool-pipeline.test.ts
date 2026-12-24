@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
-import { getDb } from '../../../../src/db/database';
 import {
   executeStandardToolCallsWithProgress,
   type ToolExecutionProgressItem,
@@ -14,36 +13,17 @@ import {
   TODO_READ_TOOL_NAME,
   TODO_WRITE_TOOL_NAME,
 } from '../../../../src/services/tools/builtin/todo';
+import { ensureTestUsers, insertTestChat } from '../../../support/factories';
 
 const USER_ID = 'user-todo-pipeline-test';
 
 async function seedChat(chatId: string) {
-  const db = getDb();
-  await db
-    .insertInto('user')
-    .values({
-      id: USER_ID,
-      name: 'Todo Pipeline Owner',
-      email: `${USER_ID}@mangostudio.test`,
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-  await db
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: `Chat ${chatId}`,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: USER_ID,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers({
+    id: USER_ID,
+    name: 'Todo Pipeline Owner',
+    email: `${USER_ID}@mangostudio.test`,
+  });
+  await insertTestChat(USER_ID, { id: chatId });
 }
 
 async function runPipeline(chatId: string, calls: [string, { name: string; argsStr: string }][]) {

@@ -53,8 +53,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   workdir = mkdtempSync(join(tmpdir(), 'shell-retry-checkpoints-'));
-  chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  chat = await insertTestChat(user.id, { workdir });
 });
 
 afterEach(() => {

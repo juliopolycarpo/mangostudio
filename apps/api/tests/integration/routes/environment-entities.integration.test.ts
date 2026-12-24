@@ -61,7 +61,7 @@ import {
   setRuntimeTokenStoreForTests,
 } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../support/diagnostic-warn-capture';
-import { insertTestUser } from '../../support/factories';
+import { insertTestChat, insertTestUser } from '../../support/factories';
 import { connectFakeRuntime, type FakeRuntimeConnection } from '../../support/fake-runtime-host';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
@@ -581,18 +581,11 @@ describe('environment entity routes', () => {
       enabled: true,
     });
     await insertTestUser(TEST_USER);
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: 'environment-chat',
-        title: 'Environment chat',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-        environmentId: 'active-box',
-      })
-      .execute();
+    await insertTestChat(TEST_USER.id, {
+      id: 'environment-chat',
+      title: 'Environment chat',
+      environmentId: 'active-box',
+    });
 
     const response = await app.handle(
       new Request('http://localhost/environments/active-box', jsonRequest('DELETE'))
@@ -2567,18 +2560,11 @@ describe('environment entity routes', () => {
       enabled: true,
     });
     await insertTestUser(TEST_USER);
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: 'chat-holding-env',
-        title: 'holds the environment',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: TEST_USER.id,
-        environmentId: 'wsl-referenced',
-      })
-      .execute();
+    await insertTestChat(TEST_USER.id, {
+      id: 'chat-holding-env',
+      title: 'holds the environment',
+      environmentId: 'wsl-referenced',
+    });
 
     let disconnected = false;
     const realDisconnect = manager.disconnect.bind(manager);

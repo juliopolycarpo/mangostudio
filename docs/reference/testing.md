@@ -1711,7 +1711,8 @@ API support lives in `apps/api/tests/support/`:
   registration, migrations, and per-test config-file reset); used by the preload and harness
 - `setup/preload.ts` — thin bunfig preload that delegates to `setupTestEnvironment()`
 - `harness/create-api-test-app.ts` — wraps route plugins in a minimal Elysia app for `app.handle()` testing
-- `factories/` — DB row factories (`insertTestUser`, `insertTestChat`)
+- `factories/` — DB row factories (`insertTestUser`, `insertTestChat`, `insertTestExternalChat`,
+  `insertTestMessage`)
 - `providers/fake-agent-provider.ts` — `FakeAgentProvider` plays scripted agent turns, and
   `useProviderOverride()` registers a fake for one test and puts the real provider back
 - `mocks/` — fake collaborators (secret store, etc.)

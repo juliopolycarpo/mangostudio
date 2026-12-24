@@ -11,7 +11,6 @@ import {
 import { GIT_SCOPES, gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
@@ -36,10 +35,6 @@ async function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
   return realpath(path);
-}
-
-async function bindWorkdir(chatId: string, workdir: string): Promise<void> {
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chatId).execute();
 }
 
 async function runFixtureGit(cwd: string, args: readonly string[]): Promise<void> {
@@ -73,8 +68,7 @@ describe('git routes', () => {
   it.skipIf(!hasGit)('moves from not-a-repo through init to a clean repository', async () => {
     const workdir = await createTempDir();
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
     const bus = createRealtimeBus();
@@ -142,8 +136,7 @@ describe('git routes', () => {
     await writeFile(join(workdir, 'tracked.txt'), 'unstaged\n');
 
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await bindWorkdir(chat.id, workdir);
+    const chat = await insertTestChat(user.id, { workdir });
     const { app, restore } = createAuthenticatedApiTestApp(user, gitRoutes);
     restoreAuth = restore;
 

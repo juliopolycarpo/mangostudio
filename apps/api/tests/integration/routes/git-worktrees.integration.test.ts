@@ -93,8 +93,7 @@ async function createTempRepo(): Promise<{ root: string; parent: string }> {
 
 async function createChatFixture(workdir: string) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -102,8 +101,7 @@ async function createChatFixture(workdir: string) {
 
 /** A second chat for the same user, pointed at another directory of the same repository. */
 async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
 }
 

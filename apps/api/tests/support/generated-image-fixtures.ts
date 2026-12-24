@@ -7,6 +7,7 @@ import { getDb } from '../../src/db/database';
 import { loadConfigForTest } from '../../src/lib/config';
 import { insertCheckpointDelta } from '../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import { saveGeneratedImage } from '../../src/services/generated-images/generated-image-storage';
+import { insertTestMessage } from './factories';
 import { removeFixtureDirSync } from './remove-fixture-dir';
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
@@ -62,21 +63,15 @@ export async function insertImageMessage(input: {
   messageSequence += 1;
   const messageId = `reclaim-msg-${process.pid}-${messageSequence}`;
   const db = getDb();
-  await db
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: input.chatId,
-      role: 'ai',
-      text: input.text ?? '',
-      imageUrl: input.legacyImageUrl ?? null,
-      parts: input.parts ? JSON.stringify(input.parts) : null,
-      timestamp: Date.now(),
-      isGenerating: input.isGenerating ? 1 : 0,
-      interactionMode: 'chat',
-      providerState: input.providerState ?? null,
-    })
-    .execute();
+  await insertTestMessage(input.chatId, {
+    id: messageId,
+    role: 'ai',
+    text: input.text ?? '',
+    imageUrl: input.legacyImageUrl ?? null,
+    parts: input.parts ? JSON.stringify(input.parts) : null,
+    isGenerating: input.isGenerating ?? false,
+    providerState: input.providerState ?? null,
+  });
   if (input.artifactImageUrl) {
     await db
       .insertInto('generated_images')

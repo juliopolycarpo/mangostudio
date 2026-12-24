@@ -17,7 +17,7 @@ import type {
 } from '../../../src/modules/external-agents/application/external-turn-stream';
 import { requiresWorkspaceTrust } from '../../../src/modules/external-agents/application/external-workspace-trust';
 import { createExternalAgentTurnRoutes } from '../../../src/modules/external-agents/http/external-agent-turn-routes';
-import { insertTestUser } from '../../support/factories';
+import { insertTestExternalChat, insertTestMessage, insertTestUser } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 let restoreAuth: (() => void) | null = null;
@@ -80,23 +80,13 @@ async function insertExternalChat(
   targetId: 'codex' | 'cursor' = 'codex'
 ): Promise<string> {
   const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: user.id,
-      runnerKind: 'external',
-      runnerTargetId: targetId,
-      runnerPermissionLevel: 'full-access',
-      runnerApprovalRouting: 'user',
-      workdir,
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(user.id, {
+    id,
+    runnerTargetId: targetId,
+    runnerPermissionLevel: 'full-access',
+    runnerApprovalRouting: 'user',
+    workdir,
+  });
   return id;
 }
 
@@ -294,25 +284,11 @@ describe('external agent steer route', () => {
 
 describe('fork with runner', () => {
   it('carries environment and workdir but no transcript, and leaves the source alone', async () => {
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: `message-${crypto.randomUUID()}`,
-        chatId,
-        role: 'user',
-        text: 'the original conversation',
-        timestamp: Date.now(),
-        imageUrl: null,
-        referenceImage: null,
-        isGenerating: 0,
-        generationTime: null,
-        modelName: null,
-        styleParams: null,
-        interactionMode: 'agent',
-        parts: null,
-        providerState: null,
-      })
-      .execute();
+    await insertTestMessage(chatId, {
+      id: `message-${crypto.randomUUID()}`,
+      text: 'the original conversation',
+      interactionMode: 'agent',
+    });
 
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
@@ -373,21 +349,11 @@ describe('fork with runner', () => {
   it('refuses to fork a chat the caller does not own', async () => {
     const other = await insertTestUser();
     const foreignChatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: foreignChatId,
-        title: 'someone else',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: other.id,
-        runnerKind: 'external',
-        runnerTargetId: 'codex',
-        workdir: '/elsewhere',
-        environmentId: 'local',
-      })
-      .execute();
+    await insertTestExternalChat(other.id, {
+      id: foreignChatId,
+      title: 'someone else',
+      workdir: '/elsewhere',
+    });
 
     const app = mount(
       stubController({ status: 'accepted', optionId: 'x', idempotent: false }).controller
@@ -547,21 +513,12 @@ describe('trusting a workspace for an external agent', () => {
   it('refuses a chat the caller does not own', async () => {
     const other = await insertTestUser();
     const foreignChatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: foreignChatId,
-        title: 'someone else',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: other.id,
-        runnerKind: 'external',
-        runnerTargetId: 'cursor',
-        workdir: '/elsewhere',
-        environmentId: 'local',
-      })
-      .execute();
+    await insertTestExternalChat(other.id, {
+      id: foreignChatId,
+      title: 'someone else',
+      runnerTargetId: 'cursor',
+      workdir: '/elsewhere',
+    });
 
     const app = mount(anyController());
     const response = await app.handle(

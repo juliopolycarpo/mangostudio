@@ -26,7 +26,7 @@ import {
   enforceChatRetention,
   insertCheckpointRow,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 
 let incomingDir: string;
@@ -158,25 +158,7 @@ describe('retention', () => {
     const user = await insertTestUser();
     const chat = await insertTestChat(user.id);
     const messageId = fixtures.uuid();
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: messageId,
-        chatId: chat.id,
-        role: 'ai',
-        text: '',
-        imageUrl: null,
-        referenceImage: null,
-        timestamp: Date.now(),
-        isGenerating: 0,
-        generationTime: null,
-        modelName: null,
-        styleParams: null,
-        interactionMode: 'chat',
-        parts: null,
-        providerState: null,
-      })
-      .execute();
+    await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
     // 300 MiB of sparse blob is past the 256 MiB per-chat budget, so retention evicts it.
     const blobKey = randomUUID().replaceAll('-', '').padEnd(64, '0');
     const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);

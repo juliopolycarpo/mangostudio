@@ -51,8 +51,7 @@ function uid(name: string): string {
 /** Inserts chats in the given order, so rowid order is the order of `updatedAts`. */
 async function seedChats(owner: UserFixture, entries: { name: string; updatedAt: number }[]) {
   for (const { name, updatedAt } of entries) {
-    await insertTestChat(owner.id, { id: uid(name), title: name });
-    await getDb().updateTable('chats').set({ updatedAt }).where('id', '=', uid(name)).execute();
+    await insertTestChat(owner.id, { id: uid(name), title: name, updatedAt });
   }
 }
 

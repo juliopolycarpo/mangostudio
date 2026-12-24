@@ -78,15 +78,8 @@ function installFakeProvider(): void {
 
 async function createRouteFixture(workdir: string, models = ['chat-model']) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await Promise.all([
-    getDb()
-      .updateTable('chats')
-      .set({ workdir, textModel: 'chat-model' })
-      .where('id', '=', chat.id)
-      .execute(),
-    insertTestConnector(user.id, { enabledModels: models }),
-  ]);
+  const chat = await insertTestChat(user.id, { workdir, textModel: 'chat-model' });
+  await insertTestConnector(user.id, { enabledModels: models });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };

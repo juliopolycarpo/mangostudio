@@ -54,7 +54,7 @@ import {
   sessionRefusal,
 } from '../../../support/external-agents/fake-external-runtime';
 import { createRealExternalRuntime } from '../../../support/external-agents/real-external-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestExternalChat, insertTestUser } from '../../../support/factories';
 import { advanceFakeClock } from '../../../support/fake-clock';
 import {
   installRecordingRealtimeBus,
@@ -75,25 +75,11 @@ let userMessageId = '';
 let assistantMessageId = '';
 
 async function insertChat(runnerKind: 'external' | 'mangostudio' = 'external'): Promise<string> {
-  const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind,
-      ...(runnerKind === 'external'
-        ? { runnerTargetId: 'codex' }
-        : { runnerAgentId: 'default' as const }),
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
-  return id;
+  const chat =
+    runnerKind === 'external'
+      ? await insertTestExternalChat(userId)
+      : await insertTestChat(userId, { workdir: '/work/repo' });
+  return chat.id;
 }
 
 function harness(

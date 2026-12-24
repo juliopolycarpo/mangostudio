@@ -83,8 +83,7 @@ async function fixtureGit(cwd: string, args: readonly string[]): Promise<string>
 
 async function createRouteFixture(workdir: string) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };

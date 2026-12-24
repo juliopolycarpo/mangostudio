@@ -2,12 +2,12 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 
 import type { SecretSource } from '@mangostudio/shared/types';
 
-import { getDb } from '../../../src/db/database';
 import { settingsRoutes } from '../../../src/routes/settings';
 import {
   getSecretMetadataById,
   upsertSecretMetadata,
 } from '../../../src/services/secret-store/metadata';
+import { ensureTestUsers } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 const USER_A = { id: 'user-a-own', name: 'User A', email: 'a-own@test.dev' };
@@ -15,24 +15,7 @@ const USER_B = { id: 'user-b-own', name: 'User B', email: 'b-own@test.dev' };
 
 let restoreAuth: (() => void) | null = null;
 
-beforeAll(async () => {
-  const db = getDb();
-  const now = new Date().toISOString();
-  for (const u of [USER_A, USER_B]) {
-    await db
-      .insertInto('user')
-      .values({
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        emailVerified: 0,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflict((oc) => oc.column('id').doNothing())
-      .execute();
-  }
-});
+beforeAll(() => ensureTestUsers(USER_A, USER_B));
 
 afterEach(() => {
   restoreAuth?.();

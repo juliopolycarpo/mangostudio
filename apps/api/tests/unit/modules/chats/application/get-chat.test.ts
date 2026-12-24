@@ -18,12 +18,10 @@ const SNAPSHOT = {
 describe('getChatUseCase', () => {
   it('returns the chat exactly as the list returns it, context info included', async () => {
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id, { title: 'With context' });
-    await getDb()
-      .updateTable('chats')
-      .set({ lastContextState: JSON.stringify(SNAPSHOT) })
-      .where('id', '=', chat.id)
-      .execute();
+    const chat = await insertTestChat(user.id, {
+      title: 'With context',
+      lastContextState: JSON.stringify(SNAPSHOT),
+    });
 
     const fetched = await getChatUseCase({ chatId: chat.id, userId: user.id }, getDb());
     const { items } = await listChatsUseCase({ userId: user.id }, getDb());

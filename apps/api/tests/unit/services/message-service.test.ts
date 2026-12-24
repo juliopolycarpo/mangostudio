@@ -7,39 +7,19 @@ import {
   listByChatId,
   loadHistory,
 } from '../../../src/modules/messages/infrastructure/message-repository';
+import { ensureTestUsers, insertTestChat } from '../../support/factories';
 
 const USER_ID = 'user-ms-test';
 const CHAT_ID = 'chat-ms-test';
 
 beforeAll(async () => {
   const db = getDb();
-
-  await db
-    .insertInto('user')
-    .values({
-      id: USER_ID,
-      name: 'MS Test User',
-      email: 'ms-test@mangostudio.test',
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-
-  await db
-    .insertInto('chats')
-    .values({
-      id: CHAT_ID,
-      title: 'MS Test Chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId: USER_ID,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers({
+    id: USER_ID,
+    name: 'MS Test User',
+    email: 'ms-test@mangostudio.test',
+  });
+  await insertTestChat(USER_ID, { id: CHAT_ID });
 
   const now = Date.now();
   const messages = [
