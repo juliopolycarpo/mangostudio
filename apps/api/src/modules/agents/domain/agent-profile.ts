@@ -7,6 +7,7 @@ import type {
 } from '@mangostudio/shared/agents';
 import { assertAgentProfile, isAgentId, isReasoningEffort } from '@mangostudio/shared/agents';
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '@mangostudio/shared/app-settings';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
 const BUILT_IN_AGENT_IDS = ['default', 'explore'] as const;
 const RESERVED_AGENT_SLUGS = ['chat', 'default', 'explore', 'agents', 'claude'] as const;
@@ -143,8 +144,4 @@ function normalizeAgentIds(value: ReadonlyArray<unknown>): ReadonlyArray<AgentId
 
 function clampToolIterations(value: number): number {
   return Math.min(MAX_TOOL_ITERATIONS_MAX, Math.max(MAX_TOOL_ITERATIONS_MIN, Math.round(value)));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

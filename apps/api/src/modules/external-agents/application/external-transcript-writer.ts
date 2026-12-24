@@ -7,6 +7,7 @@ import {
   CHECKPOINT_TEXT_INTERVAL_CHARS,
 } from '../../generation/application/checkpoint-cadence';
 import {
+  deferToMacrotask,
   heldTailDelay,
   type HeldTailScheduler,
   HeldTailTimer,
@@ -19,10 +20,6 @@ import {
 import type { ExternalTurnTranscript } from '../domain/external-turn-transcript';
 
 const logger = createDiagnosticLogger('external-turn-controller');
-
-function deferToMacrotask(run: () => void): void {
-  setTimeout(run, 0);
-}
 
 /**
  * Orders the incremental writes for one external assistant row.

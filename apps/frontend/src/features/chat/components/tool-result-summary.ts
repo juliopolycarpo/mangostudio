@@ -1,4 +1,5 @@
 import type { Messages } from '@mangostudio/shared/i18n';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -66,11 +67,13 @@ export function parseToolResult(result: string | null | undefined): unknown {
   }
 }
 
-/** The parsed payload as a plain object, or null for any other shape. */
-function asRecord(parsed: unknown): Record<string, unknown> | null {
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : null;
+/**
+ * The parsed payload as a plain object, or null for any other shape.
+ *
+ * Usage: asRecord(parseToolResult(result))?.before
+ */
+export function asRecord(parsed: unknown): Record<string, unknown> | null {
+  return isRecord(parsed) ? parsed : null;
 }
 
 /**

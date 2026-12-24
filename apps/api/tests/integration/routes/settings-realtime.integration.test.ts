@@ -16,6 +16,7 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 const TEST_USER = {
   id: 'settings-realtime-user',
@@ -49,18 +50,6 @@ function settingsScopes(): (readonly SettingsScope[] | undefined)[] {
     .map((event) => event.scopes);
 }
 
-function jsonRequest(
-  path: string,
-  body: unknown,
-  extraHeaders: Record<string, string> = {}
-): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...extraHeaders },
-    body: JSON.stringify(body),
-  });
-}
-
 /** The writer id each published settings event carries, `undefined` when it has none. */
 function settingsWriterIds(): (string | undefined)[] {
   return events
@@ -86,7 +75,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', {
+      jsonRequest('/settings/app', 'PUT', {
         ...DEFAULT_APP_SETTINGS,
         externalApiSettings: { enabled: true },
       })
@@ -103,6 +92,7 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
+        'PUT',
         { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-writer-1' }
       )
@@ -118,7 +108,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', { externalApiSettings: { enabled: true } })
+      jsonRequest('/settings/app', 'PUT', { externalApiSettings: { enabled: true } })
     );
 
     expect(response.status).toBe(200);
@@ -135,6 +125,7 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
+        'PUT',
         { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'w'.repeat(65) }
       )
@@ -153,6 +144,7 @@ describe('settings realtime invalidation', () => {
     await app.handle(
       jsonRequest(
         '/settings/app',
+        'PUT',
         { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-a' }
       )
@@ -160,6 +152,7 @@ describe('settings realtime invalidation', () => {
     await app.handle(
       jsonRequest(
         '/settings/app',
+        'PUT',
         { externalApiSettings: { enabled: false } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-b' }
       )
@@ -173,7 +166,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/providers/openai', { thinkingEnabled: true })
+      jsonRequest('/settings/providers/openai', 'PUT', { thinkingEnabled: true })
     );
 
     expect(response.status).toBe(200);
@@ -185,7 +178,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/tools/get_current_datetime', { enabled: false })
+      jsonRequest('/settings/tools/get_current_datetime', 'PUT', { enabled: false })
     );
 
     expect(response.status).toBe(200);
@@ -197,7 +190,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/tools/not_a_real_tool', { enabled: false })
+      jsonRequest('/settings/tools/not_a_real_tool', 'PUT', { enabled: false })
     );
 
     expect(response.status).toBe(404);
@@ -209,7 +202,7 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', {
+      jsonRequest('/settings/app', 'PUT', {
         ...DEFAULT_APP_SETTINGS,
         externalApiSettings: { enabled: true },
       })

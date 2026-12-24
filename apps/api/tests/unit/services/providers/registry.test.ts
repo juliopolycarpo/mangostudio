@@ -137,4 +137,36 @@ describe('provider registry', () => {
 
     expect(executeCount).toBe(2);
   });
+
+  it('keeps every other route when a full cache stores a route it already holds', async () => {
+    const routeCacheCapacity = 1_000;
+    const providerType = createTestProviderType('refresh');
+    const userId = `user-${providerType}`;
+    const models = Array.from({ length: routeCacheCapacity }, (_, index) => `model-${index}`);
+    let executeCount = 0;
+    const registry = createProviderRegistryForTests(
+      createProviderRegistryDbStub(() => {
+        executeCount++;
+        return Promise.resolve([{ provider: providerType, enabledModels: JSON.stringify(models) }]);
+      }) as unknown as typeof getDb
+    );
+    const [oldestModel] = models;
+    const lastModel = models[routeCacheCapacity - 1];
+    for (const model of models.slice(0, -1)) {
+      await registry.resolveProviderTypeForModel(model, userId);
+    }
+
+    // Both lookups miss before either stores: the first fills the cache, the second refreshes it.
+    await Promise.all([
+      registry.resolveProviderTypeForModel(lastModel, userId),
+      registry.resolveProviderTypeForModel(lastModel, userId),
+    ]);
+    const lookupsBefore = executeCount;
+    await registry.resolveProviderTypeForModel(oldestModel, userId);
+
+    expect({ lookupsBefore, lookupsForOldest: executeCount - lookupsBefore }).toEqual({
+      lookupsBefore: routeCacheCapacity + 1,
+      lookupsForOldest: 0,
+    });
+  });
 });

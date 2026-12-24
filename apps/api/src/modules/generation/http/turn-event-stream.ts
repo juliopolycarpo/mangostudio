@@ -11,8 +11,9 @@ import type { SSEErrorEvent } from '@mangostudio/shared/streaming';
 import { environmentUnavailableBody } from '../../../lib/environment-unavailable';
 import { getErrorCode } from '../../../lib/error-code';
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from '../../../lib/hub-connection-limits';
+import { SSE_RESPONSE_HEADERS, sseEvent } from '../../../lib/sse-stream';
 import type { StreamEvent } from '../application/stream-text-turn';
-import { sseEvent, toSsePayload } from './turn-sse-events';
+import { toSsePayload } from './turn-sse-events';
 
 export interface TurnEventStreamOptions {
   events: AsyncIterable<StreamEvent>;
@@ -85,11 +86,5 @@ export function turnEventStreamResponse(options: TurnEventStreamOptions): Respon
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
-  });
+  return new Response(stream, { headers: SSE_RESPONSE_HEADERS });
 }

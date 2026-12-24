@@ -34,6 +34,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -81,13 +82,7 @@ function sendJson(
   path: string,
   body: unknown
 ) {
-  return app.handle(
-    new Request(`http://localhost${path}`, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(path, method, body));
 }
 
 function postJson(

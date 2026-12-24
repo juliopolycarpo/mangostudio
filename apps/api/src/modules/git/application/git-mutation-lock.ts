@@ -131,7 +131,6 @@ export function createRepoMutationLock(options: RepoMutationLockOptions = {}) {
 }
 
 /** How the machine that owns the repository writes and compares its own paths. */
-/** How the machine that owns the repository writes and compares its own paths. */
 export async function readRuntimePaths(selection: GitRuntimeSelection): Promise<TargetPaths> {
   const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
   return runtime.paths;

@@ -25,7 +25,12 @@ import {
   rewriteCheckpointedRow,
 } from '../../messages/infrastructure/message-checkpoint-deltas';
 import { CHECKPOINT_MAX_INTERVAL_MS, CHECKPOINT_TEXT_INTERVAL_CHARS } from './checkpoint-cadence';
-import { heldTailDelay, type HeldTailScheduler, HeldTailTimer } from './held-tail-timer';
+import {
+  deferToMacrotask,
+  heldTailDelay,
+  type HeldTailScheduler,
+  HeldTailTimer,
+} from './held-tail-timer';
 import { classifyToolRetrySafety } from './tool-retry-safety';
 import { type CheckpointPlan, CheckpointPlanner } from './turn-checkpoint-delta';
 
@@ -129,10 +134,6 @@ export interface WriteTurnCheckpointOptions {
   readonly durable?: boolean;
   readonly status?: TurnCheckpointStatus;
   readonly reasonCode?: TurnInterruptionReasonCode;
-}
-
-function deferToMacrotask(run: () => void): void {
-  setTimeout(run, 0);
 }
 
 /** A checkpoint planned against the live turn, waiting for its turn to be written. */

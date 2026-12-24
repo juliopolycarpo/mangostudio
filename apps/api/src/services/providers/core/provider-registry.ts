@@ -4,6 +4,7 @@
  */
 
 import type { ProviderType } from '@mangostudio/shared/types';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
 import { getDb } from '../../../db/database';
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -37,17 +38,6 @@ function createProviderRouteCacheKey(userId: string, modelName: string): string 
   return `${userId}\u0000${modelName}`;
 }
 
-function evictOldestCachedRoute(providerRouteCache: Map<string, CachedProviderRoute>): void {
-  if (providerRouteCache.size < MAX_PROVIDER_ROUTE_CACHE_ENTRIES) {
-    return;
-  }
-
-  const oldestKey = providerRouteCache.keys().next().value;
-  if (oldestKey !== undefined) {
-    providerRouteCache.delete(oldestKey);
-  }
-}
-
 function getCachedProviderRoute(
   providerRouteCache: Map<string, CachedProviderRoute>,
   userId: string,
@@ -73,11 +63,12 @@ function setCachedProviderRoute(
   modelName: string,
   providerType: ProviderType
 ): void {
-  evictOldestCachedRoute(providerRouteCache);
-  providerRouteCache.set(createProviderRouteCacheKey(userId, modelName), {
-    providerType,
-    expiresAt: Date.now() + PROVIDER_ROUTE_CACHE_TTL_MS,
-  });
+  setBounded(
+    providerRouteCache,
+    createProviderRouteCacheKey(userId, modelName),
+    { providerType, expiresAt: Date.now() + PROVIDER_ROUTE_CACHE_TTL_MS },
+    MAX_PROVIDER_ROUTE_CACHE_ENTRIES
+  );
 }
 
 function createProviderRegistry(dbAccessor: typeof getDb = getDb): ProviderRegistry {

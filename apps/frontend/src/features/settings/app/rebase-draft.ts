@@ -1,8 +1,5 @@
 import type { AppSettings } from '@mangostudio/shared/app-settings';
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 
 /** Structural equality for settings values: JSON-shaped, so no cycles or class instances. */
 function sameValue(left: unknown, right: unknown): boolean {
@@ -10,7 +7,7 @@ function sameValue(left: unknown, right: unknown): boolean {
   if (Array.isArray(left) && Array.isArray(right)) {
     return left.length === right.length && left.every((item, i) => sameValue(item, right[i]));
   }
-  if (isPlainRecord(left) && isPlainRecord(right)) {
+  if (isRecord(left) && isRecord(right)) {
     const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
     return [...keys].every((key) => sameValue(left[key], right[key]));
   }

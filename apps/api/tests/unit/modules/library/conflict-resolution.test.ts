@@ -91,6 +91,12 @@ describe('divergenceKeyFor', () => {
   it('changes when any accepted hash changes', () => {
     expect(divergenceKeyFor(['a', 'b'])).not.toBe(divergenceKeyFor(['a', 'c']));
   });
+
+  it('keeps the digest stored with existing acknowledgements', () => {
+    expect(divergenceKeyFor(['b', 'a', 'b'])).toBe(
+      '32f7ea7dbdbc21d169edd2ba1aa5043a96144784aeee5ffda4a52886b4f679bb'
+    );
+  });
 });
 
 describe('readableContentHashes', () => {

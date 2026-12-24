@@ -707,7 +707,7 @@ export function createEnvironmentProbingService(
         // Guarded here rather than at the caller: `probe` resolves the
         // connection this scan actually runs on, and the consent gate would
         // otherwise answer a machine without the feature with a raw RPC
-        // refusal instead of the 503 `handleLibraryError` renders.
+        // refusal instead of the 422 `handleLibraryError` renders.
         assertLibrarySupported(client, scope.environmentId);
         const result = await client.library.locations(
           { ...pathEnvFor(scope.environmentId) },

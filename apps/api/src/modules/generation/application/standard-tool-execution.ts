@@ -23,6 +23,7 @@ import {
   resolveMcpToolExecution,
 } from '../../../services/mcp/tool-bridge';
 import { isMcpToolName } from '../../../services/mcp/tool-naming';
+import { isAbortError } from '../../../services/runtime-client/remote-error-details';
 import { executeTool, getSafeEffectiveToolSettings, getTool } from '../../../services/tools';
 import { getRequiredString } from '../../../services/tools/arg-parsing';
 import {
@@ -54,7 +55,6 @@ import {
 } from './subagent-runner';
 import { isSubagentRunResult } from './subagent-turn-types';
 import {
-  isAbortError,
   subagentStatusToTerminal,
   ToolExecutionLifecycle,
   type ToolExecutionTransitionEvent,

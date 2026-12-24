@@ -43,8 +43,6 @@
  *    afterwards cannot revive the attempt.
  */
 
-import { createHash } from 'node:crypto';
-
 import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   ExternalAgentStartReviewParams,
@@ -57,6 +55,7 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { isRequestNotSent } from '../../../services/runtime-client/request-not-sent';
+import { hashJson } from '../../../utils/hash';
 import {
   backoffDelay,
   classifySubmissionFailure,
@@ -109,7 +108,7 @@ export const sleepUnlessAborted: CancellableSleep = (ms, signal) =>
 export function fingerprintTurnParams(
   params: ExternalAgentTurnParams | ExternalAgentStartReviewParams
 ): string {
-  return `sha256:${createHash('sha256').update(JSON.stringify(params)).digest('hex')}`;
+  return `sha256:${hashJson(params)}`;
 }
 
 export type SubmissionOutcome =

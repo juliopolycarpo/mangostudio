@@ -31,6 +31,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -69,13 +70,7 @@ async function createRouteFixture(workdir: string) {
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
 function postJson(app: TestApp, path: string, body: unknown) {
-  return app.handle(
-    new Request(`http://localhost${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(path, 'POST', body));
 }
 
 function getRoute(app: TestApp, path: string, query: Record<string, string>) {

@@ -1,3 +1,4 @@
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 import {
   createBundledHighlighter,
   getLastGrammarState,
@@ -155,13 +156,7 @@ function lineStopKey(language: ShikiLanguageId, theme: CodeThemeId, line: string
 }
 
 function writeTimeStop(key: string, state: TimeStopState): void {
-  timeStops.delete(key);
-  timeStops.set(key, { state, at: timeStopClock() });
-  while (timeStops.size > TIME_STOP_ENTRIES) {
-    const oldest = timeStops.keys().next().value;
-    if (oldest === undefined) return;
-    timeStops.delete(oldest);
-  }
+  setBounded(timeStops, key, { state, at: timeStopClock() }, TIME_STOP_ENTRIES);
 }
 
 function recordTimeStop(key: string, error: unknown): void {
@@ -170,13 +165,7 @@ function recordTimeStop(key: string, error: unknown): void {
 }
 
 function rememberRecoveredLine(key: string, tokens: readonly HighlightToken[]): void {
-  recoveredLineTokens.delete(key);
-  recoveredLineTokens.set(key, tokens);
-  while (recoveredLineTokens.size > LINE_RECOVERY_ENTRIES) {
-    const oldest = recoveredLineTokens.keys().next().value;
-    if (oldest === undefined) return;
-    recoveredLineTokens.delete(oldest);
-  }
+  setBounded(recoveredLineTokens, key, tokens, LINE_RECOVERY_ENTRIES);
 }
 
 /** A draw that finished: an earlier stop is now `recovered`; a block that never stopped gets no entry. */
