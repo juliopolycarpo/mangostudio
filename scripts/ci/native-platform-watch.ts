@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Tracking issues for scheduled workflows: native-bun-qualification.yml,
-// nightly-distribution-health.yml and randomized-order-nightly.yml.
+// nightly-distribution-health.yml, randomized-order-nightly.yml and protocol-fuzz.yml.
 //
 //   bun ./scripts/ci/native-platform-watch.ts gate
 //     Native run only. Writes `skip=true|false` to GITHUB_OUTPUT: a scheduled run is skipped

@@ -251,14 +251,16 @@ describe('reportScheduledResult', () => {
     const api = failingApi();
     await report(api, { watch: 'distribution' });
     await report(api, { watch: 'randomized-order' });
+    await report(api, { watch: 'protocol-fuzz' });
     await report(api, { watch: 'distribution', results: ['success', 'success'] });
     expect(api.calls).toEqual([
       expect.stringContaining('create #100 ci: published distribution checks failing on main'),
       expect.stringContaining('create #101 ci: randomized-order tests failing on main'),
+      expect.stringContaining('create #102 ci: protocol fuzzing failing on main'),
       'comment #100',
       'close #100',
     ]);
-    expect(api.issues.map((issue) => issue.number)).toEqual([101]);
+    expect(api.issues.map((issue) => issue.number)).toEqual([101, 102]);
   });
 
   test('ignores issues from other authors, other refs and unmarked bodies', async () => {
@@ -581,6 +583,7 @@ describe('workflow wiring', () => {
     ['native-bun-qualification.yml', 'native'],
     ['nightly-distribution-health.yml', 'distribution'],
     ['randomized-order-nightly.yml', 'randomized-order'],
+    ['protocol-fuzz.yml', 'protocol-fuzz'],
   ])(
     '%s reports every other job under the %s watch, from one job that may write issues',
     (file, watch) => {

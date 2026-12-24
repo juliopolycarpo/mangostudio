@@ -48,6 +48,9 @@ jobs:
     # instrumentation before the 300s run even starts; 10 was too tight for a
     # first scheduled run.
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # download the corpus an earlier run uploaded
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +85,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/.github/actions/setup-bun
       # The root rust-toolchain.toml pins a stable channel for the rest of the
       # repository, and that file applies here too (rustup resolves it by
       # directory, not by cargo workspace); the fuzz crate has no toolchain file
@@ -107,7 +111,17 @@ jobs:
       - name: Fail on a stale fuzz lockfile
         working-directory: crates/mango-protocol/fuzz
         run: cargo +"$FUZZ_NIGHTLY" metadata --locked --all-features --format-version 1 > /dev/null
-      - name: Run the target for 5 minutes
+      # Without it every night starts from an empty corpus, and a target that gets
+      # stuck early tests almost nothing: chunk_reassembler_push ended 8 of 24
+      # nights at a tenth of its usual coverage. A failed download fails the job
+      # before the upload below could replace the kept corpus with a small one.
+      - name: Restore the corpus of the last run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORPUS_ROOT: crates/mango-protocol/fuzz/corpus
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: bun --no-install ./scripts/ci/restore-fuzz-corpus.ts
+      - name: Run the target for 5 minutes, then minimize its corpus
         working-directory: crates/mango-protocol/fuzz
         # Matrix values reach the shell through `env:`, never through `${{ }}`
         # inside the script: an expression is substituted before the shell sees
@@ -120,6 +134,10 @@ jobs:
         # binary install-action can fetch is x86_64-unknown-linux-musl. Left to
         # the default, every target builds for musl, where the sanitizer refuses
         # a static libc and the minimal nightly has no musl `std`.
+        #
+        # `cmin` keeps the smallest set of inputs with the same coverage. The
+        # corpus passes from night to night, so without it the set only grows.
+        # A crash ends the script before it, and the corpus is uploaded as it is.
         env:
           EXTRA_ARGS: ${{ matrix.extra_args }}
           FEATURES: ${{ matrix.features }}
@@ -138,6 +156,10 @@ jobs:
           cargo +"$FUZZ_NIGHTLY" fuzz run --target x86_64-unknown-linux-gnu \
             "${features[@]}" "$TARGET" -- \
             -max_total_time=300 -timeout=30 "${extra[@]}"
+          cargo +"$FUZZ_NIGHTLY" fuzz cmin --target x86_64-unknown-linux-gnu \
+            "${features[@]}" "$TARGET" -- -timeout=30 "${extra[@]}"
+      # The next run restores the newest of these, so the retention is also how
+      # many days the workflow can pause before a target starts over.
       - name: Upload the corpus and any crashing input
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -148,3 +170,30 @@ jobs:
             crates/mango-protocol/fuzz/artifacts/${{ matrix.target }}
           if-no-files-found: ignore
           retention-days: 14
+
+  report:
+    name: Report scheduled result
+    needs: [fuzz]
+    # A manual run writes no issue: nothing would close the one it opened.
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      actions: read # name the failing jobs of this run
+      issues: write # open, comment on and close the tracking issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-bun
+
+      # A job that hits its timeout is reported as cancelled and must be reported; a run
+      # cancelled by a person makes cancelled() true and is left alone.
+      - name: Open, update or close the tracking issue
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: bun scripts/ci/native-platform-watch.ts report --watch protocol-fuzz --results "$RESULTS"
