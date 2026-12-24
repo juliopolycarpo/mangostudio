@@ -1672,8 +1672,8 @@ mod real {
 
         assert_eq!(
             (status(&result), &result["exitCode"]),
-            ("timed-out", &json!(137)),
-            "expected Bun's SIGKILL reading of a timed-out step | received {result}"
+            ("timed-out", &json!(143)),
+            "expected the SIGTERM exit code of a timed-out step | received {result}"
         );
         assert!(
             pid_is_gone(&pid_file).await,

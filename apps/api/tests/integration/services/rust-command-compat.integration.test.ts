@@ -155,10 +155,10 @@ describe.skipIf(!binary.available)('Rust command parity', () => {
     expect(semanticShell(await rust.shell.run(params))).toEqual(
       recordedShell(params.command, {
         // A job-object termination on Windows reports exit code 1 and no
-        // signal; POSIX reports the SIGKILL that ended the process group.
+        // signal; POSIX reports the SIGTERM that ended the process group.
         ...(process.platform === 'win32'
           ? { exitCode: 1, signal: null }
-          : { exitCode: null, signal: 'SIGKILL' }),
+          : { exitCode: null, signal: 'SIGTERM' }),
         stdout: '',
         stderr: '',
         truncated: true,
@@ -180,7 +180,7 @@ describe.skipIf(!binary.available)('Rust command parity', () => {
       expect(semanticShell(await rust.shell.run(params))).toEqual(
         recordedShell(params.command, {
           exitCode: null,
-          signal: 'SIGKILL',
+          signal: 'SIGTERM',
           stdout: '',
           stderr: '',
           truncated: false,

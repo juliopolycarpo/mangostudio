@@ -58,7 +58,9 @@ fn server(name: &str, mode: &str) -> Server {
     }
 }
 
-async fn start_runtime(home: &ScratchDir) -> (Session, LaunchedPeer, tokio::task::JoinHandle<()>) {
+pub(crate) async fn start_runtime(
+    home: &ScratchDir,
+) -> (Session, LaunchedPeer, tokio::task::JoinHandle<()>) {
     let env = sanitized_env([(
         "MANGO_HOME".to_string(),
         home.to_string_lossy().into_owned(),
@@ -88,7 +90,7 @@ async fn connect(session: &Session, server: &Server) {
 }
 
 /// Ends the runtime's stdin the way the Hub's `hub.close()` does.
-async fn end_stdin(session: Session, driver: tokio::task::JoinHandle<()>) {
+pub(crate) async fn end_stdin(session: Session, driver: tokio::task::JoinHandle<()>) {
     session
         .close(close_codes::RELEASED, Some("hub closing"))
         .await;
