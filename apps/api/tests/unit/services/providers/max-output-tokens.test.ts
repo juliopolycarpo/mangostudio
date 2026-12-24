@@ -18,6 +18,7 @@ import type {
   TextGenerationRequest,
 } from '../../../../src/services/providers/types';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
+import { createFakeAnthropicClient } from '../../../support/providers/fake-anthropic-messages';
 import {
   chainChunks,
   createFakeChatCompletionsClient,
@@ -33,25 +34,6 @@ type StreamTurn = (
   req: AgentTurnRequest,
   capture: (sent: SentRequest) => void
 ) => AsyncIterable<AgentEvent>;
-
-/** An Anthropic-shaped client that records the request and ends the reply at once. */
-function createFakeAnthropicClient(capture: (sent: SentRequest) => void) {
-  return {
-    messages: {
-      stream: (params: SentRequest) => {
-        capture(params);
-        return {
-          [Symbol.asyncIterator]: async function* () {
-            await Promise.resolve();
-            yield { type: 'message_stop' };
-          },
-          finalMessage: () =>
-            Promise.resolve({ content: [], usage: { input_tokens: 1, output_tokens: 0 } }),
-        };
-      },
-    },
-  };
-}
 
 const streamAnthropic: StreamTurn = (req, capture) =>
   streamAnthropicAgentTurn(createFakeAnthropicClient(capture) as never, req);

@@ -178,6 +178,97 @@ describe('POST /respond/stream — subagent delegation', () => {
     expect(summarizeTurnCount).toBe(1);
   });
 
+  it.each([
+    {
+      outcome: 'writes its summary',
+      summaryTurn: [
+        { type: 'assistant_text_delta', text: 'Two files matter.' },
+        { type: 'turn_completed', providerState: null },
+      ],
+      finalEvent: 'subagent_completed',
+      parentReads: {
+        status: 'completed',
+        summary: 'Let me look.\n\nTwo files matter.',
+        toolCallCount: 1,
+      },
+    },
+    {
+      outcome: 'is refused by the provider',
+      summaryTurn: [{ type: 'turn_error', error: 'HTTP 529 overloaded' }],
+      finalEvent: 'subagent_failed',
+      parentReads: {
+        status: 'failed',
+        error: 'HTTP 529 overloaded',
+        summary:
+          'Subagent could not write its final summary: HTTP 529 overloaded\nTools executed: noop.\nText before the failure:\nLet me look.',
+        toolCallCount: 1,
+      },
+    },
+  ])(
+    'answers the last tool call at the turn limit when the subagent $outcome',
+    async ({ summaryTurn, finalEvent, parentReads }) => {
+      const parentToolResults: string[] = [];
+      const explorerRequests: AgentTurnRequest[] = [];
+      await mockVerifiedChatOwnership();
+      mockSubagentAgentSettings({
+        subagentOverrides: { toolNames: ['noop'], toolsEnabled: true },
+      });
+      await mockSubagentTools();
+      await mockProviderRegistry(async function* streamTurnLimit(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.agentId === 'user:explorer') {
+          explorerRequests.push(req);
+          if (explorerRequests.length > 1) {
+            yield* summaryTurn;
+            return;
+          }
+          yield { type: 'assistant_text_delta', text: 'Let me look.' };
+          yield { type: 'tool_call_started', callId: 'noop-1', name: 'noop' };
+          yield { type: 'tool_call_completed', callId: 'noop-1', name: 'noop', arguments: '{}' };
+          yield { type: 'turn_completed', providerState: 'state-with-noop-1' };
+          return;
+        }
+        if (req.toolResults) {
+          parentToolResults.push(req.toolResults[0]?.result ?? '');
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+        yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
+        yield {
+          type: 'tool_call_completed',
+          callId: 'delegate-1',
+          name: 'delegate_to_agent',
+          arguments: JSON.stringify({ agentId: 'user:explorer', task: 'Look.', maxTurns: 1 }),
+        };
+        yield { type: 'turn_completed', providerState: null };
+      });
+      await mockModule('../../../src/db/database', mockPassThroughDb(TEST_USER.id));
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+      restoreAuth = restore;
+
+      const response = await app.handle(
+        buildRespondStreamRequest({
+          chatId: 'test-chat',
+          prompt: 'Use an explorer.',
+          model: 'test-model',
+          agentMode: 'agent',
+          agentId: 'default',
+        })
+      );
+      const eventTypes = parseSseEvents(await response.text()).map((event) => event.type);
+
+      expect(JSON.parse(parentToolResults[0] ?? 'null')).toMatchObject(parentReads);
+      expect(explorerRequests).toHaveLength(2);
+      expect(explorerRequests[1]).toMatchObject({
+        providerState: 'state-with-noop-1',
+        toolResults: [{ callId: 'noop-1', name: 'noop' }],
+        toolDefinitions: [{ name: 'noop' }],
+        toolChoice: 'none',
+      });
+      expect(eventTypes).toContain(finalEvent);
+    }
+  );
+
   it('gives the parent a timeout result when the subagent never answers', async () => {
     const parentToolResults: string[] = [];
 
@@ -335,9 +426,5 @@ async function* streamExplorerToolTurn(
 }
 
 function isExplorerSummarizeTurn(req: AgentTurnRequest): boolean {
-  return (
-    (req.toolDefinitions?.length ?? 0) === 0 &&
-    typeof req.prompt === 'string' &&
-    req.prompt.length > 0
-  );
+  return req.toolChoice === 'none' && typeof req.prompt === 'string' && req.prompt.length > 0;
 }

@@ -37,8 +37,9 @@ type GeminiInteractionInput = string | Array<Record<string, unknown>>;
  * The current turn's input, before it is placed in an Interactions request.
  *
  * `user` carries what the user sent (plain text, or content blocks when there
- * are attachments); `steps` carries tool results, which are already
- * Interactions steps and must not be wrapped in a `user_input` step.
+ * are attachments); `steps` carries tool results and a prompt that follows
+ * them, which are already Interactions steps and must not be wrapped in a
+ * `user_input` step.
  */
 type GeminiTurnInput =
   | { kind: 'user'; content: GeminiInteractionInput }
@@ -127,9 +128,11 @@ function buildGeminiInteractionParams(
       )
     : undefined;
   const maxOutputTokens = req.generationConfig?.maxOutputTokens;
-  if (thinkingConfig || maxOutputTokens) {
+  const toolChoice = toolDefs.length > 0 ? req.toolChoice : undefined;
+  if (thinkingConfig || maxOutputTokens || toolChoice) {
     params.generation_config = {
       ...thinkingConfig,
+      ...(toolChoice ? { tool_choice: toolChoice } : {}),
       ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
     };
   }
@@ -176,13 +179,18 @@ export async function* streamGeminiAgentTurn(
   if (req.toolResults && req.toolResults.length > 0) {
     input = {
       kind: 'steps',
-      steps: req.toolResults.map((tr) => ({
-        type: 'function_result' as const,
-        call_id: tr.callId,
-        name: tr.name,
-        result: tr.result,
-        is_error: tr.isError ?? false,
-      })),
+      steps: [
+        ...req.toolResults.map((tr) => ({
+          type: 'function_result' as const,
+          call_id: tr.callId,
+          name: tr.name,
+          result: tr.result,
+          is_error: tr.isError ?? false,
+        })),
+        ...(req.prompt === undefined
+          ? []
+          : [{ type: 'user_input' as const, content: [{ type: 'text', text: req.prompt }] }]),
+      ],
     };
   } else if (req.prompt !== undefined || (req.attachments?.length ?? 0) > 0) {
     input = { kind: 'user', content: buildGeminiInteractionInput(req) };

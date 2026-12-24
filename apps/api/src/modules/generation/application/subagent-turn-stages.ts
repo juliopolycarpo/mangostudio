@@ -14,7 +14,6 @@ import { getProviderForResolvedModel } from '../../../services/providers/core/re
 import type {
   AgentTurnRequest,
   AIProvider,
-  ModelCapabilities,
   ToolDefinition,
 } from '../../../services/providers/types';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
@@ -222,6 +221,12 @@ async function findConnectorNamesForModel(
 /** Provider state after the stream loop completes, for downstream recovery. */
 export interface SubagentStreamLoopResult {
   readonly providerState: string | null;
+  /**
+   * Results of the last tool calls when the turn limit was reached before the
+   * model saw them. The provider state ends in those calls, so the next request
+   * must answer them.
+   */
+  readonly unansweredToolResults: AgentTurnRequest['toolResults'];
 }
 
 /**
@@ -308,7 +313,11 @@ export async function runSubagentStreamLoop(
       }
     }
 
-    if (!turnCompleted || pendingCalls.size === 0) break;
+    // Without a completed turn the provider state is the previous one, which
+    // these tool results still belong to.
+    if (!turnCompleted) break;
+    toolResults = undefined;
+    if (pendingCalls.size === 0) break;
     toolResults = await executeSubagentTools({
       calls: pendingCalls,
       db: input.db,
@@ -326,65 +335,68 @@ export async function runSubagentStreamLoop(
     isFirstIteration = false;
   }
 
-  return { providerState };
+  return { providerState, unansweredToolResults: toolResults };
+}
+
+/** What the follow-up turn wrote, and why it stopped when it failed. */
+export interface SubagentSummaryRecovery {
+  readonly text: string;
+  readonly error?: string;
 }
 
 /**
- * Run a follow-up summarize turn when the model produced tool calls but no
- * text. Returns the recovered text (may be empty). Appends nothing to the
- * session — the orchestrator decides whether to merge it into the summary.
+ * Run a follow-up summarize turn when the model ran tools and either wrote no
+ * text or reached its turn limit before it saw the last results, which go out
+ * with this request. Appends nothing to the session: the orchestrator decides
+ * whether to merge the text into the summary.
  */
 export async function recoverSubagentSummary(
   session: SubagentTurnSession,
-  providerState: string | null
-): Promise<string> {
-  const { input, resolvedModel, runtime, provider } = session;
-
-  logSubagentEvent('provider_completed_without_text', {
+  { providerState, unansweredToolResults }: SubagentStreamLoopResult
+): Promise<SubagentSummaryRecovery> {
+  const { input, runtime } = session;
+  const metadata = {
     chatId: input.chatId,
     userId: input.userId,
     agentId: runtime.profile.id,
     toolCallCount: session.tools.length,
-  });
+  };
 
-  const followUpText = await streamSubagentSummarizeTurn({
-    provider,
-    userId: input.userId,
-    modelName: resolvedModel.modelId,
-    runtime,
-    providerState,
-    signal: input.signal,
-    modelCapabilities: resolvedModel.capabilities,
-    onTextDelta: (text) => {
-      input.onEvent?.({ type: 'text', agentId: runtime.profile.id, text });
-    },
-  });
-
-  if (followUpText.trim()) {
+  logSubagentEvent(
+    unansweredToolResults ? 'turn_limit_reached' : 'provider_completed_without_text',
+    metadata
+  );
+  const recovery = await streamSubagentSummarizeTurn(session, providerState, unansweredToolResults);
+  if (recovery.error !== undefined) {
+    logSubagentError('summarize_turn_failed', { ...metadata, message: recovery.error });
+  } else if (recovery.text.trim()) {
     logSubagentEvent('summarize_turn_recovered', {
-      chatId: input.chatId,
-      userId: input.userId,
-      agentId: runtime.profile.id,
-      toolCallCount: session.tools.length,
-      summaryLength: followUpText.length,
+      ...metadata,
+      summaryLength: recovery.text.length,
     });
   }
-
-  return followUpText;
+  return recovery;
 }
 
 /**
  * Enforce a non-empty summary, append the assistant message to the transcript,
- * and build the completed {@link SubagentRunResult}.
+ * and build the {@link SubagentRunResult}. With `summaryError` the run failed at
+ * its last step: the result says so and still tells which tools ran, because
+ * what they changed stays.
  */
 export function assembleSubagentResult(
   session: SubagentTurnSession,
-  durationMs: number
+  durationMs: number,
+  summaryError?: string
 ): SubagentRunResult {
-  const trimmedSummary = enforceSubagentSummary(session.summary.trim(), session.tools);
+  const trimmedSummary =
+    summaryError === undefined
+      ? enforceSubagentSummary(session.summary.trim(), session.tools)
+      : describeMissingSummary(session, summaryError);
   session.transcript.push({ role: 'assistant', text: trimmedSummary });
-  return createCompletedResult({
+  return createRunResult({
     profile: session.runtime.profile,
+    error: summaryError,
     summary: trimmedSummary,
     messages: session.transcript,
     tools: session.tools,
@@ -399,12 +411,24 @@ function enforceSubagentSummary(summary: string, tools: ReadonlyArray<{ name: st
   const trimmed = summary.trim();
   if (trimmed) return trimmed;
   if (tools.length === 0) return SUBAGENT_EMPTY_TEXT_FALLBACK;
+  return `${SUBAGENT_EMPTY_TEXT_FALLBACK} ${describeExecutedTools(tools)}`;
+}
 
+function describeMissingSummary(session: SubagentTurnSession, error: string): string {
+  const text = session.summary.trim();
+  return [
+    `Subagent could not write its final summary: ${error}`,
+    describeExecutedTools(session.tools),
+    ...(text ? [`Text before the failure:\n${text}`] : []),
+  ].join('\n');
+}
+
+function describeExecutedTools(tools: ReadonlyArray<{ name: string }>): string {
   const names = tools.map((tool) => tool.name).filter(Boolean);
   const unique = Array.from(new Set(names));
   const shown = unique.slice(0, 8);
   const suffix = unique.length > shown.length ? ` (+${unique.length - shown.length} more)` : '';
-  return `${SUBAGENT_EMPTY_TEXT_FALLBACK} Tools executed: ${shown.join(', ')}${suffix}.`;
+  return `Tools executed: ${shown.join(', ')}${suffix}.`;
 }
 
 export function enforceSubagentRunResult(result: SubagentRunResult): SubagentRunResult {
@@ -429,31 +453,38 @@ export function enforceSubagentRunResult(result: SubagentRunResult): SubagentRun
   };
 }
 
-function createCompletedResult(input: {
+function createRunResult(input: {
   readonly profile: AgentProfile;
   readonly summary: string;
   readonly messages: ReadonlyArray<{ role: 'assistant' | 'system'; text: string }>;
   readonly tools: ReadonlyArray<{ callId: string; name: string; isError?: boolean }>;
   readonly modelName?: string;
   readonly durationMs: number;
+  /** Set when the run failed. */
+  readonly error?: string;
 }): SubagentRunResult {
+  const status = input.error === undefined ? 'completed' : 'failed';
   const trace = createTracePart({
     profile: input.profile,
-    status: 'completed',
+    status,
     summary: input.summary,
     messages: input.messages,
     tools: input.tools,
+    error: input.error,
   });
   return {
     agentId: input.profile.id,
     agentName: input.profile.name,
-    status: 'completed',
+    status,
     summary: input.summary,
     messages: input.messages,
     toolCallCount: input.tools.length,
     tools: input.tools,
     modelName: input.modelName,
     durationMs: input.durationMs,
+    ...(input.error === undefined
+      ? {}
+      : { error: { code: SUBAGENT_FAILED_CODE, message: input.error } }),
     trace,
   };
 }
@@ -528,52 +559,49 @@ function buildSubagentPrompt(request: DelegateToSubagentRequest): string {
 }
 
 /**
- * One follow-up streaming turn that forces the subagent to emit a final text
- * summary. The model is given NO tool definitions so it cannot dodge into
- * another tool call. Errors are swallowed — the caller falls back to a
- * synthesized tool summary.
+ * One follow-up streaming turn that makes the subagent write its final text.
+ * `toolChoice: 'none'` keeps it from answering with another tool call. A
+ * provider failure is returned with the text written so far; an abort and a
+ * rejected key are thrown, as in the tool loop.
  */
-async function streamSubagentSummarizeTurn(input: {
-  readonly provider: AIProvider;
-  readonly userId: string;
-  readonly modelName: string;
-  readonly runtime: ResolvedAgentRuntime;
-  readonly providerState: string | null;
-  readonly signal: AbortSignal;
-  readonly modelCapabilities?: ModelCapabilities;
-  readonly onTextDelta?: (text: string) => void;
-}): Promise<string> {
+async function streamSubagentSummarizeTurn(
+  { input, provider, resolvedModel, runtime, toolDefinitions }: SubagentTurnSession,
+  providerState: string | null,
+  toolResults: AgentTurnRequest['toolResults']
+): Promise<SubagentSummaryRecovery> {
   let text = '';
   try {
-    for await (const event of input.provider.generateAgentTurnStream({
+    for await (const event of provider.generateAgentTurnStream({
       userId: input.userId,
-      modelName: input.modelName,
-      agentId: input.runtime.profile.id,
-      agentRuntimeHash: input.runtime.runtimeHash,
-      systemPrompt: input.runtime.effectiveSystemPrompt,
+      modelName: resolvedModel.modelId,
+      agentId: runtime.profile.id,
+      agentRuntimeHash: runtime.runtimeHash,
+      systemPrompt: runtime.effectiveSystemPrompt,
       history: [],
       prompt: SUBAGENT_SUMMARIZE_PROMPT,
-      toolResults: undefined,
-      toolDefinitions: [],
-      providerState: input.providerState,
+      toolResults,
+      toolDefinitions,
+      toolChoice: 'none',
+      providerState,
       signal: input.signal,
-      modelCapabilities: input.modelCapabilities,
-      generationConfig: buildGenerationConfig(input.runtime.runtimeSettings, {
+      modelCapabilities: resolvedModel.capabilities,
+      generationConfig: buildGenerationConfig(runtime.runtimeSettings, {
         parallelToolCallsEnabled: false,
       }),
     })) {
-      if (input.signal.aborted) break;
+      assertSubagentActive(input.signal);
       if (event.type === 'assistant_text_delta') {
         text += event.text;
-        input.onTextDelta?.(event.text);
+        input.onEvent?.({ type: 'text', agentId: runtime.profile.id, text: event.text });
       }
+      if (event.type === 'turn_error') return { text, error: event.error };
       if (event.type === 'turn_completed') break;
-      if (event.type === 'turn_error') break;
     }
-  } catch {
-    // Swallow: the caller will fall back to the synthesized tool summary.
+  } catch (error) {
+    if (input.signal.aborted || error instanceof ProviderCredentialRejectedError) throw error;
+    return { text, error: error instanceof Error ? error.message : 'Provider request failed' };
   }
-  return text;
+  return { text };
 }
 
 // Migrated from ESLint

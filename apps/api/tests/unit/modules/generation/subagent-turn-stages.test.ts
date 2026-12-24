@@ -212,11 +212,64 @@ describe('subagent provider settings', () => {
   test("the summarize turn honours the provider's compaction setting", async () => {
     const { configs, session } = captureConfigs();
 
-    await recoverSubagentSummary(session, null);
+    await recoverSubagentSummary(session, {
+      providerState: null,
+      unansweredToolResults: undefined,
+    });
 
     expect(configs).toHaveLength(1);
     expect(configs[0]?.enableProviderCompaction).toBe(false);
-    // It offers no tools, so the parallel-call setting does not apply.
+    // It may not call tools, so the parallel-call setting does not apply.
     expect(configs[0]?.parallelToolCallsEnabled).toBe(false);
+  });
+});
+
+describe('subagent tool results at the end of the loop', () => {
+  const TOOL_ROUND: AgentEvent[] = [
+    { type: 'tool_call_started', callId: 'call-1', name: 'tool_not_allowed' },
+    { type: 'tool_call_completed', callId: 'call-1', name: 'tool_not_allowed', arguments: '{}' },
+    { type: 'turn_completed', providerState: 'state-with-call-1' },
+  ];
+
+  test('hands back the results the model did not see before the turn limit', async () => {
+    const session = createScriptedAgentSession([TOOL_ROUND]);
+    Object.assign(session.input.settings, { defaultMaxTurns: 1 });
+
+    expect(await runSubagentStreamLoop(session)).toEqual({
+      providerState: 'state-with-call-1',
+      unansweredToolResults: [
+        expect.objectContaining({ callId: 'call-1', name: 'tool_not_allowed', isError: true }),
+      ],
+    });
+  });
+
+  test('hands back none once the model has answered them', async () => {
+    const session = createScriptedAgentSession([
+      TOOL_ROUND,
+      [{ type: 'turn_completed', providerState: 'state-after-results' }],
+    ]);
+
+    expect(await runSubagentStreamLoop(session)).toEqual({
+      providerState: 'state-after-results',
+      unansweredToolResults: undefined,
+    });
+  });
+
+  test('a stop during the summary turn does not count as a finished run', async () => {
+    const stop = new AbortController();
+    const session = createScriptedAgentSession([]);
+    Object.assign(session.input, { signal: stop.signal });
+    session.provider.generateAgentTurnStream = async function* () {
+      await Promise.resolve();
+      stop.abort();
+      yield { type: 'assistant_text_delta', text: 'half' };
+    };
+
+    const recovery = recoverSubagentSummary(session, {
+      providerState: null,
+      unansweredToolResults: undefined,
+    });
+
+    expect(await recovery.catch((error: unknown) => error)).toMatchObject({ code: 'ABORTED' });
   });
 });

@@ -53,7 +53,13 @@ export async function* streamAnthropicAgentTurn(
     }),
   });
 
-  const params = { model: req.modelName, ...cachedReq };
+  const params = {
+    model: req.modelName,
+    ...cachedReq,
+    ...(cachedReq.tools && req.toolChoice === 'none'
+      ? { tool_choice: { type: 'none' as const } }
+      : {}),
+  };
 
   try {
     const stream = client.messages.stream(toMessageCreateParams(params), {

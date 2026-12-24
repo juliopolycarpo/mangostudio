@@ -188,6 +188,7 @@ export async function* streamAgentTurnWithResponses(
       useReasoning,
       reasoningEffort: effort,
       reasoningSummary: policy.reasoningSummary,
+      toolChoice: req.toolChoice,
       parallelToolCalls: req.generationConfig?.parallelToolCallsEnabled,
       maxOutputTokens: req.generationConfig?.maxOutputTokens,
       enableCompaction: req.generationConfig?.enableProviderCompaction ?? true,
