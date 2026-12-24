@@ -12,6 +12,7 @@ import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { CommitActions, useCommitActions } from './CommitActions';
@@ -140,6 +141,7 @@ export function CommitForm({
   // The app has no shortcut registry, so the default action is bound where it
   // is used rather than through a new global layer.
   const handleShortcut = (event: KeyboardEvent<HTMLElement>) => {
+    if (isComposingKey(event.nativeEvent)) return;
     if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     // The shortcut mirrors the primary button, which is disabled without

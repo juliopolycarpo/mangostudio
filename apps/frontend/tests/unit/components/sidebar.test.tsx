@@ -341,6 +341,21 @@ describe('sidebar behaviors that must survive the overhaul', () => {
     expect(props.onUpdateChatTitle).toHaveBeenCalledWith('c1', 'Renamed');
   });
 
+  it('keeps the rename open while an IME is composing', () => {
+    const { props } = renderSidebar();
+    const row = screen.getByText('Plugin LSP TypeScript').closest('li');
+    if (!row) throw new Error('row not found');
+    fireEvent.click(within(row as HTMLElement).getByTitle('Edit title'));
+    const editor = screen.getByDisplayValue<HTMLInputElement>('Plugin LSP TypeScript');
+    fireEvent.change(editor, { target: { value: 'nihon' } });
+
+    // Enter then accepts a suggestion; it does not mean the text is finished.
+    fireEvent.keyDown(editor, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(editor, { key: 'Escape', isComposing: true });
+    expect(props.onUpdateChatTitle).not.toHaveBeenCalled();
+    expect(editor).toBeInTheDocument();
+  });
+
   // A chat nobody has named is stored as "New Chat [2026-10-21 14:24]", which a
   // row truncated to "New Chat [2026-10-…". It reads as the reader's word for an
   // untitled chat, and keeping that word in the editor is not a rename: storing

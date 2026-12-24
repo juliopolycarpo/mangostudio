@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from 'bun:test';
 
+import { useDismissable } from '@/hooks/use-dismissable';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 
 import { fireEvent, render, screen } from '../../support/harness/render';
@@ -206,4 +207,38 @@ describe('useFocusTrap with a control that takes focus as it mounts', () => {
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
   });
+});
+
+describe('Escape while an IME composes', () => {
+  function Popover({ onClose }: { onClose: () => void }) {
+    const { containerRef, onKeyDown } = useDismissable(true, onClose);
+    return (
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- The hook listens on the wrapper.
+      <div ref={containerRef} onKeyDown={onKeyDown}>
+        <input aria-label="Name" />
+      </div>
+    );
+  }
+
+  it.each([{ isComposing: true }, { keyCode: 229 }])(
+    'keeps the dialog and the popover around the field open (%j)',
+    (composing) => {
+      const onEscape = jest.fn();
+      const onClose = jest.fn();
+      render(
+        <>
+          <TrappedDialog label="Rename" onEscape={onEscape} />
+          <Popover onClose={onClose} />
+        </>
+      );
+      const field = screen.getByLabelText('Name');
+
+      fireEvent.keyDown(field, { key: 'Escape', ...composing });
+      expect([onEscape.mock.calls.length, onClose.mock.calls.length]).toEqual([0, 0]);
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      fireEvent.keyDown(field, { key: 'Escape' });
+      expect([onEscape.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+    }
+  );
 });

@@ -18,6 +18,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 import { StringListInput } from './StringListInput';
@@ -153,6 +154,7 @@ function PathListField({
               value={newPath}
               onChange={(e) => setNewPath(e.target.value)}
               onKeyDown={(e) => {
+                if (isComposingKey(e.nativeEvent)) return;
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   handleAdd();
@@ -192,6 +194,7 @@ function PathListField({
                     onChange={(e) => setEditingPath(e.target.value)}
                     onBlur={saveEdit}
                     onKeyDown={(e) => {
+                      if (isComposingKey(e.nativeEvent)) return;
                       if (e.key === 'Enter') {
                         e.preventDefault();
                         saveEdit();

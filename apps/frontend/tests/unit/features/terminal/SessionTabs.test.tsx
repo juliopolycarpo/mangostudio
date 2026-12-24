@@ -79,6 +79,20 @@ describe('SessionTabs', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
+  it('keeps the rename open while an IME is composing', async () => {
+    const user = userEvent.setup();
+    const { props } = renderTabs();
+    await user.dblClick(screen.getByRole('tab', { name: 'Build' }));
+    const input = screen.getByRole('textbox', { name: 'Terminal name' });
+    fireEvent.change(input, { target: { value: 'nihon' } });
+
+    // Enter then accepts a suggestion; it does not mean the text is finished.
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(props.onRename).not.toHaveBeenCalled();
+    expect(input).toBeInTheDocument();
+  });
+
   it('starts a rename on a double click and drops it on Escape or an empty title', async () => {
     const user = userEvent.setup();
     const { props } = renderTabs();

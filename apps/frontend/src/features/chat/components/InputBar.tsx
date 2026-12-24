@@ -26,6 +26,7 @@ import { externalAgentSelectable } from '@/features/external-agents/useExternalA
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { steerExternalTurn } from '@/services/external-agent-service';
 
 import { filesFromClipboard, useComposerAttachments } from '../hooks/use-composer-attachments';
@@ -487,9 +488,7 @@ export function InputBar({
    * stay ordinary cursor keys in the middle of a multi-line prompt.
    */
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // An IME candidate window uses Enter to accept a suggestion. `keyCode 229`
-    // is the fallback for browsers that do not set `isComposing` on keydown.
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (isComposingKey(event.nativeEvent)) return;
 
     // The palette owns Enter and the arrows while it is open, which is why it
     // is handled before the submit and history branches rather than inside
