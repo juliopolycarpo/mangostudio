@@ -652,57 +652,81 @@ fn metadata_for_diagnostic(
     })
 }
 
-/// Writes without fsync, matching the TS durability contract. The caller holds path locks.
-pub(super) fn write_atomic(
-    policy: &CompiledPolicy,
-    path: &Path,
-    bytes: &[u8],
-    exclusive: bool,
-) -> Result<f64, RemoteError> {
-    if exclusive {
-        return create_new(policy, path, bytes);
-    }
-    replace_atomic(policy, path, Payload::Bytes(bytes))
+/// What a caller knows to be at a path before it changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CurrentContent<'a> {
+    Unknown,
+    Absent,
+    Sha256(&'a str),
 }
 
-/// Replaces `path` with the content of `source`, copied in fixed memory.
+/// Puts `content` at `path`, whether that creates or replaces a file, unless
+/// the path stopped holding `current`; [`is_destination_conflict`] recognizes
+/// that refusal.
 ///
-/// `sha256` is the digest the caller verified `source` against. The
-/// temporary file is checked against it before it is published, so a source
-/// that changed after verification never replaces the destination. The caller
-/// holds path locks.
+/// A stream is copied in fixed memory and checked against the digest its
+/// caller verified, so a source that changed after verification is never
+/// published. Nothing is fsynced, matching the TypeScript durability contract.
+/// The caller holds path locks.
 ///
 /// # Example
 ///
 /// ```ignore
 /// let mut staged = File::open(staged_path)?;
-/// write_atomic_stream(&policy, path, &mut staged, &verified_sha256)?;
+/// let content = Payload::Stream { source: &mut staged, sha256: &verified_sha256 };
+/// restore(&policy, path, content, CurrentContent::Absent)?;
 /// ```
-pub(super) fn write_atomic_stream(
+pub(super) fn restore(
     policy: &CompiledPolicy,
     path: &Path,
-    source: &mut File,
-    sha256: &str,
-) -> Result<f64, RemoteError> {
-    replace_atomic(policy, path, Payload::Stream { source, sha256 })
-}
-
-fn replace_atomic(
-    policy: &CompiledPolicy,
-    path: &Path,
-    payload: Payload<'_>,
+    content: Payload<'_>,
+    current: CurrentContent<'_>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
         let mode = inspect_destination_in(dir, leaf, path, || {})?;
-        let temp = temporary_name()?;
+        let destination = match (current, &mode) {
+            (CurrentContent::Unknown, _) => Destination::Any,
+            (CurrentContent::Absent, None) => Destination::Absent(&NATIVE_NO_REPLACE),
+            (CurrentContent::Sha256(sha256), Some(_)) => Destination::Holding(sha256),
+            (CurrentContent::Absent, Some(_)) | (CurrentContent::Sha256(_), None) => {
+                return Err(destination_changed_error(path));
+            }
+        };
         let replacement = Replacement {
-            bytes: payload,
+            bytes: content,
             mode,
-            destination: Destination::Any,
+            destination,
             reread: Reread::for_policy(policy),
         };
-        write_replacement_in(dir, leaf, path, &temp, replacement)
+        write_replacement_in(dir, leaf, path, &temporary_name()?, replacement)
     })
+}
+
+/// Whether a write or move was refused because its destination, or the file to
+/// move, is not what the caller expected there.
+pub(super) fn is_destination_conflict(error: &RemoteError) -> bool {
+    detail_str(error, "kind") == Some("file_changed")
+        || detail_flag(error, "alreadyExists") == Some(true)
+}
+
+/// Checks that `path` still holds `current`, for a change that has no final
+/// check of its own.
+pub(super) fn assert_current_content(
+    policy: &CompiledPolicy,
+    path: &Path,
+    current: CurrentContent<'_>,
+) -> Result<(), RemoteError> {
+    let expected = match current {
+        CurrentContent::Unknown => return Ok(()),
+        CurrentContent::Absent => None,
+        CurrentContent::Sha256(sha256) => Some(sha256),
+    };
+    // The caller already started changing files, so this cannot be cancelled.
+    let found = hash_file_if_present_cancellable(policy, path, &CancellationToken::new())?;
+    if found.as_deref() == expected {
+        return Ok(());
+    }
+    Err(destination_changed_error(path))
 }
 
 /// Creates missing parents of `path`, then runs `operation` with the open
@@ -1161,6 +1185,8 @@ struct Replacement<'a> {
 enum Destination<'a> {
     Any,
     Unchanged(ExpectedDestination<'a>),
+    /// A regular file with this SHA-256, too large to compare in memory.
+    Holding(&'a str),
     Absent(&'a NoReplacePublication),
 }
 
@@ -1261,6 +1287,11 @@ fn write_replacement_in_with_hook(
                 return Err(discard(destination_changed_error(path)));
             }
         }
+        Destination::Holding(sha256) => {
+            if !name_holds(dir, leaf, sha256).unwrap_or(false) {
+                return Err(discard(destination_changed_error(path)));
+            }
+        }
         Destination::Absent(publication) => {
             let temporary = (temp_path, &file);
             let copied = publish_absent(dir, leaf, path, temporary, &mut bytes, publication)
@@ -1278,6 +1309,22 @@ fn write_replacement_in_with_hook(
         ));
     }
     Ok(mtime)
+}
+
+/// Whether `name` holds a regular file with this content now.
+///
+/// Hashing a large file takes seconds, so a save that lands meanwhile, in the
+/// file or over its name, counts as a change even where the hash missed it.
+fn name_holds(dir: &Dir, name: &Path, sha256: &str) -> std::io::Result<bool> {
+    let mut file = dir.open_with(name, &read_nofollow_options())?.into_std();
+    let before = file.metadata()?;
+    if !before.is_file() || hash_open_file(&mut file).ok().as_deref() != Some(sha256) {
+        return Ok(false);
+    }
+    let after = file.metadata()?;
+    Ok(before.len() == after.len()
+        && before.modified()? == after.modified()?
+        && names_same_object(dir, name, object_identity(&file, &after)?))
 }
 
 fn matching_destination_identity_in(
@@ -1407,19 +1454,34 @@ pub(super) fn move_no_overwrite(
     from: &Path,
     to: &Path,
 ) -> Result<String, RemoteError> {
-    move_no_overwrite_bound_with_hooks(policy, from, to, || {}, || {})
+    move_current(policy, from, to, CurrentContent::Unknown)
+}
+
+/// [`move_no_overwrite`], refused when `from` stopped holding `current`. The
+/// move hashes its source anyway, so the check reads nothing more.
+pub(super) fn move_current(
+    policy: &CompiledPolicy,
+    from: &Path,
+    to: &Path,
+    current: CurrentContent<'_>,
+) -> Result<String, RemoteError> {
+    move_no_overwrite_bound_with_hooks(policy, from, to, current, || {}, || {})
 }
 
 fn move_no_overwrite_bound_with_hooks(
     policy: &CompiledPolicy,
     from: &Path,
     to: &Path,
+    current: CurrentContent<'_>,
     before_commit: impl FnOnce(),
     after_commit: impl FnOnce(),
 ) -> Result<String, RemoteError> {
     let from_parent = capability::verified_parent(policy, from, false)?;
     let to_parent = capability::verified_parent(policy, to, true)?;
     let mut source = inspect_move_source(policy, &from_parent, from)?;
+    if current != CurrentContent::Unknown && current != CurrentContent::Sha256(&source.hash) {
+        return Err(destination_changed_error(from));
+    }
     before_commit();
     match rename_no_replace(&from_parent, &to_parent, &source.file) {
         Ok(()) => {
@@ -1450,10 +1512,7 @@ fn move_no_overwrite_bound_with_hooks(
         Err(capability::ParentOperationError::Io(error))
             if error.kind() == std::io::ErrorKind::AlreadyExists =>
         {
-            Err(path_error(format!(
-                "\"{}\" already exists. Choose a different destination.",
-                to.display()
-            )))
+            Err(destination_exists_error(to))
         }
         Err(capability::ParentOperationError::Io(error)) => Err(move_atomic_error(from, to, error)),
         Err(capability::ParentOperationError::Access(error)) => Err(error),
@@ -2208,6 +2267,7 @@ fn destination_exists_error(destination: &Path) -> RemoteError {
         "\"{}\" already exists. Choose a different destination.",
         destination.display()
     ))
+    .with_detail("alreadyExists", true)
 }
 
 fn destination_availability_uncertain_error(from: &Path, to: &Path) -> RemoteError {
@@ -4158,6 +4218,28 @@ mod tests {
         }
     }
 
+    fn write_atomic(
+        policy: &CompiledPolicy,
+        path: &Path,
+        bytes: &[u8],
+        exclusive: bool,
+    ) -> Result<f64, RemoteError> {
+        if exclusive {
+            return create_new(policy, path, bytes);
+        }
+        restore(policy, path, Payload::Bytes(bytes), CurrentContent::Unknown)
+    }
+
+    fn write_atomic_stream(
+        policy: &CompiledPolicy,
+        path: &Path,
+        source: &mut File,
+        sha256: &str,
+    ) -> Result<f64, RemoteError> {
+        let content = Payload::Stream { source, sha256 };
+        restore(policy, path, content, CurrentContent::Unknown)
+    }
+
     /// Both write lanes: no policy at all, and one confined to `root`.
     fn write_policies(root: &Path) -> [(&'static str, CompiledPolicy); 2] {
         [
@@ -4354,6 +4436,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            CurrentContent::Unknown,
             || std::fs::write(&source, b"after").unwrap(),
             || {},
         )
@@ -4388,6 +4471,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            CurrentContent::Unknown,
             || {
                 std::fs::remove_file(&source).unwrap();
                 std::fs::write(&source, b"external replacement").unwrap();
@@ -4433,6 +4517,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            CurrentContent::Unknown,
             || {},
             || {
                 std::fs::remove_file(&destination).unwrap();
@@ -4466,6 +4551,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            CurrentContent::Unknown,
             || {},
             || {
                 std::fs::write(&destination, b"changed owned inode").unwrap();
@@ -5081,6 +5167,58 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, expected, "expected {expected:o} | received: {mode:o}");
+    }
+
+    /// Writing the temporary of a large restore takes seconds; the destination
+    /// is compared after that, not before.
+    #[test]
+    fn restore_keeps_a_destination_saved_while_its_temporary_was_written() {
+        let root = scratch_dir("fs-restore-destination-saved");
+        let destination = root.join("destination");
+        let expected = sha256_hex(b"before");
+        let keep = || {};
+        let edit = || fs::write(&destination, b"edited").unwrap();
+        let remove = || fs::remove_file(&destination).unwrap();
+
+        for (label, policy) in write_policies(&root) {
+            for (change, left) in [
+                (&keep as &dyn Fn(), Some(b"restored".as_slice())),
+                (&edit, Some(b"edited")),
+                (&remove, None),
+            ] {
+                fs::write(&destination, b"before").unwrap();
+                let result = with_write_parent(&policy, &destination, |dir, leaf| {
+                    write_replacement_in_with_hook(
+                        dir,
+                        leaf,
+                        &destination,
+                        &temporary_name()?,
+                        Replacement {
+                            bytes: Payload::Bytes(b"restored"),
+                            mode: None,
+                            destination: Destination::Holding(&expected),
+                            reread: Reread::for_policy(&policy),
+                        },
+                        |phase, _| {
+                            if phase == ReplacementHookPhase::BeforePublish {
+                                change();
+                            }
+                        },
+                    )
+                });
+
+                assert_eq!(fs::read(&destination).ok().as_deref(), left, "{label}");
+                assert_eq!(entry_names(&root).len(), usize::from(left.is_some()));
+                match result {
+                    Ok(_) => assert_eq!(left, Some(b"restored".as_slice()), "{label}"),
+                    Err(error) => assert!(
+                        is_destination_conflict(&error),
+                        "{label} policy: expected a conflict | received: {error:?}"
+                    ),
+                }
+            }
+            fs::remove_file(&destination).ok();
+        }
     }
 
     #[test]

@@ -90,13 +90,14 @@ impl MoveIo for NativeMoveIo {
 }
 
 pub(super) trait WriteIo: Send + Sync {
-    fn write_atomic(
+    fn restore(
         &self,
         policy: &CompiledPolicy,
         path: &Path,
-        bytes: &[u8],
+        content: io::Payload<'_>,
+        current: io::CurrentContent<'_>,
     ) -> Result<f64, RemoteError> {
-        io::write_atomic(policy, path, bytes, false)
+        io::restore(policy, path, content, current)
     }
 
     fn write_atomic_if_unchanged(
@@ -203,7 +204,7 @@ impl Service {
     ///
     /// ```ignore
     /// let policy = service.compile_mutation_policy("fs.apply-patch", mutation, paths, cancel)?;
-    /// io::write_atomic(&policy, path, bytes, false)?;
+    /// io::create_new(&policy, path, bytes)?;
     /// ```
     pub(super) fn compile_mutation_policy(
         &self,

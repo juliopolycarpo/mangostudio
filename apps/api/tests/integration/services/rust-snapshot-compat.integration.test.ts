@@ -11,7 +11,7 @@
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` snapshot size refusal | a capture past the requested or default limit reports a typed refusal naming its size and the limit, and leaves the file intact; the retired fixed 8 MiB ceiling is now that configurable limit, with files past the inline size moving as staged chunks |
  * | `apps/runtime/src/services/snapshot.ts` reverse replay | create removal, byte restoration, ordinary moves, and available Linux cross-device moves leave matching isolated trees |
  * | `apps/runtime/src/services/snapshot.ts` base64 decoding | unpadded, non-alphabet, and malformed base64 strings decode to the same restored bytes |
- * | `apps/runtime/src/services/snapshot.ts` `alreadyReverted` | completed retries converge, a repeated path replay lands at its earliest bytes, and a mixed state refuses untouched |
+ * | `apps/runtime/src/services/snapshot.ts` `alreadyReverted` | completed retries converge, a repeated path replay lands at its earliest bytes, a half-reverted move refuses untouched, and independent files resume (the retired runtime refused those too) |
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` containment | a symlink on Unix or junction on Windows cannot make `snapshot.revert` escape its root |
  * | `apps/runtime/src/services/snapshot.ts` `restoreBytes` | a restored file is immediately fresh for a same-chat overwrite |
  *
@@ -717,7 +717,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     await assertMoveErrors(rust, await fixtureRoot('move-errors'));
   });
 
-  it('replays repeated paths to their earliest bytes and refuses a mixed revert state', async () => {
+  it('replays repeated paths to their earliest bytes and resumes a mixed state only without moves', async () => {
     const before = Buffer.from('first \u{1F34A}\n', 'utf8');
     const middle = Buffer.from('second \u{1F352}\n', 'utf8');
     const after = Buffer.from('third \u{1FAD0}\n', 'utf8');
@@ -741,41 +741,47 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     const directory = await fixtureRoot('replay');
     await assertRepeatedReplay(rust, directory);
 
-    async function assertMixedConflict(client: RuntimeClient, root: string): Promise<void> {
-      const restoredPath = join(root, 'already-reverted.txt');
-      const pendingPath = join(root, 'still-pending.txt');
-      const beforeBytes = Buffer.from('before\n');
-      const afterBytes = Buffer.from('after\n');
-      await Promise.all([writeFile(restoredPath, beforeBytes), writeFile(pendingPath, afterBytes)]);
+    const restoredPath = join(directory, 'already-reverted.txt');
+    const pendingPath = join(directory, 'still-pending.txt');
+    const beforeBytes = Buffer.from('before\n');
+    const afterBytes = Buffer.from('after\n');
+    const mixedState = (operations: RuntimeSnapshotRevertParams['operations']) => ({
+      chatId: 'snapshot-mixed-state',
+      expected: [restoredPath, pendingPath].map((path) => ({
+        path,
+        afterHash: hashOf(afterBytes),
+        revertedHash: hashOf(beforeBytes),
+      })),
+      operations,
+    });
+    await Promise.all([writeFile(restoredPath, beforeBytes), writeFile(pendingPath, afterBytes)]);
 
-      const error = await rejectionFrom(Error, () =>
-        client.snapshot.revert({
-          chatId: 'snapshot-mixed-conflict',
-          expected: [
-            {
-              path: restoredPath,
-              afterHash: hashOf(afterBytes),
-              revertedHash: hashOf(beforeBytes),
-            },
-            {
-              path: pendingPath,
-              afterHash: hashOf(afterBytes),
-              revertedHash: hashOf(beforeBytes),
-            },
-          ],
-          operations: [
-            { type: 'restore', path: pendingPath, contentBase64: base64Of(beforeBytes) },
-            { type: 'restore', path: restoredPath, contentBase64: base64Of(beforeBytes) },
-          ],
-        })
-      );
-      expect(error).toBeInstanceOf(RuntimeSnapshotConflictError);
-      expect((error as RuntimeSnapshotConflictError).resolvedPath).toBe(restoredPath);
-      await assertBytes(restoredPath, beforeBytes);
-      await assertBytes(pendingPath, afterBytes);
-    }
+    // A move connects the two paths, so replaying from the middle is unsafe.
+    const error = await rejectionFrom(Error, () =>
+      rust.snapshot.revert(
+        mixedState([
+          {
+            type: 'move',
+            path: restoredPath,
+            movedTo: pendingPath,
+            contentBase64: base64Of(beforeBytes),
+          },
+        ])
+      )
+    );
+    expect(error).toBeInstanceOf(RuntimeSnapshotConflictError);
+    expect((error as RuntimeSnapshotConflictError).resolvedPath).toBe(restoredPath);
+    await assertBytes(restoredPath, beforeBytes);
+    await assertBytes(pendingPath, afterBytes);
 
-    await assertMixedConflict(rust, directory);
+    // Without one the files are independent, and the retry finishes the rest.
+    const retry = mixedState([
+      { type: 'restore', path: pendingPath, contentBase64: base64Of(beforeBytes) },
+      { type: 'restore', path: restoredPath, contentBase64: base64Of(beforeBytes) },
+    ]);
+    expect(await rust.snapshot.revert(retry)).toEqual({ revertedFiles: 2 });
+    await assertBytes(restoredPath, beforeBytes);
+    await assertBytes(pendingPath, beforeBytes);
   });
 
   it('rejects symlink or junction escapes before a revert can modify outside files', async () => {

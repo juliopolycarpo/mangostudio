@@ -284,7 +284,7 @@ fn commit_revalidated_with_hook(
                 resolved_path,
                 content,
                 ..
-            } => io::write_atomic(&policy, resolved_path, content.as_bytes(), true),
+            } => io::create_new(&policy, resolved_path, content.as_bytes()),
             PlannedOperation::Update {
                 resolved_path,
                 source,
