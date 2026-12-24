@@ -186,7 +186,7 @@ jobs:
       # with no compilation. The version is pinned here and the action
       # verifies its release checksum.
       - id: setup-shear
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-shear@1.14.0
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
@@ -229,7 +229,7 @@ jobs:
       # its own process and does not run doctests, which stay on `cargo test
       # --doc` below.
       - id: setup-nextest
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.151
         if: ${{ !cancelled() && matrix.os != 'ubuntu-latest' }}
@@ -354,7 +354,7 @@ jobs:
       # Pinned like the workspace job's install: the exact version through the
       # SHA-pinned action, which verifies the release checksum.
       - id: setup-nextest
-        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.151
         if: ${{ !cancelled() }}
