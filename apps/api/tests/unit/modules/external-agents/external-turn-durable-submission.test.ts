@@ -33,6 +33,7 @@ import {
 } from '../../../../src/modules/external-agents/application/external-turn-submission';
 import { listAttemptsForMessage } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
 import { cancelActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
+import { foldCheckpointDeltasIntoRows } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import { RuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
 import {
   createFakeBackoffClock,
@@ -244,11 +245,12 @@ async function attemptStates(): Promise<string[]> {
 }
 
 async function turnPart(): Promise<{ part: ExternalTurnPart; generating: boolean }> {
-  const row = await getDb()
+  const stored = await getDb()
     .selectFrom('messages')
-    .select(['parts', 'isGenerating'])
+    .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
     .where('id', '=', assistantMessageId)
     .executeTakeFirstOrThrow();
+  const [row = stored] = await foldCheckpointDeltasIntoRows([stored], getDb());
   const parts = JSON.parse(row.parts ?? '[]') as MessagePart[];
   const part = parts.find((entry): entry is ExternalTurnPart => entry.type === 'external_turn');
   if (!part) throw new Error('expected an external_turn part | received: none');

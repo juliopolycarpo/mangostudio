@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import type { ExternalAgentEvent } from '@mangostudio/shared/external-agents';
 import type {
   ExternalApprovalPart,
   ExternalTurnPart,
@@ -8,10 +9,12 @@ import type {
 
 import { getDb } from '../../../../src/db/database';
 import type { ExternalTurnAttemptState } from '../../../../src/db/types';
+import { ExternalTranscriptWriter } from '../../../../src/modules/external-agents/application/external-transcript-writer';
 import {
   reconcileExternalTurns,
   sealOrphanedExternalTurnAttempts,
 } from '../../../../src/modules/external-agents/application/external-turn-recovery';
+import { ExternalTurnTranscript } from '../../../../src/modules/external-agents/domain/external-turn-transcript';
 import {
   readContinuation,
   writeContinuation,
@@ -21,6 +24,7 @@ import {
   listAttemptsForMessage,
   transitionAttempt,
 } from '../../../../src/modules/external-agents/infrastructure/external-turn-attempt-repository';
+import { reconcileStaleTurns } from '../../../../src/modules/generation/application/turn-recovery';
 import { insertTestUser } from '../../../support/factories';
 
 let userId = '';
@@ -101,7 +105,78 @@ beforeEach(async () => {
     .execute();
 });
 
+/** A turn that checkpointed three activities and died with a fourth running. */
+async function crashMidTurn() {
+  const transcript = new ExternalTurnTranscript({
+    targetId: 'codex',
+    sessionId: 'session-1',
+    startedAt: 1_000,
+  });
+  const messageId = await insertGeneratingMessage(transcript.parts);
+  const writer = new ExternalTranscriptWriter(getDb(), messageId, transcript, () => 1_000);
+  let sequence = 0;
+  const apply = async (event: ExternalAgentEvent) => {
+    sequence += 1;
+    transcript.apply(event, { sequence, at: 1_000 + sequence });
+    await writer.write({ force: true });
+  };
+  for (let index = 0; index < 4; index += 1) {
+    await apply({ type: 'text_delta', text: `Step ${index} of the answer. ` });
+    await apply({
+      type: 'activity_started',
+      callId: `call-${index}`,
+      activity: { name: 'Bash', kind: 'command', title: `step ${index}`, detail: 'input' },
+    });
+    if (index === 3) continue;
+    await apply({
+      type: 'activity_completed',
+      callId: `call-${index}`,
+      result: { status: 'completed', detail: `result ${index}` },
+    });
+  }
+  writer.close();
+  return { messageId, transcript };
+}
+
+const storedMessage = (id: string) =>
+  getDb()
+    .selectFrom('messages')
+    .select(['text', 'parts', 'isGenerating'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+
+const storedDeltas = (messageId: string) =>
+  getDb()
+    .selectFrom('message_checkpoint_deltas')
+    .select('seq')
+    .where('messageId', '=', messageId)
+    .execute();
+
 describe('external turn recovery', () => {
+  it.each(['hub-restarted', 'cancelled-by-user'] as const)(
+    'keeps the whole transcript of a turn that crashed mid-way (%s)',
+    async (reason) => {
+      const { messageId, transcript } = await crashMidTurn();
+      // The crash left the row at its first checkpoint; the rest is only in the deltas.
+      expect((await storedMessage(messageId)).text).toBe('Step 0 of the answer. ');
+      expect(await storedDeltas(messageId)).toHaveLength(10);
+
+      expect(await reconcileExternalTurns({ reason, chatId, now: () => 9_000 }, getDb())).toBe(1);
+      // The generic sweep runs next at boot and must find nothing left to settle.
+      expect(await reconcileStaleTurns({ chatId, reasonCode: 'server_restart' }, getDb())).toBe(0);
+
+      const stored = await storedMessage(messageId);
+      const [turnPart, ...content] = transcript.parts;
+      expect(stored.isGenerating).toBe(0);
+      expect(stored.text).toBe(transcript.text);
+      expect(JSON.parse(stored.parts ?? '[]')).toEqual([
+        { ...turnPart, status: 'terminal', terminalReason: reason, updatedAt: 9_000 },
+        ...content,
+      ]);
+      expect(await storedDeltas(messageId)).toEqual([]);
+    }
+  );
+
   it('reconciles the other turns when one row holds a damaged element', async () => {
     const damagedId = await insertGeneratingMessage([null] as unknown as MessagePart[]);
     const healthyId = await insertGeneratingMessage([{ ...ACTIVE_TURN_PART }]);

@@ -42,6 +42,7 @@ import {
   createExternalTurnController,
   type ExternalTurnResult,
 } from '../../../src/modules/external-agents/application/external-turn-controller';
+import { foldCheckpointDeltasIntoRows } from '../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
 
 const executable = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
@@ -341,14 +342,17 @@ export function createRustTurnHarness(options: RustTurnHarnessOptions): RustTurn
     commandCatalog: createExternalCommandCatalogCache(),
   });
 
-  async function runningRow() {
-    return await getDb()
+  /** The message as a reader of the chat sees it: a running turn keeps its latest parts in deltas. */
+  async function readAssistantRow(which: { id: string } | 'running') {
+    let query = getDb()
       .selectFrom('messages')
-      .select(['id', 'parts'])
+      .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
       .where('chatId', '=', chatId)
-      .where('role', '=', 'ai')
-      .where('isGenerating', '=', 1)
-      .executeTakeFirst();
+      .where('role', '=', 'ai');
+    query =
+      which === 'running' ? query.where('isGenerating', '=', 1) : query.where('id', '=', which.id);
+    const [row] = await foldCheckpointDeltasIntoRows(await query.execute(), getDb());
+    return row;
   }
 
   return {
@@ -367,7 +371,7 @@ export function createRustTurnHarness(options: RustTurnHarnessOptions): RustTurn
     async pendingApproval() {
       let lastParts = '<no running assistant row>';
       for (let attempt = 0; attempt < 400; attempt += 1) {
-        const row = await runningRow();
+        const row = await readAssistantRow('running');
         if (row?.parts) {
           lastParts = row.parts;
           const parts = JSON.parse(row.parts) as MessagePart[];
@@ -386,16 +390,13 @@ export function createRustTurnHarness(options: RustTurnHarnessOptions): RustTurn
     answer: (approval, optionId) =>
       controller.answerApproval({ userId, chatId, requestId: approval.requestId, optionId }),
     async runningAssistantMessageId() {
-      const row = await runningRow();
+      const row = await readAssistantRow('running');
       if (!row) throw new Error('expected a running assistant message | received: none');
       return row.id;
     },
     async assistantRow(messageId) {
-      const row = await getDb()
-        .selectFrom('messages')
-        .select(['text', 'parts'])
-        .where('id', '=', messageId)
-        .executeTakeFirstOrThrow();
+      const row = await readAssistantRow({ id: messageId });
+      if (!row) throw new Error(`expected assistant message ${messageId} | received: none`);
       return { text: row.text, parts: row.parts ? (JSON.parse(row.parts) as MessagePart[]) : [] };
     },
     close: () => sessions.reapChat(chatId, 'interrupted'),

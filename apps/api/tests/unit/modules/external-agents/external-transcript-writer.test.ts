@@ -1,20 +1,32 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 
+import type { ExternalAgentEvent } from '@mangostudio/shared/external-agents';
 import type { MessagePart } from '@mangostudio/shared/types';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 
 import { getDb } from '../../../../src/db/database';
 import type { Database } from '../../../../src/db/types';
 import { ExternalTranscriptWriter } from '../../../../src/modules/external-agents/application/external-transcript-writer';
 import { ExternalTurnTranscript } from '../../../../src/modules/external-agents/domain/external-turn-transcript';
 import { CHECKPOINT_TEXT_INTERVAL_CHARS } from '../../../../src/modules/generation/application/turn-checkpoint';
-import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
+import {
+  type CheckpointDelta,
+  type CheckpointedContent,
+  foldCheckpointDeltas,
+  foldCheckpointDeltasIntoRows,
+} from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
+import {
+  insertMessage,
+  listByChatId,
+  loadRichHistory,
+} from '../../../../src/modules/messages/infrastructure/message-repository';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
 import { ManualHeldTailClock } from '../../../support/held-tail-clock';
 
 const CHUNK = CHECKPOINT_TEXT_INTERVAL_CHARS;
 
 interface RecordedWrite {
+  readonly kind: 'rewrite' | 'delta';
   readonly text: string;
   readonly partCount: number;
   readonly steerStatus: string | undefined;
@@ -26,14 +38,23 @@ interface PendingWrite {
   fail(error: Error): void;
 }
 
+const EMPTY_CONTENT: CheckpointedContent = {
+  text: '',
+  parts: [],
+  providerState: null,
+  generationTime: null,
+};
+
 /**
- * Named fake for the `messages` transcript update. A write that starts is
- * recorded with the serialized state it carries; while `hold()` is on it stays
- * in flight until released or failed.
+ * Named fake for the stored transcript: the `messages` row and its checkpoint deltas. A write
+ * that starts is recorded with the transcript a reader would see once it lands, and only a write
+ * that succeeds changes what is stored. While `hold()` is on it stays in flight until released
+ * or failed.
  */
 class HeldTranscriptDb {
   readonly writes: RecordedWrite[] = [];
   readonly inFlight: PendingWrite[] = [];
+  private stored = EMPTY_CONTENT;
   private holding = false;
   private failNext: Error | null = null;
 
@@ -62,32 +83,64 @@ class HeldTranscriptDb {
     return this as unknown as Kysely<Database>;
   }
 
-  updateTable(table: string) {
-    if (table !== 'messages') throw new Error(`expected table: messages | received: ${table}`);
-    return new HeldUpdate(this);
+  transaction() {
+    return { execute: <T>(run: (trx: HeldTranscriptDb) => Promise<T>) => run(this) };
   }
 
-  start(values: { text: string; parts: string }): Promise<void> {
+  updateTable(table: string) {
+    if (table !== 'messages') throw new Error(`expected table: messages | received: ${table}`);
+    return new HeldRowRewrite(this);
+  }
+
+  insertInto(table: string) {
+    if (table !== 'message_checkpoint_deltas') {
+      throw new Error(`expected table: message_checkpoint_deltas | received: ${table}`);
+    }
+    return new HeldDeltaInsert(this);
+  }
+
+  /** The rewrite this belongs to already replaced the stored content. */
+  deleteFrom(table: string) {
+    if (table !== 'message_checkpoint_deltas') {
+      throw new Error(`expected table: message_checkpoint_deltas | received: ${table}`);
+    }
+    return { where: () => ({ execute: () => Promise.resolve([]) }) };
+  }
+
+  rewrite(values: { text: string; parts: string }): Promise<void> {
     const parts = JSON.parse(values.parts) as MessagePart[];
-    const steer = parts.find((part) => part.type === 'external_steer');
-    const write = {
-      text: values.text,
-      partCount: parts.length,
+    return this.start({ ...EMPTY_CONTENT, text: values.text, parts }, 'rewrite');
+  }
+
+  append(deltaJson: string): Promise<void> {
+    const delta = JSON.parse(deltaJson) as CheckpointDelta;
+    return this.start(foldCheckpointDeltas(this.stored, [delta]), 'delta');
+  }
+
+  private async start(content: CheckpointedContent, kind: RecordedWrite['kind']): Promise<void> {
+    const steer = content.parts.find((part) => part.type === 'external_steer');
+    const write: RecordedWrite = {
+      kind,
+      text: content.text,
+      partCount: content.parts.length,
       steerStatus: steer?.type === 'external_steer' ? steer.status : undefined,
     };
     this.writes.push(write);
     const failure = this.failNext;
     this.failNext = null;
-    if (failure) return Promise.reject(failure);
-    if (!this.holding) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      this.inFlight.push({ write, release: resolve, fail: reject });
-    });
+    if (failure) throw failure;
+    if (this.holding) {
+      await new Promise<void>((resolve, reject) => {
+        this.inFlight.push({ write, release: resolve, fail: reject });
+      });
+    }
+    this.stored = content;
   }
 }
 
-class HeldUpdate {
-  private values: { text: string; parts: string } = { text: '', parts: '[]' };
+/** The `UPDATE messages` of a full rewrite. */
+class HeldRowRewrite {
+  private values = { text: '', parts: '[]' };
 
   constructor(private readonly db: HeldTranscriptDb) {}
 
@@ -100,8 +153,40 @@ class HeldUpdate {
     return this;
   }
 
-  execute(): Promise<void> {
-    return this.db.start(this.values);
+  async executeTakeFirst() {
+    await this.db.rewrite(this.values);
+    return { numUpdatedRows: 1n };
+  }
+}
+
+/** The `INSERT ... SELECT` of one delta; the selected literals are the row it stores. */
+class HeldDeltaInsert {
+  private row: Record<string, unknown> = {};
+
+  constructor(private readonly db: HeldTranscriptDb) {}
+
+  columns(): this {
+    return this;
+  }
+
+  expression(build: (eb: unknown) => unknown): this {
+    const query = {
+      select: (literals: Array<[string, unknown]>) => {
+        this.row = Object.fromEntries(literals);
+        return query;
+      },
+      where: () => query,
+    };
+    build({
+      selectFrom: () => query,
+      val: (value: unknown) => ({ as: (column: string) => [column, value] }),
+    });
+    return this;
+  }
+
+  async executeTakeFirst() {
+    await this.db.append(this.row.delta as string);
+    return { numInsertedOrUpdatedRows: 1n };
   }
 }
 
@@ -621,7 +706,7 @@ interface DurableRow {
   readonly parts: MessagePart[];
 }
 
-/** The real in-memory `messages` row for one generating external assistant turn. */
+/** One generating external assistant turn in the real in-memory database, read with its deltas. */
 async function setupDurable(options: { defer?: (run: () => void) => void } = {}) {
   const user = await insertTestUser();
   const chat = await insertTestChat(user.id);
@@ -648,11 +733,13 @@ async function setupDurable(options: { defer?: (run: () => void) => void } = {})
     ...(options.defer ? [options.defer] : [])
   );
   const readRow = async (): Promise<DurableRow> => {
-    const row = await getDb()
+    const stored = await getDb()
       .selectFrom('messages')
-      .select(['text', 'parts', 'isGenerating'])
+      .select(['id', 'text', 'parts', 'providerState', 'isGenerating'])
       .where('id', '=', messageId)
       .executeTakeFirstOrThrow();
+    const [row] = await foldCheckpointDeltasIntoRows([stored], getDb());
+    if (!row) throw new Error(`expected message ${messageId} | received: no row`);
     return {
       text: row.text,
       isGenerating: row.isGenerating,
@@ -661,8 +748,167 @@ async function setupDurable(options: { defer?: (run: () => void) => void } = {})
   };
   const finalize = () =>
     getDb().updateTable('messages').set({ isGenerating: 0 }).where('id', '=', messageId).execute();
-  return { transcript, writer, append, readRow, finalize };
+  return { chatId: chat.id, messageId, transcript, writer, append, readRow, finalize };
 }
+
+/** What a turn may do to its transcript, in an order `seed` fixes: grow, open and drop blocks, settle calls. */
+function randomTurnEvents(seed: number, count: number): ExternalAgentEvent[] {
+  let state = seed;
+  const below = (limit: number) => {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return Math.floor((state / 2_147_483_648) * limit);
+  };
+  const callId = () => `call-${below(12)}`;
+  const events: Array<(index: number) => ExternalAgentEvent> = [
+    (index) => ({ type: 'text_delta', text: `prose ${index} \u{1F96D}` }),
+    (index) => ({ type: 'reasoning_delta', text: `thought ${index} ` }),
+    () => ({ type: 'reasoning_started' }),
+    () => ({ type: 'reasoning_ended' }),
+    (index) => ({ type: 'notice', severity: 'warning', title: `retry ${index}` }),
+    (index) => ({
+      type: 'activity_started',
+      callId: `call-${index % 12}`,
+      activity: { name: 'Bash', kind: 'command', title: `step ${index}`, detail: 'input' },
+    }),
+    (index) => ({
+      type: 'activity_updated',
+      callId: callId(),
+      update: { detail: `progress ${index}` },
+    }),
+    (index) => ({
+      type: 'activity_completed',
+      callId: callId(),
+      result: { status: below(2) ? 'completed' : 'failed', detail: `result ${index}` },
+    }),
+    () => ({ type: 'usage', usage: { inputTokens: below(1_000) } }),
+  ];
+  return Array.from({ length: count }, (_, index) => {
+    const event = events[below(events.length)];
+    if (!event) throw new Error(`expected an event kind for step ${index} | received: undefined`);
+    return event(index);
+  });
+}
+
+/**
+ * The same turn without explicit reasoning phases. Closing an empty phase removes its part, which
+ * the planner answers with a rewrite; without one, every write after the first is a delta.
+ */
+const growingTurnEvents = (seed: number, count: number): ExternalAgentEvent[] =>
+  randomTurnEvents(seed, count * 2)
+    .filter((event) => event.type !== 'reasoning_started')
+    .slice(0, count);
+
+const countDeltas = async (messageId: string): Promise<number> =>
+  (
+    await getDb()
+      .selectFrom('message_checkpoint_deltas')
+      .select('seq')
+      .where('messageId', '=', messageId)
+      .execute()
+  ).length;
+
+describe('ExternalTranscriptWriter checkpoint deltas', () => {
+  it('rewrites the row once and then writes only what changed', async () => {
+    const { db, writer, append } = setup();
+    for (let index = 0; index < 3; index += 1) {
+      append(CHUNK);
+      await writer.write({ force: true });
+    }
+
+    expect(db.writes.map(({ kind, text }) => [kind, text.length])).toEqual([
+      ['rewrite', CHUNK],
+      ['delta', CHUNK * 2],
+      ['delta', CHUNK * 3],
+    ]);
+  });
+
+  it('rewrites the row after a failed write, then returns to deltas', async () => {
+    const { db, writer, append } = setup();
+    append(CHUNK);
+    await writer.write({ force: true });
+    append(CHUNK);
+    db.failNextWrite(new Error('disk full'));
+    await writer.write({ force: true });
+    append(CHUNK);
+    await writer.write({ force: true });
+    append(CHUNK);
+    await writer.write({ force: true });
+
+    expect(db.writes.map(({ kind, text }) => [kind, text.length])).toEqual([
+      ['rewrite', CHUNK],
+      ['delta', CHUNK * 2],
+      ['rewrite', CHUNK * 3],
+      ['delta', CHUNK * 4],
+    ]);
+  });
+
+  it('shows a reload and the next turn the whole transcript while the turn runs', async () => {
+    const { chatId, messageId, transcript, writer } = await setupDurable();
+    for (const [index, event] of growingTurnEvents(7, 60).entries()) {
+      transcript.apply(event, { sequence: index + 1, at: 2_000 + index });
+      await writer.write({ force: true });
+    }
+    expect(await countDeltas(messageId)).toBe(59);
+
+    const page = await listByChatId(chatId, {}, getDb());
+    const [history] = await loadRichHistory(chatId, {}, getDb());
+
+    expect(page.messages[0]).toMatchObject({ text: transcript.text, isGenerating: true });
+    expect(page.messages[0]?.parts).toEqual(transcript.parts);
+    expect(history?.text).toBe(transcript.text);
+    expect(history?.parts).toEqual(transcript.parts);
+  });
+
+  it('stores the same transcript as the live turn after every kind of change', async () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { transcript, writer, readRow } = await setupDurable();
+      for (const [index, event] of randomTurnEvents(seed, 80).entries()) {
+        transcript.apply(event, { sequence: index + 1, at: 2_000 + index });
+        await writer.write({ force: true });
+        const row = await readRow();
+        const where = `seed ${seed}, event ${index} (${event.type})`;
+        expect({ where, text: row.text, parts: row.parts }).toEqual({
+          where,
+          text: transcript.text,
+          parts: transcript.parts,
+        });
+      }
+    }
+  });
+
+  it('loses nothing when a delta fails to store in the middle of a turn', async () => {
+    const { messageId, transcript, writer, readRow } = await setupDurable();
+    const events = growingTurnEvents(11, 40);
+    const applyUpTo = async (from: number, to: number) => {
+      for (let index = from; index < to; index += 1) {
+        const event = events[index];
+        if (!event) throw new Error(`expected event ${index} | received: undefined`);
+        transcript.apply(event, { sequence: index + 1, at: 2_000 + index });
+        await writer.write({ force: true });
+      }
+    };
+    await applyUpTo(0, 20);
+    const beforeFailure = await readRow();
+
+    await sql`CREATE TEMP TRIGGER refuse_delta BEFORE INSERT ON main.message_checkpoint_deltas
+      BEGIN SELECT RAISE(ABORT, 'delta refused'); END`.execute(getDb());
+    try {
+      await applyUpTo(20, 21);
+      // The failed write changed nothing that is stored.
+      expect(await readRow()).toEqual(beforeFailure);
+    } finally {
+      await sql`DROP TRIGGER refuse_delta`.execute(getDb());
+    }
+    await applyUpTo(21, 22);
+    expect(await countDeltas(messageId)).toBe(0);
+    await applyUpTo(22, 40);
+
+    expect(await countDeltas(messageId)).toBe(18);
+    const row = await readRow();
+    expect(row.text).toBe(transcript.text);
+    expect(row.parts).toEqual(transcript.parts);
+  });
+});
 
 describe('ExternalTranscriptWriter on SQLite', () => {
   it('lands the trailing write after a tick with the default wake-up', async () => {

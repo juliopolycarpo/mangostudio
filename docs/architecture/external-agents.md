@@ -469,6 +469,11 @@ rendered, at the runtime boundary:
 
 The limits live in `apps/shared/src/external-agents/vendor-text.ts`.
 
+A running turn is checkpointed as one full write of its message row and then deltas in
+`message_checkpoint_deltas`, so the row alone is stale until the turn ends. A reader of a generating
+message folds the deltas through `foldCheckpointDeltasIntoRows`, and so does boot recovery
+(`reconcileExternalTurns`) before it settles a turn, because settling the row deletes them.
+
 The transcript keeps vendor prose in ordinary `text` and `thinking` parts, so a partial turn is
 still readable everywhere a message is. What marks it as vendor-authored is the message itself:
 an assistant message whose parts contain an `external_turn` record was produced by a vendor and

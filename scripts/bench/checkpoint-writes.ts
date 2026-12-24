@@ -18,6 +18,10 @@
  * calls with 65 KB results) and `writes-20x65k` (four turns of 20 `write_file` calls of 65 KB
  * each, the tool a hub records as running with a durable write).
  *
+ * The `external-*` scenarios replay an external agent's turn (Claude Code, Codex) through the
+ * checkout's transcript writer in a child process, without a hub: see `external-turn-replay.ts`.
+ * They report how long checkpoints blocked the event loop, and need no provider or runtime.
+ *
  * The hub refuses loopback and private provider addresses (`base-url-policy.ts`), so the fake
  * provider listens on a global IPv6 address of this host (`--provider-host` overrides the
  * detection). It only listens for the duration of the run and requires a random bearer key.
@@ -27,15 +31,17 @@
  * Usage:
  *   bun run scripts/bench/checkpoint-writes.ts --runs 3 --counts
  *   bun run scripts/bench/checkpoint-writes.ts --hub-dir ../base-checkout --scenario tools-20x65k
+ *   bun run scripts/bench/checkpoint-writes.ts --scenario external-tools-40,external-tools-150
  *   bun run scripts/bench/checkpoint-writes.ts --hub-binary .mango/out/linux-x64/mangostudio --json
  */
 
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { isolatedHubEnv } from '../lib/hub-process';
 import { type LatencySummary, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
 import { BenchHubClient, type BenchHubOptions, startBenchHub } from './bench-hub';
@@ -99,6 +105,84 @@ export const SCENARIOS: readonly Scenario[] = [
     toolName: 'write_file',
     toolResultChars: 65_000,
     turns: 4,
+  },
+];
+
+/** The turn `external-turn-replay.ts` replays. */
+export interface ExternalReplayShape {
+  /** Tool activities, each preceded by reasoning and prose. */
+  readonly activities: number;
+  /** 0 replays a vendor that withholds its reasoning: each phase opens, stays empty and closes. */
+  readonly reasoningChars: number;
+  readonly proseChars: number;
+  /** Activity input and result; the runtime caps both at 4,096 code points. */
+  readonly inputChars: number;
+  readonly resultChars: number;
+}
+
+/** What `external-turn-replay.ts` prints. */
+export interface ExternalReplayMeasure {
+  readonly wallMs: number;
+  readonly cpuMs: number;
+  readonly wcharBytes: number;
+  readonly writeBytes: number;
+  readonly peakRssKb: number;
+  readonly blockedMs: number;
+  readonly maxBlockMs: number;
+  readonly events: number;
+  readonly payloadBytes: number;
+  readonly transcriptBytes: number;
+}
+
+export interface ExternalScenario {
+  readonly name: string;
+  readonly shape: ExternalReplayShape;
+}
+
+/**
+ * An ordinary turn, a long one, the long one from a vendor that withholds its reasoning, and one
+ * just under the 2 MiB payload limit.
+ */
+export const EXTERNAL_SCENARIOS: readonly ExternalScenario[] = [
+  {
+    name: 'external-tools-40',
+    shape: {
+      activities: 40,
+      reasoningChars: 400,
+      proseChars: 300,
+      inputChars: 300,
+      resultChars: 1_200,
+    },
+  },
+  {
+    name: 'external-tools-150',
+    shape: {
+      activities: 150,
+      reasoningChars: 800,
+      proseChars: 400,
+      inputChars: 600,
+      resultChars: 2_500,
+    },
+  },
+  {
+    name: 'external-withheld-150',
+    shape: {
+      activities: 150,
+      reasoningChars: 0,
+      proseChars: 400,
+      inputChars: 600,
+      resultChars: 2_500,
+    },
+  },
+  {
+    name: 'external-near-limit',
+    shape: {
+      activities: 230,
+      reasoningChars: 300,
+      proseChars: 200,
+      inputChars: 2_500,
+      resultChars: 4_000,
+    },
   },
 ];
 
@@ -676,6 +760,40 @@ async function runScenarios(
   }));
 }
 
+/** One external turn in a fresh child and database; `hubDir` supplies the code that is measured. */
+export async function runExternalScenario(
+  scenario: ExternalScenario,
+  options: { readonly hubDir: string; readonly homeParent: string }
+): Promise<ExternalReplayMeasure> {
+  mkdirSync(options.homeParent, { recursive: true });
+  const home = mkdtempSync(join(options.homeParent, 'external-'));
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, 'external-turn-replay.ts'),
+        options.hubDir,
+        JSON.stringify(scenario.shape),
+      ],
+      { env: isolatedHubEnv(home, 0), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' }
+    );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    const line = stdout.trim().split('\n').at(-1);
+    if (exitCode !== 0 || !line) {
+      throw new Error(
+        `(${scenario.name}): expected exit 0 and a JSON line | received exit ${exitCode}: ${stderr.slice(-2_000)}`
+      );
+    }
+    return JSON.parse(line) as ExternalReplayMeasure;
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 export interface ScenarioSummary {
   readonly scenario: string;
   readonly runs: number;
@@ -762,14 +880,72 @@ export function formatSummaryRow(summary: ScenarioSummary): string {
   ].join(' | ');
 }
 
+const ALL_SCENARIO_NAMES = [...SCENARIOS, ...EXTERNAL_SCENARIOS].map(({ name }) => name);
+
 const TABLE_HEADER =
   'scenario | runs x turns | wall ms | hub cpu ms | wchar MiB | write_bytes MiB | peak RSS MiB | sqlite MiB | commits | wal fsyncs';
+
+export interface ExternalSummary {
+  readonly scenario: string;
+  readonly runs: number;
+  readonly events: number;
+  readonly payloadMiB: number;
+  readonly transcriptMiB: number;
+  readonly blockedMs: LatencySummary;
+  readonly maxBlockMs: LatencySummary;
+  readonly cpuMs: LatencySummary;
+  readonly wcharMiB: LatencySummary;
+  readonly writeMiB: LatencySummary;
+  readonly peakRssMiB: LatencySummary;
+}
+
+export function summarizeExternalRuns(
+  scenario: string,
+  runs: readonly ExternalReplayMeasure[]
+): ExternalSummary {
+  const summary = (pick: (run: ExternalReplayMeasure) => number) =>
+    summarizeLatencies(runs.map(pick));
+  // The replay is deterministic, so every run has the same events and transcript.
+  const [first] = runs;
+  return {
+    scenario,
+    runs: runs.length,
+    events: first?.events ?? 0,
+    payloadMiB: (first?.payloadBytes ?? 0) / MIB,
+    transcriptMiB: (first?.transcriptBytes ?? 0) / MIB,
+    blockedMs: summary((run) => run.blockedMs),
+    maxBlockMs: summary((run) => run.maxBlockMs),
+    cpuMs: summary((run) => run.cpuMs),
+    wcharMiB: summary((run) => run.wcharBytes / MIB),
+    writeMiB: summary((run) => run.writeBytes / MIB),
+    peakRssMiB: summary((run) => run.peakRssKb / 1024),
+  };
+}
+
+const EXTERNAL_TABLE_HEADER =
+  'scenario | runs | events | payload MiB | transcript MiB | blocked ms | longest block ms | cpu ms | wchar MiB | write_bytes MiB | peak RSS MiB';
+
+export function formatExternalRow(summary: ExternalSummary): string {
+  return [
+    summary.scenario,
+    summary.runs,
+    summary.events,
+    summary.payloadMiB.toFixed(2),
+    summary.transcriptMiB.toFixed(2),
+    spread(summary.blockedMs, 0),
+    spread(summary.maxBlockMs),
+    spread(summary.cpuMs, 0),
+    spread(summary.wcharMiB, 2),
+    spread(summary.writeMiB, 2),
+    spread(summary.peakRssMiB, 0),
+  ].join(' | ');
+}
 
 function printHelp(): never {
   log(`Usage: bun run scripts/bench/checkpoint-writes.ts [--scenario a,b] [--runs N] [--counts] [--json]
        [--hub-dir DIR | --hub-binary FILE] [--runtime-binary FILE] [--provider-host ADDR] [--home-parent DIR]
 
-  --scenario LIST       Comma-separated subset of: ${SCENARIOS.map((scenario) => scenario.name).join(', ')}
+  --scenario LIST       Comma-separated subset of: ${ALL_SCENARIO_NAMES.join(', ')}
   --runs N              Fresh hubs per measurement (default 3); every run measures every scenario
   --counts              Add one run per repetition under strace: SQLite bytes, commits, WAL fsyncs
   --hub-dir DIR         Checkout whose hub is run from source (default: this checkout)
@@ -800,27 +976,28 @@ async function main(): Promise<void> {
   assertNoUnexpectedArguments(parsed.positional);
 
   const names = parsed.values['--scenario']?.split(',').filter(Boolean);
-  const scenarios = names
-    ? names.map((name) => {
-        const found = SCENARIOS.find((scenario) => scenario.name === name);
-        return (
-          found ??
-          fatal(
-            `unknown scenario "${name}" | expected one of: ${SCENARIOS.map((s) => s.name).join(', ')}`
-          )
-        );
-      })
-    : SCENARIOS;
+  for (const name of names ?? []) {
+    if (!ALL_SCENARIO_NAMES.includes(name)) {
+      fatal(`unknown scenario "${name}" | expected one of: ${ALL_SCENARIO_NAMES.join(', ')}`);
+    }
+  }
+  const selected = <T extends { readonly name: string }>(all: readonly T[]) =>
+    names ? all.filter(({ name }) => names.includes(name)) : all;
+  const scenarios = selected(SCENARIOS);
+  const externalScenarios = selected(EXTERNAL_SCENARIOS);
   const runs = Number(parsed.values['--runs'] ?? 3);
   if (!Number.isInteger(runs) || runs < 1)
     fatal(`--runs: expected a positive integer | received ${parsed.values['--runs']}`);
 
+  // Only the hub scenarios stream from the fake provider.
   const providerHost =
-    parsed.values['--provider-host'] ??
-    pickGlobalIpv6(
-      Bun.spawnSync(['ip', '-6', '-o', 'addr', 'show', 'scope', 'global']).stdout.toString()
-    );
-  if (!providerHost) {
+    scenarios.length === 0
+      ? ''
+      : (parsed.values['--provider-host'] ??
+        pickGlobalIpv6(
+          Bun.spawnSync(['ip', '-6', '-o', 'addr', 'show', 'scope', 'global']).stdout.toString()
+        ));
+  if (providerHost === undefined) {
     fatal(
       'the hub refuses loopback and private provider addresses and this host has no global IPv6 address | pass --provider-host with a public address of this host'
     );
@@ -838,16 +1015,30 @@ async function main(): Promise<void> {
     fatal('tool scenarios need a runtime: set MANGOSTUDIO_RUNTIME_BINARY or pass --runtime-binary');
   }
 
+  if (base.hubBinary && names && externalScenarios.length > 0) {
+    fatal('external scenarios import the writer from source: pass --hub-dir, not --hub-binary');
+  }
+
   const loadStart = loadavg()[0] as number;
   const timed: ScenarioRun[][] = [];
   const traced: ScenarioRun[][] = [];
-  for (let run = 0; run < runs; run += 1) {
+  for (let run = 0; run < runs && scenarios.length > 0; run += 1) {
     if (!parsed.flags['--json']) info(`run ${run + 1}/${runs}: timed`);
     timed.push(await runScenarios(scenarios, { ...base, trace: false }, providerHost));
     if (counts) {
       if (!parsed.flags['--json']) info(`run ${run + 1}/${runs}: strace`);
       traced.push(await runScenarios(scenarios, { ...base, trace: true }, providerHost));
     }
+  }
+  const externalSummaries: ExternalSummary[] = [];
+  // A compiled hub cannot be replayed, so a default run of one leaves these out.
+  for (const scenario of base.hubBinary ? [] : externalScenarios) {
+    const measures: ExternalReplayMeasure[] = [];
+    for (let run = 0; run < runs; run += 1) {
+      if (!parsed.flags['--json']) info(`${scenario.name} ${run + 1}/${runs}`);
+      measures.push(await runExternalScenario(scenario, base));
+    }
+    externalSummaries.push(summarizeExternalRuns(scenario.name, measures));
   }
   const loadEnd = loadavg()[0] as number;
 
@@ -866,6 +1057,7 @@ async function main(): Promise<void> {
     loadavg1mStart: loadStart,
     loadavg1mEnd: loadEnd,
     summaries,
+    externalSummaries,
   };
   if (parsed.flags['--json']) {
     log(JSON.stringify(result, null, 2));
@@ -873,8 +1065,10 @@ async function main(): Promise<void> {
   }
   header(`hub: ${result.hub} | 1-minute load ${loadStart.toFixed(1)} -> ${loadEnd.toFixed(1)}`);
   log('median (min-max) per turn');
-  log(TABLE_HEADER);
+  if (summaries.length > 0) log(TABLE_HEADER);
   for (const summary of summaries) log(formatSummaryRow(summary));
+  if (externalSummaries.length > 0) log(EXTERNAL_TABLE_HEADER);
+  for (const summary of externalSummaries) log(formatExternalRow(summary));
 }
 
 if (import.meta.main) await main();
