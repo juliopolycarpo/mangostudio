@@ -20,7 +20,7 @@ function LoginPage() {
   const { redirect } = Route.useSearch();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [hasFailed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'refused' | 'unreachable' | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -35,19 +35,24 @@ function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setFailed(false);
+    setFailure(null);
 
-    await authClient.signIn.email(
-      { email, password },
-      {
-        // The server's sentence is English and says what its library thinks, not
-        // what to do. Whatever refused the request, the person gets the same
-        // translated line, in the page's language.
-        onError: () => {
-          setFailed(true);
-        },
-      }
-    );
+    try {
+      await authClient.signIn.email(
+        { email, password },
+        {
+          // The server's sentence is English and says what its library thinks, not
+          // what to do. Whatever refused the request, the person gets the same
+          // translated line, in the page's language.
+          onError: () => {
+            setFailure('refused');
+          },
+        }
+      );
+    } catch {
+      // No answer from the hub rejects the call; `onError` only hears refusals.
+      setFailure('unreachable');
+    }
     setLoading(false);
   };
 
@@ -68,7 +73,13 @@ function LoginPage() {
         >
           <h1 className="text-title font-semibold text-fg">{t.auth.loginTitle}</h1>
 
-          {hasFailed && <Callout tone="danger" role="alert" title={t.auth.loginError} />}
+          {failure && (
+            <Callout
+              tone="danger"
+              role="alert"
+              title={failure === 'unreachable' ? t.auth.hubUnreachable : t.auth.loginError}
+            />
+          )}
 
           <div className="space-y-3">
             <Input

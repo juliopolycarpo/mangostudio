@@ -198,6 +198,31 @@ describe('auth routes', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { page: 'sign-in', Page: LoginPage, submit: en.auth.loginButton },
+    { page: 'sign-up', Page: SignupPage, submit: en.auth.signupButton },
+  ])('says the hub is unreachable and gives the $page button back', async ({ Page, submit }) => {
+    const user = userEvent.setup();
+    // What the real client does when nothing answers: it rejects, without `onError`.
+    const hubIsDown = () => Promise.reject(new TypeError('Failed to fetch'));
+    mockSignInEmail.mockImplementation(hubIsDown);
+    mockSignUpEmail.mockImplementation(hubIsDown);
+
+    render(<Page />);
+    const name = screen.queryByLabelText(/^name$/i);
+    if (name) await user.type(name, 'Ada Lovelace');
+    await user.type(screen.getByLabelText(/^email$/i), 'ada@example.com');
+    await user.type(screen.getByLabelText(/^password$/i), 'hunter2-pass');
+    await user.click(screen.getByRole('button', { name: submit }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')?.textContent, 'message on the page').toBe(
+        en.auth.hubUnreachable
+      );
+    });
+    expect(screen.getByRole('button', { name: submit })).toBeEnabled();
+  });
+
   it('states the password requirement as a hint under the field, not in its label', () => {
     render(<SignupPage />);
 

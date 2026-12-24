@@ -27,6 +27,7 @@ export const messages: CoreMessages = {
     hasAccount: 'Already have an account?',
     loginError: 'Could not sign in. Check your email and password, then try again.',
     signupError: 'Could not create the account. Check the details and try again.',
+    hubUnreachable: 'Could not reach MangoStudio. Check that it is running, then try again.',
     logoutButton: 'Sign out',
     logoutLoading: 'Signing out…',
     logoutError: 'Logout failed. Please try again.',
