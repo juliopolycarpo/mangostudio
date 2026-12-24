@@ -29,6 +29,8 @@ export interface SpawnRustStdioRuntimeOptions {
   /** Names the scratch home and the client, so a failure says which test spawned it. */
   readonly label: string;
   readonly externalAgentIsolation?: HubExternalAgentIsolation;
+  /** The child's temp directory; the test process's own unless a test needs them apart. */
+  readonly tempDir?: string;
 }
 
 /**
@@ -46,7 +48,14 @@ export async function spawnRustStdioRuntime(
   const mangoHome = await scratchMangoHome(options.label);
   const peer = spawnPort({
     argv: [binaryPath, '--stdio'],
-    env: sanitizedEnv(process.env, { MANGO_HOME: mangoHome }),
+    env: sanitizedEnv(process.env, {
+      MANGO_HOME: mangoHome,
+      ...(options.tempDir && {
+        TMPDIR: options.tempDir,
+        TMP: options.tempDir,
+        TEMP: options.tempDir,
+      }),
+    }),
     terminateGraceMs: 2_000,
     killGraceMs: 2_000,
     exitGraceMs: 1_000,

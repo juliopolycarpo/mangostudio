@@ -95,14 +95,15 @@ export function chainTarget(steps: readonly InstallChainStep[]): InstallRecipePr
  * chain is runnable.
  *
  * Guards and platform support are properties of the machine, so they refuse the
- * whole chain. Missing requirements are only a refusal on the *first* step:
- * every later step's requirements are what the steps before it install.
+ * whole chain, and so does a step the machine's runtime cannot run. Missing
+ * requirements are only a refusal on the *first* step: every later step's
+ * requirements are what the steps before it install.
  */
 function chainRefusal(steps: readonly InstallChainStep[]): InstallRecipePreview | null {
   const target = chainTarget(steps);
   if (!target.guard.allowed) return target;
-  const unsupported = steps.find((step) => !step.recipe.supported);
-  if (unsupported) return unsupported.recipe;
+  const impossible = steps.find((step) => !step.recipe.supported || !step.recipe.runnable);
+  if (impossible) return impossible.recipe;
   const first = steps[0];
   if (first && first.recipe.missingRequirements.length > 0) return first.recipe;
   return null;

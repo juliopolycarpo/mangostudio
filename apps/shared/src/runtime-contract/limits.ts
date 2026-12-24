@@ -95,3 +95,11 @@ export const SNAPSHOT_MESSAGE_STAGED_MAX_BYTES = 1024 * 1024 * 1024;
  * at most twice this many files at once.
  */
 export const SNAPSHOT_MESSAGE_STAGED_MAX_BLOBS = 128;
+
+/**
+ * Largest installer script `install.run` carries. The hub stops a download at
+ * this size and the runtime refuses a bigger one. The script travels in one
+ * frame, so its base64 form has to stay well inside the protocol's default
+ * frame limit (16 MiB).
+ */
+export const INSTALL_SCRIPT_MAX_BYTES = 2 * 1024 * 1024;

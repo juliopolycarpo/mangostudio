@@ -281,6 +281,7 @@ describe('capabilityManifestFromHealth', () => {
       directoryHashDomain: 2,
       terminalCloseAfterRevocation: true,
       terminalLoginArgv: true,
+      installScript: true,
     });
 
     expect(refreshed.enforcesPathPolicy).toBe(true);
@@ -288,6 +289,7 @@ describe('capabilityManifestFromHealth', () => {
     expect(refreshed.directoryHashDomain).toBe(2);
     expect(refreshed.terminalCloseAfterRevocation).toBe(true);
     expect(refreshed.terminalLoginArgv).toBe(true);
+    expect(refreshed.installScript).toBe(true);
   });
 
   it('does not invent build facts a handshake never claimed', () => {
@@ -304,6 +306,7 @@ describe('capabilityManifestFromHealth', () => {
     expect(refreshed.directoryHashDomain).toBeUndefined();
     expect(refreshed.terminalCloseAfterRevocation).toBeUndefined();
     expect(refreshed.terminalLoginArgv).toBeUndefined();
+    expect(refreshed.installScript).toBeUndefined();
   });
 
   it('keeps the handshake implementation ceiling while applying later consent changes', () => {

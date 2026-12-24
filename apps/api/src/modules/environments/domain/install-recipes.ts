@@ -11,6 +11,7 @@ import type {
 } from '@mangostudio/shared/environments';
 import { renderShellCommand, shellQuote } from '@mangostudio/shared/environments';
 import type { LibraryTargetId } from '@mangostudio/shared/library';
+import { INSTALL_SCRIPT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
 
 import {
   assertRecipeInput,
@@ -21,7 +22,6 @@ import {
 } from './recipe-input';
 
 const INSTALLER_MIN_BYTES = 256;
-const INSTALLER_MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
@@ -60,7 +60,6 @@ export interface DownloadedInstaller {
 }
 
 export interface InstallRecipeBuildContext {
-  readonly installerPath?: string;
   readonly nvmDir?: string;
   readonly platform: InstallPlatform;
   /**
@@ -124,7 +123,9 @@ export interface InstallRecipe {
   /**
    * Absent when no vendor-documented unattended shape exists for this action
    * — `unrunnableReason` is then required, and `copyCommand` is the whole
-   * offer.
+   * offer. For a recipe with a `download`, the result ends where the script's
+   * path belongs: the target's runtime writes the script to its own disk and
+   * adds that path as the last argument.
    */
   readonly argv?: (input: RecipeInput, context: InstallRecipeBuildContext) => readonly string[];
   readonly copyCommand: (input: RecipeInput, platform: InstallPlatform) => string;
@@ -166,7 +167,7 @@ function vendorDownloads(descriptor: {
   readonly win32?: string;
   readonly sha256?: string;
 }): Partial<Record<InstallPlatform, DownloadedInstaller>> {
-  const bounds = { minBytes: INSTALLER_MIN_BYTES, maxBytes: INSTALLER_MAX_BYTES } as const;
+  const bounds = { minBytes: INSTALLER_MIN_BYTES, maxBytes: INSTALL_SCRIPT_MAX_BYTES } as const;
   const posix: DownloadedInstaller = {
     url: descriptor.posix,
     interpreter: descriptor.interpreter,
@@ -201,14 +202,8 @@ function downloadFor(
 function downloadedScriptArgv(downloads: Partial<Record<InstallPlatform, DownloadedInstaller>>) {
   return (input: RecipeInput, context: InstallRecipeBuildContext): readonly string[] => {
     assertRecipeInput(input, 'none');
-    if (!context.installerPath) {
-      throw new Error('Downloaded installer path is required.');
-    }
-    const download = downloadFor(downloads, context.platform);
-    if (download.interpreter === 'powershell') {
-      return [...POWERSHELL_ARGV_PREFIX, '-File', context.installerPath];
-    }
-    return [download.interpreter, context.installerPath];
+    const { interpreter } = downloadFor(downloads, context.platform);
+    return interpreter === 'powershell' ? [...POWERSHELL_ARGV_PREFIX, '-File'] : [interpreter];
   };
 }
 
@@ -442,12 +437,9 @@ const FNM_INSTALL_SHELL = [
   `exec bash "$1" --skip-shell --force-install --release ${FNM_RELEASE_TAG} --install-dir "$dir"`,
 ].join('\n');
 
-function fnmInstallScriptArgv(input: RecipeInput, context: InstallRecipeBuildContext) {
+function fnmInstallScriptArgv(input: RecipeInput) {
   assertRecipeInput(input, 'none');
-  if (!context.installerPath) {
-    throw new Error('Downloaded installer path is required.');
-  }
-  return ['bash', '-c', FNM_INSTALL_SHELL, 'mangostudio-install', context.installerPath];
+  return ['bash', '-c', FNM_INSTALL_SHELL, 'mangostudio-install'];
 }
 
 function fnmScriptCopyCommand(input: RecipeInput, _platform: InstallPlatform): string {

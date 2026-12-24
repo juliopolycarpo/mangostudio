@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 
-import { defineContract } from '@mangostudio/protocol';
+import { DEFAULT_MAX_FRAME_BYTES, defineContract } from '@mangostudio/protocol';
 import { MAX_DIRECTORY_HASH_DOMAIN_VERSION } from '@mangostudio/shared/library';
 import {
   acceptedRuntimeImplementation,
   effectiveTools,
+  INSTALL_SCRIPT_MAX_BYTES,
   narrowRuntimeErrorCode,
   RUNTIME_CONTRACT,
   RUNTIME_CONTRACT_NAME,
@@ -15,6 +16,7 @@ import {
   RUNTIME_TOOL_GROUPS,
   RuntimeCapabilityManifestSchema,
   RuntimeDiscoverResultSchema,
+  RuntimeInstallRunParamsSchema,
 } from '@mangostudio/shared/runtime-contract';
 import Type from 'typebox';
 import Value from 'typebox/value';
@@ -187,6 +189,35 @@ describe('RUNTIME_CONTRACT', () => {
         maxOutputBytes: 1_000_000_000,
       })
     ).not.toThrow();
+  });
+});
+
+describe('install.run script', () => {
+  const request = (bytes: number) => ({
+    runId: 'run-1',
+    argv: ['bash'],
+    timeoutMs: 1000,
+    logPath: 'install.log',
+    script: { contentBase64: Buffer.alloc(bytes, '#').toString('base64'), extension: 'sh' },
+  });
+
+  it('accepts the largest script inside a quarter of the default frame', () => {
+    const largest = request(INSTALL_SCRIPT_MAX_BYTES);
+
+    expect(Value.Check(RuntimeInstallRunParamsSchema, largest)).toBe(true);
+    expect(JSON.stringify(largest).length).toBeLessThan(DEFAULT_MAX_FRAME_BYTES / 4);
+  });
+
+  it('refuses a bigger script, an empty one, and an extension no interpreter here takes', () => {
+    const { script, ...rest } = request(16);
+    const refused = [
+      request(INSTALL_SCRIPT_MAX_BYTES + 3),
+      { ...rest, script: { ...script, contentBase64: '' } },
+      { ...rest, script: { ...script, extension: '../sh' } },
+    ];
+    for (const params of refused) {
+      expect(Value.Check(RuntimeInstallRunParamsSchema, params)).toBe(false);
+    }
   });
 });
 

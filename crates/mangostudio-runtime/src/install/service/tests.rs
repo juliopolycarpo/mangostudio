@@ -414,6 +414,7 @@ fn harness_with(
             }),
             runs: Arc::clone(&runs),
             runtime_home: PathBuf::from("/mango/runtime"),
+            script_parent: PathBuf::from("/nonexistent-script-parent"),
         },
         consent_read_timeout: TEST_CONSENT_READ_TIMEOUT,
     });
@@ -1467,6 +1468,77 @@ async fn a_start_that_never_launched_reports_why() {
     );
 }
 
+fn command_with_script(run_id: &str, content: &str, extension: &str) -> Value {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(content);
+    let mut params = command(run_id);
+    params["argv"] = json!(["bash", "-c", "exec bash \"$1\"", "mangostudio-install"]);
+    params["script"] = json!({ "contentBase64": encoded, "extension": extension });
+    params
+}
+
+#[tokio::test]
+async fn a_hub_script_becomes_the_last_argument_and_is_removed_when_the_start_is_refused() {
+    let scratch = crate::test_support::ScratchDir::created("install-script-refused");
+    let mut harness = harness(vec![
+        Script::Refuse(|| ProcessStartError::LimitExceeded),
+        Script::Exit {
+            chunks: vec![],
+            terminal: exited(1),
+        },
+    ]);
+    Arc::get_mut(&mut harness.service)
+        .expect("the harness alone holds the service")
+        .ports
+        .script_parent = scratch.to_path_buf();
+
+    for (index, (run_id, expected)) in [("refused", "spawn-failed"), ("failed", "failed")]
+        .into_iter()
+        .enumerate()
+    {
+        let params = command_with_script(run_id, "exit 1", "sh");
+        let result = harness.run(params).await.unwrap();
+
+        assert_eq!(status(&result), expected, "received {result}");
+        let args = harness.spawner.request(index).args;
+        let path = Path::new(args.last().unwrap());
+        assert_eq!(
+            args.len(),
+            4,
+            "expected one added argument | received {args:?}"
+        );
+        assert!(
+            path.starts_with(scratch.path()) && path.ends_with("installer.sh"),
+            "expected the runtime's own script path last | received {args:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(scratch.path()).unwrap().count(),
+            0,
+            "expected no script left after a {expected} run"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_script_that_cannot_be_written_prevents_the_launch() {
+    let harness = harness(vec![]);
+
+    let result = harness
+        .run(command_with_script("run-1", "echo hi", "sh"))
+        .await
+        .unwrap();
+
+    assert_eq!(status(&result), "spawn-failed", "received {result}");
+    assert_eq!(harness.spawner.starts(), 0, "expected no launch");
+    assert!(
+        harness
+            .events
+            .has_line("system", "installer script could not be written"),
+        "expected the reason on the run's stream | received {:?}",
+        harness.events.lines()
+    );
+}
+
 /// The production consent port reads `runtime.json` fresh and names `install.run` in its denial.
 #[test]
 fn the_source_consent_adapter_follows_the_stored_shell_grant() {
@@ -1542,6 +1614,10 @@ mod real {
     }
 
     fn service(runs: &Arc<InstallRuns>) -> Arc<Service> {
+        service_with_scripts_in(Path::new("/nonexistent-script-parent"), runs)
+    }
+
+    fn service_with_scripts_in(script_parent: &Path, runs: &Arc<InstallRuns>) -> Arc<Service> {
         Arc::new(Service {
             ports: Ports {
                 spawner: Arc::new(DefaultProcessSpawner),
@@ -1567,6 +1643,7 @@ mod real {
                 },
                 runs: Arc::clone(runs),
                 runtime_home: PathBuf::from("/nonexistent-runtime-home"),
+                script_parent: script_parent.to_path_buf(),
             },
             consent_read_timeout: crate::consent::read::CONSENT_READ_TIMEOUT,
         })
@@ -1729,6 +1806,71 @@ mod real {
         );
         assert!(events.has_line("stdout", "done"));
     }
+
+    /// The hub's script runs from this machine's own private file, which is gone once the step
+    /// ends: by itself, by a cancel it finishes under, or by its timeout.
+    #[tokio::test]
+    async fn a_hub_script_exists_only_while_its_step_runs() {
+        let dir = ScratchDir::created("install-real-script");
+        let scripts = dir.join("scripts");
+        std::fs::create_dir(&scripts).unwrap();
+        let release = dir.join("release");
+        let wait = format!(
+            "echo running; while [ ! -e {} ]; do sleep 0.02; done",
+            release.display()
+        );
+        let runs = Arc::new(InstallRuns::default());
+        let service = service_with_scripts_in(&scripts, &runs);
+
+        for (run_id, body, timeout_ms, expected) in [
+            ("script-succeeds", "echo running", 10_000, "succeeded"),
+            ("script-fails", "echo running; exit 3", 10_000, "failed"),
+            (
+                "script-times-out",
+                "echo running; sleep 30",
+                700,
+                "timed-out",
+            ),
+            ("script-cancelled", wait.as_str(), 10_000, "succeeded"),
+        ] {
+            let events = RecordingEvents::open();
+            let mut params = super::command_with_script(run_id, body, "sh");
+            params["timeoutMs"] = json!(timeout_ms);
+            params["logPath"] = json!(dir.join("install.log"));
+            let run = tokio::spawn({
+                let service = Arc::clone(&service);
+                let events = Arc::clone(&events) as Arc<dyn InstallEvents>;
+                async move {
+                    service
+                        .run(params, events, CancellationToken::new(), effect_claim())
+                        .await
+                }
+            });
+            within("the script to start", async {
+                while !events.has_line("stdout", "running") {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            if run_id == "script-cancelled" {
+                assert_eq!(
+                    std::fs::read_dir(&scripts).unwrap().count(),
+                    1,
+                    "expected the script on disk while its step runs"
+                );
+                service.cancel(json!({ "runId": run_id })).unwrap();
+                std::fs::write(&release, b"").unwrap();
+            }
+            let result = within("the step to finish", run).await.unwrap().unwrap();
+
+            assert_eq!(status(&result), expected, "{run_id}: received {result}");
+            assert_eq!(
+                std::fs::read_dir(&scripts).unwrap().count(),
+                0,
+                "{run_id}: expected no script left when the run answers"
+            );
+        }
+    }
 }
 
 /// Every Windows recipe runs `powershell`; its pipeline output must stream through the real
@@ -1766,6 +1908,7 @@ mod windows_powershell {
                 diagnostics: Arc::new(|_, _| {}),
                 runs: Arc::new(InstallRuns::default()),
                 runtime_home: PathBuf::from(&*dir),
+                script_parent: dir.join("scripts"),
             },
             consent_read_timeout: crate::consent::read::CONSENT_READ_TIMEOUT,
         });
@@ -1799,6 +1942,40 @@ mod windows_powershell {
             "expected a PowerShell recipe to stream stdout \"x\" and succeed | received {result} \
              with lines {:?}; host variable names (the allowlist forwards a subset): {host_only:?}",
             events.lines()
+        );
+
+        // A downloaded installer: `-File` reads the script from the owner-only file.
+        std::fs::create_dir(dir.join("scripts")).unwrap();
+        let mut params =
+            super::command_with_script("windows-script", "Write-Output from-script", "ps1");
+        params["argv"] = json!([
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ]);
+        params["timeoutMs"] = json!(60_000);
+        params["logPath"] = json!(dir.join("install.log"));
+        let result = service
+            .run(
+                params,
+                Arc::clone(&events) as Arc<dyn InstallEvents>,
+                CancellationToken::new(),
+                effect_claim(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            status(&result) == "succeeded" && events.has_line("stdout", "from-script"),
+            "expected the .ps1 to run from its private file | received {result} with lines {:?}",
+            events.lines()
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.join("scripts")).unwrap().count(),
+            0,
+            "expected the script removed after the run"
         );
     }
 }
