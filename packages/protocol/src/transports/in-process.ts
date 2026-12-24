@@ -1,7 +1,7 @@
 import { decodeLine, encodeFrameBytes, resolveFrameLimit } from '../codec/ndjson';
-import { Listeners } from '../listeners';
 import type { Port, PortClosure } from '../port';
 import { assertFrame, type Frame } from '../schemas/frames';
+import { PortDelivery } from './port-delivery';
 
 export interface InProcessOptions {
   /**
@@ -38,8 +38,8 @@ export function createInProcessPortPair(options: InProcessOptions = {}): InProce
 
 class InProcessPort implements Port {
   readonly maxFrameBytes: number;
-  readonly #frames = new Listeners<Frame>();
-  readonly #closed = new Listeners<PortClosure>();
+  /** Unbounded: whoever fills it is this same process, not a remote peer. */
+  readonly #delivery = new PortDelivery(Number.POSITIVE_INFINITY);
   readonly #options: InProcessOptions;
   #peer?: InProcessPort;
   #open = true;
@@ -68,34 +68,32 @@ class InProcessPort implements Port {
     const delivered = this.#clone(frame);
     queueMicrotask(() => {
       if (!peer.#open) return;
-      peer.#frames.emit(delivered);
+      peer.#delivery.deliver(delivered);
     });
   }
 
   onFrame(listener: (frame: Frame) => void): () => void {
-    return this.#frames.add(listener);
+    return this.#delivery.onFrame(listener);
   }
 
   onClosed(listener: (closure: PortClosure) => void): () => void {
-    return this.#closed.add(listener);
+    return this.#delivery.onClosed(listener);
   }
 
   close(code: number, reason?: string): void {
-    if (!this.#open) return;
-    this.#dispose();
+    if (!this.#open) {
+      this.#delivery.discardFrames();
+      return;
+    }
+    this.#open = false;
+    this.#delivery.dispose();
     const peer = this.#peer;
     if (!peer?.isOpen) return;
     queueMicrotask(() => {
       if (!peer.#open) return;
-      peer.#dispose();
-      peer.#closed.emit({ kind: 'closed', code, ...(reason !== undefined ? { reason } : {}) });
-      peer.#closed.clear();
+      peer.#open = false;
+      peer.#delivery.end({ kind: 'closed', code, ...(reason !== undefined ? { reason } : {}) });
     });
-  }
-
-  #dispose(): void {
-    this.#open = false;
-    this.#frames.clear();
   }
 
   #clone(frame: Frame): Frame {

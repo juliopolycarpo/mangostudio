@@ -279,26 +279,36 @@ export function spawnPort(options: SpawnOptions, spawnChild: SpawnChild = spawn)
 
   let termination: Promise<ExitStatus | undefined> | undefined;
   let terminateGraceMs = graces.terminateMs;
+  let portEnded = false;
   const terminate = async (): Promise<ExitStatus | undefined> => {
     // The escalation runs once, but its answer is not cached: a child that
     // outlived the graces and exited afterwards has an exit status now, and
     // a caller who asks again deserves it rather than the `undefined` the
     // first call was right about at the time.
-    termination ??= escalate(child, handle, exit.promise, {
-      ...graces,
-      terminateMs: terminateGraceMs,
-    });
+    if (termination === undefined) {
+      // A `close` frame first, so a conforming child knows why it is leaving;
+      // the port ends stdin behind it, which is step 1 of the sequence. A port
+      // that already ended may hold frames its owner has yet to read, and
+      // closing it would drop them.
+      if (!portEnded) handle.port.close(CLOSE_CODES.RELEASED, 'launcher terminating');
+      termination = escalate(child, exit.promise, {
+        ...graces,
+        terminateMs: terminateGraceMs,
+      });
+    }
     return (await termination) ?? (await settledStatus(exit.promise));
   };
   // The launcher owns the child's lifetime whichever side ended the port: a
   // refused line or a stdout the child closed ends the session, and a child
   // that then ignores the end of its stdin must still be escalated.
-  handle.port.onClosed(() => void terminate());
+  handle.observeClosure(() => {
+    portEnded = true;
+    void terminate();
+  });
   // A `close` frame ends the session, which then lets go of the port, so a child
   // that hangs after it would never be escalated. Treat it as the end of the
-  // child's stdout, once every listener has seen the frame and the reads
-  // already queued behind it are delivered.
-  handle.port.onFrame((frame) => {
+  // child's stdout, once the reads already queued behind it are delivered.
+  handle.observeFrames((frame) => {
     if (frame.type === 'close') void handle.drained().then(() => handle.eof());
   });
 
@@ -449,13 +459,9 @@ function launcherPort(
  */
 async function escalate(
   child: ChildProcess | undefined,
-  handle: NdjsonPortHandle,
   exited: Promise<ExitStatus>,
   graces: Graces
 ): Promise<ExitStatus | undefined> {
-  // A `close` frame first, so a conforming child knows why it is leaving; the
-  // port ends stdin behind it, which is step 1 of the sequence.
-  handle.port.close(CLOSE_CODES.RELEASED, 'launcher terminating');
   if (child?.stdin?.writable) child.stdin.end();
   // The spawn-error path already settles `exited` synchronously-ish, so a
   // child that never started never reaches the bounded wait below.

@@ -237,6 +237,67 @@ describe('NDJSON port', () => {
   });
 });
 
+describe('NDJSON port before anyone listens', () => {
+  const HELLO =
+    '{"type":"hello","protocol":{"major":1,"minor":0},"peer":{"name":"early","version":"0","role":"tool"},"capabilities":{}}\n';
+
+  it('holds an early hello, the frames behind it and the closure, in order', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    handle.feed(encoder.encode(`${HELLO}{"type":"ping"}\n`));
+    handle.eof();
+    await Promise.resolve();
+
+    const order: string[] = [];
+    handle.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+    handle.port.onFrame((frame) => order.push(frame.type));
+    await Promise.resolve();
+
+    expect(order).toEqual(['hello', 'ping', 'closure:closed']);
+  });
+
+  it('keeps the frames that came before a refused line', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    handle.feed(encoder.encode('{"type":"ping"}\nnot json\n'));
+
+    const order: string[] = [];
+    handle.port.onFrame((frame) => order.push(frame.type));
+    handle.port.onClosed((closure) => order.push(`${closure.kind}:${closure.code}`));
+    await Promise.resolve();
+
+    expect(order).toEqual(['ping', 'protocol-error:4400']);
+  });
+
+  it('does not count the transport observers as the owner listening', async () => {
+    const handle = createNdjsonPort({ sink: new FakeByteSink() });
+    const observed: string[] = [];
+    handle.observeFrames((frame) => observed.push(frame.type));
+    handle.observeClosure((closure) => observed.push(`closure:${closure.kind}`));
+    handle.feed(encoder.encode('{"type":"ping"}\n'));
+    handle.eof();
+    expect(observed).toEqual(['ping', 'closure:closed']);
+
+    const owned: string[] = [];
+    handle.port.onFrame((frame) => owned.push(frame.type));
+    handle.port.onClosed((closure) => owned.push(`closure:${closure.kind}`));
+    await Promise.resolve();
+    expect(owned).toEqual(['ping', 'closure:closed']);
+  });
+
+  it('closes with 4400 when more than one frame limit waits for a listener', () => {
+    const sink = new FakeByteSink();
+    const handle = createNdjsonPort({ sink, maxFrameBytes: 4096 });
+    const closures: PortClosure[] = [];
+    handle.observeClosure((closure) => closures.push(closure));
+
+    handle.feed(encoder.encode('{"type":"ping"}\n'.repeat(300)));
+
+    expect(closures).toHaveLength(1);
+    expect(closures[0]).toMatchObject({ kind: 'closed', code: CLOSE_CODES.PROTOCOL_ERROR });
+    expect(sink.lines).toHaveLength(1);
+    expect(sink.ended).toBe(true);
+  });
+});
+
 it('transport termination notifies its owner once and keeps the farewell code', () => {
   const sink = new FakeByteSink();
   const handle = createNdjsonPort({ sink });

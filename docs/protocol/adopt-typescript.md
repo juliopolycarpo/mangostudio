@@ -28,6 +28,13 @@ const remote = await session.ready; // both hellos exchanged, minors negotiated
 console.log(remote.peer.name, remote.effectiveMinor);
 ```
 
+A session may be created some turns after its port. Every port in the SDK holds the frames that
+arrive while nobody listens, then delivers them in order, with a closure that followed them
+last. What a remote peer can make a port hold is bounded by one frame limit; past it the port
+closes with `4400`. A listener of your own counts: with `port.onFrame` attached, frames go to it
+and are not kept for the session. With only `port.onClosed` attached, a closure is reported at once
+and the held frames are dropped, so attach it in the same turn as the session.
+
 Both peers send `hello` as soon as the transport opens; there is no client and no server at
 this layer. `ready` rejects with a `RemoteError` of code `PROTOCOL_MISMATCH` when the majors
 differ, and with `UNAVAILABLE` when the peer never says hello (15 seconds by default). The
