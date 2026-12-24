@@ -1,3 +1,4 @@
+import type { ProviderProbeOperation } from '@mangostudio/shared/observability';
 import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { getModelContextLimit } from '../core/context-policy';
@@ -6,7 +7,7 @@ import { recordProviderProbeTimeout } from '../core/provider-observability';
 import type { ModelInfo } from '../types';
 import { normalizeDeepSeekBaseUrl } from './options';
 
-const MODEL_LIST_TIMEOUT_MS = 5_000;
+const MODELS_REQUEST_TIMEOUT_MS = 5_000;
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 const DEEPSEEK_FALLBACK_MODELS = [
@@ -53,14 +54,28 @@ export function toDeepSeekModelInfo(modelId: string): ModelInfo {
   };
 }
 
+/** What a models request is for: the operation its timeout counts under, and the timeout's text. */
+interface DeepSeekModelsProbe {
+  operation: ProviderProbeOperation;
+  timeoutMessage: string;
+}
+
+const MODEL_LIST_PROBE: DeepSeekModelsProbe = {
+  operation: 'model-list',
+  timeoutMessage: 'DeepSeek model listing timed out.',
+};
+
 // Migrated from ESLint
 export async function fetchDeepSeekModels(params: {
   apiKey: string;
   baseUrl?: string | null;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
+  /** Defaults to a model listing. */
+  probe?: DeepSeekModelsProbe;
 }): Promise<ModelInfo[]> {
   const fetchImpl = params.fetchImpl ?? fetch;
+  const { operation, timeoutMessage } = params.probe ?? MODEL_LIST_PROBE;
 
   return withAbortTimeout(
     async (abortSignal) => {
@@ -84,14 +99,9 @@ export async function fetchDeepSeekModels(params: {
         .map(toDeepSeekModelInfo)
         .sort((a, b) => a.displayName.localeCompare(b.displayName));
     },
-    'DeepSeek model listing timed out.',
-    MODEL_LIST_TIMEOUT_MS,
-    () =>
-      recordProviderProbeTimeout({
-        provider: 'deepseek',
-        operation: 'model-list',
-        message: 'DeepSeek model listing timed out.',
-      })
+    timeoutMessage,
+    MODELS_REQUEST_TIMEOUT_MS,
+    () => recordProviderProbeTimeout({ provider: 'deepseek', operation, message: timeoutMessage })
   );
 }
 

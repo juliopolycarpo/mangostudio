@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { AddConnectorBodySchema } from '@mangostudio/shared/connectors';
 import Value from 'typebox/value';
@@ -7,6 +7,11 @@ import {
   decideTurnPersistence,
   getContinuationStrategy,
 } from '../../../../src/services/providers/core/continuation-runtime';
+import {
+  getProviderObservabilityLogs,
+  getProviderObservabilityMetrics,
+  resetProviderObservability,
+} from '../../../../src/services/providers/core/provider-observability';
 import { streamDeepSeekAgentTurn } from '../../../../src/services/providers/deepseek/agent-stream';
 import {
   createDeepSeekClient,
@@ -24,6 +29,7 @@ import {
   normalizeDeepSeekReasoningEffort,
 } from '../../../../src/services/providers/deepseek/normalizers';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
+import { advanceFakeClock } from '../../../support/fake-clock';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
   chainChunks,
@@ -53,6 +59,22 @@ function createModelListFetch(
         { status, headers: { 'Content-Type': 'application/json' } }
       )
     );
+}
+
+/** A models endpoint that never answers: the request ends only when its signal aborts. */
+const hangingModelListFetch = (
+  _input: string | URL | Request,
+  init?: RequestInit
+): Promise<Response> =>
+  new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('fake request aborted')), {
+      once: true,
+    });
+  });
+
+function deepSeekProbeTimeouts() {
+  return getProviderObservabilityMetrics().providers.find(({ provider }) => provider === 'deepseek')
+    ?.probeTimeouts;
 }
 
 interface CompletedEvent {
@@ -173,6 +195,50 @@ describe('DeepSeek provider foundation', () => {
       'deepseek-v4-pro',
       'deepseek-chat',
       'deepseek-reasoner',
+    ]);
+  });
+});
+
+describe('DeepSeek models request timeout', () => {
+  beforeEach(() => {
+    resetProviderObservability();
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    resetProviderObservability();
+  });
+
+  it('counts a key validation as one healthcheck and names the base URL', async () => {
+    const outcome = validateDeepSeekApiKey({
+      apiKey: 'sk-test-key',
+      fetchImpl: hangingModelListFetch,
+    }).catch((error: unknown) => error);
+    await advanceFakeClock(5_000);
+
+    const message = 'DeepSeek API key validation timed out for https://api.deepseek.com.';
+    expect(await outcome).toMatchObject({ name: 'DeepSeekValidationError', message });
+    expect(deepSeekProbeTimeouts()).toEqual([
+      { operation: 'healthcheck', timeoutCount: 1 },
+      { operation: 'model-list', timeoutCount: 0 },
+    ]);
+    expect(getProviderObservabilityLogs().entries).toMatchObject([
+      { provider: 'deepseek', operation: 'healthcheck', message },
+    ]);
+  });
+
+  it('counts a listing as one model-list', async () => {
+    const outcome = fetchDeepSeekModels({
+      apiKey: 'sk-test-key',
+      fetchImpl: hangingModelListFetch,
+    }).catch((error: unknown) => error);
+    await advanceFakeClock(5_000);
+
+    expect(await outcome).toMatchObject({ message: 'DeepSeek model listing timed out.' });
+    expect(deepSeekProbeTimeouts()).toEqual([
+      { operation: 'healthcheck', timeoutCount: 0 },
+      { operation: 'model-list', timeoutCount: 1 },
     ]);
   });
 });
