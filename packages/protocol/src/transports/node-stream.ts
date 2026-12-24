@@ -21,40 +21,12 @@ export interface StreamPortOptions {
    * never closed, dropping a registration, reaping a child.
    */
   readonly onRelease?: () => void;
-  /**
-   * Hands every read event to the port on a later macrotask, in arrival order,
-   * instead of inside the stream's own callback. A frame listener that answers
-   * from inside a child pipe's `data` callback loses the reply on Bun for
-   * Windows when the child writes it back at once, so the launcher asks for
-   * this; a socket does not need it. Each chunk is copied when it arrives,
-   * because it is delivered after the callback returns, so a readable that
-   * reuses one buffer between reads is safe.
-   *
-   * It is a workaround for that Bun defect and retires with it. #1461 tracks
-   * the upstream report; replace this line with the Bun issue and the release
-   * that fixes it, then drop the option from the launcher.
-   */
-  readonly deferReads?: boolean;
-}
-
-/** The port's handle plus the one question a deferred queue lets a transport ask. */
-export interface StreamPortHandle extends NdjsonPortHandle {
-  /**
-   * Resolves once every read that had arrived when it was called has been
-   * delivered to the port, or dropped because the port ended. It resolves
-   * without waiting for a turn when nothing is queued, which is always so on a
-   * port built without `deferReads`. A launcher settles its own `exited` behind
-   * it, so a caller who closes the port the moment `exited` resolves does not
-   * discard frames the child wrote first.
-   */
-  drained(): Promise<void>;
 }
 
 /**
  * Builds the port for one pair of streams and returns the handle, so a
  * transport that observes more than the streams (a launcher watching the
- * child's exit) can still report a closure. With `deferReads`, the handle's
- * `failed` waits behind any reads still queued and is immediate otherwise.
+ * child's exit) can still report a closure.
  *
  * Ending the port ends the writable half, detaches every listener from the
  * readable half and pauses it, which is what lets the process exit and the
@@ -68,9 +40,8 @@ export function createStreamPort(
   readable: NodeJS.ReadableStream,
   writable: NodeJS.WritableStream,
   options: StreamPortOptions = {}
-): StreamPortHandle {
+): NdjsonPortHandle {
   let detach = (): void => undefined;
-  const deliver = options.deferReads ? deliverLaterInOrder() : deliverNow;
   const handle = createNdjsonPort({
     sink: {
       write: (bytes) => writeTo(writable, bytes),
@@ -81,25 +52,12 @@ export function createStreamPort(
       },
     },
     ...(options.maxFrameBytes !== undefined ? { maxFrameBytes: options.maxFrameBytes } : {}),
-    // A `send` on a stdin that already died fails the port behind the frames
-    // the child wrote first, like every other failure on this port.
-    afterQueuedInput: (event) => deliver.after(event),
   });
-  detach = readFramesFrom(readable, handle, deliver);
+  detach = readFramesFrom(readable, handle);
   // A duplex reports its write errors on the same object; two separate streams
   // need the writable watched too, or an EPIPE becomes an uncaught exception.
-  // It goes through the same delivery as the reads: a child that answers and
-  // exits breaks the pipe right behind its last frames, and failing the port
-  // inline would drop them while they wait.
-  if (!isSameStream(readable, writable)) reportStreamErrors(writable, handle, deliver);
-  // A failure the transport reports itself (a launcher's child `error`) waits
-  // behind those reads too, and lands at once when there are none.
-  return {
-    ...handle,
-    failed: (error) => deliver.after(() => handle.failed(error)),
-    terminate: (code, reason) => deliver.after(() => handle.terminate(code, reason)),
-    drained: () => deliver.drained(),
-  };
+  if (!isSameStream(readable, writable)) reportStreamErrors(writable, handle);
+  return handle;
 }
 
 /** True when both halves are one duplex object, as a socket's are. */
@@ -113,23 +71,12 @@ function isSameStream(readable: object, writable: object): boolean {
  * stream error fails the port instead of becoming an uncaught exception.
  *
  * @example
- * const detach = readFramesFrom(child.stdout, handle, deliverNow);
+ * const detach = readFramesFrom(child.stdout, handle);
  */
-function readFramesFrom(
-  stream: NodeJS.ReadableStream,
-  handle: NdjsonPortHandle,
-  deliver: ReadDelivery
-): () => void {
-  const onData = (chunk: unknown): void => {
-    const view = toBytes(chunk);
-    // A deferred chunk outlives this callback, and a readable that reuses its
-    // buffer would overwrite it before the drain; a string chunk is already a
-    // fresh encoding. Inline delivery decodes before the callback returns.
-    const bytes = deliver.holdsChunks && typeof chunk !== 'string' ? view.slice() : view;
-    deliver.run(() => handle.feed(bytes));
-  };
-  const onEnd = (): void => deliver.run(() => handle.eof());
-  const onError = (cause: unknown): void => deliver.run(() => handle.failed(asError(cause)));
+function readFramesFrom(stream: NodeJS.ReadableStream, handle: NdjsonPortHandle): () => void {
+  const onData = (chunk: unknown): void => handle.feed(toBytes(chunk));
+  const onEnd = (): void => handle.eof();
+  const onError = (cause: unknown): void => handle.failed(asError(cause));
   stream.on('data', onData);
   stream.on('end', onEnd);
   // A stream destroyed without an error (a peer that vanished, a socket reset
@@ -137,7 +84,6 @@ function readFramesFrom(
   stream.on('close', onEnd);
   stream.on('error', onError);
   return () => {
-    deliver.stop();
     stream.removeListener('data', onData);
     stream.removeListener('end', onEnd);
     stream.removeListener('close', onEnd);
@@ -150,110 +96,15 @@ function readFramesFrom(
   };
 }
 
-/** How a stream event reaches the port, and how to drop the ones still waiting. */
-interface ReadDelivery {
-  /** True when an event runs after the stream's callback returned. */
-  readonly holdsChunks: boolean;
-  run(event: () => void): void;
-  /** Runs behind whatever is waiting, and at once when nothing is. */
-  after(event: () => void): void;
-  /** Settles once the events waiting now are delivered or dropped by `stop`. */
-  drained(): Promise<void>;
-  stop(): void;
-}
-
-const deliverNow: ReadDelivery = {
-  holdsChunks: false,
-  run: (event) => event(),
-  after: (event) => event(),
-  drained: () => Promise.resolve(),
-  stop: () => undefined,
-};
-
-/**
- * Runs read events one macrotask later, in the order they arrived, so nothing
- * the port does in response happens inside the stream's callback. Events still
- * waiting when the port ends are dropped, like the listeners themselves. An
- * event that throws leaves the ones behind it queued for the next turn, so a
- * failing frame listener cannot swallow the end of the stream.
- *
- * @example
- * const deliver = deliverLaterInOrder();
- * stream.on('data', (chunk) => deliver.run(() => handle.feed(toBytes(chunk))));
- */
-function deliverLaterInOrder(): ReadDelivery {
-  let waiting: Array<() => void> = [];
-  let scheduled = false;
-  let stopped = false;
-  // Counted rather than inferred from `waiting`, so a `drained()` call waits
-  // for the events queued when it was made and not for a child that keeps
-  // writing after it.
-  let queuedTotal = 0;
-  let deliveredTotal = 0;
-  let drainWaiters: Array<{ readonly upTo: number; readonly resolve: () => void }> = [];
-  const releaseDrainWaiters = (): void => {
-    const ready = drainWaiters.filter((waiter) => stopped || waiter.upTo <= deliveredTotal);
-    drainWaiters = drainWaiters.filter((waiter) => !ready.includes(waiter));
-    for (const waiter of ready) waiter.resolve();
-  };
-  const schedule = (): void => {
-    if (scheduled) return;
-    scheduled = true;
-    setImmediate(drain);
-  };
-  const drain = (): void => {
-    scheduled = false;
-    // Only what was waiting when this turn began: an event queued by one of
-    // these still gets a turn of its own.
-    let remaining = waiting.length;
-    try {
-      while (remaining-- > 0 && !stopped) {
-        const event = waiting.shift();
-        deliveredTotal++;
-        event?.();
-      }
-    } finally {
-      if (waiting.length > 0) schedule();
-      releaseDrainWaiters();
-    }
-  };
-  const run = (event: () => void): void => {
-    if (stopped) return;
-    waiting.push(event);
-    queuedTotal++;
-    schedule();
-  };
-  return {
-    holdsChunks: true,
-    run,
-    after: (event) => (waiting.length > 0 ? run(event) : event()),
-    drained: () =>
-      new Promise<void>((resolve) => {
-        if (stopped || deliveredTotal >= queuedTotal) resolve();
-        else drainWaiters.push({ upTo: queuedTotal, resolve });
-      }),
-    stop: () => {
-      stopped = true;
-      waiting = [];
-      // What was dropped will never be delivered, and nobody may wait on it.
-      releaseDrainWaiters();
-    },
-  };
-}
-
 /**
  * Reports a writable stream's errors as a port closure. A pipe whose reader is
  * gone emits `EPIPE`, and an unlistened `error` event would crash the process.
  *
  * @example
- * reportStreamErrors(process.stdout, handle, deliverNow);
+ * reportStreamErrors(process.stdout, handle);
  */
-function reportStreamErrors(
-  stream: NodeJS.EventEmitter,
-  handle: NdjsonPortHandle,
-  deliver: ReadDelivery
-): void {
-  stream.on('error', (cause: unknown) => deliver.run(() => handle.failed(asError(cause))));
+function reportStreamErrors(stream: NodeJS.EventEmitter, handle: NdjsonPortHandle): void {
+  stream.on('error', (cause: unknown) => handle.failed(asError(cause)));
 }
 
 /**
