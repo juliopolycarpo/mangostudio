@@ -546,7 +546,12 @@ function scheduleGitScopeInvalidation(
   return coalescer.schedule(chatId, scopes);
 }
 
-/** A git write that refreshes the slices `gitWriteScopes[write]` says it changed. */
+/**
+ * A git write that refreshes the slices `gitWriteScopes[write]` says it can change, also when it
+ * failed: a refused pull has already fetched, a commit hook may have edited files before it
+ * refused, a stash can stop on a conflict, and a refusal can mean the list on screen is out of
+ * date. The failure does not wait for that refresh, which may ask GitHub over a dead network.
+ */
 function useGitWrite<Result, Input = void>(
   chatId: string,
   write: keyof typeof gitWriteScopes,
@@ -556,23 +561,9 @@ function useGitWrite<Result, Input = void>(
   return useMutation({
     mutationFn: (input: Input) => request(input),
     onSuccess: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]),
-  });
-}
-
-/**
- * A write to one listed entry (a stash, a branch), which refreshes its slices on
- * failure too: a refusal can mean the list on screen is out of date, and a stash
- * conflict that the files changed.
- */
-function useListedEntryWrite<Input, Result>(
-  chatId: string,
-  write: 'stashPop' | 'stashApply' | 'stashDrop' | 'deleteBranch',
-  request: (input: Input) => Promise<Result>
-) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: request,
-    onSettled: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]),
+    onError: () => {
+      void invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]);
+    },
   });
 }
 
@@ -628,19 +619,19 @@ export function useStashSave(chatId: string) {
 }
 
 export function useStashPop(chatId: string) {
-  return useListedEntryWrite(chatId, 'stashPop', (input: StashRefInput) =>
+  return useGitWrite(chatId, 'stashPop', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.pop.post({ chatId, ...input }))
   );
 }
 
 export function useStashApply(chatId: string) {
-  return useListedEntryWrite(chatId, 'stashApply', (input: StashRefInput) =>
+  return useGitWrite(chatId, 'stashApply', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.apply.post({ chatId, ...input }))
   );
 }
 
 export function useStashDrop(chatId: string) {
-  return useListedEntryWrite(chatId, 'stashDrop', (input: StashRefInput) =>
+  return useGitWrite(chatId, 'stashDrop', (input: StashRefInput) =>
     unwrapApi(client.api.git.stash.drop.post({ chatId, ...input }))
   );
 }
@@ -666,7 +657,7 @@ export function useCreateBranch(chatId: string) {
 }
 
 export function useDeleteBranch(chatId: string) {
-  return useListedEntryWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
+  return useGitWrite(chatId, 'deleteBranch', (input: DeleteBranchInput) =>
     unwrapApi(client.api.git.branches.delete({ chatId, ...input }))
   );
 }

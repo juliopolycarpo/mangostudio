@@ -297,6 +297,51 @@ describe('Git write hooks', () => {
     expect(fetchHistory).not.toHaveBeenCalled();
   });
 
+  it('refreshes after a refused pull without holding the refusal back', async () => {
+    // `git pull --ff-only` fetches first, so the branch is behind by now.
+    mockPull.mockResolvedValue({
+      data: null,
+      error: { status: 409, value: { error: 'Not a fast-forward.', code: 'HISTORY_DIVERGED' } },
+    });
+    const refetchState = jest.fn().mockResolvedValue(repoState);
+    const githubThatNeverAnswers = jest.fn(() => new Promise<never>(() => {}));
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ state: refetchState, github: githubThatNeverAnswers });
+      return useGitPull('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({})).rejects.toMatchObject({
+        code: 'HISTORY_DIVERGED',
+      });
+    });
+
+    await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+    expect(githubThatNeverAnswers).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes after a refused commit, whose hook may have edited files', async () => {
+    mockCommit.mockResolvedValue({
+      data: null,
+      error: { status: 422, value: { error: 'Hook refused.', code: 'VALIDATION_ERROR' } },
+    });
+    const refetchState = jest.fn().mockResolvedValue(repoState);
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ state: refetchState });
+      return useCommit('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ title: 'x' })).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+    });
+
+    await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+  });
+
   it('loads the chat-scoped stash list through Eden', async () => {
     mockStashes.mockResolvedValue({
       data: { stashes: [{ hash: FULL_HASH, index: 0, message: 'Saved work', branch: 'main' }] },
