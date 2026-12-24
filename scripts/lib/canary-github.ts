@@ -8,7 +8,12 @@ import {
   STANDARD_RETRY_POLICY,
   UnstableListing,
 } from './github-retry';
-import { isGitHubRepository, requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 
 /** Captured gh result; credentials stay in gh's normal environment and keychain. */
 export interface GhCommandResult {
@@ -129,7 +134,7 @@ export class CanaryGitHub {
     const seen = new Set<string>();
     for (let depth = 0; depth < 8; depth += 1) {
       const target = requireJsonRecord(current, 'tag target');
-      if (typeof target.sha !== 'string' || !/^[a-f0-9]{40}$/.test(target.sha)) {
+      if (!isCommitSha(target.sha)) {
         throw new Error(
           `Invalid tag target SHA: ${String(target.sha)}; expected full lowercase SHA`
         );

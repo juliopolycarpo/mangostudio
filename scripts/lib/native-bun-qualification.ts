@@ -38,6 +38,7 @@ import {
   type NativeWindowsJobContext,
   runNativeWindowsJob,
 } from './native-bun-qualification-windows';
+import { isCommitSha } from './script-guards';
 
 export interface NativeQualificationOptions {
   readonly root: string;
@@ -128,7 +129,7 @@ export function parseNativeQualificationArgs(args: readonly string[]): NativeQua
   if (!values['--root'] || !values['--out'])
     throw new Error('Missing --root or --out; expected a source path and a separate receipt path');
   const sha = values['--sha'];
-  if (sha && !/^[a-f0-9]{40}$/.test(sha))
+  if (sha && !isCommitSha(sha))
     throw new Error(
       `Invalid --sha ${JSON.stringify(sha)}; expected a full 40-character lowercase commit SHA`
     );

@@ -10,7 +10,7 @@ import {
   runtimeBinaryName,
 } from './release-targets';
 import { runtimeHeaderProblems } from './runtime-build';
-import { sha256OfBytes, sha256OfFile } from './script-guards';
+import { isCommitSha, sha256OfBytes, sha256OfFile } from './script-guards';
 
 export interface HubCompileRecord {
   readonly schemaVersion: 1;
@@ -73,7 +73,7 @@ function parseHubCompileRecord(value: unknown): HubCompileRecord {
       throw new Error(`expected hub build ${field}: SHA256 | received: ${String(row[field])}`);
     }
   }
-  if (typeof row.compilerRevision !== 'string' || !/^[a-f\d]{40}$/.test(row.compilerRevision)) {
+  if (!isCommitSha(row.compilerRevision)) {
     throw new Error(
       `expected hub build compilerRevision: full Bun revision | received: ${String(row.compilerRevision)}`
     );

@@ -5,7 +5,7 @@ import type { CanaryVisibilityWindow } from './canary-visibility';
 import { type DistributionManifest, parseDistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
 import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, sha256OfBytes } from './script-guards';
+import { isCommitSha, requireJsonRecord, sha256OfBytes } from './script-guards';
 
 const REGISTRY = 'https://registry.npmjs.org';
 const PROVENANCE_PREDICATE = 'https://slsa.dev/provenance/v1';
@@ -145,7 +145,7 @@ function expectedPackages(manifest: DistributionManifest): readonly ExpectedPack
   const short = manifest.sourceSha.slice(0, 7);
   const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    !/^[0-9a-f]{40}$/.test(manifest.sourceSha) ||
+    !isCommitSha(manifest.sourceSha) ||
     manifest.dirty ||
     manifest.channel !== 'canary' ||
     manifest.runtimeProfile !== 'shipping' ||

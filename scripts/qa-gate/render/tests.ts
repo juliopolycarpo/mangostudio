@@ -151,12 +151,9 @@ const totalRowLine = (
 };
 
 /** Rows grouped by component, in document order. */
-const groupByComponent = (rows: readonly LaneRow[]): LaneRow[][] => {
-  const groups = new Map<string, LaneRow[]>();
-  for (const row of rows)
-    groups.set(row.component.id, [...(groups.get(row.component.id) ?? []), row]);
-  return [...groups.values()];
-};
+const groupByComponent = (rows: readonly LaneRow[]): LaneRow[][] => [
+  ...Map.groupBy(rows, (row) => row.component.id).values(),
+];
 
 const renderLaneTable = (base: Metrics | null, head: Metrics | null): string[] => {
   const rows = rowsFor(base, head);

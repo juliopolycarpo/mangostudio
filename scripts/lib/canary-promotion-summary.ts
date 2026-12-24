@@ -1,4 +1,4 @@
-import { requireJsonRecord } from './script-guards';
+import { isCommitSha, requireJsonRecord } from './script-guards';
 
 /** Render workflow outcomes without inferring rollback from a failed publishing job.
  * @example renderCanaryPromotionSummary(needs, workflowRevision, runUrl)
@@ -9,7 +9,7 @@ export function renderCanaryPromotionSummary(
   runUrl: string
 ): string {
   const jobs = requireJsonRecord(needs, 'canary needs');
-  if (!/^[a-f0-9]{40}$/.test(workflowRevision))
+  if (!isCommitSha(workflowRevision))
     throw new Error(`Invalid workflow revision ${workflowRevision}: expected full SHA`);
   if (!/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/actions\/runs\/\d+$/.test(runUrl))
     throw new Error(`Invalid canary run URL ${runUrl}: expected GitHub Actions run URL`);

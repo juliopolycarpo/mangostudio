@@ -12,6 +12,7 @@ import {
   resolveRustCoverage,
   type RustCoverage,
 } from './codeql-rust-coverage';
+import { isCommitSha } from './script-guards';
 
 /** Read boundary shared with qualifyCanarySource; throws on a failed request. */
 export interface CanaryCoverageApi {
@@ -141,8 +142,7 @@ function successfulMainCommits(
         row.event !== event ||
         row.head_branch !== 'main' ||
         row.conclusion !== 'success' ||
-        typeof row.head_sha !== 'string' ||
-        !/^[a-f0-9]{40}$/.test(row.head_sha) ||
+        !isCommitSha(row.head_sha) ||
         !Number.isSafeInteger(row.run_number)
       )
         continue;

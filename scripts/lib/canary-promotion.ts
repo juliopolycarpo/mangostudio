@@ -5,6 +5,7 @@ import {
 } from './distribution-artifact';
 import { parseGitHubTimestamp } from './github-timestamp';
 import { isValidSemver } from './release-version';
+import { isCommitSha } from './script-guards';
 
 /** Immutable CI distribution approved for both independent publication channels. */
 export interface CanaryDistribution {
@@ -38,9 +39,8 @@ export function parseCanaryPushContext(
     context.after !== sourceSha ||
     context.event !== 'push' ||
     context.ref !== 'refs/heads/main' ||
-    typeof context.before !== 'string' ||
-    !/^[0-9a-f]{40}$/.test(context.before) ||
-    !/^[0-9a-f]{40}$/.test(sourceSha)
+    !isCommitSha(context.before) ||
+    !isCommitSha(sourceSha)
   ) {
     throw new Error(
       `Invalid CI push context: ${raw}; expected ${repository} main push ending at ${sourceSha} with full before SHA`

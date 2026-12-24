@@ -289,13 +289,7 @@ function formatDelta(current: number, previous: number | undefined): string {
  * catch.
  */
 export function labelFiles(files: readonly BundleFile[]): Map<BundleFile, string> {
-  const byKey = new Map<string, BundleFile[]>();
-  for (const file of files) {
-    const group = byKey.get(file.key) ?? [];
-    group.push(file);
-    byKey.set(file.key, group);
-  }
-
+  const byKey = Map.groupBy(files, (file) => file.key);
   const labels = new Map<BundleFile, string>();
   for (const [key, group] of byKey) {
     const ranked = [...group].sort(

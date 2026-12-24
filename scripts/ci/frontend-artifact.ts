@@ -11,7 +11,7 @@ import {
   frontendBuildEnvironment,
   verifyFrontendArtifact,
 } from '../lib/frontend-artifact';
-import { sha256OfFile } from '../lib/script-guards';
+import { isCommitSha, sha256OfFile } from '../lib/script-guards';
 
 if (import.meta.main) {
   try {
@@ -19,9 +19,7 @@ if (import.meta.main) {
     const producerRevision =
       extra[0] === '--bun-revision' && extra.length === 2 ? extra[1] : undefined;
     if (
-      (command === 'verify'
-        ? !producerRevision || !/^[a-f0-9]{40}$/.test(producerRevision)
-        : extra.length > 0) ||
+      (command === 'verify' ? !isCommitSha(producerRevision) : extra.length > 0) ||
       !['clean', 'record', 'verify'].includes(command ?? '')
     ) {
       throw new Error(
