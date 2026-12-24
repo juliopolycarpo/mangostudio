@@ -566,11 +566,13 @@ To qualify a branch after rebasing it, dispatch the workflow at that branch:
 gh workflow run native-bun-qualification.yml --ref <branch>
 ```
 
-The optional `baseline_sha` input adds a baseline at a full commit SHA. Every
-run records immutable source identity, toolchains, separate default-runtime and
-fake-vendor builds, binary hashes, setup/check/test results, case outcomes and
-scoped terminal process observations. Each native job owns its source checkout
-and two Cargo targets; it restores no test-result or Cargo-target cache.
+The optional `baseline_sha` input adds a baseline at a full commit SHA. That
+commit must have a `.bun-version` and the `test:scripts:workers` script; the
+qualification refuses an older source as `setup-failed`. Every run records
+immutable source identity, toolchains, separate default-runtime and fake-vendor
+builds, binary hashes, setup/check/test results, case outcomes and scoped
+terminal process observations. Each native job owns its source checkout and two
+Cargo targets; it restores no test-result or Cargo-target cache.
 
 The tooling checkout starts the producer with `bun --no-install`. The producer
 runs a frozen install in the source checkout and keeps Bun and Cargo downloads
