@@ -24,6 +24,7 @@ on:
       - bun.lock
       - package.json
       - .bun-version
+      - patches/**
       - crates/**
       - .github/actions/setup-mango/**
       - .github/actions/local-runtime/**
