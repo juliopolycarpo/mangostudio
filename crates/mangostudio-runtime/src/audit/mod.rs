@@ -18,6 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::ports::audit::{Audit, AuditEntry, Outcome, lock};
 use crate::ports::wall_clock::{WallClock, format_iso8601_millis};
 use crate::runtime_home::atomic::{Rename, RenameRetryPolicy, StdRename, rename_with_retry};
+use crate::runtime_home::lock::{LockPolicy, with_slot_lock};
 
 /// Written before any hub has identified itself.
 const UNIDENTIFIED_HUB: &str = "unidentified hub";
@@ -353,19 +354,30 @@ impl FileAudit {
             std::fs::create_dir_all(parent)?;
         }
         let incoming_len = (line.len() + 1) as u64;
-        let current_len = std::fs::metadata(&self.path)
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        if current_len > 0 && current_len + incoming_len > self.max_bytes {
-            self.rotate()?;
+        let is_full = || {
+            let current_len = std::fs::metadata(&self.path)
+                .map(|meta| meta.len())
+                .unwrap_or(0);
+            current_len > 0 && current_len + incoming_len > self.max_bytes
+        };
+        if is_full() {
+            // Other sinks, in this process or another, append to the same file and hold their own
+            // `write_lock`. Whoever gets the file lock second finds the log already rotated.
+            let mut lock_path = self.path.clone().into_os_string();
+            lock_path.push(".lock");
+            with_slot_lock(lock_path.as_ref(), &LockPolicy::default(), || {
+                if is_full() { self.rotate() } else { Ok(()) }
+            })
+            .map_err(std::io::Error::other)??;
         }
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")
+        // One write: the system appends each write whole, but another sink's record can land
+        // between two of them.
+        file.write_all(format!("{line}\n").as_bytes())
     }
 
     fn set_error(&self, message: &str) {
@@ -1098,6 +1110,90 @@ mod tests {
                 total, 3,
                 "attempt {attempt}: seed plus two concurrent writers must total 3 lines across \
                  every generation combined — a lost or duplicated generation means fewer or more"
+            );
+        }
+    }
+
+    /// Every session host builds its own sink, and two runtimes can serve one slot, so
+    /// `write_lock` does not cover the file. Each record must still get a line of its own.
+    #[test]
+    fn separate_sinks_on_one_log_never_join_two_records() {
+        const SINKS: usize = 4;
+        const RECORDS: usize = 1_000;
+        let dir = scratch_dir("shared-log");
+        let path = dir.join("audit.log");
+        let barrier = Arc::new(Barrier::new(SINKS));
+        let writers: Vec<_> = (0..SINKS)
+            .map(|sink| {
+                let audit = FileAudit::new(
+                    path.clone(),
+                    Arc::new(FixedWallClock::new(SystemTime::now())),
+                );
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for record in 0..RECORDS {
+                        audit.write_or_buffer(format!("sink-{sink}-record-{record}"));
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let received: std::collections::HashSet<_> = contents.lines().collect();
+        let missing: Vec<_> = (0..SINKS)
+            .flat_map(|sink| (0..RECORDS).map(move |record| format!("sink-{sink}-record-{record}")))
+            .filter(|line| !received.contains(line.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "(audit log): expected {} records, each on its own line | received: {} without one, \
+             first {:?}",
+            SINKS * RECORDS,
+            missing.len(),
+            missing.first()
+        );
+    }
+
+    /// Two sinks that both see a full file must rotate it once: a second rotation moves the
+    /// generations again and drops the oldest before its time.
+    #[test]
+    fn separate_sinks_rotate_a_full_log_once() {
+        for attempt in 0..50 {
+            let dir = scratch_dir(&format!("shared-rotation-{attempt}"));
+            let path = dir.join("audit.log");
+            std::fs::write(&path, "x".repeat(100) + "\n").unwrap();
+            std::fs::write(dir.join("audit.log.1"), "older\n").unwrap();
+            let barrier = Arc::new(Barrier::new(2));
+            let sinks: Vec<_> = ["RACER-B", "RACER-C"]
+                .into_iter()
+                .map(|label| {
+                    let audit = FileAudit::new(
+                        path.clone(),
+                        Arc::new(FixedWallClock::new(SystemTime::now())),
+                    )
+                    .with_rotation(100, 2);
+                    let barrier = Arc::clone(&barrier);
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        audit.write_or_buffer(label.to_string());
+                    })
+                })
+                .collect();
+            for sink in sinks {
+                sink.join().unwrap();
+            }
+
+            let received = ["audit.log", "audit.log.1", "audit.log.2"]
+                .map(|name| count_lines(&dir.join(name)));
+            assert_eq!(
+                received,
+                [2, 1, 1],
+                "attempt {attempt}: (audit log, .1, .2): expected both new lines, the full file \
+                 and the older one | received line counts: {received:?}"
             );
         }
     }
