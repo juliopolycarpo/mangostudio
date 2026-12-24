@@ -35,6 +35,7 @@ use windows_sys::Win32::Globalization::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    SYNCHRONIZE,
 };
 use windows_sys::Win32::System::Console::{
     COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole,
@@ -50,10 +51,11 @@ use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use super::{ProcessRequest, ProcessStdin};
@@ -72,6 +74,7 @@ pub struct WindowsJobChild {
     stdout: Option<tokio::fs::File>,
     stderr: Option<tokio::fs::File>,
     pty: Option<Arc<PseudoConsole>>,
+    ended_leftovers: bool,
 }
 
 impl WindowsJobChild {
@@ -187,10 +190,22 @@ impl WindowsJobChild {
         terminate_job(&self.job)
     }
 
-    /// [`Self::finalize`]. The Job already ends every member, escaped or not, so there are no
-    /// escapees left for the flag to name.
+    /// [`Self::finalize`], noting first whether anything is left to end. The Job already ends
+    /// every member, escaped or not, so there are no escapees left for the flag to name.
     pub(super) fn finalize_with(&mut self, _sweep_escapees: bool) -> io::Result<()> {
+        self.ended_leftovers = job_process_ids(&self.job).is_ok_and(|members| {
+            members
+                .into_iter()
+                .any(|pid| pid != self.pid && is_running_program(pid))
+        });
         self.finalize()
+    }
+
+    /// Whether [`Self::finalize_with`] found processes the target had left running.
+    ///
+    /// Usage: `child.finalize_with(false)?; let ended = child.ended_leftovers();`
+    pub(super) fn ended_leftovers(&self) -> bool {
+        self.ended_leftovers
     }
 
     /// Waits until the Job is empty, which proves every descendant has exited.
@@ -278,6 +293,7 @@ pub(super) fn spawn(request: &ProcessRequest) -> io::Result<WindowsJobChild> {
         stdout: Some(stdout),
         stderr: Some(stderr),
         pty: None,
+        ended_leftovers: false,
     })
 }
 
@@ -509,6 +525,7 @@ pub(super) fn spawn_pty(
         stdout: Some(tokio::fs::File::from_std(stdout.into_file())),
         stderr: None,
         pty: Some(pty),
+        ended_leftovers: false,
     })
 }
 
@@ -859,6 +876,16 @@ fn terminate_job(job: &Handle) -> io::Result<()> {
 }
 
 fn wait_for_job_empty(job: &Handle) -> io::Result<()> {
+    while !job_process_ids(job)?.is_empty() {
+        std::thread::sleep(JOB_EMPTY_POLL);
+    }
+    Ok(())
+}
+
+/// The processes the Job still holds.
+///
+/// Usage: `let empty = job_process_ids(&job)?.is_empty();`
+fn job_process_ids(job: &Handle) -> io::Result<Vec<u32>> {
     let mut words = vec![0_usize; 64];
     loop {
         let byte_len = u32::try_from(size_of_val(words.as_slice()))
@@ -876,14 +903,20 @@ fn wait_for_job_empty(job: &Handle) -> io::Result<()> {
             )
         } != 0
         {
+            let list = words.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
             // SAFETY: QueryInformationJobObject populated the beginning of this aligned backing
-            // storage with a JOBOBJECT_BASIC_PROCESS_ID_LIST on success.
-            let list = unsafe { &*words.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
-            if list.NumberOfAssignedProcesses == 0 {
-                return Ok(());
-            }
-            std::thread::sleep(JOB_EMPTY_POLL);
-            continue;
+            // storage with a JOBOBJECT_BASIC_PROCESS_ID_LIST on success, followed by the number of
+            // IDs it reports, all inside `words`.
+            let ids = unsafe {
+                std::slice::from_raw_parts(
+                    (&raw const (*list).ProcessIdList).cast::<usize>(),
+                    (*list).NumberOfProcessIdsInList as usize,
+                )
+            };
+            return Ok(ids
+                .iter()
+                .filter_map(|id| u32::try_from(*id).ok())
+                .collect());
         }
 
         let error = io::Error::last_os_error();
@@ -901,6 +934,28 @@ fn wait_for_job_empty(job: &Handle) -> io::Result<()> {
         }
         words.resize(next_len, 0);
     }
+}
+
+/// Whether `pid` still runs a program the target started. The console host Windows starts for a
+/// child without a window joins the Job too and can outlive that child for a moment.
+fn is_running_program(pid: u32) -> bool {
+    // SAFETY: a plain call without pointers; a refused open answers null.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        return false;
+    }
+    // SAFETY: the successful open transfers one owned handle.
+    let process = unsafe { Handle::from_raw(process) };
+    let mut image = [0_u16; 1_024];
+    let mut length = 1_024;
+    // SAFETY: `image` is writable for `length` UTF-16 units and `process` stays open for the call.
+    let named = unsafe {
+        QueryFullProcessImageNameW(process.raw(), 0, image.as_mut_ptr(), &raw mut length)
+    } != 0;
+    let image = String::from_utf16_lossy(&image[..if named { length as usize } else { 0 }]);
+    named
+        && !image.to_ascii_lowercase().ends_with("\\conhost.exe")
+        && matches!(poll_process(&process), Ok(None))
 }
 
 fn command_line(request: &ProcessRequest) -> io::Result<Vec<u16>> {

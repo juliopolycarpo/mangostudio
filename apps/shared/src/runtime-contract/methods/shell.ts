@@ -47,6 +47,12 @@ export const RuntimeShellResultSchema = Type.Object({
     Type.Object({ kind: Type.Literal('signalled'), signal: Type.String() }),
   ]),
   durationMs: Type.Number(),
+  /**
+   * The command returned while processes it had started were still running, and the runtime ended
+   * them. `exitCode` alone hides it: `nohup server & echo started` exits 0 with the server already
+   * gone. Omitted, not `false`, when nothing was ended or the runtime predates the field.
+   */
+  endedBackgroundProcesses: Type.Optional(Type.Boolean()),
 });
 export type RuntimeShellResult = Static<typeof RuntimeShellResultSchema>;
 

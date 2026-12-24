@@ -487,11 +487,13 @@ fn map_terminal(
                 |signal| json!({"kind":"signalled","signal":signal}),
             ),
         };
-        return Ok(
-            json!({"shell":kind,"command":command,"exitCode":exit,"signal":signal,"stdout":stdout,"stderr":stderr,
+        let mut result = json!({"shell":kind,"command":command,"exitCode":exit,"signal":signal,"stdout":stdout,"stderr":stderr,
             "truncated":terminal.stdout.truncated || terminal.stderr.truncated || terminal.stdout.incomplete || terminal.stderr.incomplete,
-            "termination":termination,"durationMs":terminal.elapsed.as_secs_f64()*1000.0}),
-        );
+            "termination":termination,"durationMs":terminal.elapsed.as_secs_f64()*1000.0});
+        if terminal.ended_leftovers {
+            result["endedBackgroundProcesses"] = json!(true);
+        }
+        return Ok(result);
     }
     let label = if method == "git.exec" {
         "Git"

@@ -406,6 +406,9 @@ pub struct ProcessTerminal {
     pub stdout: ProcessCapture,
     /// Captured stderr.
     pub stderr: ProcessCapture,
+    /// The child exited by itself and left processes running that were then ended with it.
+    /// Processes that detached into their own session on Unix are neither ended nor counted.
+    pub ended_leftovers: bool,
 }
 
 /// Result of a requested stop action.
@@ -457,6 +460,7 @@ impl ProcessControl {
     ///     elapsed: Duration::from_secs(1),
     ///     stdout: ProcessCapture { bytes: vec![], truncated: false, incomplete: true },
     ///     stderr: ProcessCapture { bytes: vec![], truncated: false, incomplete: true },
+    ///     ended_leftovers: false,
     /// };
     /// let control = ProcessControl::completed(terminal);
     /// assert_eq!(control.wait().await.cause, ProcessTerminalCause::TimedOut);
@@ -794,6 +798,7 @@ fn vanished_worker_terminal() -> ProcessTerminal {
         elapsed: Duration::ZERO,
         stdout: ProcessCapture::incomplete(),
         stderr: ProcessCapture::incomplete(),
+        ended_leftovers: false,
     }
 }
 
@@ -1005,6 +1010,7 @@ async fn supervise_child(
         elapsed: started.elapsed(),
         stdout,
         stderr,
+        ended_leftovers: cause == ProcessTerminalCause::Exited && child.ended_leftovers(),
     }));
 }
 
@@ -2316,6 +2322,45 @@ exit 0",
         assert!(terminal.elapsed < Duration::from_secs(1));
     }
 
+    /// A caller that only sees exit code 0 would believe a background process still runs.
+    #[tokio::test]
+    async fn a_clean_exit_says_whether_it_ended_processes_left_running() {
+        let _guard = process_test_guard().await;
+        let dir = scratch_dir("process-leftovers");
+        let mut scripts = vec![
+            ("a server", "nohup sleep 30 >/dev/null 2>&1 &\nexit 0", true),
+            ("one that holds the pipe", "sleep 30 &\nexit 0", true),
+            ("nothing", "exit 0", false),
+            ("one that had ended", "true &\nsleep 0.3\nexit 0", false),
+        ];
+        if cfg!(target_os = "linux") {
+            // It keeps running, so nothing may claim that it was ended. The script waits because the
+            // process is still in the group until `setsid` has run.
+            scripts.push((
+                "its own session",
+                "setsid sleep 2 >/dev/null 2>&1 &\nsleep 0.3\nexit 0",
+                false,
+            ));
+        }
+        for (index, (left_running, body, expected)) in scripts.into_iter().enumerate() {
+            let terminal = DefaultProcessSpawner
+                .start(
+                    request(script(&dir, &format!("leaves-{index}.sh"), body)),
+                    Arc::new(AlwaysAllow),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("script starts")
+                .wait()
+                .await;
+            assert_eq!(
+                (terminal.cause, terminal.ended_leftovers),
+                (ProcessTerminalCause::Exited, expected),
+                "(cause, ended_leftovers) of a script that left {left_running}"
+            );
+        }
+    }
+
     /// When a direct target exits just before its deadline while a descendant holds a pipe, the
     /// forced group cleanup still sends the guardian's final acknowledgement. Without it the
     /// guardian waits forever with the target leader retained as a zombie.
@@ -2490,6 +2535,7 @@ sleep 20",
                 truncated: false,
                 incomplete: true,
             },
+            ended_leftovers: false,
         };
         let control = ProcessControl::completed(expected.clone());
 

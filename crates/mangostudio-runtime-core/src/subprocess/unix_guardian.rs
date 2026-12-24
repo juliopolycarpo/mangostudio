@@ -41,6 +41,8 @@ const FINALIZE: u8 = b'F';
 /// [`FINALIZE`], plus: kill the session escapees this guardian adopted. Sent only for a bounded
 /// child the supervisor stopped, never for a terminal.
 const FINALIZE_SWEEP: u8 = b'S';
+/// Exit status of a guardian whose target left processes in its group that it then had to kill.
+const LEFTOVERS_ENDED_EXIT: libc::c_int = 3;
 const STATUS_BYTES: usize = std::mem::size_of::<libc::c_int>();
 const READY_BYTES: usize = STATUS_BYTES + 1;
 /// Seconds the guardian may spend sweeping a terminal session. Typed `i32`, not
@@ -65,6 +67,7 @@ pub struct GuardianChild {
     // kill the whole group, including the guardian, before any detached worker can leak it.
     _liveness: OwnedFd,
     wait: JoinHandle<io::Result<ExitStatus>>,
+    ended_leftovers: bool,
 }
 
 impl GuardianChild {
@@ -213,7 +216,16 @@ impl GuardianChild {
                 "terminal guardian exited before session cleanup: {status}"
             )));
         }
+        self.ended_leftovers = status.code() == Some(LEFTOVERS_ENDED_EXIT);
         Ok(())
+    }
+
+    /// Whether final cleanup killed processes the target had left running in its own group. Known
+    /// once [`Self::wait_guardian`] has returned; always `false` for a terminal.
+    ///
+    /// Usage: `child.wait_guardian().await?; let ended = child.ended_leftovers();`
+    pub(super) fn ended_leftovers(&self) -> bool {
+        self.ended_leftovers
     }
 
     pub(super) fn interrupt(&mut self) -> io::Result<()> {
@@ -320,6 +332,7 @@ impl GuardianChild {
             finalize: Some(finalize),
             _liveness: liveness,
             wait,
+            ended_leftovers: false,
         })
     }
 }
@@ -978,6 +991,10 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
         kill_target_and_guardian_and_exit(target_pgid, guardian_pgid, fds.terminal);
     }
     unsafe { libc::close(fds.finalize_read) };
+    #[cfg(target_os = "macos")]
+    let mut ended_leftovers = !fds.terminal && unsafe { group_has_running_member(target_pgid) };
+    #[cfg(not(target_os = "macos"))]
+    let mut ended_leftovers = false;
     unsafe { libc::kill(-target_pgid, libc::SIGKILL) };
     if fds.terminal && !unsafe { kill_session_members(target_pgid) } {
         // Take the watchdog down while the target is still unreaped. A bare exit would leave it
@@ -992,7 +1009,7 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
             target_os = "macos"
         )))
     {
-        wait_group_empty(target_pgid);
+        ended_leftovers |= wait_group_empty(target_pgid);
     }
     // Only a bounded child the supervisor stopped takes its session escapees with it, and only
     // when the parent says so. A natural exit keeps a deliberately detached helper (`git gc
@@ -1006,7 +1023,12 @@ unsafe fn guardian_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
 
     unsafe { libc::kill(watchdog, libc::SIGKILL) };
     let _ = unsafe { wait_raw(watchdog) };
-    unsafe { libc::_exit(0) }
+    let exit = if ended_leftovers && !fds.terminal {
+        LEFTOVERS_ENDED_EXIT
+    } else {
+        0
+    };
+    unsafe { libc::_exit(exit) }
 }
 
 /// Most rounds [`reap_adopted_orphans`] runs; each kills every adopted child it can see, and a
@@ -1822,7 +1844,12 @@ unsafe fn wait_raw(pid: libc::pid_t) -> libc::c_int {
 /// the immediately following group probe either observes remaining ordinary descendants or the
 /// kernel reports `ESRCH` once the group is empty. Descendants which deliberately create a new
 /// session are left to [`reap_adopted_orphans`] on Linux and are outside containment elsewhere.
-unsafe fn wait_group_empty(process_group: libc::pid_t) {
+///
+/// Answers whether a member it reaped had been killed, so one that ended by itself just before the
+/// kill does not count. Only a Linux subreaper sees these; elsewhere the answer is `false`.
+unsafe fn wait_group_empty(process_group: libc::pid_t) -> bool {
+    #[allow(unused_mut, reason = "only a Linux guardian reaps the members")]
+    let mut killed_member = false;
     loop {
         // As a Linux subreaper this guardian adopts group members whose parent died first, and a
         // killed member stays a zombie, still counted by the probe below, until it is reaped.
@@ -1830,7 +1857,10 @@ unsafe fn wait_group_empty(process_group: libc::pid_t) {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         {
             let mut status = 0;
-            while unsafe { libc::waitpid(-process_group, &mut status, libc::WNOHANG) } > 0 {}
+            while unsafe { libc::waitpid(-process_group, &mut status, libc::WNOHANG) } > 0 {
+                killed_member |=
+                    libc::WIFSIGNALED(status) && libc::WTERMSIG(status) == libc::SIGKILL;
+            }
         }
         // SAFETY: process_group is the target group ID reported by the target itself and remains
         // owned by this guardian until the group has been killed and observed empty.
@@ -1843,7 +1873,7 @@ unsafe fn wait_group_empty(process_group: libc::pid_t) {
             continue;
         }
         if error == libc::ESRCH {
-            return;
+            return killed_member;
         }
         // EPERM still means that a member exists. All processes in this group originated from
         // the request, but treating any other transient kernel result as live avoids publishing
@@ -2188,6 +2218,38 @@ unsafe fn visit_session_members(
         }
     }
     Some(())
+}
+
+/// Whether `group` has a running member besides its exited leader. macOS has no subreaper, so
+/// `launchd` reaps the members and only a look before the kill can tell.
+#[cfg(target_os = "macos")]
+unsafe fn group_has_running_member(group: libc::pid_t) -> bool {
+    // As in `visit_session_members`: stack storage only, in a guardian after `fork`.
+    let mut pids = [0_i32; 65_536];
+    let count = unsafe {
+        libc::proc_listallpids(
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as libc::c_int,
+        )
+    };
+    let count = usize::try_from(count).unwrap_or(0).min(pids.len());
+    pids[..count].iter().copied().any(|pid| {
+        if pid <= 0 || pid == group || unsafe { libc::getpgid(pid) } != group {
+            return false;
+        }
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let read = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        read == size && unsafe { info.assume_init() }.pbi_status != libc::SZOMB
+    })
 }
 
 /// Kills one session member, answering whether it was still running. `None` when its state could

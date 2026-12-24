@@ -2089,6 +2089,9 @@
           },
           "durationMs": {
             "type": "number"
+          },
+          "endedBackgroundProcesses": {
+            "type": "boolean"
           }
         }
       },

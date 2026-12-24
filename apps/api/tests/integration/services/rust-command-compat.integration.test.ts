@@ -95,6 +95,23 @@ describe.skipIf(!binary.available)('Rust command parity', () => {
     if (home) await cleanupMangoHome(home);
   });
 
+  it('says that it ended a process the command left running', async () => {
+    const run = (command: string) =>
+      rust.shell.run({ kind, command, cwd: home, timeoutMs: 20_000, maxOutputBytes: 4096 });
+
+    const quiet = await run('exit 0');
+    const ended = await run(
+      kind === 'powershell'
+        ? "Start-Process -NoNewWindow ping.exe -ArgumentList '-n','30','127.0.0.1'; exit 0"
+        : 'nohup sleep 30 >/dev/null 2>&1 & echo started'
+    );
+
+    expect({
+      quiet: [quiet.exitCode, quiet.endedBackgroundProcesses],
+      ended: [ended.exitCode, ended.endedBackgroundProcesses],
+    }).toEqual({ quiet: [0, undefined], ended: [0, true] });
+  }, 45_000);
+
   it.each([
     [
       "printf '%s' 'stdout'; printf '%s' 'stderr' >&2",
@@ -208,6 +225,8 @@ describe.skipIf(!binary.available)('Rust command parity', () => {
             stderr,
             truncated: true,
             termination: { kind: 'exited' },
+            // Added after the recording: the descendant is ended with the command.
+            endedBackgroundProcesses: true,
           })
         );
       },

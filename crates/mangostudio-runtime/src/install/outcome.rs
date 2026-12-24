@@ -154,6 +154,7 @@ mod tests {
             elapsed: Duration::from_millis(1),
             stdout: capture(),
             stderr: capture(),
+            ended_leftovers: false,
         }
     }
 

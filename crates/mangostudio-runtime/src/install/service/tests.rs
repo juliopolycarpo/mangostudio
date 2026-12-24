@@ -515,6 +515,7 @@ fn exited(code: i32) -> ProcessTerminal {
         elapsed: Duration::from_millis(5),
         stdout: capture(),
         stderr: capture(),
+        ended_leftovers: false,
     }
 }
 
@@ -824,6 +825,7 @@ async fn a_timed_out_step_reports_timed_out_with_partial_effects() {
             elapsed: Duration::from_millis(1000),
             stdout: capture(),
             stderr: capture(),
+            ended_leftovers: false,
         },
     }]);
 
