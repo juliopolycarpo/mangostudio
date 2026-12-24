@@ -722,7 +722,9 @@ describe('install service', () => {
     expect(preview?.runnable).toBe(false);
     expect(preview?.unrunnableReason).toBe('vendor-undocumented');
     expect(preview?.argv).toEqual([]);
-    expect(preview?.copyCommand).toBe('rm -rf ~/.local/bin/agent ~/.cursor');
+    expect(preview?.copyCommand).toBe(
+      getInstallRecipe('cursor.uninstall').copyCommand({ kind: 'none' }, 'linux')
+    );
   });
 
   it.each([

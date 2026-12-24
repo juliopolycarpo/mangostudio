@@ -120,6 +120,11 @@ recipe whose vendor documents no such shape (`codex.uninstall`, `cursor.uninstal
 and is previewed with `runnable: false` and `unrunnableReason: 'vendor-undocumented'`: the
 copyable command is the whole offer, and `start` refuses it.
 
+The command removes the program and nothing else. Read the vendor's current install scripts before
+changing one: `~/.cursor`, `~/.codex` and `~/.gemini` hold settings and sign-ins, and Cursor workers
+keep their logs and artifacts next to the versions in `~/.local/share/cursor-agent`
+(`%LOCALAPPDATA%\cursor-agent` on Windows), so only `versions` and the commands go.
+
 ### Windows
 
 The same table serves win32. Script installers (Bun, Claude Code, Codex, Cursor, Antigravity) declare a

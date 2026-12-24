@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { lstatSync } from 'node:fs';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import type { InstallPlatform } from '@mangostudio/shared/environments';
 import { AGENT_CLI_DEFINITIONS } from '@mangostudio/shared/environments/detection';
@@ -11,6 +14,7 @@ import {
   INSTALL_RECIPES,
   writesForPlatform,
 } from '../../../../src/modules/environments/domain/install-recipes';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 /**
  * The ids each detection service will answer for. A probe target outside these
@@ -452,6 +456,144 @@ describe('install recipes', () => {
     expect(recipe.binaryName, 'preview name while the CLI is unresolved').toBe('agent');
   });
 
+  describe('copyable uninstall commands', () => {
+    const NONE = { kind: 'none' } as const;
+    const makeHome = useFixtureDirs('uninstall-command');
+
+    async function writeHomeFile(home: string, path: string): Promise<void> {
+      await mkdir(dirname(join(home, path)), { recursive: true });
+      await writeFile(join(home, path), 'x');
+    }
+
+    /** `target` is relative to the home directory; the link itself is absolute, as installers write it. */
+    async function linkInBin(home: string, name: string, target: string): Promise<void> {
+      await mkdir(join(home, '.local/bin'), { recursive: true });
+      await symlink(join(home, target), join(home, '.local/bin', name));
+    }
+
+    /** Runs the command a user would paste, with `home` as the home directory. */
+    async function runInHome(command: string, home: string): Promise<void> {
+      const child = Bun.spawn(['sh', '-c', command], {
+        env: { HOME: home, PATH: process.env.PATH },
+        stderr: 'pipe',
+      });
+      const [exitCode, stderr] = await Promise.all([child.exited, child.stderr.text()]);
+      expect({ exitCode, stderr }, command).toEqual({ exitCode: 0, stderr: '' });
+    }
+
+    /** Which of `paths` are still there; a dangling link counts as there. */
+    const remaining = (home: string, paths: readonly string[]) =>
+      paths.filter((path) => lstatSync(join(home, path), { throwIfNoEntry: false }) !== undefined);
+
+    it.skipIf(process.platform === 'win32')(
+      'removes the Cursor CLI and keeps its settings and worker data',
+      async () => {
+        const home = makeHome();
+        const program = '.local/share/cursor-agent/versions/2026.12.23-045d656/cursor-agent';
+        const kept = [
+          '.cursor/cli-config.json',
+          '.cursor/skills/review/SKILL.md',
+          '.local/share/cursor-agent/artifacts/recording.mp4',
+          '.local/bin/other-tool',
+        ];
+        await Promise.all([program, ...kept].map((path) => writeHomeFile(home, path)));
+        await linkInBin(home, 'agent', program);
+        await linkInBin(home, 'cursor-agent', program);
+
+        await runInHome(getInstallRecipe('cursor.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(
+          remaining(home, [
+            '.local/bin/agent',
+            '.local/bin/cursor-agent',
+            '.local/share/cursor-agent/versions',
+            ...kept,
+          ])
+        ).toEqual(kept);
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      "keeps another vendor's `agent` command when it removes Cursor",
+      async () => {
+        const home = makeHome();
+        await writeHomeFile(home, '.grok/bin/agent-host');
+        await linkInBin(home, 'agent', '.grok/bin/agent-host');
+
+        await runInHome(getInstallRecipe('cursor.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(remaining(home, ['.local/bin/agent'])).toEqual(['.local/bin/agent']);
+      }
+    );
+
+    it.skipIf(process.platform === 'win32')(
+      'removes both Codex commands and keeps its settings',
+      async () => {
+        const home = makeHome();
+        const release = '.codex/packages/standalone/current/bin';
+        await writeHomeFile(home, `${release}/codex`);
+        await writeHomeFile(home, `${release}/codex-code-mode-host`);
+        await writeHomeFile(home, '.codex/config.toml');
+        await linkInBin(home, 'codex', `${release}/codex`);
+        await linkInBin(home, 'codex-code-mode-host', `${release}/codex-code-mode-host`);
+
+        await runInHome(getInstallRecipe('codex.uninstall').copyCommand(NONE, 'linux'), home);
+
+        expect(
+          remaining(home, [
+            '.local/bin/codex',
+            '.local/bin/codex-code-mode-host',
+            '.codex/packages/standalone',
+            '.codex/config.toml',
+          ])
+        ).toEqual(['.codex/config.toml']);
+      }
+    );
+
+    it('names only program files of Cursor on Windows', () => {
+      const recipe = getInstallRecipe('cursor.uninstall');
+      expect(recipe.copyCommand(NONE, 'win32')).toBe(
+        'Get-ChildItem "$env:LOCALAPPDATA\\cursor-agent\\*" -File -Include agent.*, cursor-agent.* | Remove-Item -Force; ' +
+          'Remove-Item "$env:LOCALAPPDATA\\cursor-agent\\versions" -Recurse -Force'
+      );
+      expect(writesForPlatform(recipe.writes, 'win32')).toEqual([
+        '%LOCALAPPDATA%\\cursor-agent\\agent.*',
+        '%LOCALAPPDATA%\\cursor-agent\\cursor-agent.*',
+        '%LOCALAPPDATA%\\cursor-agent\\versions',
+      ]);
+    });
+
+    it.each(['cursor.install', 'cursor.update'] as const)(
+      '%s declares where the vendor scripts write',
+      (id) => {
+        const { writes } = getInstallRecipe(id);
+        expect(writesForPlatform(writes, 'linux')).toEqual([
+          '$HOME/.local/bin/agent',
+          '$HOME/.local/bin/cursor-agent',
+          '$HOME/.local/share/cursor-agent',
+        ]);
+        expect(writesForPlatform(writes, 'win32')).toEqual([
+          '%LOCALAPPDATA%\\cursor-agent',
+          'HKCU\\Environment (user PATH)',
+        ]);
+      }
+    );
+
+    // `writesForPlatform` falls back to the other platform's paths when a list
+    // has none for this one, so a missing spelling would name paths that do not
+    // exist on the machine.
+    it.each(INSTALL_RECIPES.filter((recipe) => recipe.action === 'uninstall'))(
+      '$id lists its own paths on every platform',
+      ({ writes, platforms }) => {
+        for (const platform of platforms) {
+          for (const write of writesForPlatform(writes, platform)) {
+            expect(write, platform).toMatch(platform === 'win32' ? /^%/ : /^\$HOME\//);
+          }
+        }
+      }
+    );
+  });
+
   describe('antigravity recipes', () => {
     const NONE = { kind: 'none' } as const;
 
@@ -517,7 +659,7 @@ describe('install recipes', () => {
       expect(recipe.unrunnableReason).toBe('vendor-undocumented');
       expect(recipe.copyCommand(NONE, 'linux')).toBe('rm -f ~/.local/bin/agy');
       expect(recipe.copyCommand(NONE, 'win32')).toBe(
-        'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force'
+        'Remove-Item "$env:LOCALAPPDATA\\agy\\bin" -Recurse -Force'
       );
       expect(recipe.writes.join(' ')).not.toContain('.gemini');
     });

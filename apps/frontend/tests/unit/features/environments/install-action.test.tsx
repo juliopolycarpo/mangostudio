@@ -192,7 +192,7 @@ describe('InstallAction', () => {
       action: 'uninstall',
       runnable: false,
       unrunnableReason: 'vendor-undocumented',
-      copyCommand: 'rm -rf ~/.local/bin/agent ~/.cursor',
+      copyCommand: 'rm -rf ~/.local/share/cursor-agent/versions',
     });
 
     render(
