@@ -237,6 +237,7 @@ export const messages: CoreMessages = {
       cancelled: 'Cancelled',
       requiredHint: 'Required',
       multiSelectHint: 'Select one or more options',
+      multiSelectCountHint: 'Number of options to select: {count}',
       booleanTrue: 'Yes',
       booleanFalse: 'No',
       submitError: 'Could not send your response. Try again.',

@@ -5,6 +5,7 @@
  * is still streaming.
  */
 
+import type { Messages } from '@mangostudio/shared/i18n';
 import type {
   McpElicitationField,
   McpElicitationStatus,
@@ -55,11 +56,16 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     setValues((current) => ({ ...current, [name]: value }));
   };
 
-  const requiredFilled = part.fields.every((field) => {
-    if (!field.required) return true;
+  // What the browser cannot check: blank text, and options that are buttons.
+  const canSubmit = part.fields.every((field) => {
     const value = values[field.name];
+    if (field.kind === 'multi_enum') {
+      const count = Array.isArray(value) ? value.length : 0;
+      if (count === 0) return !field.required;
+      return count >= (field.minItems ?? 1) && count <= (field.maxItems ?? count);
+    }
+    if (!field.required) return true;
     if (field.kind === 'boolean') return typeof value === 'boolean';
-    if (field.kind === 'multi_enum') return Array.isArray(value) && value.length > 0;
     if (field.kind === 'number' || field.kind === 'integer') {
       return typeof value === 'number' && !Number.isNaN(value);
     }
@@ -108,54 +114,55 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     >
       <p className="whitespace-pre-wrap font-medium text-fg">{part.message}</p>
 
-      {part.fields.map((field) => (
-        <FieldEditor
-          key={field.name}
-          field={field}
-          value={values[field.name]}
-          interactive={interactive}
-          multiSelectHint={labels.multiSelectHint}
-          requiredHint={labels.requiredHint}
-          booleanTrue={labels.booleanTrue}
-          booleanFalse={labels.booleanFalse}
-          onChange={(value) => setField(field.name, value)}
-        />
-      ))}
+      {/* A form, so the browser checks each input against the limits the server
+          gave (range, length, email, URL) and names the field that fails. */}
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void respond({ action: 'accept', content: buildContent(part.fields, values) });
+        }}
+      >
+        {part.fields.map((field) => (
+          <FieldEditor
+            key={field.name}
+            field={field}
+            value={values[field.name]}
+            interactive={interactive}
+            multiSelectHint={multiSelectHint(field, labels)}
+            requiredHint={labels.requiredHint}
+            booleanTrue={labels.booleanTrue}
+            booleanFalse={labels.booleanFalse}
+            onChange={(value) => setField(field.name, value)}
+          />
+        ))}
 
-      {interactive && error && <Callout tone="danger" title={error} />}
+        {interactive && error && <Callout tone="danger" title={error} />}
 
-      {interactive && (
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={submitting}
-            onClick={() => void respond({ action: 'cancel' })}
-          >
-            {labels.cancel}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={submitting}
-            onClick={() => void respond({ action: 'decline' })}
-          >
-            {labels.decline}
-          </Button>
-          <Button
-            type="button"
-            disabled={!requiredFilled || submitting}
-            onClick={() =>
-              void respond({
-                action: 'accept',
-                content: buildContent(part.fields, values),
-              })
-            }
-          >
-            {labels.submit}
-          </Button>
-        </div>
-      )}
+        {interactive && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => void respond({ action: 'cancel' })}
+            >
+              {labels.cancel}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => void respond({ action: 'decline' })}
+            >
+              {labels.decline}
+            </Button>
+            <Button type="submit" disabled={!canSubmit || submitting}>
+              {labels.submit}
+            </Button>
+          </div>
+        )}
+      </form>
     </SectionCard>
   );
 }
@@ -288,7 +295,8 @@ function FieldEditor({
           max={field.maximum}
           minLength={field.minLength}
           maxLength={field.maxLength}
-          step={field.kind === 'integer' ? 1 : undefined}
+          // `any`: the default step refuses decimals, and seconds in a date-time.
+          step={field.kind === 'integer' ? 1 : 'any'}
           onChange={(event) => {
             if (field.kind === 'number' || field.kind === 'integer') {
               const next = event.target.value;
@@ -304,11 +312,39 @@ function FieldEditor({
   );
 }
 
+/** How many options the field takes, when the server set a limit. */
+function multiSelectHint(
+  field: McpElicitationField,
+  labels: Messages['chat']['elicitation']
+): string {
+  if (field.minItems === undefined && field.maxItems === undefined) return labels.multiSelectHint;
+  const min = Math.max(field.minItems ?? 1, 1);
+  const max = field.maxItems ?? field.options?.length ?? min;
+  return formatMessage(labels.multiSelectCountHint, {
+    count: min === max ? String(min) : `${min}-${max}`,
+  });
+}
+
+/**
+ * The instant as a `datetime-local` input takes it: local time, no zone. Empty
+ * for text that is not a date, which the input would refuse as well.
+ */
+function toDateTimeLocal(instant: string): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return '';
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  // The form the input itself uses: seconds only when there are any.
+  return shifted.toISOString().replace(/(:00)?\.000Z$|Z$/, '');
+}
+
 function initialValues(fields: ReadonlyArray<McpElicitationField>): Record<string, FieldValue> {
   const values: Record<string, FieldValue> = {};
   for (const field of fields) {
     if (field.default !== undefined) {
-      values[field.name] = field.default;
+      values[field.name] =
+        field.format === 'date-time' && typeof field.default === 'string'
+          ? toDateTimeLocal(field.default)
+          : field.default;
       continue;
     }
     if (field.kind === 'boolean') values[field.name] = false;
@@ -343,7 +379,8 @@ function buildContent(
       continue;
     }
     if (typeof value !== 'string' || value.trim().length === 0) continue;
-    content[field.name] = value;
+    // The input's value has no time zone, and the MCP `date-time` format needs one.
+    content[field.name] = field.format === 'date-time' ? new Date(value).toISOString() : value;
   }
   return content;
 }

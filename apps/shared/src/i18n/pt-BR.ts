@@ -224,6 +224,7 @@ export const messages = {
       cancelled: 'Cancelado',
       requiredHint: 'Obrigatório',
       multiSelectHint: 'Selecione uma ou mais opções',
+      multiSelectCountHint: 'Número de opções a selecionar: {count}',
       booleanTrue: 'Sim',
       booleanFalse: 'Não',
       submitError: 'Não foi possível enviar sua resposta. Tente de novo.',

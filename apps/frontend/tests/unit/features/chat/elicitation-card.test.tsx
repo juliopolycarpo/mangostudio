@@ -5,7 +5,7 @@
  * of showing the generic submit error.
  */
 
-import { describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
@@ -128,5 +128,117 @@ describe('ElicitationCard', () => {
     await waitFor(() =>
       expect(screen.getByText('Could not send your response. Try again.')).toBeTruthy()
     );
+  });
+
+  describe('answers a strict MCP server accepts', () => {
+    const originalTimeZone = process.env.TZ;
+
+    beforeEach(() => {
+      // A zone with an offset: in UTC a dropped zone would go unnoticed.
+      process.env.TZ = 'America/Sao_Paulo';
+      respondMock.mockReset();
+      respondMock.mockResolvedValue({ ok: true, status: 'accepted' });
+    });
+
+    afterEach(() => {
+      if (originalTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimeZone;
+    });
+
+    const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+
+    it('sends a date-time with its time zone, and shows the default in local time', async () => {
+      render(
+        <ElicitationCard
+          part={makePart({
+            fields: [
+              {
+                name: 'start',
+                title: 'Start',
+                required: true,
+                kind: 'string',
+                format: 'date-time',
+              },
+              {
+                name: 'end',
+                title: 'End',
+                required: true,
+                kind: 'string',
+                format: 'date-time',
+                default: '2026-12-24T15:30:00Z',
+              },
+            ],
+          })}
+        />
+      );
+
+      expect(screen.getByLabelText('End')).toHaveValue('2026-12-24T12:30');
+      fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-12-24T10:00' } });
+      submit();
+
+      await waitFor(() =>
+        expect(respondMock).toHaveBeenCalledWith('elicit-1', {
+          action: 'accept',
+          content: { start: '2026-12-24T13:00:00.000Z', end: '2026-12-24T15:30:00.000Z' },
+        })
+      );
+    });
+
+    it('does not send a value outside the limits of its field', async () => {
+      render(
+        <ElicitationCard
+          part={makePart({
+            fields: [
+              { name: 'age', title: 'Age', required: true, kind: 'number', minimum: 18 },
+              { name: 'email', title: 'Email', required: true, kind: 'string', format: 'email' },
+            ],
+          })}
+        />
+      );
+      const age = screen.getByLabelText('Age');
+      const email = screen.getByLabelText('Email');
+
+      fireEvent.change(age, { target: { value: '7' } });
+      fireEvent.change(email, { target: { value: 'ana@example.com' } });
+      submit();
+      fireEvent.change(age, { target: { value: '18.5' } });
+      fireEvent.change(email, { target: { value: 'ana' } });
+      submit();
+      expect(respondMock.mock.calls).toEqual([]);
+
+      fireEvent.change(email, { target: { value: 'ana@example.com' } });
+      submit();
+      await waitFor(() =>
+        expect(respondMock.mock.calls).toEqual([
+          ['elicit-1', { action: 'accept', content: { age: 18.5, email: 'ana@example.com' } }],
+        ])
+      );
+    });
+
+    it('enables Submit only for a number of options the server takes', () => {
+      render(
+        <ElicitationCard
+          part={makePart({
+            fields: [
+              {
+                name: 'regions',
+                title: 'Regions',
+                required: true,
+                kind: 'multi_enum',
+                minItems: 2,
+                maxItems: 2,
+                options: ['eu', 'us', 'br'].map((value) => ({ value, label: value })),
+              },
+            ],
+          })}
+        />
+      );
+      const enabledByCount = ['eu', 'us', 'br'].map((name) => {
+        fireEvent.click(screen.getByRole('button', { name }));
+        return !screen.getByRole<HTMLButtonElement>('button', { name: 'Submit' }).disabled;
+      });
+      expect(enabledByCount).toEqual([false, true, false]);
+      expect(screen.getByText('Number of options to select: 2')).toBeInTheDocument();
+    });
   });
 });
