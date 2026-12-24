@@ -17,20 +17,21 @@ const REQUIRED = [
   'Runtime binary',
 ];
 
-// These rows describe software outside the published package. An empty home
-// needs none of it to run the standalone hub and its sibling Rust runtime.
-// Unknown failed rows remain fatal, including provider, skills and MCP checks.
-const HOST_TOOLS = new Set([
-  'Bun',
-  'Node.js',
-  'Git',
-  'fnm',
-  'nvm',
-  'winget',
-  'Claude Code',
-  'Codex',
-  'Cursor',
-]);
+// Rows for software outside the published package. An empty home needs none of
+// it to run the standalone hub and its sibling Rust runtime. The row's keys say
+// so, not its label, so a newly supported tool needs no edit here. A tool that
+// was found but is broken stays fatal, and so does any other unknown failed row,
+// including provider, skills and MCP checks.
+const MISSING_TOOL_DETAILS = new Set(['cli-not-installed', 'not-found']);
+
+/** MangoStudio is a tool row too, but it is the package under test. */
+function isMissingHostTool(row) {
+  return (
+    row.labelKey === 'env.label.tool' &&
+    MISSING_TOOL_DETAILS.has(row.detailKey) &&
+    row.label !== 'MangoStudio'
+  );
+}
 
 /** Validate the CLI contract before classifying optional host findings. */
 export function assessDoctorReport(report, exitCode) {
@@ -75,7 +76,7 @@ export function assessDoctorReport(report, exitCode) {
   const hostFailures = [];
   for (const row of failed) {
     if (
-      HOST_TOOLS.has(row.label) ||
+      isMissingHostTool(row) ||
       (row.label === 'locations' && /^0 of \d+ present, 0 writable$/.test(row.detail))
     ) {
       hostFailures.push(row);

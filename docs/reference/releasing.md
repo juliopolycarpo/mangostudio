@@ -1046,6 +1046,9 @@ health. Core checks (including the auth secret, embedded frontend and sibling
 runtime) must be present and healthy. Missing optional host runtimes, version
 managers and agent CLIs, plus zero Library locations in the empty home, are
 reported separately: the published package does not install these prerequisites.
+The script reads the row's keys (`env.label.tool` with `not-found` or
+`cli-not-installed`), so a new tool needs no edit there, and a tool that was found
+but does not work fails the lane.
 Unexpected failures, missing core checks, malformed output and crashes fail the
 lane. `deep_diagnostics` applies to both installations; provider, skills and MCP
 failures remain fatal. The CLI's ordinary `doctor` exit semantics are unchanged.
@@ -1060,8 +1063,8 @@ Deliberate boundaries:
 - A migration/recovery lane against an older database is deferred until a
   checked-in, non-secret fixture policy exists.
 
-Failures rely on the standard failed-scheduled-run notification (no auto-filed
-issues); npm debug logs and doctor JSON reports are uploaded only on failure and
+A failed scheduled run opens or updates [one tracking issue](./ci.md#scheduled-run-tracking-issues);
+npm debug logs and doctor JSON reports are uploaded only on failure and
 retained for 14 days.
 Reproduce a lane locally:
 

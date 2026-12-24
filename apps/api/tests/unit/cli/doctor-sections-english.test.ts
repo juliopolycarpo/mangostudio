@@ -1155,6 +1155,9 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
           agentStatus('codex', {
             findings: [{ code: 'cli-not-installed', params: { targetId: 'codex' } }],
           }),
+          agentStatus('antigravity', {
+            findings: [{ code: 'cli-not-installed', params: { targetId: 'antigravity' } }],
+          }),
           agentStatus('cursor', {
             findings: [{ code: 'not-authenticated', params: { targetId: 'cursor' } }],
           }),
@@ -1166,7 +1169,12 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       {
         label: 'Codex',
         status: 'fail',
-        detail: 'The Codex CLI is not installed, so MangoStudio cannot invoke it.',
+        detail: 'No command for Codex was found, so MangoStudio cannot invoke it.',
+      },
+      {
+        label: 'Antigravity CLI',
+        status: 'fail',
+        detail: 'No command for Antigravity CLI was found, so MangoStudio cannot invoke it.',
       },
       {
         label: 'Cursor',

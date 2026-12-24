@@ -3856,7 +3856,7 @@ export const messages = {
         'O alias {defaultAlias} do {manager} não está no PATH, então o Node dele não roda em shells novos.',
       'probe-timeout': 'A verificação de {path} excedeu o tempo limite e o resultado é incerto.',
       'cli-not-installed':
-        'A CLI do {targetId} não está instalada, então o MangoStudio não a chama.',
+        'Nenhum comando do {targetId} foi encontrado, então o MangoStudio não o chama.',
       'config-home-missing':
         '{configHome} não existe, então ainda não há configuração para ler ou escrever.',
       'not-authenticated': 'O {targetId} não está autenticado e as chamadas vão ser recusadas.',

@@ -29,8 +29,8 @@ name: Randomized Order Nightly
 #
 # Deliberately **not** merge-gating. A suite that fails weekly on a different
 # seed is a bug report; making it block merges teaches everyone to re-run CI,
-# and that habit outlasts the fix. Failures rely on the standard
-# failed-scheduled-run notification.
+# and that habit outlasts the fix. A failed scheduled run opens or updates one
+# tracking issue instead (the report job).
 #
 # The seed is the run number, so every night is a new order, and each job logs
 # the exact command to reproduce its own lane.
@@ -221,3 +221,30 @@ jobs:
           name: randomized-order-${{ matrix.lane }}-seed-${{ env.SEED }}
           path: apps/${{ matrix.workspace }}/run.log*
           retention-days: 14
+
+  report:
+    name: Report scheduled result
+    needs: [randomized]
+    # A manual run writes no issue: nothing would close the one it opened.
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      actions: read # name the failing jobs of this run
+      issues: write # open, comment on and close the tracking issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-bun
+
+      # A job that hits its timeout is reported as cancelled and must be reported; a run
+      # cancelled by a person makes cancelled() true and is left alone.
+      - name: Open, update or close the tracking issue
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: bun scripts/ci/native-platform-watch.ts report --watch randomized-order --results "$RESULTS"

@@ -20,8 +20,8 @@ name: Nightly Distribution Health
 # them. No build or dependency caches are used: the lanes test published bytes
 # and installer metadata, not source reproducibility.
 #
-# Failures rely on the standard failed-scheduled-run notification; diagnostics
-# are uploaded only on failure. See docs/reference/releasing.md.
+# A failed scheduled run opens or updates one tracking issue (the report job);
+# diagnostics are uploaded only on failure. See docs/reference/releasing.md.
 
 on:
   schedule:
@@ -530,3 +530,30 @@ jobs:
             echo "| Release archive smoke | ${RELEASE_TAG:-n/a} (${ARCHIVE_VERSION:-n/a}) | $(icon "$ARCHIVE_RESULT") ${ARCHIVE_RESULT} |"
             echo "| Install script | ${RELEASE_TAG:-n/a} (${ARCHIVE_VERSION:-n/a}) | $(icon "$INSTALL_SCRIPT_RESULT") ${INSTALL_SCRIPT_RESULT} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report scheduled result
+    needs: [resolve, npm-install, release-archive, install-script]
+    # A manual run writes no issue: nothing would close the one it opened.
+    if: ${{ always() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      actions: read # name the failing jobs of this run
+      issues: write # open, comment on and close the tracking issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-bun
+
+      # A job that hits its timeout is reported as cancelled and must be reported; a run
+      # cancelled by a person makes cancelled() true and is left alone.
+      - name: Open, update or close the tracking issue
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: bun scripts/ci/native-platform-watch.ts report --watch distribution --results "$RESULTS"

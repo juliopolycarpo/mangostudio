@@ -24,9 +24,10 @@ export function renderCanaryPromotionSummary(
   ] as const) {
     const job = requireJsonRecord(jobs[jobName], jobName);
     const result = job.result;
-    if (!['success', 'failure', 'cancelled', 'skipped'].includes(String(result)))
+    // Any other string is a failure GitHub named itself; it has returned `abandoned`.
+    if (typeof result !== 'string' || result === '')
       throw new Error(
-        `Invalid ${jobName} result ${String(result)}: expected workflow job conclusion`
+        `Invalid ${jobName} result ${JSON.stringify(result)}: expected a nonempty string`
       );
     const state =
       result === 'success'
@@ -34,7 +35,7 @@ export function renderCanaryPromotionSummary(
         : result === 'skipped' && approval.result === 'success' && approved[needed] === 'false'
           ? 'Both-channel preflight verified this channel complete; no write was needed.'
           : 'External state may be partial or changed; rerun verification before retrying. Cancellation and failure do not roll back writes.';
-    rows.push(`| ${jobName} | ${String(result)} | ${state} |`);
+    rows.push(`| ${jobName} | ${result} | ${state} |`);
   }
   const evidence = JSON.stringify(
     {

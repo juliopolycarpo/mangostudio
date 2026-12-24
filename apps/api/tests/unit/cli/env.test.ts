@@ -296,7 +296,7 @@ describe('runEnv', () => {
     const output = lines.join('\n');
     expect(output).toContain('1.2.3');
     expect(output).toContain('Codex');
-    expect(output).toContain('not installed');
+    expect(output).toContain('No command for Codex was found');
   });
 
   it('prints agent detail for agents subcommand', async () => {

@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
-// Scheduled native platform run helpers for .github/workflows/native-bun-qualification.yml.
+// Tracking issues for scheduled workflows: native-bun-qualification.yml,
+// nightly-distribution-health.yml and randomized-order-nightly.yml.
 //
 //   bun ./scripts/ci/native-platform-watch.ts gate
-//     Writes `skip=true|false` to GITHUB_OUTPUT: a scheduled run is skipped
+//     Native run only. Writes `skip=true|false` to GITHUB_OUTPUT: a scheduled run is skipped
 //     when main still sits at the commit the last successful scheduled run qualified.
-//   bun ./scripts/ci/native-platform-watch.ts report --verdict <result> [--dry-run] [--rehearse failure|success]
-//     Opens, comments on or closes the tracking issue for the run's verdict.
+//   bun ./scripts/ci/native-platform-watch.ts report --watch <name> --results "<result> ..." [--dry-run] [--rehearse failure|success]
+//     Opens, comments on or closes that watch's issue for the run's job results,
+//     which are `needs.*.result` joined by spaces.
 //
 // Reads GITHUB_REPOSITORY, GITHUB_TOKEN, GITHUB_EVENT_NAME, GITHUB_SHA,
 // GITHUB_REF, GITHUB_RUN_ID and GITHUB_SERVER_URL from the Actions environment.
@@ -14,38 +16,44 @@ import { appendFileSync } from 'node:fs';
 
 import { GithubNativeWatchApi } from './native-watch/api';
 import {
-  parseNativeVerdict,
-  reportNativeResult,
+  isWatchName,
+  reportScheduledResult,
   shouldSkipScheduledRun,
+  WATCHES,
+  type WatchName,
 } from './native-watch/decide';
 
 export type WatchCommand =
   | { readonly kind: 'gate' }
   | {
       readonly kind: 'report';
-      readonly verdict: string;
+      readonly watch: WatchName;
+      readonly results: readonly string[];
       readonly dryRun: boolean;
       readonly rehearsal?: 'failure' | 'success';
     };
 
-const USAGE = 'gate | report --verdict <result> [--dry-run] [--rehearse failure|success]';
+const USAGE = `gate | report --watch ${Object.keys(WATCHES).join('|')} --results "<result> ..." [--dry-run] [--rehearse failure|success]`;
 
 /**
  * Parse the command line; any other shape is refused before network access.
- * @example parseWatchArguments(['report', '--verdict', 'failure', '--dry-run']);
+ * @example parseWatchArguments(['report', '--watch', 'native', '--results', 'success failure']);
  */
 export function parseWatchArguments(args: readonly string[]): WatchCommand {
   const [command, ...rest] = args;
   if (command === 'gate' && rest.length === 0) return { kind: 'gate' };
   if (command === 'report') {
-    let verdict: string | undefined;
+    let watch: string | undefined;
+    let results: string[] = [];
     let dryRun = false;
     let rehearsal: 'failure' | 'success' | undefined;
     for (let index = 0; index < rest.length; index++) {
       const flag = rest[index];
       if (flag === '--dry-run') dryRun = true;
-      else if (flag === '--verdict' && rest[index + 1] !== undefined) verdict = rest[++index];
-      else if (flag === '--rehearse' && rest[index + 1] !== undefined) {
+      else if (flag === '--watch' && rest[index + 1] !== undefined) watch = rest[++index];
+      else if (flag === '--results' && rest[index + 1] !== undefined) {
+        results = rest[++index].split(/\s+/).filter(Boolean);
+      } else if (flag === '--rehearse' && rest[index + 1] !== undefined) {
         const value = rest[++index];
         if (value !== 'failure' && value !== 'success') {
           throw new Error(
@@ -55,10 +63,10 @@ export function parseWatchArguments(args: readonly string[]): WatchCommand {
         rehearsal = value;
       } else throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
     }
-    if (verdict === undefined) {
+    if (watch === undefined || !isWatchName(watch) || results.length === 0) {
       throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
     }
-    return { kind: 'report', verdict, dryRun, rehearsal };
+    return { kind: 'report', watch, results, dryRun, rehearsal };
   }
   throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
 }
@@ -86,14 +94,15 @@ async function main(): Promise<void> {
     return;
   }
   const runId = Number(requiredEnvironment('GITHUB_RUN_ID'));
-  await reportNativeResult({
+  await reportScheduledResult({
     api,
+    watch: command.watch,
     ref: requiredEnvironment('GITHUB_REF'),
     sha,
     runId,
     runUrl: `${requiredEnvironment('GITHUB_SERVER_URL')}/${repository}/actions/runs/${runId}`,
     event: requiredEnvironment('GITHUB_EVENT_NAME'),
-    verdict: parseNativeVerdict(command.verdict),
+    results: command.results,
     dryRun: command.dryRun,
     rehearsal: command.rehearsal,
   });
