@@ -67,6 +67,17 @@ export async function listConfigFileSecretNames(provider: string): Promise<strin
   return rows.map((row) => row.name);
 }
 
+/** Every connector whose key is stored in the `.env` file, whichever user owns it. */
+export async function listEnvironmentSecrets(): Promise<
+  Array<Pick<SecretMetadataRow, 'id' | 'name' | 'provider' | 'maskedSuffix'>>
+> {
+  return getDb()
+    .selectFrom('secret_metadata')
+    .select(['id', 'name', 'provider', 'maskedSuffix'])
+    .where('source', '=', 'environment')
+    .execute();
+}
+
 /**
  * Loads all metadata records across all providers for a user.
  */

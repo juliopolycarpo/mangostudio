@@ -47,6 +47,23 @@ export function runExclusiveConfigFileWork<T>(
   return configFileWork.runExclusive(provider, work);
 }
 
+/** Not per provider: `openai` and `openai-compatible` keys share variable names. */
+const environmentKeyWork = createKeyedLock();
+
+/** Runs `work` while no other connector key is being added to the `.env` file. */
+export function runExclusiveEnvironmentKeyWork<T>(work: () => Promise<T>): Promise<T> {
+  return environmentKeyWork.runExclusive('.env', work);
+}
+
+/**
+ * The variable an `environment` connector keeps its key in. Different names can
+ * give the same variable: case is ignored and every symbol becomes `_`.
+ */
+// Usage: environmentKeyVariable('OPENAI_API_KEY', 'my key') // 'OPENAI_API_KEY_MY_KEY'
+export function environmentKeyVariable(envVarPrefix: string, connectorName: string): string {
+  return `${envVarPrefix}_${connectorName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
+
 type ConfigFileConnectorsListener = (provider: ProviderType) => void;
 const configFileListeners = new Set<ConfigFileConnectorsListener>();
 
@@ -193,7 +210,7 @@ export function createProviderSecretService(
         }
 
       case 'environment': {
-        const envVar = `${config.envVarPrefix}_${connector.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+        const envVar = environmentKeyVariable(config.envVarPrefix, connector.name);
         return process.env[envVar] || process.env[config.envVarPrefix] || null;
       }
 
