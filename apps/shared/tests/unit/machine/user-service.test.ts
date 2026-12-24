@@ -342,6 +342,12 @@ describe('execPathFromUnitBody', () => {
     );
     expect(execPathFromUnitBody('nothing here')).toBeNull();
   });
+
+  it.each(['/srv/100%/example', "/srv/a$b/it's 50%/example"])('reads back %j', (program) => {
+    const definition = { ...DEFINITION, argv: [program, 'serve'] };
+    expect(execPathFromUnitBody(renderSystemdUnitFile(definition))).toBe(program);
+    expect(execPathFromUnitBody(renderLaunchdPlistFile('x', definition))).toBe(program);
+  });
 });
 
 describe('createUserServiceManager on linux', () => {
