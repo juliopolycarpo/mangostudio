@@ -30,6 +30,7 @@ import {
 } from '../../messages/infrastructure/message-checkpoint-deltas';
 import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { endLeavesConversationUnresumable } from '../domain/external-resume-policy';
+import { settleExternalTurnParts } from '../domain/external-turn-settlement';
 import { setContinuationUnresumable } from '../infrastructure/external-session-continuation-repository';
 import {
   listAttemptsForMessage,
@@ -82,17 +83,14 @@ export async function reconcileExternalTurns(
     // the turn actually ended for.
     if (turnPart.status !== 'terminal') {
       const attempts = await listAttemptsForMessage(row.id, db);
-      turnPart.status = 'terminal';
-      turnPart.terminalReason = reasonFromAttempts(input.reason, attempts);
-      turnPart.updatedAt = at;
+      const reason = reasonFromAttempts(input.reason, attempts);
+      settleExternalTurnParts(parts, turnPart, reason, at);
       // A turn the hub stopped watching may have been running when the runtime or the hub went
       // away, so the child may have been killed under it: its conversation is not safe to resume.
       // A turn that was already terminal decided this when it ended. Marked by chat, not by the
       // stored session id: a reopen inside the send re-points the turn at a new session in memory
       // before any event is written, and a generating turn is the chat's latest.
-      if (
-        endLeavesConversationUnresumable(turnPart.targetId, turnPart.terminalReason ?? input.reason)
-      ) {
+      if (endLeavesConversationUnresumable(turnPart.targetId, reason)) {
         await setContinuationUnresumable(row.chatId, undefined, true, db);
       }
     }

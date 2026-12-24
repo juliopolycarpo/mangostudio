@@ -27,7 +27,6 @@ import {
   canAddExternalNotice,
   EXTERNAL_TURN_MAX_EVENTS,
   EXTERNAL_TURN_PAYLOAD_MAX_BYTES,
-  externalActivityStatusForTerminal,
   externalNoticePart,
   lastContentIndex,
 } from '@mangostudio/shared/external-agents';
@@ -41,6 +40,7 @@ import type {
 
 import type { OpenRefusalPresentation } from './external-open-refusal';
 import { turnErrorRemedyFor } from './external-turn-error-remedy';
+import { settleExternalTurnParts } from './external-turn-settlement';
 
 /** The reasoning block of the message-part union, which has no name of its own. */
 type ThinkingPart = Extract<MessagePart, { type: 'thinking' }>;
@@ -81,8 +81,7 @@ export class ExternalTurnTranscript {
    * The reasoning phase `reasoning_started` opened and `reasoning_ended` has
    * not closed, if any.
    *
-   * The vendor's own statement of where the turn currently is, which is what
-   * both of {@link finalize}'s decisions turn on — see there.
+   * The vendor's own statement of where the turn currently is.
    */
   #openThinking: ThinkingPart | undefined;
   #terminated = false;
@@ -228,78 +227,31 @@ export class ExternalTurnTranscript {
   finalize(reason: ExternalTurnTerminalReason, at: number): void {
     if (this.#terminated) return;
     this.#terminated = true;
-    // An open reasoning phase that is still the trailing part is where this
-    // turn stopped, so it is the part the marker belongs on — not whatever
-    // happens to be last. The prose before it is prose the vendor finished and
-    // moved on from, and marking that would tell the reader a completed
-    // paragraph was cut short. An empty one is dropped and marks nothing:
-    // there is no text to have been cut off, only a phase that never produced
-    // any.
-    //
-    // A phase that is open but no longer trailing was displaced by output the
-    // vendor produced after it, which closed it in fact if not in word — the
-    // shape a runtime too old to send `reasoning_ended` always produces. The
-    // turn stopped in whatever is trailing there, which is the rule that
-    // predates any of this.
-    // A notice is an aside, so the part the turn stopped in is the last one that is not a notice.
-    const trailing = (): MessagePart | undefined => this.#parts[lastContentIndex(this.#parts)];
-    const stoppedInReasoning =
-      this.#openThinking !== undefined && this.#openThinking === trailing();
-    const openPhase = this.#closeThinking();
-    if (reason !== 'completed') {
-      this.#markIncomplete(stoppedInReasoning ? openPhase : trailing());
-    }
-    const activityStatus = externalActivityStatusForTerminal(reason);
-    // Vendors may exhaust their event budget before emitting activity closes.
-    // Only settle work still running; an explicit result remains authoritative.
-    for (const activity of this.#activityByCallId.values()) {
-      if (activity.status !== 'running') continue;
-      activity.status = activityStatus;
-      if (activityStatus === 'failed') activity.isError = true;
-    }
-    this.#turnPart.status = 'terminal';
-    // A settled turn is not waiting for anything.
-    delete this.#turnPart.waiting;
-    this.#turnPart.terminalReason = reason;
-    this.#turnPart.updatedAt = at;
+    this.#openThinking = undefined;
+    settleExternalTurnParts(this.#parts, this.#turnPart, reason, at);
   }
 
   /**
-   * Closes the open reasoning phase, and answers with the part that survived.
+   * Closes the open reasoning phase.
    *
    * `display: "omitted"` is the API default on current models, so a phase that
    * opens and receives no `thinking_delta` at all is the common case rather
    * than the exception. Persisting one would seal a permanently blank
    * collapsed "Thinking" block out of something a live render only ever showed
-   * as a transient pulse, so an empty phase is removed and answers
-   * `undefined` — a part that no longer exists cannot carry a marker either.
+   * as a transient pulse, so an empty phase is removed.
    */
-  #closeThinking(): ThinkingPart | undefined {
+  #closeThinking(): void {
     const open = this.#openThinking;
     this.#openThinking = undefined;
-    if (!open) return undefined;
-    if (open.text.length > 0) return open;
+    if (!open || open.text.length > 0) return;
     const at = this.#parts.lastIndexOf(open);
     if (at >= 0) this.#parts.splice(at, 1);
-    return undefined;
   }
 
   /** The trailing part, when it is the reasoning block `reasoning_started` just opened. */
   #trailingThinking(): ThinkingPart | undefined {
     const last = this.#parts.at(-1);
     return last?.type === 'thinking' ? last : undefined;
-  }
-
-  /**
-   * Marks prose as cut short, for any terminal reason but `completed`.
-   *
-   * No vendor event describes a sentence stopping mid-word, so the part the
-   * turn was inside when it stopped is the closest true statement available,
-   * and it covers all nine terminal reasons — including the ones no adapter
-   * has a more specific signal for.
-   */
-  #markIncomplete(part: MessagePart | undefined): void {
-    if (part && (part.type === 'text' || part.type === 'thinking')) part.incomplete = true;
   }
 
   /**
