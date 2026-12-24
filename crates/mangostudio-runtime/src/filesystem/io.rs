@@ -96,6 +96,14 @@ impl Payload<'_> {
         }
     }
 
+    /// Prepares a second [`Self::write_to`].
+    fn rewind(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Bytes(_) => Ok(()),
+            Self::Stream { source, .. } => source.rewind(),
+        }
+    }
+
     /// The digest the published file must carry; the post-write identity
     /// check compares the temporary file against it, so a stream that
     /// delivers different bytes than its caller verified never publishes.
@@ -652,7 +660,7 @@ pub(super) fn write_atomic(
     exclusive: bool,
 ) -> Result<f64, RemoteError> {
     if exclusive {
-        return write_exclusive(policy, path, bytes, io_error);
+        return create_new(policy, path, bytes);
     }
     replace_atomic(policy, path, Payload::Bytes(bytes))
 }
@@ -690,7 +698,7 @@ fn replace_atomic(
         let replacement = Replacement {
             bytes: payload,
             mode,
-            expected: None,
+            destination: Destination::Any,
             reread: Reread::for_policy(policy),
         };
         write_replacement_in(dir, leaf, path, &temp, replacement)
@@ -806,7 +814,7 @@ pub(super) fn write_atomic_if_unchanged(
             Replacement {
                 bytes: Payload::Bytes(bytes),
                 mode,
-                expected: Some(ExpectedDestination {
+                destination: Destination::Unchanged(ExpectedDestination {
                     bytes: expected,
                     identity,
                 }),
@@ -816,19 +824,42 @@ pub(super) fn write_atomic_if_unchanged(
     })
 }
 
-/// Creates parents and publishes only to a previously absent path.
+/// Creates parents and publishes only to a previously absent path, refusing any
+/// other with `alreadyExists: true`.
+///
+/// The content goes through a temporary, so neither a reader nor a killed
+/// process sees part of it under the final name. A file watcher therefore sees
+/// a rename into the directory, as it does for a replacement.
 pub(super) fn create_new(
     policy: &CompiledPolicy,
     path: &Path,
     bytes: &[u8],
 ) -> Result<f64, RemoteError> {
-    write_exclusive(policy, path, bytes, create_error).map_err(|error| {
-        let refused_open = detail_flag(&error, "alreadyExists") == Some(false);
-        if refused_open && windows_refused_directory(policy, path) {
-            return error.with_detail("alreadyExists", true);
+    with_write_parent(policy, path, |dir, leaf| {
+        // The publication decides; this only saves writing a temporary.
+        if dir.symlink_metadata(leaf).is_ok() {
+            return Err(create_error(already_exists()));
         }
-        error
+        let replacement = Replacement {
+            bytes: Payload::Bytes(bytes),
+            mode: None,
+            destination: Destination::Absent(&NATIVE_NO_REPLACE),
+            // Nobody could save over the name before it was published, and a
+            // save right after that is not a failed create, policy or not.
+            reread: Reread::Nothing,
+        };
+        write_replacement_in(dir, leaf, path, &temporary_name()?, replacement)
     })
+}
+
+/// The error an exclusive open gives for a taken name. A refused rename words
+/// it differently on Windows.
+fn already_exists() -> std::io::Error {
+    #[cfg(unix)]
+    let code = nix::libc::EEXIST;
+    #[cfg(windows)]
+    let code = windows_sys::Win32::Foundation::ERROR_FILE_EXISTS.cast_signed();
+    std::io::Error::from_raw_os_error(code)
 }
 
 fn create_error(error: std::io::Error) -> RemoteError {
@@ -844,17 +875,67 @@ fn temporary_name() -> Result<OsString, RemoteError> {
     Ok(OsString::from(format!(".mango-{suffix}.tmp")))
 }
 
-/// Creates `path` below its write parent, wording a failed open or a cleaned-up
-/// write with `to_error` so callers choose how an existing name is reported.
-fn write_exclusive(
-    policy: &CompiledPolicy,
+/// The calls that can give a finished temporary a new name without replacing
+/// what holds it. A file system may support neither.
+#[derive(Clone, Copy)]
+struct NoReplacePublication {
+    rename: fn(&Dir, &Path, &Path, &File) -> std::io::Result<()>,
+    link: fn(&Dir, &Path, &Path) -> std::io::Result<()>,
+    warn: fn(&str),
+}
+
+const NATIVE_NO_REPLACE: NoReplacePublication = NoReplacePublication {
+    rename: |dir, temp, leaf, file| atomic_rename_no_replace(dir, temp, dir, leaf, file),
+    link: capability::link_child,
+    warn: |message| eprintln!("[runtime] {message}"),
+};
+
+/// Publishes the finished temporary at `leaf` if nothing is there, and returns
+/// the modification time when the published file is not the temporary itself.
+///
+/// A file system without a no-replace rename (NFS, or a Windows drive in WSL)
+/// gets a hard link, and one without links either (such a drive with exFAT) an
+/// exclusive create that writes the content again under the final name. Every step refuses a
+/// taken name itself, so moving on after any other failure cannot overwrite a
+/// file.
+fn publish_absent(
+    dir: &Dir,
+    leaf: &Path,
     path: &Path,
-    bytes: &[u8],
-    to_error: fn(std::io::Error) -> RemoteError,
-) -> Result<f64, RemoteError> {
-    with_write_parent(policy, path, |dir, leaf| {
-        write_exclusive_in(dir, leaf, path, to_error, |file| file.write_all(bytes))
-    })
+    (temp, file): (&Path, &File),
+    bytes: &mut Payload<'_>,
+    publication: &NoReplacePublication,
+) -> Result<Option<f64>, RemoteError> {
+    let taken = |error: &std::io::Error| error.kind() == std::io::ErrorKind::AlreadyExists;
+    // The file is published by then, so a temporary that stays is no failure.
+    let remove_temporary = || {
+        if !remove_if_same_object(dir, temp, file) {
+            (publication.warn)(&format!(
+                "created \"{}\", but could not remove its temporary \"{}\"",
+                path.display(),
+                path.with_file_name(temp).display()
+            ));
+        }
+    };
+    match (publication.rename)(dir, temp, leaf, file) {
+        Ok(()) => return Ok(None),
+        Err(error) if taken(&error) => return Err(create_error(already_exists())),
+        Err(_) => {}
+    }
+    match (publication.link)(dir, temp, leaf) {
+        Ok(()) => {
+            remove_temporary();
+            return Ok(None);
+        }
+        Err(error) if taken(&error) => return Err(create_error(already_exists())),
+        Err(_) => {}
+    }
+    let mtime = write_exclusive_in(dir, leaf, path, create_error, |created| {
+        bytes.rewind()?;
+        bytes.write_to(created)
+    })?;
+    remove_temporary();
+    Ok(Some(mtime))
 }
 
 /// After a failed `write_content` the partial file is removed, so a retry does
@@ -1072,8 +1153,15 @@ enum ReplacementHookPhase {
 struct Replacement<'a> {
     bytes: Payload<'a>,
     mode: Option<fs::Permissions>,
-    expected: Option<ExpectedDestination<'a>>,
+    destination: Destination<'a>,
     reread: Reread,
+}
+
+/// What has to hold the final name for a replacement to be published.
+enum Destination<'a> {
+    Any,
+    Unchanged(ExpectedDestination<'a>),
+    Absent(&'a NoReplacePublication),
 }
 
 /// Whether a replacement reads its file back around the publication.
@@ -1110,11 +1198,19 @@ fn write_replacement_in_with_hook(
     let Replacement {
         mut bytes,
         mode,
-        expected,
+        destination,
         reread,
     } = replacement;
     let mut options = CapOpenOptions::new();
     options.write(true).create_new(true);
+    #[cfg(windows)]
+    if matches!(destination, Destination::Absent(_)) {
+        use cap_std::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE};
+
+        // The no-replace rename works on this handle.
+        options.access_mode(FILE_GENERIC_WRITE | DELETE);
+    }
     #[cfg(unix)]
     if mode.is_some() {
         use cap_std::fs::OpenOptionsExt as _;
@@ -1156,11 +1252,21 @@ fn write_replacement_in_with_hook(
         ));
     }
     hook(ReplacementHookPhase::BeforePublish, temp_path);
-    if let Some(expected) = expected {
-        let current =
-            matching_destination_identity_in(dir, leaf, expected.bytes).map_err(discard)?;
-        if current != Some(expected.identity) {
-            return Err(discard(destination_changed_error(path)));
+    match destination {
+        Destination::Any => {}
+        Destination::Unchanged(expected) => {
+            let current =
+                matching_destination_identity_in(dir, leaf, expected.bytes).map_err(discard)?;
+            if current != Some(expected.identity) {
+                return Err(discard(destination_changed_error(path)));
+            }
+        }
+        Destination::Absent(publication) => {
+            let temporary = (temp_path, &file);
+            let copied = publish_absent(dir, leaf, path, temporary, &mut bytes, publication)
+                .map_err(discard)?;
+            hook(ReplacementHookPhase::Published, leaf);
+            return Ok(copied.unwrap_or(mtime));
         }
     }
     capability::rename_child(dir, temp_path, leaf).map_err(|cause| discard(io_error(cause)))?;
@@ -3655,7 +3761,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"after"),
                         mode: Some(mode),
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::Content,
                     },
                     |phase, temporary| {
@@ -3688,7 +3794,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"new"),
                         mode: None,
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::Content,
                     },
                     |phase, temporary| {
@@ -4401,7 +4507,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::Content,
                     },
                     |phase, temp| {
@@ -4447,7 +4553,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::Content,
                     },
                     |phase, _| {
@@ -4487,7 +4593,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        expected: Some(ExpectedDestination {
+                        destination: Destination::Unchanged(ExpectedDestination {
                             bytes: b"before",
                             identity: matching_destination_identity_in(dir, leaf, b"before")?
                                 .expect("fixture destination matches"),
@@ -4537,7 +4643,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        expected: Some(ExpectedDestination {
+                        destination: Destination::Unchanged(ExpectedDestination {
                             bytes: b"before",
                             identity: matching_destination_identity_in(dir, leaf, b"before")?
                                 .expect("fixture destination matches"),
@@ -4698,7 +4804,7 @@ mod tests {
                     let replacement = Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::for_policy(&policy),
                     };
                     write_replacement_in(dir, leaf, &destination, &temp, replacement)
@@ -4753,7 +4859,7 @@ mod tests {
                             sha256: "the verified digest",
                         },
                         mode: None,
-                        expected: None,
+                        destination: Destination::Any,
                         reread: Reread::for_policy(&policy),
                     },
                     |phase, temp| {
@@ -4779,6 +4885,202 @@ mod tests {
             assert!(!destination.exists(), "{label} policy");
             fs::remove_file(root.join(&temp)).unwrap();
         }
+    }
+
+    /// A process killed while it writes leaves what a reader sees meanwhile.
+    #[test]
+    fn create_never_shows_a_partial_file_under_its_final_name() {
+        let root = scratch_dir("fs-create-partial");
+        let content = vec![b'x'; 64 * 1024 * 1024];
+
+        for (label, policy) in write_policies(&root) {
+            let path = root.join(label);
+            std::thread::scope(|scope| {
+                let create = scope.spawn(|| create_new(&policy, &path, &content));
+                let first_seen = loop {
+                    if let Ok(metadata) = fs::metadata(&path) {
+                        break metadata.len();
+                    }
+                    assert!(
+                        !create.is_finished() || path.exists(),
+                        "{label} policy: expected a file | received: nothing"
+                    );
+                };
+                create.join().unwrap().unwrap();
+                assert_eq!(
+                    first_seen,
+                    content.len() as u64,
+                    "{label} policy: expected the whole file as soon as its name exists | received: {first_seen} bytes"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn create_refuses_a_taken_name_with_the_error_of_an_exclusive_open() {
+        let root = scratch_dir("fs-create-taken");
+        let path = root.join("taken");
+        fs::write(&path, b"existing").unwrap();
+        let expected = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap_err();
+
+        for (label, policy) in write_policies(&root) {
+            for error in [
+                create_new(&policy, &path, b"created").unwrap_err(),
+                write_atomic(&policy, &path, b"created", true).unwrap_err(),
+            ] {
+                assert_eq!(error.message, expected.to_string(), "{label} policy");
+                assert_eq!(detail_flag(&error, "alreadyExists"), Some(true));
+            }
+            assert_eq!(fs::read(&path).unwrap(), b"existing", "{label} policy");
+            assert_eq!(entry_names(&root), ["taken"], "{label} policy");
+        }
+    }
+
+    /// Every way to publish a new file, against a free name and against one
+    /// that another writer took after the content was written.
+    #[test]
+    fn every_create_publication_leaves_one_file_and_never_overwrites() {
+        fn no_rename(_: &Dir, _: &Path, _: &Path, _: &File) -> std::io::Result<()> {
+            Err(std::io::Error::from(std::io::ErrorKind::InvalidInput))
+        }
+        fn no_link(_: &Dir, _: &Path, _: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+        }
+        let by_link = NoReplacePublication {
+            rename: no_rename,
+            ..NATIVE_NO_REPLACE
+        };
+        let by_exclusive_create = NoReplacePublication {
+            rename: no_rename,
+            link: no_link,
+            ..NATIVE_NO_REPLACE
+        };
+        let root = scratch_dir("fs-create-publication");
+        let source_path = root.join("source");
+        fs::write(&source_path, b"created").unwrap();
+        let path = root.join("directory").join("file");
+
+        for (label, publication) in [
+            ("rename", &NATIVE_NO_REPLACE),
+            ("link", &by_link),
+            ("exclusive create", &by_exclusive_create),
+        ] {
+            for taken in [false, true] {
+                let mut source = File::open(&source_path).unwrap();
+                let result = with_write_parent(&unrestricted(), &path, |dir, leaf| {
+                    write_replacement_in_with_hook(
+                        dir,
+                        leaf,
+                        &path,
+                        &temporary_name()?,
+                        Replacement {
+                            bytes: Payload::Stream {
+                                source: &mut source,
+                                sha256: &sha256_hex(b"created"),
+                            },
+                            mode: None,
+                            destination: Destination::Absent(publication),
+                            reread: Reread::Nothing,
+                        },
+                        |phase, _| {
+                            if taken && phase == ReplacementHookPhase::BeforePublish {
+                                fs::write(&path, b"another writer").unwrap();
+                            }
+                        },
+                    )
+                });
+
+                if taken {
+                    let error = result.expect_err("a taken name is never overwritten");
+                    assert_eq!(
+                        detail_flag(&error, "alreadyExists"),
+                        Some(true),
+                        "{label} | received: {error:?}"
+                    );
+                    assert_eq!(fs::read(&path).unwrap(), b"another writer", "{label}");
+                } else {
+                    let modified = result.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+                    assert_eq!(fs::read(&path).unwrap(), b"created", "{label}");
+                    assert_eq!(modified, mtime(&fs::metadata(&path).unwrap()), "{label}");
+                }
+                assert_eq!(entry_names(path.parent().unwrap()), ["file"], "{label}");
+                fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_temporary_that_stays_after_a_create_is_reported() {
+        thread_local! {
+            static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn take_over(dir: &Dir, temp: &Path) {
+            dir.remove_file(temp).unwrap();
+            dir.write(temp, b"another writer").unwrap();
+        }
+        let by_link = NoReplacePublication {
+            rename: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            link: |dir, temp, leaf| {
+                capability::link_child(dir, temp, leaf)?;
+                take_over(dir, temp);
+                Ok(())
+            },
+            warn: |message| WARNINGS.with_borrow_mut(|warnings| warnings.push(message.to_owned())),
+        };
+        let by_exclusive_create = NoReplacePublication {
+            link: |dir, temp, _| {
+                take_over(dir, temp);
+                Err(std::io::ErrorKind::Unsupported.into())
+            },
+            ..by_link
+        };
+
+        for (label, publication) in [("link", by_link), ("exclusive create", by_exclusive_create)] {
+            let root = scratch_dir("fs-create-leftover");
+            let path = root.join("file");
+            with_write_parent(&unrestricted(), &path, |dir, leaf| {
+                let replacement = Replacement {
+                    bytes: Payload::Bytes(b"created"),
+                    mode: None,
+                    destination: Destination::Absent(&publication),
+                    reread: Reread::Nothing,
+                };
+                write_replacement_in(dir, leaf, &path, &OsString::from("temp"), replacement)
+            })
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+
+            assert_eq!(fs::read(&path).unwrap(), b"created", "{label}");
+            assert_eq!(fs::read(root.join("temp")).unwrap(), b"another writer");
+            assert_eq!(
+                WARNINGS.take(),
+                [format!(
+                    "created \"{}\", but could not remove its temporary \"{}\"",
+                    path.display(),
+                    root.join("temp").display()
+                )],
+                "{label}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn created_file_gets_the_mode_the_umask_allows() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = scratch_dir("fs-create-mode");
+        let expected = default_creation_mode(&root.join("default"));
+        create_new(&unrestricted(), &root.join("created"), b"content").unwrap();
+        let mode = fs::metadata(root.join("created"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, expected, "expected {expected:o} | received: {mode:o}");
     }
 
     #[test]
@@ -4964,7 +5266,7 @@ mod tests {
                         Replacement {
                             bytes: Payload::Bytes(b"restored"),
                             mode: None,
-                            expected: None,
+                            destination: Destination::Any,
                             reread: Reread::for_policy(&policy),
                         },
                         |phase, _| {
@@ -5075,7 +5377,7 @@ mod tests {
             let replacement = Replacement {
                 bytes: Payload::Bytes(b"unpublished"),
                 mode: None,
-                expected: None,
+                destination: Destination::Any,
                 reread: Reread::Nothing,
             };
             write_replacement_in(dir, leaf, &blocked, &temporary_name()?, replacement)
