@@ -465,6 +465,15 @@ const CURSOR_DOWNLOADS = vendorDownloads({
   win32: 'https://cursor.com/install?win32=true',
 });
 
+/** Where Cursor's install scripts put the CLI; `agent update` replaces the same files. */
+const CURSOR_INSTALL_WRITES = [
+  '$HOME/.local/bin/agent',
+  '$HOME/.local/bin/cursor-agent',
+  '$HOME/.local/share/cursor-agent',
+  '%LOCALAPPDATA%\\cursor-agent',
+  'HKCU\\Environment (user PATH)',
+];
+
 // Both URLs are the ones antigravity.google/docs/getting-started documents
 // (CLI tab); the CMD installer there (`install.cmd`) is not used.
 const ANTIGRAVITY_INSTALL_SH_URL = 'https://antigravity.google/cli/install.sh';
@@ -912,7 +921,14 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin/codex', '$HOME/.codex/packages/standalone'],
+    // Not the rest of `~/.codex`, which holds the user's settings and sign-in.
+    writes: [
+      '$HOME/.local/bin/codex',
+      '$HOME/.local/bin/codex-code-mode-host',
+      '$HOME/.codex/packages/standalone',
+      '%LOCALAPPDATA%\\Programs\\OpenAI\\Codex',
+      '%USERPROFILE%\\.codex\\packages\\standalone',
+    ],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'codex' }],
@@ -927,7 +943,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
           'Remove-Item "$env:USERPROFILE\\.codex\\packages\\standalone" -Recurse -Force'
         );
       }
-      return 'rm -f ~/.local/bin/codex && rm -rf ~/.codex/packages/standalone';
+      return 'rm -f ~/.local/bin/codex ~/.local/bin/codex-code-mode-host && rm -rf ~/.codex/packages/standalone';
     },
   },
   {
@@ -937,7 +953,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin', '$HOME/.cursor', '%USERPROFILE%\\.cursor'],
+    writes: CURSOR_INSTALL_WRITES,
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
@@ -956,7 +972,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: ['cursor'],
-    writes: ['$HOME/.local/bin', '%USERPROFILE%\\.cursor'],
+    writes: CURSOR_INSTALL_WRITES,
     networkAccess: true,
     timeoutMs: DEFAULT_INSTALL_TIMEOUT_MS,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
@@ -969,7 +985,18 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     inputKind: 'none',
     platforms: ALL_PLATFORMS,
     requires: [],
-    writes: ['$HOME/.local/bin/agent', '$HOME/.cursor', '%USERPROFILE%\\.cursor'],
+    // The program only. `~/.cursor` holds the user's settings, skills and
+    // agents. The `cursor-agent` folder around `versions` is also where Cursor
+    // workers keep their logs and artifacts by default, and its Windows
+    // installer says never to delete it.
+    writes: [
+      '$HOME/.local/bin/agent',
+      '$HOME/.local/bin/cursor-agent',
+      '$HOME/.local/share/cursor-agent/versions',
+      '%LOCALAPPDATA%\\cursor-agent\\agent.*',
+      '%LOCALAPPDATA%\\cursor-agent\\cursor-agent.*',
+      '%LOCALAPPDATA%\\cursor-agent\\versions',
+    ],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'cursor' }],
@@ -978,8 +1005,18 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     unrunnableReason: 'vendor-undocumented',
     copyCommand: (input, platform) => {
       assertRecipeInput(input, 'none');
-      if (platform === 'win32') return 'Remove-Item "$env:USERPROFILE\\.cursor" -Recurse -Force';
-      return 'rm -rf ~/.local/bin/agent ~/.cursor';
+      if (platform === 'win32') {
+        return (
+          'Get-ChildItem "$env:LOCALAPPDATA\\cursor-agent\\*" -File -Include agent.*, cursor-agent.* | Remove-Item -Force; ' +
+          'Remove-Item "$env:LOCALAPPDATA\\cursor-agent\\versions" -Recurse -Force'
+        );
+      }
+      // Other CLIs install an `agent` too, so only links into Cursor's own
+      // folder are deleted.
+      return (
+        "find ~/.local/bin -maxdepth 1 \\( -name agent -o -name cursor-agent \\) -lname '*/cursor-agent/versions/*' -delete; " +
+        'rm -rf ~/.local/share/cursor-agent/versions'
+      );
     },
   },
   {
@@ -1037,7 +1074,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     requires: [],
     // The binary only. `~/.gemini` (settings, credentials) is shared with the
     // Gemini CLI and stays untouched.
-    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy'],
+    writes: ['$HOME/.local/bin/agy', '%LOCALAPPDATA%\\agy\\bin'],
     networkAccess: false,
     timeoutMs: 30_000,
     probe: [{ kind: 'agent', targetId: 'antigravity' }],
@@ -1045,7 +1082,7 @@ export const INSTALL_RECIPES: readonly InstallRecipe[] = [
     unrunnableReason: 'vendor-undocumented',
     copyCommand: (input, platform) => {
       assertRecipeInput(input, 'none');
-      if (platform === 'win32') return 'Remove-Item "$env:LOCALAPPDATA\\agy" -Recurse -Force';
+      if (platform === 'win32') return 'Remove-Item "$env:LOCALAPPDATA\\agy\\bin" -Recurse -Force';
       return 'rm -f ~/.local/bin/agy';
     },
   },

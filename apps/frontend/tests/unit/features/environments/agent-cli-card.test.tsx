@@ -226,7 +226,8 @@ describe('AgentCliCard', () => {
             action: 'uninstall',
             runnable: false,
             unrunnableReason: 'vendor-undocumented',
-            copyCommand: 'rm -f ~/.local/bin/codex && rm -rf ~/.codex/packages/standalone',
+            copyCommand:
+              'rm -f ~/.local/bin/codex ~/.local/bin/codex-code-mode-host && rm -rf ~/.codex/packages/standalone',
           }),
         ]}
       />
