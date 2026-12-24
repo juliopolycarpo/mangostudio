@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { ChatFolder } from '@mangostudio/shared/chat';
 import type { Environment } from '@mangostudio/shared/environments';
 import type { GitRepoState, GitSummary } from '@mangostudio/shared/git';
 import { en, ptBR } from '@mangostudio/shared/i18n';
 import type { LibraryCoverage, LibraryResource } from '@mangostudio/shared/library';
-import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import { environmentAlerts } from '../../../../src/features/home/lib/environment-health';
 import { greetingSlot } from '../../../../src/features/home/lib/greeting';
@@ -298,22 +297,15 @@ describe('environmentAlerts', () => {
   });
 });
 
-/**
- * Only the fields these helpers read are named; everything else comes from the
- * shared factory, so a new `Chat` field does not have to be added here too.
- * The timestamps are fixed rather than faker's `now` because the uncommitted
- * work list is ordered by them.
- */
-function chat(id: string, title = id): Chat {
-  return createMockChat({
-    id,
-    title,
-    createdAt: 1,
-    updatedAt: 1,
-    textModel: null,
-    imageModel: null,
-    workdir: '/srv/projects/mango',
-  });
+/** A folder on Local whose latest chat is `id`. */
+function folder(id: string, workdir = `/srv/projects/${id}`): ChatFolder {
+  return {
+    environmentId: 'local',
+    workdir,
+    sessionCount: 1,
+    latestChat: { id, title: id },
+    runners: [],
+  };
 }
 
 function summary(overrides: Partial<GitSummary> = {}): GitSummary {
@@ -330,7 +322,7 @@ function summary(overrides: Partial<GitSummary> = {}): GitSummary {
 describe('uncommittedWork', () => {
   it('counts unpushed commits as work left behind, not just a dirty tree', () => {
     const work = uncommittedWork(
-      [chat('a'), chat('b'), chat('c')],
+      [folder('a'), folder('b'), folder('c')],
       {
         a: summary({ changedFileCount: 3 }),
         b: summary({ ahead: 2 }),
@@ -341,29 +333,29 @@ describe('uncommittedWork', () => {
     expect(work.rows.map((row) => row.chatId)).toEqual(['a', 'b']);
   });
 
-  it('leaves out the chat the user is already looking at', () => {
+  it('leaves out the folder the user is already in, on that machine only', () => {
     const work = uncommittedWork(
-      [chat('a'), chat('b')],
+      [folder('a', '/srv/mango'), { ...folder('b', '/srv/mango'), environmentId: 'env-remote' }],
       { a: summary({ changedFileCount: 1 }), b: summary({ changedFileCount: 1 }) },
-      'a'
+      { environmentId: 'local', workdir: '/srv/mango' }
     );
     expect(work.rows.map((row) => row.chatId)).toEqual(['b']);
   });
 
   it('caps the list and says how much it is not showing', () => {
-    const chats = Array.from({ length: UNCOMMITTED_WORK_LIMIT + 3 }, (_, index) =>
-      chat(`chat-${index}`)
+    const folders = Array.from({ length: UNCOMMITTED_WORK_LIMIT + 3 }, (_, index) =>
+      folder(`chat-${index}`)
     );
     const summaries = Object.fromEntries(
-      chats.map((entry) => [entry.id, summary({ changedFileCount: 1 })])
+      folders.map((entry) => [entry.latestChat.id, summary({ changedFileCount: 1 })])
     );
-    const work = uncommittedWork(chats, summaries, null);
+    const work = uncommittedWork(folders, summaries, null);
     expect(work.rows).toHaveLength(UNCOMMITTED_WORK_LIMIT);
     expect(work.overflowCount).toBe(3);
   });
 
-  it('ignores chats the batched endpoint had no answer for', () => {
-    const work = uncommittedWork([chat('a'), chat('b')], { a: null }, null);
+  it('ignores folders the batched endpoint had no answer for', () => {
+    const work = uncommittedWork([folder('a'), folder('b')], { a: null }, null);
     expect(work.rows).toEqual([]);
     expect(work.overflowCount).toBe(0);
   });

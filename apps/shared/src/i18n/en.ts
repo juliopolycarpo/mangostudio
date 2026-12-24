@@ -509,8 +509,6 @@ export const messages: CoreMessages = {
       label: 'Uncommitted work',
       unpushedOne: '{count} unpushed',
       unpushedOther: '{count} unpushed',
-      moreOne: 'And {count} more chat.',
-      moreOther: 'And {count} more chats.',
       open: 'Open {title}',
     },
     environments: {

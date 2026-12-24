@@ -190,6 +190,35 @@ export const ChatListPageSchema = Type.Object({
 
 export type ChatListPage = Static<typeof ChatListPageSchema>;
 
+/** Every chat that shares a working folder on one machine, as one entry. */
+const ChatFolderSchema = Type.Object({
+  environmentId: Type.String(),
+  workdir: Type.String(),
+  sessionCount: Type.Integer({ minimum: 1 }),
+  /** The most recently active chat in the folder. */
+  latestChat: Type.Object({ id: Type.String(), title: Type.String() }),
+  /** One runner per harness used in the folder, most recently active first. */
+  runners: Type.Array(ChatRunnerConfigurationSchema),
+});
+
+export type ChatFolder = Static<typeof ChatFolderSchema>;
+
+/**
+ * Totals over all of an account's chats, which a client that holds only some
+ * pages of the chat list cannot add up itself.
+ */
+export const ChatOverviewSchema = Type.Object({
+  /** Most recently active first. */
+  folders: Type.Array(ChatFolderSchema),
+  /**
+   * Chats active in the last seven days, by harness: `mangostudio` or an
+   * external agent's target id. A harness with none is absent.
+   */
+  weeklySessions: Type.Record(Type.String(), Type.Integer({ minimum: 1 })),
+});
+
+export type ChatOverview = Static<typeof ChatOverviewSchema>;
+
 export const ContextSettingsSchema = Type.Object({
   compactionBehavior: ContextCompactionBehaviorSchema,
   warningThreshold: Type.Number({ minimum: 0.5, maximum: 0.99 }),

@@ -72,7 +72,6 @@ describe('the dictionaries', () => {
     'home.library.singleTarget',
     'home.filesChanged',
     'home.uncommitted.unpushed',
-    'home.uncommitted.more',
     'home.activity.newCount',
     'settings.connectors.chatgptRedeemConfirmRestores',
     'settings.connectors.chatgptRedeemSuccess',

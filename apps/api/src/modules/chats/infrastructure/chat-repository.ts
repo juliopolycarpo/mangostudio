@@ -313,6 +313,59 @@ export async function listPageByUserId(
   };
 }
 
+/** One user's chats that share a folder and a harness. */
+export interface ChatUsageGroup {
+  environmentId: string;
+  workdir: string | null;
+  /** The runner of the most recent chat of the group. */
+  runner: ChatRunnerConfiguration;
+  latestChat: { id: string; title: string };
+  sessionCount: number;
+  /** How many of them were active at or after `recentSince`. */
+  recentSessionCount: number;
+}
+
+/**
+ * All of one user's chats, grouped by machine, folder and harness, the group
+ * with the latest activity first.
+ *
+ * `max(updatedAt)` has to stay the only `min`/`max` of the query: SQLite then
+ * takes the columns outside the grouping from the row that holds the maximum.
+ */
+export async function listUsageGroupsByUserId(
+  userId: string,
+  recentSince: number,
+  db: Kysely<Database>
+): Promise<ChatUsageGroup[]> {
+  const rows = await db
+    .selectFrom('chats')
+    .select((eb) => [
+      'id',
+      'title',
+      'environmentId',
+      'workdir',
+      'runnerKind',
+      'runnerAgentId',
+      'runnerTargetId',
+      eb.fn.max('updatedAt').as('latestAt'),
+      eb.fn.countAll<number>().as('sessionCount'),
+      sql<number>`sum(updatedAt >= ${recentSince})`.as('recentSessionCount'),
+    ])
+    .where('userId', '=', userId)
+    .groupBy(['environmentId', 'workdir', 'runnerKind', 'runnerTargetId'])
+    .orderBy('latestAt', 'desc')
+    .orderBy(sql`rowid`, 'asc')
+    .execute();
+  return rows.map((row) => ({
+    environmentId: row.environmentId,
+    workdir: row.workdir,
+    runner: toRunnerConfiguration(row),
+    latestChat: { id: row.id, title: row.title },
+    sessionCount: row.sessionCount,
+    recentSessionCount: row.recentSessionCount,
+  }));
+}
+
 /** Exactly what the batched git state read consumes; narrow on purpose so a
  * corrupt runner column in one row cannot throw the whole batch away. It has to
  * keep satisfying that read's own `GitSummaryChat` port, which a unit test in

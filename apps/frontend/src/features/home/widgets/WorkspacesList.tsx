@@ -7,10 +7,11 @@
  * asking it once per card is an N+1 the moment somebody has three repositories
  * open. This reads the batched summaries the sidebar already fetches, with one
  * representative chat per folder, so a 30-chat/3-repo account costs three ids
- * inside a request that was going out anyway.
+ * inside a request that was going out anyway. The folders come from the hub's
+ * overview, not from the chat list, which holds only the pages loaded so far.
  */
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { ChatFolder } from '@mangostudio/shared/chat';
 import { FolderGit2, GitBranch, MessageSquarePlus, Play } from 'lucide-react';
 import { useMemo } from 'react';
 
@@ -19,7 +20,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { chatTitleLabel } from '@/features/chat/lib/chat-title';
-import { useLoadedChatsQuery } from '@/features/chat/queries';
+import { useChatOverviewQuery } from '@/features/chat/queries';
 import { runnerBadge } from '@/features/sidebar/lib/runner-badge';
 import { useBatchedGitSummaries } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
@@ -28,10 +29,10 @@ import { branchLabel } from '@/lib/git-branch';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 
-import { groupChatsByWorkdir, type WorkspaceGroup } from '../lib/group-chats-by-workdir';
+import { type WorkspaceGroup, workspaceGroups } from '../lib/workspace-groups';
 import { HubSkeletonLines } from './HubSkeletonLines';
 
-const NO_CHATS: readonly Chat[] = [];
+const NO_FOLDERS: readonly ChatFolder[] = [];
 
 interface WorkspacesListProps {
   /** Folders the picker remembers, so one chosen but never used still shows. */
@@ -53,29 +54,33 @@ export function WorkspacesList({
   const labels = t.home.workspaces;
   // One shared empty array, not a fresh `?? []`: an unsettled query would
   // otherwise hand every render a new identity and defeat the memo below.
-  const { data, isPending } = useLoadedChatsQuery();
-  const chats: readonly Chat[] = data ?? NO_CHATS;
-  // Walks every chat in the account, so it is not something to redo on a
-  // render that changed neither the sessions nor the remembered folders.
+  const { data, isPending } = useChatOverviewQuery();
+  const folders = data?.folders ?? NO_FOLDERS;
   const { groups, overflowCount } = useMemo(
-    () => groupChatsByWorkdir(chats, recentWorkdirs),
-    [chats, recentWorkdirs]
+    () => workspaceGroups(folders, recentWorkdirs),
+    [folders, recentWorkdirs]
   );
   // Only the representatives: they are the rows this list reads. Badges are
   // cached per chat, so a representative the sidebar already fetched costs
   // nothing and the rest of the account is never asked about.
   const gitChatIds = useMemo(
-    () =>
-      groups.flatMap((group) => (group.representativeChatId ? [group.representativeChatId] : [])),
+    () => groups.flatMap((group) => (group.latestChat ? [group.latestChat.id] : [])),
     [groups]
   );
   const summaries = useBatchedGitSummaries(gitChatIds);
 
+  // Without the overview even a remembered folder's "no chat here yet" is a guess.
+  if (!data) {
+    return isPending ? (
+      <SectionCard label={labels.label} tone="neutral">
+        <HubSkeletonLines />
+      </SectionCard>
+    ) : null;
+  }
+
   return (
     <SectionCard label={labels.label} tone="neutral">
-      {isPending && groups.length === 0 ? <HubSkeletonLines /> : null}
-
-      {!isPending && groups.length === 0 ? <EmptyWorkspaces onNewChat={onNewChat} /> : null}
+      {groups.length === 0 ? <EmptyWorkspaces onNewChat={onNewChat} /> : null}
 
       {groups.length > 0 ? (
         <ul className="divide-y divide-stroke">
@@ -83,9 +88,7 @@ export function WorkspacesList({
             <li key={group.key} className="py-3 first:pt-0 last:pb-0">
               <WorkspaceRow
                 group={group}
-                summary={
-                  group.representativeChatId ? summaries[group.representativeChatId] : undefined
-                }
+                summary={group.latestChat ? summaries[group.latestChat.id] : undefined}
                 onSelectChat={onSelectChat}
                 onNewChatInWorkdir={onNewChatInWorkdir}
               />
@@ -138,6 +141,7 @@ function WorkspaceRow({ group, summary, onSelectChat, onNewChatInWorkdir }: Work
   const { t } = useI18n();
   const plural = usePlural();
   const labels = t.home.workspaces;
+  const { latestChat } = group;
   const badgeLabels = t.sidebar.runner;
   const branch = summary ? branchLabel(summary.branch, summary.detachedAt) : null;
 
@@ -158,7 +162,7 @@ function WorkspaceRow({ group, summary, onSelectChat, onNewChatInWorkdir }: Work
         {/* Indented to the folder name (icon + gap), so the facts about the
             folder line up under it instead of under its icon. */}
         <div className="space-y-1 pl-6">
-          {summary === undefined && group.representativeChatId ? <HubSkeletonLines /> : null}
+          {summary === undefined && latestChat ? <HubSkeletonLines /> : null}
 
           {branch && summary ? (
             <div className="space-y-1 font-mono text-xs">
@@ -217,15 +221,13 @@ function WorkspaceRow({ group, summary, onSelectChat, onNewChatInWorkdir }: Work
           under its icon — the same `pl-6` the facts above them keep. Beside the
           content from `sm` there is nothing to align to. */}
       <div className="flex shrink-0 flex-wrap gap-2 pl-6 sm:pl-0">
-        {group.representativeChatId ? (
+        {latestChat ? (
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => onSelectChat(group.representativeChatId as string)}
+            onClick={() => onSelectChat(latestChat.id)}
             aria-label={formatMessage(labels.continueSession, {
-              title: group.representativeTitle
-                ? chatTitleLabel(group.representativeTitle, t.chat.untitled)
-                : group.name,
+              title: chatTitleLabel(latestChat.title, t.chat.untitled),
             })}
           >
             <Play size={ICON_SM} />

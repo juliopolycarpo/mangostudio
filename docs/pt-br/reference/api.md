@@ -43,13 +43,14 @@ Para automação fora do navegador, use chaves de API com escopo (`x-api-key`). 
 
 ## Endpoints De Chat
 
-| Método   | Path             | Auth | Finalidade                      |
-| -------- | ---------------- | ---- | ------------------------------- |
-| `GET`    | `/api/chats`     | Sim  | Paginar chats do usuário        |
-| `GET`    | `/api/chats/:id` | Sim  | Um chat pelo id                 |
-| `POST`   | `/api/chats`     | Sim  | Criar novo chat                 |
-| `PUT`    | `/api/chats/:id` | Sim  | Atualizar chat (título, modelo) |
-| `DELETE` | `/api/chats/:id` | Sim  | Deletar chat                    |
+| Método   | Path                  | Auth | Finalidade                      |
+| -------- | --------------------- | ---- | ------------------------------- |
+| `GET`    | `/api/chats`          | Sim  | Paginar chats do usuário        |
+| `GET`    | `/api/chats/overview` | Sim  | Totais por pasta e harness      |
+| `GET`    | `/api/chats/:id`      | Sim  | Um chat pelo id                 |
+| `POST`   | `/api/chats`          | Sim  | Criar novo chat                 |
+| `PUT`    | `/api/chats/:id`      | Sim  | Atualizar chat (título, modelo) |
+| `DELETE` | `/api/chats/:id`      | Sim  | Deletar chat                    |
 
 `GET /api/chats` devolve uma página, `{ items, nextCursor }` (`ChatListPage` de
 `@mangostudio/shared/chat`), da atualização mais recente para a mais antiga. `limit` vai de 1 a 100

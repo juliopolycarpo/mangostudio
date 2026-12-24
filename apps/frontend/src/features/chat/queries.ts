@@ -52,6 +52,7 @@ export const chatKeys = {
   // reach a search result, which holds a different set of chats.
   searches: () => [...chatKeys.all, 'search'] as const,
   search: (text: string) => [...chatKeys.searches(), text] as const,
+  overview: () => [...chatKeys.all, 'overview'] as const,
   details: () => [...chatKeys.all, 'detail'] as const,
   detail: (id: string) => [...chatKeys.details(), id] as const,
 };
@@ -227,12 +228,14 @@ export function useChatsQuery() {
 }
 
 /**
- * The chats loaded so far, as one list, for a reader that only displays them.
- * It does not subscribe to the realtime signal or ask for more: whoever mounts
- * `useChatsQuery` (the shell) owns both.
+ * Folders and weekly use over every chat of the account. The chat list holds
+ * only the pages loaded so far, so a total counted from it would be too low.
  */
-export function useLoadedChatsQuery() {
-  return useInfiniteQuery({ ...chatListQueryOptions(), select: flattenChatPages });
+export function useChatOverviewQuery() {
+  return useQuery({
+    queryKey: chatKeys.overview(),
+    queryFn: () => unwrapApi(client.api.chats.overview.get()),
+  });
 }
 
 export function useCreateChatMutation() {
@@ -245,6 +248,7 @@ export function useCreateChatMutation() {
       updateChatListCache(queryClient, (current) => insertChatAtHead(current, chat));
       // A new chat may match a cached search; which ones is the hub's to say.
       void queryClient.invalidateQueries({ queryKey: chatKeys.searches() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
     },
   });
 }
@@ -274,6 +278,7 @@ export function useUpdateChatMutation() {
       // The patch shows the edit at once; the refetch settles whether the chat
       // still matches the text it was found under.
       void queryClient.invalidateQueries({ queryKey: chatKeys.searches() });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
 
       const switchedEnvironment =
         variables.updates.environmentId !== undefined &&
@@ -310,6 +315,7 @@ export function useDeleteChatMutation() {
       updateChatListCache(queryClient, (current) => removeChatFromPages(current, chatId), {
         searches: true,
       });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.overview() });
     },
   });
 }

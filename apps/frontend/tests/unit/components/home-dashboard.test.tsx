@@ -12,7 +12,7 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
-import type { Chat } from '@mangostudio/shared/chat';
+import type { Chat, ChatFolder } from '@mangostudio/shared/chat';
 import type { Environment } from '@mangostudio/shared/environments';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 import { screen, waitFor } from '@testing-library/react';
@@ -26,12 +26,15 @@ import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const LOCAL_ENVIRONMENT = localEnvironment();
 
-/**
- * Only the fields the dashboard reads are named; everything else comes from the
- * shared factory, so a new `Chat` field does not have to be added here too.
- */
-function chat(id: string, title: string, workdir: string | null): Chat {
-  return createMockChat({ id, title, createdAt: 1, updatedAt: 1, workdir });
+/** A folder on Local whose latest chat is `id`, as the hub's overview reports it. */
+function folder(id: string, title: string, workdir: string, sessionCount = 1): ChatFolder {
+  return {
+    environmentId: 'local',
+    workdir,
+    sessionCount,
+    latestChat: { id, title },
+    runners: [{ kind: 'mangostudio', agentId: 'default' }],
+  };
 }
 
 function subagentInstance(locationId: string, contentHash: string) {
@@ -85,7 +88,10 @@ const DIVERGENT_SUBAGENT = {
 };
 
 interface ScenarioOverrides {
-  chats?: Chat[];
+  /** The page of the chat list the shell holds, with more behind it. */
+  loadedChats?: Chat[];
+  folders?: ChatFolder[];
+  weeklySessions?: Record<string, number>;
   gitBatch?: Record<string, unknown>;
   agents?: unknown[];
   environments?: Environment[];
@@ -99,7 +105,10 @@ function installScenario(overrides: ScenarioOverrides = {}) {
   const scenario = createFetchScenario();
   scenario
     .respondWithJson('GET', '/api/chats?limit=50', {
-      body: { items: overrides.chats ?? [], nextCursor: null },
+      body: { items: overrides.loadedChats ?? [], nextCursor: 'older' },
+    })
+    .respondWithJson('GET', '/api/chats/overview', {
+      body: { folders: overrides.folders ?? [], weeklySessions: overrides.weeklySessions ?? {} },
     })
     .respondWithJson('POST', '/api/git/state/batch', {
       body: { states: overrides.gitBatch ?? {} },
@@ -128,7 +137,6 @@ function pageProps(overrides: Partial<HomePageProps> = {}): HomePageProps {
   return {
     userName: 'Julio',
     recentWorkdirs: [],
-    harnessSessions: {},
     onSelectChat: jest.fn(),
     onNewChat: jest.fn(),
     onNewChatInWorkdir: jest.fn(),
@@ -182,10 +190,9 @@ describe('HomePage', () => {
     const { scenario } = await renderDashboard(
       {},
       {
-        chats: [
-          chat('chat-1', 'Latest', '/srv/projects/mango'),
-          chat('chat-2', 'Older', '/srv/projects/mango'),
-          chat('chat-3', 'Other repo', '/srv/projects/lsp-store'),
+        folders: [
+          folder('chat-1', 'Latest', '/srv/projects/mango', 2),
+          folder('chat-3', 'Other repo', '/srv/projects/lsp-store'),
         ],
         gitBatch: {
           'chat-1': {
@@ -225,14 +232,50 @@ describe('HomePage', () => {
     }
   });
 
+  it('reports every chat of the account, not the page of the chat list that is loaded', async () => {
+    const { scenario } = await renderDashboard(
+      {},
+      {
+        loadedChats: [
+          createMockChat({ id: 'chat-1', title: 'Latest', workdir: '/srv/projects/mango' }),
+        ],
+        folders: [
+          folder('chat-1', 'Latest', '/srv/projects/mango', 73),
+          folder('chat-60', 'Months ago', '/srv/projects/lsp-store'),
+        ],
+        gitBatch: {
+          'chat-60': {
+            branch: 'main',
+            ahead: 0,
+            behind: 0,
+            changedFileCount: 2,
+            workdir: '/srv/projects/lsp-store',
+          },
+        },
+      }
+    );
+    try {
+      const tiles = (await screen.findAllByTestId('workspace-tile')).map(
+        (tile) => tile.textContent ?? ''
+      );
+      expect(
+        tiles.some((text) => text.includes('73 chats')),
+        `(workspaces): expected a folder with 73 chats | received: ${tiles.join(' / ')}`
+      ).toBe(true);
+      expect(tiles, 'expected the folder whose chat is not loaded').toHaveLength(2);
+      expect(await screen.findByRole('button', { name: 'Open Months ago' })).toBeInTheDocument();
+    } finally {
+      scenario.restore();
+    }
+  });
+
   it('asks for Git once, for one representative chat per folder', async () => {
     const { scenario } = await renderDashboard(
       {},
       {
-        chats: [
-          chat('chat-1', 'Latest', '/srv/projects/mango'),
-          chat('chat-2', 'Older', '/srv/projects/mango'),
-          chat('chat-3', 'Other repo', '/srv/projects/lsp-store'),
+        folders: [
+          folder('chat-1', 'Latest', '/srv/projects/mango', 2),
+          folder('chat-3', 'Other repo', '/srv/projects/lsp-store'),
         ],
       }
     );
@@ -245,12 +288,11 @@ describe('HomePage', () => {
       expect(batched).toHaveLength(1);
       // Two folders, three chats: the second session on `mango` shares the
       // first one's worktree and has nothing of its own to report. The
-      // workspace list asks for its two representatives and the
-      // uncommitted-work card for all three in the same turn, and the shared
-      // batcher sends them as one request instead of one each.
+      // workspace list and the uncommitted-work card ask for the same two
+      // representatives, in one request.
       // eslint-disable-next-line @typescript-eslint/no-base-to-string -- The fixture expects the request body to contain serialized JSON.
       const body = JSON.parse(String(batched[0][1]?.body)) as { chatIds: string[] };
-      expect([...body.chatIds].sort()).toEqual(['chat-1', 'chat-2', 'chat-3']);
+      expect([...body.chatIds].sort()).toEqual(['chat-1', 'chat-3']);
     } finally {
       scenario.restore();
     }
@@ -259,7 +301,7 @@ describe('HomePage', () => {
   it('resumes the latest session in a folder and starts a new one in it', async () => {
     const { scenario, props } = await renderDashboard(
       {},
-      { chats: [chat('chat-1', 'Latest', '/srv/projects/mango')] }
+      { folders: [folder('chat-1', 'Latest', '/srv/projects/mango')] }
     );
     try {
       const user = userEvent.setup();
@@ -276,7 +318,7 @@ describe('HomePage', () => {
   it('lines the folder actions up under the folder name on a phone, and beside it from sm', async () => {
     const { scenario } = await renderDashboard(
       {},
-      { chats: [chat('chat-1', 'Latest', '/srv/projects/mango')] }
+      { folders: [folder('chat-1', 'Latest', '/srv/projects/mango')] }
     );
     try {
       const actions = (await screen.findByRole('button', { name: 'Continue Latest' }))
@@ -316,7 +358,7 @@ describe('HomePage', () => {
     const { scenario, props } = await renderDashboard(
       {},
       {
-        chats: [chat('chat-2', 'The forgotten refactor', '/srv/projects/mango')],
+        folders: [folder('chat-2', 'The forgotten refactor', '/srv/projects/mango')],
         gitBatch: {
           'chat-2': {
             branch: 'refactor/git-panel',
@@ -466,8 +508,9 @@ describe('HomePage', () => {
 
   it('annotates each agent with how much of the week it answered', async () => {
     const { scenario } = await renderDashboard(
-      { harnessSessions: { codex: 4 } },
+      {},
       {
+        weeklySessions: { codex: 4 },
         agents: [
           {
             targetId: 'codex',
@@ -499,6 +542,8 @@ describe('HomePage', () => {
       ).toBeInTheDocument();
       expect(screen.queryByRole('link', { name: 'Propagate' })).toBeNull();
       expect(screen.queryByTestId('home-machines')).toBeNull();
+      // Not knowing the folders is not having none.
+      expect(screen.queryByText('No folders yet')).toBeNull();
     } finally {
       scenario.restore();
     }
