@@ -2618,13 +2618,14 @@ pruning the image's toolchain moved every environment hash at once, so the ordin
 keeps one entry per environment, would never pair them. Before each deletion the
 script audits active main writers and fetches the complete listing again; a
 detected writer, changed generation or lost replacement defers cleanup until a
-later writer's completion. The audit checks pre-start statuses before running
+later writer's completion. So does a trigger that is running again, or a writer
+listing whose entries still disagree with GitHub's count after three reads. The audit checks pre-start statuses before running
 and rejects duplicate run IDs within each paginated status listing. Separate
 status queries and cache deletion are not atomic: a newly starting or moving
 writer can still escape the audit, and external eviction can remove a keeper.
 The script verifies the retained replacement after each deletion and stops
-further cleanup if it disappears. It fails on malformed or incomplete API
-responses. Preview a captured listing without
+further cleanup if it disappears. It fails on malformed API responses and on a
+cache listing that stays incomplete. Preview a captured listing without
 network or deletion with `bun ./scripts/ci/rust-cache-cleanup.ts --fixture
 <listing.json>`. Verify the total and older-base fallback after the first
 post-merge lockfile change before adding more Rust cache consumers.

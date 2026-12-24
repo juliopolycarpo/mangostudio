@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 
 import { AccountGate } from './components/layout/AccountGate';
 import { StartupSpinner } from './components/layout/StartupSpinner';
+import { useFirstLoad } from './hooks/use-first-load';
 import { authClient } from './lib/auth-client';
 import { setAuthNavigate } from './lib/auth-navigate';
 import { preloadStartupLocale } from './lib/locale-dictionaries';
@@ -35,7 +36,7 @@ setAuthNavigate(
 function App() {
   const { data: session, isPending } = authClient.useSession();
 
-  if (isPending) return <StartupSpinner />;
+  if (useFirstLoad(isPending)) return <StartupSpinner />;
 
   return (
     <AccountGate userId={session?.user?.id}>

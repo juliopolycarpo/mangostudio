@@ -1,5 +1,15 @@
-import type { GitHubRetry } from '../../lib/github-retry';
-import { isMainCacheWriter, type RustCacheApi } from './github';
+import {
+  GitHubRetriesExhausted,
+  type GitHubRetry,
+  IncompleteListing,
+  UnstableListing,
+} from '../../lib/github-retry';
+import {
+  ACTIVE_STATUSES,
+  type CacheWriterRun,
+  isMainCacheWriter,
+  type RustCacheApi,
+} from './github';
 import { RETENTION_DELETIONS_PER_RUN, selectRetentionDeletions } from './retention';
 import { type RustCacheDeletion, type RustCacheEntry, selectRustCacheDeletions } from './selection';
 
@@ -60,13 +70,29 @@ function stillSelected(
   );
 }
 
+/**
+ * A writer listing GitHub had not settled. It extends the listing error so `GitHubRetry.listing`
+ * reads it again; its own name separates it from an unsettled cache listing, which stays fatal.
+ */
+class UnsettledWriterAudit extends IncompleteListing {}
+
+async function readActiveWriters(api: RustCacheApi): Promise<CacheWriterRun[]> {
+  try {
+    return await api.activeWriters();
+  } catch (error) {
+    if (error instanceof IncompleteListing || error instanceof UnstableListing)
+      throw new UnsettledWriterAudit(error.message, { cause: error });
+    throw error;
+  }
+}
+
 /** One writer audit plus revalidation of the planned pair: a deferral reason, or null to delete. */
 async function auditPass(
   api: RustCacheApi,
   plan: RustCacheDeletion,
   now: number
 ): Promise<string | null> {
-  const active = await api.activeWriters();
+  const active = await readActiveWriters(api);
   if (active.length > 0)
     return `Active main cache writers: ${active.map((run) => run.id).join(', ')}`;
   if (!stillSelected(plan, await api.listCaches(), now))
@@ -80,7 +106,10 @@ async function auditPass(
  * injectable so the retention rule's quiet window is testable without a clock.
  * An unrecognised key in a retained family throws before any deletion.
  * A listing that comes back incomplete is read again from the start, at most
- * three passes in all; a listing that stays incomplete fails and deletes nothing.
+ * three passes in all. A writer audit that stays incomplete defers, because GitHub's run list
+ * lags behind its own count and the next trigger sweeps everything again; a cache listing
+ * that stays incomplete fails. Neither deletes anything more. A trigger that someone re-runs
+ * before the cleanup starts is an active writer again and defers too.
  * `retry` must be the runtime the `api` was built with: requests and listing
  * passes then spend one 60 s wait budget for the whole run (the 15-minute step
  * has room), and a pass that slept re-audits before any deletion.
@@ -99,7 +128,15 @@ export async function cleanupRustCaches(
   const { retry } = context;
   const clock = context.now ?? Date.now;
   const trigger = await api.getRun(context.runId);
-  if (!isMainCacheWriter(trigger, context.repository) || trigger.status !== 'completed') {
+  const trusted = isMainCacheWriter(trigger, context.repository);
+  if (trusted && ACTIVE_STATUSES.includes(trigger.status)) {
+    return {
+      planned: [],
+      deletedIds: [],
+      deferred: `Cleanup trigger ${trigger.id} is running again: ${trigger.status}`,
+    };
+  }
+  if (!trusted || trigger.status !== 'completed') {
     throw new Error(
       `Invalid cleanup trigger ${trigger.id} ${trigger.event} ${trigger.head_branch} ${trigger.path} ${trigger.status}; expected a completed same-repository main writer`
     );
@@ -115,17 +152,23 @@ export async function cleanupRustCaches(
     // One retry level for the audit and the listing it guards: a fresh read of
     // the listing restarts the writer audit too, since a writer may have
     // started while the retry waited.
-    const deferred = await retry.listing('writer audit and cache revalidation', async () => {
-      for (;;) {
-        const waitedBefore = retry.waitedMs;
-        const verdict = await auditPass(api, plan, clock());
-        // A request inside the pass slept and then succeeded: the audit may be
-        // tens of seconds old, so the DELETE must not rest on it. A deferral is
-        // safe to return as it is. Every repeat spends the shared wait budget,
-        // so this loop ends.
-        if (verdict !== null || retry.waitedMs === waitedBefore) return verdict;
-      }
-    });
+    const deferred = await retry
+      .listing('writer audit and cache revalidation', async () => {
+        for (;;) {
+          const waitedBefore = retry.waitedMs;
+          const verdict = await auditPass(api, plan, clock());
+          // A request inside the pass slept and then succeeded: the audit may be
+          // tens of seconds old, so the DELETE must not rest on it. A deferral is
+          // safe to return as it is. Every repeat spends the shared wait budget,
+          // so this loop ends.
+          if (verdict !== null || retry.waitedMs === waitedBefore) return verdict;
+        }
+      })
+      .catch((error: unknown) => {
+        if (error instanceof GitHubRetriesExhausted && error.cause instanceof UnsettledWriterAudit)
+          return `Main cache writers unknown: ${error.message}`;
+        throw error;
+      });
     if (deferred !== null) return { planned, deletedIds, deferred };
 
     if (await api.deleteCache(plan.entry.id)) deletedIds.push(plan.entry.id);
