@@ -19,6 +19,7 @@ import userEvent from '@testing-library/user-event';
 import { AppContext } from '../../../src/lib/app-context';
 import { ExternalRefusalError } from '../../../src/lib/external-refusal-error';
 import { ApiError } from '../../../src/lib/utils';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render, screen, waitFor } from '../../support/harness/render';
 
 const descriptors: ExternalAgentDescriptor[] = [];
@@ -36,17 +37,6 @@ void mock.module('../../../src/features/external-agents/useExternalAgents', () =
 const { ExternalReviewAction } =
   await import('../../../src/features/external-agents/ExternalReviewAction');
 
-function descriptor(nativeReview: boolean): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: { ...NO_EXTERNAL_AGENT_CAPABILITIES, nativeReview },
-    supportedConfigurations: [],
-  };
-}
-
 function renderAction(
   options: {
     readonly nativeReview?: boolean;
@@ -57,7 +47,14 @@ function renderAction(
   } = {}
 ) {
   descriptors.length = 0;
-  descriptors.push(descriptor(options.nativeReview ?? true));
+  descriptors.push(
+    externalAgentDescriptor({
+      capabilities: {
+        ...NO_EXTERNAL_AGENT_CAPABILITIES,
+        nativeReview: options.nativeReview ?? true,
+      },
+    })
+  );
   const handleReviewChanges = jest.fn(() => {
     const failure = options.reviewFailure?.();
     return failure ? Promise.reject(failure) : Promise.resolve();

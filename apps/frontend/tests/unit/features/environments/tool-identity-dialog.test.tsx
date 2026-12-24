@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { ToolIdentity, ToolIdentityUpdate } from '@mangostudio/shared/tool-identity';
 import { useQuery } from '@tanstack/react-query';
@@ -7,10 +7,10 @@ import { IdentityEditDialog } from '../../../../src/features/environments/identi
 import { toolIdentitiesQueryOptions } from '../../../../src/features/environments/identity/queries';
 import { resolveToolIdentity } from '../../../../src/features/environments/identity/resolve';
 import { fireEvent, render, screen, waitFor } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const SUBJECT = 'agent:claude';
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 class FakeIdentityServer {
   identity: ToolIdentity = {
@@ -27,7 +27,6 @@ class FakeIdentityServer {
   uploaded: File | null = null;
 
   install() {
-    scenario.install();
     scenario.fetchMock.mockImplementation(async (input, init) => {
       const address =
         input instanceof Request ? input.url : input instanceof URL ? input.href : input;
@@ -75,8 +74,6 @@ class FakeIdentityServer {
     return resolveToolIdentity({ [SUBJECT]: this.identity }, SUBJECT, 'Claude Code');
   }
 }
-
-afterEach(() => scenario.restore());
 
 describe('tool identity dialog dirty patches', () => {
   it('keeps a concurrent name after props refresh while editing only the monogram', async () => {

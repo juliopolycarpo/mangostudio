@@ -1432,6 +1432,8 @@ The suite never attaches to a hub that is already running, because that hub's ho
 
 The `terminal` project runs `terminal.spec.ts` before every other spec. A Local terminal needs the single-user-host attestation, and the hub withdraws it for the rest of its process once a second account connects (`auth-flow.spec.ts`, `two-tab-rename.spec.ts` and every `newSignedInContext` caller sign one up). The order is `teardown: 'chromium'` on the `terminal` project, not `dependencies: ['terminal']` on `chromium`: Playwright skips a project whose dependency failed, so a flaky terminal run used to report every other spec as skipped, while a teardown project runs after its setup project whether that passed or failed. A failed terminal spec now fails alone. Selecting `terminal.spec.ts` (or `--project=terminal`) also queues `chromium`, because a teardown project follows its setup project; add `--no-deps` to run the terminal spec alone. `scripts/tests/browser-smoke-hermetic.unit.test.ts` pins this shape and checks that every spec that signs up an account lands in the project that runs after `terminal`.
 
+Shared helpers live in `tests/browser-smoke/support/`. A spec that depends on account settings, or must not share its chats, opens pages from `newSignedInContext(browser, label, run)` (`own-account.ts`), and `createBoundChat(page, title, { workdir, text })` (`chats.ts`) creates a chat with a working directory, so the folder picker stays closed.
+
 The web server is `bun run dev --api`, which runs `cargo build -p mangostudio-runtime --locked` before the hub starts, because the hub launches Local as that binary. CI downloads the binary built once for the run instead, and `MANGOSTUDIO_RUNTIME_BINARY` makes `bun run dev` skip its own build (see [CI runtime binary](#ci-runtime-binary)).
 
 Test scenarios (`tests/browser-smoke/auth-flow.spec.ts`):
@@ -1729,6 +1731,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   as `bunfig.toml` `[test] preload` entries in that order
 - `harness/render.tsx` — minimal render surface with providers
 - `mocks/create-fetch-scenario.ts` — method-and-path fetch registry **for React hook tests only** (see scope below)
+- `fixtures/` — `localEnvironment(overrides)` and `externalAgentDescriptor(overrides)`, complete valid entities a test narrows to the fields it turns on
 
 #### Bun test runner facts
 
@@ -1871,19 +1874,21 @@ describe('validateGeminiApiKey', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/secrets/gemini', {
+    body: { configured: false, source: 'none' },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` installs the scenario before each test of the scope that calls it and restores it afterwards, which also drops the test's responses. Register responses in the test or in a `beforeEach`, never at module level. Use `createFetchScenario()` directly only when a test needs `fetch` untouched until a given moment.
 
 ## Support Rules
 

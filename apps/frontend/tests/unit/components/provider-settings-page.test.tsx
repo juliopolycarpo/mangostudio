@@ -2,7 +2,7 @@
  * Unit tests for ProviderSettingsPage component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { beforeEach, describe, expect, it, mock } from 'bun:test';
 
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
@@ -13,7 +13,7 @@ import {
   advanceTimersByTimeAsync,
   useFakeTimers as installFakeTimers,
 } from '../../support/harness/timers';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 const routeParams = { provider: 'deepseek' };
@@ -63,15 +63,10 @@ function ProviderSettingsPageProbe() {
 }
 
 describe('ProviderSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     routeParams.provider = 'deepseek';
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it('shows loading state', () => {

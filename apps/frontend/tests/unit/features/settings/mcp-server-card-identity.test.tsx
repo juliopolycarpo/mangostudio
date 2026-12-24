@@ -6,7 +6,7 @@
  * ignored rather than rewritten.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -19,10 +19,10 @@ import { IdentityEditDialog } from '../../../../src/features/environments/identi
 import { resolveToolIdentity } from '../../../../src/features/environments/identity/resolve';
 import { McpServerCard } from '../../../../src/features/settings/mcp/components/McpServerCard';
 import { fireEvent, render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { agentCliStatus } from '../environments/fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.identity;
 
 /** A display name stored before the card dropped it, beside a monogram that still applies. */
@@ -67,14 +67,6 @@ function renderMcpCard() {
     <McpServerCard server={mcpServer()} onEdit={() => undefined} onDelete={() => undefined} />
   );
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('MCP server card identity menu', () => {
   it('offers no rename entry, only the avatar one', async () => {

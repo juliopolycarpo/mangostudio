@@ -7,7 +7,7 @@
  * exactly its own block.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -15,25 +15,17 @@ import type { MachineStatus } from '@mangostudio/shared/machine';
 import userEvent from '@testing-library/user-event';
 
 import { OverviewPage } from '../../../../src/features/environments/components/OverviewPage';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { fullCoverage, instance, resource, TARGETS } from '../library/fixtures';
 import { agentCliStatus, installation, runtimeStatus } from './fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 const ENVIRONMENTS: Environment[] = [
-  {
-    id: 'local',
-    name: 'Local',
-    transportKind: 'in-process',
-    config: {},
-    enabled: true,
-    allowInstalls: false,
-    virtual: true,
-    createdAt: null,
-    updatedAt: null,
+  localEnvironment({
     status: {
       state: 'connected',
       manifest: {
@@ -53,7 +45,7 @@ const ENVIRONMENTS: Environment[] = [
         },
       },
     },
-  },
+  }),
   {
     id: 'remote-dev',
     name: 'Remote dev',
@@ -190,17 +182,8 @@ function installOverviewScenario() {
     .respondWithJson('GET', '/api/library/resources', {
       body: { resources: RESOURCES, unreadableEntries: [] },
     })
-    .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-    .install();
+    .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('OverviewPage', () => {
   it('leads with the setup checklist, ahead of the entity and diagnostic sections', async () => {
@@ -309,8 +292,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -348,8 +330,7 @@ describe('OverviewPage', () => {
         .respondWithJson('GET', '/api/library/resources', {
           body: { resources: RESOURCES, unreadableEntries: [] },
         })
-        .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-        .install();
+        .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
       await renderWithRouter(<OverviewPage />);
 
@@ -393,8 +374,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -431,8 +411,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -474,8 +453,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -541,8 +519,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -637,8 +614,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -771,8 +747,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/library/resources', {
         body: { resources: RESOURCES, unreadableEntries: [] },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 
@@ -805,8 +780,7 @@ describe('OverviewPage', () => {
           locationDiagnostics: [{ locationId: 'claude-skills', reason: 'permission-denied' }],
         },
       })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
     const rows = await screen.findAllByTestId('library-coverage-row');
@@ -826,8 +800,7 @@ describe('OverviewPage', () => {
       .respondWithJson('GET', '/api/environments/agents', { body: AGENTS })
       .respondWithJson('GET', '/api/environments/runtimes', { body: RUNTIMES })
       .respondWithJson('GET', '/api/environments/install/recipes', { body: [] })
-      .respondWithJson('GET', '/api/library/targets', { body: TARGETS })
-      .install();
+      .respondWithJson('GET', '/api/library/targets', { body: TARGETS });
 
     await renderWithRouter(<OverviewPage />);
 

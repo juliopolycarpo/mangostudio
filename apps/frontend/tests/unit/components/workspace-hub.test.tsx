@@ -11,33 +11,20 @@ import { describe, expect, it, jest } from 'bun:test';
 
 import type { Chat } from '@mangostudio/shared/chat';
 import type { Environment } from '@mangostudio/shared/environments';
-import {
-  type ExternalAgentDescriptor,
-  NO_EXTERNAL_AGENT_CAPABILITIES,
-} from '@mangostudio/shared/external-agents';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { WorkspaceHub, type WorkspaceHubProps } from '../../../src/features/home/WorkspaceHub';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
+import { localEnvironment } from '../../support/fixtures/local-environment';
 import { flushAsyncRender } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const CHAT_ID = 'chat-1';
 
-const LOCAL_ENVIRONMENT: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL_ENVIRONMENT = localEnvironment();
 
 /**
  * Only the fields the hub reads are named; everything else comes from the
@@ -106,16 +93,11 @@ const DIVERGENT_SKILL = {
   ],
 };
 
-const INSTALLED_CLAUDE: ExternalAgentDescriptor = {
+const INSTALLED_CLAUDE = externalAgentDescriptor({
   targetId: 'claude',
-  environmentId: 'local',
-  installed: true,
   discoveryState: 'determined',
-  authState: 'signed-in',
-  capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-  supportedConfigurations: [],
   discovery: { source: 'live', probedAtMs: 1_790_000_000_000, attempts: 1 },
-};
+});
 
 interface ScenarioOverrides {
   gitState?: unknown;

@@ -5,14 +5,14 @@
  * failed listing was swallowed. The panel has to say what it holds.
  */
 
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { McpComposerMenu } from '../../../../src/features/chat/components/McpComposerMenu';
 import { render } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const BASE_SERVER = {
   id: 'srv-1',
@@ -35,12 +35,7 @@ const BASE_SERVER = {
 
 const UNSUPPORTED = { status: 404, body: { code: 'UNSUPPORTED', message: 'Not supported' } };
 
-let scenario: ReturnType<typeof createFetchScenario> | undefined;
-
-afterEach(() => {
-  scenario?.restore();
-  scenario = undefined;
-});
+const scenario = installFetchScenario();
 
 function renderMenu() {
   return render(
@@ -56,11 +51,10 @@ async function openMenu() {
 
 describe('McpComposerMenu', () => {
   it('titles the panel and says so when every server is tools-only', async () => {
-    scenario = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
       .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', UNSUPPORTED)
-      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED)
-      .install();
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED);
     renderMenu();
     await openMenu();
 
@@ -73,15 +67,14 @@ describe('McpComposerMenu', () => {
   });
 
   it('lists the prompts and resources of a server that has them', async () => {
-    scenario = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
       .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
         body: { prompts: [{ name: 'summarize', description: 'Summarize a PR', arguments: [] }] },
       })
       .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', {
         body: { resources: [{ uri: 'repo://readme', name: 'README' }] },
-      })
-      .install();
+      });
     renderMenu();
     await openMenu();
 
@@ -92,7 +85,7 @@ describe('McpComposerMenu', () => {
   });
 
   it('keeps a tools-only server out of the list but not out of the count', async () => {
-    scenario = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/mcp/servers', {
         body: {
           servers: [
@@ -106,8 +99,7 @@ describe('McpComposerMenu', () => {
       })
       .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED)
       .respondWithJson('GET', '/api/mcp/servers/srv-2/prompts', UNSUPPORTED)
-      .respondWithJson('GET', '/api/mcp/servers/srv-2/resources', UNSUPPORTED)
-      .install();
+      .respondWithJson('GET', '/api/mcp/servers/srv-2/resources', UNSUPPORTED);
     renderMenu();
     await openMenu();
 
@@ -118,14 +110,13 @@ describe('McpComposerMenu', () => {
 
   // "Exposes no prompts" would be false for a server whose listing failed.
   it('says a listing failed instead of calling it empty, and offers a retry', async () => {
-    scenario = createFetchScenario()
+    scenario
       .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
       .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
         status: 502,
         body: { code: 'BAD_GATEWAY', message: 'upstream down' },
       })
-      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED)
-      .install();
+      .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED);
     renderMenu();
     const user = await openMenu();
 
@@ -143,12 +134,10 @@ describe('McpComposerMenu', () => {
   });
 
   it('says the server list failed rather than that it holds nothing', async () => {
-    scenario = createFetchScenario()
-      .respondWithJson('GET', '/api/mcp/servers', {
-        status: 500,
-        body: { code: 'INTERNAL_ERROR', message: 'boom' },
-      })
-      .install();
+    scenario.respondWithJson('GET', '/api/mcp/servers', {
+      status: 500,
+      body: { code: 'INTERNAL_ERROR', message: 'boom' },
+    });
     renderMenu();
     await openMenu();
 
@@ -159,9 +148,7 @@ describe('McpComposerMenu', () => {
   });
 
   it('holds a placeholder rather than an empty box while the list loads', async () => {
-    scenario = createFetchScenario()
-      .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } })
-      .install();
+    scenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
     // Hold the answer back so the loading state can be looked at.
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const answer = scenario.fetchMock.getMockImplementation();
@@ -187,7 +174,7 @@ describe('McpComposerMenu', () => {
   // and a failed insert put its error into that hidden menu.
   describe('a prompt that takes arguments', () => {
     function withArgumentPrompt() {
-      scenario = createFetchScenario()
+      scenario
         .respondWithJson('GET', '/api/mcp/servers', { body: { servers: [BASE_SERVER] } })
         .respondWithJson('GET', '/api/mcp/servers/srv-1/prompts', {
           body: {
@@ -199,8 +186,7 @@ describe('McpComposerMenu', () => {
             ],
           },
         })
-        .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED)
-        .install();
+        .respondWithJson('GET', '/api/mcp/servers/srv-1/resources', UNSUPPORTED);
     }
 
     it('closes the menu behind the form it opens', async () => {
@@ -216,7 +202,7 @@ describe('McpComposerMenu', () => {
 
     it('lets Escape close the form, not the menu, and says a failed insert in the form', async () => {
       withArgumentPrompt();
-      scenario?.respondWithJson('POST', '/api/mcp/servers/srv-1/prompts/resolve', {
+      scenario.respondWithJson('POST', '/api/mcp/servers/srv-1/prompts/resolve', {
         status: 502,
         body: { code: 'BAD_GATEWAY', message: 'upstream down' },
       });

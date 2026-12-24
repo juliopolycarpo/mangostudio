@@ -4,15 +4,13 @@
  * inferred types do not show.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { client } from '../../../src/lib/api-client';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 describe('api-client date-like strings', () => {
-  const fetchScenario = createFetchScenario();
-  beforeEach(() => fetchScenario.install());
-  afterEach(() => fetchScenario.restore());
+  const fetchScenario = installFetchScenario();
 
   it('leaves a title that reads as a date a string', async () => {
     fetchScenario.respondWithJson('GET', '/api/chats/chat-1', {

@@ -19,22 +19,12 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { HomePage, type HomePageProps } from '../../../src/features/home/HomePage';
+import { localEnvironment } from '../../support/fixtures/local-environment';
 import { flushAsyncRender } from '../../support/harness/render';
 import { renderWithRouter } from '../../support/harness/render-with-router';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const LOCAL_ENVIRONMENT: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL_ENVIRONMENT = localEnvironment();
 
 /**
  * Only the fields the dashboard reads are named; everything else comes from the

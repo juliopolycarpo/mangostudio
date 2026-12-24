@@ -5,7 +5,7 @@
  * a grid of connected machines never fans a probe across the fleet.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,14 +14,10 @@ import { useState } from 'react';
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { environmentKeys } from '../../../../src/features/environments/queries';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { installation, runtimeStatus } from './fixtures';
 
-const scenario = createFetchScenario();
-
-afterEach(() => {
-  scenario.restore();
-});
+const scenario = installFetchScenario();
 
 function connectedEnvironment(id: string): Environment {
   return {
@@ -81,7 +77,6 @@ function installHub(): void {
       body: NODE_AND_BUN,
     });
   }
-  scenario.install();
 }
 
 function requestedPaths(): string[] {

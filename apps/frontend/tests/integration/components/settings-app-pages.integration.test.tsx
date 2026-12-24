@@ -13,7 +13,7 @@ import { PromptSettings } from '../../../src/components/settings/PromptSettings'
 import { useGlobalSettings } from '../../../src/hooks/use-global-settings';
 import { render, screen, waitFor } from '../../support/harness/render';
 import { chooseOption } from '../../support/harness/select';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const TITLE_MODELS = [
   {
@@ -101,15 +101,13 @@ function getLatestRequestBody(
 }
 
 describe('app settings pages integration', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     window.localStorage.setItem('mangostudio:locale', 'en');
-    fetchScenario.install();
   });
 
   afterEach(() => {
-    fetchScenario.restore();
     window.localStorage.clear();
   });
 

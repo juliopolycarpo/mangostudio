@@ -8,16 +8,16 @@
  * already finished — on a reload, on a flaky network, on a hub that restarted.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { DEFAULT_ONBOARDING_STATE, type OnboardingState } from '@mangostudio/shared/onboarding';
 import { waitFor } from '@testing-library/react';
 
 import { useOnboardingFacts } from '../../../../src/features/onboarding/use-onboarding-facts';
 import { flushAsyncRender, renderHook } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 const CODEX_TARGET = 'codex';
 
@@ -69,11 +69,6 @@ beforeEach(() => {
       actions: { installService: { available: false, reason: 'unsupported' } },
     },
   });
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
 });
 
 describe('useOnboardingFacts', () => {

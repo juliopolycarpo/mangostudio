@@ -4,28 +4,20 @@
  * pinned panel live without a refetch round-trip.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { TodoList } from '@mangostudio/shared/todos';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { setChatTodos, useChatTodos } from '../../../../src/features/chat/hooks/use-chat-todos';
 import { act, renderHook, waitFor } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const CHAT_ID = 'chat-1';
 const INITIAL_TODOS: TodoList = [{ content: 'Add validation', status: 'in_progress' }];
 
 describe('useChatTodos', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('fetches the chat todo state from the API', async () => {
     fetchScenario.respondWithJson('GET', `/api/chats/${CHAT_ID}/todos`, {

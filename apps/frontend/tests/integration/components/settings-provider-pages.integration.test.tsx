@@ -2,12 +2,12 @@
  * Integration tests for provider settings pages.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 
 import { flushAsyncRender, render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 // Registered before the subject is imported: `mock.module` is not hoisted and
@@ -44,15 +44,7 @@ const DEEPSEEK_DESCRIPTOR = {
 };
 
 describe('ProviderSettingsPage integration', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('loads descriptor and displays controls', async () => {
     fetchScenario.respondWithJson('GET', '/api/settings/providers/deepseek', {

@@ -1,7 +1,11 @@
 import type { GithubInboxResponse } from '@mangostudio/shared/github';
 import { expect, test } from '@playwright/test';
 
-import { observeMotionNodes, readMotionObservations } from './support/motion-observer';
+import {
+  collectMotionErrors,
+  observeMotionNodes,
+  readMotionObservations,
+} from './support/motion-observer';
 import { installMotionReadModels } from './support/motion-read-models';
 
 const SELECTORS = { card: '[data-testid="home-dashboard"] section' };
@@ -25,8 +29,7 @@ const LATE_INBOX: GithubInboxResponse = {
 
 test('a card arriving after the grid entrance mounts already settled', async ({ page }) => {
   await installMotionReadModels(page, { emptyChatList: true });
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  const errors = collectMotionErrors(page);
   let releaseInbox: () => void = () => undefined;
   const inboxReady = new Promise<void>((resolve) => {
     releaseInbox = resolve;
@@ -86,9 +89,18 @@ test('a card arriving after the grid entrance mounts already settled', async ({ 
   expect(inserted, 'expected a recorded late GitHub card').toBeDefined();
   expect(inserted?.samples[0]?.opacity).toBe(1);
   expect(inserted?.samples[0]?.translateY).toBe(0);
+  // And it stays settled: a first sample cannot show an entrance that starts later.
+  await expect
+    .poll(() =>
+      card.evaluate((element) => ({
+        opacity: getComputedStyle(element).opacity,
+        transform: getComputedStyle(element).transform,
+      }))
+    )
+    .toEqual({ opacity: '1', transform: 'none' });
   await expect(card.getByRole('link', { name: /Late motion card/ })).toHaveAttribute(
     'href',
     LATE_INBOX.items[0]?.url ?? ''
   );
-  expect(errors).toEqual([]);
+  expect(errors, 'expected no uncaught browser errors or strict feature warnings').toEqual([]);
 });

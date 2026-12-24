@@ -3,7 +3,7 @@
  * transport switching, test-connection results, and delete confirmation.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { McpServer } from '@mangostudio/shared/mcp';
@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { McpSettingsPage } from '../../../src/features/settings/mcp/components/McpSettingsPage';
 import { fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
 import { chooseOption } from '../../support/harness/select';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const STDIO_SERVER: McpServer = {
   id: 'srv-stdio',
@@ -54,15 +54,7 @@ const HTTP_SERVER: McpServer = {
 };
 
 describe('McpSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows the empty state with its own Add, and no header twin, when no servers exist', async () => {
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });

@@ -1,13 +1,7 @@
-import { tmpdir } from 'node:os';
+import { expect, type Page, type Route, test } from '@playwright/test';
 
-import {
-  type Browser,
-  type BrowserContext,
-  expect,
-  type Page,
-  type Route,
-  test,
-} from '@playwright/test';
+import { createBoundChat } from './support/chats';
+import { newSignedInContext } from './support/own-account';
 
 /**
  * A chat longer than one page opens on its NEWEST messages and loads older ones
@@ -50,7 +44,6 @@ const APP_PAGE_SIZE = '50';
 /** Pages behind the newest one: 30 rows in pages of 12 are 12 + 12 + 6. */
 const OLDER_PAGES = Math.ceil(TOTAL / PAGE_SIZE) - 1;
 const SEED_CONCURRENCY = 10;
-const SMOKE_PASSWORD = 'smoke-pass-123';
 /** The longest any single condition below is waited on. */
 const WAIT_MS = 10_000;
 /** Every wait of the spec body draws on this: seeding, opening, paging, the refetch. */
@@ -173,16 +166,6 @@ async function wheel(page: Page, deltaY: number): Promise<void> {
   if (!box) throw new Error(`expected transcript: visible | received: ${FEED} not found`);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, deltaY);
-}
-
-async function createChat(page: Page, title: string): Promise<string> {
-  const created = await page.request.post('/api/chats', { data: { title } });
-  expect(created.ok(), `expected chat create: 2xx | received: ${created.status()}`).toBe(true);
-  const { id } = (await created.json()) as { id: string };
-  // A chat with no working directory opens a folder picker over the rail.
-  const bound = await page.request.put(`/api/chats/${id}`, { data: { workdir: tmpdir() } });
-  expect(bound.ok(), `expected workdir bind: 2xx | received: ${bound.status()}`).toBe(true);
-  return id;
 }
 
 /** Stores one message through the API, one request, no retry. */
@@ -423,36 +406,6 @@ async function traceRow(page: Page, text: string): Promise<() => Promise<number[
     );
 }
 
-/**
- * Signs up an account of the spec's own, in a context of its own, and finishes
- * its first-run setup so its pages open on the chat shell rather than on
- * `/welcome`. The suite's shared account is not used: this spec leaves a
- * chat of 30 messages behind, and another spec running in parallel (workers are not
- * limited outside CI) must neither see it in its chat list nor be seen by it.
- */
-async function newSignedInContext(browser: Browser, run: string): Promise<BrowserContext> {
-  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
-  const signup = await context.request.post('/api/auth/sign-up/email', {
-    data: {
-      name: 'Transcript Paging',
-      email: `transcript-paging-${run}@test.local`,
-      password: SMOKE_PASSWORD,
-    },
-  });
-  expect(signup.ok(), `expected signup: 2xx | received: ${signup.status()}`).toBe(true);
-  const setup = await context.request.put('/api/settings/app', {
-    data: {
-      profileSettings: {
-        default: {
-          onboarding: { welcomeAcknowledged: true, skippedSteps: [], completedAt: Date.now() },
-        },
-      },
-    },
-  });
-  expect(setup.ok(), `expected first-run setup: 2xx | received: ${setup.status()}`).toBe(true);
-  return context;
-}
-
 test('a chat longer than a page opens on its newest messages and loads older ones on demand', async ({
   browser,
 }, testInfo) => {
@@ -461,7 +414,9 @@ test('a chat longer than a page opens on its newest messages and loads older one
   // removing the chats after it, a few requests each.
   test.setTimeout(SPEC_BUDGET_MS + OUTSIDE_BUDGET_MS);
   const run = `${Date.now()}-${testInfo.repeatEachIndex}`;
-  const context = await newSignedInContext(browser, run);
+  // An account of the spec's own: a spec running in parallel must neither see
+  // these long chats in its list nor add its own to this one.
+  const context = await newSignedInContext(browser, 'transcript-paging', run);
   const page = await context.newPage();
   const chatIds: string[] = [];
   try {
@@ -488,9 +443,9 @@ async function readTranscriptNewestFirst(
   const title = `Transcript paging ${run}`;
   const otherTitle = `Transcript paging other ${run}`;
 
-  const chatId = await createChat(page, title);
+  const chatId = await createBoundChat(page, title);
   chatIds.push(chatId);
-  chatIds.push(await createChat(page, otherTitle));
+  chatIds.push(await createBoundChat(page, otherTitle));
   await seedMessages(page, chatId, 1, TOTAL);
 
   const transcript = shrinkTranscriptPages(page, PAGE_SIZE);
@@ -775,7 +730,7 @@ test('older pages are read ahead of a reader scrolling up, without a loading ind
 }, testInfo) => {
   test.setTimeout(SPEC_BUDGET_MS + OUTSIDE_BUDGET_MS);
   const run = `${Date.now()}-${testInfo.repeatEachIndex}`;
-  const context = await newSignedInContext(browser, run);
+  const context = await newSignedInContext(browser, 'transcript-paging', run);
   const page = await context.newPage();
   const chatIds: string[] = [];
   try {
@@ -794,9 +749,9 @@ test('older pages are read ahead of a reader scrolling up, without a loading ind
 
 async function readAheadOfTheReader(page: Page, run: string, chatIds: string[]): Promise<void> {
   const title = `Transcript read-ahead ${run}`;
-  const chatId = await createChat(page, title);
+  const chatId = await createBoundChat(page, title);
   chatIds.push(chatId);
-  const otherId = await createChat(page, `Transcript read-ahead other ${run}`);
+  const otherId = await createBoundChat(page, `Transcript read-ahead other ${run}`);
   chatIds.push(otherId);
   await seedMessages(page, chatId, 1, TOTAL);
   // The chat list is ordered by the newest message and the shell prefetches its first

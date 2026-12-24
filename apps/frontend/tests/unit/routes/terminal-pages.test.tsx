@@ -7,13 +7,13 @@
  * `TerminalView.test.tsx`).
  */
 
-import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
 import { render, screen, waitFor, within } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 
 function TerminalViewStub({ sessionId, onExit }: { sessionId: string; onExit?: () => void }) {
@@ -67,16 +67,11 @@ const TerminalSessionRouteComponent = (
 afterAll(restoreRouter);
 
 describe('/terminal route', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
     mockNavigate.mockReset();
     searchState.current = {};
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   function mockLocalEnvironment(): void {

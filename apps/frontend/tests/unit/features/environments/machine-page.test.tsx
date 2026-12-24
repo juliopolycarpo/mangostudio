@@ -18,7 +18,7 @@ import userEvent from '@testing-library/user-event';
 
 import { MachinePage } from '../../../../src/features/environments/machine/components/MachinePage';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const STATUS: MachineStatus = {
   hub: {
@@ -107,7 +107,7 @@ const UPDATE_STATUS: MachineUpdateStatus = {
   canUpgrade: true,
 };
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function mountScenario(
   status: MachineStatus = STATUS,
@@ -118,14 +118,12 @@ function mountScenario(
     .respondWithJson('GET', '/api/machine/status', { body: status })
     .respondWithJson('GET', '/api/machine/doctor', { body: doctor })
     .respondWithJson('GET', '/api/machine/logs?tail=200', { body: LOGS })
-    .respondWithJson('GET', '/api/machine/update', { body: update })
-    .install();
+    .respondWithJson('GET', '/api/machine/update', { body: update });
 }
 
 const LOCALE_STORAGE_KEY = 'mangostudio:locale';
 
 afterEach(() => {
-  scenario.restore();
   // Every other test in this file reads English; a leaked locale would make
   // them fail somewhere far from the test that set it.
   localStorage.removeItem(LOCALE_STORAGE_KEY);
@@ -198,8 +196,7 @@ describe('MachinePage', () => {
           details: { reasons: 'client-not-loopback' },
         },
       })
-      .respondWithJson('GET', '/api/machine/update', { body: UPDATE_STATUS })
-      .install();
+      .respondWithJson('GET', '/api/machine/update', { body: UPDATE_STATUS });
     render(<MachinePage />);
     const refused = await screen.findByTestId('machine-logs-refused');
     expect(refused.textContent).toContain('was not opened from the machine the hub runs on');

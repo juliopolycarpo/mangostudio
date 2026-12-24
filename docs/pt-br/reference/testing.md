@@ -120,13 +120,15 @@ Em CI, as duas suítes rodam em uma imagem do Playwright fixada por digest no Ub
 x64. A imagem fornece o Chromium e suas dependências de sistema. Ao mudar a versão do
 Playwright no `bun.lock`, atualize a tag e o digest em `.github/workflows/browser-smoke.yml`.
 
-`playwright.config.ts` na raiz do repositório inicia ambos os servidores via `webServer` antes de rodar os testes. Em CI, força `workers: 1` e faz upload de traces e screenshots em caso de falha.
+`playwright.config.ts` na raiz do repositório inicia o servidor via `webServer` antes de rodar os testes. Em CI, força `workers: 1` e faz upload de traces e screenshots em caso de falha.
 
 A suíte é hermética. O `playwright.config.ts` cria um diretório novo `<tmpdir>/mangostudio-smoke-<aleatório>` por execução e inicia o hub com `HOME` (e `USERPROFILE`) apontando para ele; assim o banco, uploads, checkpoints, `run/`, `logs/` e o `config.toml` e `.env` que o hub lê ficam em `<tmpdir>/mangostudio-smoke-<aleatório>/.mango` — nada é lido nem escrito no seu `~/.mango` real. `MANGO_HOME` sozinho não resolveria, porque move apenas o home do runtime. As variáveis de armazenamento do hub (`DATABASE_PATH`, `UPLOADS_DIR`, `MANGO_HOME` e as demais) também são fixadas no home temporário, então uma delas exportada no seu shell não redireciona a suíte de volta aos dados reais, e os tokens de conectores vão para um secret store em arquivo dentro dele, não para o keychain do SO. O hub define explicitamente `127.0.0.1` (`API_HOST`) para a suíte com cadastro aberto sempre usar loopback IPv4, independentemente de arquivos de configuração e do padrão normal `localhost`. `CARGO_HOME` e `RUSTUP_HOME` mantêm os valores reais para que o `cargo build` do servidor de dev ainda encontre seu toolchain. O diretório é removido quando a execução termina.
 
 A suíte nunca se conecta a um hub que já está rodando, porque o home desse hub é aquele com que ele foi iniciado. Um hub de dev em `:3001` faz a execução falhar com "already used"; pare-o antes. O servidor web também recebe `SIGTERM` ao encerrar, então a cadeia `bun run dev` → `bun ./scripts/dev.ts` → `bun run dev` → `bun run --watch` não deixa um hub escutando em `:3001` depois. O runner de dev encerra essa cadeia inteira com `SIGTERM` ou `SIGINT`. `scripts/tests/browser-smoke-hermetic.unit.test.ts` falha, citando o caminho resolvido e o formato esperado `<tmpdir>/mangostudio-smoke-<aleatório>`, se o config algum dia resolver o home do hub para outro lugar. Para inspecionar os dados de uma execução, exporte `MANGO_SMOKE_HOME=<tmpdir>/mangostudio-smoke-<nome>` antes de rodar: esse diretório é usado como está e não é apagado.
 
 O projeto `terminal` roda `terminal.spec.ts` antes de qualquer outro spec. Um terminal Local precisa da atestação de host de usuário único, e o hub a retira pelo resto do processo quando uma segunda conta se conecta (`auth-flow.spec.ts`, `two-tab-rename.spec.ts` e todo chamador de `newSignedInContext` cadastram uma). A ordem vem de `teardown: 'chromium'` no projeto `terminal`, não de `dependencies: ['terminal']` no `chromium`: o Playwright pula um projeto cuja dependência falhou, então uma falha intermitente do terminal reportava todos os outros specs como pulados, enquanto um projeto de teardown roda depois do projeto de setup, tenha ele passado ou falhado. Agora um spec de terminal que falha falha sozinho. Selecionar `terminal.spec.ts` (ou `--project=terminal`) também enfileira o `chromium`, porque o teardown acompanha o projeto de setup; acrescente `--no-deps` para rodar só o spec de terminal. `scripts/tests/browser-smoke-hermetic.unit.test.ts` fixa esse formato e confere que todo spec que cadastra uma conta cai no projeto que roda depois do `terminal`.
+
+Os helpers compartilhados ficam em `tests/browser-smoke/support/`. Um spec que depende das configurações da conta, ou que não pode compartilhar seus chats, abre páginas a partir de `newSignedInContext(browser, label, run)` (`own-account.ts`), e `createBoundChat(page, title, { workdir, text })` (`chats.ts`) cria um chat com diretório de trabalho, então o seletor de pasta não abre.
 
 O servidor web é `bun run dev --api`, que executa `cargo build -p mangostudio-runtime --locked` antes de o hub iniciar, porque o hub inicia o Local como esse binário. O CI baixa o binário compilado uma vez por run, e `MANGOSTUDIO_RUNTIME_BINARY` faz o `bun run dev` pular o próprio build (veja [Binário do runtime no CI](#binário-do-runtime-no-ci)).
 
@@ -313,6 +315,7 @@ O suporte do frontend vive em `apps/frontend/tests/support/`:
 - `setup/dom-setup.ts` + `setup/bun.setup.ts` — URL da janela do happy-dom e bootstrap de runtime (preloads do bunfig, nessa ordem)
 - `harness/render.tsx` — superfície mínima de render com providers
 - `mocks/create-fetch-scenario.ts` — registry de fetch por método/path **apenas para testes de hooks React**
+- `fixtures/` — `localEnvironment(overrides)` e `externalAgentDescriptor(overrides)`, entidades completas e válidas em que o teste informa só os campos que importam para ele
 
 ### Shared
 
@@ -381,19 +384,21 @@ describe('validateGeminiApiKey', () => {
 
 ```tsx
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
-const fetchScenario = createFetchScenario();
+const fetchScenario = installFetchScenario();
 
-fetchScenario.install().respondWithJson('GET', '/api/settings/secrets/gemini', {
-  body: { configured: false, source: 'none' },
+it('reports a missing key', async () => {
+  fetchScenario.respondWithJson('GET', '/api/settings/secrets/gemini', {
+    body: { configured: false, source: 'none' },
+  });
+
+  render(<SettingsPage {...props} />);
+  await screen.findByText('Not Configured');
 });
-
-render(<SettingsPage {...props} />);
-await screen.findByText('Not Configured');
-
-fetchScenario.restore();
 ```
+
+`installFetchScenario()` instala o cenário antes de cada teste do escopo que o chama e o restaura depois, o que também descarta as respostas do teste. Registre as respostas no teste ou em um `beforeEach`, nunca no nível do módulo. Use `createFetchScenario()` diretamente só quando um teste precisa do `fetch` intacto até um dado momento.
 
 ## Regras De Suporte
 

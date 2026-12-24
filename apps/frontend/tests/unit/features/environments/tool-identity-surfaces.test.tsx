@@ -9,7 +9,7 @@
  * command, and every id on the wire stay as they were.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import type { McpServer } from '@mangostudio/shared/mcp';
@@ -20,11 +20,11 @@ import { CoverageMatrix } from '../../../../src/features/library/components/Cove
 import { McpServerCard } from '../../../../src/features/settings/mcp/components/McpServerCard';
 import { render, screen, waitFor } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { location as libraryLocation, resource, TARGETS } from '../library/fixtures';
 import { agentCliStatus, installation } from './fixtures';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 
 function identities(map: ToolIdentityListResponse['identities']): ToolIdentityListResponse {
   return { identities: map };
@@ -61,14 +61,6 @@ function mcpServer(overrides: Partial<McpServer> = {}): McpServer {
     ...overrides,
   };
 }
-
-beforeEach(() => {
-  scenario.install();
-});
-
-afterEach(() => {
-  scenario.restore();
-});
 
 describe('tool identity across surfaces', () => {
   it('names an agent card with the stored override', async () => {

@@ -1,6 +1,6 @@
 /** The connector list tells "none yet" from "could not be loaded". */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import { en } from '@mangostudio/shared/i18n';
@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 
 import { ConnectorsSettings } from '../../../src/features/settings/connectors';
 import { render, screen } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const labels = en.settings.connectors;
 const CATALOG: ModelCatalogResponse = {
@@ -22,15 +22,7 @@ const CATALOG: ModelCatalogResponse = {
 };
 
 describe('ConnectorsSettings', () => {
-  const scenario = createFetchScenario();
-
-  beforeEach(() => {
-    scenario.install();
-  });
-
-  afterEach(() => {
-    scenario.restore();
-  });
+  const scenario = installFetchScenario();
 
   it('reports a failed load and retries, without inviting a first connector', async () => {
     scenario.respondWithJson('GET', '/api/settings/connectors', {

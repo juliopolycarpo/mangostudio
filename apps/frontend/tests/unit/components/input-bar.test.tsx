@@ -7,6 +7,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { InputBar } from '../../../src/features/chat/components/InputBar';
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { render } from '../../support/harness/render';
 import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -254,18 +255,6 @@ describe('InputBar — tools that belong to MangoStudio', () => {
 describe('InputBar — an external runner that cannot host a turn', () => {
   const EXTERNAL_RUNNER = { kind: 'external', targetId: 'codex' } as const;
 
-  function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalAgentDescriptor {
-    return {
-      targetId: 'codex',
-      environmentId: 'local',
-      installed: true,
-      authState: 'signed-in',
-      capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-      supportedConfigurations: [],
-      ...overrides,
-    };
-  }
-
   it('blocks the composer while discovery has not answered yet', () => {
     renderInputBar({ runner: EXTERNAL_RUNNER, externalDescriptor: undefined });
 
@@ -277,7 +266,10 @@ describe('InputBar — an external runner that cannot host a turn', () => {
   it('names the reason a discovered agent cannot run', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor({ installed: false, unavailableReason: 'not-installed' }),
+      externalDescriptor: externalAgentDescriptor({
+        installed: false,
+        unavailableReason: 'not-installed',
+      }),
     });
 
     expect(screen.getByRole('status')).toHaveTextContent(/not installed on this machine/i);
@@ -287,7 +279,7 @@ describe('InputBar — an external runner that cannot host a turn', () => {
   it('blocks a runner whose agent has signed out since it was chosen', () => {
     renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor({ authState: 'signed-out' }),
+      externalDescriptor: externalAgentDescriptor({ authState: 'signed-out' }),
     });
 
     expect(screen.getByRole('textbox')).toBeDisabled();
@@ -297,7 +289,7 @@ describe('InputBar — an external runner that cannot host a turn', () => {
     const user = userEvent.setup();
     const { props } = renderInputBar({
       runner: EXTERNAL_RUNNER,
-      externalDescriptor: descriptor(),
+      externalDescriptor: externalAgentDescriptor(),
     });
 
     await user.type(screen.getByRole('textbox'), 'hello');
@@ -324,14 +316,9 @@ describe('InputBar — mid-turn steering', () => {
   const EXTERNAL_RUNNER = { kind: 'external', targetId: 'codex' } as const;
 
   function steerableDescriptor(): ExternalAgentDescriptor {
-    return {
-      targetId: 'codex',
-      environmentId: 'local',
-      installed: true,
-      authState: 'signed-in',
+    return externalAgentDescriptor({
       capabilities: { ...NO_EXTERNAL_AGENT_CAPABILITIES, steering: true },
-      supportedConfigurations: [],
-    };
+    });
   }
 
   it('keeps the input enabled and offers a distinct Steer button while a steerable turn runs', () => {

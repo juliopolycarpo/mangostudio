@@ -2,12 +2,12 @@
  * Unit tests for ProviderSettingsMenu component.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import { screen, within } from '@testing-library/react';
 
 import { render } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { routerWithLinkStub } from '../../support/mocks/router';
 
 // Registered before the subject is imported: `mock.module` is not hoisted and
@@ -82,15 +82,7 @@ const MOCK_DESCRIPTORS = {
 };
 
 describe('ProviderSettingsMenu', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   it('shows loading state', () => {
     // Don't respond — keep loading

@@ -1,14 +1,11 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
-import {
-  type ExternalAgentDescriptor,
-  NO_EXTERNAL_AGENT_CAPABILITIES,
-} from '@mangostudio/shared/external-agents';
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { externalAgentDescriptor } from '../../support/fixtures/external-agent-descriptor';
 import { setTestSession } from '../../support/setup/auth-client-stub';
 
 const actualQueries = await import('../../../src/features/chat/queries');
@@ -157,21 +154,9 @@ describe('ChatPage context warning', () => {
   });
 });
 
-/** A signed-in, installed Codex runner: one that can host a turn right now. */
-function signedInCodex(): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-  };
-}
-
 const EXTERNAL_COMPOSER = {
   runner: { kind: 'external', targetId: 'codex' },
-  externalDescriptor: signedInCodex(),
+  externalDescriptor: externalAgentDescriptor(),
 } as const;
 
 describe('ChatPage before the model catalog answers', () => {

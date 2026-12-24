@@ -9,7 +9,7 @@
  * through `value` would make the visible row the one option nothing could pick.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { ToolParameterDescriptor } from '@mangostudio/shared/tool-settings';
@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { ToolParameterField } from '../../../src/features/settings/tools/components/ToolParameterField';
 import { fireEvent, render, screen } from '../../support/harness/render';
 import { chooseOption } from '../../support/harness/select';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const SELECT_DESCRIPTOR: ToolParameterDescriptor = {
   name: 'quality',
@@ -59,14 +59,10 @@ const CATALOG: ModelCatalogResponse = {
 };
 
 describe('ToolParameterField', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
-    fetchScenario.respondWithJson('GET', '/api/settings/models', { body: CATALOG }).install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
+    fetchScenario.respondWithJson('GET', '/api/settings/models', { body: CATALOG });
   });
 
   it('shows the first option when the stored value matches none', () => {

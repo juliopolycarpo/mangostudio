@@ -8,18 +8,18 @@
  * withdrawing actually reaches the server.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 
 import { ExternalAgentSettingsPage } from '../../../src/features/settings/external-agents';
 import { render, screen, waitFor } from '../../support/harness/render';
-import { createFetchScenario } from '../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const ACKNOWLEDGED_AT = Date.parse('2026-08-08T09:30:00.000Z');
 
 function respondWithDisclosures(
-  fetchScenario: ReturnType<typeof createFetchScenario>,
+  fetchScenario: ReturnType<typeof installFetchScenario>,
   disclosures: Array<{ targetId: string; disclosureVersion: number; acknowledgedAt: number }>
 ) {
   fetchScenario.respondWithJson('GET', '/api/external-agents/disclosures', {
@@ -36,7 +36,7 @@ interface TrustGrantFixture {
 }
 
 function respondWithTrustGrants(
-  fetchScenario: ReturnType<typeof createFetchScenario>,
+  fetchScenario: ReturnType<typeof installFetchScenario>,
   grants: TrustGrantFixture[]
 ) {
   fetchScenario.respondWithJson('GET', '/api/external-agents/workspace-trust', {
@@ -45,17 +45,12 @@ function respondWithTrustGrants(
 }
 
 describe('ExternalAgentSettingsPage', () => {
-  const fetchScenario = createFetchScenario();
+  const fetchScenario = installFetchScenario();
 
   beforeEach(() => {
-    fetchScenario.install();
     // Most cases are about the notices; the trust list is simply empty for them.
     respondWithTrustGrants(fetchScenario, []);
     fetchScenario.respondWithJson('GET', '/api/environments', { body: [] });
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
   });
 
   it('lists an acknowledged vendor with when it was agreed to', async () => {

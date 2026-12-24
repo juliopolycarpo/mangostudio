@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
 
 import type { TerminalSession } from '@mangostudio/shared/terminal';
 import userEvent from '@testing-library/user-event';
 
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 // Stubbed so the panel test never needs a real WebSocket or an xterm mount —
 // the socket protocol has its own coverage in `use-terminal-socket.test.ts`
@@ -46,15 +46,7 @@ function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
 }
 
 describe('TerminalRailPanel', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   function mockAvailable(): void {
     fetchScenario.respondWithJson(

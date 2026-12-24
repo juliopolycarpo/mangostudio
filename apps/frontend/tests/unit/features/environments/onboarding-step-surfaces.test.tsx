@@ -7,7 +7,7 @@
  * Tools is where the install permission has to arrive unticked.
  */
 
-import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
@@ -16,9 +16,9 @@ import userEvent from '@testing-library/user-event';
 import { PermissionsStep } from '../../../../src/features/environments/onboarding/PermissionsStep';
 import { ToolsStep } from '../../../../src/features/environments/onboarding/ToolsStep';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.onboarding;
 const consentLabels = en.environments.entities.runtime.consent;
 const permissionLabels = en.environments.entities.permissions;
@@ -49,12 +49,7 @@ beforeEach(() => {
   scenario
     .respondWithJson('GET', '/api/environments', { body: [PAIRED] })
     .respondWithJson('GET', '/api/environments/runtimes?environmentId=vps', { body: [] })
-    .respondWithJson('GET', '/api/environments/agents?environmentId=vps', { body: [] })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    .respondWithJson('GET', '/api/environments/agents?environmentId=vps', { body: [] });
 });
 
 describe('PermissionsStep', () => {

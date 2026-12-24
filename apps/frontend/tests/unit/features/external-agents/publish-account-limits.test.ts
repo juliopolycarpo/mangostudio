@@ -12,7 +12,6 @@ import type {
   ExternalAccountLimits,
   ExternalAgentDescriptor,
 } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { QueryClient } from '@tanstack/react-query';
 
 import {
@@ -20,19 +19,15 @@ import {
   publishExternalAccountLimits,
 } from '@/features/external-agents/queries';
 
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
+
 const ENVIRONMENT_ID = 'local';
 const OBSERVED_AT = 1_787_000_000_000;
 
 function descriptorFor(fingerprint: string | null): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: ENVIRONMENT_ID,
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    ...(fingerprint ? { account: { fingerprint } } : {}),
-  } as unknown as ExternalAgentDescriptor;
+  return externalAgentDescriptor(
+    fingerprint ? ({ account: { fingerprint } } as Partial<ExternalAgentDescriptor>) : {}
+  );
 }
 
 const SIGNED_IN = descriptorFor('account-a');

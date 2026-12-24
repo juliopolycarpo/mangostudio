@@ -4,35 +4,25 @@
  * presentation detail.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
+import { localEnvironment } from '../../../support/fixtures/local-environment';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
-import { createFetchScenario } from '../../../support/mocks/create-fetch-scenario';
+import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
-const scenario = createFetchScenario();
+const scenario = installFetchScenario();
 const labels = en.environments.entities.pairing;
 const addLabels = en.environments.entities.add;
 
 const TOKEN = 'mrt_selector.thesecrethalf';
 const ENDPOINT = 'wss://hub.example.com/api/runtime';
 
-const LOCAL: Environment = {
-  id: 'local',
-  name: 'Local',
-  transportKind: 'in-process',
-  config: {},
-  enabled: true,
-  allowInstalls: false,
-  virtual: true,
-  createdAt: null,
-  updatedAt: null,
-  status: { state: 'connected' },
-};
+const LOCAL = localEnvironment();
 
 const PAIRED: Environment = {
   id: 'workshop',
@@ -76,12 +66,7 @@ beforeEach(() => {
     .respondWithJson('POST', '/api/environments/workshop/pairing', {
       body: { environmentId: 'workshop', createdAt: 1, lastSeenAt: null, token: TOKEN },
       status: 201,
-    })
-    .install();
-});
-
-afterEach(() => {
-  scenario.restore();
+    });
 });
 
 describe('RuntimePairingPanel', () => {

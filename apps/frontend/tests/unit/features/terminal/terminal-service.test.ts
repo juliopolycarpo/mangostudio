@@ -2,7 +2,7 @@
  * Terminal HTTP service: query hooks, mutation hooks, and the `ApiError` path.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import type { TerminalAvailability, TerminalSession } from '@mangostudio/shared/terminal';
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,8 +18,8 @@ import {
 import { ApiError } from '../../../../src/lib/utils';
 import { renderHook, waitFor } from '../../../support/harness/render';
 import {
-  createFetchScenario,
   type FetchScenarioMock,
+  installFetchScenario,
 } from '../../../support/mocks/create-fetch-scenario';
 
 const ENVIRONMENT_ID = 'env-1';
@@ -89,15 +89,7 @@ function session(overrides: Partial<TerminalSession> = {}): TerminalSession {
 }
 
 describe('terminal-service', () => {
-  const fetchScenario = createFetchScenario();
-
-  beforeEach(() => {
-    fetchScenario.install();
-  });
-
-  afterEach(() => {
-    fetchScenario.restore();
-  });
+  const fetchScenario = installFetchScenario();
 
   describe('availability failure context', () => {
     it('names a missing cache and an observer with no request', () => {

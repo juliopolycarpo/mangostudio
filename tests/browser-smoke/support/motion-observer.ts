@@ -106,3 +106,23 @@ export function observeMotionNodes(selectors: Partial<Record<MotionSurface, stri
 export function readMotionObservations(page: Page): Promise<MotionObservation[]> {
   return page.evaluate(() => window.__motionObservations ?? []);
 }
+
+/**
+ * Collects uncaught page errors and Motion's strict-feature warnings from here
+ * on. Call it before the page loads; the returned list fills as they arrive.
+ *
+ * @example
+ * const errors = collectMotionErrors(page);
+ * await page.goto('/home');
+ * expect(errors).toEqual([]);
+ */
+export function collectMotionErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (/LazyMotion|lazy-strict-mode|tree shaking/i.test(message.text())) {
+      errors.push(message.text());
+    }
+  });
+  return errors;
+}

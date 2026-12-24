@@ -19,11 +19,11 @@ import type {
   ExternalAccountLimits,
   ExternalAgentDescriptor,
 } from '@mangostudio/shared/external-agents';
-import { NO_EXTERNAL_AGENT_CAPABILITIES } from '@mangostudio/shared/external-agents';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 
 import { externalAccountLimitsKey } from '../../../../src/features/external-agents/queries';
 import { useExternalAccountLimits } from '../../../../src/features/external-agents/use-external-account-limits';
+import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { act, flushAsyncRender, renderHook } from '../../../support/harness/render';
 
 // Spread rather than replaced: `bun test` resolves the whole namespace, so a
@@ -62,15 +62,7 @@ void mock.module('@/services/external-agent-service', () => ({
 }));
 
 function descriptorFor(fingerprint: string): ExternalAgentDescriptor {
-  return {
-    targetId: 'codex',
-    environmentId: 'local',
-    installed: true,
-    authState: 'signed-in',
-    capabilities: NO_EXTERNAL_AGENT_CAPABILITIES,
-    supportedConfigurations: [],
-    account: { fingerprint },
-  } as unknown as ExternalAgentDescriptor;
+  return externalAgentDescriptor({ account: { fingerprint } } as Partial<ExternalAgentDescriptor>);
 }
 
 const ACCOUNT_A = descriptorFor('account-a');
