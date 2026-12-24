@@ -64,6 +64,7 @@ import { DiagnosticWarnCapture, expectHubLogEntry } from '../../support/diagnost
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { connectFakeRuntime, type FakeRuntimeConnection } from '../../support/fake-runtime-host';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import {
@@ -390,14 +391,6 @@ async function publishedAt(path: string): Promise<string> {
   return await readFile(path, 'utf8').catch(() => 'absent');
 }
 
-function jsonRequest(method: string, body?: unknown): RequestInit {
-  return {
-    method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  };
-}
-
 describe('environment entity routes', () => {
   it('lists virtual Local and isolates persisted environments by user', async () => {
     const { app, repository } = createTestApp();
@@ -440,9 +433,7 @@ describe('environment entity routes', () => {
       transportKind: 'stdio',
       config: { binaryPath: '/opt/mango-runtime', cwd: '/workspace' },
     };
-    const created = await app.handle(
-      new Request('http://localhost/environments', jsonRequest('POST', createBody))
-    );
+    const created = await app.handle(jsonRequest('/environments', 'POST', createBody));
     expect(created.status).toBe(201);
 
     const updateBody: UpdateEnvironmentBody = {
@@ -450,9 +441,7 @@ describe('environment entity routes', () => {
       config: { binaryPath: '/opt/mango-runtime' },
       enabled: false,
     };
-    const updated = await app.handle(
-      new Request('http://localhost/environments/dev-box', jsonRequest('PUT', updateBody))
-    );
+    const updated = await app.handle(jsonRequest('/environments/dev-box', 'PUT', updateBody));
     const updatedPayload = (await updated.json()) as Environment;
     expect(updated.status).toBe(200);
     expect(updatedPayload).toMatchObject({
@@ -466,9 +455,7 @@ describe('environment entity routes', () => {
     const read = await app.handle(new Request('http://localhost/environments/dev-box'));
     expect(read.status).toBe(200);
 
-    const removed = await app.handle(
-      new Request('http://localhost/environments/dev-box', jsonRequest('DELETE'))
-    );
+    const removed = await app.handle(jsonRequest('/environments/dev-box', 'DELETE'));
     expect(removed.status).toBe(200);
     expect(await removed.json()).toEqual({ success: true });
 
@@ -485,15 +472,12 @@ describe('environment entity routes', () => {
   it('drops the library backup index rows of a machine it removes', async () => {
     const { app } = createTestApp();
     await app.handle(
-      new Request(
-        'http://localhost/environments',
-        jsonRequest('POST', {
-          id: 'cache-box',
-          name: 'Cache box',
-          transportKind: 'stdio',
-          config: { binaryPath: '/opt/mango-runtime' },
-        } satisfies CreateEnvironmentBody)
-      )
+      jsonRequest('/environments', 'POST', {
+        id: 'cache-box',
+        name: 'Cache box',
+        transportKind: 'stdio',
+        config: { binaryPath: '/opt/mango-runtime' },
+      } satisfies CreateEnvironmentBody)
     );
     await createLibraryBackupIndex().record(TEST_USER.id, [
       {
@@ -506,9 +490,7 @@ describe('environment entity routes', () => {
       },
     ]);
 
-    const removed = await app.handle(
-      new Request('http://localhost/environments/cache-box', jsonRequest('DELETE'))
-    );
+    const removed = await app.handle(jsonRequest('/environments/cache-box', 'DELETE'));
 
     expect(removed.status).toBe(200);
     expect(await createLibraryBackupIndex().list(TEST_USER.id)).toEqual([]);
@@ -517,15 +499,12 @@ describe('environment entity routes', () => {
   it('validates transport config on create and update', async () => {
     const { app, repository } = createTestApp();
     const invalidCreate = await app.handle(
-      new Request(
-        'http://localhost/environments',
-        jsonRequest('POST', {
-          id: 'unsafe',
-          name: 'Unsafe',
-          transportKind: 'stdio',
-          config: { command: 'sh -c arbitrary' },
-        })
-      )
+      jsonRequest('/environments', 'POST', {
+        id: 'unsafe',
+        name: 'Unsafe',
+        transportKind: 'stdio',
+        config: { command: 'sh -c arbitrary' },
+      })
     );
     expect(invalidCreate.status).toBe(422);
 
@@ -538,9 +517,7 @@ describe('environment entity routes', () => {
       enabled: true,
     });
     const invalidUpdate: UpdateEnvironmentRecord = { config: { command: 'unsafe' } };
-    const update = await app.handle(
-      new Request('http://localhost/environments/safe', jsonRequest('PUT', invalidUpdate))
-    );
+    const update = await app.handle(jsonRequest('/environments/safe', 'PUT', invalidUpdate));
     expect(update.status).toBe(400);
     expect(await update.json()).toMatchObject({ code: 'VALIDATION' });
   });
@@ -548,22 +525,15 @@ describe('environment entity routes', () => {
   it('keeps Local virtual and immutable', async () => {
     const { app } = createTestApp();
     const create = await app.handle(
-      new Request(
-        'http://localhost/environments',
-        jsonRequest('POST', {
-          id: 'local',
-          name: 'Replacement',
-          transportKind: 'stdio',
-          config: {},
-        })
-      )
+      jsonRequest('/environments', 'POST', {
+        id: 'local',
+        name: 'Replacement',
+        transportKind: 'stdio',
+        config: {},
+      })
     );
-    const disable = await app.handle(
-      new Request('http://localhost/environments/local', jsonRequest('PUT', { enabled: false }))
-    );
-    const remove = await app.handle(
-      new Request('http://localhost/environments/local', jsonRequest('DELETE'))
-    );
+    const disable = await app.handle(jsonRequest('/environments/local', 'PUT', { enabled: false }));
+    const remove = await app.handle(jsonRequest('/environments/local', 'DELETE'));
 
     expect(create.status).toBe(409);
     expect(disable.status).toBe(409);
@@ -587,9 +557,7 @@ describe('environment entity routes', () => {
       environmentId: 'active-box',
     });
 
-    const response = await app.handle(
-      new Request('http://localhost/environments/active-box', jsonRequest('DELETE'))
-    );
+    const response = await app.handle(jsonRequest('/environments/active-box', 'DELETE'));
 
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
@@ -634,20 +602,15 @@ describe('environment entity routes', () => {
       transportKind: 'stdio',
       config: { binaryPath: '/opt/mango-runtime' },
     };
-    await app.handle(new Request('http://localhost/environments', jsonRequest('POST', createBody)));
-    const connected = await app.handle(
-      new Request('http://localhost/environments/repoint-box/connect', jsonRequest('POST'))
-    );
+    await app.handle(jsonRequest('/environments', 'POST', createBody));
+    const connected = await app.handle(jsonRequest('/environments/repoint-box/connect', 'POST'));
     expect(connected.status).toBe(200);
     expect(manager.getStatus(TEST_USER.id, 'repoint-box').state).toBe('connected');
 
     const repointed = await app.handle(
-      new Request(
-        'http://localhost/environments/repoint-box',
-        jsonRequest('PUT', {
-          config: { binaryPath: '/opt/other-runtime' },
-        } satisfies UpdateEnvironmentBody)
-      )
+      jsonRequest('/environments/repoint-box', 'PUT', {
+        config: { binaryPath: '/opt/other-runtime' },
+      } satisfies UpdateEnvironmentBody)
     );
 
     // Otherwise the response advertises the new binary while every tool call
@@ -690,25 +653,17 @@ describe('environment entity routes', () => {
     });
 
     await app.handle(
-      new Request(
-        'http://localhost/environments',
-        jsonRequest('POST', {
-          id: 'stable-box',
-          name: 'Stable box',
-          transportKind: 'stdio',
-          config: { binaryPath: '/opt/mango-runtime' },
-        } satisfies CreateEnvironmentBody)
-      )
+      jsonRequest('/environments', 'POST', {
+        id: 'stable-box',
+        name: 'Stable box',
+        transportKind: 'stdio',
+        config: { binaryPath: '/opt/mango-runtime' },
+      } satisfies CreateEnvironmentBody)
     );
-    await app.handle(
-      new Request('http://localhost/environments/stable-box/connect', jsonRequest('POST'))
-    );
+    await app.handle(jsonRequest('/environments/stable-box/connect', 'POST'));
 
     const rejected = await app.handle(
-      new Request(
-        'http://localhost/environments/stable-box',
-        jsonRequest('PUT', { config: { binaryPath: 42 } })
-      )
+      jsonRequest('/environments/stable-box', 'PUT', { config: { binaryPath: 42 } })
     );
 
     expect(rejected.status).toBe(400);
@@ -727,9 +682,7 @@ describe('environment entity routes', () => {
       enabled: true,
     });
 
-    const response = await app.handle(
-      new Request('http://localhost/environments/future/connect', jsonRequest('POST'))
-    );
+    const response = await app.handle(jsonRequest('/environments/future/connect', 'POST'));
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body).toMatchObject({
@@ -761,9 +714,7 @@ describe('environment entity routes', () => {
       enabled: true,
     });
 
-    const response = await app.handle(
-      new Request('http://localhost/environments/cold-image/connect', jsonRequest('POST'))
-    );
+    const response = await app.handle(jsonRequest('/environments/cold-image/connect', 'POST'));
 
     expect(response.status).toBe(200);
     expect((await response.json()) as Environment).toMatchObject({
@@ -772,9 +723,7 @@ describe('environment entity routes', () => {
     expect(manager.getStatus(TEST_USER.id, 'cold-image').pullingImage).toBe(true);
 
     // And the download is owned rather than abandoned: disconnecting stops it.
-    await app.handle(
-      new Request('http://localhost/environments/cold-image/disconnect', jsonRequest('POST'))
-    );
+    await app.handle(jsonRequest('/environments/cold-image/disconnect', 'POST'));
     expect(cancelled?.aborted).toBe(true);
   });
 
@@ -796,9 +745,7 @@ describe('environment entity routes', () => {
       enabled: true,
     });
 
-    const response = await app.handle(
-      new Request('http://localhost/environments/vanishing/connect', jsonRequest('POST'))
-    );
+    const response = await app.handle(jsonRequest('/environments/vanishing/connect', 'POST'));
 
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ code: 'NOT_FOUND' });
@@ -812,23 +759,15 @@ describe('environment entity routes', () => {
     const { app } = createTestApp();
 
     await app.handle(
-      new Request(
-        'http://localhost/environments',
-        jsonRequest('POST', {
-          id: 'event-box',
-          name: 'Event box',
-          transportKind: 'stdio',
-          config: {},
-        })
-      )
+      jsonRequest('/environments', 'POST', {
+        id: 'event-box',
+        name: 'Event box',
+        transportKind: 'stdio',
+        config: {},
+      })
     );
-    await app.handle(
-      new Request(
-        'http://localhost/environments/event-box',
-        jsonRequest('PUT', { name: 'Renamed box' })
-      )
-    );
-    await app.handle(new Request('http://localhost/environments/event-box', jsonRequest('DELETE')));
+    await app.handle(jsonRequest('/environments/event-box', 'PUT', { name: 'Renamed box' }));
+    await app.handle(jsonRequest('/environments/event-box', 'DELETE'));
 
     expect(events).toEqual(['environments', 'environments', 'environments']);
   });
@@ -932,10 +871,7 @@ describe('environment entity routes', () => {
     });
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-install/runtime/install',
-        jsonRequest('POST', { action: 'install' })
-      )
+      jsonRequest('/environments/wsl-install/runtime/install', 'POST', { action: 'install' })
     );
     expect(started.status).toBe(200);
     const { runId } = (await started.json()) as { runId: string };
@@ -992,10 +928,9 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'wsl-connected-upgrade');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-connected-upgrade/runtime/install',
-        jsonRequest('POST', { action: 'upgrade' })
-      )
+      jsonRequest('/environments/wsl-connected-upgrade/runtime/install', 'POST', {
+        action: 'upgrade',
+      })
     );
     expect(started.status).toBe(200);
     const { runId } = (await started.json()) as { runId: string };
@@ -1066,10 +1001,9 @@ describe('environment entity routes', () => {
       await manager.refreshManifest(TEST_USER.id, 'wsl-staged-download');
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-staged-download/runtime/install',
-          jsonRequest('POST', { action: 'download' })
-        )
+        jsonRequest('/environments/wsl-staged-download/runtime/install', 'POST', {
+          action: 'download',
+        })
       );
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -1153,10 +1087,9 @@ describe('environment entity routes', () => {
       await manager.refreshManifest(TEST_USER.id, 'wsl-staged-download-archive');
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-staged-download-archive/runtime/install',
-          jsonRequest('POST', { action: 'download' })
-        )
+        jsonRequest('/environments/wsl-staged-download-archive/runtime/install', 'POST', {
+          action: 'download',
+        })
       );
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -1256,10 +1189,9 @@ describe('environment entity routes', () => {
       let body = '';
       const logged = await new DiagnosticWarnCapture().during(async () => {
         const started = await app.handle(
-          new Request(
-            'http://localhost/environments/wsl-staged-download-cache-failure/runtime/install',
-            jsonRequest('POST', { action: 'download' })
-          )
+          jsonRequest('/environments/wsl-staged-download-cache-failure/runtime/install', 'POST', {
+            action: 'download',
+          })
         );
         expect(started.status).toBe(200);
         const { runId } = (await started.json()) as { runId: string };
@@ -1350,10 +1282,9 @@ describe('environment entity routes', () => {
       await manager.refreshManifest(TEST_USER.id, 'wsl-cancel-download');
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-cancel-download/runtime/install',
-          jsonRequest('POST', { action: 'download' })
-        )
+        jsonRequest('/environments/wsl-cancel-download/runtime/install', 'POST', {
+          action: 'download',
+        })
       );
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -1362,10 +1293,7 @@ describe('environment entity routes', () => {
       );
 
       const cancelled = await app.handle(
-        new Request(
-          `http://localhost/environments/wsl-cancel-download/runtime/runs/${runId}/cancel`,
-          jsonRequest('POST')
-        )
+        jsonRequest(`/environments/wsl-cancel-download/runtime/runs/${runId}/cancel`, 'POST')
       );
       expect(cancelled.status).toBe(200);
       expect(await log.text()).toContain('"status":"cancelled"');
@@ -1440,19 +1368,17 @@ describe('environment entity routes', () => {
       await manager.refreshManifest(TEST_USER.id, 'wsl-download-lock');
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-download-lock/runtime/install',
-          jsonRequest('POST', { action: 'download' })
-        )
+        jsonRequest('/environments/wsl-download-lock/runtime/install', 'POST', {
+          action: 'download',
+        })
       );
       expect(started.status).toBe(200);
 
       // A second run of any kind is still refused: one run owns the stream.
       const second = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-download-lock/runtime/install',
-          jsonRequest('POST', { action: 'install' })
-        )
+        jsonRequest('/environments/wsl-download-lock/runtime/install', 'POST', {
+          action: 'install',
+        })
       );
       expect(second.status).toBe(409);
       expect(await second.json()).toMatchObject({
@@ -1460,19 +1386,16 @@ describe('environment entity routes', () => {
       });
 
       const renamed = await app.handle(
-        new Request(
-          'http://localhost/environments/wsl-download-lock',
-          jsonRequest('PUT', { name: 'Renamed mid-download' } satisfies UpdateEnvironmentBody)
-        )
+        jsonRequest('/environments/wsl-download-lock', 'PUT', {
+          name: 'Renamed mid-download',
+        } satisfies UpdateEnvironmentBody)
       );
       expect(renamed.status).toBe(200);
       expect((await renamed.json()) as Environment).toMatchObject({
         name: 'Renamed mid-download',
       });
 
-      const removed = await app.handle(
-        new Request('http://localhost/environments/wsl-download-lock', jsonRequest('DELETE'))
-      );
+      const removed = await app.handle(jsonRequest('/environments/wsl-download-lock', 'DELETE'));
       expect(removed.status).toBe(200);
       // Deleted, and the run that was streaming about it stopped with it.
       expect(sawSignal?.aborted).toBe(true);
@@ -1534,36 +1457,27 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'wsl-install-lock');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-install-lock/runtime/install',
-        jsonRequest('POST', { action: 'install' })
-      )
+      jsonRequest('/environments/wsl-install-lock/runtime/install', 'POST', { action: 'install' })
     );
     expect(started.status).toBe(200);
     const { runId } = (await started.json()) as { runId: string };
 
     const renamed = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-install-lock',
-        jsonRequest('PUT', { name: 'Renamed mid-install' } satisfies UpdateEnvironmentBody)
-      )
+      jsonRequest('/environments/wsl-install-lock', 'PUT', {
+        name: 'Renamed mid-install',
+      } satisfies UpdateEnvironmentBody)
     );
     expect(renamed.status).toBe(409);
     expect(await renamed.json()).toMatchObject({
       error: expect.stringContaining('runtime install in progress'),
     });
 
-    const removed = await app.handle(
-      new Request('http://localhost/environments/wsl-install-lock', jsonRequest('DELETE'))
-    );
+    const removed = await app.handle(jsonRequest('/environments/wsl-install-lock', 'DELETE'));
     expect(removed.status).toBe(409);
     expect(await repository.find(TEST_USER.id, 'wsl-install-lock')).not.toBeNull();
 
     await app.handle(
-      new Request(
-        `http://localhost/environments/wsl-install-lock/runtime/runs/${runId}/cancel`,
-        jsonRequest('POST')
-      )
+      jsonRequest(`/environments/wsl-install-lock/runtime/runs/${runId}/cancel`, 'POST')
     );
     await manager.closeAll();
   });
@@ -1747,10 +1661,7 @@ describe('environment entity routes', () => {
       expect(reportedPlatformId).toBeDefined();
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/http-live-update/runtime/install',
-          jsonRequest('POST', { action: 'upgrade' })
-        )
+        jsonRequest('/environments/http-live-update/runtime/install', 'POST', { action: 'upgrade' })
       );
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -1774,10 +1685,7 @@ describe('environment entity routes', () => {
       );
 
       const cancelled = await app.handle(
-        new Request(
-          `http://localhost/environments/http-live-update/runtime/runs/${runId}/cancel`,
-          jsonRequest('POST')
-        )
+        jsonRequest(`/environments/http-live-update/runtime/runs/${runId}/cancel`, 'POST')
       );
       expect(cancelled.status).toBe(200);
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
@@ -1863,10 +1771,9 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'http-stalled-update');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/http-stalled-update/runtime/install',
-        jsonRequest('POST', { action: 'upgrade' })
-      )
+      jsonRequest('/environments/http-stalled-update/runtime/install', 'POST', {
+        action: 'upgrade',
+      })
     );
     const { runId } = (await started.json()) as { runId: string };
     const log = await app.handle(
@@ -1876,10 +1783,7 @@ describe('environment entity routes', () => {
     await reachedTransfer;
 
     const cancelled = await app.handle(
-      new Request(
-        `http://localhost/environments/http-stalled-update/runtime/runs/${runId}/cancel`,
-        jsonRequest('POST')
-      )
+      jsonRequest(`/environments/http-stalled-update/runtime/runs/${runId}/cancel`, 'POST')
     );
     expect(cancelled.status).toBe(200);
     releaseWrite?.();
@@ -1988,10 +1892,9 @@ describe('environment entity routes', () => {
       await manager.refreshManifest(TEST_USER.id, 'http-denied-update');
 
       const started = await app.handle(
-        new Request(
-          'http://localhost/environments/http-denied-update/runtime/install',
-          jsonRequest('POST', { action: 'upgrade' })
-        )
+        jsonRequest('/environments/http-denied-update/runtime/install', 'POST', {
+          action: 'upgrade',
+        })
       );
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -2060,10 +1963,9 @@ describe('environment entity routes', () => {
       let body = '';
       const logged = await new DiagnosticWarnCapture().during(async () => {
         const started = await app.handle(
-          new Request(
-            'http://localhost/environments/http-refused-update/runtime/install',
-            jsonRequest('POST', { action: 'upgrade' })
-          )
+          jsonRequest('/environments/http-refused-update/runtime/install', 'POST', {
+            action: 'upgrade',
+          })
         );
         expect(started.status).toBe(200);
         const { runId } = (await started.json()) as { runId: string };
@@ -2170,10 +2072,9 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'http-supervised-update');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/http-supervised-update/runtime/install',
-        jsonRequest('POST', { action: 'upgrade' })
-      )
+      jsonRequest('/environments/http-supervised-update/runtime/install', 'POST', {
+        action: 'upgrade',
+      })
     );
     const { runId } = (await started.json()) as { runId: string };
     const log = await app.handle(
@@ -2264,10 +2165,9 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'http-restart-interval');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/http-restart-interval/runtime/install',
-        jsonRequest('POST', { action: 'upgrade' })
-      )
+      jsonRequest('/environments/http-restart-interval/runtime/install', 'POST', {
+        action: 'upgrade',
+      })
     );
     const { runId } = (await started.json()) as { runId: string };
     const log = await app.handle(
@@ -2344,10 +2244,9 @@ describe('environment entity routes', () => {
     await manager.refreshManifest(TEST_USER.id, 'http-cancelled-update');
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/http-cancelled-update/runtime/install',
-        jsonRequest('POST', { action: 'upgrade' })
-      )
+      jsonRequest('/environments/http-cancelled-update/runtime/install', 'POST', {
+        action: 'upgrade',
+      })
     );
     const { runId } = (await started.json()) as { runId: string };
     const log = await app.handle(
@@ -2369,10 +2268,7 @@ describe('environment entity routes', () => {
     };
 
     const cancelled = await app.handle(
-      new Request(
-        `http://localhost/environments/http-cancelled-update/runtime/runs/${runId}/cancel`,
-        jsonRequest('POST')
-      )
+      jsonRequest(`/environments/http-cancelled-update/runtime/runs/${runId}/cancel`, 'POST')
     );
     expect(cancelled.status).toBe(200);
     expect(await logBody).toContain('"status":"cancelled"');
@@ -2423,19 +2319,13 @@ describe('environment entity routes', () => {
     });
 
     const started = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-cancel/runtime/install',
-        jsonRequest('POST', { action: 'install' })
-      )
+      jsonRequest('/environments/wsl-cancel/runtime/install', 'POST', { action: 'install' })
     );
     expect(started.status).toBe(200);
     const { runId } = (await started.json()) as { runId: string };
 
     const cancelled = await app.handle(
-      new Request(
-        `http://localhost/environments/wsl-cancel/runtime/runs/${runId}/cancel`,
-        jsonRequest('POST')
-      )
+      jsonRequest(`/environments/wsl-cancel/runtime/runs/${runId}/cancel`, 'POST')
     );
     expect(cancelled.status).toBe(200);
     expect(await cancelled.json()).toEqual({ runId, cancellationRequested: true });
@@ -2455,18 +2345,12 @@ describe('environment entity routes', () => {
     });
 
     const local = await app.handle(
-      new Request(
-        'http://localhost/environments/local/runtime/install',
-        jsonRequest('POST', { action: 'install' })
-      )
+      jsonRequest('/environments/local/runtime/install', 'POST', { action: 'install' })
     );
     expect(local.status).toBe(409);
 
     const stdio = await app.handle(
-      new Request(
-        'http://localhost/environments/stdio-box/runtime/install',
-        jsonRequest('POST', { action: 'install' })
-      )
+      jsonRequest('/environments/stdio-box/runtime/install', 'POST', { action: 'install' })
     );
     expect(stdio.status).toBe(409);
   });
@@ -2490,26 +2374,18 @@ describe('environment entity routes', () => {
       });
     }
 
-    const kept = await app.handle(
-      new Request('http://localhost/environments/wsl-keep', jsonRequest('DELETE'))
-    );
+    const kept = await app.handle(jsonRequest('/environments/wsl-keep', 'DELETE'));
     expect(kept.status).toBe(200);
     expect(removed).toEqual([]);
 
     const wiped = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-wipe?removeRuntime=true',
-        jsonRequest('DELETE')
-      )
+      jsonRequest('/environments/wsl-wipe?removeRuntime=true', 'DELETE')
     );
     expect(wiped.status).toBe(200);
     expect(removed).toEqual(['wsl-wipe']);
 
     const missing = await app.handle(
-      new Request(
-        'http://localhost/environments/missing-env?removeRuntime=true',
-        jsonRequest('DELETE')
-      )
+      jsonRequest('/environments/missing-env?removeRuntime=true', 'DELETE')
     );
     expect(missing.status).toBe(404);
     expect(removed).toEqual(['wsl-wipe']);
@@ -2529,10 +2405,7 @@ describe('environment entity routes', () => {
     });
 
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-fail?removeRuntime=true',
-        jsonRequest('DELETE')
-      )
+      jsonRequest('/environments/wsl-fail?removeRuntime=true', 'DELETE')
     );
 
     expect(response.status).toBe(503);
@@ -2574,10 +2447,7 @@ describe('environment entity routes', () => {
     };
 
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/wsl-referenced?removeRuntime=true',
-        jsonRequest('DELETE')
-      )
+      jsonRequest('/environments/wsl-referenced?removeRuntime=true', 'DELETE')
     );
 
     expect(response.status).toBe(409);

@@ -12,20 +12,13 @@ import { getDb } from '../../../src/db/database';
 import { toolIdentityRoutes } from '../../../src/modules/tool-identity/http/tool-identity-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 
 // The in-memory database is shared across the process, so each test gets a
 // fresh user id rather than trying to clean up after the previous one.
 let userSeq = 0;
 let testUser: { id: string; name: string; email: string };
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 function mountApp() {
   const { app, restore } = createAuthenticatedApiTestApp(

@@ -28,6 +28,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import {
   FAKE_TERMINAL_MANIFEST,
   FakeTerminalRuntimeClient,
@@ -42,14 +43,6 @@ interface TestUser {
 
 let userSeq = 0;
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 function freshUser(prefix: string): TestUser {
   userSeq += 1;

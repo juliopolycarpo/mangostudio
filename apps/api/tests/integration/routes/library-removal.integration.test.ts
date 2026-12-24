@@ -28,6 +28,7 @@ import {
   describeLocation,
 } from '../../../src/modules/library/infrastructure/location-probe';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { refuseLibraryRemove } from '../../support/mocks/refusing-library-runtime';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -182,14 +183,6 @@ function harness(service: Partial<RemovalRouteService>) {
   );
   authRestores.push(restore);
   return app;
-}
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
 }
 
 beforeEach(() => {
