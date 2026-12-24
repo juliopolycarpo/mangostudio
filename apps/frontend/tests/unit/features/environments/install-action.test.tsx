@@ -10,8 +10,11 @@ import { beforeEach, describe, expect, it, jest } from 'bun:test';
 import type { InstallStreamEvent } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 
-import { InstallAction } from '../../../../src/features/environments/components/InstallAction';
+import { InstallAction as InstallButton } from '../../../../src/features/environments/components/InstallAction';
+import { InstallPanel } from '../../../../src/features/environments/components/InstallPanel';
+import { InstallScope } from '../../../../src/features/environments/components/InstallScope';
 import { render, screen, waitFor } from '../../../support/harness/render';
 import { installRecipe } from './fixtures';
 
@@ -37,6 +40,16 @@ const NODE_RECIPE = installRecipe({
 });
 
 const CHAIN_LABEL = 'Install nvm, then Node.js';
+
+/** The button with the scope and the panel every card gives it. */
+function InstallAction(props: ComponentProps<typeof InstallButton>) {
+  return (
+    <InstallScope>
+      <InstallButton {...props} />
+      <InstallPanel />
+    </InstallScope>
+  );
+}
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {

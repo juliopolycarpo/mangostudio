@@ -10,6 +10,10 @@
  * against the server immediately before it runs, because a step's argv and its
  * requirements are only knowable once the step before it has landed — nvm's
  * directory does not exist while nvm is still being installed.
+ *
+ * The environments queries are refreshed once, when the flow stops for whatever
+ * reason. Nothing between two steps reads them: the steps are fixed when the
+ * chain begins, and the server probes the machine itself for each one.
  */
 
 import type {
@@ -18,7 +22,7 @@ import type {
   InstallRecipePreview,
 } from '@mangostudio/shared/environments';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { cancelInstall, prepareInstall, startInstall } from '../api';
 import type { InstallChainStep } from '../install-chain';
@@ -36,7 +40,7 @@ export interface InstallChainProgress {
   readonly runId: string | null;
 }
 
-export type InstallFlowState =
+type InstallFlowState =
   | { readonly step: 'idle' }
   | { readonly step: 'preparing'; readonly chain: InstallChainProgress }
   | {
@@ -59,6 +63,17 @@ export type InstallFlowState =
     }
   | { readonly step: 'error'; readonly recipe: InstallRecipePreview };
 
+export interface InstallFlow {
+  readonly state: InstallFlowState;
+  /** A request, a decision or a run is pending, so nothing else may begin. */
+  readonly isActive: boolean;
+  readonly begin: (steps: readonly InstallChainStep[]) => Promise<void>;
+  readonly confirm: () => Promise<void>;
+  readonly cancel: () => Promise<void>;
+  readonly complete: (exit: InstallExitEvent) => void;
+  readonly dismiss: () => void;
+}
+
 /**
  * A finished chain that never reached its target: the step it stopped on is not
  * the last one, so the steps after it never ran. Read from the chain rather than
@@ -68,7 +83,8 @@ export function chainStopped(chain: InstallChainProgress): boolean {
   return chain.index < chain.steps.length - 1;
 }
 
-function targetOf(steps: readonly InstallChainStep[]): InstallRecipePreview {
+/** What the chain is for: the recipe of its last step. */
+export function chainTarget(steps: readonly InstallChainStep[]): InstallRecipePreview {
   const last = steps.at(-1);
   if (!last) throw new Error('An install chain needs at least one step.');
   return last.recipe;
@@ -83,7 +99,7 @@ function targetOf(steps: readonly InstallChainStep[]): InstallRecipePreview {
  * every later step's requirements are what the steps before it install.
  */
 function chainRefusal(steps: readonly InstallChainStep[]): InstallRecipePreview | null {
-  const target = targetOf(steps);
+  const target = chainTarget(steps);
   if (!target.guard.allowed) return target;
   const unsupported = steps.find((step) => !step.recipe.supported);
   if (unsupported) return unsupported.recipe;
@@ -92,19 +108,42 @@ function chainRefusal(steps: readonly InstallChainStep[]): InstallRecipePreview 
   return null;
 }
 
-export function useInstallFlow(environmentId?: string) {
+export function useInstallFlow(environmentId?: string): InstallFlow {
   const queryClient = useQueryClient();
   const [state, setState] = useState<InstallFlowState>({ step: 'idle' });
   const requestIdRef = useRef(0);
+  /** A run has started since the last refresh, so the cached answers are out of date. */
+  const refreshOwedRef = useRef(false);
+  const mountedRef = useRef(false);
 
-  const invalidate = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: environmentKeys.all });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+      if (!refreshOwedRef.current) return;
+      refreshOwedRef.current = false;
+      // Only marked stale: the cards that show these answers are leaving too, and
+      // read them again when they come back.
+      void queryClient.invalidateQueries({ queryKey: environmentKeys.all, refetchType: 'none' });
+    };
   }, [queryClient]);
+
+  /** Every way a flow stops while on screen goes through here, so none skips the refresh. */
+  const stop = useCallback(
+    (outcome: InstallFlowState) => {
+      setState(outcome);
+      if (!refreshOwedRef.current) return;
+      refreshOwedRef.current = false;
+      void queryClient.invalidateQueries({ queryKey: environmentKeys.all });
+    },
+    [queryClient]
+  );
 
   const dismiss = useCallback(() => {
     requestIdRef.current += 1;
-    setState({ step: 'idle' });
-  }, []);
+    stop({ step: 'idle' });
+  }, [stop]);
 
   /**
    * Prepares one step so the confirmation can show the exact argv the server
@@ -123,12 +162,12 @@ export function useInstallFlow(environmentId?: string) {
       });
       if (requestIdRef.current !== requestId) return null;
       if (result.outcome === 'refused') {
-        setState({ step: 'refused', recipe: result.recipe, message: result.message });
+        stop({ step: 'refused', recipe: result.recipe, message: result.message });
         return null;
       }
       return result.preparation;
     },
-    [environmentId]
+    [environmentId, stop]
   );
 
   const startStep = useCallback(
@@ -145,14 +184,23 @@ export function useInstallFlow(environmentId?: string) {
         ...(environmentId && { environmentId }),
         ...(preparation.preparationId && { preparationId: preparation.preparationId }),
       });
-      if (requestIdRef.current !== requestId) return;
-      if (result.outcome === 'refused') {
-        setState({ step: 'refused', recipe: result.recipe, message: result.message });
+      if (requestIdRef.current !== requestId) {
+        // Closed while the request was on its way: the run must not go on with
+        // nothing on screen to show it. Leaving the screen is not a cancel, and
+        // an attached run belongs to whoever started it.
+        if (mountedRef.current && result.outcome === 'started' && !result.run.attached) {
+          await cancelInstall(result.run.runId);
+        }
         return;
       }
+      if (result.outcome === 'refused') {
+        stop({ step: 'refused', recipe: result.recipe, message: result.message });
+        return;
+      }
+      refreshOwedRef.current = true;
       setState({ step: 'running', chain: { ...chain, runId: result.run.runId } });
     },
-    [environmentId]
+    [environmentId, stop]
   );
 
   /**
@@ -170,10 +218,10 @@ export function useInstallFlow(environmentId?: string) {
         await action();
       } catch {
         if (requestIdRef.current !== requestId) return;
-        setState({ step: 'error', recipe: targetOf(steps) });
+        stop({ step: 'error', recipe: chainTarget(steps) });
       }
     },
-    []
+    [stop]
   );
 
   /**
@@ -242,29 +290,33 @@ export function useInstallFlow(environmentId?: string) {
   }, [state]);
 
   /**
-   * Called when the stream reports its exit: the probe results land here, and
-   * so does the decision to run the next step.
+   * Called when the stream reports its exit: the decision to run the next step.
    *
    * Only a success continues the chain. Installing Node on top of an nvm that
    * failed would fail too — with a worse message than the one already on
    * screen — so a step that did not succeed ends the run.
    */
   const complete = useCallback(
-    async (exit: InstallExitEvent) => {
-      const current = state;
-      await invalidate();
-      if (current.step !== 'running') return;
-      const { chain } = current;
+    (exit: InstallExitEvent) => {
+      if (state.step !== 'running') return;
+      const { chain } = state;
       if (exit.status === 'succeeded' && chainStopped(chain)) {
-        await advance(chain);
+        void advance(chain);
         return;
       }
-      setState((previous) =>
-        previous.step === 'running' ? { step: 'finished', chain: previous.chain } : previous
-      );
+      stop({ step: 'finished', chain });
     },
-    [advance, invalidate, state]
+    [advance, state, stop]
   );
 
-  return { state, begin, confirm, cancel, complete, dismiss };
+  const isActive =
+    state.step === 'preparing' ||
+    state.step === 'confirming' ||
+    state.step === 'starting' ||
+    state.step === 'running';
+
+  return useMemo(
+    () => ({ state, isActive, begin, confirm, cancel, complete, dismiss }),
+    [state, isActive, begin, confirm, cancel, complete, dismiss]
+  );
 }
