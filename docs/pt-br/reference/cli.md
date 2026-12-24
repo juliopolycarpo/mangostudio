@@ -68,7 +68,12 @@ sessão para checar o `allowInstalls` de um ambiente pareado — e `--version`
 para receitas que aceitam uma versão do Node. Saem com `0` em sucesso, `1` se
 a execução terminar em qualquer status diferente de `succeeded`, e `2` quando
 a receita nunca chega a rodar (bloqueada, não suportada, faltando um
-pré-requisito, ou somente-cópia).
+pré-requisito, ou somente-cópia). Com `--json`, a saída padrão traz só o
+registro final da execução; a prévia e o log do instalador vão para a saída de
+erro.
+
+`env install`, `env update` e `env toolchain` funcionam antes do primeiro
+`serve`: criam ou atualizam o banco de dados com a mesma trava que o hub usa.
 
 `upgrade` descobre primeiro **quem instalou o binário** (marcador do launcher
 npm/Cargo, depois o `install-origin.json` na raiz de versões, depois o caminho

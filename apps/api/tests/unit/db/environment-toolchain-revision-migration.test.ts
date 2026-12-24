@@ -11,7 +11,7 @@ import { acquireCaptureLock } from '../../../src/backup/capture-lock';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import type { Database } from '../../../src/db/types';
-import { prepareToolchainDatabase } from '../../../src/server/migrations';
+import { prepareCliDatabase } from '../../../src/server/migrations';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 it.each(['fresh', 'interrupted'] as const)(
@@ -105,7 +105,7 @@ it('leaves schema 061 in place while the Hub owns the database and upgrades afte
     try {
       const release = await acquireCaptureLock(path);
       try {
-        await expect(prepareToolchainDatabase(db, path)).rejects.toThrow(
+        await expect(prepareCliDatabase(db, path)).rejects.toThrow(
           /^The database needs an upgrade\. Stop the Hub.*User data is already in use/
         );
         const tables = await db.introspection.getTables();
@@ -115,7 +115,7 @@ it('leaves schema 061 in place while the Hub owns the database and upgrades afte
         await release();
       }
 
-      await prepareToolchainDatabase(db, path);
+      await prepareCliDatabase(db, path);
       const migrator = new Migrator({
         db,
         provider: { getMigrations: () => Promise.resolve(allMigrations) },
@@ -127,7 +127,7 @@ it('leaves schema 061 in place while the Hub owns the database and upgrades afte
 
       const releaseUpgraded = await acquireCaptureLock(path);
       try {
-        await expect(prepareToolchainDatabase(db, path)).resolves.toBeUndefined();
+        await expect(prepareCliDatabase(db, path)).resolves.toBeUndefined();
       } finally {
         await releaseUpgraded();
       }

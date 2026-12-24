@@ -247,6 +247,29 @@ describe('parseEnvArgs', () => {
     );
   });
 
+  it('rejects an option the subcommand would ignore, naming the ones it takes', () => {
+    const refusals = [
+      ['runtimes', '--environment', 'nope'],
+      ['agents', '--user', 'me@x.io'],
+      ['--version', '22'],
+      ['toolchain', '--version', '22'],
+    ].map((args) => {
+      try {
+        parseEnvArgs(args);
+        return 'accepted';
+      } catch (error) {
+        return error instanceof CliError ? error.message : String(error);
+      }
+    });
+
+    expect(refusals).toEqual([
+      'env runtimes does not use --environment. Its options are: --json.',
+      'env agents does not use --user. Its options are: --json.',
+      'env does not use --version. Its options are: --json.',
+      'env toolchain does not use --version. Its options are: --environment, --user, --json.',
+    ]);
+  });
+
   it('requires a value for --environment and --version', () => {
     expect(() => parseEnvArgs(['install', 'bun.install.official', '--environment'])).toThrow(
       /Missing value for env --environment/
@@ -509,7 +532,7 @@ describe('runEnvInstall', () => {
     expect(lines.join('\n')).toContain('rm -rf ~/.local/bin/codex');
   });
 
-  it('prints the final run row with --json', async () => {
+  it('writes only the final run row to stdout with --json, and the progress to stderr', async () => {
     const service = new FakeInstallService();
     service.prepareImpl = () =>
       Promise.resolve({
@@ -518,7 +541,9 @@ describe('runEnvInstall', () => {
         recipe: recipePreview({ id: 'bun.update', action: 'update' }),
       });
     service.startImpl = () => Promise.resolve({ runId: 'run-3', attached: false });
-    service.streamEvents = succeedAfter();
+    service.streamEvents = succeedAfter([
+      { type: 'log', stream: 'stdout', line: 'downloading', done: false },
+    ]);
     service.runs = [
       {
         id: 'run-3',
@@ -533,13 +558,17 @@ describe('runEnvInstall', () => {
     ];
 
     const lines: string[] = [];
+    const errorLines: string[] = [];
     const code = await runEnvInstall({ subcommand: 'update', recipeId: 'bun.update', json: true }, {
       service,
       log: (line) => lines.push(line),
+      logError: (line) => errorLines.push(line),
     } as Partial<EnvInstallDeps>);
 
     expect(code).toBe(0);
-    expect(JSON.parse(lines.at(-1) ?? '{}')).toMatchObject({ id: 'run-3', status: 'succeeded' });
+    expect(JSON.parse(lines.join('\n'))).toMatchObject({ id: 'run-3', status: 'succeeded' });
+    expect(errorLines).toContain('recipe     bun.update');
+    expect(errorLines).toContain('downloading');
   });
 
   it('maps --version to a node-version input, defaulting to lts when omitted', async () => {
@@ -705,17 +734,11 @@ describe('runEnvToolchain', () => {
     });
   });
 
-  it('prepares the schema before resolving the account for a remote path pin', async () => {
+  it('prepares the schema before resolving the account', async () => {
     const service = new FakeToolchainService(['/opt/node/bin/node']);
     let prepared = false;
     await runEnvToolchain(
-      {
-        subcommand: 'toolchain',
-        runtime: 'node',
-        choice: '/opt/node/bin/node',
-        environmentId: 'dev-box',
-        json: true,
-      },
+      { subcommand: 'toolchain', runtime: 'node', choice: '/opt/node/bin/node', json: true },
       {
         ...deps(service, []),
         prepareDatabase: () => {

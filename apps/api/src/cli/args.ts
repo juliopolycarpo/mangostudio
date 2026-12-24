@@ -420,6 +420,31 @@ const ENV_VALUE_FLAGS = {
 
 type EnvValueFlag = keyof typeof ENV_VALUE_FLAGS;
 
+/** The value options each subcommand uses. The read-only reports always describe this machine. */
+const ENV_SUBCOMMAND_FLAGS = new Map<string | undefined, readonly EnvValueFlag[]>([
+  [undefined, []],
+  ['runtimes', []],
+  ['agents', []],
+  ['install', ['--environment', '--version', '--user']],
+  ['update', ['--environment', '--version', '--user']],
+  ['toolchain', ['--environment', '--user']],
+]);
+
+/** An option that would do nothing must not look like it did something. */
+function rejectUnusedEnvFlags(
+  subcommand: string | undefined,
+  given: readonly EnvValueFlag[]
+): void {
+  const used = ENV_SUBCOMMAND_FLAGS.get(subcommand);
+  // An unknown subcommand gets its own error.
+  if (used === undefined) return;
+  const unused = given.find((flag) => !used.includes(flag));
+  if (unused === undefined) return;
+  const command = subcommand === undefined ? 'env' : `env ${subcommand}`;
+  const accepted = [...used, '--json'].join(', ');
+  throw new CliError(`${command} does not use ${unused}. Its options are: ${accepted}.`);
+}
+
 function isEnvValueFlag(arg: string | undefined): arg is EnvValueFlag {
   return arg !== undefined && arg in ENV_VALUE_FLAGS;
 }
@@ -432,6 +457,7 @@ function isEnvValueFlag(arg: string | undefined): arg is EnvValueFlag {
 export function parseEnvArgs(rest: string[]): EnvArgs {
   let json = false;
   const values: Partial<Record<(typeof ENV_VALUE_FLAGS)[EnvValueFlag], string>> = {};
+  const givenFlags: EnvValueFlag[] = [];
   const positionals: string[] = [];
 
   for (let index = 0; index < rest.length; index += 1) {
@@ -441,12 +467,13 @@ export function parseEnvArgs(rest: string[]): EnvArgs {
       continue;
     }
     const field = isEnvValueFlag(arg) ? ENV_VALUE_FLAGS[arg] : undefined;
-    if (field) {
+    if (field && isEnvValueFlag(arg)) {
       const value = rest[index + 1];
       if (!value || value.startsWith('-')) {
         throw new CliError(`Missing value for env ${arg}`);
       }
       values[field] = value;
+      givenFlags.push(arg);
       index += 1;
       continue;
     }
@@ -458,6 +485,7 @@ export function parseEnvArgs(rest: string[]): EnvArgs {
 
   const { environmentId, version, user } = values;
   const subcommand = positionals[0];
+  rejectUnusedEnvFlags(subcommand, givenFlags);
   if (subcommand === undefined) {
     return { subcommand: null, json };
   }
