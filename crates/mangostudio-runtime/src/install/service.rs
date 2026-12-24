@@ -23,7 +23,6 @@ use crate::commands::toolchain::{self, NativeToolchainFs, ToolchainFs};
 use crate::consent::read::{CONSENT_READ_TIMEOUT, ConsentRead, ConsentReader};
 use crate::consent::source::ConsentSource;
 use crate::ports::audit::{Audit, AuditEntry, Outcome};
-use crate::ports::authorization::consent_denial;
 use crate::ports::exclusivity::EffectClaim;
 use crate::ports::wall_clock::{SystemWallClock, WallClock, epoch_millis};
 use crate::probing::detection::path_env::PathEnv;
@@ -79,14 +78,7 @@ struct SourceConsent(ConsentSource);
 
 impl InstallConsent for SourceConsent {
     fn check(&self) -> Result<(), RemoteError> {
-        if self.0.refresh().shell {
-            return Ok(());
-        }
-        Err(consent_denial(
-            "install.run",
-            &["shell".to_owned()],
-            self.0.slot().as_str(),
-        ))
+        self.0.require("install.run", ["shell"])
     }
 }
 

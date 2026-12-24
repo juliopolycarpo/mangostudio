@@ -773,9 +773,7 @@ struct FreshLaunch {
 
 impl LaunchCheck for FreshLaunch {
     fn check(&self) -> Result<(), RemoteError> {
-        if !self.consent.refresh().shell {
-            return Err(shell_denial("terminal.open", &self.consent));
-        }
+        self.consent.require("terminal.open", ["shell"])?;
         if let Some(cwd) = &self.cwd
             && !std::fs::metadata(cwd).is_ok_and(|metadata| metadata.is_dir())
         {

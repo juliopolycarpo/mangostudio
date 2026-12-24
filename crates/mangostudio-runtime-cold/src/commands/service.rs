@@ -17,7 +17,6 @@ use super::{environment, gh_policy, toolchain};
 use crate::probing::detection::path_env::PathEnv;
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::source::ConsentSource;
-use mangostudio_runtime_core::ports::authorization::consent_denial;
 use mangostudio_runtime_core::registry::Registry;
 use mangostudio_runtime_core::subprocess::{
     DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessRequest, ProcessSpawner,
@@ -142,20 +141,7 @@ struct FreshLaunch {
 
 impl LaunchCheck for FreshLaunch {
     fn check(&self) -> Result<(), RemoteError> {
-        let allow = self.consent.refresh();
-        let missing: Vec<_> = mangostudio_runtime_contract::catalog::capabilities_of(self.method)
-            .expect("registered command belongs to the catalog")
-            .iter()
-            .filter(|capability| !allow.is_granted(capability))
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
-            return Err(consent_denial(
-                self.method,
-                &missing,
-                self.consent.slot().as_str(),
-            ));
-        }
+        self.consent.require_declared(self.method)?;
         if let Some(cwd) = &self.cwd {
             let valid = std::fs::metadata(cwd).is_ok_and(|metadata| metadata.is_dir());
             if !valid {

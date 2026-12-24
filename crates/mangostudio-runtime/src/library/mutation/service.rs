@@ -49,7 +49,7 @@ use super::writer::{DirectorySource, TransferredFile};
 use crate::consent::source::ConsentSource;
 use crate::filesystem::freshness::{PathLockError, PathLocks};
 use crate::library::cache::{cancelled, check_cancelled};
-use crate::library::service::{PathEnvFactory, PathEnvParams, authorize};
+use crate::library::service::{PathEnvFactory, PathEnvParams};
 use crate::library::workers::run_library_blocking;
 use crate::probing::detection::path_env::{PathEnv, is_absolute};
 use crate::registry::Registry;
@@ -247,12 +247,13 @@ impl MutationService {
         run_library_blocking(move || {
             let _owner = owner;
             check_cancelled(&cancel)?;
-            authorize(&consent, method)?;
+            consent.require_declared(method)?;
             let interrupted = || {
                 if cancel.is_cancelled() {
                     return Some(Interrupt::Cancelled);
                 }
-                authorize(&consent, method)
+                consent
+                    .require_declared(method)
                     .err()
                     .map(|_| Interrupt::ConsentWithdrawn)
             };
@@ -376,7 +377,8 @@ impl MutationService {
                 Err(UndoError::Interrupted(interrupt, partial)) => {
                     let error = match interrupt {
                         Interrupt::Cancelled => cancelled(),
-                        Interrupt::ConsentWithdrawn => authorize(&consent, "library.undo")
+                        Interrupt::ConsentWithdrawn => consent
+                            .require_declared("library.undo")
                             .err()
                             .unwrap_or_else(|| {
                                 consent_withdrawn_denial(
@@ -411,7 +413,7 @@ impl MutationService {
         );
         let consent = Arc::clone(&self.consent);
         run_library_blocking(move || {
-            authorize(&consent, "library.backups")?;
+            consent.require_declared("library.backups")?;
             let sets = store.list().map_err(store_error)?;
             Ok(serde_json::json!({ "sets": sets }))
         })

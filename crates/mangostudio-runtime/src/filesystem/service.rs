@@ -27,7 +27,6 @@ use crate::blocking::run_blocking;
 use crate::consent::source::ConsentSource;
 use crate::json_size::serialized_len;
 use crate::ports::audit::lock;
-use crate::ports::authorization::consent_denial;
 use crate::registry::Registry;
 use crate::result_value::object;
 use crate::tool_argument::tool_argument;
@@ -185,7 +184,6 @@ impl Service {
         method: &str,
         capture_snapshot: bool,
     ) -> Result<(), RemoteError> {
-        let allow = self.consent.refresh();
         let capabilities = mangostudio_runtime_contract::catalog::capabilities_of(method)
             .expect("filesystem handler belongs to the catalog");
         let mut required: Vec<&str> = capabilities.iter().map(String::as_str).collect();
@@ -196,19 +194,7 @@ impl Service {
                 }
             }
         }
-        let missing: Vec<String> = required
-            .into_iter()
-            .filter(|capability| !allow.is_granted(capability))
-            .map(str::to_owned)
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        Err(consent_denial(
-            method,
-            &missing,
-            self.consent.slot().as_str(),
-        ))
+        self.consent.require(method, required)
     }
 
     /// Re-authorizes and binds a mutation's paths to one policy compilation.
