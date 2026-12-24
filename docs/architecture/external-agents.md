@@ -1747,10 +1747,11 @@ runtime supports that layout as follows:
   through the same spawner.
 - **Batch shims.** A `.cmd` run by a probe inherits the runtime's environment; `cmd.exe` is then
   located from the runtime's own Windows directory (`GetSystemWindowsDirectoryW`) rather than
-  refused for lacking an exact `SystemRoot`.
+  refused for lacking an exact `SystemRoot`. As with a `.ps1`, a verbatim `\\?\` path is passed in
+  its Win32 spelling: `cmd.exe` cannot run the canonical form an agent's launch receives.
 
 Support level: argv construction and discovery are unit-tested on every OS, and the batch probe
-has a Windows test. The PowerShell launch is not exercised in CI, because Windows PowerShell with
+and batch launch have Windows tests. The PowerShell launch is not exercised in CI, because Windows PowerShell with
 a piped stdout is not a reliable test fixture. It was checked by hand against a real
 `cursor-agent.ps1` on Windows 11 with the SDK's allowlisted environment and piped stdio, where
 `--version` answered under both `Bypass` (about 2.3 s) and `RemoteSigned`.
