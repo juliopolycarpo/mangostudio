@@ -2,6 +2,7 @@
  * Secret persistence — read and write API keys across all supported storage backends.
  */
 
+import { isTomlTable } from '@mangostudio/shared/library/machine';
 import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 import type { ProviderType, SecretSource } from '@mangostudio/shared/types';
 
@@ -17,10 +18,12 @@ import {
 import {
   environmentKeyVariable,
   isPlaceholderConfigSecretValue,
+  privateKeysSection,
 } from '../../../services/providers/core/secret-service';
 import {
   listConfigFileSecretNames,
   listEnvironmentSecrets,
+  listOwnedConfigFileSecrets,
 } from '../../../services/secret-store/metadata';
 import { bunSecretStore } from '../../../services/secret-store/store';
 import { maskSecret } from '../../../utils/secrets';
@@ -48,6 +51,8 @@ export async function persistSecret(
       const configPath = getConfig().configFilePath;
       const config = readTomlDocument(configPath);
       setTomlSectionValue(config, cfg.tomlSection, name, apiKey);
+      // Same write as the key, so no crash can leave the key without it.
+      setTomlSectionValue(config, privateKeysSection(cfg.tomlSection), name, id);
       writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
       break;
     }
@@ -64,6 +69,45 @@ export async function persistSecret(
       reloadSecretEnv();
       break;
     }
+  }
+}
+
+/** The connector a `config.toml` key was stored for, or undefined for a key added by hand. */
+function privateConnectorIdOf(
+  config: Record<string, unknown>,
+  tomlSection: string,
+  name: string
+): unknown {
+  const section = config[privateKeysSection(tomlSection)];
+  return isTomlTable(section) && Object.hasOwn(section, name) ? section[name] : undefined;
+}
+
+/**
+ * Marks the `config.toml` keys that hubs stored for a user before they wrote the
+ * mark with the key. Runs at startup, before any sync. Never rejects: a config
+ * file that cannot be written must not stop the hub.
+ *
+ * @example await markPrivateConfigFileKeys();
+ */
+export async function markPrivateConfigFileKeys(): Promise<void> {
+  try {
+    const owned = await listOwnedConfigFileSecrets();
+    const configPath = getConfig().configFilePath;
+    const config = readTomlDocument(configPath);
+    let changed = false;
+    for (const { id, name, provider } of owned) {
+      const { tomlSection } = PROVIDER_SECRET_CONFIG[provider as ProviderType];
+      const keys = config[tomlSection];
+      if (!isTomlTable(keys) || !Object.hasOwn(keys, name)) continue;
+      if (privateConnectorIdOf(config, tomlSection, name) !== undefined) continue;
+      setTomlSectionValue(config, privateKeysSection(tomlSection), name, id);
+      changed = true;
+    }
+    if (changed) {
+      writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
+    }
+  } catch (err) {
+    console.error('[connectors] Failed to mark private keys in config.toml:', err);
   }
 }
 
@@ -126,7 +170,13 @@ async function holdsKeyOfAnotherConnector(id: string, envVar: string): Promise<b
   return own?.maskedSuffix !== maskSecret(readStoredEnvironmentKey(envVar));
 }
 
-/** Removes an API key from the storage backend. */
+/**
+ * Removes an API key from the storage backend. Rejects when `config.toml` or
+ * `.env` cannot be changed: the key is then still there, so its connector must
+ * stay too. An OS keychain error is ignored, because the keychain may be gone.
+ *
+ * Call it inside `runExclusiveConfigFileWork` or `runExclusiveEnvironmentKeyWork`.
+ */
 export async function removeSecret(
   id: string,
   name: string,
@@ -148,33 +198,30 @@ export async function removeSecret(
       break;
 
     case 'config-file': {
-      try {
-        const configPath = getConfig().configFilePath;
-        const config = readTomlDocument(configPath);
-        if (deleteTomlSectionValue(config, cfg.tomlSection, name)) {
-          writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
-        }
-      } catch (err) {
-        console.error(`[connectors] Failed to remove key from config.toml:`, err);
+      const configPath = getConfig().configFilePath;
+      const config = readTomlDocument(configPath);
+      const privateConnectorId = privateConnectorIdOf(config, cfg.tomlSection, name);
+      // The key of another connector, which took the name while this row was away.
+      if (privateConnectorId !== undefined && privateConnectorId !== id) break;
+      const removedKey = deleteTomlSectionValue(config, cfg.tomlSection, name);
+      const removedMark = deleteTomlSectionValue(config, privateKeysSection(cfg.tomlSection), name);
+      if (removedKey || removedMark) {
+        writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
       }
       break;
     }
 
     case 'environment': {
-      try {
-        const envVar = environmentKeyVariable(cfg.envPrefix, name);
-        // Before the file is read: nothing may be added between its read and write.
-        if (await holdsKeyOfAnotherConnector(id, envVar)) break;
-        const envPath = getConfigEnvFilePath(getConfig().configFilePath);
-        const content = readUtf8FileOrNull(envPath);
-        if (content !== null) {
-          const lines = content.split('\n').filter((l) => !l.trim().startsWith(`${envVar}=`));
-          writeFileAtomic(envPath, lines.join('\n'), { mode: SECRET_FILE_MODE });
-          // Re-sync process.env so the running server stops resolving the removed key.
-          reloadSecretEnv();
-        }
-      } catch (err) {
-        console.error(`[connectors] Failed to remove key from .env:`, err);
+      const envVar = environmentKeyVariable(cfg.envPrefix, name);
+      // Before the file is read: nothing may be added between its read and write.
+      if (await holdsKeyOfAnotherConnector(id, envVar)) break;
+      const envPath = getConfigEnvFilePath(getConfig().configFilePath);
+      const content = readUtf8FileOrNull(envPath);
+      if (content !== null) {
+        const lines = content.split('\n').filter((l) => !l.trim().startsWith(`${envVar}=`));
+        writeFileAtomic(envPath, lines.join('\n'), { mode: SECRET_FILE_MODE });
+        // Re-sync process.env so the running server stops resolving the removed key.
+        reloadSecretEnv();
       }
       break;
     }

@@ -3,11 +3,12 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
+import type { Connector } from '@mangostudio/shared/connectors';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { ConnectorsSettings } from '../../../src/features/settings/connectors';
-import { render, screen } from '../../support/harness/render';
+import { render, screen, within } from '../../support/harness/render';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
 const labels = en.settings.connectors;
@@ -42,5 +43,41 @@ describe('ConnectorsSettings', () => {
     scenario.respondWithJson('GET', '/api/settings/connectors', { body: { connectors: [] } });
     await userEvent.click(screen.getByRole('button', { name: en.common.retry }));
     expect(await screen.findByText(labels.emptyTitle)).toBeInTheDocument();
+  });
+
+  it('says which file kept the key when a delete is refused', async () => {
+    const connector: Connector = {
+      id: 'c1',
+      name: 'work',
+      provider: 'openai',
+      configured: true,
+      source: 'environment',
+      maskedSuffix: '****9999',
+      updatedAt: 1,
+      lastValidatedAt: null,
+      lastValidationError: null,
+      enabledModels: [],
+      userId: 'u1',
+      baseUrl: null,
+    };
+    scenario.respondWithJson('GET', '/api/settings/connectors', {
+      body: { connectors: [connector] },
+    });
+    scenario.respondWithJson('DELETE', '/api/settings/connectors/c1', {
+      status: 500,
+      body: { error: 'untranslated', code: 'CONNECTOR_KEY_NOT_REMOVED' },
+    });
+    render(
+      <ConnectorsSettings modelCatalog={CATALOG} reloadModelCatalog={() => Promise.resolve()} />
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: labels.deleteConnector }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: labels.deleteConnector }));
+
+    expect(
+      await screen.findByText(labels.keyNotRemoved.replace('{file}', '.env'))
+    ).toBeInTheDocument();
+    expect(screen.getByText('work')).toBeInTheDocument();
   });
 });

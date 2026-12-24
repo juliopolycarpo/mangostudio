@@ -67,6 +67,18 @@ export async function listConfigFileSecretNames(provider: string): Promise<strin
   return rows.map((row) => row.name);
 }
 
+/** The `config.toml` connectors that belong to one user, of every user and provider. */
+export async function listOwnedConfigFileSecrets(): Promise<
+  Array<Pick<SecretMetadataRow, 'id' | 'name' | 'provider'>>
+> {
+  return getDb()
+    .selectFrom('secret_metadata')
+    .select(['id', 'name', 'provider'])
+    .where('source', '=', 'config-file')
+    .where('userId', 'is not', null)
+    .execute();
+}
+
 /** Every connector whose key is stored in the `.env` file, whichever user owns it. */
 export async function listEnvironmentSecrets(): Promise<
   Array<Pick<SecretMetadataRow, 'id' | 'name' | 'provider' | 'maskedSuffix'>>

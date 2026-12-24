@@ -124,9 +124,15 @@ export async function addConnector(userId: string, body: AddConnectorBody): Prom
         projectId: provider === 'openai' ? (body.projectId ?? null) : null,
       });
     } catch (error) {
-      // Without its row the name would stay taken, and the next sync would turn
-      // a config-file key into a connector shared by every user.
-      if (body.source !== 'bun-secrets') await removeSecret(id, body.name, provider, body.source);
+      // Without its row the name would stay taken.
+      if (body.source !== 'bun-secrets') {
+        await removeSecret(id, body.name, provider, body.source).catch((cleanupError: unknown) => {
+          console.error(
+            '[connectors] Failed to remove the key of an unsaved connector:',
+            cleanupError
+          );
+        });
+      }
       throw error;
     }
   };

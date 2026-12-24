@@ -984,6 +984,8 @@ export const messages = {
       failedToLoad: 'Falha ao carregar conectores',
       failedToAdd: 'Falha ao adicionar conector',
       failedToDelete: 'Falha ao excluir conector',
+      keyNotRemoved:
+        'Não foi possível remover a chave de {file}, então o conector não foi excluído. Verifique se o arquivo é válido e pode ser gravado e tente novamente.',
       failedToUpdateModels: 'Falha ao atualizar modelos',
     },
     providers: {

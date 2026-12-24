@@ -64,6 +64,16 @@ export function environmentKeyVariable(envVarPrefix: string, connectorName: stri
   return `${envVarPrefix}_${connectorName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
 }
 
+/**
+ * The `config.toml` table that names the keys the hub stored for one user, each
+ * with the id of its connector. A key in it is never shared, even when its row is
+ * gone (deleted account, restored database, crash before the row was saved).
+ */
+// Usage: privateKeysSection('openai_api_keys') // 'openai_api_keys_private'
+export function privateKeysSection(tomlSection: string): string {
+  return `${tomlSection}_private`;
+}
+
 type ConfigFileConnectorsListener = (provider: ProviderType) => void;
 const configFileListeners = new Set<ConfigFileConnectorsListener>();
 
@@ -259,6 +269,9 @@ export function createProviderSecretService(
       if (!existsSync(tomlFilePath)) return;
       const parsed = readTomlStringSections(tomlFilePath);
       const tomlKeys = parsed[config.tomlSection] ?? {};
+      const privateKeys = new Map(
+        Object.entries(parsed[privateKeysSection(config.tomlSection)] ?? {})
+      );
       const currentMeta = await listMeta(config.provider, userId);
       const configConnectors = currentMeta.filter((m) => m.source === 'config-file');
       // Includes keys other users added in Settings: those stay theirs.
@@ -270,6 +283,9 @@ export function createProviderSecretService(
         if (isPlaceholderConfigSecretValue(key)) continue;
 
         const existing = configConnectors.find((connector) => connector.name === name);
+        const privateConnectorId = privateKeys.get(name);
+        // Also when a row has the name: after a database restore it can be an older one.
+        if (privateConnectorId !== undefined && existing?.id !== privateConnectorId) continue;
         const shouldSync = config.shouldSyncConfigEntry?.({ name, apiKey: key, existing }) ?? true;
         if (!shouldSync) continue;
 

@@ -397,6 +397,8 @@ export const messages: Pick<Messages, 'settings'> = {
       failedToLoad: 'Failed to load connectors',
       failedToAdd: 'Failed to add connector',
       failedToDelete: 'Failed to delete connector',
+      keyNotRemoved:
+        'The key could not be removed from {file}, so the connector was not deleted. Check that the file is valid and writable, then try again.',
       failedToUpdateModels: 'Failed to update models',
     },
     providers: {
