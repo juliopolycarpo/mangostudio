@@ -554,6 +554,12 @@ process buffer grows with the file:
   staged upload against its hash before the first file changes, then streams each one through
   the same temporary-file-and-rename write a small restore uses, checking the digest again as
   it writes. A missing or corrupt upload therefore refuses the whole revert untouched.
+- **Files saved during a revert.** The runtime checks every path before the first change and
+  each file again right before it replaces or removes it. A file saved in between stops the
+  revert with the same `snapshot_conflict` as a file changed earlier; the files before it are
+  already restored. Once that file is back in the state the turn left, the same revert skips
+  the restored files and finishes. Files that a move connects are replayed together, so a
+  move stopped halfway stays a conflict.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused

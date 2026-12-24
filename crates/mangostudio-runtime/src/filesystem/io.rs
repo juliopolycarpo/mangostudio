@@ -37,9 +37,13 @@ struct PathMetadata {
     len: u64,
 }
 
-struct ExpectedDestination<'a> {
-    bytes: &'a [u8],
+/// What tells a file apart from a save over it: another file under the name, or
+/// new content in the same one.
+#[derive(PartialEq)]
+struct FileVersion {
     identity: ObjectIdentity,
+    len: u64,
+    modified: std::time::SystemTime,
 }
 
 /// The bytes an atomic replacement publishes: held in memory, or streamed
@@ -652,57 +656,184 @@ fn metadata_for_diagnostic(
     })
 }
 
-/// Writes without fsync, matching the TS durability contract. The caller holds path locks.
-pub(super) fn write_atomic(
-    policy: &CompiledPolicy,
-    path: &Path,
-    bytes: &[u8],
-    exclusive: bool,
-) -> Result<f64, RemoteError> {
-    if exclusive {
-        return create_new(policy, path, bytes);
-    }
-    replace_atomic(policy, path, Payload::Bytes(bytes))
+/// What a caller knows to be at a path before it changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CurrentContent<'a> {
+    Absent,
+    Sha256(&'a str),
 }
 
-/// Replaces `path` with the content of `source`, copied in fixed memory.
+/// Puts `content` at `path`, whether that creates or replaces a file, unless
+/// the path stopped holding `current`; [`is_destination_conflict`] recognizes
+/// that refusal.
 ///
-/// `sha256` is the digest the caller verified `source` against. The
-/// temporary file is checked against it before it is published, so a source
-/// that changed after verification never replaces the destination. The caller
-/// holds path locks.
+/// A stream is copied in fixed memory and checked against the digest its
+/// caller verified, so a source that changed after verification is never
+/// published. Nothing is fsynced, matching the TypeScript durability contract.
+/// The caller holds path locks.
 ///
 /// # Example
 ///
 /// ```ignore
 /// let mut staged = File::open(staged_path)?;
-/// write_atomic_stream(&policy, path, &mut staged, &verified_sha256)?;
+/// let content = Payload::Stream { source: &mut staged, sha256: &verified_sha256 };
+/// restore(&policy, path, content, CurrentContent::Absent)?;
 /// ```
-pub(super) fn write_atomic_stream(
+pub(super) fn restore(
     policy: &CompiledPolicy,
     path: &Path,
-    source: &mut File,
-    sha256: &str,
-) -> Result<f64, RemoteError> {
-    replace_atomic(policy, path, Payload::Stream { source, sha256 })
-}
-
-fn replace_atomic(
-    policy: &CompiledPolicy,
-    path: &Path,
-    payload: Payload<'_>,
+    content: Payload<'_>,
+    current: CurrentContent<'_>,
 ) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
         let mode = inspect_destination_in(dir, leaf, path, || {})?;
-        let temp = temporary_name()?;
+        let destination = match (current, &mode) {
+            (CurrentContent::Absent, None) => Destination::Absent(&NATIVE_NO_REPLACE),
+            (CurrentContent::Sha256(sha256), Some(_)) => Destination::Holding(sha256),
+            (CurrentContent::Absent, Some(_)) | (CurrentContent::Sha256(_), None) => {
+                return Err(destination_changed_error(path));
+            }
+        };
         let replacement = Replacement {
-            bytes: payload,
+            bytes: content,
             mode,
-            destination: Destination::Any,
+            destination,
             reread: Reread::for_policy(policy),
         };
-        write_replacement_in(dir, leaf, path, &temp, replacement)
+        write_replacement_in(dir, leaf, path, &temporary_name()?, replacement)
     })
+}
+
+/// Whether a write or move was refused because its destination, or the file to
+/// move, is not what the caller expected there.
+pub(super) fn is_destination_conflict(error: &RemoteError) -> bool {
+    detail_str(error, "kind") == Some("file_changed")
+        || detail_flag(error, "alreadyExists") == Some(true)
+}
+
+/// Deletes the file at `path` unless it has other content than `sha256`, which
+/// [`is_destination_conflict`] recognizes. A file that is gone leaves nothing
+/// to do.
+pub(super) fn delete_current(
+    policy: &CompiledPolicy,
+    path: &Path,
+    sha256: &str,
+) -> Result<(), RemoteError> {
+    delete_current_with_hook(policy, path, sha256, &NATIVE_NO_REPLACE, |_| {})
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RemovalHookPhase {
+    Hashed,
+    Checked,
+}
+
+fn delete_current_with_hook(
+    policy: &CompiledPolicy,
+    path: &Path,
+    sha256: &str,
+    publication: &NoReplacePublication,
+    hook: impl FnMut(RemovalHookPhase),
+) -> Result<(), RemoteError> {
+    with_parent(policy, path, MissingParent::Refuse, |dir, leaf| {
+        remove_holding(dir, leaf, path, sha256, publication, hook)
+    })
+    .or_else(|error| {
+        if is_not_found(&error) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    })
+}
+
+/// Removes `leaf` while it has this content.
+///
+/// No portable call removes a name on the condition that it holds a given file.
+/// The file is renamed to a name nobody saves to first, and checked again
+/// there; a save that took the name over in between goes back.
+fn remove_holding(
+    dir: &Dir,
+    leaf: &Path,
+    path: &Path,
+    sha256: &str,
+    publication: &NoReplacePublication,
+    mut hook: impl FnMut(RemovalHookPhase),
+) -> Result<(), RemoteError> {
+    let version = match version_holding(dir, leaf, sha256, || hook(RemovalHookPhase::Hashed)) {
+        Ok(Some(version)) => version,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(delete_error(error));
+        }
+        Ok(None) | Err(_) => return Err(destination_changed_error(path)),
+    };
+    hook(RemovalHookPhase::Checked);
+    let name = temporary_name()?;
+    let private = Path::new(&name);
+    capability::rename_child(dir, leaf, private).map_err(delete_error)?;
+    let refusal = if named_version(dir, private).is_ok_and(|named| named == version) {
+        match capability::remove_child(dir, private) {
+            Ok(()) => return Ok(()),
+            Err(error) => delete_error(error),
+        }
+    } else {
+        destination_changed_error(path)
+    };
+    let Err(cause) = put_back(dir, private, leaf, path, publication) else {
+        return Err(refusal);
+    };
+    let message = format!(
+        "Could not delete \"{}\" and could not give the file its name back: it is now \"{}\". Cause: {cause}",
+        path.display(),
+        path.with_file_name(private).display()
+    );
+    (publication.warn)(&message);
+    Err(path_error(message).with_detail("pathsMayHaveChanged", true))
+}
+
+/// Renames `private` back to `leaf` unless another file took that name.
+///
+/// Where the file system cannot refuse a taken name by itself, this looks
+/// first and then renames. A file saved in that moment is lost; leaving this
+/// one under a name nobody looks for is the greater risk.
+fn put_back(
+    dir: &Dir,
+    private: &Path,
+    leaf: &Path,
+    path: &Path,
+    publication: &NoReplacePublication,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let options = read_nofollow_options();
+    #[cfg(windows)]
+    let options = {
+        use cap_std::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_READ};
+
+        // The no-replace rename works on this handle.
+        let mut options = read_nofollow_options();
+        options.access_mode(FILE_GENERIC_READ | DELETE);
+        options
+    };
+    let file = dir.open_with(private, &options)?.into_std();
+    let put_back = publication.publish(dir, private, leaf, &file, || {
+        (publication.warn)(&format!(
+            "put \"{}\" back, but could not remove its other name \"{}\"",
+            path.display(),
+            path.with_file_name(private).display()
+        ));
+    })?;
+    drop(file);
+    if put_back {
+        return Ok(());
+    }
+    match dir.symlink_metadata(leaf) {
+        Ok(_) => Err(already_exists()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            capability::rename_child(dir, private, leaf)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Creates missing parents of `path`, then runs `operation` with the open
@@ -723,8 +854,24 @@ fn with_write_parent<T>(
     path: &Path,
     operation: impl FnOnce(&Dir, &Path) -> Result<T, RemoteError>,
 ) -> Result<T, RemoteError> {
+    with_parent(policy, path, MissingParent::Create, operation)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissingParent {
+    Create,
+    Refuse,
+}
+
+fn with_parent<T>(
+    policy: &CompiledPolicy,
+    path: &Path,
+    missing: MissingParent,
+    operation: impl FnOnce(&Dir, &Path) -> Result<T, RemoteError>,
+) -> Result<T, RemoteError> {
+    let create = missing == MissingParent::Create;
     if !policy.is_unrestricted() {
-        return capability::verified_parent(policy, path, true)?.with_parent(operation);
+        return capability::verified_parent(policy, path, create)?.with_parent(operation);
     }
     let named = capability::with_host_name_rules(policy, path)?;
     let leaf = named
@@ -734,9 +881,13 @@ fn with_write_parent<T>(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let dir = fs::create_dir_all(parent)
-        .and_then(|()| open_unverified_parent(parent))
-        .map_err(|error| parent_creation_error(path, parent, error))?;
+    let dir = if create {
+        fs::create_dir_all(parent)
+            .and_then(|()| open_unverified_parent(parent))
+            .map_err(|error| parent_creation_error(path, parent, error))?
+    } else {
+        open_unverified_parent(parent).map_err(delete_error)?
+    };
     operation(&dir, Path::new(leaf))
 }
 
@@ -801,9 +952,13 @@ pub(super) fn write_atomic_if_unchanged(
         if let Some(refusal) = symlink_leaf_error(dir, leaf, path) {
             return Err(refusal);
         }
-        let Some(identity) = matching_destination_identity_in(dir, leaf, expected)? else {
+        let expected = sha256_hex(expected);
+        if version_holding(dir, leaf, &expected, || {})
+            .map_err(io_error)?
+            .is_none()
+        {
             return Err(destination_changed_error(path));
-        };
+        }
         let mode = inspect_destination_in(dir, leaf, path, || {})?;
         let temp = temporary_name()?;
         write_replacement_in(
@@ -814,10 +969,7 @@ pub(super) fn write_atomic_if_unchanged(
             Replacement {
                 bytes: Payload::Bytes(bytes),
                 mode,
-                destination: Destination::Unchanged(ExpectedDestination {
-                    bytes: expected,
-                    identity,
-                }),
+                destination: Destination::Holding(&expected),
                 reread: Reread::for_policy(policy),
             },
         )
@@ -890,8 +1042,38 @@ const NATIVE_NO_REPLACE: NoReplacePublication = NoReplacePublication {
     warn: |message| eprintln!("[runtime] {message}"),
 };
 
+impl NoReplacePublication {
+    /// Gives `file`, which is at `from`, the name `to`, and returns whether the
+    /// file system supports a call that does so without replacing a file. A
+    /// taken name is an `AlreadyExists` error. A link leaves both names for a
+    /// moment; `from_stays` runs when the old one could not be removed.
+    fn publish(
+        &self,
+        dir: &Dir,
+        from: &Path,
+        to: &Path,
+        file: &File,
+        from_stays: impl FnOnce(),
+    ) -> std::io::Result<bool> {
+        let refused = |error: std::io::Error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => Err(already_exists()),
+            // Neither call replaces a file, so the next one may try.
+            _ => Ok(false),
+        };
+        if (self.rename)(dir, from, to, file).map_or_else(refused, |()| Ok(true))? {
+            return Ok(true);
+        }
+        let linked = (self.link)(dir, from, to).map_or_else(refused, |()| Ok(true))?;
+        if linked && !remove_if_same_object(dir, from, file) {
+            from_stays();
+        }
+        Ok(linked)
+    }
+}
+
 /// Publishes the finished temporary at `leaf` if nothing is there, and returns
-/// the modification time when the published file is not the temporary itself.
+/// the modification time and identity of the published file when it is not the
+/// temporary itself.
 ///
 /// A file system without a no-replace rename (NFS, or a Windows drive in WSL)
 /// gets a hard link, and one without links either (such a drive with exFAT) an
@@ -905,37 +1087,29 @@ fn publish_absent(
     (temp, file): (&Path, &File),
     bytes: &mut Payload<'_>,
     publication: &NoReplacePublication,
-) -> Result<Option<f64>, RemoteError> {
-    let taken = |error: &std::io::Error| error.kind() == std::io::ErrorKind::AlreadyExists;
+) -> Result<Option<(f64, ObjectIdentity)>, RemoteError> {
     // The file is published by then, so a temporary that stays is no failure.
-    let remove_temporary = || {
-        if !remove_if_same_object(dir, temp, file) {
-            (publication.warn)(&format!(
-                "created \"{}\", but could not remove its temporary \"{}\"",
-                path.display(),
-                path.with_file_name(temp).display()
-            ));
-        }
+    let temporary_stays = || {
+        (publication.warn)(&format!(
+            "created \"{}\", but could not remove its temporary \"{}\"",
+            path.display(),
+            path.with_file_name(temp).display()
+        ));
     };
-    match (publication.rename)(dir, temp, leaf, file) {
-        Ok(()) => return Ok(None),
-        Err(error) if taken(&error) => return Err(create_error(already_exists())),
-        Err(_) => {}
+    if publication
+        .publish(dir, temp, leaf, file, temporary_stays)
+        .map_err(create_error)?
+    {
+        return Ok(None);
     }
-    match (publication.link)(dir, temp, leaf) {
-        Ok(()) => {
-            remove_temporary();
-            return Ok(None);
-        }
-        Err(error) if taken(&error) => return Err(create_error(already_exists())),
-        Err(_) => {}
-    }
-    let mtime = write_exclusive_in(dir, leaf, path, create_error, |created| {
+    let created = write_exclusive_in(dir, leaf, path, create_error, |created| {
         bytes.rewind()?;
         bytes.write_to(created)
     })?;
-    remove_temporary();
-    Ok(Some(mtime))
+    if !remove_if_same_object(dir, temp, file) {
+        temporary_stays();
+    }
+    Ok(Some(created))
 }
 
 /// After a failed `write_content` the partial file is removed, so a retry does
@@ -947,13 +1121,17 @@ fn write_exclusive_in(
     path: &Path,
     to_error: fn(std::io::Error) -> RemoteError,
     write_content: impl FnOnce(&mut File) -> std::io::Result<()>,
-) -> Result<f64, RemoteError> {
+) -> Result<(f64, ObjectIdentity), RemoteError> {
     let mut file = dir
         .open_with(leaf, CapOpenOptions::new().write(true).create_new(true))
         .map_err(to_error)?
         .into_std();
-    match write_content(&mut file).and_then(|()| file.metadata()) {
-        Ok(metadata) => Ok(mtime(&metadata)),
+    let written = write_content(&mut file).and_then(|()| {
+        let metadata = file.metadata()?;
+        Ok((mtime(&metadata), object_identity(&file, &metadata)?))
+    });
+    match written {
+        Ok(created) => Ok(created),
         Err(cause) if remove_if_same_object(dir, leaf, &file) => Err(to_error(cause)),
         Err(cause) => Err(exclusive_create_uncertain_error(path, cause)),
     }
@@ -1147,6 +1325,7 @@ enum ReplacementHookPhase {
     BeforeWrite,
     Prepared,
     BeforePublish,
+    DestinationHashed,
     Published,
 }
 
@@ -1158,9 +1337,10 @@ struct Replacement<'a> {
 }
 
 /// What has to hold the final name for a replacement to be published.
+#[derive(Clone, Copy)]
 enum Destination<'a> {
-    Any,
-    Unchanged(ExpectedDestination<'a>),
+    /// A regular file with this SHA-256.
+    Holding(&'a str),
     Absent(&'a NoReplacePublication),
 }
 
@@ -1252,24 +1432,24 @@ fn write_replacement_in_with_hook(
         ));
     }
     hook(ReplacementHookPhase::BeforePublish, temp_path);
-    match destination {
-        Destination::Any => {}
-        Destination::Unchanged(expected) => {
-            let current =
-                matching_destination_identity_in(dir, leaf, expected.bytes).map_err(discard)?;
-            if current != Some(expected.identity) {
-                return Err(discard(destination_changed_error(path)));
-            }
-        }
-        Destination::Absent(publication) => {
-            let temporary = (temp_path, &file);
-            let copied = publish_absent(dir, leaf, path, temporary, &mut bytes, publication)
-                .map_err(discard)?;
-            hook(ReplacementHookPhase::Published, leaf);
-            return Ok(copied.unwrap_or(mtime));
+    if let Destination::Holding(sha256) = destination {
+        let hashed = || hook(ReplacementHookPhase::DestinationHashed, leaf);
+        if !matches!(version_holding(dir, leaf, sha256, hashed), Ok(Some(_))) {
+            return Err(discard(destination_changed_error(path)));
         }
     }
-    capability::rename_child(dir, temp_path, leaf).map_err(|cause| discard(io_error(cause)))?;
+    let copied = match destination {
+        Destination::Absent(publication) => {
+            let temporary = (temp_path, &file);
+            publish_absent(dir, leaf, path, temporary, &mut bytes, publication).map_err(discard)?
+        }
+        Destination::Holding(_) => {
+            capability::rename_child(dir, temp_path, leaf)
+                .map_err(|cause| discard(io_error(cause)))?;
+            None
+        }
+    };
+    let (mtime, identity) = copied.unwrap_or((mtime, identity));
     hook(ReplacementHookPhase::Published, leaf);
     if expected_hash.is_some_and(|hash| !temporary_matches(dir, leaf, identity, &hash)) {
         return Err(published_write_uncertain_error(
@@ -1280,24 +1460,40 @@ fn write_replacement_in_with_hook(
     Ok(mtime)
 }
 
-fn matching_destination_identity_in(
-    dir: &cap_std::fs::Dir,
-    leaf: &Path,
-    expected: &[u8],
-) -> Result<Option<ObjectIdentity>, RemoteError> {
-    let options = read_nofollow_options();
-    let file = dir.open_with(leaf, &options).map_err(io_error)?.into_std();
-    let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() {
+/// The version of the regular file at `name` if it has this content.
+///
+/// Hashing a large file takes seconds, so a save that lands meanwhile, in the
+/// file or over its name, counts as other content even where the hash missed
+/// it. `after_hash` lets a test save at that point.
+fn version_holding(
+    dir: &Dir,
+    name: &Path,
+    sha256: &str,
+    after_hash: impl FnOnce(),
+) -> std::io::Result<Option<FileVersion>> {
+    let mut file = dir.open_with(name, &read_nofollow_options())?.into_std();
+    if !file.metadata()?.is_file() {
         return Ok(None);
     }
-    let identity = object_identity(&file, &metadata).map_err(io_error)?;
-    let limit = expected.len().saturating_add(1) as u64;
-    let mut current = Vec::with_capacity(expected.len());
-    file.take(limit)
-        .read_to_end(&mut current)
-        .map_err(io_error)?;
-    Ok((current == expected).then_some(identity))
+    let version = file_version(&file)?;
+    if hash_open_file(&mut file).ok().as_deref() != Some(sha256) {
+        return Ok(None);
+    }
+    after_hash();
+    Ok((named_version(dir, name)? == version).then_some(version))
+}
+
+fn named_version(dir: &Dir, name: &Path) -> std::io::Result<FileVersion> {
+    file_version(&dir.open_with(name, &read_nofollow_options())?.into_std())
+}
+
+fn file_version(file: &File) -> std::io::Result<FileVersion> {
+    let metadata = file.metadata()?;
+    Ok(FileVersion {
+        identity: object_identity(file, &metadata)?,
+        len: metadata.len(),
+        modified: metadata.modified()?,
+    })
 }
 
 fn destination_changed_error(path: &Path) -> RemoteError {
@@ -1407,19 +1603,35 @@ pub(super) fn move_no_overwrite(
     from: &Path,
     to: &Path,
 ) -> Result<String, RemoteError> {
-    move_no_overwrite_bound_with_hooks(policy, from, to, || {}, || {})
+    move_no_overwrite_bound_with_hooks(policy, from, to, None, || {}, || {})
+}
+
+/// [`move_no_overwrite`], refused when `from` does not have
+/// this content. The
+/// move hashes its source anyway, so the check reads nothing more.
+pub(super) fn move_current(
+    policy: &CompiledPolicy,
+    from: &Path,
+    to: &Path,
+    sha256: &str,
+) -> Result<String, RemoteError> {
+    move_no_overwrite_bound_with_hooks(policy, from, to, Some(sha256), || {}, || {})
 }
 
 fn move_no_overwrite_bound_with_hooks(
     policy: &CompiledPolicy,
     from: &Path,
     to: &Path,
+    expected: Option<&str>,
     before_commit: impl FnOnce(),
     after_commit: impl FnOnce(),
 ) -> Result<String, RemoteError> {
     let from_parent = capability::verified_parent(policy, from, false)?;
     let to_parent = capability::verified_parent(policy, to, true)?;
     let mut source = inspect_move_source(policy, &from_parent, from)?;
+    if expected.is_some_and(|sha256| sha256 != source.hash) {
+        return Err(destination_changed_error(from));
+    }
     before_commit();
     match rename_no_replace(&from_parent, &to_parent, &source.file) {
         Ok(()) => {
@@ -1450,10 +1662,7 @@ fn move_no_overwrite_bound_with_hooks(
         Err(capability::ParentOperationError::Io(error))
             if error.kind() == std::io::ErrorKind::AlreadyExists =>
         {
-            Err(path_error(format!(
-                "\"{}\" already exists. Choose a different destination.",
-                to.display()
-            )))
+            Err(destination_exists_error(to))
         }
         Err(capability::ParentOperationError::Io(error)) => Err(move_atomic_error(from, to, error)),
         Err(capability::ParentOperationError::Access(error)) => Err(error),
@@ -2208,6 +2417,7 @@ fn destination_exists_error(destination: &Path) -> RemoteError {
         "\"{}\" already exists. Choose a different destination.",
         destination.display()
     ))
+    .with_detail("alreadyExists", true)
 }
 
 fn destination_availability_uncertain_error(from: &Path, to: &Path) -> RemoteError {
@@ -3761,7 +3971,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"after"),
                         mode: Some(mode),
-                        destination: Destination::Any,
+                        destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
                     |phase, temporary| {
@@ -3794,7 +4004,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"new"),
                         mode: None,
-                        destination: Destination::Any,
+                        destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::Content,
                     },
                     |phase, temporary| {
@@ -4158,6 +4368,37 @@ mod tests {
         }
     }
 
+    fn write_atomic(
+        policy: &CompiledPolicy,
+        path: &Path,
+        bytes: &[u8],
+        exclusive: bool,
+    ) -> Result<f64, RemoteError> {
+        if exclusive {
+            return create_new(policy, path, bytes);
+        }
+        let sha256 = fs::read(path).ok().map(|content| sha256_hex(&content));
+        restore(policy, path, Payload::Bytes(bytes), as_current(&sha256))
+    }
+
+    fn write_atomic_stream(
+        policy: &CompiledPolicy,
+        path: &Path,
+        source: &mut File,
+        sha256: &str,
+    ) -> Result<f64, RemoteError> {
+        let content = Payload::Stream { source, sha256 };
+        let current = fs::read(path).ok().map(|content| sha256_hex(&content));
+        restore(policy, path, content, as_current(&current))
+    }
+
+    fn as_current(sha256: &Option<String>) -> CurrentContent<'_> {
+        match sha256 {
+            Some(sha256) => CurrentContent::Sha256(sha256),
+            None => CurrentContent::Absent,
+        }
+    }
+
     /// Both write lanes: no policy at all, and one confined to `root`.
     fn write_policies(root: &Path) -> [(&'static str, CompiledPolicy); 2] {
         [
@@ -4354,6 +4595,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            None,
             || std::fs::write(&source, b"after").unwrap(),
             || {},
         )
@@ -4388,6 +4630,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            None,
             || {
                 std::fs::remove_file(&source).unwrap();
                 std::fs::write(&source, b"external replacement").unwrap();
@@ -4433,6 +4676,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            None,
             || {},
             || {
                 std::fs::remove_file(&destination).unwrap();
@@ -4466,6 +4710,7 @@ mod tests {
             &policy,
             &source,
             &destination,
+            None,
             || {},
             || {
                 std::fs::write(&destination, b"changed owned inode").unwrap();
@@ -4507,7 +4752,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        destination: Destination::Any,
+                        destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
                     |phase, temp| {
@@ -4553,7 +4798,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        destination: Destination::Any,
+                        destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
                     |phase, _| {
@@ -4593,11 +4838,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        destination: Destination::Unchanged(ExpectedDestination {
-                            bytes: b"before",
-                            identity: matching_destination_identity_in(dir, leaf, b"before")?
-                                .expect("fixture destination matches"),
-                        }),
+                        destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
                     |phase, _| {
@@ -4643,11 +4884,7 @@ mod tests {
                     Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        destination: Destination::Unchanged(ExpectedDestination {
-                            bytes: b"before",
-                            identity: matching_destination_identity_in(dir, leaf, b"before")?
-                                .expect("fixture destination matches"),
-                        }),
+                        destination: Destination::Holding(&sha256_hex(b"before")),
                         reread: Reread::Content,
                     },
                     |phase, _| {
@@ -4804,7 +5041,7 @@ mod tests {
                     let replacement = Replacement {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
-                        destination: Destination::Any,
+                        destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::for_policy(&policy),
                     };
                     write_replacement_in(dir, leaf, &destination, &temp, replacement)
@@ -4859,7 +5096,7 @@ mod tests {
                             sha256: "the verified digest",
                         },
                         mode: None,
-                        destination: Destination::Any,
+                        destination: Destination::Absent(&NATIVE_NO_REPLACE),
                         reread: Reread::for_policy(&policy),
                     },
                     |phase, temp| {
@@ -5015,31 +5252,19 @@ mod tests {
 
     #[test]
     fn a_temporary_that_stays_after_a_create_is_reported() {
-        thread_local! {
-            static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-        }
-        fn take_over(dir: &Dir, temp: &Path) {
-            dir.remove_file(temp).unwrap();
-            dir.write(temp, b"another writer").unwrap();
-        }
-        let by_link = NoReplacePublication {
-            rename: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
-            link: |dir, temp, leaf| {
-                capability::link_child(dir, temp, leaf)?;
-                take_over(dir, temp);
-                Ok(())
-            },
-            warn: |message| WARNINGS.with_borrow_mut(|warnings| warnings.push(message.to_owned())),
-        };
         let by_exclusive_create = NoReplacePublication {
             link: |dir, temp, _| {
-                take_over(dir, temp);
-                Err(std::io::ErrorKind::Unsupported.into())
+                dir.remove_file(temp)?;
+                dir.write(temp, b"another writer")?;
+                unsupported()
             },
-            ..by_link
+            ..RECORDED_BY_LINK
         };
 
-        for (label, publication) in [("link", by_link), ("exclusive create", by_exclusive_create)] {
+        for (label, publication) in [
+            ("link", RECORDED_BY_LINK_THAT_STAYS),
+            ("exclusive create", by_exclusive_create),
+        ] {
             let root = scratch_dir("fs-create-leftover");
             let path = root.join("file");
             with_write_parent(&unrestricted(), &path, |dir, leaf| {
@@ -5083,6 +5308,386 @@ mod tests {
         assert_eq!(mode, expected, "expected {expected:o} | received: {mode:o}");
     }
 
+    /// What an editor can do to a file while Mango works on it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Save {
+        Nothing,
+        InPlace,
+        RenamedOver,
+        Removed,
+    }
+
+    impl Save {
+        const ALL: [Self; 4] = [
+            Self::Nothing,
+            Self::InPlace,
+            Self::RenamedOver,
+            Self::Removed,
+        ];
+
+        fn run(self, path: &Path) {
+            match self {
+                Self::Nothing => {}
+                Self::InPlace => fs::write(path, b"saved in place").unwrap(),
+                Self::RenamedOver => {
+                    // As long and as old as the file it replaces, so only the
+                    // identity tells them apart.
+                    let modified = fs::metadata(path).unwrap().modified().unwrap();
+                    let written = path.with_extension("editor");
+                    fs::write(&written, b"saved").unwrap();
+                    let file = OpenOptions::new().write(true).open(&written).unwrap();
+                    file.set_modified(modified).unwrap();
+                    drop(file);
+                    fs::rename(written, path).unwrap();
+                }
+                Self::Removed => fs::remove_file(path).unwrap(),
+            }
+        }
+
+        /// What has to be left where Mango would put `ours`, or nothing.
+        fn leaves(self, ours: Option<&[u8]>) -> Option<&[u8]> {
+            match self {
+                Self::Nothing => ours,
+                Self::InPlace => Some(b"saved in place"),
+                Self::RenamedOver => Some(b"saved"),
+                Self::Removed => None,
+            }
+        }
+    }
+
+    /// Writing the temporary of a large restore takes seconds, and so does
+    /// hashing the destination after that. A save during either is kept.
+    #[test]
+    fn restore_keeps_a_destination_saved_while_it_wrote_or_hashed() {
+        let root = scratch_dir("fs-restore-destination-saved");
+        let destination = root.join("destination");
+        let expected = sha256_hex(b"older");
+
+        for (label, policy) in write_policies(&root) {
+            for during in [
+                ReplacementHookPhase::BeforePublish,
+                ReplacementHookPhase::DestinationHashed,
+            ] {
+                for save in Save::ALL {
+                    fs::write(&destination, b"older").unwrap();
+                    let result = with_write_parent(&policy, &destination, |dir, leaf| {
+                        write_replacement_in_with_hook(
+                            dir,
+                            leaf,
+                            &destination,
+                            &temporary_name()?,
+                            Replacement {
+                                bytes: Payload::Bytes(b"restored"),
+                                mode: None,
+                                destination: Destination::Holding(&expected),
+                                reread: Reread::for_policy(&policy),
+                            },
+                            |phase, _| {
+                                if phase == during {
+                                    save.run(&destination);
+                                }
+                            },
+                        )
+                    });
+
+                    let case = format!("{label} policy, {save:?}");
+                    let left = save.leaves(Some(b"restored"));
+                    assert_eq!(fs::read(&destination).ok().as_deref(), left, "{case}");
+                    assert_eq!(entry_names(&root).len(), usize::from(left.is_some()));
+                    match result {
+                        Ok(_) => assert_eq!(save, Save::Nothing, "{case}"),
+                        Err(error) => assert!(
+                            save != Save::Nothing && is_destination_conflict(&error),
+                            "{case}: expected a conflict | received: {error:?}"
+                        ),
+                    }
+                }
+            }
+            fs::remove_file(&destination).ok();
+        }
+    }
+
+    /// An editor saves while the file to delete is hashed, or after the check
+    /// that follows.
+    #[test]
+    fn delete_keeps_a_file_saved_while_it_was_checked() {
+        let root = scratch_dir("fs-delete-saved");
+        let path = root.join("created");
+        let expected = sha256_hex(b"older");
+
+        for (label, policy) in write_policies(&root) {
+            for during in [RemovalHookPhase::Hashed, RemovalHookPhase::Checked] {
+                for save in Save::ALL {
+                    fs::write(&path, b"older").unwrap();
+                    let result = delete_current_with_hook(
+                        &policy,
+                        &path,
+                        &expected,
+                        &NATIVE_NO_REPLACE,
+                        |phase| {
+                            if phase == during {
+                                save.run(&path);
+                            }
+                        },
+                    );
+
+                    let case = format!("{label} policy, {save:?}");
+                    let left = save.leaves(None);
+                    assert_eq!(fs::read(&path).ok().as_deref(), left, "{case}");
+                    assert_eq!(entry_names(&root).len(), usize::from(left.is_some()));
+                    match result {
+                        Ok(()) => assert_eq!(left, None, "{case}"),
+                        Err(error) => assert!(
+                            left.is_some() && is_destination_conflict(&error),
+                            "{case}: expected a conflict | received: {error:?}"
+                        ),
+                    }
+                }
+            }
+            fs::remove_file(&path).ok();
+        }
+    }
+
+    #[test]
+    fn delete_leaves_other_content_and_accepts_a_missing_file() {
+        let root = scratch_dir("fs-delete-current");
+        let path = root.join("file");
+        let gone = root.join("missing").join("file");
+        let expected = sha256_hex(b"created");
+        for (label, policy) in write_policies(&root) {
+            fs::write(&path, b"saved").unwrap();
+            let error = delete_current(&policy, &path, &expected).expect_err("other content stays");
+            assert!(is_destination_conflict(&error), "{label}: {error:?}");
+            assert_eq!(fs::read(&path).unwrap(), b"saved", "{label}");
+
+            fs::remove_file(&path).unwrap();
+            for missing in [&path, &gone] {
+                delete_current(&policy, missing, &expected)
+                    .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            }
+        }
+    }
+
+    thread_local! {
+        static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn unsupported() -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+
+    /// [`NATIVE_NO_REPLACE`], keeping what it would write to the runtime log in
+    /// `WARNINGS`.
+    const RECORDED: NoReplacePublication = NoReplacePublication {
+        warn: |message| WARNINGS.with_borrow_mut(|warnings| warnings.push(message.to_owned())),
+        ..NATIVE_NO_REPLACE
+    };
+
+    const RECORDED_BY_LINK: NoReplacePublication = NoReplacePublication {
+        rename: |_, _, _, _| unsupported(),
+        ..RECORDED
+    };
+
+    /// Links, and then has another writer take the old name.
+    const RECORDED_BY_LINK_THAT_STAYS: NoReplacePublication = NoReplacePublication {
+        link: |dir, from, to| {
+            capability::link_child(dir, from, to)?;
+            dir.remove_file(from)?;
+            dir.write(from, b"another writer")
+        },
+        ..RECORDED_BY_LINK
+    };
+
+    const RECORDED_WITHOUT_NO_REPLACE: NoReplacePublication = NoReplacePublication {
+        link: |_, _, _| unsupported(),
+        ..RECORDED_BY_LINK
+    };
+
+    /// A save that took the name over goes back, whatever the file system
+    /// offers for that.
+    #[test]
+    fn a_save_over_a_deleted_file_goes_back_on_every_file_system() {
+        for (label, publication) in [
+            ("rename", RECORDED),
+            ("link", RECORDED_BY_LINK),
+            ("neither", RECORDED_WITHOUT_NO_REPLACE),
+        ] {
+            let root = scratch_dir("fs-delete-put-back");
+            let path = root.join("file");
+            fs::write(&path, b"older").unwrap();
+            let error = delete_current_with_hook(
+                &unrestricted(),
+                &path,
+                &sha256_hex(b"older"),
+                &publication,
+                |phase| {
+                    if phase == RemovalHookPhase::Checked {
+                        Save::RenamedOver.run(&path);
+                    }
+                },
+            )
+            .expect_err("a save is a conflict");
+
+            assert!(is_destination_conflict(&error), "{label}: {error:?}");
+            assert_eq!(fs::read(&path).unwrap(), b"saved", "{label}");
+            assert_eq!(entry_names(&root), ["file"], "{label}");
+            assert_eq!(WARNINGS.take(), [""; 0], "{label}");
+        }
+    }
+
+    #[test]
+    fn putting_a_file_back_never_replaces_another() {
+        for publication in [RECORDED, RECORDED_BY_LINK, RECORDED_WITHOUT_NO_REPLACE] {
+            let root = scratch_dir("fs-put-back");
+            fs::write(root.join("private"), b"moved away").unwrap();
+            fs::write(root.join("file"), b"newer").unwrap();
+
+            let error = put_back_in(&root, &publication).unwrap_err();
+
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(root.join("private")).unwrap(), b"moved away");
+            assert_eq!(fs::read(root.join("file")).unwrap(), b"newer");
+        }
+    }
+
+    /// The file has its name again, so this is not a failure to put it back.
+    #[test]
+    fn a_file_put_back_with_a_second_name_left_is_only_logged() {
+        let root = scratch_dir("fs-put-back-second-name");
+        fs::write(root.join("private"), b"moved away").unwrap();
+
+        put_back_in(&root, &RECORDED_BY_LINK_THAT_STAYS).unwrap();
+
+        assert_eq!(fs::read(root.join("file")).unwrap(), b"moved away");
+        assert_eq!(
+            WARNINGS.take(),
+            [format!(
+                "put \"{}\" back, but could not remove its other name \"{}\"",
+                root.join("file").display(),
+                root.join("private").display()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_go_back_is_logged_with_both_names() {
+        const TAKEN_BEFORE_IT_GOES_BACK: NoReplacePublication = NoReplacePublication {
+            rename: |dir, _, to, _| {
+                dir.write(to, b"newer still")?;
+                Err(std::io::ErrorKind::AlreadyExists.into())
+            },
+            ..RECORDED
+        };
+        let root = scratch_dir("fs-put-back-taken");
+        let path = root.join("file");
+        fs::write(&path, b"older").unwrap();
+
+        let error = delete_current_with_hook(
+            &unrestricted(),
+            &path,
+            &sha256_hex(b"older"),
+            &TAKEN_BEFORE_IT_GOES_BACK,
+            |phase| {
+                if phase == RemovalHookPhase::Checked {
+                    Save::RenamedOver.run(&path);
+                }
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(fs::read(&path).unwrap(), b"newer still");
+        let names = entry_names(&root);
+        let private = root.join(names.iter().find(|name| *name != "file").unwrap());
+        assert_eq!(fs::read(&private).unwrap(), b"saved");
+        assert_eq!(WARNINGS.take(), std::slice::from_ref(&error.message));
+        for name in [&path, &private] {
+            let name = name.display().to_string();
+            assert!(
+                error.message.contains(&name),
+                "expected {name} | received: {error:?}"
+            );
+        }
+        assert_eq!(detail_flag(&error, "pathsMayHaveChanged"), Some(true));
+    }
+
+    fn put_back_in(root: &Path, publication: &NoReplacePublication) -> std::io::Result<()> {
+        let path = root.join("file");
+        with_write_parent(&unrestricted(), &path, |dir, leaf| {
+            Ok(put_back(
+                dir,
+                Path::new("private"),
+                leaf,
+                &path,
+                publication,
+            ))
+        })
+        .unwrap()
+    }
+
+    /// A policy never reports content that another process put in place of a
+    /// file that should have been absent, however it was published.
+    #[test]
+    fn confined_restore_of_an_absent_file_checks_what_was_published() {
+        let root = scratch_dir("fs-restore-absent-checked");
+        let path = root.join("file");
+        let policy = copy_fallback_policy(&root);
+        let by_link = NoReplacePublication {
+            rename: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            ..NATIVE_NO_REPLACE
+        };
+        let by_exclusive_create = NoReplacePublication {
+            link: |_, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            ..by_link
+        };
+        for (label, publication) in [
+            ("rename", NATIVE_NO_REPLACE),
+            ("link", by_link),
+            ("exclusive create", by_exclusive_create),
+        ] {
+            for save in [Save::Nothing, Save::InPlace, Save::RenamedOver] {
+                let result = with_write_parent(&policy, &path, |dir, leaf| {
+                    let replacement = Replacement {
+                        bytes: Payload::Bytes(b"restored"),
+                        mode: None,
+                        destination: Destination::Absent(&publication),
+                        reread: Reread::for_policy(&policy),
+                    };
+                    let temp = temporary_name()?;
+                    write_replacement_in_with_hook(
+                        dir,
+                        leaf,
+                        &path,
+                        &temp,
+                        replacement,
+                        |phase, _| {
+                            if phase == ReplacementHookPhase::Published {
+                                save.run(&path);
+                            }
+                        },
+                    )
+                });
+
+                let case = format!("{label}, {save:?}");
+                assert_eq!(
+                    fs::read(&path).ok().as_deref(),
+                    save.leaves(Some(b"restored")),
+                    "{case}"
+                );
+                match result {
+                    Ok(modified) => {
+                        assert_eq!(save, Save::Nothing, "{case}");
+                        assert_eq!(modified, mtime(&fs::metadata(&path).unwrap()), "{case}");
+                    }
+                    Err(error) => {
+                        assert_ne!(save, Save::Nothing, "{case}: {error:?}");
+                        assert_eq!(detail_flag(&error, "pathsMayHaveChanged"), Some(true));
+                    }
+                }
+                fs::remove_file(&path).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn failed_exclusive_create_removes_only_the_file_it_created() {
         let root = scratch_dir("fs-exclusive-cleanup");
@@ -5094,6 +5699,7 @@ mod tests {
                 with_write_parent(&policy, &path, |dir, leaf| {
                     write_exclusive_in(dir, leaf, &path, create_error, write_content)
                 })
+                .map(|_| ())
                 .expect_err("the content write fails")
             };
 
@@ -5266,7 +5872,7 @@ mod tests {
                         Replacement {
                             bytes: Payload::Bytes(b"restored"),
                             mode: None,
-                            destination: Destination::Any,
+                            destination: Destination::Holding(&sha256_hex(b"before")),
                             reread: Reread::for_policy(&policy),
                         },
                         |phase, _| {
@@ -5377,7 +5983,7 @@ mod tests {
             let replacement = Replacement {
                 bytes: Payload::Bytes(b"unpublished"),
                 mode: None,
-                destination: Destination::Any,
+                destination: Destination::Absent(&NATIVE_NO_REPLACE),
                 reread: Reread::Nothing,
             };
             write_replacement_in(dir, leaf, &blocked, &temporary_name()?, replacement)
