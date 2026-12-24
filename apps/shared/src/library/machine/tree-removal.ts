@@ -14,12 +14,12 @@ import type { PathEnv } from '../../runtime-env';
 import type { LocationDefinition } from '../host';
 import type { LibraryLocationId, LibraryStagedRemoval } from '../index';
 
-export interface TreeRemovalFs {
+interface TreeRemovalFs {
   readdir(path: string): Promise<Dirent[]>;
   stat(path: string): Promise<Stats>;
 }
 
-export const nodeTreeRemovalFs: TreeRemovalFs = {
+const nodeTreeRemovalFs: TreeRemovalFs = {
   readdir: (path) => readdir(path, { withFileTypes: true }),
   stat,
 };

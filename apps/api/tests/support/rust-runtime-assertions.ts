@@ -23,11 +23,7 @@ import { join } from 'node:path';
 import type { RemoteError } from '@mangostudio/protocol';
 import { rejectionOf } from '@mangostudio/protocol/testing';
 import { LIBRARY_LOCATION_DEFINITIONS } from '@mangostudio/shared/library/host';
-import {
-  hashResourceAt,
-  LibraryCache,
-  scanLibraryInstances,
-} from '@mangostudio/shared/library/machine';
+import { LibraryCache, scanLibraryInstances } from '@mangostudio/shared/library/machine';
 import {
   effectiveTools,
   type RuntimeCapabilityManifest,
@@ -506,7 +502,11 @@ export async function assertRustRuntimeLibraryMethods(
   ]);
   expect(typeof sources.homeDir).toBe('string');
 
-  await assertRustRuntimeLibraryWrites(client, directory, pathEnv);
+  const hashOfQualified = async (): Promise<string | undefined> => {
+    const { entries } = await client.library.scan({ locationSettings, force: true, pathEnv });
+    return entries.find((entry) => entry.ref.slug === 'qualified')?.instance.contentHash;
+  };
+  await assertRustRuntimeLibraryWrites(client, directory, pathEnv, hashOfQualified);
 }
 
 /**
@@ -518,13 +518,15 @@ export async function assertRustRuntimeLibraryMethods(
 async function assertRustRuntimeLibraryWrites(
   client: RuntimeClient,
   directory: string,
-  pathEnv: { readonly env: Readonly<Record<string, string>> }
+  pathEnv: { readonly env: Readonly<Record<string, string>> },
+  hashOfQualified: () => Promise<string | undefined>
 ): Promise<void> {
   const skills = pathEnv.env.SKILLS_DIR ?? '';
   const backupRoot = join(directory, 'library-backups');
   const backupStore = { backupRoot };
   const source = join(skills, 'qualified');
-  const hash = await hashResourceAt(source, 'directory');
+  const hash = (await hashOfQualified()) ?? '';
+  expect(hash).toMatch(/^[0-9a-f]{64}$/);
   const body = await readFile(join(source, 'SKILL.md'));
 
   // Rust writes a transferred tree; the independent reader reads the set it left.
@@ -577,7 +579,7 @@ async function assertRustRuntimeLibraryWrites(
   );
   const restored = await client.library.undo({ backupRoot, backupId: removalSet, pathEnv });
   expect(restored.restored.map((entry) => entry.locationId)).toEqual(['mango-skills']);
-  expect(await hashResourceAt(source, 'directory')).toBe(hash);
+  expect(await hashOfQualified()).toBe(hash);
 
   expect((await client.library.undo({ backupRoot, backupId: applySet, pathEnv })).removed).toEqual([
     { locationId: 'mango-skills', destinationPath: join(skills, 'copied') },
