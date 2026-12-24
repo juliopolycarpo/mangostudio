@@ -137,7 +137,8 @@ Configure the rest first:
 
 - **connect** — run `connect` once so `hubUrl` and a pairing token are stored.
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve
-  token are stored.
+  token are stored. Leave out `--token` and `MANGOSTUDIO_RUNTIME_SERVE_TOKEN` for
+  that run: `serve` stores the token it generates, never one it is given.
 
 Running `install` again applies a changed unit, for example another `--mode`: a
 running service is restarted on it. On Linux and Windows an unchanged install

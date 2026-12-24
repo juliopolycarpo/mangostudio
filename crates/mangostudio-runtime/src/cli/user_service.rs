@@ -239,14 +239,19 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
             format!("remote credentials are unusable: {error}"),
         ));
     }
-    let credential = match mode {
-        ServiceMode::Connect => "pairingToken",
-        ServiceMode::Serve => "serveToken",
+    let (credential, remedy) = match mode {
+        ServiceMode::Connect => ("pairingToken", "run connect once with its token"),
+        // `serve` never writes down a token it was given, so only a run that generates one helps.
+        ServiceMode::Serve => (
+            "serveToken",
+            "run serve once without --token and without MANGOSTUDIO_RUNTIME_SERVE_TOKEN, so it \
+             generates a token and stores it; a token passed to serve is never stored",
+        ),
     };
     if credentials.stored_string(credential).is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{mode:?} needs {credential}; run connect or serve once with its token"),
+            format!("{} needs {credential}; {remedy}", mode.as_str()),
         ));
     }
     let binary = slot_current_binary_path(RuntimeSlot::Remote, home);
@@ -2817,6 +2822,38 @@ mod tests {
             !message.contains(secret),
             "expected no stored token in the refusal | received: {message}"
         );
+    }
+
+    /// `serve --token -` does not store its token, so telling the operator to run serve "with its
+    /// token" leads back to the same refusal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_token_names_the_run_that_stores_one() {
+        for (mode, expected) in [
+            (
+                ServiceMode::Connect,
+                "connect needs pairingToken; run connect once with its token",
+            ),
+            (
+                ServiceMode::Serve,
+                "serve needs serveToken; run serve once without --token",
+            ),
+        ] {
+            let home = configured_home(
+                "service-missing-token",
+                &[
+                    ("hubUrl", Some(json!("wss://hub.example"))),
+                    ("serveListen", Some(json!("0.0.0.0:8787"))),
+                ],
+                &[],
+                true,
+            );
+            let error = check_install(mode, &home).expect_err("no token is stored");
+            assert!(
+                error.to_string().starts_with(expected),
+                "expected a refusal starting with: {expected} | received: {error}"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
