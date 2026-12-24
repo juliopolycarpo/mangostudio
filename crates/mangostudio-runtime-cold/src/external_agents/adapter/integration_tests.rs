@@ -16,6 +16,7 @@ use mango_protocol::error::codes;
 use mango_protocol::frame::PeerInfo;
 use mango_protocol::port::port_pair;
 use mango_protocol::session::{Session as HubSession, SessionOptions};
+use mangostudio_runtime_core::blocking::{MAX_CONCURRENT_BLOCKING_TASKS, run_blocking};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -1748,6 +1749,67 @@ async fn a_hung_consent_read_does_not_hold_up_hub_shutdown() {
     )
     .await;
     assert_eq!(rig.log.closes(), vec![CloseReason::Shutdown]);
+}
+
+/// The scratch can hold a vendor's whole working state, and removing it on an executor thread stalls
+/// every other session on a slow disk. With the blocking pool full the removal has to wait its turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_removes_the_scratch_leaf_on_the_blocking_pool() {
+    let rig = rig(RigOptions::default()).await;
+    rig.open("one").await.unwrap();
+    let leaves = || {
+        std::fs::read_dir(rig.private_root.join("scratch"))
+            .unwrap()
+            .count()
+    };
+    let mut releases = Vec::new();
+    let mut holders = Vec::new();
+    for _ in 0..MAX_CONCURRENT_BLOCKING_TASKS {
+        let (started, has_started) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        holders.push(tokio::spawn(run_blocking(move || {
+            started.send(()).unwrap();
+            let _ = released.recv();
+        })));
+        has_started.await.unwrap();
+        releases.push(release);
+    }
+
+    let supervisor = Arc::clone(&rig.supervisor);
+    let closing = tokio::spawn(async move {
+        supervisor
+            .close_session(
+                CloseParams {
+                    session_id: "one".into(),
+                },
+                CloseCause::Requested,
+            )
+            .await
+    });
+    eventually(
+        "the vendor close started",
+        || rig.log.closes(),
+        |closes| !closes.is_empty(),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let while_full = (closing.is_finished(), leaves());
+
+    drop(releases);
+    closing.await.unwrap().unwrap();
+    for holder in holders {
+        holder.await.unwrap();
+    }
+    assert_eq!(
+        while_full,
+        (false, 1),
+        "expected (close finished, scratch leaves) while the blocking pool is full"
+    );
+    assert_eq!(
+        leaves(),
+        0,
+        "expected the leaf removed once the close returned"
+    );
 }
 
 /// A close the hub abandons mid-flight (its request is dropped) still removes the session's scratch

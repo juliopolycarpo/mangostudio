@@ -854,7 +854,8 @@ impl Supervisor {
     async fn finish_close(&self, live: &LiveSession, cause: CloseCause) -> Result<(), String> {
         let bound = self.close_bound(live.target);
         let vendor = tokio::time::timeout(bound, live.session.close(cause)).await;
-        remove_scratch(&live.scratch);
+        let scratch = live.scratch.clone();
+        run_blocking(move || remove_scratch(&scratch)).await;
         match vendor {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(error.to_string()),
