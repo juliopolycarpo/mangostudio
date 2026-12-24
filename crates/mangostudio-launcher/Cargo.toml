@@ -28,7 +28,11 @@ flate2 = "1"
 tar = "0.4"
 
 [target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 # `cargo install mangostudio` builds this crate with the package as the root,
 # so the workspace `[profile.release]` never reaches it. Cargo keeps this table in
