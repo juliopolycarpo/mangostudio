@@ -242,6 +242,7 @@ describe('skill discovery third-party sources', () => {
   });
 
   it('keeps a usable fallback when a higher-precedence path is a file', async () => {
+    // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
     rmSync(agentsDir, { recursive: true });
     writeFileSync(agentsDir, 'not a directory');
     writeSkillIn(claudeDir, 'fallback', 'name: fallback\ndescription: Readable copy');
@@ -260,6 +261,7 @@ describe('skill discovery third-party sources', () => {
   it.skipIf(process.platform === 'win32')(
     'withholds the fallback when a failed scan could hide a preferred copy',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(agentsDir, { recursive: true });
       symlinkSync(join(skillsDir, 'missing-directory'), agentsDir, 'dir');
       writeSkillIn(claudeDir, 'fallback', 'name: fallback\ndescription: Readable copy');
@@ -290,6 +292,7 @@ describe('skill discovery third-party sources', () => {
   it.skipIf(process.platform === 'win32')(
     'reports unverified precedence when the observed fallback is invalid',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(agentsDir, { recursive: true });
       symlinkSync(join(skillsDir, 'missing-directory'), agentsDir, 'dir');
       writeSkillIn(claudeDir, 'fallback', 'name: wrong-name\ndescription: Invalid copy');
@@ -309,6 +312,7 @@ describe('skill discovery third-party sources', () => {
   it.skipIf(process.platform === 'win32')(
     'reports incomplete discovery when no observed skill matches the requested name',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(agentsDir, { recursive: true });
       symlinkSync(join(skillsDir, 'missing-directory'), agentsDir, 'dir');
       const userId = nextUserId();
@@ -332,6 +336,7 @@ describe('skill discovery third-party sources', () => {
       writeFileSync(join(skillsDir, 'blocked'), 'not a skill directory');
       writeFileSync(join(skillsDir, 'file-only'), 'not a skill directory');
       writeSkillIn(agentsDir, 'blocked', 'name: blocked\ndescription: Shadowed copy');
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(claudeDir, { recursive: true });
       symlinkSync(join(skillsDir, 'missing-directory'), claudeDir, 'dir');
       const userId = nextUserId();

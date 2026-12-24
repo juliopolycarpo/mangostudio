@@ -456,6 +456,7 @@ describe('inspectChatCapabilities', () => {
   it.skipIf(process.platform === 'win32')(
     'distinguishes an unverified skill from a known shadowed copy',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(skillsDir, { recursive: true });
       symlinkSync(join(agentsDir, 'missing'), skillsDir, 'dir');
       writeSkill(agentsDir, 'fallback');

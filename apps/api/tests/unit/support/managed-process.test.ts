@@ -52,7 +52,7 @@ describe('createManagedProcessFixture', () => {
 
   it('accepts storage already removed before cleanup starts', async () => {
     const fixture = await createFixture();
-    // An external deletion, not teardown: it must fail loudly if the storage is already gone.
+    // eslint-disable-next-line no-restricted-syntax -- an external deletion, not teardown: it must throw if the storage is already gone.
     await rm(fixture.tempDir, { recursive: true });
     await fixture.cleanup();
     await fixture.assertReleased();

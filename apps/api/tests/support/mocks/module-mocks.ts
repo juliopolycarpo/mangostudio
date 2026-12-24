@@ -13,7 +13,7 @@
  * - `test-environment.ts` runs `restoreMockedModules()` from a global `afterEach`,
  *   which re-registers the snapshot of every module faked since the last drain.
  *
- * `tests/unit/support/module-mock-guard.test.ts` fails on a `mock.module(` in
+ * Lint (`no-restricted-properties` in `bunfig.toml`) rejects a `mock.module(` in
  * `apps/api/tests` outside this file, so a new fake does not skip the registry.
  *
  * ## Consequences for a suite
@@ -44,6 +44,7 @@ type ModuleFactory = () => object;
 export type ModuleRegistrar = (id: string, factory: ModuleFactory) => unknown;
 
 /** The real registrar. A test hands `restoreMockedModules` a fake one to make a restore fail. */
+// eslint-disable-next-line no-restricted-properties -- the wrapper itself.
 export const registerWithBun: ModuleRegistrar = (id, factory) => mock.module(id, factory);
 
 /** Snapshots of the real namespaces, keyed by the id handed to `mock.module`. */
@@ -79,6 +80,7 @@ export function moduleMockerFor(baseDir: string) {
       realNamespaces.set(id, { ...(await import(id)) });
     }
     fakedSinceDrain.add(id);
+    // eslint-disable-next-line no-restricted-properties -- the wrapper itself.
     await mock.module(id, factory);
   };
 }

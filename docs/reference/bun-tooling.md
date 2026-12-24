@@ -6,7 +6,8 @@ cover the additional policies previously configured in Biome: typed promise and 
 checks, the i18n dictionary import restriction, TypeScript style, React hooks, JSX keys, and
 labels. The i18n override permits dictionary imports in i18n plumbing and tests.
 `scripts/tests/bun-lint.integration.test.ts` exercises it and checks that Bun runs typed
-promise, hooks, and label rules.
+promise, hooks, and label rules. The `apps/api/tests` override holds fixture removal and module
+fakes to their helpers; `scripts/tests/api-test-lint-policy.unit.test.ts` exercises each selector.
 
 `no-floating-promises` cannot see through `expect(...).rejects` / `.resolves`, so an
 unawaited assertion passes whatever the promise does. Bun's default-on

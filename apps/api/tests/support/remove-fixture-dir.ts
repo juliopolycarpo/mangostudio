@@ -60,6 +60,7 @@ const SYNC_RETRY_MAX_DELAY_MS = 500;
 const SYNC_TRANSIENT_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY']);
 
 const defaultSyncRemovalDependencies: SyncRemovalDependencies = {
+  // eslint-disable-next-line no-restricted-syntax -- the helper itself.
   remove: (path) => rmSync(path, { recursive: true, force: true }),
   sleep: (milliseconds) => {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);

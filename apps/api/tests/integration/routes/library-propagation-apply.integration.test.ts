@@ -422,6 +422,7 @@ describe('propagation apply — request validation', () => {
     };
     const taken = await preview(request);
     const entry = onlyEntry(taken);
+    // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
     rmSync(skillPath('mango-skills'), { recursive: true });
 
     await expect(

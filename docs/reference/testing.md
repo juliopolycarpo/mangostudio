@@ -1522,8 +1522,8 @@ What the launcher sets, besides the home:
   (`tests/support/remove-fixture-dir.ts`), which retry Windows `EBUSY`/`EPERM`/`ENOTEMPTY` with a
   bound and name the role, path and errno. `useFixtureDirs(role)` in the same file makes the
   directories and removes them that way after each test, or after the file with `'all'`.
-  `fixture-teardown-policy.test.ts` fails on any other recursive `rm`/`rmSync` in
-  `apps/api/tests`.
+  Lint (`no-restricted-syntax` in `bunfig.toml`) rejects any other recursive `rm`/`rmSync` in
+  `apps/api/tests`; a removal that is a step of the scenario carries a disable comment that says so.
 - `MANGOSTUDIO_REAL_HOME` carries the launcher's original home. The API preload aborts the lane
   with the received and expected values when `homedir()` still equals it, which is how a
   launcher whose `HOME` did not take effect is caught before the first test. A run without the
@@ -1699,7 +1699,7 @@ Frontend support lives in `apps/frontend/tests/support/`:
   resolves against the running test file). The drain is per test because a
   preload-registered `afterAll` fires once per process in the unisolated lane, not
   once per file.
-  `unit/support/module-mock-guard.test.ts` fails, naming file and line, on any raw
+  Lint (`no-restricted-properties` in `bunfig.toml`) rejects any raw
   `mock.module(` under `apps/api/tests` outside that wrapper. If a restore fails, `restoreMockedModules` still attempts
   every pending id, keeps the failed ones pending, and throws an `AggregateError`
   naming each module id and its cause.
