@@ -28,6 +28,7 @@ import {
   useStashSave,
   useSwitchBranch,
 } from './hooks/use-git-state';
+import { shortHash } from './short-hash';
 
 export function BranchControl({
   chatId,
@@ -57,8 +58,9 @@ export function BranchControl({
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  // `notMerged` upgrades the confirm dialog after Git refuses a safe delete.
-  const [deleteTarget, setDeleteTarget] = useState<{ name: string; notMerged: boolean } | null>(
+  // `unmergedTip` upgrades the confirm dialog after Git refuses a safe delete: the
+  // commit the dialog shows, and the only one a forced delete may discard.
+  const [deleteTarget, setDeleteTarget] = useState<{ name: string; unmergedTip?: string } | null>(
     null
   );
   // `remoteRef` is set only when the blocked checkout targeted a remote-tracking
@@ -165,12 +167,12 @@ export function BranchControl({
     setRenameValue('');
   };
 
-  const remove = async (force: boolean) => {
+  const remove = async () => {
     if (!deleteTarget) return;
     try {
       await deleteMutation.mutateAsync({
         name: deleteTarget.name,
-        ...(force ? { force: true } : {}),
+        ...(deleteTarget.unmergedTip && { force: deleteTarget.unmergedTip }),
       });
       toast(formatMessage(labels.deleted, { branch: deleteTarget.name }), 'success');
       setDeleteTarget(null);
@@ -178,7 +180,15 @@ export function BranchControl({
       // Git only reports unmerged work when it refuses the safe delete, so the
       // dialog earns its force option instead of offering it up front.
       if (error instanceof ApiError && error.code === ERROR_CODES.BRANCH_NOT_MERGED) {
-        setDeleteTarget({ name: deleteTarget.name, notMerged: true });
+        const unmergedTip = error.details?.tip;
+        if (unmergedTip) {
+          setDeleteTarget({ name: deleteTarget.name, unmergedTip });
+          return;
+        }
+      }
+      if (error instanceof ApiError && error.code === ERROR_CODES.BRANCH_CHANGED) {
+        setDeleteTarget(null);
+        toast(formatMessage(labels.deleteChanged, { branch: deleteTarget.name }), 'error');
         return;
       }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
@@ -279,7 +289,7 @@ export function BranchControl({
                           disabled={pending || item.current}
                           onSelect={() => {
                             setRowMenu(null);
-                            setDeleteTarget({ name: item.name, notMerged: false });
+                            setDeleteTarget({ name: item.name });
                           }}
                         >
                           {labels.delete}
@@ -374,20 +384,23 @@ export function BranchControl({
       {deleteTarget ? (
         <ConfirmDialog
           title={
-            deleteTarget.notMerged
+            deleteTarget.unmergedTip
               ? labels.deleteNotMergedTitle
               : formatMessage(labels.deleteTitle, { branch: deleteTarget.name })
           }
-          description={deleteTarget.notMerged ? labels.deleteNotMergedHint : labels.deleteHint}
+          description={deleteTarget.unmergedTip ? labels.deleteNotMergedHint : labels.deleteHint}
           confirmLabel={
-            deleteTarget.notMerged ? labels.deleteNotMergedConfirm : labels.deleteConfirm
+            deleteTarget.unmergedTip ? labels.deleteNotMergedConfirm : labels.deleteConfirm
           }
           cancelLabel={labels.deleteCancel}
           isPending={deleteMutation.isPending}
-          onConfirm={() => void remove(deleteTarget.notMerged)}
+          onConfirm={() => void remove()}
           onCancel={() => setDeleteTarget(null)}
         >
           <DialogCodeBlock className="truncate">{deleteTarget.name}</DialogCodeBlock>
+          {deleteTarget.unmergedTip ? (
+            <DialogCodeBlock>{shortHash(deleteTarget.unmergedTip)}</DialogCodeBlock>
+          ) : null}
         </ConfirmDialog>
       ) : null}
 

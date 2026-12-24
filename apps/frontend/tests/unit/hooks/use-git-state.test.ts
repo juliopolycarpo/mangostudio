@@ -161,7 +161,7 @@ function useSeedTrackedQueries(spies: {
   });
 }
 
-const STASH_HASH = 'a'.repeat(40);
+const FULL_HASH = 'a'.repeat(40);
 
 describe('Git write hooks', () => {
   beforeEach(() => {
@@ -299,7 +299,7 @@ describe('Git write hooks', () => {
 
   it('loads the chat-scoped stash list through Eden', async () => {
     mockStashes.mockResolvedValue({
-      data: { stashes: [{ hash: STASH_HASH, index: 0, message: 'Saved work', branch: 'main' }] },
+      data: { stashes: [{ hash: FULL_HASH, index: 0, message: 'Saved work', branch: 'main' }] },
       error: null,
     });
 
@@ -308,7 +308,7 @@ describe('Git write hooks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockStashes).toHaveBeenCalledWith({ query: { chatId: 'chat-2' } });
     expect(result.current.data?.stashes).toEqual([
-      { hash: STASH_HASH, index: 0, message: 'Saved work', branch: 'main' },
+      { hash: FULL_HASH, index: 0, message: 'Saved work', branch: 'main' },
     ]);
   });
 
@@ -323,10 +323,10 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ hash: STASH_HASH });
+      await result.current.mutateAsync({ hash: FULL_HASH });
     });
 
-    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', hash: STASH_HASH });
+    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', hash: FULL_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
   });
@@ -344,7 +344,7 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await expect(result.current.mutateAsync({ hash: STASH_HASH })).rejects.toMatchObject({
+      await expect(result.current.mutateAsync({ hash: FULL_HASH })).rejects.toMatchObject({
         code: 'STASH_CHANGED',
       });
     });
@@ -363,10 +363,10 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ hash: STASH_HASH });
+      await result.current.mutateAsync({ hash: FULL_HASH });
     });
 
-    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', hash: STASH_HASH });
+    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', hash: FULL_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     // The stack changed, the checkout did not.
     expect(refetchState).not.toHaveBeenCalled();
@@ -383,13 +383,13 @@ describe('Git write hooks', () => {
       return useDeleteBranch('chat-1');
     });
     await act(async () => {
-      await deleteResult.current.mutateAsync({ name: 'feat/old', force: true });
+      await deleteResult.current.mutateAsync({ name: 'feat/old', force: FULL_HASH });
     });
 
     expect(mockBranchDelete).toHaveBeenCalledWith({
       chatId: 'chat-1',
       name: 'feat/old',
-      force: true,
+      force: FULL_HASH,
     });
     await waitFor(() => expect(refetchBranches).toHaveBeenCalledTimes(1));
     expect(refetchState).not.toHaveBeenCalled();
@@ -508,12 +508,13 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ path: '/work/feature', force: true });
+      await result.current.mutateAsync({ path: '/work/feature', head: FULL_HASH, force: true });
     });
 
     expect(mockWorktreeRemove).toHaveBeenCalledWith({
       chatId: 'chat-1',
       path: '/work/feature',
+      head: FULL_HASH,
       force: true,
     });
     await waitFor(() => expect(refetchWorktrees).toHaveBeenCalledTimes(1));

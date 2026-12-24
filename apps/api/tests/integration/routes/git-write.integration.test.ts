@@ -838,7 +838,8 @@ describe('Git write routes', () => {
 
     const unmerged = await deleteJson(app, '/git/branches', { chatId, name: 'feat/unmerged' });
     expect(unmerged.status).toBe(409);
-    expect(await unmerged.json()).toMatchObject({ code: 'BRANCH_NOT_MERGED' });
+    const tip = await runFixtureGit(workdir, ['rev-parse', 'feat/unmerged']);
+    expect(await unmerged.json()).toMatchObject({ code: 'BRANCH_NOT_MERGED', details: { tip } });
 
     const merged = await deleteJson(app, '/git/branches', { chatId, name: 'feat/merged' });
     const mergedPayload = (await merged.json()) as { branches: Array<{ name: string }> };
@@ -848,13 +849,104 @@ describe('Git write routes', () => {
     const forced = await deleteJson(app, '/git/branches', {
       chatId,
       name: 'feat/unmerged',
-      force: true,
+      force: tip,
     });
     expect(forced.status).toBe(200);
     const remaining = (await (await getBranches(app, chatId)).json()) as {
       branches: Array<{ name: string }>;
     };
     expect(remaining.branches.map((branch) => branch.name)).toEqual(['main']);
+  });
+
+  describe.skipIf(!hasGit)('when a forced branch delete is confirmed', () => {
+    const BRANCH = 'feat/unmerged';
+
+    /** A commit on top of `BRANCH`, as a terminal in another worktree would add. */
+    async function commitOnBranch(workdir: string): Promise<string> {
+      const tree = `${BRANCH}^{tree}`;
+      const commit = ['commit-tree', tree, '-p', BRANCH, '-m', 'landed meanwhile'];
+      const hash = await runFixtureGit(workdir, commit);
+      await runFixtureGit(workdir, ['update-ref', `refs/heads/${BRANCH}`, hash]);
+      return hash;
+    }
+
+    /** The user has asked for the delete and been told the branch is not merged. */
+    async function setupRefusedDelete() {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      await runFixtureGit(workdir, ['branch', BRANCH]);
+      await commitOnBranch(workdir);
+      const fixture = await createRouteFixture(workdir);
+      const refusal = await deleteJson(fixture.app, '/git/branches', {
+        chatId: fixture.chatId,
+        name: BRANCH,
+      });
+      const { details } = (await refusal.json()) as { details: { tip: string } };
+      const confirm = () =>
+        deleteJson(fixture.app, '/git/branches', {
+          chatId: fixture.chatId,
+          name: BRANCH,
+          force: details.tip,
+        });
+      return { ...fixture, workdir, confirm };
+    }
+
+    const branchTip = (workdir: string) =>
+      runFixtureGit(workdir, ['for-each-ref', '--format=%(objectname)', `refs/heads/${BRANCH}`]);
+
+    it('keeps a commit made after the dialog opened', async () => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      const landed = await commitOnBranch(workdir);
+
+      const response = await confirm();
+
+      expect(await branchTip(workdir)).toBe(landed);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'BRANCH_CHANGED' });
+    });
+
+    it('keeps a commit made right before Git deletes the branch', async () => {
+      const { user, workdir, confirm } = await setupRefusedDelete();
+      let landed = '';
+      using _terminal = await interleaveGit(user.id, ['update-ref'], async () => {
+        landed = await commitOnBranch(workdir);
+      });
+
+      const response = await confirm();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'BRANCH_CHANGED' });
+      expect(await branchTip(workdir)).toBe(landed);
+    });
+
+    it('leaves no upstream settings and no reflog behind', async () => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      await runFixtureGit(workdir, ['config', `branch.${BRANCH}.remote`, 'origin']);
+      await runFixtureGit(workdir, ['config', `branch.${BRANCH}.merge`, `refs/heads/${BRANCH}`]);
+
+      expect((await confirm()).status).toBe(200);
+
+      expect(await branchTip(workdir)).toBe('');
+      expect(await runFixtureGit(workdir, ['config', '--local', '--list'])).not.toContain(BRANCH);
+      expect(existsSync(join(workdir, '.git', 'logs', 'refs', 'heads', BRANCH))).toBe(false);
+    });
+
+    it.each([
+      ['has checked out', []],
+      ['is bisecting', ['bisect', 'start']],
+    ])('refuses a branch that another worktree %s', async (_state, command) => {
+      const { workdir, confirm } = await setupRefusedDelete();
+      const linked = join(await realpath(makeFixtureDir()), 'linked');
+      await runFixtureGit(workdir, ['worktree', 'add', linked, BRANCH]);
+      if (command.length > 0) {
+        await runFixtureGit(linked, command);
+        await runFixtureGit(linked, ['checkout', '--detach']);
+      }
+      const tip = await branchTip(workdir);
+
+      expect((await confirm()).status).toBe(422);
+
+      expect(await branchTip(workdir)).toBe(tip);
+    });
   });
 
   it.skipIf(!hasGit)('reports stash-pop conflicts and leaves conflict state visible', async () => {

@@ -80,6 +80,8 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   STASH_CHANGED: 'Stash list changed',
   CHECKOUT_BLOCKED: 'Checkout blocked',
   BRANCH_NOT_MERGED: 'Branch not merged',
+  BRANCH_CHANGED: 'Branch changed',
+  WORKTREE_CHANGED: 'Worktree changed',
   AUTH_REQUIRED: 'Authentication required',
   NON_FAST_FORWARD: 'Non-fast-forward update',
   HISTORY_DIVERGED: 'History diverged',

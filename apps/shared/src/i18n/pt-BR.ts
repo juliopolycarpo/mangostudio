@@ -1707,6 +1707,8 @@ export const messages = {
       deleteNotMergedHint:
         'Commits desta branch não existem em nenhuma outra. Excluir mesmo assim descarta esse trabalho.',
       deleteNotMergedConfirm: 'Excluir mesmo assim',
+      deleteChanged:
+        'Nada foi excluído: {branch} mudou depois da confirmação. Exclua de novo para ver onde ela está agora.',
     },
     remote: {
       fetch: 'Buscar',
@@ -1915,6 +1917,8 @@ export const messages = {
       removed: 'Worktree removida.',
       force: 'Descartar o trabalho não commitado dessa worktree',
       actionError: 'A ação de worktree falhou.',
+      changedError:
+        'Nada foi removido: essa worktree está em outro commit agora. A lista foi atualizada.',
       badges: {
         main: 'Principal',
         current: 'Este chat',

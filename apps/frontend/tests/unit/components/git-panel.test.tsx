@@ -17,6 +17,7 @@ async function openCommitMenu(user: ReturnType<typeof userEvent.setup>) {
 beforeEach(resetGitPanelHooks);
 
 const STASH_HASH = 'a'.repeat(40);
+const UNMERGED_TIP = 'c'.repeat(40);
 
 describe('GitPanel', () => {
   it('shows branch divergence and merges unstaged work into one changes group', () => {
@@ -221,7 +222,13 @@ describe('GitPanel', () => {
       remotes: [],
     };
     hooks.branchDelete
-      .mockRejectedValueOnce(new ApiError({ error: 'not fully merged', code: 'BRANCH_NOT_MERGED' }))
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'not fully merged',
+          code: 'BRANCH_NOT_MERGED',
+          details: { tip: UNMERGED_TIP },
+        })
+      )
       .mockResolvedValueOnce({ branches: [], remotes: [] });
 
     render(<Panel />);
@@ -238,11 +245,46 @@ describe('GitPanel', () => {
     expect(
       await screen.findByRole('dialog', { name: 'The branch has unmerged work' })
     ).toBeVisible();
+    expect(screen.getByText('ccccccc')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Delete anyway' }));
     expect(hooks.branchDelete).toHaveBeenNthCalledWith(2, {
       name: 'feat/history',
-      force: true,
+      force: UNMERGED_TIP,
     });
+  });
+
+  it('closes the forced delete and explains when the branch has moved', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.branches = {
+      branches: [
+        { name: 'main', current: true, ahead: 0, behind: 0 },
+        { name: 'feat/history', current: false, ahead: 0, behind: 0 },
+      ],
+      remotes: [],
+    };
+    hooks.branchDelete
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'not fully merged',
+          code: 'BRANCH_NOT_MERGED',
+          details: { tip: UNMERGED_TIP },
+        })
+      )
+      .mockRejectedValueOnce(new ApiError({ error: 'It moved.', code: 'BRANCH_CHANGED' }));
+
+    render(<Panel />);
+
+    await user.click(screen.getByLabelText('Change branch'));
+    await user.click(screen.getByRole('button', { name: 'More actions for feat/history' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.click(screen.getByRole('button', { name: 'Delete branch' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete anyway' }));
+
+    expect(
+      await screen.findByText(en.git.branch.deleteChanged.replace('{branch}', 'feat/history'))
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete anyway' })).not.toBeInTheDocument();
   });
 
   it('disables deleting the branch that is checked out', async () => {

@@ -246,7 +246,12 @@ export const CreateBranchBodySchema = Type.Object({
 export const DeleteBranchBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   name: GitBranchNameSchema,
-  force: Type.Optional(Type.Boolean()),
+  /**
+   * Deletes unmerged work: the branch tip the user agreed to lose, as the
+   * `BRANCH_NOT_MERGED` refusal reports it in `details.tip`. Refused when the
+   * branch has moved.
+   */
+  force: Type.Optional(GitFullHashSchema),
 });
 
 export const RenameBranchBodySchema = Type.Object({
@@ -408,6 +413,8 @@ export const AddWorktreeBodySchema = Type.Union([
 export const RemoveWorktreeBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   path: GitWorktreePathSchema,
+  /** The entry's `head` as the client lists it; refused when the worktree has moved. */
+  head: Type.Union([GitFullHashSchema, Type.Null()]),
   force: Type.Optional(Type.Boolean()),
 });
 

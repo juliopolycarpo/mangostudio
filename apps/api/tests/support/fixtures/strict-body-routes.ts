@@ -9,6 +9,7 @@
  * minimal value is not valid (`minProperties`, a required nested choice).
  */
 export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
+  'DELETE /api/git/worktrees': { chatId: 'chat-1', path: '/work/x', head: null },
   'POST /api/api-keys/': { name: 'contract', scope: 'full' },
   'POST /api/environments': {
     id: 'contract-env',

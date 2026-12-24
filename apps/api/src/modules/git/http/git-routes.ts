@@ -151,14 +151,9 @@ function gitWriteError(
   return apiErrorStatus(error.status, {
     error: error.message,
     code: error.code,
-    ...(error.detail
-      ? {
-          details:
-            error.code === ERROR_CODES.CHECKOUT_BLOCKED
-              ? { paths: error.detail }
-              : { stderr: error.detail },
-        }
-      : {}),
+    ...(error.detail && {
+      details: typeof error.detail === 'string' ? { stderr: error.detail } : error.detail,
+    }),
   });
 }
 
