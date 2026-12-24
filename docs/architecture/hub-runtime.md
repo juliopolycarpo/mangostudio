@@ -557,9 +557,13 @@ process buffer grows with the file:
 - **Files saved during a revert.** The runtime checks every path before the first change and
   each file again right before it replaces or removes it. A file saved in between stops the
   revert with the same `snapshot_conflict` as a file changed earlier; the files before it are
-  already restored. Once that file is back in the state the turn left, the same revert skips
-  the restored files and finishes. Files that a move connects are replayed together, so a
-  move stopped halfway stays a conflict.
+  already restored.
+- **Resuming a revert.** Every step of a revert has a known result, and a move that also
+  changes content is two steps. The runtime works out what the paths hold after each step and
+  goes on from the state it finds, so a revert that stopped anywhere, for example on a full
+  disk, is finished by running it again. Paths that no move connects are compared separately.
+  Files in none of those states were changed by somebody else: the revert is a
+  `snapshot_conflict` and changes nothing.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused

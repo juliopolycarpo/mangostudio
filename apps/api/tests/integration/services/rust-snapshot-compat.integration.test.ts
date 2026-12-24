@@ -11,7 +11,7 @@
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` snapshot size refusal | a capture past the requested or default limit reports a typed refusal naming its size and the limit, and leaves the file intact; the retired fixed 8 MiB ceiling is now that configurable limit, with files past the inline size moving as staged chunks |
  * | `apps/runtime/src/services/snapshot.ts` reverse replay | create removal, byte restoration, ordinary moves, and available Linux cross-device moves leave matching isolated trees |
  * | `apps/runtime/src/services/snapshot.ts` base64 decoding | unpadded, non-alphabet, and malformed base64 strings decode to the same restored bytes |
- * | `apps/runtime/src/services/snapshot.ts` `alreadyReverted` | completed retries converge, a repeated path replay lands at its earliest bytes, a half-reverted move refuses untouched, and independent files resume (the retired runtime refused those too) |
+ * | `apps/runtime/src/services/snapshot.ts` `alreadyReverted` | completed retries converge, a repeated path replay lands at its earliest bytes, contents that no step of the undo leaves refuse untouched, and a revert that stopped partway resumes (the retired runtime refused that) |
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` containment | a symlink on Unix or junction on Windows cannot make `snapshot.revert` escape its root |
  * | `apps/runtime/src/services/snapshot.ts` `restoreBytes` | a restored file is immediately fresh for a same-chat overwrite |
  *
@@ -545,7 +545,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     await assertRetry(rust, fixture);
   });
 
-  it('preserves the exclusive-destination error for a cross-device revert collision', async () => {
+  it('reports a taken name as a conflict in a cross-device revert', async () => {
     const fixture = await crossDeviceFixture('cross-device-collision');
     if (!fixture) return;
     const movedBytes = Buffer.from('captured source');
@@ -566,8 +566,8 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
           operations: [{ type: 'move', path, movedTo, contentBase64: base64Of(movedBytes) }],
         })
       );
-      expect(error).toBeInstanceOf(PathAccessError);
-      expect(error.message).toBe(`"${path}" already exists. Choose a different destination.`);
+      expect(error).toBeInstanceOf(RuntimeSnapshotConflictError);
+      expect((error as RuntimeSnapshotConflictError).resolvedPath).toBe(path);
       await assertBytes(path, occupiedBytes);
       await assertBytes(movedTo, movedBytes);
     }
@@ -650,40 +650,39 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     await assertBase64Restore(rust, await fixtureRoot('base64'));
   });
 
-  it('leaves both paths unchanged when a revert move has no source or would overwrite one', async () => {
+  it('restores a moved file that is gone and never overwrites one on the way back', async () => {
     const movedBytes = Buffer.from('moved bytes\n');
     const collisionBytes = Buffer.from('do not overwrite\n');
 
-    async function assertMoveErrors(client: RuntimeClient, root: string): Promise<void> {
+    async function assertMoveEdges(client: RuntimeClient, root: string): Promise<void> {
       const missingSource = join(root, 'missing-source.txt');
       const missingDestination = join(root, 'missing-destination.txt');
-      const missingError = await rejectionFrom(Error, () =>
-        client.snapshot.revert({
-          chatId: 'snapshot-missing-move',
-          expected: [
-            {
-              path: missingSource,
-              afterHash: RUNTIME_ABSENT_HASH,
-              revertedHash: hashOf(movedBytes),
-            },
-            {
-              path: missingDestination,
-              afterHash: RUNTIME_ABSENT_HASH,
-              revertedHash: RUNTIME_ABSENT_HASH,
-            },
-          ],
-          operations: [
-            {
-              type: 'move',
-              path: missingSource,
-              movedTo: missingDestination,
-              contentBase64: base64Of(movedBytes),
-            },
-          ],
-        })
-      );
-      expect(missingError).toBeInstanceOf(PathAccessError);
-      await expect(Bun.file(missingSource).exists()).resolves.toBe(false);
+      // Nothing is left to move back, but the content to restore is known.
+      const restored = await client.snapshot.revert({
+        chatId: 'snapshot-missing-move',
+        expected: [
+          {
+            path: missingSource,
+            afterHash: RUNTIME_ABSENT_HASH,
+            revertedHash: hashOf(movedBytes),
+          },
+          {
+            path: missingDestination,
+            afterHash: RUNTIME_ABSENT_HASH,
+            revertedHash: RUNTIME_ABSENT_HASH,
+          },
+        ],
+        operations: [
+          {
+            type: 'move',
+            path: missingSource,
+            movedTo: missingDestination,
+            contentBase64: base64Of(movedBytes),
+          },
+        ],
+      });
+      expect(restored).toEqual({ revertedFiles: 1 });
+      await assertBytes(missingSource, movedBytes);
       await expect(Bun.file(missingDestination).exists()).resolves.toBe(false);
 
       const collisionPath = join(root, 'collision.txt');
@@ -709,15 +708,16 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
           ],
         })
       );
-      expect(collisionError).toBeInstanceOf(PathAccessError);
+      expect(collisionError).toBeInstanceOf(RuntimeSnapshotConflictError);
+      expect((collisionError as RuntimeSnapshotConflictError).resolvedPath).toBe(collisionPath);
       await assertBytes(collisionPath, collisionBytes);
       await assertBytes(destinationPath, movedBytes);
     }
 
-    await assertMoveErrors(rust, await fixtureRoot('move-errors'));
+    await assertMoveEdges(rust, await fixtureRoot('move-edges'));
   });
 
-  it('replays repeated paths to their earliest bytes and resumes a mixed state only without moves', async () => {
+  it('replays repeated paths to their earliest bytes and resumes only from a state the undo can leave', async () => {
     const before = Buffer.from('first \u{1F34A}\n', 'utf8');
     const middle = Buffer.from('second \u{1F352}\n', 'utf8');
     const after = Buffer.from('third \u{1FAD0}\n', 'utf8');
@@ -756,7 +756,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     });
     await Promise.all([writeFile(restoredPath, beforeBytes), writeFile(pendingPath, afterBytes)]);
 
-    // A move connects the two paths, so replaying from the middle is unsafe.
+    // No step of undoing this move leaves these two contents together.
     const error = await rejectionFrom(Error, () =>
       rust.snapshot.revert(
         mixedState([

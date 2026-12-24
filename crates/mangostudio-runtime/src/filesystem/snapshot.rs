@@ -1,6 +1,6 @@
 //! Capture, hash, and reverse replay of filesystem checkpoint snapshots.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -276,10 +276,7 @@ impl Service {
                 &checked_paths,
                 &cancel,
             )?;
-            let Replay {
-                operations,
-                mut current,
-            } = plan_replay(
+            let Replay { steps, mut current } = plan_replay(
                 &policy,
                 &params.expected,
                 &params.operations,
@@ -288,11 +285,10 @@ impl Service {
             )?;
             // An upload the hub got wrong must fail here, before the first
             // mutation, not as a half-applied replay.
-            verify_staged_sources(&self.state.stage, &operations, &cancel)?;
+            verify_staged_sources(&self.state.stage, &steps, &cancel)?;
             // The expected-state pass is the last safe cancellation point. The
             // replay below is one reverse transaction from the caller's point
-            // of view, and a move stopped halfway matches neither its
-            // after-state nor its restored state on a retry.
+            // of view: it ends only where a step cannot be done.
             let reverted_files = params
                 .operations
                 .iter()
@@ -312,8 +308,8 @@ impl Service {
             // lands while it runs cannot report an idempotent success or
             // begin replay.
             io::check_cancel(&cancel)?;
-            for operation in operations {
-                replay_operation(&self, &policy, &params.chat_id, operation, &mut current)?;
+            for step in &steps {
+                run_step(&self, &policy, &params.chat_id, step, &mut current)?;
             }
             Ok(result)
         })
@@ -402,6 +398,7 @@ fn oversized_while_streaming(path: &Path, max_bytes: u64, error: RemoteError) ->
 }
 
 /// Where a revert operation's restored bytes come from.
+#[derive(Clone, Copy)]
 enum RestoreSource<'a> {
     Inline(&'a str),
     Staged { id: &'a str, hash: &'a str },
@@ -577,184 +574,267 @@ impl SnapshotPolicyCompiler for NativeSnapshotPolicyCompiler {
     }
 }
 
-/// The operations a revert still has to run, and what the check before them
-/// found at each path. The replay keeps `current` up to date, so every
-/// operation knows what it may overwrite.
-struct Replay<'a> {
-    operations: Vec<&'a SnapshotRevertOperation>,
-    current: HashMap<PathBuf, String>,
+/// One change of a revert. A move takes two, so an undo that stops between them
+/// is in a state of its own.
+struct Step<'a> {
+    path: &'a Path,
+    change: Change<'a>,
 }
 
-/// Checks that every path holds what the message left there or what reverting
-/// it produces, and picks the operations that are left.
+enum Change<'a> {
+    RenameFrom(&'a Path),
+    Write(RestoreSource<'a>, String),
+    Delete,
+}
+
+/// What every path of a revert holds: a SHA-256, or [`ABSENT_HASH`].
+type PathStates<'a> = HashMap<&'a Path, String>;
+
+impl Step<'_> {
+    fn changes(&self, states: &PathStates<'_>) -> bool {
+        let content = match &self.change {
+            // Something else removed the file since: there is nothing to move,
+            // and the content to write is known.
+            Change::RenameFrom(from) => return states[from] != ABSENT_HASH,
+            Change::Write(_, sha256) => sha256,
+            Change::Delete => ABSENT_HASH,
+        };
+        states[self.path] != content
+    }
+}
+
+impl<'a> Step<'a> {
+    fn apply(&self, states: &mut PathStates<'a>) {
+        let content = match &self.change {
+            Change::RenameFrom(from) => states
+                .insert(from, ABSENT_HASH.to_owned())
+                .unwrap_or_else(|| ABSENT_HASH.to_owned()),
+            Change::Write(_, sha256) => sha256.clone(),
+            Change::Delete => ABSENT_HASH.to_owned(),
+        };
+        states.insert(self.path, content);
+    }
+}
+
+/// The steps a revert still has to run, and what the paths hold before them.
+struct Replay<'a> {
+    steps: Vec<Step<'a>>,
+    current: PathStates<'a>,
+}
+
+/// Finds out how far an earlier attempt at this revert got, and returns the
+/// steps that are left.
 ///
-/// Paths that no move connects are independent: one that is already reverted is
-/// skipped, so a revert that a conflict stopped halfway can be finished. Of
-/// several operations on such a path only the last one counts, because it holds
-/// the earliest content; running the others would leave states in between that
-/// a retry could not tell from an outside change.
-///
-/// Paths connected by moves are replayed as a whole or not at all. Resuming in
-/// the middle could remove a file that an earlier operation had put back, so a
-/// connected set that is partly reverted is a conflict.
+/// Every step has a known result, so the content of all paths is known after
+/// each of them, starting from what the message left. The revert goes on from
+/// the first of those states that the disk is in; two equal states lead to the
+/// same end. A disk in none of them was changed by somebody else, which is a
+/// conflict. Paths that no move connects cannot affect each other and are
+/// compared separately.
 fn plan_replay<'a>(
     policy: &super::policy::CompiledPolicy,
-    expected: &[SnapshotExpectedPath],
+    expected: &'a [SnapshotExpectedPath],
     operations: &'a [SnapshotRevertOperation],
     cancel: &CancellationToken,
     hasher: &mut impl SnapshotHasher,
 ) -> Result<Replay<'a>, RemoteError> {
-    let moved = paths_connected_by_moves(operations);
-    let mut current = HashMap::new();
-    let mut pending_moves = HashSet::new();
-    let mut reverted_moves = HashMap::new();
-    let mut reverted_paths = HashSet::new();
-    for entry in expected {
-        let observed = hasher
-            .hash_if_present(policy, &entry.path, cancel)?
-            .unwrap_or_else(|| ABSENT_HASH.to_owned());
-        let matches_after = observed == entry.after_hash;
-        let matches_reverted = entry.reverted_hash.as_ref() == Some(&observed);
-        if !matches_after && !matches_reverted {
-            return Err(snapshot_conflict(&entry.path));
-        }
-        // A path whose two states coincide matches both and settles nothing.
-        match moved.get(entry.path.as_path()) {
-            Some(set) if !matches_reverted => {
-                pending_moves.insert(*set);
-            }
-            Some(set) if !matches_after => {
-                reverted_moves.entry(*set).or_insert(&entry.path);
-            }
-            None if !matches_after => {
-                reverted_paths.insert(entry.path.as_path());
-            }
-            _ => {}
-        }
-        current.insert(entry.path.clone(), observed);
-    }
-    // A path the hub says nothing about counts as unchanged.
-    for path in operations.iter().flat_map(SnapshotRevertOperation::paths) {
+    let mut current = PathStates::new();
+    let paths = expected.iter().map(|entry| entry.path.as_path());
+    for path in paths.chain(operations.iter().flat_map(SnapshotRevertOperation::paths)) {
         if !current.contains_key(path) {
             let observed = hasher.hash_if_present(policy, path, cancel)?;
-            let observed = observed.unwrap_or_else(|| ABSENT_HASH.to_owned());
-            current.insert(path.to_path_buf(), observed);
+            current.insert(path, observed.unwrap_or_else(|| ABSENT_HASH.to_owned()));
         }
-    }
-    if let Some((_, path)) = reverted_moves
-        .iter()
-        .find(|(set, _)| pending_moves.contains(*set))
-    {
-        return Err(snapshot_conflict(path));
     }
     // This must be after the final expected-state hash, including idempotent
     // retries, and before replay starts.
     io::check_cancel(cancel)?;
-    let last: HashMap<&Path, usize> = operations
+    // A path the hub says nothing about counts as unchanged.
+    let mut states = current.clone();
+    states.extend(
+        expected
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry.after_hash.clone())),
+    );
+
+    let set_of = connected_paths(expected, operations);
+    let mut sets: BTreeMap<usize, (Vec<&Path>, Vec<&SnapshotRevertOperation>)> = BTreeMap::new();
+    for (path, set) in &set_of {
+        sets.entry(*set).or_default().0.push(path);
+    }
+    for operation in operations {
+        let set = set_of[operation.path()];
+        sets.entry(set).or_default().1.push(operation);
+    }
+    let mut steps = Vec::new();
+    let mut unmatched = HashSet::new();
+    for (paths, operations) in sets.values() {
+        let mut differing: HashSet<&Path> = paths.iter().copied().collect();
+        let mut compare = |states: &PathStates<'_>| {
+            differing.retain(|path| states[path] != current[path]);
+            paths.iter().all(|path| states[path] == current[path])
+        };
+        let mut resumed = compare(&states);
+        for step in steps_of(operations)? {
+            if !step.changes(&states) {
+                continue;
+            }
+            step.apply(&mut states);
+            if resumed {
+                steps.push(step);
+            } else {
+                resumed = compare(&states);
+            }
+        }
+        if !resumed {
+            // Blame a file that never held its content; failing that, files
+            // whose contents do not go together.
+            unmatched.extend(if differing.is_empty() {
+                paths.iter().copied().collect()
+            } else {
+                differing
+            });
+        }
+    }
+    let conflicts: Vec<_> = expected
         .iter()
-        .enumerate()
-        .map(|(index, operation)| (operation.path(), index))
+        .filter(|entry| unmatched.contains(entry.path.as_path()))
         .collect();
-    let operations = operations
-        .iter()
-        .enumerate()
-        .filter(|(index, operation)| match moved.get(operation.path()) {
-            Some(set) => !reverted_moves.contains_key(set),
-            None => last[operation.path()] == *index && !reverted_paths.contains(operation.path()),
-        })
-        .map(|(_, operation)| operation)
-        .collect();
-    Ok(Replay {
-        operations,
-        current,
-    })
+    let changed =
+        |entry: &&&SnapshotExpectedPath| current[entry.path.as_path()] != entry.after_hash;
+    if let Some(entry) = conflicts.iter().find(changed).or(conflicts.first()) {
+        return Err(snapshot_conflict(&entry.path));
+    }
+    Ok(Replay { steps, current })
+}
+
+/// Splits operations into steps. Where the next operation writes the same path
+/// again, this one's content is left out: nobody needs it, and a large file is
+/// written once.
+fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'a>>, RemoteError> {
+    let mut steps = Vec::new();
+    for (index, operation) in operations.iter().enumerate() {
+        let path = operation.path();
+        if let SnapshotRevertOperation::Move { moved_to, .. } = operation {
+            let change = Change::RenameFrom(moved_to);
+            steps.push(Step { path, change });
+        }
+        let overwritten = operations.get(index + 1).is_some_and(|next| {
+            next.path() == path && !matches!(next, SnapshotRevertOperation::Move { .. })
+        });
+        if overwritten {
+            continue;
+        }
+        let change = match operation.restore_source()? {
+            None => Change::Delete,
+            Some(source) => {
+                let sha256 = match source {
+                    RestoreSource::Inline(content) => {
+                        ContentDigest::of(&decode_node_base64(content)).sha256
+                    }
+                    RestoreSource::Staged { hash, .. } => hash.to_owned(),
+                };
+                Change::Write(source, sha256)
+            }
+        };
+        steps.push(Step { path, change });
+    }
+    Ok(steps)
 }
 
 /// Numbers the sets of paths that moves connect, directly or through a shared
-/// path. A path that no move names is not in the map.
-fn paths_connected_by_moves(operations: &[SnapshotRevertOperation]) -> HashMap<&Path, usize> {
-    let mut sets = HashMap::new();
-    for (index, operation) in operations.iter().enumerate() {
-        let SnapshotRevertOperation::Move { path, moved_to, .. } = operation else {
-            continue;
-        };
-        let joined = [path, moved_to].map(|path| *sets.entry(path.as_path()).or_insert(index));
-        for set in sets.values_mut().filter(|set| joined.contains(*set)) {
-            *set = index;
+/// path, in the order of their first operation. Any other path is a set of its
+/// own.
+fn connected_paths<'a>(
+    expected: &'a [SnapshotExpectedPath],
+    operations: &'a [SnapshotRevertOperation],
+) -> HashMap<&'a Path, usize> {
+    let paths = operations.iter().flat_map(SnapshotRevertOperation::paths);
+    let paths = paths.chain(expected.iter().map(|entry| entry.path.as_path()));
+    let mut set_of = HashMap::new();
+    for (path, set) in paths.zip(0..) {
+        set_of.entry(path).or_insert(set);
+    }
+    for operation in operations {
+        if let SnapshotRevertOperation::Move { path, moved_to, .. } = operation {
+            let [kept, joined] = [path, moved_to].map(|path| set_of[path.as_path()]);
+            for set in set_of.values_mut() {
+                if [kept, joined].contains(set) {
+                    *set = kept.min(joined);
+                }
+            }
         }
     }
-    sets
+    set_of
 }
 
-/// Runs one operation if its paths still hold what `current` says, and records
-/// what it leaves there. A save that landed since the check is a conflict.
-fn replay_operation(
+/// Runs one step if its paths still hold what `current` says, and records what
+/// it leaves there. A save that landed since the check is a conflict.
+fn run_step<'a>(
     service: &Service,
     policy: &super::policy::CompiledPolicy,
     chat_id: &str,
-    operation: &SnapshotRevertOperation,
-    current: &mut HashMap<PathBuf, String>,
+    step: &Step<'a>,
+    current: &mut PathStates<'a>,
 ) -> Result<(), RemoteError> {
-    let path = operation.path();
-    let source = operation.restore_source()?;
-    if let SnapshotRevertOperation::Move { moved_to, .. } = operation {
-        let expected = &current[moved_to];
-        let moved_hash = io::assert_regular(policy, moved_to, "revert move")
-            .and_then(|_| io::move_current(policy, moved_to, path, expected))
-            .map_err(|error| {
-                let gone = io::is_not_found(&error) && expected != ABSENT_HASH;
-                if gone || io::detail_str(&error, "kind") == Some("file_changed") {
-                    return snapshot_conflict(moved_to);
-                }
-                let taken = io::detail_flag(&error, "alreadyExists") == Some(true);
-                if taken && current[path] == ABSENT_HASH {
-                    return snapshot_conflict(path);
-                }
-                error
-            })?;
-        lock(&service.state.ledger).rekey(chat_id, moved_to, path);
-        current.insert(moved_to.clone(), ABSENT_HASH.to_owned());
-        if matches!(&source, Some(RestoreSource::Staged { hash, .. }) if *hash == moved_hash) {
-            // The move brought the very content back; writing a large file a
-            // second time would only copy and hash it again.
-            current.insert(path.to_path_buf(), moved_hash);
-            return Ok(());
+    let path = step.path;
+    match &step.change {
+        Change::RenameFrom(moved_to) => {
+            rename_back(policy, moved_to, path, &current[moved_to])?;
+            lock(&service.state.ledger).rekey(chat_id, moved_to, path);
         }
-        current.insert(path.to_path_buf(), moved_hash);
+        Change::Write(source, _) => {
+            let state = match current[path].as_str() {
+                ABSENT_HASH => io::CurrentContent::Absent,
+                sha256 => io::CurrentContent::Sha256(sha256),
+            };
+            restore_content(service, policy, chat_id, path, *source, state)
+                .map_err(|error| conflict_at(path, error))?;
+        }
+        Change::Delete => {
+            io::delete_current(policy, path, &current[path])
+                .map_err(|error| conflict_at(path, error))?;
+            lock(&service.state.ledger).forget(chat_id, path);
+        }
     }
-    let expected = match current[path].as_str() {
-        ABSENT_HASH => io::CurrentContent::Absent,
-        sha256 => io::CurrentContent::Sha256(sha256),
-    };
-    let restored = match (source, expected) {
-        (Some(source), _) => restore_content(service, policy, chat_id, path, source, expected),
-        (None, io::CurrentContent::Absent) => Ok(ABSENT_HASH.to_owned()),
-        (None, io::CurrentContent::Sha256(sha256)) => {
-            io::delete_current(policy, path, sha256).map(|()| {
-                lock(&service.state.ledger).forget(chat_id, path);
-                ABSENT_HASH.to_owned()
-            })
-        }
-    };
-    let restored = restored.map_err(|error| {
-        if io::is_destination_conflict(&error) {
-            return snapshot_conflict(path);
-        }
-        error
-    })?;
-    current.insert(path.to_path_buf(), restored);
+    step.apply(current);
     Ok(())
 }
 
-/// Proves every staged upload a revert names still matches the digest the hub
+fn rename_back(
+    policy: &super::policy::CompiledPolicy,
+    moved_to: &Path,
+    path: &Path,
+    sha256: &str,
+) -> Result<(), RemoteError> {
+    io::assert_regular(policy, moved_to, "revert move")
+        .and_then(|_| io::move_current(policy, moved_to, path, sha256))
+        .map(|_| ())
+        .map_err(|error| {
+            let changed = io::detail_str(&error, "kind") == Some("file_changed");
+            if changed || io::is_not_found(&error) {
+                return snapshot_conflict(moved_to);
+            }
+            conflict_at(path, error)
+        })
+}
+
+fn conflict_at(path: &Path, error: RemoteError) -> RemoteError {
+    if io::is_destination_conflict(&error) {
+        return snapshot_conflict(path);
+    }
+    error
+}
+
+/// Proves every staged upload a revert still needs matches the digest the hub
 /// sent for it, reading each in fixed memory.
 fn verify_staged_sources(
     store: &StageStore,
-    operations: &[&SnapshotRevertOperation],
+    steps: &[Step<'_>],
     cancel: &CancellationToken,
 ) -> Result<(), RemoteError> {
-    for operation in operations {
-        if let Some(RestoreSource::Staged { id, hash }) = operation.restore_source()? {
+    for step in steps {
+        if let Change::Write(RestoreSource::Staged { id, hash }, _) = step.change {
             store.open_verified(id, hash, cancel)?;
         }
     }
@@ -762,7 +842,7 @@ fn verify_staged_sources(
 }
 
 /// Publishes the restored content over the `current` one at `path`, records it
-/// as read and returns its hash. A staged upload is copied in fixed memory and
+/// as read. A staged upload is copied in fixed memory and
 /// checked against its hash before it replaces anything.
 fn restore_content(
     service: &Service,
@@ -771,7 +851,7 @@ fn restore_content(
     path: &Path,
     source: RestoreSource<'_>,
     current: io::CurrentContent<'_>,
-) -> Result<String, RemoteError> {
+) -> Result<(), RemoteError> {
     let (mtime, digest) = match source {
         RestoreSource::Inline(content_base64) => {
             let bytes = decode_node_base64(content_base64);
@@ -797,7 +877,7 @@ fn restore_content(
         mtime,
         ReadObservation::WholeFile,
     );
-    Ok(digest.sha256)
+    Ok(())
 }
 
 fn snapshot_conflict(path: &Path) -> RemoteError {
@@ -975,8 +1055,13 @@ mod tests {
         }
     }
 
+    const FULL_DISK: &str = "no space left on device";
+
+    /// Counts the writes and fails the one at `fail_at`, counted from 1.
+    #[derive(Default)]
     struct CountingReplayWriteIo {
         writes: AtomicUsize,
+        fail_at: usize,
     }
 
     impl WriteIo for CountingReplayWriteIo {
@@ -997,7 +1082,9 @@ mod tests {
             content: io::Payload<'_>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
-            self.writes.fetch_add(1, Ordering::SeqCst);
+            if self.writes.fetch_add(1, Ordering::SeqCst) + 1 == self.fail_at {
+                return Err(RemoteError::new(codes::INTERNAL, FULL_DISK));
+            }
             io::restore(policy, path, content, current)
         }
     }
@@ -1069,11 +1156,10 @@ mod tests {
         }
     }
 
-    fn expected(path: PathBuf, after: &[u8], reverted: Option<&[u8]>) -> SnapshotExpectedPath {
+    fn expected(path: PathBuf, after: &[u8]) -> SnapshotExpectedPath {
         SnapshotExpectedPath {
             path,
             after_hash: hash_bytes(after),
-            reverted_hash: reverted.map(hash_bytes),
         }
     }
 
@@ -1351,7 +1437,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(path.clone(), b"after", None)],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![SnapshotRevertOperation::Restore {
                     path: path.clone(),
                     content_base64: None,
@@ -1395,8 +1481,8 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(small.clone(), b"after-small", None),
-                    expected(large.clone(), b"after-large", None),
+                    expected(small.clone(), b"after-small"),
+                    expected(large.clone(), b"after-large"),
                 ],
                 operations: vec![
                     restore(small.clone(), "YmVmb3JlLXNtYWxs"),
@@ -1439,8 +1525,8 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(small.clone(), b"after-small", None),
-                    expected(large.clone(), b"after-large", None),
+                    expected(small.clone(), b"after-small"),
+                    expected(large.clone(), b"after-large"),
                 ],
                 operations: vec![
                     restore(small.clone(), "YmVmb3JlLXNtYWxs"),
@@ -1497,7 +1583,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", None)],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![operation],
                 },
             )
@@ -1631,7 +1717,7 @@ mod tests {
     fn a_cancel_during_the_final_hash_refuses_an_already_reverted_retry() {
         let cancel = CancellationToken::new();
         let path = PathBuf::from("already-reverted");
-        let expected = vec![expected(path, b"after", Some(b"before"))];
+        let expected = vec![expected(path, b"after")];
         let mut hasher = CancellingLastHash {
             values: vec![Some(hash_bytes(b"before"))],
             cancel: cancel.clone(),
@@ -1653,7 +1739,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(path.clone(), b"after", Some(b"zero"))],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![
                     restore(path.clone(), "b25l"),
                     restore(path.clone(), "emVybw=="),
@@ -1682,7 +1768,6 @@ mod tests {
                 expected: vec![SnapshotExpectedPath {
                     path: path.clone(),
                     after_hash: ABSENT_HASH.to_owned(),
-                    reverted_hash: None,
                 }],
                 operations: vec![SnapshotRevertOperation::Create { path }],
             },
@@ -1708,12 +1793,10 @@ mod tests {
                     SnapshotExpectedPath {
                         path: source.clone(),
                         after_hash: ABSENT_HASH.to_owned(),
-                        reverted_hash: Some(hash_bytes(b"before-move")),
                     },
                     SnapshotExpectedPath {
                         path: moved_to.clone(),
                         after_hash: hash_bytes(b"after-move"),
-                        reverted_hash: Some(ABSENT_HASH.to_owned()),
                     },
                 ],
                 operations: vec![SnapshotRevertOperation::Move {
@@ -1737,7 +1820,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn already_reverted_retries_are_noops_but_a_half_reverted_move_conflicts() {
+    async fn reverted_files_are_skipped_but_contents_that_do_not_go_together_conflict() {
         let (home, service) = fixture();
         let retry = home.join("retry");
         std::fs::write(&retry, b"before").unwrap();
@@ -1746,7 +1829,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
-                expected: vec![expected(retry.clone(), b"after", Some(b"before"))],
+                expected: vec![expected(retry.clone(), b"after")],
                 operations: vec![restore(retry.clone(), "YmVmb3Jl")],
             },
         )
@@ -1765,8 +1848,8 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(pending.clone(), b"after-one", Some(b"before-one")),
-                    expected(restored.clone(), b"after-two", Some(b"before-two")),
+                    expected(pending.clone(), b"after-one"),
+                    expected(restored.clone(), b"after-two"),
                 ],
                 operations: vec![SnapshotRevertOperation::Move {
                     path: restored.clone(),
@@ -1830,12 +1913,10 @@ mod tests {
         }
     }
 
-    fn state(path: &Path, after: Option<&[u8]>, before: Option<&[u8]>) -> SnapshotExpectedPath {
-        let hash = |content: Option<&[u8]>| content.map_or(ABSENT_HASH.to_owned(), hash_bytes);
+    fn state(path: &Path, after: Option<&[u8]>) -> SnapshotExpectedPath {
         SnapshotExpectedPath {
             path: path.to_path_buf(),
-            after_hash: hash(after),
-            reverted_hash: Some(hash(before)),
+            after_hash: after.map_or(ABSENT_HASH.to_owned(), hash_bytes),
         }
     }
 
@@ -1884,10 +1965,7 @@ mod tests {
                 let params = || {
                     revert_params(
                         confined.then_some(&*files),
-                        vec![
-                            state(&first, Some(b"after"), Some(b"before")),
-                            state(&second, after, Some(b"before")),
-                        ],
+                        vec![state(&first, Some(b"after")), state(&second, after)],
                         vec![
                             restore(first.clone(), "YmVmb3Jl"),
                             restore(second.clone(), "YmVmb3Jl"),
@@ -1922,8 +2000,8 @@ mod tests {
             revert_params(
                 None,
                 vec![
-                    state(&first, Some(b"after"), Some(b"before")),
-                    state(&created, Some(b"after"), None),
+                    state(&first, Some(b"after")),
+                    state(&created, Some(b"after")),
                 ],
                 vec![
                     restore(first, "YmVmb3Jl"),
@@ -1958,9 +2036,9 @@ mod tests {
                 revert_params(
                     None,
                     vec![
-                        state(&first, Some(b"after"), Some(b"before")),
-                        state(&source, None, Some(b"before")),
-                        state(&moved, Some(b"after"), None),
+                        state(&first, Some(b"after")),
+                        state(&source, None),
+                        state(&moved, Some(b"after")),
                     ],
                     vec![
                         restore(first, "YmVmb3Jl"),
@@ -1981,8 +2059,7 @@ mod tests {
     }
 
     /// The turn edited `first`, then `second`, then `first` again. Stopping at
-    /// `second` must not leave the middle content of `first` behind, which no
-    /// retry could tell from an outside change.
+    /// `second` must not leave the middle content of `first` behind.
     #[tokio::test]
     async fn stopped_revert_leaves_no_intermediate_content() {
         let (files, _home, service) = SavingDuringReplayWriteIo::fixture("second", "second");
@@ -1993,8 +2070,8 @@ mod tests {
             revert_params(
                 None,
                 vec![
-                    state(&first, Some(b"after"), Some(b"zero")),
-                    state(&second, Some(b"after"), Some(b"before")),
+                    state(&first, Some(b"after")),
+                    state(&second, Some(b"after")),
                 ],
                 vec![
                     restore(first.clone(), "bWlkZGxl"),
@@ -2005,7 +2082,7 @@ mod tests {
         };
 
         assert_conflict_on(revert(&service, params()).await, &second);
-        assert_eq!(std::fs::read(&first).unwrap(), b"after");
+        assert_eq!(std::fs::read(&first).unwrap(), b"zero");
 
         std::fs::write(&second, b"after").unwrap();
         revert(&service, params()).await.unwrap();
@@ -2029,23 +2106,22 @@ mod tests {
             moved("c", "d"),
             moved("b", "c"),
         ];
-        let sets = paths_connected_by_moves(&operations);
-        let set = |path: &str| sets.get(Path::new(path)).copied();
-        assert!(set("a").is_some());
+        let sets = connected_paths(&[], &operations);
+        let set = |path: &str| sets[Path::new(path)];
         for path in ["b", "c", "d"] {
             assert_eq!(set(path), set("a"), "expected {path} connected to a");
         }
         assert_eq!(set("x"), set("y"));
         assert_ne!(set("x"), set("a"));
-        assert_eq!(set("alone"), None);
+        for path in ["a", "x"] {
+            assert_ne!(set("alone"), set(path));
+        }
     }
 
     /// A large file that was only moved is moved back, not written again.
     #[tokio::test]
     async fn pure_move_of_a_staged_file_is_not_written_a_second_time() {
-        let writes = Arc::new(CountingReplayWriteIo {
-            writes: AtomicUsize::new(0),
-        });
+        let writes = Arc::new(CountingReplayWriteIo::default());
         let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
         let [source, moved] = ["source", "moved"].map(|name| home.join(name));
         std::fs::write(&moved, b"content").unwrap();
@@ -2055,10 +2131,7 @@ mod tests {
             &service,
             revert_params(
                 None,
-                vec![
-                    state(&source, None, Some(b"content")),
-                    state(&moved, Some(b"content"), None),
-                ],
+                vec![state(&source, None), state(&moved, Some(b"content"))],
                 vec![SnapshotRevertOperation::Move {
                     path: source.clone(),
                     moved_to: moved.clone(),
@@ -2076,6 +2149,212 @@ mod tests {
         assert_eq!(writes.writes.load(Ordering::SeqCst), 0);
     }
 
+    /// One finished turn: what it left, what was there before, and the
+    /// operations that undo it, latest change first.
+    struct Turn {
+        name: &'static str,
+        after: &'static [(&'static str, Option<&'static str>)],
+        before: &'static [(&'static str, Option<&'static str>)],
+        operations: fn(&Path) -> Vec<SnapshotRevertOperation>,
+        /// How often the undo writes content; renames and deletes come on top.
+        writes: usize,
+    }
+
+    fn move_back(root: &Path, path: &str, moved_to: &str, before: &str) -> SnapshotRevertOperation {
+        SnapshotRevertOperation::Move {
+            path: root.join(path),
+            moved_to: root.join(moved_to),
+            content_base64: Some(STANDARD.encode(before)),
+            staged_id: None,
+            hash: None,
+        }
+    }
+
+    const TURNS_WITH_MOVES: [Turn; 5] = [
+        Turn {
+            name: "move and edit",
+            after: &[("a", None), ("b", Some("two"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| vec![move_back(root, "a", "b", "one")],
+            writes: 1,
+        },
+        Turn {
+            name: "chained move, edited each time",
+            after: &[("a", None), ("b", None), ("c", Some("three"))],
+            before: &[("a", Some("one")), ("b", None), ("c", None)],
+            operations: |root| {
+                vec![
+                    move_back(root, "b", "c", "two"),
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 2,
+        },
+        Turn {
+            name: "edit, move, edit",
+            after: &[("a", None), ("b", Some("three"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    restore(root.join("b"), &STANDARD.encode("two")),
+                    move_back(root, "a", "b", "two"),
+                    restore(root.join("a"), &STANDARD.encode("one")),
+                ]
+            },
+            writes: 2,
+        },
+        Turn {
+            name: "move and edit, then a new file under the old name",
+            after: &[("a", Some("new")), ("b", Some("two"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    SnapshotRevertOperation::Create {
+                        path: root.join("a"),
+                    },
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 1,
+        },
+        Turn {
+            name: "move, then a new file where a shell command removed the moved one",
+            after: &[("a", None), ("b", Some("new"))],
+            before: &[("a", Some("one")), ("b", None)],
+            operations: |root| {
+                vec![
+                    SnapshotRevertOperation::Create {
+                        path: root.join("b"),
+                    },
+                    move_back(root, "a", "b", "one"),
+                ]
+            },
+            writes: 1,
+        },
+    ];
+
+    impl Turn {
+        fn params(&self, root: &Path, confined: bool) -> SnapshotRevertParams {
+            let expected = self
+                .after
+                .iter()
+                .map(|(name, after)| state(&root.join(name), after.map(str::as_bytes)));
+            revert_params(
+                confined.then_some(root),
+                expected.collect(),
+                (self.operations)(root),
+            )
+        }
+
+        fn finish(&self, root: &Path) {
+            for (name, content) in self.after {
+                match content {
+                    Some(content) => std::fs::write(root.join(name), content).unwrap(),
+                    None => drop(std::fs::remove_file(root.join(name))),
+                }
+            }
+        }
+    }
+
+    fn contents(root: &Path) -> BTreeMap<String, String> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                (name, std::fs::read_to_string(entry.path()).unwrap())
+            })
+            .collect()
+    }
+
+    /// Runs `check` on a directory where the undo of each turn failed at each
+    /// of its writes, as it does on a full disk.
+    async fn for_every_interrupted_undo(
+        mut check: impl AsyncFnMut(&Turn, &Path, &Arc<Service>, bool, String),
+    ) {
+        for confined in [false, true] {
+            for turn in &TURNS_WITH_MOVES {
+                for fail_at in 1..=turn.writes {
+                    let case = format!("{}, write {fail_at}, confined: {confined}", turn.name);
+                    let files = scratch_dir("snapshot-interrupted-undo");
+                    turn.finish(&files);
+                    let writes = Arc::new(CountingReplayWriteIo {
+                        fail_at,
+                        ..CountingReplayWriteIo::default()
+                    });
+                    let (_home, service) =
+                        fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
+
+                    let error = revert(&service, turn.params(&files, confined))
+                        .await
+                        .expect_err("the disk is full");
+                    assert_eq!(error.message, FULL_DISK, "{case}");
+                    check(turn, &files, &service, confined, case).await;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_undo_that_stopped_at_any_write_is_finished_by_the_next_one() {
+        for_every_interrupted_undo(async |turn, files, service, confined, case| {
+            let result = revert(service, turn.params(files, confined)).await;
+            result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            let before = turn.before.iter().filter_map(|(name, content)| {
+                content.map(|content| ((*name).to_owned(), content.to_owned()))
+            });
+            assert_eq!(contents(files), before.collect(), "{case}");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_save_between_two_undos_is_a_conflict_and_nothing_changes() {
+        for_every_interrupted_undo(async |turn, files, service, confined, case| {
+            let left = contents(files);
+            for (name, content) in &left {
+                let path = files.join(name);
+                std::fs::write(&path, "saved").unwrap();
+                let saved = contents(files);
+
+                let error = revert(service, turn.params(files, confined))
+                    .await
+                    .expect_err(&case);
+
+                assert_eq!(error.message, snapshot_conflict(&path).message, "{case}");
+                assert_eq!(contents(files), saved, "{case}");
+                std::fs::write(&path, content).unwrap();
+            }
+        })
+        .await;
+    }
+
+    /// Removing a file is a step as well, and so is a rename: an undo can be
+    /// stopped after either by a crash.
+    #[tokio::test]
+    async fn an_undo_goes_on_from_every_state_between_its_steps() {
+        let turn = &TURNS_WITH_MOVES[3];
+        for between in [
+            [("a", None), ("b", Some("two"))],
+            [("a", Some("two")), ("b", None)],
+            [("a", Some("one")), ("b", None)],
+        ] {
+            let (_home, service) = fixture();
+            let files = scratch_dir("snapshot-between-steps");
+            for (name, content) in between {
+                if let Some(content) = content {
+                    std::fs::write(files.join(name), content).unwrap();
+                }
+            }
+
+            let result = revert(&service, turn.params(&files, false)).await;
+
+            result.unwrap_or_else(|error| panic!("{between:?}: {error:?}"));
+            let before = [("a".to_owned(), "one".to_owned())];
+            assert_eq!(contents(&files), before.into(), "{between:?}");
+        }
+    }
+
     #[tokio::test]
     async fn partial_replay_failure_returns_an_error_after_an_earlier_mutation() {
         let (home, service) = fixture();
@@ -2091,9 +2370,9 @@ mod tests {
                 chat_id: "chat".to_owned(),
                 containment_root: None,
                 expected: vec![
-                    expected(first.clone(), b"after-first", Some(b"before-first")),
-                    expected(source.clone(), b"source", None),
-                    expected(destination.clone(), b"destination", None),
+                    expected(first.clone(), b"after-first"),
+                    expected(source.clone(), b"source"),
+                    expected(destination.clone(), b"destination"),
                 ],
                 operations: vec![
                     restore(first.clone(), "YmVmb3JlLWZpcnN0"),
@@ -2130,8 +2409,8 @@ mod tests {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
                     expected: vec![
-                        expected(first.clone(), b"after-first", Some(b"before-first")),
-                        expected(second.clone(), b"after-second", Some(b"before-second")),
+                        expected(first.clone(), b"after-first"),
+                        expected(second.clone(), b"after-second"),
                     ],
                     operations: vec![
                         restore(first.clone(), "YmVmb3JlLWZpcnN0"),
@@ -2151,9 +2430,7 @@ mod tests {
 
     #[tokio::test]
     async fn consent_revoked_after_hashing_refuses_before_any_replay_write() {
-        let writes = Arc::new(CountingReplayWriteIo {
-            writes: AtomicUsize::new(0),
-        });
+        let writes = Arc::new(CountingReplayWriteIo::default());
         let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
         let path = home.join("after");
         std::fs::write(&path, b"after").unwrap();
@@ -2162,7 +2439,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -2182,9 +2459,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_during_the_final_policy_check_refuses_before_replay_writes() {
         let cancel = CancellationToken::new();
-        let writes = Arc::new(CountingReplayWriteIo {
-            writes: AtomicUsize::new(0),
-        });
+        let writes = Arc::new(CountingReplayWriteIo::default());
         let (home, service) = fixture_with_write_io(Arc::clone(&writes) as Arc<dyn WriteIo>);
         let path = home.join("after");
         std::fs::write(&path, b"after").unwrap();
@@ -2193,7 +2468,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -2222,7 +2497,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(path.clone(), b"after")],
                     operations: vec![restore(path.clone(), "YmVmb3Jl")],
                 },
                 ResponseBudget::unbounded(),
@@ -2254,7 +2529,7 @@ mod tests {
                     SnapshotRevertParams {
                         chat_id: "chat".to_owned(),
                         containment_root: None,
-                        expected: vec![expected(task_path.clone(), b"after", Some(b"before"))],
+                        expected: vec![expected(task_path.clone(), b"after")],
                         operations: vec![restore(task_path, "YmVmb3Jl")],
                     },
                     ResponseBudget::unbounded(),
@@ -2357,7 +2632,7 @@ mod tests {
                 SnapshotRevertParams {
                     chat_id: "chat".to_owned(),
                     containment_root: None,
-                    expected: vec![expected(revert_path.clone(), b"after", Some(b"before"))],
+                    expected: vec![expected(revert_path.clone(), b"after")],
                     operations: vec![restore(revert_path, "YmVmb3Jl")],
                 },
             )
@@ -2398,7 +2673,6 @@ mod tests {
                 expected: vec![SnapshotExpectedPath {
                     path: escaped.clone(),
                     after_hash: ABSENT_HASH.to_owned(),
-                    reverted_hash: None,
                 }],
                 operations: vec![SnapshotRevertOperation::Create {
                     path: escaped.clone(),
@@ -2440,7 +2714,7 @@ mod tests {
             SnapshotRevertParams {
                 chat_id: "chat".to_owned(),
                 containment_root: Some(root),
-                expected: vec![expected(path.clone(), b"after", Some(b"before"))],
+                expected: vec![expected(path.clone(), b"after")],
                 operations: vec![restore(path, "YmVmb3Jl")],
             },
         )
