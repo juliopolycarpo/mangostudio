@@ -177,6 +177,19 @@ describe('a runtime that says the session is closed', () => {
   });
 });
 
+describe('fingerprintTurnParams', () => {
+  it('keeps the digest stored with existing attempts', () => {
+    expect(
+      fingerprintTurnParams({
+        sessionId: 'session-1',
+        clientMessageId: 'client-1',
+        input: 'olá',
+        configuration: { level: 'default', routing: 'user', workspaceRoots: ['/w'] },
+      })
+    ).toBe('sha256:5f2245935e876718522603c2456319be7bd81afe9869a3341a60d91e1e81d2d1');
+  });
+});
+
 describe('submitExternalTurn', () => {
   it('(d) replays a never-written request past five failures with no count cap and submits once', async () => {
     const handle = createScriptedSessionHandle();

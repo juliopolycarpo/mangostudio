@@ -8,8 +8,6 @@
  * resource starts reporting divergent again.
  */
 
-import { createHash } from 'node:crypto';
-
 import {
   type InvalidLibraryInstance,
   type LibraryDivergenceAck,
@@ -21,7 +19,9 @@ import {
 } from '@mangostudio/shared/library';
 
 import { getDb } from '../../../db/database';
+import { compareText } from '../../../lib/compare-text';
 import { resolveActiveProfileId } from '../../../lib/profile-context';
+import { computeHash } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import {
   createDivergenceAckRepository,
@@ -54,9 +54,9 @@ function resolveDeps(overrides: Partial<DivergenceAckDeps>): DivergenceAckDeps {
 
 /** Stable digest of an accepted divergence, independent of hash order. */
 export function divergenceKeyFor(contentHashes: readonly string[]): string {
-  return createHash('sha256')
-    .update(`mangostudio/library/divergence\0${normalizeHashes(contentHashes).join('\n')}`)
-    .digest('hex');
+  return computeHash(
+    `mangostudio/library/divergence\0${normalizeHashes(contentHashes).join('\n')}`
+  );
 }
 
 /**
@@ -336,7 +336,5 @@ export async function acknowledgedResourceKeys(
 }
 
 function normalizeHashes(contentHashes: readonly string[]): string[] {
-  return [...new Set(contentHashes)].sort((left, right) =>
-    left < right ? -1 : left > right ? 1 : 0
-  );
+  return [...new Set(contentHashes)].sort(compareText);
 }

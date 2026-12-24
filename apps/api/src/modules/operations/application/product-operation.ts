@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 
 import {
   OPERATION_RETENTION_MS,
@@ -8,6 +8,7 @@ import {
 import type { Kysely } from 'kysely';
 
 import type { Database, ProductOperationsTable } from '../../../db/types';
+import { hashJson } from '../../../utils/hash';
 
 // A new process cannot prove what its predecessor dispatched. It never replays that work.
 const processOwner = randomUUID();
@@ -93,9 +94,7 @@ function canonical(value: unknown): unknown {
   return value;
 }
 export function operationFingerprint(kind: OperationReceipt['kind'], input: unknown): string {
-  return createHash('sha256')
-    .update(JSON.stringify([kind, canonical(input)]))
-    .digest('hex');
+  return hashJson([kind, canonical(input)]);
 }
 /**
  * Read a user's reservation, optionally restricting public lookup to accessible chats.
