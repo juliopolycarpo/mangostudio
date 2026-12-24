@@ -39,9 +39,9 @@ const NODE_HASH_PATH_STYLE: LibraryHashPathStyle = process.platform === 'win32' 
  * memory. Over-budget instances are reported `too-large` and never read.
  */
 export const MAX_LIBRARY_FILE_BYTES = 2 * 1024 * 1024;
-export const MAX_LIBRARY_INSTANCE_BYTES = 16 * 1024 * 1024;
+const MAX_LIBRARY_INSTANCE_BYTES = 16 * 1024 * 1024;
 /** Parity with the legacy skill scanner, which capped SKILL.md at this size. */
-export const MAX_SKILL_ENTRYPOINT_BYTES = 256 * 1024;
+const MAX_SKILL_ENTRYPOINT_BYTES = 256 * 1024;
 /** Entry count and depth caps so a hostile or huge tree fails before materializing. */
 const MAX_LIBRARY_INSTANCE_ENTRIES = 10_000;
 const MAX_LIBRARY_INSTANCE_DEPTH = 32;
@@ -99,7 +99,7 @@ const nodeFs: LibraryInstanceReaderFs = {
   },
 };
 
-export interface ReadLibraryInstancesOptions {
+interface ReadLibraryInstancesOptions {
   readonly cache: LibraryCache;
   readonly force: boolean;
   readonly fs?: LibraryInstanceReaderFs;
@@ -227,34 +227,6 @@ export function readResourceFile(
   fs: LibraryInstanceReaderFs = nodeFs
 ): Promise<Uint8Array> {
   return Promise.resolve(fs.readFile(path));
-}
-
-/**
- * Hashes what is on disk at `path` the way a scan would, for verifying a write
- * landed. Propagation re-hashes every destination it writes: "the call returned
- * without error" is not good enough on the one code path that replaces files a
- * user cares about, and a truncated write or a bad adapter output has to be
- * caught here rather than by the user noticing weeks later.
- */
-export async function hashResourceAt(
-  path: string,
-  expectedType: 'file' | 'directory',
-  fs: LibraryInstanceReaderFs = nodeFs
-): Promise<string> {
-  if (expectedType === 'file') {
-    const { contentHash } = await hashLibraryFile(path, { readFile: () => fs.readFile(path) });
-    return contentHash;
-  }
-
-  const leaves = await collectLeafFiles(path, fs);
-  const result = await hashLibraryDirectory(path, {
-    listFiles: () => leaves.map((leaf) => leaf.relativePath),
-    realPath: fs.realPath,
-    readFile: fs.readFile,
-    pathStyle: NODE_HASH_PATH_STYLE,
-  });
-  if (!result.valid) throw new LibraryHashInvalidError(result.invalidReason);
-  return result.contentHash;
 }
 
 async function readOneEntry(
@@ -650,15 +622,15 @@ function toPosixPath(path: string): string {
 }
 
 /** Containment over canonical paths, case-insensitive only on Windows drives. */
-export function isPathWithin(rootPath: string, candidatePath: string): boolean {
+function isPathWithin(rootPath: string, candidatePath: string): boolean {
   const caseInsensitive = /^[A-Za-z]:[\\/]/.test(rootPath);
   const root = caseInsensitive ? rootPath.toLowerCase() : rootPath;
   const candidate = caseInsensitive ? candidatePath.toLowerCase() : candidatePath;
   return candidate === root || candidate.startsWith(`${root}${sep}`);
 }
 
-export class PathEscapeError extends Error {}
-export class InstanceTooLargeError extends Error {}
+class PathEscapeError extends Error {}
+class InstanceTooLargeError extends Error {}
 
 /**
  * A directory hash pass failed for a reason `hashLibraryDirectory` already
@@ -666,7 +638,7 @@ export class InstanceTooLargeError extends Error {}
  * survive the throw/catch back to `readOneEntry` instead of collapsing to a
  * generic escape.
  */
-export class LibraryHashInvalidError extends Error {
+class LibraryHashInvalidError extends Error {
   constructor(readonly invalidReason: LibraryInvalidReason) {
     super(`Library directory hash invalid: ${invalidReason}`);
     this.name = 'LibraryHashInvalidError';

@@ -49,7 +49,6 @@ import type {
   RemovalPreview,
   RemovalPreviewRequest,
 } from '@mangostudio/shared/library';
-import { hashResourceAt } from '@mangostudio/shared/library/machine';
 
 import { undoLibraryPropagation } from '../../../src/modules/library/application/propagation-apply';
 import {
@@ -135,9 +134,13 @@ function present(
   return Object.fromEntries(locationIds.map((id) => [id, existsSync(skillDir(box, id))]));
 }
 
-async function treeHashes(paths: readonly string[]): Promise<string[]> {
-  return await Promise.all(
-    paths.map((path) => (existsSync(path) ? hashResourceAt(path, 'directory') : '<absent>'))
+/** The bytes of every file {@link seedSkill} writes, by path; a missing one is absent. */
+function seededFiles(paths: readonly string[]): Record<string, string> {
+  return Object.fromEntries(
+    paths
+      .flatMap((path) => [join(path, 'SKILL.md'), join(path, 'reference.md')])
+      .filter((file) => existsSync(file))
+      .map((file) => [file, readFileSync(file, 'base64')])
   );
 }
 
@@ -251,7 +254,7 @@ describe('Rust runtime removal', () => {
     async () => {
       const { box } = await openBox();
       const path = seedSkill(box, 'claude-skills', 'one');
-      const before = await hashResourceAt(path, 'directory');
+      const before = seededFiles([path]);
 
       const result = await remove(
         requestFor(await previewRemoval(['claude-skills']), { acknowledge: true })
@@ -263,8 +266,8 @@ describe('Rust runtime removal', () => {
       );
 
       expect(undone.restored.map((row) => row.locationId)).toEqual(['claude-skills']);
-      expect(await treeHashes([path])).toEqual([before]);
-      expect(readFileSync(join(path, 'reference.md'), 'utf8')).toBe('reference\n');
+      expect(readdirSync(path).sort()).toEqual(['SKILL.md', 'reference.md']);
+      expect(seededFiles([path])).toEqual(before);
     },
     TIMEOUT_MS
   );
@@ -423,7 +426,7 @@ describe('Rust runtime removal atomicity', () => {
       const { fleet: target, box } = await openBox();
       const locations: LibraryLocationId[] = ['agents-skills', 'claude-skills', 'mango-skills'];
       const paths = locations.map((id) => seedSkill(box, id, 'one'));
-      const before = await treeHashes(paths);
+      const before = seededFiles(paths);
 
       const result = await remove(
         requestFor(await previewRemoval(locations), { acknowledge: true }),
@@ -437,7 +440,7 @@ describe('Rust runtime removal atomicity', () => {
       expect(result.failed).toHaveLength(1);
       // The first two trees were staged aside before the third failed; the
       // runtime renamed both back and kept no backup set.
-      expect(await treeHashes(paths)).toEqual(before);
+      expect(seededFiles(paths)).toEqual(before);
       expect(existsSync(box.backupRoot) ? readdirSync(box.backupRoot) : []).toEqual([]);
     },
     TIMEOUT_MS

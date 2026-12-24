@@ -18,7 +18,7 @@ import {
 import type { LibraryCache } from './cache';
 import { readLocationInstances, type ReadLocationInstancesResult } from './instance-reader';
 
-export interface LibraryScanOptions {
+interface LibraryScanOptions {
   readonly locationSettings: LibraryLocationSettings;
   readonly pathEnv: PathEnv;
   readonly force?: boolean;
@@ -32,7 +32,7 @@ export interface LibraryScanOptions {
   readonly kinds?: readonly ResourceKind[];
 }
 
-export interface LibraryScanTarget {
+interface LibraryScanTarget {
   readonly locationId: LibraryLocationId;
   readonly scope: (typeof LIBRARY_LOCATION_DEFINITIONS)[number]['scope'];
   readonly path: string;
