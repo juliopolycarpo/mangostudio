@@ -129,9 +129,12 @@ describe('findLeftovers', () => {
     expect(findLeftovers(entries, WHO)).toEqual([]);
   });
 
-  it('ignores a zombie: it holds a table slot, not a port or a lock', () => {
-    expect(findLeftovers([entry({ pid: 4100, pgid: 4000, state: 'Z' })], WHO)).toEqual([]);
-  });
+  it.each(['Z', 'X'])(
+    'ignores a process that has exited (%s): it holds no port or lock',
+    (state) => {
+      expect(findLeftovers([entry({ pid: 4100, pgid: 4000, state })], WHO)).toEqual([]);
+    }
+  );
 
   it('looks only by token for a worker that leads no group', () => {
     const entries = [entry({ pid: 4100, pgid: 4000 })];
