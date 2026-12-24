@@ -54,7 +54,9 @@ function Show-Usage {
   Write-Host '  -Use <version>    Point at an already installed version without downloading'
   Write-Host '  -Rollback         Point at the version that was current before the last switch'
   Write-Host '  -Prune            Remove installed versions other than current and previous'
-  Write-Host '  -Uninstall        Remove the install root, the .cmd shim, and the user PATH entry'
+  Write-Host '  -Uninstall        Remove the installed versions, the installer''s own files, the .cmd shim and'
+  Write-Host '                    the user PATH entry; an install root or bin directory with other files'
+  Write-Host '                    in it stays, and so does the PATH entry of that bin directory'
   Write-Host '  -Help             Show this help message'
   Write-Host ''
   Write-Host 'Environment:'
@@ -510,12 +512,27 @@ function Get-ShimVersionDir([string]$CmdPath) {
   return Normalize-PathEntry $target
 }
 
-# Whether a version directory sits directly inside this install root — what
-# makes a shim on PATH ours to read a version out of, or to remove.
-function Test-ShimOwnedBy([string]$InstallRoot, [AllowNull()][string]$VersionDir) {
-  if ([string]::IsNullOrEmpty($VersionDir)) { return $false }
-  $parent = Normalize-PathEntry (Split-Path $VersionDir -Parent)
+# Whether a directory sits directly inside this install root — for the version
+# directory of a shim on PATH, what makes the shim ours to read a version out
+# of, or to remove.
+function Test-DirectlyInRoot([string]$InstallRoot, [AllowNull()][string]$Dir) {
+  if ([string]::IsNullOrEmpty($Dir)) { return $false }
+  $parent = Normalize-PathEntry (Split-Path $Dir -Parent)
   return [StringComparer]::OrdinalIgnoreCase.Equals($parent, (Normalize-PathEntry $InstallRoot))
+}
+
+# Whether a directory is a version this installer (or the Cargo launcher) put
+# there. The name alone proves nothing in a shared root such as C:\Tools, where
+# another program can keep a 1.2.3 of its own: the hub has to be in it. A
+# junction is never ours, and Windows PowerShell 5.1 would follow it.
+function Test-InstalledVersion([string]$Dir) {
+  if ((Split-Path $Dir -Leaf) -notmatch '^\d+\.\d+\.\d+') { return $false }
+  if (-not (Test-Path -LiteralPath (Join-Path $Dir 'mangostudio.exe') -PathType Leaf)) { return $false }
+  return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
+}
+
+function Test-ReparsePoint($Item) {
+  return ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
 }
 
 # The .cmd shim's own quoted path is the single source of truth for "what
@@ -523,7 +540,7 @@ function Test-ShimOwnedBy([string]$InstallRoot, [AllowNull()][string]$VersionDir
 # or a pre-`current` install did, so it doubles as legacy detection.
 function Get-CurrentVersionFromCmd([string]$InstallRoot, [string]$CmdPath) {
   $versionDir = Get-ShimVersionDir $CmdPath
-  if (-not (Test-ShimOwnedBy $InstallRoot $versionDir)) { return $null }
+  if (-not (Test-DirectlyInRoot $InstallRoot $versionDir)) { return $null }
   return Split-Path $versionDir -Leaf
 }
 
@@ -1169,32 +1186,57 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   Save-PruneRecord $InstallRoot $remaining
 }
 
-function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
-  $removed = @()
+function Test-DirectoryEmpty([string]$Dir) {
+  return $null -eq (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
+}
 
+# Remove what this installer and the Cargo launcher create in the root, by
+# name, and the root itself only once it is empty: MANGOSTUDIO_INSTALL_DIR may
+# name a directory other programs use.
+function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
   $cmdPath = Get-BinCmdPath $BinDir
-  if (Test-Path $cmdPath) {
-    if (Test-ShimOwnedBy $InstallRoot (Get-ShimVersionDir $cmdPath)) {
-      Remove-Item -Force $cmdPath
-      $removed += $cmdPath
+  if (Test-DirectlyInRoot $InstallRoot (Get-ShimVersionDir $cmdPath)) {
+    Remove-Item -LiteralPath $cmdPath -Force
+    Write-Host "Removed $cmdPath"
+    # Only a bin directory inside the root is the installer's to remove.
+    if ((Test-DirectlyInRoot $InstallRoot $BinDir) -and (Test-DirectoryEmpty $BinDir)) {
+      Remove-Item -LiteralPath $BinDir -Force
     }
   }
-
-  if (Test-Path $InstallRoot) {
-    Remove-Junction (Join-Path $InstallRoot 'current')
-    Remove-Item -Path $InstallRoot -Recurse -Force
-    $removed += $InstallRoot
+  # Other programs in the bin directory still need it on the PATH.
+  if (-not (Test-Path -LiteralPath $BinDir) -or (Test-DirectoryEmpty $BinDir)) {
+    if (Remove-UserPath $BinDir) { Write-Host "Removed $BinDir from your user PATH." }
   }
 
-  $pathChanged = Remove-UserPath $BinDir
+  $originFile = Join-Path $InstallRoot 'install-origin.json'
+  $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
+  $entries = @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)
+  $versions = @($entries | Where-Object { Test-InstalledVersion $_.FullName })
+  if ($versions.Count -eq 0 -and -not $recorded) {
+    Write-Host "No MangoStudio install found in $InstallRoot; nothing in it was removed."
+    return
+  }
 
-  if ($removed.Count -eq 0) {
-    Write-Host 'Nothing to uninstall.'
+  # Junctions before versions, and never through Remove-Item -Recurse.
+  foreach ($link in @($entries | Where-Object { $_.Name -match '^(current|\.current\.\d+)$' -and (Test-ReparsePoint $_) })) {
+    $target = [string]($link.Target | Select-Object -First 1)
+    if (-not (Test-DirectlyInRoot $InstallRoot $target)) { continue }
+    if ((Split-Path $target -Leaf) -eq $recorded -or (Test-InstalledVersion $target)) {
+      Remove-Junction $link.FullName
+    }
+  }
+  $versions | Remove-Item -Recurse -Force
+  $entries |
+    Where-Object { $_.Name -match '^\.((install|staging|rollback|launcher-staging|launcher-trash)-\d+\.\d+\.\d+.*|launcher-\d+\.\d+\.\d+.*\.lock)$|^install-origin\.json\.tmp\.\d+$' } |
+    Remove-Item -Recurse -Force
+  # Last, so that an uninstall that stopped halfway still finds an install.
+  if (Test-Path -LiteralPath $originFile) { Remove-Item -LiteralPath $originFile -Force }
+
+  if (Test-DirectoryEmpty $InstallRoot) {
+    Remove-Item -LiteralPath $InstallRoot -Force
+    Write-Host "Removed $InstallRoot"
   } else {
-    foreach ($item in $removed) { Write-Host "Removed $item" }
-  }
-  if ($pathChanged) {
-    Write-Host "Removed $BinDir from your user PATH."
+    Write-Host "Removed MangoStudio from $InstallRoot and kept the directory, which has other files in it"
   }
 }
 
