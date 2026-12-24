@@ -40,6 +40,7 @@ const DEEPSEEK_DESCRIPTOR = {
     thinkingEnabled: true,
     reasoningEffort: 'high',
     maxToolIterations: 10,
+    providerCompactionEnabled: true,
   },
   runtimeAvailable: true,
 };

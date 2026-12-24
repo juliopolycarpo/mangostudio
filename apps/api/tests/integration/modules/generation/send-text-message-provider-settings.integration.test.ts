@@ -33,6 +33,7 @@ describe('sendTextMessage provider settings', () => {
       reasoningEffort: 'high',
       maxOutputTokens: 900,
       maxToolIterations: 5,
+      providerCompactionEnabled: true,
     });
     const fake = createFakeLongTextProvider({ chunks: ['Hi'], chunkIntervalMs: 0 });
     registerProvider({ ...fake.provider, providerType: 'gemini' });

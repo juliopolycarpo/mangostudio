@@ -14,25 +14,6 @@ import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 
 import type { GenerationConfig } from '../types';
 
-const PROVIDER_TYPES: ReadonlyArray<ProviderType> = [
-  'gemini',
-  'openai',
-  'openai-compatible',
-  'anthropic',
-  'deepseek',
-  'cursor',
-  'chatgpt',
-];
-
-/** Settings after normalization, which always fills these fields. */
-export type ResolvedProviderSettings = ProviderRuntimeSettings &
-  Required<
-    Pick<
-      ProviderRuntimeSettings,
-      'thinkingEnabled' | 'reasoningEffort' | 'maxToolIterations' | 'providerCompactionEnabled'
-    >
-  >;
-
 interface ProviderSettingsPolicy {
   displayName: string;
   reasoning: ReasoningPolicy;
@@ -141,7 +122,7 @@ function buildReasoningPolicy(
 }
 
 export function isProviderType(value: string): value is ProviderType {
-  return PROVIDER_TYPES.includes(value as ProviderType);
+  return Object.hasOwn(PROVIDER_POLICIES, value);
 }
 
 function getProviderSettingsPolicy(provider: ProviderType): ProviderSettingsPolicy {
@@ -172,7 +153,7 @@ export function buildProviderSettingsDescriptor(
 export function normalizeProviderRuntimeSettings(
   provider: ProviderType,
   rawSettings: Partial<ProviderRuntimeSettings> | undefined
-): ResolvedProviderSettings {
+): ProviderRuntimeSettings {
   const policy = getProviderSettingsPolicy(provider);
   const reasoningEffort = normalizeReasoningEffort(provider, rawSettings?.reasoningEffort);
   const maxOutputTokens =
@@ -203,7 +184,7 @@ export function mergeProviderRuntimeSettings(
   provider: ProviderType,
   savedSettings: Partial<ProviderRuntimeSettings> | undefined,
   requestSettings: Partial<ProviderRuntimeSettings>
-): ResolvedProviderSettings {
+): ProviderRuntimeSettings {
   return normalizeProviderRuntimeSettings(provider, {
     ...normalizeProviderRuntimeSettings(provider, savedSettings),
     ...requestSettings,
@@ -219,7 +200,7 @@ export function mergeProviderRuntimeSettings(
  * buildGenerationConfig(runtimeSettings, { parallelToolCallsEnabled: false });
  */
 export function buildGenerationConfig(
-  settings: ResolvedProviderSettings,
+  settings: ProviderRuntimeSettings,
   overrides: Partial<GenerationConfig> = {}
 ): GenerationConfig {
   return {
