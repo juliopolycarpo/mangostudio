@@ -21,7 +21,7 @@ use rmcp::service::{
 use rmcp::service::{NotificationContext, RequestContext, RunningServiceCancellationToken};
 use rmcp::transport::IntoTransport;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
 };
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use serde_json::{Map, Value, json};
@@ -35,7 +35,10 @@ use super::client::{
 use super::content;
 use super::elicitation_order::{ObservedLines, SchemaOrder};
 use super::elicitation_schema::flatten_elicitation_schema;
-use super::http::{McpHttp, endpoint_url, header_map, http_client, should_fall_back_to_sse};
+use super::http::{
+    HttpError, McpHttp, endpoint_url, header_map, http_client, session_survives,
+    should_fall_back_to_sse,
+};
 use super::process::{GuardedStdioSpawner, ProcessOwner, StartError, StdioSpawner};
 use super::sse::LegacySse;
 use super::stdio::stdio_launch;
@@ -52,6 +55,8 @@ const MAX_PAGES: usize = 256;
 /// 64 KiB [`content::MCP_RESULT_MAX_BYTES`] result cap (4 MiB). [`MAX_PAGES`] alone bounds page
 /// count, not page size, so without this a hostile server could grow the list without bound.
 const MAX_LIST_BYTES: usize = 64 * content::MCP_RESULT_MAX_BYTES;
+/// Longest text a failure quotes from a server's error response.
+const MAX_FAILURE_CHARS: usize = 300;
 /// Bound on delivering a `notifications/cancelled` after a caller gives up.
 const CANCEL_NOTICE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The MCP revision this client advertises, pinned to what the TypeScript SDK 1.30 host sends
@@ -763,9 +768,8 @@ fn service_failure(error: ServiceError) -> McpFailure {
             CallFailure::Other,
             format!("MCP error {}: {}", error.code.0, error.message),
         ),
-        ServiceError::TransportClosed
-        | ServiceError::TransportSend(_)
-        | ServiceError::Cancelled { .. } => McpFailure::call(
+        ServiceError::TransportSend(error) => transport_failure(error.error.as_ref()),
+        ServiceError::TransportClosed | ServiceError::Cancelled { .. } => McpFailure::call(
             CallFailure::ServerClosed,
             "MCP error -32000: Connection closed",
         ),
@@ -773,6 +777,38 @@ fn service_failure(error: ServiceError) -> McpFailure {
             McpFailure::call(CallFailure::Timeout, "MCP error -32001: Request timed out")
         }
         other => McpFailure::call(CallFailure::Other, other.to_string()),
+    }
+}
+
+/// Maps a request the transport could not complete: `server_closed` ends the session, so only a
+/// failure that leaves the session unusable gets it.
+fn transport_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) -> McpFailure {
+    match error.downcast_ref::<StreamableHttpError<HttpError>>() {
+        Some(error) if session_survives(error) => McpFailure::call(
+            CallFailure::Other,
+            format!("the MCP server refused the request: {}", brief(error)),
+        ),
+        Some(StreamableHttpError::SessionExpired) => McpFailure::call(
+            CallFailure::ServerClosed,
+            "MCP error -32000: Connection closed: the server no longer knows this session",
+        ),
+        Some(error @ StreamableHttpError::Client(HttpError::Status { .. })) => McpFailure::call(
+            CallFailure::ServerClosed,
+            format!("MCP error -32000: Connection closed: {}", brief(error)),
+        ),
+        _ => McpFailure::call(
+            CallFailure::ServerClosed,
+            "MCP error -32000: Connection closed",
+        ),
+    }
+}
+
+/// An error's text without the rest of a long response body.
+fn brief(error: &StreamableHttpError<HttpError>) -> String {
+    let text = error.to_string();
+    match text.char_indices().nth(MAX_FAILURE_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text,
     }
 }
 
@@ -1568,6 +1604,56 @@ mod tests {
             posts[1].headers.get("mcp-session-id").map(String::as_str),
             Some("fake-session"),
             "expected the session id echoed after initialize"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_refusal_of_the_session_itself_is_server_closed() {
+        let closed = CallFailure::ServerClosed;
+        for (status, error_id, expected, text) in [
+            (404, None, closed, "no longer knows this session"),
+            (404, Some("null"), closed, "no longer knows this session"),
+            (400, None, closed, "HTTP 400: refused"),
+            (400, Some("null"), closed, "No valid session"),
+            (400, Some("\"server-error\""), closed, "No valid session"),
+            (200, Some("null"), CallFailure::Other, "No valid session"),
+            (429, None, CallFailure::Other, "HTTP 429: refused"),
+            (500, None, CallFailure::Other, "HTTP 500: refused"),
+            (500, Some("null"), CallFailure::Other, "HTTP 500"),
+        ] {
+            let server = FakeHttpMcpServer::start(Mode::RefusesRequests { status, error_id }).await;
+            let client = connect_http(&http_config(&server.url))
+                .await
+                .unwrap_or_else(|failure| panic!("expected a session | received {failure:?}"));
+            let answered =
+                tokio::time::timeout(Duration::from_secs(10), client.list_tools(options()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!(
+                            "expected HTTP {status} with error id {error_id:?} to fail at once | \
+                             received no answer within 10 s"
+                        )
+                    });
+            let failure = answered.expect_err("expected a refused request");
+            assert!(
+                failure.kind == FailureKind::Call(expected) && failure.message.contains(text),
+                "expected {expected:?} containing \"{text}\" for HTTP {status} with error id \
+                 {error_id:?} | received {failure:?}"
+            );
+            client.close().await.expect("the HTTP session closes");
+        }
+    }
+
+    #[test]
+    fn a_failure_quotes_a_bounded_part_of_an_error_body() {
+        let failure = transport_failure(&StreamableHttpError::Client(HttpError::Status {
+            status: 500,
+            body: "é".repeat(5_000),
+        }));
+        let received = failure.message.chars().count();
+        assert!(
+            received < 400,
+            "expected a message under 400 characters | received {received}"
         );
     }
 

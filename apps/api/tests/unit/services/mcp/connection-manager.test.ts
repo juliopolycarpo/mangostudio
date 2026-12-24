@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 
 import {
@@ -8,6 +9,7 @@ import {
   getMcpClient,
   getMcpRuntimeStatus,
   listMcpToolsCached,
+  readFromMcpServer,
   setMcpClientConnectorForTest,
 } from '../../../../src/services/mcp/connection-manager';
 import type { ConnectMcpClientOptions } from '../../../../src/services/mcp/runtime-session';
@@ -282,6 +284,62 @@ describe('mcp connection manager', () => {
     expect(closed).toBe(2);
     expect(getMcpRuntimeStatus('user-1', 'server-1')).toEqual({ status: 'disconnected' });
     expect(getMcpRuntimeStatus('user-2', 'server-2')).toEqual({ status: 'disconnected' });
+  });
+});
+
+describe('readFromMcpServer', () => {
+  /** Every session's first read after the opening one loses the session. */
+  function connectLosing(sessions: number): { connects: () => number } {
+    let connects = 0;
+    setMcpClientConnectorForTest(
+      (_config: McpServerRuntimeConfig, options?: ConnectMcpClientOptions) => {
+        connects += 1;
+        const loses = connects <= sessions;
+        return Promise.resolve({
+          ...makeHandle(),
+          listTools: () => {
+            if (!loses) return Promise.resolve([]);
+            options?.onSessionClosed?.();
+            return Promise.reject(
+              new RemoteError(RESERVED_ERROR_CODES.INTERNAL, 'Connection closed', {
+                kind: 'mcp_call',
+                mcpFailure: 'server_closed',
+              })
+            );
+          },
+        });
+      }
+    );
+    return { connects: () => connects };
+  }
+
+  const list = (handle: McpClientHandle) => handle.listTools();
+
+  it('repeats the read once when an open session turns out to be lost', async () => {
+    const server = connectLosing(1);
+    const config = makeConfig('server-1');
+    await getMcpClient('user-1', config);
+
+    expect(await readFromMcpServer('user-1', config, list)).toEqual([]);
+    expect(server.connects()).toBe(2);
+  });
+
+  it('gives up when the new session is lost too', async () => {
+    const server = connectLosing(Number.POSITIVE_INFINITY);
+    const config = makeConfig('server-1');
+    await getMcpClient('user-1', config);
+
+    await expect(readFromMcpServer('user-1', config, list)).rejects.toThrow('Connection closed');
+    expect(server.connects(), 'expected one repeat, then the failure').toBe(2);
+  });
+
+  it('does not repeat a read whose session it opened itself', async () => {
+    const server = connectLosing(1);
+
+    await expect(readFromMcpServer('user-1', makeConfig('server-1'), list)).rejects.toThrow(
+      'Connection closed'
+    );
+    expect(server.connects()).toBe(1);
   });
 });
 

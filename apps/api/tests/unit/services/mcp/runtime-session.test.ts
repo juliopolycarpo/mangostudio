@@ -107,6 +107,57 @@ describe('closing an MCP session', () => {
   });
 });
 
+describe('a runtime that reports a lost session only in the failed call', () => {
+  afterEach(() => setRuntimeConnectionManagerForTests(undefined));
+
+  it.each([
+    { mcpFailure: 'server_closed', losses: 1 },
+    { mcpFailure: 'other', losses: 0 },
+    { mcpFailure: 'timeout', losses: 0 },
+  ])('ends the hub session $losses times for $mcpFailure', async ({ mcpFailure, losses }) => {
+    const client = {
+      manifest: { features: {} },
+      mcp: {
+        connect: () => Promise.resolve({ capabilities: { tools: true } }),
+        callTool: () =>
+          Promise.reject(
+            new RemoteError(RESERVED_ERROR_CODES.INTERNAL, 'failed', {
+              kind: 'mcp_call',
+              mcpFailure,
+            })
+          ),
+      },
+      onEvent: () => () => undefined,
+      onClose: () => () => undefined,
+    } as unknown as RuntimeClient;
+    setRuntimeConnectionManagerForTests(
+      new RuntimeConnectionManager({
+        resolveEnvironment: resolveLocalEnvironment,
+        connectors: { 'in-process': () => Promise.resolve({ client, close: () => undefined }) },
+      })
+    );
+    let lost = 0;
+    const handle = await connectMcpClient(
+      {
+        id: 'docs-id',
+        slug: 'docs',
+        environmentId: LOCAL_ENVIRONMENT_ID,
+      } as McpServerRuntimeConfig,
+      {
+        userId: 'mcp-user',
+        resolveHeaders: () => Promise.resolve({}),
+        onSessionClosed: () => {
+          lost += 1;
+        },
+      }
+    );
+
+    await expect(handle.callTool('search', {})).rejects.toThrow('failed');
+
+    expect(lost, `(${mcpFailure}): expected losses: ${losses} | received: ${lost}`).toBe(losses);
+  });
+});
+
 describe('MCP status text when the environment cannot be reached', () => {
   afterEach(() => setRuntimeConnectionManagerForTests(undefined));
 

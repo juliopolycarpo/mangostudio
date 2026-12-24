@@ -14,8 +14,8 @@ import type { Kysely } from 'kysely';
 import type { Database, McpServerSelect } from '../../../db/types';
 import {
   disposeMcpServer,
-  getMcpClient,
   getMcpRuntimeStatus,
+  readFromMcpServer,
 } from '../../../services/mcp/connection-manager';
 import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import {
@@ -165,10 +165,10 @@ export async function testMcpServer(
 
   try {
     const tools = await withPromiseTimeout(
-      async () => {
-        const handle = await getMcpClient(userId, config);
-        return handle.listTools({ timeoutMs: TEST_MCP_SERVER_TIMEOUT_MS });
-      },
+      () =>
+        readFromMcpServer(userId, config, (handle) =>
+          handle.listTools({ timeoutMs: TEST_MCP_SERVER_TIMEOUT_MS })
+        ),
       `MCP server did not respond within ${TEST_MCP_SERVER_TIMEOUT_MS / 1000}s.`,
       TEST_MCP_SERVER_TIMEOUT_MS
     );
@@ -192,8 +192,10 @@ export async function listMcpServerTools(
   const row = await requireMcpServerRow(db, userId, id);
 
   try {
-    const handle = await getMcpClient(userId, toMcpRuntimeConfig(row));
-    return { tools: await handle.listTools() };
+    const tools = await readFromMcpServer(userId, toMcpRuntimeConfig(row), (handle) =>
+      handle.listTools()
+    );
+    return { tools };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new McpServerError(detail, 502, ERROR_CODES.PROVIDER_ERROR);

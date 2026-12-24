@@ -6,12 +6,17 @@
  * reconnects on next use, which is also how a runtime restart heals: the
  * session it was holding is gone, and the next caller opens a fresh one.
  *
+ * A read that finds its session lost is repeated once on a fresh one
+ * ({@link readFromMcpServer}). A tool call is not: it may have run, and the
+ * server's state it relied on is gone, so its caller gets the failure.
+ *
  * A server row belongs to exactly one environment, so `(userId, serverId)`
  * stays unique without the environment in the key.
  */
 
 import type { McpServerStatus, McpToolDescriptor } from '@mangostudio/shared/mcp';
 
+import { classifyMcpCallFailure } from './call-failure';
 import { connectMcpClient } from './runtime-session';
 import type { McpClientHandle, McpRequestOptions, McpServerRuntimeConfig } from './types';
 
@@ -108,6 +113,31 @@ export function getMcpClient(
 }
 
 /**
+ * Runs a request without side effects, repeating it once when an already open
+ * session turns out to be lost. Never pass a tool call.
+ * // Usage: await readFromMcpServer(userId, config, (handle) => handle.listTools())
+ */
+export async function readFromMcpServer<T>(
+  userId: string,
+  config: McpServerRuntimeConfig,
+  read: (handle: McpClientHandle) => Promise<T>
+): Promise<T> {
+  const key = connectionKey(userId, config.id);
+  const reused = connections.get(key)?.handle;
+  const handle = await getMcpClient(userId, config);
+  try {
+    return await read(handle);
+  } catch (error) {
+    // A server that loses a session it has just opened would lose the next one too.
+    const lost = connections.get(key)?.handle !== handle;
+    if (handle !== reused || !lost || classifyMcpCallFailure(error) !== 'server_closed') {
+      throw error;
+    }
+  }
+  return await read(await getMcpClient(userId, config));
+}
+
+/**
  * Lists a server's tools through the per-session cache, connecting on first
  * use. The cache lives on the managed connection, so reconnects and
  * `notifications/tools/list_changed` both invalidate it.
@@ -122,11 +152,12 @@ export async function listMcpToolsCached(
   const cached = connections.get(key);
   if (cached?.handle && cached.tools) return cached.tools;
 
-  const handle = await getMcpClient(userId, config);
-  const tools = await handle.listTools(options);
-  const entry = connections.get(key);
-  if (entry?.handle === handle) entry.tools = tools;
-  return tools;
+  return await readFromMcpServer(userId, config, async (handle) => {
+    const tools = await handle.listTools(options);
+    const entry = connections.get(key);
+    if (entry?.handle === handle) entry.tools = tools;
+    return tools;
+  });
 }
 
 /**

@@ -171,7 +171,11 @@ environment, so that pair stays unique: the first use connects, concurrent calle
 in-flight connect, and idle sessions are kept alive until the server row changes or the app
 shuts down (`apps/api/src/services/mcp/connection-manager.ts`). There is no background
 retry loop — a dropped or crashed session (status falls to `disconnected`) simply reconnects on
-next use. During turn resolution, each server gets a 3s budget to connect and list its tools; a
+next use. An HTTP server that restarted answers 404, or a 400 that does not name the request; the
+runtime then drops the session and publishes `closed`. A listing or another read is repeated once on
+the new session. A tool call is never repeated, because it may have run: the model gets the failure
+and its next call reconnects. Other error statuses (401, 429, 5xx) fail one request and keep the
+session. During turn resolution, each server gets a 3s budget to connect and list its tools; a
 server that misses the budget is skipped and logged, and never fails the turn or hides other
 servers' tools. Tool execution honors the server's `timeoutMs` (default 60s), enforced by the
 SDK so a timed-out request is actually cancelled.

@@ -1,4 +1,3 @@
-import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 /**
  * Opens an MCP session on the environment that owns the server row and hands
  * back the hub-side handle. Every request is a protocol call; the session, the
@@ -28,6 +27,7 @@ import {
 import { environmentRepository } from '../../modules/environments/infrastructure/environment-repository';
 import type { RuntimeClient } from '../runtime-client/runtime-client';
 import { getRuntimeClient } from '../runtime-client/runtime-connection-manager';
+import { classifyMcpCallFailure } from './call-failure';
 import { createPendingElicitation } from './elicitation-registry';
 import { mcpEnvSecrets, mcpHeaderSecrets } from './mcp-secret-bundle';
 import {
@@ -393,12 +393,13 @@ export function requestDeadline(mcpTimeoutMs: number | null | undefined): number
   return (mcpTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS) + RUNTIME_MCP_CALL_GRACE_MS;
 }
 
-/** True when the failure means the far end is gone, not that a call failed. */
+/**
+ * True when the failure means the session is gone, not that a call failed. A
+ * current runtime also publishes `closed` for a lost session; an older one only
+ * says so in the failure of the call.
+ */
 function isSessionGone(error: unknown): boolean {
-  if (!(error instanceof RemoteError)) return false;
-  return (
-    error.code === RESERVED_ERROR_CODES.UNAVAILABLE || error.details?.kind === 'mcp_session_missing'
-  );
+  return classifyMcpCallFailure(error) === 'server_closed';
 }
 
 function messageOf(error: unknown): string {

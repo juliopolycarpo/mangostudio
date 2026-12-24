@@ -537,7 +537,18 @@ impl Service {
         };
         call(entry.client.as_ref(), options)
             .await
-            .map_err(|failure| self.remote(method, &entry.config, failure))
+            .map_err(|failure| self.request_failed(method, &entry, failure))
+    }
+
+    /// Reports a request's failure. One that ended the session also drops it here, so the hub
+    /// hears `closed` and opens a new session on the next use. An HTTP server that restarted, or
+    /// a stdio server that closed only its input, ends no stream that the session's own watcher
+    /// would notice.
+    fn request_failed(&self, method: &str, entry: &Entry, failure: McpFailure) -> RemoteError {
+        if failure.kind == FailureKind::Call(CallFailure::ServerClosed) {
+            self.session_lost(&entry.config.id, entry.id);
+        }
+        self.remote(method, &entry.config, failure)
     }
 
     async fn list_tools(
@@ -601,7 +612,7 @@ impl Service {
                 },
             )
             .await
-            .map_err(|failure| self.remote("mcp.call-tool", &entry.config, failure))
+            .map_err(|failure| self.request_failed("mcp.call-tool", &entry, failure))
     }
 
     async fn list_resources(
@@ -1025,6 +1036,14 @@ mod tests {
         ) -> ClientFuture<'_, Value> {
             Box::pin(async move {
                 self.calls.lock().unwrap().push(name.clone());
+                // Refusals from a server whose streams stay open, so no hook reports them.
+                if let Some(failure) = match name.as_str() {
+                    "session-refused" => Some(CallFailure::ServerClosed),
+                    "request-refused" => Some(CallFailure::Other),
+                    _ => None,
+                } {
+                    return Err(McpFailure::call(failure, name));
+                }
                 if name == "ask" {
                     // The fake server asks one question mid-call, like the TypeScript fixture.
                     let answer = (self.hooks.elicit)(ElicitationRequest {
@@ -1256,6 +1275,43 @@ mod tests {
         assert_eq!(
             error.message,
             "No MCP session is open for server \"never-connected\" on this runtime."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_that_finds_its_session_gone_drops_it_and_tells_the_hub() {
+        let events = Arc::new(RecordingEvents::new(true));
+        let service = service_with(FakeConnector::default(), Arc::clone(&events));
+        let cancel = CancellationToken::new();
+        service.connect(params("a"), &cancel).await.unwrap();
+
+        service
+            .call_tool(call("a", "request-refused"), &cancel)
+            .await
+            .expect_err("expected the refused request to fail");
+        let published = events.published(SESSION_TOPIC);
+        assert!(
+            published.is_empty(),
+            "expected one refused request to keep the session | received {published:?}"
+        );
+
+        service
+            .call_tool(call("a", "session-refused"), &cancel)
+            .await
+            .expect_err("expected the lost session to fail the call");
+        let published = events.published(SESSION_TOPIC);
+        assert_eq!(
+            published,
+            vec![json!({ "serverId": "a", "change": "closed" })],
+            "expected one closed event | received {published:?}"
+        );
+        let missing = service
+            .list_tools(server("a"), &cancel)
+            .await
+            .expect_err("expected no session until the next connect");
+        assert_eq!(
+            detail(&missing, "kind"),
+            Some(&json!("mcp_session_missing"))
         );
     }
 
