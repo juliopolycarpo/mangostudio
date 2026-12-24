@@ -24,6 +24,7 @@ import {
   reconcileInterruptedMessageParts,
   reconcileStaleTurns,
   reserveInterruptedTurnResume,
+  sealUnresolvedToolCalls,
   STALE_TURN_CHECKPOINT_AGE_MS,
   TurnRecoveryConflictError,
   TurnRecoveryNotFoundError,
@@ -146,6 +147,9 @@ describe('turn checkpoints', () => {
     expect(part.lastAssistantText).toHaveLength(8_000);
     expect(part.completedCalls).toHaveLength(50);
     expect(part.completedCalls[0]?.result).toHaveLength(2_000);
+    // The newest calls are the ones a resumed turn continues from.
+    expect(part.completedCalls.at(0)?.callId).toBe('call-10');
+    expect(part.completedCalls.at(-1)?.callId).toBe('call-59');
   });
 });
 
@@ -531,6 +535,60 @@ describe('interrupted turn recovery', () => {
       part.completedCalls.slice(-keptCallIds.length).map((call) => call.callId)
     );
     expect(payload.omittedCompletedCallCount).toBe(50 - keptCallIds.length);
+  });
+
+  it('resumes a long turn from its newest calls and counts the older ones', async () => {
+    const { user, chat } = await createOwnedChat();
+    const messageId = crypto.randomUUID();
+    const part = checkpoint(messageId);
+    const parts: MessagePart[] = [part];
+    for (let index = 0; index < 60; index++) {
+      const toolCallId = `call-${index}`;
+      const name = index === 0 ? 'delete_database' : 'read_file';
+      parts.push({ type: 'tool_call', toolCallId, name, args: {} });
+      parts.push({ type: 'tool_result', toolCallId, content: 'ok' });
+    }
+    parts.push({ type: 'tool_call', toolCallId: 'call-open', name: 'read_file', args: {} });
+    refreshTurnCheckpointPart(part, { text: '', parts, providerState: null }, 2_000, {
+      force: true,
+      status: 'interrupted',
+      reasonCode: 'server_restart',
+    });
+    // Stored turns are sealed: the open call has an error result, but it did not complete.
+    sealUnresolvedToolCalls(parts);
+    await insertMessage(
+      {
+        id: messageId,
+        chatId: chat.id,
+        role: 'ai',
+        text: '',
+        timestamp: Date.now(),
+        isGenerating: false,
+        interactionMode: 'agent',
+        parts: JSON.stringify(parts),
+      },
+      getDb()
+    );
+
+    const { effectivePrompt } = await inspectInterruptedTurnResume(
+      {
+        chatId: chat.id,
+        userId: user.id,
+        recovery: { messageId, requestId: crypto.randomUUID(), retryCallIds: [] },
+      },
+      getDb()
+    );
+
+    const payload = parseRecoveryPrompt(effectivePrompt);
+    expect(
+      (payload.succeededCalls as Array<{ callId: string }>).map((call) => call.callId)
+    ).toEqual(Array.from({ length: 50 }, (_, index) => `call-${index + 10}`));
+    expect(payload).toMatchObject({
+      failedCalls: [],
+      omittedCompletedCallCount: 10,
+      omittedSucceededCallNames: ['delete_database', 'read_file'],
+      incompleteCalls: [expect.objectContaining({ callId: 'call-open' })],
+    });
   });
 
   it('spends the completed-call budget on succeeded calls before failed ones', () => {

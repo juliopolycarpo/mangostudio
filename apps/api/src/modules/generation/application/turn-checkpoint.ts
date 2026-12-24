@@ -469,7 +469,8 @@ function summarizeTurnCheckpointPart(
 ): void {
   checkpoint.lastAssistantText = content.text.slice(-TURN_RECOVERY_MAX_TEXT_LENGTH);
   checkpoint.todoSnapshot = getLatestTodoSnapshot(content.parts);
-  checkpoint.completedCalls = collectCompletedCalls(content.parts);
+  // The newest calls: a resumed turn continues from them, not from its start.
+  checkpoint.completedCalls = collectCompletedCalls(content.parts).slice(-TURN_RECOVERY_MAX_CALLS);
   checkpoint.incompleteCalls = collectIncompleteCalls(content.parts);
   applyCheckpointStatus(checkpoint, options);
 }
@@ -491,7 +492,8 @@ function getLatestTodoSnapshot(parts: MessagePart[]): TurnCheckpointPart['todoSn
   return [];
 }
 
-function collectCompletedCalls(parts: MessagePart[]): CompletedToolCall[] {
+/** Every call of a turn that has a result, oldest first. */
+export function collectCompletedCalls(parts: readonly MessagePart[]): CompletedToolCall[] {
   const results = new Map<string, Extract<MessagePart, { type: 'tool_result' }>>();
   for (const part of parts) {
     if (part.type === 'tool_result') results.set(part.toolCallId, part);
@@ -509,7 +511,6 @@ function collectCompletedCalls(parts: MessagePart[]): CompletedToolCall[] {
       result: result.content.slice(0, TURN_RECOVERY_MAX_RESULT_LENGTH),
       ...(result.isError ? { isError: true } : {}),
     });
-    if (calls.length >= TURN_RECOVERY_MAX_CALLS) break;
   }
   return calls;
 }
