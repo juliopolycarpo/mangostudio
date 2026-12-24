@@ -51,7 +51,7 @@ export { skipWithoutRustBinary };
  */
 export async function withTargetHome<T>(home: string, body: () => Promise<T>): Promise<T> {
   const binaryPath = targetHomeRuntime.path;
-  const hubVersion = await rustRuntimeVersion(binaryPath);
+  const hubVersion = rustRuntimeVersion(binaryPath);
   const mangoHome = await scratchMangoHome('target-home');
   const manager = new RuntimeConnectionManager({
     resolveEnvironment: (userId) =>

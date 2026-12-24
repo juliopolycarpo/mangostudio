@@ -87,9 +87,9 @@ function recordEvents(client: RuntimeClient) {
 describe('Real Rust runtime MCP qualification', () => {
   let runtimeVersion: string;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!binary.available) return;
-    runtimeVersion = await rustRuntimeVersion(binary.path);
+    runtimeVersion = rustRuntimeVersion(binary.path);
   });
 
   describe('stdio', () => {

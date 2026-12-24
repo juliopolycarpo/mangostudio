@@ -154,9 +154,9 @@ async function setRustRuntimeProfile(mangoHome: string, profile: 'full' | 'none'
 describe('Real Rust runtime qualification', () => {
   let runtimeVersion: string;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!binary.available) return;
-    runtimeVersion = await rustRuntimeVersion(binary.path);
+    runtimeVersion = rustRuntimeVersion(binary.path);
   });
 
   describe('stdio', () => {

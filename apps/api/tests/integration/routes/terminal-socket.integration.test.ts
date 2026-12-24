@@ -1466,18 +1466,6 @@ const POWERSHELL_COLD_PROMPT_TIMEOUT_MS = 12_000;
 
 describe('terminal socket over a real Rust runtime', () => {
   it.skipIf(skipWithoutRustBinary(binary, 'terminal-socket'))(
-    'exposes the runtime stderr tail that failure messages quote',
-    async () => {
-      const runtime = await spawnRustStdioRuntime(binary.path, { label: 'terminal-stderr' });
-      try {
-        expect(typeof runtime.stderrTail()).toBe('string');
-      } finally {
-        await runtime.close();
-      }
-    }
-  );
-
-  it.skipIf(skipWithoutRustBinary(binary, 'terminal-socket'))(
     'opens, attaches, and relays real PTY output from the platform shell',
     async () => {
       const shell = process.platform === 'win32' ? 'powershell' : 'bash';

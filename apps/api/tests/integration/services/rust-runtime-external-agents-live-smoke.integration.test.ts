@@ -129,7 +129,7 @@ describe('Authenticated smoke: real vendor CLIs through the Rust runtime', () =>
       async () =>
         openHubSession(peer.port, {
           workspaceBinding: { userId: identity.owner.id, environmentId: identity.environmentId },
-          hubVersion: await rustRuntimeVersion(binary.path),
+          hubVersion: rustRuntimeVersion(binary.path),
         }),
       (cleanup) => cleanups.push(cleanup)
     );
