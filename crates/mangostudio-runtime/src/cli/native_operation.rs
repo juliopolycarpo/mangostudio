@@ -437,8 +437,30 @@ fn instant_before(
         .filter(|since| earliest.is_none_or(|earliest| *since >= earliest))
 }
 
-fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Result<Vec<Value>> {
-    let mut records = Vec::new();
+/// What [`audit_records`] found in a log and its rotated files.
+#[derive(Debug, PartialEq)]
+struct AuditReport {
+    records: Vec<Value>,
+    /// Non-empty lines that hold no audit record, whatever the filters.
+    unreadable: usize,
+}
+
+/// One line of the log as an audit record, or `None` when it is not one.
+fn parse_audit_record(line: &[u8]) -> Option<Value> {
+    let record = serde_json::from_slice::<Value>(line).ok()?;
+    let complete = record["ts"].is_string()
+        && record["method"].is_string()
+        && record["hub"].is_string()
+        && record["durationMs"].is_number()
+        && matches!(record["outcome"].as_str(), Some("ok" | "denied" | "error"));
+    complete.then_some(record)
+}
+
+fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Result<AuditReport> {
+    let mut report = AuditReport {
+        records: Vec::new(),
+        unreadable: 0,
+    };
     for index in (0..=20).rev() {
         let path = if index == 0 {
             path.to_path_buf()
@@ -450,21 +472,15 @@ fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Re
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        for line in io::BufReader::new(file).lines() {
+        for line in io::BufReader::new(file).split(b'\n') {
             let line = line?;
-            let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            let Some(record) = parse_audit_record(&line) else {
+                report.unreadable += 1;
                 continue;
             };
-            if !record["ts"].is_string()
-                || !record["method"].is_string()
-                || !record["hub"].is_string()
-                || !record["durationMs"].is_number()
-            {
-                continue;
-            }
-            if !matches!(record["outcome"].as_str(), Some("ok" | "denied" | "error")) {
-                continue;
-            }
             if denied && record["outcome"] != "denied" {
                 continue;
             }
@@ -474,10 +490,10 @@ fn audit_records(path: &Path, since: Option<SystemTime>, denied: bool) -> io::Re
             {
                 continue;
             }
-            records.push(record);
+            report.records.push(record);
         }
     }
-    Ok(records)
+    Ok(report)
 }
 
 pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
@@ -498,7 +514,16 @@ pub(super) fn run_audit(args: AuditArgs, env: &impl EnvSource) -> i32 {
         Err(error) => return report_error(args.json, &error),
     };
     match audit_records(&slot_audit_log_path(slot, &home), since, args.denied) {
-        Ok(records) => {
+        Ok(AuditReport {
+            records,
+            unreadable,
+        }) => {
+            // On stderr, so `--json` stays one array.
+            if unreadable > 0 {
+                eprintln!(
+                    "mangostudio-runtime: skipped {unreadable} audit line(s) that could not be read."
+                );
+            }
             if args.json {
                 println!("{}", json!(records));
             } else if records.is_empty() {
@@ -617,10 +642,13 @@ mod tests {
             "method": "git.exec", "hub": "hub", "outcome": "ok", "durationMs": 1
         });
         fs::write(&path, format!("bad\n{earlier}\n{boundary}\n")).unwrap();
-        assert_eq!(audit_records(&path, None, true).unwrap(), vec![earlier]);
+        assert_eq!(
+            audit_records(&path, None, true).unwrap().records,
+            vec![earlier]
+        );
         let since = parse_since("2026-09-21T05:30:00+05:30", SystemTime::now()).unwrap();
         assert_eq!(
-            audit_records(&path, Some(since), false).unwrap(),
+            audit_records(&path, Some(since), false).unwrap().records,
             vec![boundary],
             "audit --since should keep the boundary instant and drop the preceding second"
         );
