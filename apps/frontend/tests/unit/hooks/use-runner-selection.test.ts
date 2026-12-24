@@ -286,12 +286,16 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
       agentId: 'explore',
     });
 
-    // `createChat` selects the new id, and the retargeted override has to
-    // survive that — otherwise the picker snaps back to the server's `default`
-    // as soon as the new chat renders, and so does every later turn.
+    // `createChat` selects the new id, and the chat cache holds the runner by
+    // the time its write resolves.
     rerender({
       currentChatId: 'chat-new',
-      currentChat: { ...CHAT, id: 'chat-new', workdir: '/srv/projects/default' },
+      currentChat: {
+        ...CHAT,
+        id: 'chat-new',
+        workdir: '/srv/projects/default',
+        runner: { kind: 'mangostudio', agentId: 'explore' },
+      },
     });
 
     expect(result.current.selectedAgentId).toBe('explore');
@@ -350,7 +354,12 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
 
     rerender({
       currentChatId: 'chat-new',
-      currentChat: { ...CHAT, id: 'chat-new', workdir: '/srv/projects/default' },
+      currentChat: {
+        ...CHAT,
+        id: 'chat-new',
+        workdir: '/srv/projects/default',
+        runnerPermissions: { level: 'full-access', routing: 'auto-review' },
+      },
     });
 
     expect(result.current.runnerPermissions).toEqual({
@@ -573,5 +582,108 @@ describe('useRunnerSelection whenRunnerPersisted', () => {
         agentId: 'default',
       })
     );
+  });
+});
+
+/**
+ * One chat as the hub stores it, answering each write only when the test says
+ * so. `updateChat` patches the record before it resolves, as the chat cache does.
+ */
+class FakeStoredChat {
+  record: ChatWithContext = { ...CHAT, workdir: '/srv/projects/bound' };
+  readonly received: UpdateChatBody[] = [];
+  private readonly answers: Array<() => void> = [];
+
+  readonly updateChat = (_chatId: string, updates: UpdateChatBody): Promise<void> => {
+    this.received.push(updates);
+    return new Promise((resolve) => {
+      this.answers.push(() => {
+        this.record = { ...this.record, ...updates };
+        resolve();
+      });
+    });
+  };
+
+  /** Answers the oldest open write and lets its settling reach the hook. */
+  async answerNext(): Promise<void> {
+    const answer = this.answers.shift();
+    if (!answer) throw new Error('(chat write): expected an open write | received: none');
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+describe('useRunnerSelection stored selection', () => {
+  const READ_ONLY = { level: 'read-only' } as const;
+  const FULL_ACCESS = { level: 'full-access' } as const;
+
+  function renderStored(stored: FakeStoredChat) {
+    return renderHook(() =>
+      useRunnerSelection({
+        currentChatId: CHAT.id,
+        currentChat: stored.record,
+        defaultWorkdir: '',
+        updateChat: stored.updateChat,
+        addRecentWorkdir: () => undefined,
+      })
+    );
+  }
+
+  it('shows what another tab stores after its own write succeeded', async () => {
+    const stored = new FakeStoredChat();
+    const { result, rerender } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerTarget('codex'));
+    await stored.answerNext();
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(READ_ONLY);
+    expect(result.current.runner).toEqual({ kind: 'external', targetId: 'codex' });
+
+    stored.record = {
+      ...stored.record,
+      runnerPermissions: FULL_ACCESS,
+      runner: { kind: 'mangostudio', agentId: 'explore' },
+    };
+    rerender();
+
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+    expect(result.current.runner).toEqual({ kind: 'mangostudio', agentId: 'explore' });
+  });
+
+  it('keeps the newest choice while an older write settles, and stores it last', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    act(() => result.current.setRunnerPermissions(FULL_ACCESS));
+    expect(stored.received).toEqual([{ runnerPermissions: READ_ONLY }]);
+
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+
+    await stored.answerNext();
+    expect(result.current.runnerPermissions).toEqual(FULL_ACCESS);
+    expect(stored.record.runnerPermissions).toEqual(FULL_ACCESS);
+  });
+
+  it('holds a send until a permission change is stored', async () => {
+    const stored = new FakeStoredChat();
+    const { result } = renderStored(stored);
+
+    act(() => result.current.setRunnerPermissions(READ_ONLY));
+    let permissionsAtSend: unknown = 'not sent';
+    const send = result.current.whenRunnerPersisted().then(() => {
+      permissionsAtSend = stored.record.runnerPermissions;
+    });
+    // Room for a send that does not wait to go out first.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(permissionsAtSend).toBe('not sent');
+
+    await stored.answerNext();
+    await send;
+    expect(permissionsAtSend).toEqual(READ_ONLY);
   });
 });
