@@ -13,7 +13,7 @@
 //! other in-flight call when the transport goes away.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mango_protocol::close::close_codes;
 use mango_protocol::session::{SessionClosure, SessionOptions};
@@ -32,6 +32,10 @@ pub const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
 /// Where a rate-limited close restarts the wait from: the wall is real, and
 /// worth waiting out on its own schedule rather than the failure-streak one.
 pub const RATE_LIMITED_DELAY: Duration = Duration::from_secs(30);
+/// How long a connection must last to start the backoff over. A hub that closes right after every
+/// `hello` would otherwise be redialled at the base delay for good. The hub's own dialler uses the
+/// same bound (`HEALTHY_CONNECTION_MS`).
+pub const HEALTHY_CONNECTION: Duration = Duration::from_secs(10);
 /// Full jitter, so a rack of runtimes reconnecting does not arrive in step.
 const JITTER_RATIO: f64 = 0.5;
 
@@ -140,8 +144,8 @@ pub fn backoff_delay(failures: u32, jitter: &dyn Jitter) -> Duration {
 struct ConnectionAttempt {
     /// False when redialling cannot change the answer.
     retry: bool,
-    /// True once the handshake completed before the connection ended.
-    served: bool,
+    /// True when the connection lasted [`HEALTHY_CONNECTION`] past its handshake.
+    healthy: bool,
     close_code: Option<u16>,
     message: String,
 }
@@ -219,10 +223,7 @@ pub(crate) async fn run_with_restart(
             return ConnectOutcome::Stopped;
         }
 
-        // A connection that actually served starts the backoff over:
-        // whatever went wrong the last few times, this machine has just
-        // proved it can reach the hub and be accepted.
-        failures = if attempt.served { 1 } else { failures + 1 };
+        failures = if attempt.healthy { 1 } else { failures + 1 };
         let delay = if attempt.close_code == Some(close_codes::RATE_LIMITED) {
             RATE_LIMITED_DELAY
         } else {
@@ -231,7 +232,7 @@ pub(crate) async fn run_with_restart(
         log(&format!(
             "{} Reconnecting in {}s.",
             attempt.message,
-            delay.as_secs()
+            delay.as_secs_f64().ceil()
         ));
         tokio::select! {
             biased;
@@ -271,7 +272,7 @@ async fn run_one_connection(
         Err(error) => {
             return ConnectionAttempt {
                 retry: true,
-                served: false,
+                healthy: false,
                 close_code: None,
                 message: format!("Could not reach the hub: {error}"),
             };
@@ -359,10 +360,12 @@ async fn run_one_connection(
                 heartbeat_log,
             ));
             log(&format!("Connected to {}.", config.hub_url));
+            let connected = Instant::now();
             let closure = session.closed().await;
+            let healthy = connected.elapsed() >= HEALTHY_CONNECTION;
             heartbeat_cancel.cancel();
             join_owned_with_grace(heartbeat, log).await;
-            classify_closure(&closure, true)
+            classify_closure(&closure, healthy)
         }
     };
 
@@ -374,7 +377,7 @@ async fn run_one_connection(
 
 /// Reads a closure into a retry decision. [`SessionClosure::fatal`] already
 /// says which close codes redialling cannot fix.
-fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt {
+fn classify_closure(closure: &SessionClosure, healthy: bool) -> ConnectionAttempt {
     let detail = closure
         .reason
         .as_deref()
@@ -383,7 +386,7 @@ fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt
     if closure.fatal {
         return ConnectionAttempt {
             retry: false,
-            served,
+            healthy,
             close_code: Some(closure.code),
             message: fatal_closure_message(closure.code, &detail),
         };
@@ -391,14 +394,14 @@ fn classify_closure(closure: &SessionClosure, served: bool) -> ConnectionAttempt
     if closure.code == close_codes::RATE_LIMITED {
         return ConnectionAttempt {
             retry: true,
-            served,
+            healthy,
             close_code: Some(closure.code),
             message: "The hub is rate limiting connections from this address.".to_string(),
         };
     }
     ConnectionAttempt {
         retry: true,
-        served,
+        healthy,
         close_code: Some(closure.code),
         message: format!(
             "Connection to the hub ended ({}{}).",

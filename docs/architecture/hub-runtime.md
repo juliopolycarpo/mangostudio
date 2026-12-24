@@ -1024,7 +1024,9 @@ The runtime owns the reconnect, because the hub cannot dial it:
   never say yes. A rate-limited close waits out the window rather than returning on the
   cadence that caused it. Everything else backs off exponentially with full jitter, so a
   rack of runtimes does not reconnect in step.
-- A connection that served resets the curve.
+- A connection that lasted ten seconds resets the curve. One the hub closes right after the
+  handshake does not, so a hub that turns the runtime away every time is dialed less and less
+  often, up to a minute apart. The hub counts its own dials the same way.
 - A second dial for the same environment **supersedes** the first, with a close code saying
   so. In-flight calls on the loser fail `UNAVAILABLE`; the next call routes to the survivor.
   The loser then **stops**, rather than redialing: two processes holding one
