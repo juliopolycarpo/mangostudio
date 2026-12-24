@@ -86,12 +86,13 @@ export async function cleanupMangoHome(path: string): Promise<void> {
  * environment variable the TypeScript runtime reads instead.
  *
  * @example
- * const version = await rustRuntimeVersion('/path/to/mangostudio-runtime');
+ * const version = rustRuntimeVersion('/path/to/mangostudio-runtime');
  */
-export async function rustRuntimeVersion(binaryPath: string): Promise<string> {
-  const proc = Bun.spawn([binaryPath, '--version'], { stdout: 'pipe', stderr: 'pipe' });
-  const stdout = await new Response(proc.stdout).text();
-  await proc.exited;
+export function rustRuntimeVersion(binaryPath: string): string {
+  // Bounded and synchronous: an answer takes milliseconds, and a wait for the exit of a
+  // child that Bun never reports would use up the whole test instead.
+  const proc = Bun.spawnSync([binaryPath, '--version'], { timeout: 10_000 });
+  const stdout = proc.stdout.toString();
   // Bare `<version>`, the same line the TypeScript runtime prints.
   const match = /^(\S+)$/.exec(stdout.trim());
   if (!match) {

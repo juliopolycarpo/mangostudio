@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-latest
     # Sized with the step and per-attempt bounds below — see the budget comment
     # on the "Run in a randomized order" step before changing this.
-    timeout-minutes: 27
+    timeout-minutes: 33
     strategy:
       # One lane's ordering bug says nothing about another's, and finding all of
       # them in one night beats finding the first one four nights running. Kept
@@ -138,20 +138,16 @@ jobs:
       # The three timeouts here are one budget; changing any of them alone
       # breaks it:
       #
-      #   --timeout-seconds=420  One attempt. Healthy lanes run 160-235s, so
-      #                          this is ~80% headroom. 300s left only ~28%,
-      #                          and a GitHub runner under noisy-neighbour load
-      #                          routinely costs 30-50% — a green night would
-      #                          be SIGTERM'd, reported as an
-      #                          oven-sh/bun#39709 hang that never happened,
-      #                          and burn a second full attempt proving it. A
-      #                          fabricated infra report is worse than a slow
-      #                          one: the step bound below already caps the
-      #                          true pathology, a run that never ends.
-      #   timeout-minutes: 16    This step. Two full attempts (14m) plus the
+      #   --timeout-seconds=600  One attempt. The api lane, the slowest, took
+      #                          323-427s over 25 nights. At 420s a night whose
+      #                          tests had all finished was killed, reported as
+      #                          an oven-sh/bun#39709 hang that never happened,
+      #                          and run a second time in full. The step bound
+      #                          below caps a run that never ends.
+      #   timeout-minutes: 22    This step. Two full attempts (20m) plus the
       #                          kill grace, group reap and log flush between
       #                          them.
-      #   timeout-minutes: 27    The job. The above plus checkout, setup, the
+      #   timeout-minutes: 33    The job. The above plus checkout, setup, the
       #                          artifact upload and, on the api lanes, the
       #                          Local runtime's cargo build (~5m on a cold
       #                          cache).
@@ -161,7 +157,7 @@ jobs:
       # cancels the job before that step can run, and the log is the finding.
       - name: Run in a randomized order
         id: randomized
-        timeout-minutes: 16
+        timeout-minutes: 22
         working-directory: apps/${{ matrix.workspace }}
         env:
           MANGOSTUDIO_DIAGNOSTIC_LOGS: "0"
@@ -197,7 +193,7 @@ jobs:
           # suite runs through with-test-home.ts, as the workspace test scripts
           # do, so this lane sees the same temporary HOME the merge gate does.
           bun ../../scripts/ci/run-tests-watchdog.ts --label="${LANE}" \
-            --timeout-seconds=420 --retry-on-crash \
+            --timeout-seconds=600 --retry-on-crash \
             --log-file=run.log --meta-file=run-meta.json \
             -- bun ../../scripts/with-test-home.ts bun test "${args[@]}"
 

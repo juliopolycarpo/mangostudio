@@ -62,9 +62,9 @@ const TEST_USER = {
 const handles: Array<{ close(): void | Promise<void> }> = [];
 let runtimeVersion: string;
 
-beforeAll(async () => {
+beforeAll(() => {
   if (!binary.available) return;
-  runtimeVersion = await rustRuntimeVersion(binary.path);
+  runtimeVersion = rustRuntimeVersion(binary.path);
 });
 
 afterEach(async () => {

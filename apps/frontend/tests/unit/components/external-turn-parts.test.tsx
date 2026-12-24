@@ -869,7 +869,9 @@ describe('vendor prose', () => {
 
   it('keeps hostile vendor markup inert', async () => {
     const { container } = renderParts([turnPart(), { type: 'text', text: HOSTILE_MARKDOWN }]);
-    await screen.findByText(/<img src=x/);
+    // The Suspense fallback prints the same source text, so only a link shows the renderer has run.
+    await screen.findByRole('link', { name: 'js' });
+    expect(container).toHaveTextContent('<img src=x');
 
     // Raw html is escaped rather than parsed, no scheme outside http(s)/mailto
     // survives, and an image renders as a link instead of fetching anything.

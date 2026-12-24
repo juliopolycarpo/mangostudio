@@ -49,7 +49,7 @@ let workdir = '';
 
 beforeAll(async () => {
   workdir = await mkdtemp(join(tmpdir(), 'mango-stdio-runtime-'));
-  if (hasRuntime) RUNTIME_VERSION = await rustRuntimeVersion(binary.path);
+  if (hasRuntime) RUNTIME_VERSION = rustRuntimeVersion(binary.path);
 });
 
 afterAll(async () => {

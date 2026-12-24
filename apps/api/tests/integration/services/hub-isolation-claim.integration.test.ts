@@ -45,9 +45,9 @@ const TOKEN = 'isolation-claim-token';
 let hubVersion: string;
 const cleanups: Array<() => void | Promise<void>> = [];
 
-beforeAll(async () => {
+beforeAll(() => {
   if (!binary.available) return;
-  hubVersion = await rustRuntimeVersion(binary.path);
+  hubVersion = rustRuntimeVersion(binary.path);
 });
 
 afterEach(async () => {

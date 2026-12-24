@@ -94,9 +94,9 @@ describe('Real Rust runtime external-agent admission', () => {
   let runtimeVersion: string;
   const cleanups: Array<() => Promise<void>> = [];
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!binary.available) return;
-    runtimeVersion = await rustRuntimeVersion(binary.path);
+    runtimeVersion = rustRuntimeVersion(binary.path);
   });
 
   afterEach(async () => {

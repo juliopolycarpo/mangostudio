@@ -333,7 +333,7 @@ interface ProvisionedRustServe {
 async function serveProvisionedRustRuntime(environmentId: string): Promise<ProvisionedRustServe> {
   const mangoHome = await scratchMangoHome(environmentId);
   tempHomes.push(mangoHome);
-  const runtimeVersion = await rustRuntimeVersion(rustBinary.path);
+  const runtimeVersion = rustRuntimeVersion(rustBinary.path);
   const installed = runtimeSlotVersionBinaryPath('remote', runtimeVersion, {
     mangoHome,
     platform: process.platform,

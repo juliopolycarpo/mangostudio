@@ -54,7 +54,7 @@ export async function spawnRustStdioRuntime(
   try {
     const hub = await openHubSession(peer.port, {
       workspaceBinding: null,
-      hubVersion: await rustRuntimeVersion(binaryPath),
+      hubVersion: rustRuntimeVersion(binaryPath),
       ...(options.externalAgentIsolation
         ? { externalAgentIsolation: options.externalAgentIsolation }
         : {}),

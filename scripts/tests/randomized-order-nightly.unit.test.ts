@@ -150,6 +150,23 @@ describe('randomized order nightly workflow', () => {
     ]);
   });
 
+  // On seed 123 every api test had finished, in 425 s, when the watchdog reported a hang at
+  // 420 s and ran the whole lane a second time.
+  test('gives the slowest lane room to finish, and the step and job room for a retry', () => {
+    const SLOWEST_RUN_SECONDS = 427;
+    const seconds = (pattern: RegExp, unit: number): number =>
+      Number(pattern.exec(WORKFLOW)?.[1]) * unit;
+    const attempt = seconds(/^ +--timeout-seconds=(\d+)/m, 1);
+    const step = seconds(/^ {8}timeout-minutes: (\d+)$/m, 60);
+    const job = seconds(/^ {4}timeout-minutes: (\d+)$/m, 60);
+
+    expect(attempt, 'seconds for one attempt').toBeGreaterThanOrEqual(SLOWEST_RUN_SECONDS * 1.4);
+    // Two attempts and the kill grace between them.
+    expect(step, 'seconds for the step').toBeGreaterThanOrEqual(2 * attempt + 120);
+    // Setup and, on the api lanes, a cold cargo build of about five minutes.
+    expect(job, 'seconds for the job').toBeGreaterThanOrEqual(step + 600);
+  });
+
   test('names artifacts by lane, so two lanes of one workspace cannot collide', () => {
     // Two entries share `workspace: api`; keying the upload on the workspace
     // would make the second upload fail or overwrite the first, and the log is
