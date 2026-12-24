@@ -180,7 +180,7 @@ describe('retention', () => {
     });
     const partial = await plantIncoming(`${randomUUID()}.part`, 10 * INCOMING_STALE_AFTER_MS);
 
-    await enforceChatRetention(getDb(), chat.id);
+    await enforceChatRetention(getDb(), chat.id, () => false);
 
     expect(existsSync(blobPath), `expected retention to evict the blob | path: ${blobPath}`).toBe(
       false

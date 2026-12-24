@@ -160,8 +160,16 @@ export async function releaseCheckpointBlobs(
  * Drops a chat's oldest checkpointed messages until it is within the message
  * and byte limits. It checks the size of every blob the chat has, so call it
  * once after a batch of rows, not after each one.
+ *
+ * A message `isBeingWritten` accepts is never dropped, even when it alone passes
+ * a limit: its later mutations would open new rows, and a revert would then
+ * restore only those files. The first write of a later turn can drop it.
  */
-export async function enforceChatRetention(db: Kysely<Database>, chatId: string): Promise<void> {
+export async function enforceChatRetention(
+  db: Kysely<Database>,
+  chatId: string,
+  isBeingWritten: (messageId: string) => boolean
+): Promise<void> {
   // Every message, reverted or not: reverted rows still pin blobs on disk, so
   // leaving them out would make the byte budget unreclaimable.
   const messages = await db
@@ -173,11 +181,12 @@ export async function enforceChatRetention(db: Kysely<Database>, chatId: string)
     .orderBy((eb) => eb.fn.min('id'))
     .execute();
   const excess = Math.max(0, messages.length - MAX_CHECKPOINT_MESSAGES_PER_CHAT);
+  const evictable = messages.filter(({ messageId }) => !isBeingWritten(messageId));
 
-  for (const { messageId } of messages.slice(0, excess)) {
+  for (const { messageId } of evictable.slice(0, excess)) {
     await deleteMessageCheckpoints(db, chatId, messageId);
   }
-  for (const { messageId } of messages.slice(excess)) {
+  for (const { messageId } of evictable.slice(excess)) {
     if ((await sumChatBlobBytes(db, chatId)) <= MAX_CHECKPOINT_BYTES_PER_CHAT) break;
     await deleteMessageCheckpoints(db, chatId, messageId);
   }

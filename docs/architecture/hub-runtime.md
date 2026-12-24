@@ -569,8 +569,7 @@ process buffer grows with the file:
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused
   before it changes anything, with a `snapshot_too_large` error that names the size and the
   limit, so no edit lands that undo could not reverse. The 128 MiB default stays under the
-  256 MiB per-chat blob budget retention enforces.
-
+  256 MiB a chat's checkpoints may hold (see **Retention**).
 - **Message budget.** A revert stages every large blob of the message before it writes the
   first file, which is what lets the runtime validate the whole set and refuse a bad one with
   nothing changed. The staging area is bounded, so the hub bounds the capture side instead of
@@ -582,6 +581,15 @@ process buffer grows with the file:
   reduced limit. Files of 1 MiB or less are never refused for the budget. Rows are counted when
   stored, so tool calls of one message that capture at the same moment can overshoot it; the
   runtime's own staging bounds then fail that revert before any file changes.
+- **Retention.** After each checkpointed call the hub drops the chat's oldest messages, whole,
+  until the chat holds at most 50 checkpointed messages and 256 MiB of blobs. It never drops the
+  message being written, nor one whose turn is still running in the same chat (a retry on an older
+  message, or a second tab), because the turn's next edit would then leave a revert that covers
+  only part of it. When the running messages alone hold more than 256 MiB, every finished message of the
+  chat is dropped and the running ones stay: each is bounded by the message budget, 1 GiB plus its
+  files of 1 MiB or less. An oversized message keeps its undo after its turn ends, until the next
+  turn that changes a file in that chat. The limits are per chat; nothing caps the total of all
+  chats.
 - **Older runtimes.** SSH and HTTP environments connect without requiring the hub's release,
   so a runtime may predate all of this. The hub reads the runtime's method list
   (`runtime.discover`, cached per build fingerprint) and uses `snapshotMaxBytes` and the
