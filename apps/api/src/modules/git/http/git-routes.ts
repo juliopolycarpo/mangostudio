@@ -47,7 +47,10 @@ import { Elysia, type ElysiaStatus, status } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
-import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
+import {
+  environmentUnavailableResponse,
+  isEnvironmentUnavailable,
+} from '../../../lib/environment-unavailable';
 import { generationDeadlineResponse } from '../../../lib/generation-deadline-response';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
@@ -366,7 +369,10 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
           );
           if (repoState.state !== 'repo') {
             return status(409, {
-              error: 'Working directory is not a Git repository',
+              error:
+                repoState.state === 'git-unavailable'
+                  ? 'Git is not available on this system.'
+                  : 'Working directory is not a Git repository',
               code: ERROR_CODES.CONFLICT,
             });
           }
@@ -385,7 +391,9 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
             signal: request.signal,
           });
         } catch (error) {
-          if (error instanceof GitCliError) return gitCommandError(error, set);
+          if (error instanceof GitCliError || isEnvironmentUnavailable(error)) {
+            return gitCommandError(error, set);
+          }
           if (error instanceof NoCommitChangesError) {
             return status(409, { error: error.message, code: ERROR_CODES.NOTHING_TO_COMMIT });
           }

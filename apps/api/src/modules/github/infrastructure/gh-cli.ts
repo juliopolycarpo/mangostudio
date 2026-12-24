@@ -246,11 +246,10 @@ async function readFreshManifest(
  * the connection and its manifest, so a connected environment costs a map
  * lookup here.
  *
- * A runtime the hub cannot reach has no `gh` the hub can run, so an unreachable
- * environment is unavailable rather than probed again — any such probe would
- * travel through the connection that just failed. A runtime built before the
- * `gh` manifest key existed reports absent, which reads the same way: it ships
- * no `gh.*` handler either.
+ * An environment the hub cannot reach rejects with the connect refusal instead
+ * of answering `false`: whether that machine has `gh` is unknown, and "not
+ * installed" would send the user to install it. A runtime built before the `gh`
+ * manifest key existed does answer `false`: it ships no `gh.*` handler either.
  *
  * @example
  * if (!(await isGhAvailable({ userId, environmentId }))) return { state: 'gh-not-installed' };
@@ -258,7 +257,8 @@ async function readFreshManifest(
 export async function isGhAvailable(selection: GhRuntimeSelection): Promise<boolean> {
   try {
     return (await readFreshManifest(selection)).gh?.available ?? false;
-  } catch {
+  } catch (error) {
+    if (isEnvironmentUnavailable(error)) throw error;
     return false;
   }
 }
@@ -287,7 +287,7 @@ export function grantsGhMutate(manifest: RuntimeCapabilityManifest): boolean {
 /**
  * {@link grantsGhMutate} for a selected environment, read from the connected
  * runtime's manifest like {@link isGhAvailable}: no round trip to answer, never
- * memoized, and an unreachable runtime reads as unable. The flag only drives
+ * memoized. Unlike there, an unreachable runtime reads as unable. The flag only drives
  * what the panel offers; the runtime decides every write, so a flag that lags a
  * consent change by one freshness window costs a refused click, not a wrong write.
  *

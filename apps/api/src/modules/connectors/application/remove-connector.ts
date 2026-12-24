@@ -13,6 +13,7 @@ import {
   deleteSecretMetadata,
   getSecretMetadataById,
 } from '../infrastructure/connector-repository';
+import { listConnectorUserIds } from '../infrastructure/connector-users';
 import { removeSecret } from '../infrastructure/secret-persistence';
 import { ConnectorNotFoundError, ConnectorOwnershipError } from './connector-errors';
 
@@ -31,8 +32,9 @@ export async function removeConnector(userId: string, id: string): Promise<void>
     await removeSecret(meta.id, meta.name, meta.provider as ProviderType, meta.source);
   }
   await deleteSecretMetadata(meta.id, userId);
-  invalidateProviderModelCache(meta.provider as ProviderType, userId);
-  invalidateUnifiedCatalog(userId);
+  // Every user runs on a shared connector, so its removal reaches all of them.
+  invalidateProviderModelCache(meta.provider as ProviderType, meta.userId ?? undefined);
+  for (const affectedId of await listConnectorUserIds(meta)) invalidateUnifiedCatalog(affectedId);
 
   connectorLogger.info('connector_deleted', { id, provider: meta.provider, source: meta.source });
 }
