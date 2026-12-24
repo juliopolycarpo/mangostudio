@@ -29,7 +29,6 @@ import {
   sealNativeArtifact,
   sealNativeSource,
 } from '../lib/native-bun-qualification-source';
-import { laneById } from '../lib/test-lanes';
 import { readText } from './support/read-text';
 import { walkRuntimeImports } from './support/runtime-imports';
 import { useScratchDirs } from './support/scratch-dirs';
@@ -56,6 +55,8 @@ const PRODUCER = [
   "// workspaceLaneTasks('test:integration')",
   "const PROTOCOL_TEST_COMMAND = ['bun', './scripts/protocol/test.ts', '--ts-only'];",
   "runCommand('root:test:protocol', PROTOCOL_TEST_COMMAND, { cwd: ROOT_DIR });",
+  '// createRootScriptsCommand(phase, rootScriptsBase)',
+  "// rootScriptsTask('unit')",
   '',
 ].join('\n');
 
@@ -69,8 +70,12 @@ const PROTOCOL_TASKS = [
   '',
 ].join('\n');
 
+/** An API test file that the root lane's `scripts` path filter also selects. */
+const ALSO_RUNS = 'apps/api/tests/unit/runtime-slot-scripts.test.ts';
+
+/** A committed source of the current shape; `bunVersion: null` leaves out `.bun-version`. */
 async function checkout(
-  options: { bunVersion?: string; packageManager?: unknown } = {}
+  options: { bunVersion?: string | null } = {}
 ): Promise<{ root: string; out: string; sha: string }> {
   const base = makeDir('native-qualification-');
   const root = join(base, 'source');
@@ -78,30 +83,40 @@ async function checkout(
   await file(
     join(root, 'package.json'),
     JSON.stringify({
-      packageManager: options.packageManager === undefined ? 'bun@1.4.2' : options.packageManager,
+      packageManager: 'bun@1.4.2',
       scripts: {
         test: 'bun ./scripts/test.ts',
-        'test:scripts':
-          'mkdir -p .mango/artifacts/junit && bun test --timeout 15000 --reporter=junit --reporter-outfile=.mango/artifacts/junit/root.xml $MANGOSTUDIO_BUN_TEST_ARGS scripts',
+        'test:scripts:workers':
+          'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 --isolate=modules scripts',
       },
     })
   );
-  if (options.bunVersion !== undefined) await file(join(root, '.bun-version'), options.bunVersion);
+  if (options.bunVersion !== null)
+    await file(join(root, '.bun-version'), options.bunVersion ?? '1.4.2\n');
   await file(join(root, 'scripts/test.ts'), PRODUCER);
   await file(join(root, PROTOCOL_TASKS_PATH), PROTOCOL_TASKS);
   await file(
     join(root, 'scripts/lib/config.ts'),
     "export const ALL_WORKSPACE_NAMES = ['frontend', 'api', 'shared'];\n"
   );
+  await file(
+    join(root, 'scripts/lib/test.ts'),
+    "const task = phase === 'unit' ? '//#test:scripts:workers' : '//#test:scripts';\n"
+  );
+  await file(
+    join(root, 'scripts/lib/test-lanes.ts'),
+    `export const lanes = [{ id: 'root', workers: { alsoRuns: ['${ALSO_RUNS}'] } }];\n`
+  );
+  await file(join(root, ALSO_RUNS), '// tracked API test about scripts\n');
   await file(join(root, 'scripts/root.test.ts'), '// tracked root test\n');
   await file(join(root, 'packages/protocol/protocol.test.ts'), '// tracked protocol test\n');
   await file(join(root, '.gitignore'), 'node_modules/\n.turbo/\n.mango/artifacts/\n');
   const scripts = {
     api: {
       'test:unit':
-        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 --parallel=1 tests/unit',
+        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --isolate=modules tests/unit',
       'test:integration':
-        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration',
+        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test --timeout 15000 tests/integration',
     },
     shared: { 'test:unit': 'bun test --timeout 15000 tests/unit' },
     frontend: {
@@ -220,10 +235,10 @@ class FakeNativeCommands {
         seal.files.map((entry) => entry.path)
       );
       content = testLog(lanes, this.omitIntegration);
-      await file(
-        join(options.root, '.mango/artifacts/junit/root.xml'),
-        '<testsuites tests="1"><testcase file="scripts/root.test.ts" name="root case" /></testsuites>'
-      );
+      // `scripts/test.ts` creates this directory; only the coverage lanes write reports into it.
+      await mkdir(join(options.root, '.mango/artifacts/junit'), { recursive: true });
+      for (const lane of ranLanes(lanes, this.omitIntegration))
+        if (lane.report) await file(join(options.root, lane.report), workerReport(lane));
       if (this.mutateArtifact && options.env.MANGOSTUDIO_RUNTIME_BINARY)
         await file(options.env.MANGOSTUDIO_RUNTIME_BINARY, 'changed runtime bytes');
     }
@@ -260,13 +275,29 @@ class FakeNativeCommands {
   };
 }
 
-function testLog(lanes: readonly NativeTestLane[], omitIntegration = false): string {
-  return lanes
-    .filter((lane) => !omitIntegration || !lane.id.endsWith('integration'))
-    .map((lane) => {
-      const prefix = lane.task ? `${lane.task}: ` : '';
-      const path = lane.cwd ? lane.files[0].slice(lane.cwd.length + 1) : lane.files[0];
-      return `${prefix}${path}:\n${prefix}(pass) ${lane.id} case [1.00ms]\n${prefix}1 pass\n${prefix}0 fail\n${prefix}Ran 1 test across 1 file. [1.00ms]\n`;
+function ranLanes(lanes: readonly NativeTestLane[], omitIntegration: boolean): NativeTestLane[] {
+  return lanes.filter((lane) => !omitIntegration || !lane.id.endsWith('integration'));
+}
+
+/** The merged JUnit report of a worker lane: one passing case per file. */
+function workerReport(lane: NativeTestLane): string {
+  const cases = lane.files.map((path) => `<testcase file="${path}" name="${lane.id} case" />`);
+  return `<testsuites tests="${cases.length}">${cases.join('')}</testsuites>`;
+}
+
+/** One passing case per file, with the task prefix Turbo gives each lane's lines. */
+function testLog(lanes: readonly NativeTestLane[], omitIntegration: boolean): string {
+  return ranLanes(lanes, omitIntegration)
+    .flatMap((lane) => {
+      const count = lane.files.length;
+      const cases = lane.files.flatMap((path) => [
+        `${lane.cwd ? path.slice(lane.cwd.length + 1) : path}:`,
+        `(pass) ${lane.id} case [1.00ms]`,
+      ]);
+      const summary = `Ran ${count} ${count === 1 ? 'test' : 'tests'} across ${count} ${count === 1 ? 'file' : 'files'}. [1.00ms]`;
+      return [...cases, `${count} pass`, '0 fail', summary].map(
+        (line) => `${lane.task ? `${lane.task}: ` : ''}${line}\n`
+      );
     })
     .join('');
 }
@@ -485,35 +516,42 @@ describe('qualification inputs and seals', () => {
     );
   });
 
-  test('accepts the API unit worker script of this source and of older baselines', async () => {
+  test('accepts the root and API unit worker scripts of this source and of older baselines', async () => {
     const source = await checkout();
-    const manifestPath = join(source.root, 'package.json');
-    const manifest = await Bun.file(manifestPath).json();
-    manifest.scripts['test:scripts:workers'] =
-      'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts';
-    await file(manifestPath, JSON.stringify(manifest));
-    for (const path of ['scripts/test.ts', 'scripts/lib/test.ts', 'scripts/lib/test-lanes.ts']) {
-      await file(join(source.root, path), readText(path));
-    }
-    const { scripts } = JSON.parse(readText('apps/api/package.json'));
-    const apiManifest = join(source.root, 'apps/api/package.json');
-    const apiUnitScript = async (unit: string): Promise<string | undefined> => {
-      await file(apiManifest, JSON.stringify({ scripts: { ...scripts, 'test:unit': unit } }));
-      const tracked = (await sealNativeSource(source.root)).files.map((entry) => entry.path);
-      const alsoRuns = laneById('root').workers?.alsoRuns ?? [];
-      const lanes = await nativeTestInventory(source.root, [...tracked, ...alsoRuns]);
-      return lanes.find((lane) => lane.id === 'api-unit')?.script;
+    const tracked = (await sealNativeSource(source.root)).files.map((entry) => entry.path);
+    const acceptedScript = async (
+      id: 'root' | 'api-unit',
+      script: string
+    ): Promise<string | undefined> => {
+      const [path, key] =
+        id === 'root'
+          ? ['package.json', 'test:scripts:workers']
+          : ['apps/api/package.json', 'test:unit'];
+      const manifestPath = join(source.root, path);
+      const manifest = await Bun.file(manifestPath).json();
+      manifest.scripts[key] = script;
+      await file(manifestPath, JSON.stringify(manifest));
+      const lanes = await nativeTestInventory(source.root, tracked);
+      return lanes.find((lane) => lane.id === id)?.script;
     };
 
-    const current: string = scripts['test:unit'];
+    const currentRoot: string = JSON.parse(readText('package.json')).scripts[
+      'test:scripts:workers'
+    ];
+    expect(currentRoot).toContain(' --isolate=modules ');
+    expect(await acceptedScript('root', currentRoot)).toBe(currentRoot);
+    const previousRoot = currentRoot.replace(' --isolate=modules', '');
+    expect(await acceptedScript('root', previousRoot)).toBe(previousRoot);
+
+    const current: string = JSON.parse(readText('apps/api/package.json')).scripts['test:unit'];
     expect(current).toContain(' --isolate=modules ');
-    expect(await apiUnitScript(current)).toBe(current);
+    expect(await acceptedScript('api-unit', current)).toBe(current);
     for (const isolation of [' --parallel=1 --isolate=modules', ' --parallel=1']) {
       const previous = current.replace(' --isolate=modules', isolation);
-      expect(await apiUnitScript(previous)).toBe(previous);
+      expect(await acceptedScript('api-unit', previous)).toBe(previous);
     }
     await expect(
-      apiUnitScript(current.replace('--isolate=modules', '--no-isolate'))
+      acceptedScript('api-unit', current.replace('--isolate=modules', '--no-isolate'))
     ).rejects.toThrow(/Invalid apps\/api\/package\.json test:unit: .*--no-isolate/);
   });
 
@@ -563,7 +601,8 @@ describe('qualification inputs and seals', () => {
       '--rerun-each=2',
     ]) {
       const manifest = await Bun.file(join(source.root, 'package.json')).json();
-      manifest.scripts['test:scripts'] = `bun test scripts ${selector}`;
+      manifest.scripts['test:scripts:workers'] =
+        `bun ./scripts/run-test-workers.ts --lane=root -- bun test scripts ${selector}`;
       await file(join(source.root, 'package.json'), JSON.stringify(manifest));
       await expect(
         nativeTestInventory(
@@ -683,31 +722,19 @@ describe('full qualification receipts', () => {
     }
   );
 
-  test('falls back to the packageManager pin for an older checkout without .bun-version', async () => {
-    const source = await checkout();
+  test('refuses a checkout without .bun-version even when package.json pins the running Bun', async () => {
+    const source = await checkout({ bunVersion: null });
     const fake = new FakeNativeCommands();
     const receipt = await runNativeQualification(source, {
       runCommand: fake.run,
       snapshotProcesses: emptyNativeCensus,
     });
-    expect(receipt.status).toBe('qualified');
-    expect(receipt.setupErrors).toEqual([]);
+    expect(receipt.status).toBe('setup-failed');
+    expect(receipt.setupErrors).toEqual([
+      'Error: Missing .bun-version; expected the source checkout to select its Bun there',
+    ]);
+    expect(fake.calls.some((call) => call.label === 'install')).toBe(false);
   });
-
-  test.each(['1.4.2', 'other@1.4.2', 42, null])(
-    'rejects malformed legacy packageManager selector %p',
-    async (packageManager) => {
-      const source = await checkout({ packageManager });
-      const fake = new FakeNativeCommands();
-      const receipt = await runNativeQualification(source, {
-        runCommand: fake.run,
-        snapshotProcesses: emptyNativeCensus,
-      });
-      expect(receipt.status).toBe('setup-failed');
-      expect(receipt.setupErrors.join('\n')).toContain(JSON.stringify(packageManager));
-      expect(fake.calls.some((call) => call.label === 'install')).toBe(false);
-    }
-  );
 
   test('passes a complete single-attempt run with immutable source/artifacts and explicit binaries', async () => {
     const source = await checkout();
@@ -892,7 +919,10 @@ describe('full qualification receipts', () => {
     expect(receipt.status).toBe('validation-failed');
     expect(receipt.tests?.complete).toBe(false);
     expect(receipt.validationErrors.join('\n')).toContain(
-      'api-integration: Missing 1 required files'
+      'api-integration: Missing 1 required JUnit files'
+    );
+    expect(receipt.validationErrors.join('\n')).toContain(
+      'frontend-integration: Missing 1 required files'
     );
   });
 

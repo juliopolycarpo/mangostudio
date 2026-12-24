@@ -16,19 +16,20 @@ import { useScratchDirs } from './support/scratch-dirs';
 const inventory: NativeTestLane[] = [
   {
     id: 'root',
-    task: '//#test:scripts',
+    task: '//#test:scripts:workers',
     cwd: '',
     manifest: 'package.json',
-    script: 'bun test scripts',
+    script: 'bun ./scripts/run-test-workers.ts --lane=root -- bun test scripts',
     files: ['scripts/root.test.ts'],
+    report: '.mango/artifacts/test-workers/root.xml',
   },
   {
-    id: 'api-unit',
-    task: '@mangostudio/api:test:unit',
-    cwd: 'apps/api',
-    manifest: 'apps/api/package.json',
+    id: 'shared-unit',
+    task: '@mangostudio/shared:test:unit',
+    cwd: 'apps/shared',
+    manifest: 'apps/shared/package.json',
     script: 'bun test tests/unit',
-    files: ['apps/api/tests/unit/real.test.ts'],
+    files: ['apps/shared/tests/unit/real.test.ts'],
   },
   {
     id: 'protocol',
@@ -45,15 +46,18 @@ const root = parseJunitXml(
 
 function completeLog(): string {
   return [
-    '//:test:scripts: scripts/root.test.ts:',
-    '//:test:scripts: (fail) some suite > quoted by a fixture [1.00ms]',
-    '//:test:scripts: @mangostudio/api:test:unit: (fail) nested quoted fixture',
-    '//:test:scripts: 1 error',
-    '@mangostudio/api:test:unit: tests/unit/real.test.ts:',
-    '@mangostudio/api:test:unit: (pass) real API case [1.00ms]',
-    '@mangostudio/api:test:unit: 1 pass',
-    '@mangostudio/api:test:unit: 0 fail',
-    '@mangostudio/api:test:unit: Ran 1 test across 1 file. [1.00ms]',
+    '//:test:scripts:workers: scripts/root.test.ts:',
+    '//:test:scripts:workers: (fail) some suite > quoted by a fixture [1.00ms]',
+    '//:test:scripts:workers: @mangostudio/shared:test:unit: (fail) nested quoted fixture',
+    '//:test:scripts:workers: 1 error',
+    '//:test:scripts:workers: 1 pass',
+    '//:test:scripts:workers: 0 fail',
+    '//:test:scripts:workers: Ran 1 test across 1 file.',
+    '@mangostudio/shared:test:unit: tests/unit/real.test.ts:',
+    '@mangostudio/shared:test:unit: (pass) real shared case [1.00ms]',
+    '@mangostudio/shared:test:unit: 1 pass',
+    '@mangostudio/shared:test:unit: 0 fail',
+    '@mangostudio/shared:test:unit: Ran 1 test across 1 file. [1.00ms]',
     'packages/protocol/real.test.ts:',
     '(skip) optional protocol interop',
     'Ran 1 test across 1 file. [1.00ms]',
@@ -66,13 +70,13 @@ describe('default suite raw evidence', () => {
       '(skip) optional protocol interop\nRan',
       '(skip) optional protocol interop\n1 test skipped:\n(skip) optional protocol interop\nRan'
     );
-    const lanes = parseNativeTestLog(recapped, inventory, root);
+    const lanes = parseNativeTestLog(recapped, inventory, { root });
     expect(lanes[2].cases).toHaveLength(1);
     expect(lanes[2].recaps).toHaveLength(1);
     expect(lanes[2].errors).toEqual([]);
   });
   test('uses root XML and exact outer prefixes instead of counting falsified fixtures', () => {
-    const lanes = parseNativeTestLog(completeLog(), inventory, root);
+    const lanes = parseNativeTestLog(completeLog(), inventory, { root });
     expect(lanes.map((lane) => lane.errors)).toEqual([[], [], []]);
     expect(lanes[0].cases).toEqual([
       {
@@ -83,16 +87,16 @@ describe('default suite raw evidence', () => {
       },
     ]);
     expect(lanes[1].cases).toHaveLength(1);
-    expect(lanes[1].cases[0].name).toBe('real API case');
+    expect(lanes[1].cases[0].name).toBe('real shared case');
     expect(lanes[2].cases[0].outcome).toBe('skipped');
   });
 
   test('rejects filtered cases even when every required file has a reporter header', () => {
     const filtered = completeLog().replace(
-      '@mangostudio/api:test:unit: 0 fail',
-      '@mangostudio/api:test:unit: 9 filtered out\n@mangostudio/api:test:unit: 0 fail'
+      '@mangostudio/shared:test:unit: 0 fail',
+      '@mangostudio/shared:test:unit: 9 filtered out\n@mangostudio/shared:test:unit: 0 fail'
     );
-    const lanes = parseNativeTestLog(filtered, inventory, root);
+    const lanes = parseNativeTestLog(filtered, inventory, { root });
     expect(lanes[1].errors.join('\n')).toContain('9 filtered testcases');
   });
 
@@ -100,8 +104,8 @@ describe('default suite raw evidence', () => {
     const required = [
       { ...inventory[0], files: [...inventory[0].files, 'scripts/filtered.test.ts'] },
     ];
-    const headers = `${completeLog()}\n//:test:scripts: scripts/filtered.test.ts:`;
-    const lanes = parseNativeTestLog(headers, required, root);
+    const headers = `${completeLog()}\n//:test:scripts:workers: scripts/filtered.test.ts:`;
+    const lanes = parseNativeTestLog(headers, required, { root });
     expect(lanes[0].errors.join('\n')).toContain(
       'Missing 1 required JUnit files: scripts/filtered.test.ts'
     );
@@ -109,32 +113,34 @@ describe('default suite raw evidence', () => {
 
   test('rejects the real root filtered footer while ignoring quoted fixture footers', () => {
     const fixture = completeLog().replace(
-      '//:test:scripts: 1 error',
-      '//:test:scripts: 1 pass\n//:test:scripts: 9 filtered out\n//:test:scripts: Ran 1 test across 1 file.'
+      '//:test:scripts:workers: 1 error',
+      '//:test:scripts:workers: 1 pass\n//:test:scripts:workers: 9 filtered out\n//:test:scripts:workers: Ran 1 test across 1 file.'
     );
     const footer = [
-      '//:test:scripts: 1 pass',
-      '//:test:scripts: 0 fail',
-      '//:test:scripts: Ran 1 test across 1 file.',
+      '//:test:scripts:workers: 1 pass',
+      '//:test:scripts:workers: 0 fail',
+      '//:test:scripts:workers: Ran 1 test across 1 file.',
     ].join('\n');
-    expect(parseNativeTestLog(`${fixture}\n${footer}`, inventory, root)[0].errors).toEqual([]);
+    expect(parseNativeTestLog(`${fixture}\n${footer}`, inventory, { root })[0].errors).toEqual([]);
     const filtered = footer.replace(
-      '//:test:scripts: 0 fail',
-      '//:test:scripts: 9 filtered out\n//:test:scripts: 0 fail'
+      '//:test:scripts:workers: 0 fail',
+      '//:test:scripts:workers: 9 filtered out\n//:test:scripts:workers: 0 fail'
     );
     expect(
-      parseNativeTestLog(`${fixture}\n${filtered}`, inventory, root)[0].errors.join('\n')
+      parseNativeTestLog(`${fixture}\n${filtered}`, inventory, { root })[0].errors.join('\n')
     ).toContain('9 filtered testcases');
   });
 
   test('refuses a zero-exit shape with missing lanes or no case records', () => {
-    const absent = parseNativeTestLog('//:test:scripts: scripts/root.test.ts:', inventory, root);
+    const absent = parseNativeTestLog('//:test:scripts:workers: scripts/root.test.ts:', inventory, {
+      root,
+    });
     expect(absent[1].errors.join('\n')).toContain('Missing 1 required files');
     expect(absent[1].errors.join('\n')).toContain('No testcase outcomes');
     const empty = parseNativeTestLog(
-      completeLog().replace('@mangostudio/api:test:unit: (pass) real API case [1.00ms]', ''),
+      completeLog().replace('@mangostudio/shared:test:unit: (pass) real shared case [1.00ms]', ''),
       inventory,
-      root
+      { root }
     );
     expect(empty[1].errors.join('\n')).toContain('differs from 0 cases');
   });
@@ -142,13 +148,13 @@ describe('default suite raw evidence', () => {
   test('preserves failures, unhandled errors, and truncated summaries', () => {
     const failed = parseNativeTestLog(
       completeLog()
-        .replace('(pass) real API case', '(fail) real API case')
+        .replace('(pass) real shared case', '(fail) real shared case')
         .replace(
-          '@mangostudio/api:test:unit: 0 fail',
-          '@mangostudio/api:test:unit: # Unhandled error between tests'
+          '@mangostudio/shared:test:unit: 0 fail',
+          '@mangostudio/shared:test:unit: # Unhandled error between tests'
         ),
       inventory,
-      root
+      { root }
     );
     expect(failed[1].cases[0].outcome).toBe('failed');
     expect(failed[1].errors.join('\n')).toContain('Unhandled error between tests');
@@ -156,11 +162,11 @@ describe('default suite raw evidence', () => {
     const truncated = parseNativeTestLog(
       completeLog().replace('Ran 1 test across 1 file. [1.00ms]', ''),
       inventory,
-      root
+      { root }
     );
     expect(truncated[1].errors.join('\n')).toContain('Expected one complete Bun summary');
-    const missingXml = parseNativeTestLog(completeLog(), inventory, null);
-    expect(missingXml[0].errors).toContain('Missing, empty, or truncated root JUnit');
+    const missingXml = parseNativeTestLog(completeLog(), inventory, {});
+    expect(missingXml[0].errors).toContain('Missing, empty, or truncated root worker JUnit');
   });
 
   test('isLaneErrorLine accepts the exact unhandled-error heading and a positive error count', () => {
@@ -190,10 +196,10 @@ describe('default suite raw evidence', () => {
 
   test('a heading with trailing text on a lane line is not recorded as an unhandled error', () => {
     const near = completeLog().replace(
-      '@mangostudio/api:test:unit: 0 fail',
-      '@mangostudio/api:test:unit: # Unhandled error between tests (2)\n@mangostudio/api:test:unit: 0 fail'
+      '@mangostudio/shared:test:unit: 0 fail',
+      '@mangostudio/shared:test:unit: # Unhandled error between tests (2)\n@mangostudio/shared:test:unit: 0 fail'
     );
-    expect(parseNativeTestLog(near, inventory, root)[1].errors).toEqual([]);
+    expect(parseNativeTestLog(near, inventory, { root })[1].errors).toEqual([]);
   });
 
   test('normalizes ANSI and Windows relative file paths without losing outcome identity', () => {
@@ -202,8 +208,8 @@ describe('default suite raw evidence', () => {
       'tests/unit/real.test.ts:',
       `${ansiEscape}[32mtests\\unit\\real.test.ts:${ansiEscape}[0m\r`
     );
-    const lanes = parseNativeTestLog(log, inventory, root);
-    expect(lanes[1].files).toEqual(['apps/api/tests/unit/real.test.ts']);
+    const lanes = parseNativeTestLog(log, inventory, { root });
+    expect(lanes[1].files).toEqual(['apps/shared/tests/unit/real.test.ts']);
     expect(lanes[1].errors).toEqual([]);
   });
 
@@ -212,9 +218,9 @@ describe('default suite raw evidence', () => {
       /((?:^|\n)(?:[^\n]+: )?)([^\n]+\.(?:test|spec)\.[cm]?[jt]sx?:)/g,
       '$1::group::$2'
     );
-    const lanes = parseNativeTestLog(grouped, inventory, root);
+    const lanes = parseNativeTestLog(grouped, inventory, { root });
     expect(lanes.map((lane) => lane.errors)).toEqual([[], [], []]);
-    expect(lanes[1].cases[0].file).toBe('apps/api/tests/unit/real.test.ts');
+    expect(lanes[1].cases[0].file).toBe('apps/shared/tests/unit/real.test.ts');
     expect(lanes[2].cases[0].file).toBe('packages/protocol/real.test.ts');
   });
 });
@@ -227,11 +233,17 @@ const integrationOverlap =
 const workerInventory: NativeTestLane[] = [
   {
     ...inventory[0],
-    task: '//#test:scripts:workers',
     files: ['scripts/root.test.ts', overlap],
-    report: '.mango/artifacts/test-workers/root.xml',
   },
-  { ...inventory[1], files: [overlap], report: '.mango/artifacts/test-workers/api-unit.xml' },
+  {
+    id: 'api-unit',
+    task: '@mangostudio/api:test:unit',
+    cwd: 'apps/api',
+    manifest: 'apps/api/package.json',
+    script: 'bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test tests/unit',
+    files: [overlap],
+    report: '.mango/artifacts/test-workers/api-unit.xml',
+  },
   inventory[2],
 ];
 const workerRootXml = `<testsuites tests="3"><testcase file="scripts/root.test.ts" name="root pass" /><testcase file="scripts/root.test.ts" name="root todo"><skipped message="TODO" /></testcase><testcase file="${overlap}" name="shared skip"><skipped /></testcase></testsuites>`;
@@ -268,7 +280,7 @@ async function fixtureFile(root: string, path: string, content: string): Promise
   await writeFile(join(root, path), content);
 }
 
-async function producerFixture(workers: boolean): Promise<{ root: string; files: string[] }> {
+async function producerFixture(): Promise<{ root: string; files: string[] }> {
   const root = makeScratchDir('native-worker-producer-');
   const manifests = [
     'package.json',
@@ -276,7 +288,8 @@ async function producerFixture(workers: boolean): Promise<{ root: string; files:
     'apps/shared/package.json',
     'apps/frontend/package.json',
   ];
-  // The protocol suite task is the repository's own, so a changed argv there fails this file.
+  // The manifests and the protocol suite task are the repository's own, so a changed command or
+  // argv there fails this file.
   for (const path of [
     ...manifests,
     'scripts/test.ts',
@@ -295,31 +308,10 @@ async function producerFixture(workers: boolean): Promise<{ root: string; files:
     'apps/frontend/tests/unit/frontend.test.ts',
     'apps/frontend/tests/integration/frontend.test.ts',
   ];
-  const manifest = await Bun.file(join(root, 'package.json')).json();
-  delete manifest.scripts['test:scripts:workers'];
-  manifest.scripts['test:scripts'] =
-    'mkdir -p .mango/artifacts/junit && bun test --timeout 15000 --reporter=junit --reporter-outfile=.mango/artifacts/junit/root.xml $MANGOSTUDIO_BUN_TEST_ARGS scripts';
-  const api = await Bun.file(join(root, 'apps/api/package.json')).json();
-  api.scripts['test:unit'] =
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 --parallel=1 tests/unit';
-  api.scripts['test:integration'] =
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration';
   const producer =
     "const unit = !hasExplicitLaneSelection || runUnitLane; const integration = !hasExplicitLaneSelection || runIntegrationLane; workspaceLaneTasks('test:unit'); workspaceLaneTasks('test:integration');\n" +
     "const PROTOCOL_TEST_COMMAND = ['bun', './scripts/protocol/test.ts', '--ts-only'];\n" +
     "runCommand('root:test:protocol', PROTOCOL_TEST_COMMAND, { cwd: ROOT_DIR });\n";
-  await fixtureFile(root, 'scripts/test.ts', producer);
-  await fixtureFile(root, 'package.json', JSON.stringify(manifest));
-  await fixtureFile(root, 'apps/api/package.json', JSON.stringify(api));
-  if (!workers) return { root, files };
-  manifest.scripts['test:scripts:workers'] =
-    'bun ./scripts/run-test-workers.ts --lane=root -- bun test --timeout 15000 scripts';
-  await fixtureFile(root, 'package.json', JSON.stringify(manifest));
-  api.scripts['test:unit'] =
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-unit -- bun test --timeout 15000 --parallel=1 tests/unit';
-  api.scripts['test:integration'] =
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/run-test-workers.ts --lane=api-integration -- bun test --timeout 15000 tests/integration';
-  await fixtureFile(root, 'apps/api/package.json', JSON.stringify(api));
   await fixtureFile(
     root,
     'scripts/test.ts',
@@ -339,26 +331,53 @@ async function producerFixture(workers: boolean): Promise<{ root: string; files:
 }
 
 describe('accepted native producers', () => {
-  test('supports direct and worker profiles with both root/API file claims intact', async () => {
-    for (const workers of [false, true]) {
-      const source = await producerFixture(workers);
-      const lanes = await nativeTestInventory(source.root, source.files);
-      expect(lanes).toHaveLength(7);
-      expect(lanes[0].task).toBe(workers ? '//#test:scripts:workers' : '//#test:scripts');
-      expect(lanes[0].files).toContain(overlap);
-      expect(lanes[0].files).toContain(integrationOverlap);
-      expect(lanes.find((lane) => lane.id === 'api-unit')?.files).toContain(overlap);
-      expect(lanes.find((lane) => lane.id === 'api-integration')?.files).toContain(
-        integrationOverlap
-      );
-      expect(lanes.filter((lane) => lane.report).map((lane) => lane.report)).toEqual(
-        workers
-          ? [
-              '.mango/artifacts/test-workers/root.xml',
-              '.mango/artifacts/test-workers/api-unit.xml',
-              '.mango/artifacts/test-workers/api-integration.xml',
-            ]
-          : []
+  test('gives the root and API lanes their worker reports with both file claims intact', async () => {
+    const source = await producerFixture();
+    const lanes = await nativeTestInventory(source.root, source.files);
+    expect(lanes).toHaveLength(7);
+    expect(lanes[0].task).toBe('//#test:scripts:workers');
+    expect(lanes[0].files).toContain(overlap);
+    expect(lanes[0].files).toContain(integrationOverlap);
+    expect(lanes.find((lane) => lane.id === 'api-unit')?.files).toContain(overlap);
+    expect(lanes.find((lane) => lane.id === 'api-integration')?.files).toContain(
+      integrationOverlap
+    );
+    expect(lanes.filter((lane) => lane.report).map((lane) => lane.report)).toEqual([
+      '.mango/artifacts/test-workers/root.xml',
+      '.mango/artifacts/test-workers/api-unit.xml',
+      '.mango/artifacts/test-workers/api-integration.xml',
+    ]);
+  });
+
+  test('refuses a source without the root worker script and names it', async () => {
+    const source = await producerFixture();
+    const manifest = await Bun.file(join(source.root, 'package.json')).json();
+    delete manifest.scripts['test:scripts:workers'];
+    await fixtureFile(source.root, 'package.json', JSON.stringify(manifest));
+    await expect(nativeTestInventory(source.root, source.files)).rejects.toThrow(
+      'Missing package.json script "test:scripts:workers"; expected a source whose root and API lanes run through scripts/run-test-workers.ts'
+    );
+  });
+
+  test('refuses an API lane that starts bun test without the worker runner', async () => {
+    const source = await producerFixture();
+    const path = join(source.root, 'apps/api/package.json');
+    const current = await readFile(path, 'utf8');
+    for (const [key, script] of [
+      [
+        'test:unit',
+        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 --parallel=1 tests/unit',
+      ],
+      [
+        'test:integration',
+        'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration',
+      ],
+    ]) {
+      const api = JSON.parse(current);
+      api.scripts[key] = script;
+      await fixtureFile(source.root, 'apps/api/package.json', JSON.stringify(api));
+      await expect(nativeTestInventory(source.root, source.files)).rejects.toThrow(
+        `Invalid apps/api/package.json ${key}: ${JSON.stringify(script)}; expected accepted worker producer`
       );
     }
   });
@@ -385,7 +404,7 @@ describe('accepted native producers', () => {
   });
 
   test('rejects directory sub-suites, changed flags, retry flags, and coverage substitutions', async () => {
-    const source = await producerFixture(true);
+    const source = await producerFixture();
     const api = await Bun.file(join(source.root, 'apps/api/package.json')).json();
     const original = api.scripts['test:unit'];
     for (const script of [
@@ -403,7 +422,7 @@ describe('accepted native producers', () => {
   });
 
   test('refuses a worker helper or alsoRuns inventory that has drifted', async () => {
-    const source = await producerFixture(true);
+    const source = await producerFixture();
     await fixtureFile(
       source.root,
       'scripts/lib/test-lanes.ts',
@@ -421,7 +440,7 @@ describe('accepted native producers', () => {
 
 describe('authoritative worker evidence', () => {
   test('keeps pass/skip/todo outcomes and overlapping cases in each lane', () => {
-    const lanes = parseNativeTestLog(workerLog(), workerInventory, root, workerReports());
+    const lanes = parseNativeTestLog(workerLog(), workerInventory, workerReports());
     expect(lanes.map((lane) => lane.errors)).toEqual([[], [], []]);
     expect(lanes[0].cases.map((item) => item.outcome)).toEqual(['passed', 'todo', 'skipped']);
     expect(lanes[1].cases[0].file).toBe(overlap);
@@ -437,9 +456,7 @@ describe('authoritative worker evidence', () => {
       '//:test:scripts:workers: 0 fail',
       '//:test:scripts:workers: Ran 3 tests across 2 files.',
     ].join('\n');
-    expect(parseNativeTestLog(single, workerInventory, null, workerReports())[0].errors).toEqual(
-      []
-    );
+    expect(parseNativeTestLog(single, workerInventory, workerReports())[0].errors).toEqual([]);
   });
 
   test('rejects missing, truncated, failed, fileless, unexpected, and undercounted reports', () => {
@@ -457,13 +474,13 @@ describe('authoritative worker evidence', () => {
     ]) {
       const reports = { ...workerReports(), root: parseJunitXml(xml) };
       expect(
-        parseNativeTestLog(workerLog(), workerInventory, root, reports)[0].errors.length
+        parseNativeTestLog(workerLog(), workerInventory, reports)[0].errors.length
       ).toBeGreaterThan(0);
     }
-    expect(parseNativeTestLog(workerLog(), workerInventory, root)[0].errors).toContain(
+    expect(parseNativeTestLog(workerLog(), workerInventory, {})[0].errors).toContain(
       'Missing, empty, or truncated root worker JUnit'
     );
-    expect(parseNativeTestLog('', workerInventory, root, workerReports())[0].errors).toContain(
+    expect(parseNativeTestLog('', workerInventory, workerReports())[0].errors).toContain(
       'Missing complete worker Bun summaries'
     );
   });
@@ -471,12 +488,12 @@ describe('authoritative worker evidence', () => {
   test('rejects each worker actual filtered footer while ignoring quoted fixture footers', () => {
     const filtered = workerLog().replace('[root 2/2] 1 skip', '[root 2/2] 9 filtered out');
     expect(
-      parseNativeTestLog(filtered, workerInventory, root, workerReports())[0].errors.join('\n')
+      parseNativeTestLog(filtered, workerInventory, workerReports())[0].errors.join('\n')
     ).toContain('9 filtered testcases');
   });
 
   test('retains merged worker XML and raw output separately from coverage', async () => {
-    const source = await producerFixture(true);
+    const source = await producerFixture();
     const out = join(source.root, 'receipts');
     await fixtureFile(
       source.root,

@@ -40,7 +40,7 @@ export interface NativeTestEvidence {
 }
 
 const EXPECTED_LANES = [
-  ['root', '//#test:scripts', '', 'scripts', 'test:scripts'],
+  ['root', '//#test:scripts:workers', '', 'scripts', 'test:scripts:workers'],
   ['protocol', '', '', 'packages/protocol', 'test'],
   ['api-unit', '@mangostudio/api:test:unit', 'apps/api', 'tests/unit', 'test:unit'],
   ['shared-unit', '@mangostudio/shared:test:unit', 'apps/shared', 'tests/unit', 'test:unit'],
@@ -64,12 +64,8 @@ const EXPECTED_LANES = [
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, 'g');
 
+/** Lanes that start `bun test` themselves; the root and API lanes are in WORKER_SCRIPTS. */
 const DIRECT_SCRIPTS: Readonly<Record<string, string>> = {
-  root: 'mkdir -p .mango/artifacts/junit && bun test --timeout 15000 --reporter=junit --reporter-outfile=.mango/artifacts/junit/root.xml $MANGOSTUDIO_BUN_TEST_ARGS scripts',
-  'api-unit':
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 --parallel=1 tests/unit',
-  'api-integration':
-    'MANGOSTUDIO_DIAGNOSTIC_LOGS=0 bun ../../scripts/with-test-home.ts bun test --timeout 15000 tests/integration',
   'shared-unit': 'bun test --timeout 15000 tests/unit',
   'frontend-unit':
     'bun test --tsconfig-override=./tsconfig.test.json --parallel=4 --isolate=modules --timeout 15000 tests/unit',
@@ -161,44 +157,44 @@ export async function nativeTestInventory(
       `Unknown default test producer ${JSON.stringify(rootManifest.scripts?.test)}; expected full root/protocol/API/shared/frontend lanes`
     );
   }
-  const workers = rootManifest.scripts?.['test:scripts:workers'] !== undefined;
-  if (workers) {
-    const helper = await readFile(join(root, 'scripts/lib/test.ts'), 'utf8');
-    if (
-      !producer.includes('createRootScriptsCommand(phase, rootScriptsBase)') ||
-      !producer.includes("rootScriptsTask('unit')") ||
-      !helper.includes("phase === 'unit' ? '//#test:scripts:workers' : '//#test:scripts'")
-    ) {
-      throw new Error(
-        `Unknown default test producer helper ${JSON.stringify(rootManifest.scripts?.['test:scripts:workers'])}; expected the worker root task helper`
-      );
-    }
-    const registry = await readFile(join(root, 'scripts/lib/test-lanes.ts'), 'utf8');
-    const alsoRuns = /id:\s*'root'[\s\S]*?alsoRuns:\s*\[([\s\S]*?)\]/.exec(registry)?.[1];
-    const declared = [...(alsoRuns ?? '').matchAll(/'([^']+)'/g)].map((match) => match[1]);
-    const selected = trackedFiles.filter(
-      (file) => TEST_FILE.test(file) && file.includes('scripts') && !file.startsWith('scripts/')
+  const rootWorkerScript: unknown = rootManifest.scripts?.['test:scripts:workers'];
+  if (rootWorkerScript === undefined) {
+    throw new Error(
+      'Missing package.json script "test:scripts:workers"; expected a source whose root and API lanes run through scripts/run-test-workers.ts'
     );
-    if (
-      !alsoRuns ||
-      selected.length !== declared.length ||
-      selected.some((file) => !declared.includes(file))
-    ) {
-      throw new Error(
-        `Unknown worker root inventory ${JSON.stringify(declared)}; expected alsoRuns ${JSON.stringify(selected)} to match Bun scripts selection`
-      );
-    }
+  }
+  const helper = await readFile(join(root, 'scripts/lib/test.ts'), 'utf8');
+  if (
+    !producer.includes('createRootScriptsCommand(phase, rootScriptsBase)') ||
+    !producer.includes("rootScriptsTask('unit')") ||
+    !helper.includes("phase === 'unit' ? '//#test:scripts:workers' : '//#test:scripts'")
+  ) {
+    throw new Error(
+      `Unknown default test producer helper ${JSON.stringify(rootWorkerScript)}; expected the worker root task helper`
+    );
+  }
+  const registry = await readFile(join(root, 'scripts/lib/test-lanes.ts'), 'utf8');
+  const alsoRuns = /id:\s*'root'[\s\S]*?alsoRuns:\s*\[([\s\S]*?)\]/.exec(registry)?.[1];
+  const declared = [...(alsoRuns ?? '').matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const selected = trackedFiles.filter(
+    (file) => TEST_FILE.test(file) && file.includes('scripts') && !file.startsWith('scripts/')
+  );
+  if (
+    !alsoRuns ||
+    selected.length !== declared.length ||
+    selected.some((file) => !declared.includes(file))
+  ) {
+    throw new Error(
+      `Unknown worker root inventory ${JSON.stringify(declared)}; expected alsoRuns ${JSON.stringify(selected)} to match Bun scripts selection`
+    );
   }
   const protocolScript = await protocolLaneScript(root, producer);
   const lanes: NativeTestLane[] = [];
   for (const [id, task, cwd, directory, key] of EXPECTED_LANES) {
     const manifest = cwd ? `${cwd}/package.json` : 'package.json';
     const source = cwd ? await Bun.file(join(root, manifest)).json() : rootManifest;
-    const worker = workers && id in WORKER_SCRIPTS;
-    const script =
-      id === 'protocol'
-        ? protocolScript
-        : source.scripts?.[worker && id === 'root' ? 'test:scripts:workers' : key];
+    const worker = id in WORKER_SCRIPTS;
+    const script = id === 'protocol' ? protocolScript : source.scripts?.[key];
     // Where the script was read, for the refusals below: the protocol lane has no package script.
     const origin =
       id === 'protocol' ? 'scripts/protocol/tasks.ts protocol:bun-test' : `${manifest} ${key}`;
@@ -229,7 +225,7 @@ export async function nativeTestInventory(
       throw new Error(`Empty ${id} inventory; expected tracked test files below ${prefix}`);
     lanes.push({
       id,
-      task: worker && id === 'root' ? '//#test:scripts:workers' : task,
+      task,
       cwd,
       manifest,
       script,
@@ -315,15 +311,14 @@ export function isLaneErrorLine(body: string): boolean {
 
 /**
  * Preserve case/file records and reject a missing, truncated, or narrowed lane.
- * Root counts use its JUnit document because tooling tests print reporter fixtures.
- * Worker counts use their merged report, retaining lane overlap and case outcomes.
- * @example parseNativeTestLog(await Bun.file('/out/logs/test.log').text(), inventory, rootJunit);
+ * Worker lanes count from their merged JUnit report, retaining lane overlap and case
+ * outcomes: root tooling tests print reporter fixtures into the log.
+ * @example parseNativeTestLog(await Bun.file('/out/logs/test.log').text(), inventory, { root });
  */
 export function parseNativeTestLog(
   log: string,
   inventory: readonly NativeTestLane[],
-  rootJunit: JunitCounts | null,
-  workerJunit: Readonly<Record<string, JunitCounts | undefined>> = {}
+  workerJunit: Readonly<Record<string, JunitCounts | undefined>>
 ): NativeLaneResult[] {
   const lanes = inventory.map((lane): MutableLane => ({
     id: lane.id,
@@ -351,11 +346,10 @@ export function parseNativeTestLog(
     const record = lane.summaries.length === 1 ? lane.summaries[0] : null;
     const summary = record ? { tests: record.tests, files: record.files } : null;
     const files = [...lane.files];
-    if (lane.id === 'root' || spec.report) {
-      const report = spec.report ? workerJunit[spec.id] : rootJunit;
-      const label = spec.report ? `${spec.id} worker JUnit` : 'root JUnit';
+    if (spec.report) {
+      const report = workerJunit[spec.id];
       if (!report || report.truncated || report.tests === 0)
-        errors.push(`Missing, empty, or truncated ${label}`);
+        errors.push(`Missing, empty, or truncated ${spec.id} worker JUnit`);
       if (report && report.failed > 0) errors.push(`${report.failed} failing ${spec.id} testcases`);
       // Fixtures printed by root tooling tests are not root suite failures.
       const cases = (report?.cases ?? []).map((testCase) => ({
@@ -374,23 +368,20 @@ export function parseNativeTestLog(
       const missing = spec.files.filter((file) => !junitFiles.has(file));
       if (missing.length)
         errors.push(`Missing ${missing.length} required JUnit files: ${missing.join(', ')}`);
-      if (spec.report) {
-        const extra = [...junitFiles].filter((file) => !spec.files.includes(file));
-        if (extra.length) errors.push(`Unexpected worker JUnit files: ${extra.join(', ')}`);
-        if (cases.some((testCase) => testCase.file === null))
-          errors.push('Worker JUnit testcase emitted without a file record');
-        const summaries = [...new Set(lane.summaries.map((summary) => summary.worker))].flatMap(
-          (worker) =>
-            [...lane.summaries].reverse().find((summary) => summary.worker === worker) ?? []
+      const extra = [...junitFiles].filter((file) => !spec.files.includes(file));
+      if (extra.length) errors.push(`Unexpected worker JUnit files: ${extra.join(', ')}`);
+      if (cases.some((testCase) => testCase.file === null))
+        errors.push('Worker JUnit testcase emitted without a file record');
+      const summaries = [...new Set(lane.summaries.map((summary) => summary.worker))].flatMap(
+        (worker) => [...lane.summaries].reverse().find((summary) => summary.worker === worker) ?? []
+      );
+      const tests = summaries.reduce((total, summary) => total + summary.tests, 0);
+      const files = summaries.reduce((total, summary) => total + summary.files, 0);
+      if (!summaries.length) errors.push('Missing complete worker Bun summaries');
+      if (report && (tests !== report.tests || files !== junitFiles.size))
+        errors.push(
+          `Worker summaries ${tests} tests/${files} files differ from JUnit ${report.tests} tests/${junitFiles.size} files`
         );
-        const tests = summaries.reduce((total, summary) => total + summary.tests, 0);
-        const files = summaries.reduce((total, summary) => total + summary.files, 0);
-        if (!summaries.length) errors.push('Missing complete worker Bun summaries');
-        if (report && (tests !== report.tests || files !== junitFiles.size))
-          errors.push(
-            `Worker summaries ${tests} tests/${files} files differ from JUnit ${report.tests} tests/${junitFiles.size} files`
-          );
-      }
       for (const worker of new Set(lane.summaries.map((summary) => summary.worker))) {
         const lastSummary = [...lane.summaries]
           .reverse()
@@ -498,8 +489,7 @@ export async function collectNativeTestEvidence(
   } catch (error) {
     errors.push(`Test log unavailable: ${String(error)}`);
   }
-  const rootJunit = junit.find((report) => report.path === 'junit/root.xml')?.counts ?? null;
-  const lanes = parseNativeTestLog(log, inventory, rootJunit, workerJunit);
+  const lanes = parseNativeTestLog(log, inventory, workerJunit);
   errors.push(...lanes.flatMap((lane) => lane.errors.map((error) => `${lane.id}: ${error}`)));
   return { inventory, lanes, junit, errors, complete: errors.length === 0 };
 }

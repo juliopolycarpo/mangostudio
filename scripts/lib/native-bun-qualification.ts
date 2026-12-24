@@ -225,23 +225,18 @@ async function writeReceipt(receipt: NativeQualificationReceipt): Promise<void> 
   await Bun.write(join(receipt.out, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
-/** Read the source checkout's Bun selector, with a fallback for older sources. */
-async function sourceBunSelector(root: string): Promise<unknown> {
+/** Read the source checkout's own Bun selector; the package.json pin does not replace it. */
+async function sourceBunSelector(root: string): Promise<string> {
   try {
     return (await readFile(join(root, '.bun-version'), 'utf8')).trim();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    throw new Error('Missing .bun-version; expected the source checkout to select its Bun there');
   }
-  const packageManager: unknown = (await Bun.file(join(root, 'package.json')).json())
-    .packageManager;
-  return typeof packageManager === 'string' && packageManager.startsWith('bun@')
-    ? packageManager.slice(4)
-    : { invalidPackageManager: packageManager ?? null };
 }
 
 /** Match a channel or pinned source version against the complete native revision. */
-function matchesSourceBunRevision(selector: unknown, revision: string): boolean {
-  if (typeof selector !== 'string') return false;
+function matchesSourceBunRevision(selector: string, revision: string): boolean {
   if (selector === 'canary') {
     return /^\d+\.\d+\.\d+-canary\.\d+\+[a-f0-9]{9}$/.test(revision);
   }
