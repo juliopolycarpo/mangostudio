@@ -124,7 +124,8 @@ jobs:
       # artifact nobody downloads; failures get the full diagnostics below.
       - name: Smoke summary
         run: |
-          summary="$(grep -Eo '[0-9]+ passed \([^)]+\)' smoke-run.log | tail -n 1)"
+          # grep exits 1 without a match, which would end the step before the fallback.
+          summary="$(grep -Eo '[0-9]+ passed \([^)]+\)' smoke-run.log | tail -n 1 || true)"
           {
             echo '### Browser smoke'
             echo "- ${summary:-run log did not include a pass summary}"
