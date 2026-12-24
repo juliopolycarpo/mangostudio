@@ -407,6 +407,42 @@ export async function persistImageTurn(
   publishChatListInvalidation(input.userId);
 }
 
+/**
+ * Lists the finished images of a message whose turn never reached its final write,
+ * as after a crash. Their own creation times are lost, so they get the message's.
+ * Pass the transaction that settles the message.
+ *
+ * // Usage: await recordRecoveredImages({ messageId, parts }, trx);
+ */
+export async function recordRecoveredImages(
+  { messageId, parts }: { messageId: string; parts: readonly MessagePart[] },
+  trx: Kysely<Database>
+): Promise<void> {
+  const images = parts.flatMap((part) =>
+    // The parts come from storage: one without these values has no valid gallery row.
+    part.type === 'generated_image' &&
+    part.status === 'completed' &&
+    part.imageId &&
+    part.imageUrl &&
+    typeof part.prompt === 'string'
+      ? [{ ...part, id: part.imageId, imageUrl: part.imageUrl }]
+      : []
+  );
+  if (images.length === 0) return;
+  const message = await trx
+    .selectFrom('messages')
+    .innerJoin('chats', 'chats.id', 'messages.chatId')
+    .select(['messages.chatId', 'messages.timestamp', 'chats.userId'])
+    .where('messages.id', '=', messageId)
+    .executeTakeFirst();
+  if (!message?.userId) return;
+  const { userId, chatId, timestamp: createdAt } = message;
+  await insertGeneratedImageArtifacts(
+    { userId, chatId, messageId, images: images.map((image) => ({ ...image, createdAt })) },
+    trx
+  );
+}
+
 /** Records a message's images. Pass the transaction that writes the message. */
 async function insertGeneratedImageArtifacts(
   input: {

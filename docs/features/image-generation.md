@@ -100,6 +100,8 @@ listGeneratedImagesForGallery(userId, { cursor, limit }, db);
 
 The repository returns raw entries, not a page. `listGalleryUseCase` merges them with the legacy image messages under one total order (`createdAt` descending, then source, then `rowid` descending), trims to `limit`, and builds the `{ items, nextCursor }` page. The cursor is `<artifact|message>:<createdAt>:<rowid>`; a bare numeric timestamp from an older server is still accepted, and an empty or malformed cursor is rejected with a 400.
 
+A chat turn stores its rows when it ends. When the hub crashed before that, turn recovery (`recordRecoveredImages()`) stores the rows of the finished images, with the time of their message.
+
 ## Generated Images vs Uploads
 
 | Aspect                  | Generated Images     | Uploads (Attachments) |

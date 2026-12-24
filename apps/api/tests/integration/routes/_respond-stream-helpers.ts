@@ -370,7 +370,8 @@ function createInsertCapture(
     values: (values: Record<string, unknown>) => {
       if (table === 'messages') insertedMessages.push({ ...values });
       onInsert?.(table, values);
-      return { execute: () => Promise.resolve() };
+      const insert = { execute: () => Promise.resolve() };
+      return { ...insert, onConflict: () => insert };
     },
     // `insertCheckpointDelta` inserts from a select, so there are no values to capture.
     columns: () => ({

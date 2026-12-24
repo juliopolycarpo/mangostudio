@@ -49,6 +49,7 @@ function mapGeneratedImage(row: GeneratedImageSelect): GeneratedImageArtifact {
   };
 }
 
+/** Adds an image to the gallery. An id that is already there is the same image and stays as it is. */
 export async function insertGeneratedImageArtifact(
   data: CreateGeneratedImageArtifactData,
   db: Kysely<Database>
@@ -68,6 +69,7 @@ export async function insertGeneratedImageArtifact(
       createdAt: data.createdAt,
       metadataJson: serializeMetadata(data.metadata),
     })
+    .onConflict((oc) => oc.column('id').doNothing())
     .execute();
 }
 
