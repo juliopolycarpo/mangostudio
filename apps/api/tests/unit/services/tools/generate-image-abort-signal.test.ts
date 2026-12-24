@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 
 import type { AgentEvent } from '@mangostudio/shared/types';
 
@@ -8,10 +8,6 @@ import {
   IMAGE_ABANDONED_ERROR_CODE,
 } from '../../../../src/modules/generation/application/image-interruption';
 import type { SubagentTurnSession } from '../../../../src/modules/generation/application/subagent-turn-stages';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
 import type {
   AIProvider,
   ImageGenerationRequest,
@@ -19,7 +15,9 @@ import type {
 } from '../../../../src/services/providers/types';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../../src/services/tools/builtin/generate-image';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
+import { waitUntil } from '../../../support/wait-until';
 
 const USER_ID = 'user-generate-image-abort-signal';
 const MODEL_ID = 'fake-abort-signal-image-model';
@@ -73,28 +71,26 @@ class AbortObservingImageProvider implements AIProvider {
 }
 
 /**
- * Blocks until `predicate` holds, so a test can meet the generator where it
- * actually is instead of guessing how many macrotasks `resolveModel`, the
- * connector lookup and `warmProviderForRequest` need to reach the provider.
- *
- * // Usage: await waitFor(() => fake.callCount >= 1, 'the first provider call');
- */
-/**
  * Long enough for a turn's first call to wait out the Local runtime's spawn and
- * handshake — a child process, not an in-process host — on a loaded runner.
+ * handshake — a child process, not an in-process host — on a loaded runner, and
+ * below the tests' own limits so a miss names what it waited for.
  */
-const WAIT_FOR_DEADLINE_MS = 4_000;
+const PROVIDER_CALL_WAIT_MS = 4_000;
 
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + WAIT_FOR_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error(`Timed out after ${WAIT_FOR_DEADLINE_MS}ms waiting for ${label}`);
+/**
+ * Meets the generator where it actually is, instead of guessing how many
+ * macrotasks `resolveModel`, the connector lookup and `warmProviderForRequest`
+ * need to reach the provider.
+ */
+function waitForProviderCall(fake: AbortObservingImageProvider): Promise<void> {
+  return waitUntil(
+    () => fake.callCount >= 1,
+    'the first provider call to start',
+    PROVIDER_CALL_WAIT_MS
+  );
 }
 
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 
 beforeAll(async () => {
   await ensureTestUsers({
@@ -113,16 +109,10 @@ beforeAll(async () => {
   });
 });
 
-afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
-});
-
 /** Swaps in the fake provider for the connector's provider type. */
 function withFakeProvider(): AbortObservingImageProvider {
-  previousProvider = getProvider('openai-compatible');
   const fake = new AbortObservingImageProvider();
-  registerProvider(fake);
+  installProvider(fake);
   return fake;
 }
 
@@ -146,7 +136,7 @@ describe('generateImagesForToolPlan — abort signal threading', () => {
     })[Symbol.asyncIterator]();
     const pending = iterator.next();
 
-    await waitFor(() => fake.callCount >= 1, 'the provider call to start');
+    await waitForProviderCall(fake);
 
     expect(fake.observedSignal).toBeInstanceOf(AbortSignal);
     expect(fake.observedSignal).toBe(controller.signal);
@@ -181,7 +171,7 @@ describe('generateImagesForToolPlan — abort signal threading', () => {
 
     // Abort mid-flight, while the fake provider's promise is still pending —
     // which is only true once the call has actually started.
-    await waitFor(() => fake.callCount >= 1, 'the first provider call to start');
+    await waitForProviderCall(fake);
     controller.abort();
     await drain;
 
@@ -264,7 +254,7 @@ describe('executeSubagentTools — abort signal threading', () => {
     const controller = new AbortController();
     const loop = runSubagentStreamLoop(createSubagentSession(controller.signal));
 
-    await waitFor(() => fake.callCount >= 1, 'the subagent provider call to start');
+    await waitForProviderCall(fake);
     const observed = fake.observedSignal;
     const abortedBeforeStop = observed?.aborted;
     // The call hands the provider a deadline-bearing signal that follows the
