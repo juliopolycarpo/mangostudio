@@ -204,6 +204,11 @@ Markdown, isso inclui uma mudança que outro programa fez no arquivo. Um `PUT` s
 substitui o que está salvo. `PUT /api/mcp/servers/:id` aceita a `revision` de um servidor MCP do
 mesmo modo.
 
+Um agente Markdown também traz `frontmatter`: o texto entre as linhas `---` do arquivo. Envie-o de
+volta com a edição. O hub então reescreve só as entradas cujo campo mudou e mantém comentários,
+entradas aninhadas como `hooks` e chaves que não conhece exatamente como estão. Sem ele, o hub
+escreve o frontmatter de novo a partir dos campos e de `metadata`, que não guarda valores aninhados.
+
 ### Prompt Rules
 
 | Método | Path                                | Auth | Finalidade                       |

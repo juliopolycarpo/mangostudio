@@ -130,6 +130,26 @@ describe('settings agents routes', () => {
       expect(readFileSync(path, 'utf8')).toContain('Added in an editor.');
     });
 
+    it('keeps the frontmatter that another program wrote, and refuses one it cannot save', async () => {
+      const { read, save } = openAgent('user:researcher');
+      const path = join(agentsDir, 'researcher.md');
+      const file =
+        '---\nname: researcher\nhooks: # nested\n  Stop:\n    - command: echo hi\n---\n\nResearch.\n';
+      writeFileSync(path, file);
+      const { revision, ...opened } = await read();
+
+      const saved = await save({ ...opened, description: 'Finds things.' }, revision);
+
+      expect(saved.status).toBe(200);
+      const expected = file.replace('echo hi\n', 'echo hi\ndescription: "Finds things."\n');
+      expect(readFileSync(path, 'utf8')).toBe(expected);
+
+      const refused = await save({ ...opened, frontmatter: 'role: nobody' });
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({ code: 'VALIDATION' });
+      expect(readFileSync(path, 'utf8')).toBe(expected);
+    });
+
     it('still saves for a client that sends no revision', async () => {
       const { read, save } = openAgent('default');
 

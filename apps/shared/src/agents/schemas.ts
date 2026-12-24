@@ -51,6 +51,12 @@ const editableAgentProfileFields = {
   toolsEnabled: Type.Boolean(),
   subagentIds: ReadonlyArraySchema(AgentIdSchema),
   metadata: AgentMetadataSchema,
+  /**
+   * The text between the `---` lines of a Markdown agent, as its author wrote it. A save changes
+   * only the entries whose field changed in it, so comments, nested entries and keys that
+   * MangoStudio does not know stay as they are. Without it a save writes `metadata` instead.
+   */
+  frontmatter: Type.Optional(Type.String()),
 };
 
 export const AgentProfileSchema = Type.Object({

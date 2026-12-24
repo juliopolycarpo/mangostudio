@@ -1,6 +1,6 @@
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '../agentic-limits';
 import type { MarkdownFrontmatter, MarkdownFrontmatterValue } from '../markdown/frontmatter';
-import { parseMarkdownFrontmatter } from '../markdown/frontmatter';
+import { splitFrontmatterBlocks, splitMarkdownFrontmatter } from '../markdown/frontmatter';
 import type { AgentId, AgentProfile, AgentRole } from './schemas';
 
 const BUILT_IN_AGENT_IDS = ['default', 'explore'] as const;
@@ -21,6 +21,18 @@ const PROFILE_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   'mode',
   'subagents',
 ]);
+/** The keys MangoStudio writes. `mode` is only read. */
+type ProfileFrontmatterKey =
+  | 'name'
+  | 'description'
+  | 'role'
+  | 'model'
+  | 'thinkingEnabled'
+  | 'reasoningEffort'
+  | 'maxToolIterations'
+  | 'tools'
+  | 'toolsEnabled'
+  | 'subagents';
 const USER_AGENT_ID_PATTERN = /^user:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export class AgentProfileValidationError extends Error {
@@ -81,6 +93,12 @@ export function assertAgentProfile(profile: AgentProfile): AgentProfile {
     throw new AgentProfileValidationError('Agent role must be primary, subagent, or both.');
   }
 
+  if (profile.frontmatter && splitLines(profile.frontmatter).some(isFrontmatterBoundary)) {
+    throw new AgentProfileValidationError(
+      `Agent frontmatter must not contain a ${FRONTMATTER_BOUNDARY} line, which would end it.`
+    );
+  }
+
   return profile;
 }
 
@@ -92,7 +110,8 @@ export function parseAgentMarkdown(
     throw new AgentProfileValidationError('Agent id must be default, explore, or user:<slug>.');
   }
 
-  const { frontmatter, body } = parseMarkdownFrontmatter(markdown);
+  const { frontmatterLines, body } = splitMarkdownFrontmatter(markdown);
+  const frontmatter = readFrontmatterFields(frontmatterLines ?? []);
   const name = resolveAgentName(frontmatter.name, options.id);
   const role = resolveAgentRole(frontmatter.role, frontmatter.mode);
   const toolNames = normalizeStringList(frontmatter.tools);
@@ -118,51 +137,137 @@ export function parseAgentMarkdown(
     toolsEnabled: toolsEnabled ?? toolNames.length > 0,
     subagentIds,
     metadata: extractAgentMetadata(frontmatter),
+    ...(frontmatterLines && { frontmatter: frontmatterLines.join(lineEndingOf(markdown)) }),
   };
 
   return assertAgentProfile(profile);
 }
 
+/** Top-level entries only: a `name` nested under `hooks` is not the agent's name. */
+function readFrontmatterFields(lines: ReadonlyArray<string>): MarkdownFrontmatter {
+  const fields: MarkdownFrontmatter = {};
+  for (const { key, value } of splitFrontmatterBlocks(lines)) {
+    if (key !== undefined && value !== undefined) fields[key] = value;
+  }
+  return fields;
+}
+
 /**
  * Renders a profile as the markdown {@link parseAgentMarkdown} reads back. The
- * hub writes this to disk and the editor shows it as the raw view.
+ * hub writes this to disk and the editor shows it as the raw view. A profile read
+ * from a file keeps that file's frontmatter text, apart from the changed fields.
  *
  * // Usage: const markdown = serializeAgentMarkdown(profile)
  */
 export function serializeAgentMarkdown(profile: AgentProfile): string {
   const lines = [
     FRONTMATTER_BOUNDARY,
-    `name: ${quoteYamlScalar(profile.name)}`,
-    `description: ${quoteYamlScalar(profile.description)}`,
-    `role: ${profile.role}`,
+    ...(profile.frontmatter === undefined
+      ? [...serializeProfileFields(profile).values(), ...serializeMetadata(profile)].flat()
+      : updateFrontmatterLines(profile.frontmatter, profile)),
+    FRONTMATTER_BOUNDARY,
+    '',
+    ...splitLines(profile.systemPrompt.trim()),
+    '',
   ];
+  return lines.join(lineEndingOf(profile.frontmatter ?? ''));
+}
 
-  if (profile.model) lines.push(`model: ${quoteYamlScalar(profile.model)}`);
+/** The lines of each profile field that needs any, by frontmatter key. */
+function serializeProfileFields(profile: AgentProfile): Map<ProfileFrontmatterKey, string[]> {
+  const fields = new Map<ProfileFrontmatterKey, string[]>([
+    ['name', [`name: ${quoteYamlScalar(profile.name)}`]],
+    ['description', [`description: ${quoteYamlScalar(profile.description)}`]],
+    ['role', [`role: ${profile.role}`]],
+  ]);
+
+  if (profile.model) fields.set('model', [`model: ${quoteYamlScalar(profile.model)}`]);
   if (profile.thinkingEnabled !== undefined) {
-    lines.push(`thinkingEnabled: ${profile.thinkingEnabled}`);
+    fields.set('thinkingEnabled', [`thinkingEnabled: ${profile.thinkingEnabled}`]);
   }
-  if (profile.reasoningEffort) lines.push(`reasoningEffort: ${profile.reasoningEffort}`);
+  if (profile.reasoningEffort) {
+    fields.set('reasoningEffort', [`reasoningEffort: ${profile.reasoningEffort}`]);
+  }
   if (profile.maxToolIterations !== undefined) {
-    lines.push(`maxToolIterations: ${profile.maxToolIterations}`);
+    fields.set('maxToolIterations', [`maxToolIterations: ${profile.maxToolIterations}`]);
   }
-  if (profile.toolNames.length > 0) lines.push(...serializeStringList('tools', profile.toolNames));
+  if (profile.toolNames.length > 0) {
+    fields.set('tools', serializeStringList('tools', profile.toolNames));
+  }
   // Without the key a file with tools is enabled and one without is not, so only
   // the other two combinations need it.
   if (profile.toolsEnabled !== profile.toolNames.length > 0) {
-    lines.push(`toolsEnabled: ${profile.toolsEnabled}`);
+    fields.set('toolsEnabled', [`toolsEnabled: ${profile.toolsEnabled}`]);
   }
   if (profile.subagentIds.length > 0) {
-    lines.push(...serializeStringList('subagents', profile.subagentIds));
+    fields.set('subagents', serializeStringList('subagents', profile.subagentIds));
+  }
+  return fields;
+}
+
+function serializeMetadata(profile: AgentProfile): string[][] {
+  return Object.entries(profile.metadata).flatMap(([key, value]) => {
+    if (PROFILE_FRONTMATTER_KEYS.has(key)) return [];
+    if (isScalarMetadataValue(value)) return [[`${key}: ${serializeMetadataValue(value)}`]];
+    return isStringArray(value) ? [serializeStringList(key, value)] : [];
+  });
+}
+
+/** What each key says about a profile, to tell the fields that changed since it was read. */
+function readProfileFields(profile: AgentProfile): Record<ProfileFrontmatterKey, unknown> {
+  return {
+    name: profile.name,
+    description: profile.description,
+    role: profile.role,
+    model: profile.model,
+    thinkingEnabled: profile.thinkingEnabled,
+    reasoningEffort: profile.reasoningEffort,
+    maxToolIterations: profile.maxToolIterations,
+    tools: [...new Set(profile.toolNames)],
+    // What leaving the key out means depends on whether there are tools.
+    toolsEnabled: [profile.toolNames.length > 0, profile.toolsEnabled],
+    subagents: [...new Set(profile.subagentIds)],
+  };
+}
+
+/** `original` with the entries of the changed fields replaced, added or removed. */
+function updateFrontmatterLines(original: string, profile: AgentProfile): string[] {
+  const originalLines = splitLines(original);
+  const before = readProfileFields(
+    parseAgentMarkdown([FRONTMATTER_BOUNDARY, ...originalLines, FRONTMATTER_BOUNDARY].join('\n'), {
+      id: profile.id,
+    })
+  );
+  const after = readProfileFields(profile);
+  const written = serializeProfileFields(profile);
+  const changes = new Map<string, string[]>();
+  for (const key of Object.keys(after) as ProfileFrontmatterKey[]) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+    changes.set(key, written.get(key) ?? []);
   }
 
-  for (const [key, value] of Object.entries(profile.metadata)) {
-    if (PROFILE_FRONTMATTER_KEYS.has(key)) continue;
-    if (isScalarMetadataValue(value)) lines.push(`${key}: ${serializeMetadataValue(value)}`);
-    if (isStringArray(value)) lines.push(...serializeStringList(key, value));
-  }
+  const changedKeys = new Set(changes.keys());
+  const lines = splitFrontmatterBlocks(originalLines).flatMap((block) => {
+    // `mode` is another spelling of `role`.
+    const key = block.key === 'mode' ? 'role' : block.key;
+    if (key === undefined || !changedKeys.has(key)) return block.lines;
+    const replacement = changes.get(key) ?? [];
+    changes.delete(key);
+    return replacement;
+  });
+  return [...lines, ...[...changes.values()].flat()];
+}
 
-  lines.push(FRONTMATTER_BOUNDARY, '', profile.systemPrompt.trim(), '');
-  return lines.join('\n');
+function splitLines(text: string): string[] {
+  return text.replaceAll('\r\n', '\n').split('\n');
+}
+
+function lineEndingOf(text: string): string {
+  return text.includes('\r\n') ? '\r\n' : '\n';
+}
+
+function isFrontmatterBoundary(line: string): boolean {
+  return line.trim() === FRONTMATTER_BOUNDARY;
 }
 
 function serializeStringList(key: string, values: ReadonlyArray<string>): string[] {

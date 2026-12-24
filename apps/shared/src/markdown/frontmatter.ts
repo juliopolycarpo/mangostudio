@@ -31,22 +31,91 @@ export interface ParsedMarkdownDocument {
  * // Usage: const { frontmatter, body } = parseMarkdownFrontmatter(markdown);
  */
 export function parseMarkdownFrontmatter(markdown: string): ParsedMarkdownDocument {
+  const { frontmatterLines, body } = splitMarkdownFrontmatter(markdown);
+  return { frontmatter: parseFrontmatterLines(frontmatterLines ?? []), body };
+}
+
+/**
+ * The document's text on each side of its closing `---`, before any parsing.
+ * `frontmatterLines` is undefined when the document has no complete block.
+ * // Usage: const { frontmatterLines, body } = splitMarkdownFrontmatter(markdown);
+ */
+export function splitMarkdownFrontmatter(markdown: string): {
+  readonly frontmatterLines: ReadonlyArray<string> | undefined;
+  readonly body: string;
+} {
   const lines = markdown.replaceAll('\r\n', '\n').split('\n');
   if (lines[0]?.trim() !== FRONTMATTER_BOUNDARY) {
-    return { frontmatter: {}, body: markdown };
+    return { frontmatterLines: undefined, body: markdown };
   }
 
   const closingIndex = lines.findIndex(
     (line, index) => index > 0 && line.trim() === FRONTMATTER_BOUNDARY
   );
   if (closingIndex === -1) {
-    return { frontmatter: {}, body: markdown };
+    return { frontmatterLines: undefined, body: markdown };
   }
 
   return {
-    frontmatter: parseFrontmatterLines(lines.slice(1, closingIndex)),
+    frontmatterLines: lines.slice(1, closingIndex),
     body: lines.slice(closingIndex + 1).join('\n'),
   };
+}
+
+/** One top-level entry of a frontmatter with every line under it, or text between entries. */
+export interface FrontmatterBlock {
+  /** Undefined for blank lines, comments, and text before the first key. */
+  readonly key: string | undefined;
+  readonly value: MarkdownFrontmatterValue | undefined;
+  readonly lines: ReadonlyArray<string>;
+}
+
+/**
+ * Cuts a frontmatter into its top-level entries, so a writer can replace one and
+ * leave the text of every other as it is. The lines of all blocks, in order, are
+ * the lines given.
+ *
+ * Unlike {@link parseMarkdownFrontmatter}, which reads a nested key as one more
+ * top-level key, this keeps nested lines inside the entry they belong to.
+ */
+export function splitFrontmatterBlocks(
+  lines: ReadonlyArray<string>
+): ReadonlyArray<FrontmatterBlock> {
+  const blocks: { key: string | undefined; lines: string[] }[] = [];
+  /** Blank lines and comments, which belong to an entry only when it goes on after them. */
+  let undecided: string[] = [];
+  let baseIndent: number | undefined;
+
+  for (const line of lines) {
+    const text = line.trim();
+    const indent = leadingSpaces(line);
+    if (!text || (text.startsWith('#') && indent <= (baseIndent ?? 0))) {
+      undecided.push(line);
+      continue;
+    }
+
+    const key = indent <= (baseIndent ?? indent) ? readTopLevelKey(text) : undefined;
+    const current = blocks.at(-1);
+    if (key === undefined && current) {
+      current.lines.push(...undecided, line);
+    } else {
+      if (undecided.length > 0) blocks.push({ key: undefined, lines: undecided });
+      blocks.push({ key, lines: [line] });
+      if (key !== undefined) baseIndent ??= indent;
+    }
+    undecided = [];
+  }
+  if (undecided.length > 0) blocks.push({ key: undefined, lines: undecided });
+
+  return blocks.map((block) => ({
+    ...block,
+    value: block.key === undefined ? undefined : parseFrontmatterLines(block.lines)[block.key],
+  }));
+}
+
+function readTopLevelKey(text: string): string | undefined {
+  if (text.startsWith(ARRAY_ITEM_PREFIX)) return undefined;
+  return text.slice(0, Math.max(0, text.indexOf(':'))).trim() || undefined;
 }
 
 function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatter {

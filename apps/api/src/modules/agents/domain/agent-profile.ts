@@ -124,6 +124,9 @@ export function normalizeAgentProfile(profile: AgentProfile): AgentProfile {
     toolsEnabled: profile.toolsEnabled,
     subagentIds: normalizeAgentIds(profile.subagentIds),
     metadata: isRecord(profile.metadata) ? profile.metadata : {},
+    ...(profile.frontmatter !== undefined && !isBuiltInAgentId(profile.id)
+      ? { frontmatter: profile.frontmatter }
+      : {}),
   };
 
   return assertAgentProfile(normalized);
@@ -152,6 +155,7 @@ export function profileFromBody(
     toolsEnabled: body.toolsEnabled,
     subagentIds: normalizeAgentIds(body.subagentIds),
     metadata: body.metadata,
+    ...(body.frontmatter !== undefined ? { frontmatter: body.frontmatter } : {}),
   });
 }
 

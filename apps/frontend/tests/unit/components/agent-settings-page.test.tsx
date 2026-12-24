@@ -602,7 +602,7 @@ describe('AgentSettingsPage with the same agent open in another tab', () => {
 
   async function openResearcher() {
     fetchScenario.respondWithJson('GET', '/api/settings/tools', { body: TOOLS_RESPONSE });
-    listWithResearcher({ revision: '"1"' });
+    listWithResearcher({ revision: '"1"', frontmatter: 'name: Researcher\nhooks: {a: 1}' });
     const user = userEvent.setup();
     let queryClient: QueryClient | undefined;
     render(
@@ -620,7 +620,11 @@ describe('AgentSettingsPage with the same agent open in another tab', () => {
     return { user, refetch };
   }
 
-  const theirs = { revision: '"2"', systemPrompt: 'Theirs.' };
+  const theirs = {
+    revision: '"2"',
+    systemPrompt: 'Theirs.',
+    frontmatter: 'name: Researcher\nhooks: {a: 2}',
+  };
   const prompt = () => screen.getByLabelText('System prompt');
   const description = () => screen.getByLabelText('Description');
   const conflict = () => screen.queryByText('This was changed somewhere else');
@@ -671,6 +675,8 @@ describe('AgentSettingsPage with the same agent open in another tab', () => {
     expect(JSON.parse(puts[1]?.[1]?.body as string)).toMatchObject({
       description: 'Finds useful context. Mine.',
       systemPrompt: 'Theirs.',
+      // The text MangoStudio does not understand comes from the version it is saved over.
+      frontmatter: theirs.frontmatter,
     });
   });
 
