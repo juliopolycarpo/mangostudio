@@ -331,26 +331,6 @@ impl Ledger {
         Ok(())
     }
 
-    /// Checks a current metadata observation against a complete snapshot.
-    ///
-    /// A match avoids a content re-read and refreshes the entry's LRU position.
-    /// `NaN` never matches, mirroring the TypeScript ledger's unavailable-mtime
-    /// fallback to hashing.
-    pub fn matches_metadata(
-        &mut self,
-        chat_id: &str,
-        path: &Path,
-        size: u64,
-        mtime_ms: f64,
-    ) -> Result<bool, RemoteError> {
-        let entry = self.complete_entry(chat_id, path)?;
-        if entry.size != size || entry.mtime_ms != mtime_ms {
-            return Ok(false);
-        }
-        self.touch(chat_id, path);
-        Ok(true)
-    }
-
     /// Verifies that an inclusive one-based range still has the shown numbering.
     ///
     /// Call this after [`Self::assert_content`]. A missing snapshot deliberately
@@ -1024,16 +1004,6 @@ mod tests {
             ),
             &json!("stale_file")
         );
-    }
-
-    #[test]
-    fn matching_metadata_touches_without_treating_nan_as_current() {
-        let mut ledger = Ledger::new();
-        let file = path("metadata.txt");
-        ledger.record_read("chat", &file, b"same", 42.0, ReadObservation::WholeFile);
-        assert!(ledger.matches_metadata("chat", &file, 4, 42.0).unwrap());
-        assert!(!ledger.matches_metadata("chat", &file, 4, f64::NAN).unwrap());
-        assert!(!ledger.matches_metadata("chat", &file, 5, 42.0).unwrap());
     }
 
     #[test]

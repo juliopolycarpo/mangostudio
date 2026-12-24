@@ -2245,21 +2245,6 @@ fn atomic_rename_no_replace(
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
-/// Removes a checked leaf through its verified parent directory.
-///
-/// # Example
-///
-/// ```ignore
-/// delete_file(&policy, path)?;
-/// ```
-pub(super) fn delete_file(policy: &CompiledPolicy, path: &Path) -> Result<(), RemoteError> {
-    if policy.is_unrestricted() {
-        return fs::remove_file(path).map_err(delete_error);
-    }
-    let parent = capability::verified_parent(policy, path, false)?;
-    parent.with_parent(|dir, leaf| dir.remove_file(leaf).map_err(delete_error))
-}
-
 fn delete_error(error: std::io::Error) -> RemoteError {
     let not_found = error.kind() == std::io::ErrorKind::NotFound;
     io_error(error).with_detail("notFound", not_found)

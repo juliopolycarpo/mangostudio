@@ -66,6 +66,15 @@ pub(super) struct Service {
     pub(super) write_io: Arc<dyn WriteIo>,
 }
 
+/// Words a refused [`io::delete_holding`] as the stale read it is: the file has
+/// other content by now, or is gone.
+pub(super) fn stale_deletion(path: &Path, error: RemoteError) -> RemoteError {
+    if io::is_not_found(&error) || io::is_destination_conflict(&error) {
+        return super::freshness::stale_file_error(path);
+    }
+    error
+}
+
 pub(super) trait MoveIo: Send + Sync {
     /// Moves without replacing and returns the destination's verified hash.
     fn move_no_overwrite(
@@ -483,22 +492,6 @@ impl Service {
         Ok(observed)
     }
 
-    fn assert_current(
-        &self,
-        policy: &CompiledPolicy,
-        chat: &str,
-        path: &Path,
-        cancel: &CancellationToken,
-    ) -> Result<(), RemoteError> {
-        lock(&self.state.ledger).complete_entry(chat, path)?;
-        if let Ok((size, mtime)) = io::current_metadata(policy, path)
-            && lock(&self.state.ledger).matches_metadata(chat, path, size, mtime)?
-        {
-            return Ok(());
-        }
-        self.read_fresh(policy, chat, path, cancel).map(|_| ())
-    }
-
     async fn edit(
         self: Arc<Self>,
         params: EditParams,
@@ -653,30 +646,18 @@ impl Service {
                 &cancel,
             )?;
             io::assert_regular(&policy, &params.resolved_path, "delete")?;
-            let before = if params.mutation.capture_snapshot {
-                Some(
-                    self.read_fresh(
-                        &policy,
-                        &params.mutation.chat_id,
-                        &params.resolved_path,
-                        &cancel,
-                    )
-                    .map_err(|error| {
-                        io::explain_unread(&policy, &params.resolved_path, "delete", error)
-                    })?,
-                )
-            } else {
-                self.assert_current(
-                    &policy,
-                    &params.mutation.chat_id,
-                    &params.resolved_path,
-                    &cancel,
-                )
-                .map_err(|error| {
-                    io::explain_unread(&policy, &params.resolved_path, "delete", error)
-                })?;
-                None
-            };
+            let explain =
+                |error| io::explain_unread(&policy, &params.resolved_path, "delete", error);
+            let chat_id = &params.mutation.chat_id;
+            let read = lock(&self.state.ledger)
+                .complete_entry(chat_id, &params.resolved_path)
+                .map_err(explain)?;
+            let before = params
+                .mutation
+                .capture_snapshot
+                .then(|| self.read_fresh(&policy, chat_id, &params.resolved_path, &cancel))
+                .transpose()
+                .map_err(explain)?;
             if let Some(observed) = &before {
                 snapshot_limit(
                     &params.resolved_path,
@@ -699,12 +680,8 @@ impl Service {
                 &[&params.resolved_path],
                 &cancel,
             )?;
-            io::delete_file(&policy, &params.resolved_path).map_err(|error| {
-                if io::detail_flag(&error, "notFound") == Some(true) {
-                    return super::freshness::stale_file_error(&params.resolved_path);
-                }
-                error
-            })?;
+            io::delete_holding(&policy, &params.resolved_path, &read.sha256)
+                .map_err(|error| stale_deletion(&params.resolved_path, error))?;
             lock(&self.state.ledger).forget(&params.mutation.chat_id, &params.resolved_path);
             Ok(result)
         })
@@ -2677,13 +2654,10 @@ mod tests {
         );
     }
 
-    /// An unchanged size and mtime is taken as current without re-reading
-    /// the bytes. The file's content is swapped for same-length bytes and its
-    /// mtime put back: a snapshot delete, which must read, refuses it as
-    /// stale, while a snapshot-free delete trusts the metadata and proceeds —
-    /// proof the fast path skipped the read.
+    /// The size and the time of a file say nothing about a save that keeps
+    /// both, as some tools do, so a delete compares the content.
     #[tokio::test]
-    async fn the_size_and_mtime_fast_path_skips_the_content_read() {
+    async fn delete_keeps_a_file_that_changed_since_it_was_read() {
         let (home, service) = fixture();
         let path = home.join("file");
         seed_and_read(&service, &path, b"original").await;
@@ -2695,33 +2669,28 @@ mod tests {
             .unwrap()
             .set_modified(recorded)
             .unwrap();
-        let delete = |capture: bool| {
-            Arc::clone(&service).delete(
-                decode(json!({
-                    "chatId":"chat", "captureSnapshot":capture,
-                    "inputPath":"file", "resolvedPath":path
-                })),
-                ResponseBudget::unbounded(),
-                CancellationToken::new(),
-            )
-        };
-
-        let reading = delete(true).await.map_err(|error| error.details);
-        assert_eq!(
-            reading
-                .as_ref()
-                .err()
-                .and_then(|details| details.as_ref().map(|d| d["kind"].clone())),
-            Some(json!("stale_file")),
-            "expected the reading delete to see the swapped bytes as stale_file | received: {reading:?}"
-        );
-        let fast = delete(false).await;
-        assert!(
-            fast.is_ok() && !path.exists(),
-            "expected the metadata fast path to delete without reading | received: {:?}, exists {}",
-            fast.map_err(|error| error.message),
-            path.exists()
-        );
+        for capture in [true, false] {
+            let result = Arc::clone(&service)
+                .delete(
+                    decode(json!({
+                        "chatId":"chat", "captureSnapshot":capture,
+                        "inputPath":"file", "resolvedPath":path
+                    })),
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(
+                error_kind(&result),
+                Some(json!("stale_file")),
+                "expected the changed file refused (snapshot: {capture}) | received: {result:?}"
+            );
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"replaced",
+                "snapshot: {capture}"
+            );
+        }
     }
 
     /// Every path-taking method refuses a symlink that leaves the policy's

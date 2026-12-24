@@ -16,7 +16,7 @@ use super::{
     params::Mutation,
     patch::{self, V4aUpdateHunk},
     policy::CompiledPolicy,
-    service::{ResponseBudget, Service, run_locked, snapshot_record},
+    service::{ResponseBudget, Service, run_locked, snapshot_record, stale_deletion},
 };
 use crate::result_value::object;
 use crate::tool_argument::tool_argument;
@@ -370,11 +370,7 @@ fn commit_steps<'a>(
         };
         let permissions = io::delete_holding(policy, resolved_path, &io::sha256_hex(source))
             .map_err(|error| {
-                if io::is_not_found(&error) || io::is_destination_conflict(&error) {
-                    super::freshness::stale_file_error(resolved_path)
-                } else {
-                    note_uncertain(journal, operation, error)
-                }
+                note_uncertain(journal, operation, stale_deletion(resolved_path, error))
             })?;
         let undo = move || io::recreate(policy, resolved_path, source, permissions).map(drop);
         journal.push((operation, Box::new(undo)));
