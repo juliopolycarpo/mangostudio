@@ -41,12 +41,10 @@ export function HealthPage() {
   const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const scope = useEnvironmentScope();
-  const { entries, isPending, error, refetch } = useEnvironmentHealth(
-    scope.environmentId,
-    // Unknown (still loading) stays enabled so Local is not blocked on the
-    // entities fetch; a known disconnected machine must not be woken up.
-    scope.permitsProbing && (scope.environment === undefined || scope.isConnected)
-  );
+  // Unknown (still loading) counts as reachable so Local is not blocked on the
+  // entities fetch; a known disconnected machine must not be woken up.
+  const probes = scope.permitsProbing && (scope.environment === undefined || scope.isConnected);
+  const { entries, isPending, error, refetch } = useEnvironmentHealth(scope.environmentId, probes);
   const [comparison, setComparison] = useState<{ left: string; right: string } | null>(null);
 
   const openComparison = () => {
@@ -87,8 +85,10 @@ export function HealthPage() {
     <ScopedEnvironmentPage
       scope={scope}
       header={header}
-      loading={isPending && entries.length === 0}
-      failed={Boolean(error) && entries.length === 0}
+      // A query that may not run stays pending for good, so a machine nobody asks
+      // is one with no answer, not one still loading.
+      loading={probes && isPending && entries.length === 0}
+      failed={(!probes || Boolean(error)) && entries.length === 0}
       onRetry={refetch}
     >
       {entries.length === 0 ? (
