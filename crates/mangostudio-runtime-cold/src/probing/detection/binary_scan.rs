@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt as _};
+use mangostudio_runtime_core::verbatim_path::simplify_verbatim;
 use tokio::time::Instant as TokioInstant;
 
 use super::BoxFuture;
@@ -396,10 +397,17 @@ async fn resolve_realpath(path: &str, deps: &dyn BinaryScanDeps) -> String {
 }
 
 /// Lowercases and forward-slashes `path` — the form every path-pattern
-/// comparison in this module runs against.
+/// comparison in this module runs against. A resolved Windows path is
+/// verbatim (`\\?\C:\...`) and the roots it is compared with are not, so the
+/// prefix goes.
 #[must_use]
 pub fn normalized_path(path: &str) -> String {
-    path.replace('\\', "/").to_lowercase()
+    let win32 = simplify_verbatim(path);
+    win32
+        .as_deref()
+        .unwrap_or(path)
+        .replace('\\', "/")
+        .to_lowercase()
 }
 
 /// [`normalized_path`], with any trailing separators removed — version-

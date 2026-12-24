@@ -1047,6 +1047,53 @@ async fn windows_interrupt_is_unsupported_and_kill_ends_the_job() {
     );
 }
 
+/// Regression: an agent npm installed is a `.cmd` shim that discovery hands to the launch as its
+/// canonical path, `\\?\C:\...`. `cmd.exe` cannot run that spelling, so the agent read as
+/// installed and every launch of it exited 1.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_batch_shim_starts_from_its_canonical_path() {
+    let directory = scratch_dir("agent-launcher-batch-shim");
+    let shim = directory.join("codex.cmd");
+    std::fs::write(&shim, "@echo %~nx0 %~1\r\n").expect("write the shim");
+    let canonical = std::fs::canonicalize(&shim).expect("the shim canonicalises");
+    let program = canonical.to_str().expect("utf-8 scratch path").to_owned();
+    assert!(
+        program.starts_with(r"\\?\"),
+        "expected a verbatim canonical path | received {program}"
+    );
+
+    let mut process = start(
+        &launcher(),
+        LaunchSpec {
+            argv: vec![program.clone(), "app-server".into()],
+            cwd: directory.to_path_buf(),
+            env: BTreeMap::from([("SystemRoot".to_owned(), "C:\\Windows".to_owned())]),
+            stdin: false,
+            hide_window: true,
+        },
+    )
+    .await;
+
+    let mut printed = String::new();
+    while let Some(chunk) = tokio::time::timeout(BOUND, process.stdout.next_chunk())
+        .await
+        .expect("expected the shim to end within the bound")
+        .expect("stdout is readable")
+    {
+        printed.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    let exit = tokio::time::timeout(BOUND, process.control.wait())
+        .await
+        .expect("expected an exit within the bound")
+        .expect("the shim is observable");
+    assert_eq!(
+        (printed.trim(), exit.code),
+        ("codex.cmd app-server", Some(0)),
+        "expected (output, exit code) of the shim at {program}"
+    );
+}
+
 /// Cursor's Windows entry point is a `.ps1`: the request built from the SDK's launch spec, once
 /// the Job spawner rewrites it, runs the system PowerShell on that script with the spec's own
 /// arguments, environment, working directory, stdin and hidden window. Checked as argv, never by
