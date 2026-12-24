@@ -1,14 +1,5 @@
-import type { Chat, Message, SecretMetadataRow } from '../types';
+import type { Chat, Message } from '../types';
 import { fixtures } from './fixtures';
-
-/** The user a session reports, as the auth client returns it. */
-interface AuthUser {
-  id: string;
-  name: string;
-  email: string;
-  emailVerified: boolean;
-  image?: string;
-}
 
 /**
  * Standard mock models for consistent testing across API and Frontend.
@@ -27,17 +18,6 @@ export const MOCK_MODELS = {
     description: 'Specialized for high-quality image generation.',
   },
 };
-
-/** Creates a user fixture. Example: createMockUser({ name: 'Test User' }). */
-export function createMockUser(overrides: Partial<AuthUser> = {}): AuthUser {
-  return {
-    id: fixtures.uuid(),
-    name: fixtures.name(),
-    email: fixtures.email(),
-    emailVerified: false,
-    ...overrides,
-  };
-}
 
 /** Creates a chat fixture with ordered timestamps. Example: createMockChat({ title: 'Test' }). */
 export function createMockChat(overrides: Partial<Chat> = {}): Chat {
@@ -69,28 +49,6 @@ export function createMockMessage(overrides: Partial<Message> = {}): Message {
     text: fixtures.sentence(),
     interactionMode: 'chat',
     timestamp: Date.now(),
-    ...overrides,
-  };
-}
-
-/** Creates connector metadata. Example: createMockSecretMetadataRow({ provider: 'gemini' }). */
-export function createMockSecretMetadataRow(
-  overrides: Partial<SecretMetadataRow> = {}
-): SecretMetadataRow {
-  const now = Date.now();
-  return {
-    id: fixtures.uuid(),
-    name: fixtures.companyName(),
-    provider: 'gemini',
-    configured: 1,
-    source: 'bun-secrets',
-    maskedSuffix: fixtures.suffix(),
-    updatedAt: now,
-    lastValidatedAt: now - 60_000,
-    lastValidationError: null,
-    enabledModels: JSON.stringify(['gemini-pro', 'gemini-flash']),
-    userId: null,
-    baseUrl: null,
     ...overrides,
   };
 }

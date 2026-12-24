@@ -86,9 +86,9 @@ describe('shared package manifest', () => {
     const manifest = await readSharedManifest();
 
     assertFixtureDependencies(manifest);
-    const { fixtures, createMockUser } = await import('@mangostudio/shared/test-utils');
+    const { fixtures, createMockChat } = await import('@mangostudio/shared/test-utils');
     expect(fixtures.uuid()).toMatch(/^[0-9a-f-]{36}$/);
-    expect(createMockUser().email).toEndWith('@mangostudio.test');
+    expect(createMockChat({ title: 'Public export' }).title).toBe('Public export');
   });
 
   it('bundles the public test-utils entry for a browser without the retired dependency', async () => {

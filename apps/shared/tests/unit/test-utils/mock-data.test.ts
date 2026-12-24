@@ -4,13 +4,7 @@ import Value from 'typebox/value';
 
 import { MessageSchema } from '../../../src/chat/message';
 import { ChatSchema } from '../../../src/chat/schemas';
-import {
-  createMockChat,
-  createMockMessage,
-  createMockSecretMetadataRow,
-  createMockUser,
-  MOCK_MODELS,
-} from '../../../src/test-utils/mock-data';
+import { createMockChat, createMockMessage, MOCK_MODELS } from '../../../src/test-utils/mock-data';
 
 describe('mock-data test utils', () => {
   it('keeps default factory values valid against their shared schemas', () => {
@@ -20,18 +14,12 @@ describe('mock-data test utils', () => {
 
   it('preserves Unicode, long text and unusual paths through related overrides', () => {
     const text = '雪 café 🥭\n../folder\\name '.repeat(200);
-    const user = createMockUser({ name: text, email: 'café+fixture@mangostudio.test' });
     const chat = createMockChat({ title: text });
     const message = createMockMessage({ chatId: chat.id, text });
-    const connector = createMockSecretMetadataRow({ name: text, maskedSuffix: '雪 🥭' });
 
-    expect(user.name).toBe(text);
-    expect(user.email).toBe('café+fixture@mangostudio.test');
     expect(chat.title).toBe(text);
     expect(message.text).toBe(text);
-    expect(connector).toMatchObject({ name: text, maskedSuffix: '雪 🥭' });
     expect(chat.updatedAt).toBeGreaterThanOrEqual(chat.createdAt);
-    expect(connector.updatedAt).toBeGreaterThan(connector.lastValidatedAt ?? 0);
   });
 
   it('createMockChat produces a valid chat shape with defaults', () => {
@@ -75,36 +63,5 @@ describe('mock-data test utils', () => {
     expect(message.id).toBe('msg-123');
     expect(message.chatId).toBe('chat-1');
     expect(message.timestamp).toBe(ts);
-  });
-
-  it('createMockSecretMetadataRow produces a valid shape', () => {
-    const row = createMockSecretMetadataRow({ id: 'connector-123', provider: 'openai' });
-
-    expect(row.id).toBe('connector-123');
-    expect(row.provider).toBe('openai');
-    expect(row.configured).toBe(1);
-    expect(row.source).toBe('bun-secrets');
-    expect(typeof row.maskedSuffix).toBe('string');
-    expect(row.maskedSuffix?.length).toBe(4);
-    expect(typeof row.updatedAt).toBe('number');
-    expect(typeof row.lastValidatedAt).toBe('number');
-    expect(row.lastValidationError).toBeNull();
-  });
-
-  it('createMockUser produces a valid user shape', () => {
-    const user = createMockUser();
-
-    expect(typeof user.id).toBe('string');
-    expect(user.id.length).toBeGreaterThan(0);
-    expect(typeof user.name).toBe('string');
-    expect(user.email).toMatch(/@mangostudio\.test$/);
-    expect(user.emailVerified).toBe(false);
-  });
-
-  it('createMockUser respects overrides', () => {
-    const user = createMockUser({ id: 'user-abc', name: 'Alice' });
-
-    expect(user.id).toBe('user-abc');
-    expect(user.name).toBe('Alice');
   });
 });
