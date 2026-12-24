@@ -1671,10 +1671,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dot_rules_accept_native_absolute_windows_patterns() {
-        assert!(dot_components_allowed(
-            r"C:\workspace\*.txt",
-            "C:/workspace/file.txt"
-        ));
+        let rule = DotRule::check(r"C:\workspace\*.txt", "C:/workspace/file.txt");
+        assert!(rule.allows_path);
     }
 
     #[test]
