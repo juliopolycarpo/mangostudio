@@ -436,6 +436,49 @@ pub(super) fn path_is_file(policy: &CompiledPolicy, path: &Path) -> Result<bool,
     })
 }
 
+/// The entries of the directory at `path` with whether each is a directory, or
+/// `None` when no directory is there. A link to one is not a directory.
+pub(super) fn directory_entries(
+    policy: &CompiledPolicy,
+    path: &Path,
+) -> Result<Option<Vec<(PathBuf, bool)>>, RemoteError> {
+    if !metadata_for_diagnostic(policy, path).is_ok_and(|metadata| metadata.is_dir) {
+        return Ok(None);
+    }
+    let Some(directory) = capability::open_directory_if_present(policy, path)? else {
+        return Ok(None);
+    };
+    directory.with_dir(|dir| {
+        dir.entries()
+            .and_then(|entries| {
+                entries
+                    .map(|entry| {
+                        let entry = entry?;
+                        Ok((path.join(entry.file_name()), entry.file_type()?.is_dir()))
+                    })
+                    .collect::<std::io::Result<_>>()
+            })
+            .map(Some)
+            .map_err(io_error)
+    })
+}
+
+/// Removes the directory at `path` if it is empty. One that holds something is
+/// refused so that [`is_destination_conflict`] recognizes it.
+pub(super) fn remove_empty_directory(
+    policy: &CompiledPolicy,
+    path: &Path,
+) -> Result<(), RemoteError> {
+    with_parent(policy, path, MissingParent::Refuse, |dir, leaf| {
+        capability::remove_empty_child_directory(dir, leaf).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty {
+                return destination_changed_error(path);
+            }
+            io_error(error)
+        })
+    })
+}
+
 /// Whether nothing is at a path. That includes a path below a file, which Unix
 /// reports as "not a directory".
 fn is_absent(error: &std::io::Error) -> bool {

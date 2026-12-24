@@ -189,6 +189,28 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     expect(read('dir/sub/b.txt')).toBe('b-original\n');
   });
 
+  it('restores a file the command replaced with a directory', async () => {
+    await initRepository({ 'a.txt': 'a-original\n' });
+    await runBash(
+      "rm a.txt; mkdir -p a.txt/sub; printf 'x\\n' > a.txt/b; printf 'y\\n' > a.txt/sub/c"
+    );
+
+    expect(await storedSources()).toEqual([]);
+    expect(await revert()).toEqual({ revertedFiles: 3, uncheckpointedSources: [] });
+    expect(read('a.txt')).toBe('a-original\n');
+  });
+
+  it('keeps a directory that also holds a file the undo does not cover', async () => {
+    await initRepository({ 'a.txt': 'a-original\n' }, '*.log\n');
+    await runBash(
+      "rm a.txt; mkdir a.txt; printf 'x\\n' > a.txt/b; printf 'log\\n' > a.txt/run.log"
+    );
+
+    await expect(revert()).rejects.toThrow('run.log');
+    expect(read('a.txt/b')).toBe('x\n');
+    expect(read('a.txt/run.log')).toBe('log\n');
+  });
+
   it('restores the uncommitted bytes a file held before the command, not HEAD', async () => {
     await initRepository({ 'a.txt': 'committed\n' });
     writeFileSync(join(workdir, 'a.txt'), 'uncommitted work\n');
