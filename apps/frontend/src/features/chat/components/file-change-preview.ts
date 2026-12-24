@@ -6,6 +6,8 @@
  * arguments and malformed results by degrading to `null` instead of throwing.
  */
 
+import { asRecord, parseToolResult } from './tool-result-summary';
+
 /** Tool names that mutate files and can render as a diff preview. */
 const FILE_CHANGE_TOOLS = new Set([
   'create_file',
@@ -140,21 +142,9 @@ export function truncateDiffLines(
   return { lines: lines.slice(0, maxLines), hiddenCount: lines.length - maxLines };
 }
 
-function parseResultObject(result: string | null | undefined): Record<string, unknown> | null {
-  if (typeof result !== 'string' || result.length === 0) return null;
-  try {
-    const parsed: unknown = JSON.parse(result);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 /** write_file only reveals whether it overwrote via the result's created flag. */
 function writeFileOp(result: string | null | undefined): FileChangeOp {
-  const parsed = parseResultObject(result);
+  const parsed = asRecord(parseToolResult(result));
   return parsed?.created === false ? 'overwrite' : 'create';
 }
 
@@ -167,7 +157,7 @@ function contentPreview(
   if (typeof args.content !== 'string') return null;
 
   if (op === 'overwrite') {
-    const parsed = parseResultObject(result);
+    const parsed = asRecord(parseToolResult(result));
     const before = parsed?.before;
     if (typeof before === 'string') {
       const lines = diffTextLines(before, args.content);
@@ -209,7 +199,7 @@ function editFilePreview(
     ],
   };
 
-  const replacements = parseResultObject(result)?.replacements;
+  const replacements = asRecord(parseToolResult(result))?.replacements;
   if (typeof replacements === 'number' && replacements > 1) {
     preview.repeatCount = replacements;
   }
@@ -229,7 +219,7 @@ function replaceRangePreview(
   if (startLine < 1 || endLine < startLine) return null;
 
   const removedCount = endLine - startLine + 1;
-  const parsed = parseResultObject(result);
+  const parsed = asRecord(parseToolResult(result));
   const before = parsed?.before;
   if (typeof before === 'string') {
     const beforeLines = splitLines(before);

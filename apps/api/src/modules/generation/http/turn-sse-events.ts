@@ -1,16 +1,11 @@
 /**
- * Wire framing shared by the routes that stream a turn: one `data:` frame per
- * event, and the mapping from the turn's internal events to the SSE payloads
- * the frontend's stream reader parses.
+ * The mapping from a turn's internal events to the SSE payloads the frontend's
+ * stream reader parses, shared by the routes that stream a turn.
  */
 
 import type { SSEErrorEvent } from '@mangostudio/shared/streaming';
 
 import type { StreamEvent } from '../application/stream-text-turn';
-
-export function sseEvent(data: object): Uint8Array {
-  return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
-}
 
 /**
  * Every field of an event goes to the browser, so a field that must stay on the

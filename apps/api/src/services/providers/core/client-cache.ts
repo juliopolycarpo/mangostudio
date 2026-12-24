@@ -1,3 +1,5 @@
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
+
 const DEFAULT_MAX_CACHE_ENTRIES = 128;
 
 interface ClientCacheObserver {
@@ -24,14 +26,6 @@ export function getOrCreateCachedClient<T>(
   observer.onMiss?.();
 
   const client = factory();
-
-  if (cache.size >= DEFAULT_MAX_CACHE_ENTRIES) {
-    const oldestCacheKey = cache.keys().next().value;
-    if (oldestCacheKey !== undefined) {
-      cache.delete(oldestCacheKey);
-    }
-  }
-
-  cache.set(cacheKey, client);
+  setBounded(cache, cacheKey, client, DEFAULT_MAX_CACHE_ENTRIES);
   return client;
 }

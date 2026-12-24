@@ -17,6 +17,7 @@ import {
 
 import { classifyMcpCallFailure } from '../../../services/mcp/call-failure';
 import { isMcpToolName } from '../../../services/mcp/tool-naming';
+import { isAbortError } from '../../../services/runtime-client/remote-error-details';
 import { ToolArgumentError } from '../../../services/tools/arg-parsing';
 import { DELEGATE_TO_AGENT_TOOL_NAME } from '../../../services/tools/builtin/delegate-to-agent';
 import { SKILL_TOOL_NAME } from '../../../services/tools/builtin/skill';
@@ -207,9 +208,4 @@ function classifySubagentDelegationFailure(
     default:
       return { status: 'failed', reasonCode: 'execution_error' };
   }
-}
-
-/** True when the thrown value is a DOM/Node AbortError (parent cancel). */
-export function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
 }

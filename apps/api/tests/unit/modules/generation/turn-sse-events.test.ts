@@ -4,8 +4,9 @@
  */
 import { describe, expect, it } from 'bun:test';
 
+import { sseEvent } from '../../../../src/lib/sse-stream';
 import type { StreamEvent } from '../../../../src/modules/generation/application/stream-text-turn-types';
-import { sseEvent, toSsePayload } from '../../../../src/modules/generation/http/turn-sse-events';
+import { toSsePayload } from '../../../../src/modules/generation/http/turn-sse-events';
 
 type EventOf<Type extends StreamEvent['type']> = Extract<StreamEvent, { type: Type }>;
 
