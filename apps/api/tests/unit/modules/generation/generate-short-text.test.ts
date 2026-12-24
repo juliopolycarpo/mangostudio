@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { generateShortText } from '../../../../src/modules/generation/application/generate-short-text';
+import {
+  resetReplyShutdownForTest,
+  stopRunningReplies,
+} from '../../../../src/modules/generation/application/reply-shutdown';
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../../src/services/providers/core/generation-deadline';
 import { getProvider } from '../../../../src/services/providers/core/provider-registry';
 import type { TextGenerationRequest } from '../../../../src/services/providers/types';
@@ -35,14 +39,14 @@ describe('generateShortText', () => {
       provider: 'openai-compatible',
       enabledModels: ['short-model'],
     });
-    const { signal } = new AbortController();
+    const caller = new AbortController();
 
     const result = await generateShortText({
       userId: user.id,
       requestedModel: 'short-model',
       prompt: 'Name this chat',
       systemPrompt: 'Reply with a title',
-      signal,
+      signal: caller.signal,
       maxOutputTokens: 32,
     });
 
@@ -56,6 +60,37 @@ describe('generateShortText', () => {
       timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
       generationConfig: { thinkingEnabled: false, reasoningEffort: 'low', maxOutputTokens: 32 },
     });
-    expect(requests[0]?.signal).toBe(signal);
+    caller.abort('caller gone');
+    expect(requests[0]?.signal?.reason).toBe('caller gone');
+  });
+
+  it('ends when the hub stops', async () => {
+    const user = await insertTestUser();
+    await insertTestConnector(user.id, {
+      provider: 'openai-compatible',
+      enabledModels: ['short-model'],
+    });
+    installProvider({
+      ...getProvider('openai-compatible'),
+      warmup: () => Promise.resolve(),
+      generateText: ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error(String(signal.reason))));
+          void stopRunningReplies({ graceMs: 1 });
+        }),
+    });
+
+    try {
+      await expect(
+        generateShortText({
+          userId: user.id,
+          requestedModel: 'short-model',
+          prompt: 'Name this chat',
+          maxOutputTokens: 32,
+        })
+      ).rejects.toThrow('server_restart');
+    } finally {
+      resetReplyShutdownForTest();
+    }
   });
 });

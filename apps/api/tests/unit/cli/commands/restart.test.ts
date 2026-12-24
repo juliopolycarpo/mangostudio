@@ -353,7 +353,7 @@ describe('runRestart', () => {
       controller: new FakeProcessController([42]),
       readState: () => Promise.resolve(SERVICE),
     });
-    await expect(runRestart(deps)).rejects.toThrow(/did not come back within 20s/);
+    await expect(runRestart(deps)).rejects.toThrow(/did not come back within 35\.5s/);
   });
 
   it('accepts a LAN-bound successor the health probe cannot reach', async () => {

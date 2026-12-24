@@ -196,7 +196,7 @@ describe('runService install', () => {
     });
 
     await expect(runService({ action: 'install', json: false }, d)).rejects.toThrow(
-      /is installed, but the instance started outside it \(PID 42\) did not stop within 10s/
+      /is installed, but the instance started outside it \(PID 42\) did not stop within 15\.5s/
     );
     expect(d.manager.calls).toEqual(['install']);
   });

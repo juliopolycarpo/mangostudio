@@ -61,7 +61,11 @@ import {
   createTurnCheckpointPart,
   TurnCheckpointWriter,
 } from './turn-checkpoint';
-import { describeTurnFailure, getAbortInterruptionReason } from './turn-failure';
+import {
+  describeTurnFailure,
+  getAbortInterruptionReason,
+  type TurnAbortReasonCode,
+} from './turn-failure';
 import { reconcileInterruptedMessageParts, sealUnresolvedToolCalls } from './turn-recovery';
 
 const TOOL_LOOP_EXHAUSTED_MESSAGE = 'The model exceeded the maximum number of tool interactions.';
@@ -857,7 +861,7 @@ export async function* finalizeTurnError(
 
 export async function finalizeInterruptedTurn(
   session: StreamTextTurnSession,
-  reasonCode: 'client_disconnect' | 'user_cancelled' | 'unknown'
+  reasonCode: TurnAbortReasonCode
 ): Promise<void> {
   const { db, userId, chatId } = session;
   reconcileInterruptedMessageParts(session.allParts);

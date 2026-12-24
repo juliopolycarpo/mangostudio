@@ -28,6 +28,7 @@ import { type HubShutdownRequester, requestHubShutdown } from '../hub-shutdown-r
 import { writeLine } from '../output';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   type ProcessController,
   STOP_POLL_INTERVAL_MS,
   stopPidOrThrow,
@@ -63,7 +64,11 @@ export interface RestartDeps {
   readTargetVersion: (argv: readonly string[]) => Promise<string>;
 }
 
-const COMEBACK_TIMEOUT_MS = 20_000;
+/**
+ * launchd and the Task Scheduler answer a restart before the old hub is gone, so this holds a
+ * whole stop and then a start.
+ */
+const COMEBACK_TIMEOUT_MS = HUB_SHUTDOWN_WAIT_MS + 20_000;
 
 /**
  * Restart the running server, or start the service when nothing runs.
@@ -155,7 +160,7 @@ async function restartDetached(state: ServerState, d: Required<RestartDeps>): Pr
         stopPidOrThrow(
           { ...d, notice: d.log },
           state,
-          `MangoStudio (PID ${state.pid}) did not stop within 10s; try "mangostudio killserver" and then "mangostudio serve -d".`
+          `MangoStudio (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s; try "mangostudio killserver" and then "mangostudio serve -d".`
         ),
       spawnDetached: d.spawnDetached,
       readTargetVersion: d.readTargetVersion,

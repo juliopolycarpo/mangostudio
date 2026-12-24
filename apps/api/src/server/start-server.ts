@@ -37,6 +37,7 @@ import {
 } from '../modules/external-agents/application/external-turn-recovery';
 import { sweepUnreferencedGeneratedImages } from '../modules/generated-images/application/reclaim-generated-images';
 import { isActiveTurn } from '../modules/generation/application/active-turn-registry';
+import { stopRunningReplies } from '../modules/generation/application/reply-shutdown';
 import { reconcileStaleTurns } from '../modules/generation/application/turn-recovery';
 import { HUB_SERVICE_UNIT_ENV } from '../modules/machine/domain/hub-service-identity';
 import { drainProductOperationWork } from '../modules/operations/application/product-operation-work';
@@ -244,8 +245,8 @@ function logRunning(host: string, port: number, devFrontend: boolean): void {
 }
 
 /**
- * Flush observability, close MCP sessions and runtime children, drop the state
- * file, and close the database.
+ * End the running replies, flush observability, close MCP sessions and runtime
+ * children, drop the state file, and close the database.
  */
 async function gracefulStop(): Promise<void> {
   // A failed step must not skip the ones after it: each runs, its error is kept, and the first
@@ -264,6 +265,9 @@ async function gracefulStop(): Promise<void> {
   // Observe a rejection now and report it after cleanup, without releasing
   // data ownership before HTTP writers have settled.
   const httpStopped = drainHttp();
+  // While MCP servers, vendor sessions and runtimes are all still up: a reply in
+  // its grace needs its tools, and one that is cut off must be stored first.
+  await attempt(stopRunningReplies);
   const sweep = staleTurnReconcileSweep;
   staleTurnReconcileSweep = null;
   await attempt(() => sweep?.stop());

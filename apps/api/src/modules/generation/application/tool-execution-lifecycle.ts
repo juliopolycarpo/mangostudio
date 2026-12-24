@@ -154,7 +154,10 @@ export function classifyToolExecutionFailure(
   // signal initiated cancellation. The turn signal is the authoritative cause
   // in that race; otherwise a user stop is persisted as a server timeout.
   if (isAbortError(error) || parentSignal?.aborted) {
-    return { status: 'cancelled', reasonCode: 'user_cancelled' };
+    // Nobody pressed stop when the hub itself is going down.
+    const reasonCode =
+      parentSignal?.reason === 'server_restart' ? 'turn_aborted' : 'user_cancelled';
+    return { status: 'cancelled', reasonCode };
   }
   const mcpFailure = classifyMcpCallFailure(error);
   if (mcpFailure === 'timeout') return { status: 'timed_out', reasonCode: 'timeout' };

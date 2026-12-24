@@ -30,7 +30,8 @@ Hub startup and capture share an exclusive SQLite lock beside the configured dat
 The OS releases ownership if either process crashes; never unlink the lock database while
 processes might use it. Both the lock and database must be regular files with one link.
 A pre-upgrade running Hub is also refused through its state file. On shutdown, the Hub
-waits for admitted generation work to settle before releasing ownership. If shutdown
+refuses new replies, gives running ones 5 s to finish, aborts the rest (stored as
+interrupted) and waits for them to settle before releasing ownership. If shutdown
 runs out of time, the Hub exits with a failure and the OS releases the lock on exit.
 Capture holds a SQLite write reservation while reading committed WAL pages and staging
 referenced files. This reservation prevents concurrent database writes; the stopped Hub

@@ -42,8 +42,8 @@ import {
 } from '../../../cli/detach';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   STOP_POLL_INTERVAL_MS,
-  STOP_TIMEOUT_MS,
   stopPidOrThrow,
   waitForExit,
 } from '../../../cli/process-control';
@@ -806,11 +806,11 @@ async function rollbackInner(
  */
 async function defaultStopHub(input: { state: ServerState; launch: HubLaunchMode }): Promise<void> {
   const controller = createProcessController();
-  const timeoutMessage = `MangoStudio (PID ${input.state.pid}) did not stop within ${STOP_TIMEOUT_MS / 1000}s.`;
+  const timeoutMessage = `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`;
   if (input.launch === 'service') {
     await createHubServiceManager().stop();
     const stopped = await waitForExit(controller, input.state.pid, {
-      timeoutMs: STOP_TIMEOUT_MS,
+      timeoutMs: HUB_SHUTDOWN_WAIT_MS,
       intervalMs: STOP_POLL_INTERVAL_MS,
       now: Date.now,
       sleep,
@@ -851,7 +851,7 @@ async function defaultRestartHub(input: {
         stopPidOrThrow(
           { controller, now: Date.now, sleep },
           input.state,
-          `MangoStudio (PID ${input.state.pid}) did not stop within 10s.`
+          `MangoStudio (PID ${input.state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s.`
         ),
     }
   );

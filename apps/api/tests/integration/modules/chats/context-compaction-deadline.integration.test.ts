@@ -12,6 +12,10 @@ import {
   compactChatUseCase,
   summarizeToNewChatUseCase,
 } from '../../../../src/modules/chats/application/context-compaction';
+import {
+  resetReplyShutdownForTest,
+  stopRunningReplies,
+} from '../../../../src/modules/generation/application/reply-shutdown';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
 import {
   insertTestChat,
@@ -132,6 +136,23 @@ describe('compaction deadline', () => {
       outcome.status === 'rejected' && outcome.error instanceof GenerationDeadlineError,
       `expected GenerationDeadlineError after the vendor went silent | received ${describeOutcome(outcome)}`
     ).toBe(true);
+  });
+
+  it('ends when the hub stops', async () => {
+    const { userId, chatId, modelId, fake } = await seedCompactableChat(progressingReply);
+    const running = runOnFakeClock(compactChatUseCase({ chatId, userId, model: modelId }, getDb()));
+    await advanceFakeClock(CHUNK_INTERVAL_MS);
+
+    try {
+      const stopped = stopRunningReplies({ graceMs: FAKE_CLOCK_STEP_MS });
+      const outcome = await running;
+      await stopped;
+
+      expect(outcome.status, `received ${describeOutcome(outcome)}`).toBe('rejected');
+      expect(fake.generateTextStreamRequests[0]?.signal?.reason).toBe('server_restart');
+    } finally {
+      resetReplyShutdownForTest();
+    }
   });
 
   it('cancels the vendor call when the client disconnects during a compaction', async () => {

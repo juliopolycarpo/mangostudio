@@ -582,7 +582,7 @@ describe('upgrade-service self-managed', () => {
   it('still reports the upgrade as successful when the restart effect itself fails', async () => {
     const service = createUpgradeService(
       baseDeps({
-        restartHub: () => Promise.reject(new Error('did not stop within 10s')),
+        restartHub: () => Promise.reject(new Error('did not stop within 15.5s')),
       })
     );
 
@@ -591,7 +591,7 @@ describe('upgrade-service self-managed', () => {
     expect(report.outcome).toBe('upgraded');
     expect(report.exitCode).toBe(0);
     expect(report.restart).toBe('manual');
-    expect(report.message).toContain('did not stop within 10s');
+    expect(report.message).toContain('did not stop within 15.5s');
     expect(report.message).toContain('mangostudio restart');
   });
 });
@@ -1158,7 +1158,8 @@ describe('upgrade-service delegate plans', () => {
         pid: 555,
         readState: () => Promise.resolve(detachedState({ pid: 999 })),
         isAlive: () => true,
-        stopHub: () => Promise.reject(new Error('MangoStudio (PID 999) did not stop within 10s.')),
+        stopHub: () =>
+          Promise.reject(new Error('MangoStudio (PID 999) did not stop within 15.5s.')),
         spawnDetachedWaiter: () => {
           spawned = true;
           return 1;
@@ -1169,7 +1170,7 @@ describe('upgrade-service delegate plans', () => {
     const { report } = await collect(service);
 
     expect(report.outcome).toBe('failed');
-    expect(report.message).toContain('did not stop within 10s');
+    expect(report.message).toContain('did not stop within 15.5s');
     expect(spawned).toBe(false);
   });
 

@@ -112,7 +112,8 @@ const CLOSE_WAIT_MS = 10_000;
 const CAPACITY_RETRY_MS = 42_000;
 const CAPACITY_RETRY_INTERVAL_MS = 1_000;
 /**
- * The same wait while the hub is stopping. `requestShutdown` gives the whole stop 12 s and the
+ * The same wait while the hub is stopping. `requestShutdown` gives the whole stop 15 s, up to 7 s of it
+ * for running replies, and the
  * runtime reaps its children on its own when the hub's connection ends, so a close the hub
  * cannot confirm in this time is left to it.
  */

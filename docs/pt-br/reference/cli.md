@@ -149,7 +149,7 @@ enviar `POST /api/control/shutdown` ao hub via loopback. O hub aceita apenas um 
 loopback direto (qualquer cabeçalho de proxy, como `X-Forwarded-For`, resulta em 403) com o
 token no cabeçalho `x-mangostudio-control-token` (caso contrário, 401), executa a mesma
 parada graciosa do SIGTERM e sai com código 0. Se o hub não puder ser consultado, recusar
-ou continuar rodando 12,5 s após o pedido, o comando avisa e recorre ao encerramento
+ou continuar rodando 15,5 s após o pedido, o comando avisa e recorre ao encerramento
 forçado, com 1 s adicional. POSIX continua usando SIGTERM.
 
 O hub inicia o Local como o binário `mangostudio-runtime`. `mangostudio doctor` reporta o

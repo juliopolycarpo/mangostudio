@@ -35,6 +35,7 @@ import { CliError } from '../errors';
 import { writeLine } from '../output';
 import {
   createProcessController,
+  HUB_SHUTDOWN_WAIT_MS,
   type ProcessController,
   stopPidOrThrow,
 } from '../process-control';
@@ -203,7 +204,7 @@ async function stopPredecessor(
   await stopPidOrThrow(
     { ...d, notice: d.log },
     state,
-    `The service (${unit}) is installed, but the instance started outside it (PID ${state.pid}) did not stop within 10s. Run "mangostudio killserver"; the service takes the port once that pid is gone.`
+    `The service (${unit}) is installed, but the instance started outside it (PID ${state.pid}) did not stop within ${HUB_SHUTDOWN_WAIT_MS / 1000}s. Run "mangostudio killserver"; the service takes the port once that pid is gone.`
   );
 }
 

@@ -2,6 +2,7 @@ import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../services/providers/co
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import type { TextGenerationRequest } from '../../../services/providers/types';
+import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
 
 export interface GenerateShortTextInput extends Pick<
@@ -37,13 +38,16 @@ export async function generateShortText({
   const { modelId, capabilities } = resolvedModel;
   const provider = await getProviderForResolvedModel(resolvedModel, userId);
   await warmProviderForRequest(provider.providerType, { userId, modelName: modelId });
-  const { text } = await provider.generateText({
-    ...request,
-    history: [],
-    modelName: modelId,
-    modelCapabilities: capabilities,
-    timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
-    generationConfig: { thinkingEnabled: false, reasoningEffort: 'low', maxOutputTokens },
-  });
+  const { text } = await runTrackedReply(request.signal, (signal) =>
+    provider.generateText({
+      ...request,
+      signal,
+      history: [],
+      modelName: modelId,
+      modelCapabilities: capabilities,
+      timeoutMs: SHORT_TEXT_GENERATION_TIMEOUT_MS,
+      generationConfig: { thinkingEnabled: false, reasoningEffort: 'low', maxOutputTokens },
+    })
+  );
   return { text, modelId };
 }

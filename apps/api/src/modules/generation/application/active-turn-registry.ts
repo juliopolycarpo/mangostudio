@@ -1,6 +1,8 @@
 import type { ExternalAgentTargetId } from '@mangostudio/shared/external-agents';
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
 
+import { trackRunningReply } from './reply-shutdown';
+
 /**
  * The server-owned identity of a live external turn.
  *
@@ -52,11 +54,15 @@ export class ActiveTurnConflictError extends Error {
  * throws instead of replacing the first, so a losing request can never take
  * over (and later drop) the winner's stop handle. The returned release removes
  * only this registration: once the entry is someone else's it does nothing.
+ *
+ * Throws `HubStoppingError` once the hub is stopping.
  */
 export function registerActiveTurn(messageId: string, turn: ActiveTurn): () => void {
   if (activeTurns.has(messageId)) throw new ActiveTurnConflictError(messageId);
+  const releaseReply = trackRunningReply(turn.abort);
   activeTurns.set(messageId, turn);
   return () => {
+    releaseReply();
     if (activeTurns.get(messageId) === turn) activeTurns.delete(messageId);
   };
 }

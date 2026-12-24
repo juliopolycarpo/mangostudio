@@ -36,11 +36,16 @@ export function describeTurnFailure(error: unknown): TurnFailureDescription {
   return { rawMessage, message, ...(code ? { code } : {}) };
 }
 
+const ABORT_REASON_CODES = [
+  'client_disconnect',
+  'user_cancelled',
+  'server_restart',
+] as const satisfies readonly TurnInterruptionReasonCode[];
+
+export type TurnAbortReasonCode = (typeof ABORT_REASON_CODES)[number] | 'unknown';
+
 /** Why an aborted turn stopped, from the reason its signal was aborted with. */
-export function getAbortInterruptionReason(
-  signal: AbortSignal
-): Extract<TurnInterruptionReasonCode, 'client_disconnect' | 'user_cancelled' | 'unknown'> {
-  const reason = signal.reason;
-  if (reason === 'client_disconnect' || reason === 'user_cancelled') return reason;
-  return 'unknown';
+export function getAbortInterruptionReason(signal: AbortSignal): TurnAbortReasonCode {
+  const reason: unknown = signal.reason;
+  return ABORT_REASON_CODES.find((code) => code === reason) ?? 'unknown';
 }
