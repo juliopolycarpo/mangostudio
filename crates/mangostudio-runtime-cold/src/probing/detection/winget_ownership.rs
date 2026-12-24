@@ -264,6 +264,22 @@ mod tests {
         assert_eq!(marked[0].path_source, Some(PathSource::Winget));
     }
 
+    /// Regression: the scan reports the canonical path, which on Windows is verbatim
+    /// (`\\?\C:\...`), so a winget Node read as `system` and its update was never offered.
+    #[test]
+    fn marks_a_node_whose_scanned_path_is_verbatim() {
+        let path = r"\\?\C:\Program Files\nodejs\node.exe";
+        let marked = mark_winget_owned_node_installations(
+            &[installation(path, Some(PathSource::System))],
+            Some("C:\\Program Files"),
+        );
+        assert_eq!(
+            (marked[0].path_source, marked[0].path.as_str()),
+            (Some(PathSource::Winget), path),
+            "expected the source changed and the path kept"
+        );
+    }
+
     #[test]
     fn never_overwrites_a_non_system_attribution() {
         let installations = vec![installation(
