@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { Input } from '@/components/ui/Input';
+import { isComposingKey } from '@/lib/keyboard';
 
 interface CommitNumberInputProps {
   id: string;
@@ -64,6 +65,7 @@ export function CommitNumberInput({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        if (isComposingKey(event.nativeEvent)) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           commit();

@@ -15,6 +15,7 @@ import { environmentsMessages } from '@/features/environments/environments-i18n'
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { formatBytes, toolchainSummary } from '../format';
@@ -176,6 +177,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
                   value={name}
                   onChange={(event) => setName(event.target.value)}
                   onKeyDown={(event) => {
+                    if (isComposingKey(event.nativeEvent)) return;
                     // The field sits outside a form, so Enter and Escape have
                     // to be bound here to reach the Save and Cancel buttons.
                     if (event.key === 'Enter') {

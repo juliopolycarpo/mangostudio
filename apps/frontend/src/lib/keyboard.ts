@@ -20,6 +20,18 @@ export function commandPaletteShortcutHint(): string {
 }
 
 /**
+ * True when a keydown belongs to an IME that is composing text, such as the
+ * Enter that accepts a suggestion. A field that acts on Enter or Escape has to
+ * leave such a key alone, or it saves or drops a half-typed word.
+ *
+ * `keyCode` 229 is the only sign in browsers that do not set `isComposing` on
+ * keydown. A React handler passes `event.nativeEvent`.
+ */
+export function isComposingKey(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
+/**
  * True when a keydown is mod+`key` with no other modifier.
  *
  * An IME composition session is not a chord: while composing, `event.key` is
@@ -29,7 +41,7 @@ export function commandPaletteShortcutHint(): string {
  * nobody can reach.
  */
 function isModChord(event: KeyboardEvent, key: string): boolean {
-  if (event.isComposing || event.keyCode === 229) return false;
+  if (isComposingKey(event)) return false;
   if (event.metaKey === event.ctrlKey || event.shiftKey || event.altKey) return false;
   return event.key.toLowerCase() === key;
 }

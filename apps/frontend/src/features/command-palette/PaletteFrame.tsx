@@ -31,6 +31,7 @@ import { KbdHint } from '@/components/ui/KbdHint';
 import { onFocusTrapEngaged } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
 import { cn } from '@/lib/utils';
 
@@ -104,10 +105,7 @@ export function PaletteFrame({ onClose, children }: PaletteFrameProps) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     // An IME candidate list uses the same keys; the keystroke belongs to it.
-    // Both signals, as in `isModChord`: some browsers report an active
-    // composition only through the legacy `keyCode`, and there Enter would
-    // commit a candidate *and* run a command.
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (isComposingKey(event.nativeEvent)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       onClose();

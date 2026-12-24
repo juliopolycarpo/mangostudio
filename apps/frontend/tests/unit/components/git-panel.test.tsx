@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ApiError } from '../../../src/lib/utils';
@@ -881,6 +881,8 @@ describe('GitPanel', () => {
 
     const titleInput = screen.getByRole('textbox', { name: 'Summary' });
     await user.type(titleInput, 'Ship Git writes');
+    fireEvent.keyDown(titleInput, { key: 'Enter', ctrlKey: true, isComposing: true });
+    expect(hooks.commit, 'Ctrl+Enter while an IME is composing').not.toHaveBeenCalled();
     await user.keyboard('{Control>}{Enter}{/Control}');
 
     expect(hooks.commit).toHaveBeenCalledWith({

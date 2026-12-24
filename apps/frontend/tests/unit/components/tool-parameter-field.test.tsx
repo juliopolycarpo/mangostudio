@@ -282,6 +282,30 @@ describe('ToolParameterField list editing', () => {
 });
 
 describe('ToolParameterField path list', () => {
+  it('neither adds nor saves a path while an IME is composing', () => {
+    const onChange = jest.fn();
+    render(
+      <ToolParameterField
+        descriptor={{ name: 'allowedPaths', label: 'Allowed', type: 'path_list', required: false }}
+        value={[{ path: '/srv/a', enabled: true }]}
+        onChange={onChange}
+        disabled={false}
+      />
+    );
+    const added = screen.getByPlaceholderText('e.g. /home/user/projects');
+    fireEvent.change(added, { target: { value: '/srv/nihon' } });
+    fireEvent.keyDown(added, { key: 'Enter', isComposing: true });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit /srv/a' }));
+    const edited = screen.getByRole('textbox', { name: 'Edit /srv/a' });
+    fireEvent.change(edited, { target: { value: '/srv/nihon' } });
+    fireEvent.keyDown(edited, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(edited, { key: 'Escape', isComposing: true });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(edited).toBeInTheDocument();
+  });
+
   it('names every control after the path it changes', () => {
     render(
       <ToolParameterField

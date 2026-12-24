@@ -28,6 +28,17 @@ describe('CommitNumberInput', () => {
     });
   }
 
+  it('keeps the draft open while an IME is composing', () => {
+    const onCommit = jest.fn();
+    render(<CommitNumberInput id="n" value={5} onCommit={onCommit} />);
+    const input = screen.getByRole('spinbutton');
+    fireEvent.change(input, { target: { value: '7' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(input).toHaveValue(7);
+  });
+
   it('commits nothing when the field is left untouched', () => {
     const onCommit = jest.fn();
     render(<CommitNumberInput id="n" value={5} min={2} max={10} clamp onCommit={onCommit} />);

@@ -7,6 +7,7 @@ import { FIELD_CLASS } from '@/components/ui/Input';
 import { Tabs } from '@/components/ui/Tabs';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
+import { isComposingKey } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 export interface SessionTabsProps {
@@ -101,6 +102,7 @@ export function SessionTabs({
               onChange={(event) => setDraftTitle(event.target.value)}
               onBlur={commitEditing}
               onKeyDown={(event) => {
+                if (isComposingKey(event.nativeEvent)) return;
                 if (event.key === 'Enter') commitEditing();
                 if (event.key === 'Escape') {
                   // Answered here, so the drawer the tabs may sit in stays open.

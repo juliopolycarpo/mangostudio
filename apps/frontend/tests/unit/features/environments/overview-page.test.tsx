@@ -16,7 +16,13 @@ import userEvent from '@testing-library/user-event';
 
 import { OverviewPage } from '../../../../src/features/environments/components/OverviewPage';
 import { localEnvironment } from '../../../support/fixtures/local-environment';
-import { screen, waitFor, within } from '../../../support/harness/render';
+import {
+  fireEvent,
+  flushAsyncRender,
+  screen,
+  waitFor,
+  within,
+} from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { fullCoverage, instance, resource, TARGETS } from '../library/fixtures';
@@ -685,9 +691,16 @@ describe('OverviewPage', () => {
       await within(remote).findByRole('heading', { name: ENVIRONMENTS[1]?.name })
     ).toBeInTheDocument();
 
-    // Enter saves without reaching for the mouse.
+    // Enter saves without reaching for the mouse, but not the Enter that accepts
+    // an IME suggestion.
     await user.click(within(remote).getByRole('button', { name: 'Edit name' }));
-    await user.clear(within(remote).getByRole('textbox', { name: 'Environment name' }));
+    const name = within(remote).getByRole('textbox', { name: 'Environment name' });
+    await user.clear(name);
+    await user.type(name, 'nihon');
+    fireEvent.keyDown(name, { key: 'Enter', isComposing: true });
+    await flushAsyncRender();
+    expect(name, 'name field after an Enter that accepts a suggestion').toBeInTheDocument();
+    await user.clear(name);
     await user.type(
       within(remote).getByRole('textbox', { name: 'Environment name' }),
       'Build host{Enter}'

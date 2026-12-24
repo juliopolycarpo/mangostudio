@@ -42,7 +42,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { newChatShortcutHint } from '@/lib/keyboard';
+import { isComposingKey, newChatShortcutHint } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 
 import { LIST_END_ATTRIBUTE, useLoadMoreOnVisible } from '../hooks/use-load-more-on-visible';
@@ -227,6 +227,7 @@ export function Sidebar({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent, chatId: string) => {
+    if (isComposingKey(e.nativeEvent)) return;
     if (e.key === 'Enter') {
       handleSaveEdit(chatId);
     } else if (e.key === 'Escape') {
@@ -414,7 +415,7 @@ export function Sidebar({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && query.length > 0) {
+              if (e.key === 'Escape' && query.length > 0 && !isComposingKey(e.nativeEvent)) {
                 e.stopPropagation();
                 setQuery('');
               }
