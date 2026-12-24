@@ -22,16 +22,38 @@ const coreLabels = [
   'Runtime binary',
 ];
 
+interface DoctorRow {
+  label: string;
+  status: string;
+  detail: string;
+  labelKey?: string;
+  detailKey?: string;
+}
+
+/** The failed row `mango doctor --json` prints for a tool; the default is an absent agent CLI. */
+function toolRow(label: string, detailKey = 'cli-not-installed'): DoctorRow {
+  return { labelKey: 'env.label.tool', detailKey, status: 'fail', label, detail: detailKey };
+}
+
+const RUNTIME_TOOLS = new Set(['Bun', 'fnm', 'nvm', 'winget']);
+const AGENT_TOOLS = new Set(['Claude Code', 'Codex', 'Cursor', 'Antigravity CLI']);
+
+function failedRow(label: string): DoctorRow {
+  if (RUNTIME_TOOLS.has(label)) return toolRow(label, 'not-found');
+  if (AGENT_TOOLS.has(label)) return toolRow(label);
+  return {
+    label,
+    status: 'fail',
+    detail: label === 'locations' ? '0 of 24 present, 0 writable' : 'not installed',
+  };
+}
+
 function report(failures: string[]) {
-  const checks = [
+  const checks: DoctorRow[] = [
     ...coreLabels
       .filter((label) => !failures.includes(label))
       .map((label) => ({ label, status: 'ok', detail: 'healthy' })),
-    ...failures.map((label) => ({
-      label,
-      status: 'fail',
-      detail: label === 'locations' ? '0 of 24 present, 0 writable' : 'not installed',
-    })),
+    ...failures.map(failedRow),
   ];
   return { checks, warnings: 0, failures: failures.length };
 }
@@ -120,6 +142,7 @@ describe('nightly npm doctor contract', () => {
       'Claude Code',
       'Codex',
       'Cursor',
+      'Antigravity CLI',
       'locations',
     ]);
     expect(result.stderr.toString()).not.toContain('Unexpected');
@@ -138,6 +161,25 @@ describe('nightly npm doctor contract', () => {
       'nvm',
       'winget',
     ]);
+  });
+
+  test('a missing tool this file has never heard of is still an optional host tool', () => {
+    const value = report([]);
+    value.checks.push(toolRow('Agent added next year'));
+    const { hostFailures } = assessDoctorReport({ ...value, failures: 1 }, 1);
+    expect(hostFailures.map((row: { label: string }) => row.label)).toEqual([
+      'Agent added next year',
+    ]);
+  });
+
+  test('a broken host tool, or MangoStudio not finding itself, still blocks the lane', () => {
+    for (const row of [toolRow('Git', 'not-executable'), toolRow('MangoStudio')]) {
+      const value = report([]);
+      value.checks.push(row);
+      expect(() => assessDoctorReport({ ...value, failures: 1 }, 1)).toThrow(
+        `distribution doctor failed: ${row.label}: ${row.detail}`
+      );
+    }
   });
 
   test('an auth or bundled-runtime failure still blocks the lane', () => {
