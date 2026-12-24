@@ -6,6 +6,7 @@
   "/api/auth/ok": ["get"],
   "/api/chats/": ["get", "post"],
   "/api/chats/adopt-external-session": ["post"],
+  "/api/chats/overview": ["get"],
   "/api/chats/title-suggestion": ["post"],
   "/api/chats/{id}": ["delete", "get", "put"],
   "/api/chats/{id}/capabilities": ["get"],

@@ -1,5 +1,6 @@
 import {
   ChatListPageSchema,
+  ChatOverviewSchema,
   ChatSchema,
   CompactChatBodySchema,
   ContextCompactionResponseSchema,
@@ -45,6 +46,7 @@ import {
 } from '../application/generate-chat-title';
 import { getChatUseCase } from '../application/get-chat';
 import { getChatMessagesUseCase } from '../application/get-chat-messages';
+import { getChatOverviewUseCase } from '../application/get-chat-overview';
 import { listChatsUseCase } from '../application/list-chats';
 import { EnvironmentSelectionError, updateChatUseCase } from '../application/update-chat';
 import {
@@ -122,6 +124,11 @@ export const chatRoutes = (app: Elysia) =>
             getDb()
           );
         }
+      )
+
+      /** Folders and weekly use over all of the authenticated user's chats. */
+      .get('/overview', { response: { 200: ChatOverviewSchema } }, ({ user }) =>
+        getChatOverviewUseCase(user?.id ?? '', getDb())
       )
 
       /**

@@ -37,14 +37,15 @@ examples.
 
 ## Chat Endpoints
 
-| Method   | Path                   | Auth | Purpose                    |
-| -------- | ---------------------- | ---- | -------------------------- |
-| `GET`    | `/api/chats`           | Yes  | Page user's chats          |
-| `GET`    | `/api/chats/:id`       | Yes  | One chat by id             |
-| `POST`   | `/api/chats`           | Yes  | Create new chat            |
-| `PUT`    | `/api/chats/:id`       | Yes  | Update chat (title, model) |
-| `DELETE` | `/api/chats/:id`       | Yes  | Delete chat                |
-| `GET`    | `/api/chats/:id/todos` | Yes  | Current todo list state    |
+| Method   | Path                   | Auth | Purpose                       |
+| -------- | ---------------------- | ---- | ----------------------------- |
+| `GET`    | `/api/chats`           | Yes  | Page user's chats             |
+| `GET`    | `/api/chats/overview`  | Yes  | Totals per folder and harness |
+| `GET`    | `/api/chats/:id`       | Yes  | One chat by id                |
+| `POST`   | `/api/chats`           | Yes  | Create new chat               |
+| `PUT`    | `/api/chats/:id`       | Yes  | Update chat (title, model)    |
+| `DELETE` | `/api/chats/:id`       | Yes  | Delete chat                   |
+| `GET`    | `/api/chats/:id/todos` | Yes  | Current todo list state       |
 
 `GET /api/chats` returns one page, `{ items, nextCursor }` (`ChatListPage` from
 `@mangostudio/shared/chat`), most recently updated first. `limit` is 1 to 100 (default 50). Pass

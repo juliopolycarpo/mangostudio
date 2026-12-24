@@ -36,10 +36,10 @@ interface AgentsCardProps {
   /** The chat's runner, when it is an external one — decides whose quota shows. */
   activeTargetId?: ExternalAgentTargetId;
   /**
-   * Sessions per harness over the reporting window, keyed the way
-   * `runnerKey` keys them. Passed in rather than derived here so the card stays
+   * Sessions per harness over the last week, keyed by target id as in
+   * `ChatOverview.weeklySessions`. Passed in rather than derived here so the card stays
    * a view of discovery: a chat-scoped surface has no reason to count sessions,
-   * and the dashboard already holds the list to count them from.
+   * and the dashboard already reads them for its folders.
    */
   sessionCounts?: Readonly<Record<string, number>>;
   className?: string;

@@ -97,7 +97,10 @@ export function WorkspaceHub({
             className="sm:col-span-2"
           />
           {onSelectChat ? (
-            <UncommittedWorkCard currentChatId={chatId} onSelectChat={onSelectChat} />
+            <UncommittedWorkCard
+              currentFolder={workdir ? { environmentId: hubEnvironmentId, workdir } : null}
+              onSelectChat={onSelectChat}
+            />
           ) : null}
           <ActivityCard limit={ACTIVITY_STRIP_ROWS} compact className="sm:col-span-2" />
         </motion.div>

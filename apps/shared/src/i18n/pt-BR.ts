@@ -500,8 +500,6 @@ export const messages = {
       label: 'Trabalho não commitado',
       unpushedOne: '{count} não enviado',
       unpushedOther: '{count} não enviados',
-      moreOne: 'E mais {count} chat.',
-      moreOther: 'E mais {count} chats.',
       open: 'Abrir {title}',
     },
     environments: {
