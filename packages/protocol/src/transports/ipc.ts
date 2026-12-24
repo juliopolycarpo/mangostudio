@@ -117,7 +117,7 @@ export async function listenIpc(
       socket.destroy();
     }, FIRST_HELLO_TIMEOUT_MS);
     deadline.unref();
-    const offHello = port.onFrame((frame) => {
+    const offHello = handle.observeFrames((frame) => {
       if (frame.type === 'hello') {
         clearTimeout(deadline);
         offHello();

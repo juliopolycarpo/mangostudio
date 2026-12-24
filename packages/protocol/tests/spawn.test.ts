@@ -513,6 +513,28 @@ describe('spawn launcher', () => {
     await peer.terminate();
   });
 
+  it('holds the hello, the close frame and the closure of a child nobody listens to yet', async () => {
+    const recording = new RecordingSpawn();
+    const peer = spawnPort({ argv: ['runtime'] }, recording.spawn);
+    recording.child.stdout.emit(
+      'data',
+      Buffer.from(
+        '{"type":"hello","protocol":{"major":1,"minor":0},"peer":{"name":"early","version":"0","role":"tool"},"capabilities":{}}\n{"type":"close","code":4000}\n'
+      )
+    );
+    // The launcher acts on the close frame by itself, owner or no owner.
+    await waitFor(() => recording.child.stdin.writableEnded, 1000);
+
+    const order: string[] = [];
+    peer.port.onFrame((frame) => order.push(frame.type));
+    peer.port.onClosed((closure) => order.push(`closure:${closure.kind}`));
+    await Promise.resolve();
+
+    expect(order).toEqual(['hello', 'close', 'closure:closed']);
+    recording.child.emit('exit', 0, null);
+    await peer.terminate();
+  });
+
   it('resolves exited once, however often terminate is called', async () => {
     const peer = spawnPort({ argv: [BUN, ECHO_CHILD] });
     const session = new Session(peer.port, { peer: CONFORMANCE_A, livenessIntervalMs: false });

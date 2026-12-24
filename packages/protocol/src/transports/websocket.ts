@@ -16,9 +16,9 @@ import { CLOSE_CODES, closeCodeForCodecError, isCloseCode } from '../close';
 import { type ChunkOptions, ChunkReassembler, encodeChunks } from '../codec/chunk';
 import { resolveFrameLimit } from '../codec/ndjson';
 import { CodecError } from '../errors';
-import { Listeners } from '../listeners';
 import type { Port, PortClosure } from '../port';
 import type { Frame } from '../schemas/frames';
+import { PortDelivery } from './port-delivery';
 
 /** The subprotocol a Mango Protocol 1 dialler offers and an acceptor selects. */
 export const WEBSOCKET_SUBPROTOCOL = 'mango.v1' as const;
@@ -177,30 +177,18 @@ class WebSocketPort implements Port {
   readonly #chunkOptions: ChunkOptions;
   readonly #sendCloseFrame: boolean;
   readonly #reassembler: ChunkReassembler;
-  readonly #frames = new Listeners<Frame>();
-  readonly #closed = new Listeners<PortClosure>();
+  readonly #delivery: PortDelivery;
   /** Chunks accepted from `send` that the socket has not taken yet, in order. */
   #queue: Uint8Array[] = [];
   #queuedBytes = 0;
-  /**
-   * Frames decoded before anyone subscribed. The socket is listening from the
-   * moment it exists, and the peer sends its `hello` as soon as the upgrade
-   * completes, so a frame can be ready before the session is constructed.
-   */
-  #arrivals: Frame[] = [];
-  #flushScheduled = false;
   #paused = false;
   #open = true;
-  #ownerClosed = false;
-  #reported = false;
-  /** A closure raised before anyone subscribed; held rather than dropped. */
-  #pendingClosure: PortClosure | undefined;
-  #closureScheduled = false;
   #closeCode: number | undefined;
 
   constructor(sink: WebSocketSink, options: WebSocketPortOptions) {
     this.#sink = sink;
     this.maxFrameBytes = resolveFrameLimit(options);
+    this.#delivery = new PortDelivery(this.maxFrameBytes);
     this.#chunkOptions = {
       maxFrameBytes: this.maxFrameBytes,
       ...(options.maxMessageBytes !== undefined
@@ -221,22 +209,21 @@ class WebSocketPort implements Port {
   }
 
   onFrame(listener: (frame: Frame) => void): () => void {
-    const detach = this.#frames.add(listener);
-    this.#scheduleArrivals();
-    return detach;
+    return this.#delivery.onFrame(listener);
   }
 
   onClosed(listener: (closure: PortClosure) => void): () => void {
-    const detach = this.#closed.add(listener);
-    this.#scheduleClosure();
-    return detach;
+    return this.#delivery.onClosed(listener);
   }
 
   close(code: number, reason?: string): void {
-    if (!this.#open) return;
-    // Set first: a farewell the socket drops must not report a closure the
-    // owner already knows about.
-    this.#ownerClosed = true;
+    if (!this.#open) {
+      this.#delivery.discardFrames();
+      return;
+    }
+    // First: a farewell the socket drops must not report a closure the owner
+    // already knows about.
+    this.#delivery.dispose();
     if (this.#sendCloseFrame) this.#sendFarewell(code, reason);
     if (!this.#open) return;
     this.#shutdown(code);
@@ -251,14 +238,13 @@ class WebSocketPort implements Port {
    *
    * Unlike `close()`, the closure here is not one the caller already knows
    * about — this runs inside `createWebSocketPort`, before the caller has
-   * the handle back — so `#ownerClosed` stays false and `#report` holds the
-   * closure until somebody subscribes, the way `#arrivals` holds a frame
-   * that arrived before anyone was listening for frames.
+   * the handle back — so the closure goes to `PortDelivery`, which holds it
+   * until somebody subscribes.
    */
   refuseOrigin(): void {
     this.#shutdown(CLOSE_CODES.FORBIDDEN);
     this.#sink.close(CLOSE_CODES.FORBIDDEN, 'origin not allowed');
-    this.#report({
+    this.#delivery.end({
       kind: 'closed',
       code: CLOSE_CODES.FORBIDDEN,
       reason: 'origin not allowed',
@@ -285,7 +271,9 @@ class WebSocketPort implements Port {
       this.#failReceive(asCodecError(error));
       return;
     }
-    if (frame !== null) this.#deliver(frame);
+    if (frame !== null && !this.#delivery.deliver(frame)) {
+      this.#failStream(this.#delivery.overflowReason);
+    }
   }
 
   /** Backpressure cleared: the queue may move again. */
@@ -299,10 +287,10 @@ class WebSocketPort implements Port {
   receiveClose(code: number, reason?: string): void {
     this.#shutdown(code);
     if (!isCloseCode(code)) {
-      this.#report({ kind: 'closed' });
+      this.#delivery.end({ kind: 'closed' });
       return;
     }
-    this.#report({
+    this.#delivery.end({
       kind: 'closed',
       code,
       ...(reason !== undefined && reason !== '' ? { reason } : {}),
@@ -312,34 +300,7 @@ class WebSocketPort implements Port {
   /** The socket failed. WHATWG never precedes a clean 4xxx close with an error. */
   receiveError(error: Error): void {
     this.#shutdown();
-    this.#report({ kind: 'closed', reason: error.message });
-  }
-
-  /**
-   * Emits one frame, or holds it until someone subscribes. Once a frame is
-   * waiting every later one queues behind it, so order survives the wait.
-   */
-  #deliver(frame: Frame): void {
-    if (this.#frames.size > 0 && this.#arrivals.length === 0) {
-      this.#frames.emit(frame);
-      return;
-    }
-    this.#arrivals.push(frame);
-    this.#scheduleArrivals();
-  }
-
-  /** Drains on a microtask, never inside `onFrame`: a subscriber may still be constructing. */
-  #scheduleArrivals(): void {
-    if (this.#flushScheduled || this.#frames.size === 0 || this.#arrivals.length === 0) return;
-    this.#flushScheduled = true;
-    queueMicrotask(() => {
-      this.#flushScheduled = false;
-      while (this.#frames.size > 0) {
-        const frame = this.#arrivals.shift();
-        if (frame === undefined) return;
-        this.#frames.emit(frame);
-      }
-    });
+    this.#delivery.end({ kind: 'closed', reason: error.message });
   }
 
   /** Appends one frame's chunks and pushes as many as the socket will take. */
@@ -357,7 +318,7 @@ class WebSocketPort implements Port {
       if (message === undefined) return;
       const outcome = this.#sink.send(message) ?? 'sent';
       if (outcome === 'dropped') {
-        this.#failSend(
+        this.#failStream(
           `the socket dropped a ${message.byteLength}-byte chunk; expected it to be sent or buffered`
         );
         return;
@@ -370,7 +331,7 @@ class WebSocketPort implements Port {
       }
     }
     if (this.#paused && this.#queuedBytes > this.maxFrameBytes) {
-      this.#failSend(
+      this.#failStream(
         `the send queue holds ${this.#queuedBytes} bytes while the socket is not draining; expected at most ${this.maxFrameBytes}`
       );
     }
@@ -392,14 +353,15 @@ class WebSocketPort implements Port {
   }
 
   /**
-   * A send the stream cannot recover from: close with `4400` and say so
-   * (§ Backpressure). The closure is reported before the socket is closed,
-   * because a socket whose `close` calls its own close handler synchronously
-   * would otherwise claim the one closure with a plain `closed`.
+   * A queue the stream cannot recover from, outgoing (§ Backpressure) or held
+   * for a listener that never came: close with `4400` and say so. The closure
+   * is reported before the socket is closed, because a socket whose `close`
+   * calls its own close handler synchronously would otherwise claim the one
+   * closure with a plain `closed`.
    */
-  #failSend(reason: string): void {
+  #failStream(reason: string): void {
     this.#shutdown(CLOSE_CODES.PROTOCOL_ERROR);
-    this.#report({ kind: 'closed', code: CLOSE_CODES.PROTOCOL_ERROR, reason });
+    this.#delivery.end({ kind: 'closed', code: CLOSE_CODES.PROTOCOL_ERROR, reason });
     this.#sink.close(CLOSE_CODES.PROTOCOL_ERROR, clampCloseReason(reason));
   }
 
@@ -407,7 +369,7 @@ class WebSocketPort implements Port {
   #failReceive(error: CodecError): void {
     const code = closeCodeForCodecError(error);
     this.#shutdown(code);
-    this.#report({ kind: 'protocol-error', error, code });
+    this.#delivery.end({ kind: 'protocol-error', error, code });
     this.#sink.close(code, clampCloseReason(error.message));
   }
 
@@ -417,49 +379,8 @@ class WebSocketPort implements Port {
     this.#paused = false;
     this.#queue = [];
     this.#queuedBytes = 0;
-    this.#arrivals = [];
     this.#closeCode = code;
     this.#reassembler.reset();
-    this.#frames.clear();
-  }
-
-  /**
-   * Delivers a held closure once there is somebody to deliver it to, on a
-   * microtask rather than inside `onClosed`, because a subscriber adding
-   * itself from a constructor is not finished being built yet.
-   */
-  #scheduleClosure(): void {
-    if (this.#closureScheduled || this.#pendingClosure === undefined) return;
-    if (this.#closed.size === 0) return;
-    this.#closureScheduled = true;
-    queueMicrotask(() => {
-      this.#closureScheduled = false;
-      const closure = this.#pendingClosure;
-      if (closure === undefined) return;
-      this.#pendingClosure = undefined;
-      this.#report(closure);
-    });
-  }
-
-  /**
-   * At most one closure, and never for a close this side asked for.
-   *
-   * A closure raised before anyone subscribed is held rather than dropped:
-   * the socket is closing from the moment it exists, so a refused upgrade or
-   * a peer that hangs up can close it before the `Session` is constructed,
-   * and a listener attached afterwards must still learn why. Only the first
-   * such closure is kept — it is the one that ended the port.
-   */
-  #report(closure: PortClosure): void {
-    if (this.#reported || this.#ownerClosed) return;
-    if (this.#closed.size === 0) {
-      this.#pendingClosure ??= closure;
-      return;
-    }
-    this.#reported = true;
-    this.#pendingClosure = undefined;
-    this.#closed.emit(closure);
-    this.#closed.clear();
   }
 
   #state(): string {

@@ -379,6 +379,33 @@ describe('createWebSocketPort', () => {
     expect(frames).toEqual([{ type: 'ping' }, { type: 'pong' }]);
   });
 
+  it('keeps held frames when the socket closes, and puts the closure behind them', async () => {
+    const sender = harness();
+    sender.handle.port.send({ type: 'ping' });
+
+    const receiver = createWebSocketPort(new FakeWebSocketSink());
+    for (const message of sender.sink.sent) receiver.onMessage(message);
+    receiver.onClose(4000, 'released');
+    const order: string[] = [];
+    receiver.port.onFrame((frame) => order.push(frame.type));
+    receiver.port.onClosed((closure) => order.push(`closure:${closure.code}`));
+    await Promise.resolve();
+
+    expect(order).toEqual(['ping', 'closure:4000']);
+  });
+
+  it('closes with 4400 when more than one frame limit waits for a listener', () => {
+    const sender = harness();
+    for (let sent = 0; sent < 300; sent++) sender.handle.port.send({ type: 'ping' });
+
+    const sink = new FakeWebSocketSink();
+    const receiver = createWebSocketPort(sink, { maxFrameBytes: 4096 });
+    for (const message of sender.sink.sent) receiver.onMessage(message);
+
+    expect(sink.closes).toHaveLength(1);
+    expect(sink.closes[0]).toMatchObject({ code: 4400 });
+  });
+
   it('exposes the frame limit it decodes under', () => {
     expect(harness().handle.port.maxFrameBytes).toBe(16 * 1024 * 1024);
     expect(harness({ maxFrameBytes: 8192 }).handle.port.maxFrameBytes).toBe(8192);
