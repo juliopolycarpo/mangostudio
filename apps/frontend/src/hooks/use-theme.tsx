@@ -1,9 +1,18 @@
 import type { ReactNode } from 'react';
-import { createContext, use, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import type { CodeThemeId } from '@/lib/code-themes';
 
 const STORAGE_KEY = 'mango-studio-theme';
+const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export interface CodeThemeConfig {
   mode: 'manual' | 'auto';
@@ -67,13 +76,21 @@ function readStoredConfig(): ThemeConfig {
   return DEFAULT_CONFIG;
 }
 
+// Followed whatever the chosen theme is. Followed only under "System", a change made
+// while a fixed theme was on would be missed, and choosing "System" would then apply
+// the preference from before it.
+function subscribeToSystemTheme(onChange: () => void): () => void {
+  const query = window.matchMedia(SYSTEM_DARK_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
+const readSystemIsDark = () => window.matchMedia(SYSTEM_DARK_QUERY).matches;
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   // Initialize synchronously from localStorage to avoid a flash on mount.
   const [config, setConfig] = useState<ThemeConfig>(readStoredConfig);
-  // Track OS preference separately so system theme reacts to OS changes.
-  const [systemIsDark, setSystemIsDark] = useState<boolean>(
-    () => window.matchMedia('(prefers-color-scheme: dark)').matches
-  );
+  const systemIsDark = useSyncExternalStore(subscribeToSystemTheme, readSystemIsDark);
 
   // resolvedTheme is purely derived — never stored as independent state.
   const resolvedTheme = useMemo<ResolvedTheme>(
@@ -97,16 +114,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.fontSize = config.fontSize;
     document.documentElement.dataset.chatDensity = config.chatDensity;
   }, [config, resolvedTheme]);
-
-  // Listen for OS preference changes when using 'system' theme.
-  useEffect(() => {
-    if (config.appTheme !== 'system') return;
-
-    const mql = window.matchMedia('(prefers-color-scheme: dark)');
-    const handler = () => setSystemIsDark(mql.matches);
-    mql.addEventListener('change', handler);
-    return () => mql.removeEventListener('change', handler);
-  }, [config.appTheme]);
 
   const applyPatch = useCallback((patch: Partial<ThemeConfig>) => {
     setConfig((prev) => ({ ...prev, ...patch }));
