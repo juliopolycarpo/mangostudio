@@ -153,17 +153,17 @@ const CRASH_LOG_MARKERS = [/oh no: Bun has crashed/, /panic\(main thread\)/];
 // than a tail slice: a full panic dump (version, features, stack) can trail
 // the summary by well over 200 lines.
 //
-// The shapes themselves live in scripts/lib/log-lines.ts, shared with the
-// qa-gate parser. What belongs here is what this scan does with them: a count
+// The shapes themselves live in scripts/lib/log-lines.ts, shared with native
+// qualification. What belongs here is what this scan does with them: a count
 // only counts above zero, because Bun always prints a ` 0 fail` line on a clean
 // run, and reading that zero as a finding turned a green shared-lane run into
 // a reported exit 1 (verified live).
 //
 // The same scan must keep Bun's unhandled-error signal. An error raised
 // between tests prints `# Unhandled error between tests` and a `N error(s)`
-// summary with no failing testcase — `scripts/qa-gate/unhandled-errors.ts`
-// exists because JUnit reports `failures="0"` for that run. Without these
-// shapes, a crash after only that signal leaves `failuresSeen` false and a
+// summary beside ` 0 fail`. The JUnit report counts it, but an attempt that hung
+// or crashed never wrote one, so the log is all that is left of it. Without
+// these shapes, a crash after only that signal leaves `failuresSeen` false and a
 // clean retry reports green over the ordering finding. Each summary has a
 // redundant detector that survives a truncated run: inline `(fail)` for
 // failures, the block heading for unhandled errors.
@@ -218,7 +218,7 @@ const isCrash = (attempt: AttemptResult, logText: string): boolean =>
  */
 const hasFailure = (logText: string): boolean =>
   logText.split('\n').some((rawLine) => {
-    const { body } = normalizeLogLine(rawLine);
+    const body = normalizeLogLine(rawLine);
     return (
       isInlineFailure(body) ||
       isPositive(failSummaryCount(body)) ||
@@ -363,8 +363,8 @@ const runAttempt = async (options: WatchdogOptions): Promise<AttemptResult> => {
   const [executable, ...args] = options.command;
   if (!executable) throw new Error('Watchdog needs a command after --');
 
-  // Truncated per attempt, not appended: the file feeds the unhandled-error
-  // extraction and the failure artifact, and both describe the final attempt.
+  // Truncated per attempt, not appended: the file is the failure artifact and
+  // describes the final attempt.
   // `observe` retains earlier findings separately. Every attempt is still
   // streamed to stdout, so the job log keeps the full history.
   const log = createWriteStream(options.logFile, { flags: 'w' });
@@ -495,9 +495,8 @@ const runAttempt = async (options: WatchdogOptions): Promise<AttemptResult> => {
     clearTimeout(timer);
     // `end()` only queues the flush, and the CLI below finishes with
     // `process.exit()`, which does not drain a pending stream. The log feeds
-    // the unhandled-error extraction and the failure artifact — and its last
-    // line is what names the file that wedged — so wait for the bytes to
-    // land. Bounded, because a stream that already errored never emits
+    // `hasFailure` and the failure artifact, and its last line names the file
+    // that wedged, so wait for the bytes to land. Bounded, because a stream that already errored never emits
     // `finish` and this must not become a second way to hang.
     log.end();
     await Promise.race([once(log, 'finish').catch(() => undefined), sleep(5000)]);

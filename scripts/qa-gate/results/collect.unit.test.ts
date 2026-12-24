@@ -217,12 +217,10 @@ describe('collectLaneOutcomes', () => {
 });
 
 describe('suiteMeasurement', () => {
-  const noErrors = { errors: 0, headlines: [] };
-
   it('is measured only when every lane is', async () => {
     const { outcomes } = await collect(cleanRun());
 
-    const suite = suiteMeasurement(buildTestSuiteStats(outcomes, noErrors, 0, 60), outcomes);
+    const suite = suiteMeasurement(buildTestSuiteStats(outcomes, 0, 60), outcomes);
 
     expect(suite.state).toBe('measured');
   });
@@ -232,7 +230,7 @@ describe('suiteMeasurement', () => {
     delete files[`shards/test-shard-3/${SHARDED[0].junitPath}`];
     const { outcomes } = await collect(files);
 
-    const suite = suiteMeasurement(buildTestSuiteStats(outcomes, noErrors, 0, 60), outcomes);
+    const suite = suiteMeasurement(buildTestSuiteStats(outcomes, 0, 60), outcomes);
 
     expect(suite.state).toBe('partial');
     expect('reasons' in suite && suite.reasons.join('\n')).toContain(SHARDED[0].id);
@@ -244,7 +242,7 @@ describe('suiteMeasurement', () => {
     );
     const { outcomes } = await collect(files);
 
-    const stats = buildTestSuiteStats(outcomes, noErrors, 0, 60);
+    const stats = buildTestSuiteStats(outcomes, 0, 60);
 
     expect(stats.parseMiss).toBe(true);
     expect(suiteMeasurement(stats, outcomes).state).toBe('partial');

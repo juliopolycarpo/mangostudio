@@ -16,26 +16,21 @@ const ESC = String.fromCharCode(27);
 const FIXTURES = join(import.meta.dir, '../qa-gate/testing/fixtures');
 
 const bodiesOf = async (fixture: string): Promise<string[]> =>
-  (await Bun.file(join(FIXTURES, fixture)).text())
-    .split('\n')
-    .map((rawLine) => normalizeLogLine(rawLine).body);
+  (await Bun.file(join(FIXTURES, fixture)).text()).split('\n').map(normalizeLogLine);
 
 describe('normalizeLogLine', () => {
   // The shape a direct `bun test` writes: no prefix, and Bun's summary lines
   // carry a leading space that every scanner would otherwise have to anchor
   // around.
-  it('trims an unprefixed Bun line and reports no task key', () => {
-    expect(normalizeLogLine(' 2 fail')).toEqual({ taskKey: '', body: '2 fail' });
+  it('trims an unprefixed Bun line', () => {
+    expect(normalizeLogLine(' 2 fail')).toBe('2 fail');
   });
 
   // The shape `bun run test` writes: turbo `--ui=stream` prefixes every line,
   // so a scanner anchored on `^` sees the prefix, not Bun's output. This is
   // the whole reason the module exists.
-  it('strips a turbo task prefix and hands back the task key', () => {
-    expect(normalizeLogLine('@mangostudio/api:test:  2 fail')).toEqual({
-      taskKey: '@mangostudio/api:test',
-      body: '2 fail',
-    });
+  it('strips a turbo task prefix', () => {
+    expect(normalizeLogLine('@mangostudio/api:test:  2 fail')).toBe('2 fail');
   });
 
   // The root package is `//`, not `@scope/pkg`, and its task name itself
@@ -43,33 +38,27 @@ describe('normalizeLogLine', () => {
   // on turbo 2.10.8, which prefixes with `//:test:scripts: `. (`//#test:scripts`
   // is the task *id*; it is not what reaches the log.)
   it('recognises the root-package task prefix', () => {
-    expect(normalizeLogLine('//:test:scripts: (fail) a [0.37ms]')).toEqual({
-      taskKey: '//:test:scripts',
-      body: '(fail) a [0.37ms]',
-    });
+    expect(normalizeLogLine('//:test:scripts: (fail) a [0.37ms]')).toBe('(fail) a [0.37ms]');
   });
 
   it('removes ANSI colour codes', () => {
-    expect(normalizeLogLine(`${ESC}[31m(fail)${ESC}[0m a`).body).toBe('(fail) a');
+    expect(normalizeLogLine(`${ESC}[31m(fail)${ESC}[0m a`)).toBe('(fail) a');
   });
 
   // A log captured on Windows, or through a pipe that translated newlines,
   // ends every line with CR — which would defeat an `$`-anchored scan.
   it('drops a trailing carriage return', () => {
-    expect(normalizeLogLine(' 1 fail\r').body).toBe('1 fail');
+    expect(normalizeLogLine(' 1 fail\r')).toBe('1 fail');
   });
 
   // A line that merely contains a colon is not a turbo prefix; treating it as
   // one would eat the start of Bun's own output.
   it('leaves a line that only looks prefixed alone', () => {
-    expect(normalizeLogLine('error: something: went wrong')).toEqual({
-      taskKey: '',
-      body: 'error: something: went wrong',
-    });
+    expect(normalizeLogLine('error: something: went wrong')).toBe('error: something: went wrong');
   });
 
-  it('returns an empty body for a blank line', () => {
-    expect(normalizeLogLine('   ')).toEqual({ taskKey: '', body: '' });
+  it('returns an empty string for a blank line', () => {
+    expect(normalizeLogLine('   ')).toBe('');
   });
 });
 
@@ -113,7 +102,7 @@ describe('failSummaryCount', () => {
 
   it('reads a non-zero summary, with or without the turbo prefix', () => {
     expect(failSummaryCount('2 fail')).toBe(2);
-    expect(failSummaryCount(normalizeLogLine('@mangostudio/api:test:  3 fail').body)).toBe(3);
+    expect(failSummaryCount(normalizeLogLine('@mangostudio/api:test:  3 fail'))).toBe(3);
   });
 
   it('ignores a number-led line that is not the summary', () => {
@@ -148,7 +137,7 @@ describe('the shapes against real Bun output', () => {
 
     expect(bodies.filter(isUnhandledErrorHeading)).toHaveLength(1);
     expect(bodies.map(unhandledErrorCount).filter((count) => count !== null)).toEqual([1]);
-    // JUnit reads this run as failures="0", and so does its fail summary.
+    // The fail summary alone reads this run as clean.
     expect(bodies.map(failSummaryCount).filter((count) => count !== null)).toEqual([0]);
     expect(bodies.some(isInlineFailure)).toBe(false);
   });

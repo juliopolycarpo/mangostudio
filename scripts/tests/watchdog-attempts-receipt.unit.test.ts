@@ -75,7 +75,7 @@ describe('shard-meta attempts', () => {
       );
       const output = `${child.stdout.toString()}\n${child.stderr.toString()}`
         .split('\n')
-        .map((line) => normalizeLogLine(line).body)
+        .map(normalizeLogLine)
         .join('\n');
       expect(child.exitCode, `expected nested fixture exit: 0 | received: ${output}`).toBe(0);
       expect(output, 'expected nested retained-findings fixture: executed and passed').toContain(

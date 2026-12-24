@@ -334,9 +334,9 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
 - `collect-test-metrics.ts` — emit the test fragment (suite outcome, duration,
   failure counts and error headlines, coverage summaries) in the Test workflow's
   merge job, from the JUnit reports and coverage all shards produced.
-- `junit-results.ts` — parse `<testcase>` outcomes out of a JUnit report and say
-  whether the report is demonstrably whole. Replaced 269 lines of runner-log
-  regex.
+- `junit-results.ts` — parse `<testcase>` outcomes out of a JUnit report, count
+  unhandled errors apart from failed tests, and say whether the report is
+  demonstrably whole. The merge fails on a missing or cut-off one.
 - `results/` — fold each lane's reports and process receipts across the expected
   job set into one measurement per lane: `partial` for a lost, cut-off or
   timed-out job, `unavailable` for nothing readable, retries deduplicated by
@@ -359,11 +359,6 @@ unprivileged inside CI (`ci.yml`); publishing runs in the trusted
   test starts failing and verifies that the explicit input invalidates it.
 - `policy/` — the verdict as a pure function (`pass` / `fail` / `incomplete`)
   with a truth-table test; `render/verdict.ts` only words it.
-- `unhandled-errors.ts` — the one signal JUnit cannot carry, for either runner:
-  Vitest's reporter never receives the run's unhandled errors, and Bun's
-  between-tests block never reaches its report either. Each shard extracts both
-  from its own log. A missing log exits 1 naming the path; the merge treats a
-  missing, empty or malformed report as an unknown count, never zero.
 - `merge-lcov-shards.ts` — merge per-shard Bun LCOV. Not a concatenation and not
   a union; see `docs/reference/testing.md` for why the naive merge reports a
   coverage regression that did not happen. Order-independent, and it fails

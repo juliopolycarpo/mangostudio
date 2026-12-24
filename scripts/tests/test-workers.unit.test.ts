@@ -1038,6 +1038,21 @@ describe('formatLaneSummary', () => {
     expect(lines.filter((line) => line.startsWith('FAILED '))).toHaveLength(2);
   });
 
+  it('counts an unhandled error apart from the failed tests, and fails the lane on it', async () => {
+    const xml =
+      '<testsuites tests="2"><testcase name="ok" file="a.test.ts" line="1"/>' +
+      '<testcase name="(unhandled error)" file="a.test.ts"><failure message="boom"/></testcase></testsuites>';
+    const disk = new FakeReportDisk();
+    const verdict = await judgeFakeLane(fakeLane(1, 1), 1, writingWorker(xml, disk), disk);
+
+    expect(verdict.failures).toContain(
+      'api-unit exited 0 with failing cases | expected: 0 failed cases | received: 1'
+    );
+    expect(formatLaneSummary('api-unit', verdict, 1_000)[0]).toContain(
+      '2 cases (1 passed, 0 skipped, 0 failed, 1 unhandled errors)'
+    );
+  });
+
   it('names a lane that ran as one process by its id alone', async () => {
     const lane = fakeLane(4, 2);
     const disk = new FakeReportDisk();

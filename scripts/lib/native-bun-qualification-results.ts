@@ -1,7 +1,7 @@
 import { cp, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
-import { type JunitCounts, parseJunitXml } from './junit-report';
+import { type JunitCase, type JunitCounts, parseJunitXml } from './junit-report';
 import { isUnhandledErrorHeading, unhandledErrorCount } from './log-lines';
 
 export interface NativeTestLane {
@@ -19,7 +19,7 @@ interface NativeCaseRecord {
   readonly line: number;
   readonly file: string | null;
   readonly name: string;
-  readonly outcome: 'passed' | 'failed' | 'skipped' | 'todo';
+  readonly outcome: JunitCase['outcome'];
 }
 
 export interface NativeLaneResult {
@@ -294,8 +294,8 @@ function recordLine(lane: MutableLane, body: string, line: number, cwd: string):
 }
 
 /**
- * Whether a normalized lane line proves the run raised an error that JUnit and the
- * `Ran N tests` summary would not show. The heading and count shapes belong to
+ * Whether a normalized lane line proves the run raised an error that the
+ * `Ran N tests` summary would not show (lanes without a report have only the log). The heading and count shapes belong to
  * `log-lines.ts`; a ` 0 errors` line is not an error, so the count must be positive.
  * The crash markers are Bun process failures with no shared shape yet.
  * // Usage: isLaneErrorLine('2 errors') // → true
@@ -351,6 +351,7 @@ export function parseNativeTestLog(
       if (!report || report.truncated || report.tests === 0)
         errors.push(`Missing, empty, or truncated ${spec.id} worker JUnit`);
       if (report && report.failed > 0) errors.push(`${report.failed} failing ${spec.id} testcases`);
+      if (report && report.errors > 0) errors.push(`${report.errors} unhandled ${spec.id} errors`);
       // Fixtures printed by root tooling tests are not root suite failures.
       const cases = (report?.cases ?? []).map((testCase) => ({
         line: 0,

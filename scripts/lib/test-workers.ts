@@ -670,6 +670,8 @@ export interface LaneVerdict {
     readonly cases: number;
     readonly passed: number;
     readonly failed: number;
+    /** Unhandled errors; never counted in `failed`. */
+    readonly errors: number;
     readonly skipped: number;
     readonly todo: number;
   };
@@ -768,8 +770,9 @@ function readWorkerReport(
 function caseProblems(report: ReadReport): string[] {
   const { run, counts } = report;
   if (run.exit?.exitCode !== 0) return [];
-  if (counts.failed > 0) {
-    return [problem(run, 'exited 0 with failing cases', '0 failed cases', String(counts.failed))];
+  const failing = counts.failed + counts.errors;
+  if (failing > 0) {
+    return [problem(run, 'exited 0 with failing cases', '0 failed cases', String(failing))];
   }
   if (counts.tests === 0) {
     return [problem(run, 'ran green but reported no cases', 'at least 1 case', '0')];
@@ -863,6 +866,7 @@ export function judgeWorkers(input: JudgeInput): LaneVerdict {
       cases: sum((counts) => counts.tests),
       passed: sum((counts) => counts.passed),
       failed: sum((counts) => counts.failed),
+      errors: sum((counts) => counts.errors),
       skipped: sum((counts) => counts.skipped),
       todo: sum((counts) => counts.todo),
     },
@@ -886,8 +890,9 @@ export function formatLaneSummary(
   const { totals, workers } = verdict;
   const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
   const split = workers.length > 1;
+  const errors = totals.errors > 0 ? `, ${totals.errors} unhandled errors` : '';
   return [
-    `${laneId}: ${split ? `${workers.length} workers, ` : ''}${totals.files} files, ${totals.cases} cases (${totals.passed} passed, ${totals.skipped + totals.todo} skipped, ${totals.failed} failed) in ${seconds(wallMs)}`,
+    `${laneId}: ${split ? `${workers.length} workers, ` : ''}${totals.files} files, ${totals.cases} cases (${totals.passed} passed, ${totals.skipped + totals.todo} skipped, ${totals.failed} failed${errors}) in ${seconds(wallMs)}`,
     ...(split ? workers : []).map(
       (worker) =>
         `  ${worker.name}: ${worker.ended}, ${worker.files} files, ${worker.cases} cases, ${seconds(worker.durationMs)}`

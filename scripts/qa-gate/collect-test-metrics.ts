@@ -1,7 +1,7 @@
 // Emits the test-derived QA metrics fragment after the sharded
 // `bun run test --coverage` fan-out has been merged: per-workspace pass counts
-// from each lane's JUnit report, the run's exit code and wall clock, the
-// unhandled-error headlines JUnit cannot carry, and the coverage summaries from
+// from each lane's JUnit report, its failures and unhandled errors, the run's
+// exit code and wall clock, and the coverage summaries from
 // `.mango/artifacts/coverage/`. collect.ts merges this fragment so the suite
 // never runs twice for one report.
 //
@@ -39,8 +39,6 @@ import { unavailable } from './model/states';
 import { collectLaneOutcomes, laneCells, suiteMeasurement } from './results/collect';
 import { readTextOrNull } from './results/evidence';
 import { type ExpectedJobSet, expectedLocalJobs, expectedShardJobs } from './results/expected-jobs';
-import { isUnhandledErrors } from './unhandled-errors';
-
 const [, , summaryPath, shardsRoot, shardCountArg] = process.argv;
 if (!summaryPath) {
   process.stderr.write(
@@ -58,10 +56,8 @@ const failedSummary = (path: string, received: string): ShardSummary => ({
   shards: 0,
   exitCode: 1,
   durationSeconds: null,
-  // Nothing was read, so the count is unknown: the zero here is a placeholder
-  // and `unhandledErrorsUnavailable` is what keeps it from reading as measured.
-  unhandledErrors: { errors: 0, headlines: [] },
-  unhandledErrorsUnavailable: {
+  // Keeps the suite `partial`: the merge never said whether every report was whole.
+  reportErrors: {
     'shard-summary': `${path}: expected a shard summary object | received: ${received}`,
   },
 });
@@ -86,9 +82,7 @@ const isShardSummary = (value: unknown): value is ShardSummary => {
     (summary.shards ?? -1) >= 0 &&
     isReceiptExitCode(summary.exitCode) &&
     (summary.durationSeconds === null || isReceiptDuration(summary.durationSeconds)) &&
-    (summary.unhandledErrors === undefined || isUnhandledErrors(summary.unhandledErrors)) &&
-    (summary.unhandledErrorsUnavailable === undefined ||
-      isReasonMap(summary.unhandledErrorsUnavailable)) &&
+    (summary.reportErrors === undefined || isReasonMap(summary.reportErrors)) &&
     (summary.coverageErrors === undefined || isReasonMap(summary.coverageErrors))
   );
 };
@@ -98,20 +92,9 @@ const readShardSummary = async (path: string): Promise<ShardSummary> => {
   if (!(await file.exists())) return failedSummary(path, 'no such file');
   try {
     const parsed: unknown = await file.json();
-    if (!isShardSummary(parsed)) {
-      return failedSummary(path, JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed));
-    }
-    // A summary with no `unhandledErrors` at all never read the shards' counts.
-    return parsed.unhandledErrors === undefined
-      ? {
-          ...parsed,
-          unhandledErrors: { errors: 0, headlines: [] },
-          unhandledErrorsUnavailable: {
-            ...parsed.unhandledErrorsUnavailable,
-            'shard-summary': `${path}: expected an "unhandledErrors" object | received: none`,
-          },
-        }
-      : parsed;
+    return isShardSummary(parsed)
+      ? parsed
+      : failedSummary(path, JSON.stringify(parsed)?.slice(0, 80) ?? String(parsed));
   } catch {
     return failedSummary(path, 'invalid JSON');
   }
@@ -162,17 +145,12 @@ const collectSuite = async (): Promise<{
     readText: readTextOrNull,
     receiptOverride: shardsRoot ? undefined : { kind: 'read', exitCode },
   });
-  const stats = buildTestSuiteStats(
-    outcomes,
-    summary.unhandledErrors,
-    exitCode,
-    summary.durationSeconds
+  const stats = buildTestSuiteStats(outcomes, exitCode, summary.durationSeconds);
+  // A report the merge could not read makes the failure and error counts lower bounds.
+  const reportErrors = Object.entries(summary.reportErrors ?? {}).map(
+    ([source, reason]) => `test report unavailable (${source}): ${reason}`
   );
-  // A shard whose unhandled-error count is unknown makes `errors` a lower bound.
-  const unknownCounts = Object.entries(summary.unhandledErrorsUnavailable ?? {}).map(
-    ([shard, reason]) => `unhandled-error count unknown (${shard}): ${reason}`
-  );
-  return { outcomes, suite: suiteMeasurement(stats, outcomes, unknownCounts) };
+  return { outcomes, suite: suiteMeasurement(stats, outcomes, reportErrors) };
 };
 
 // A workspace the shard merge could not assemble is unavailable with the
