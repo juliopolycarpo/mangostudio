@@ -294,8 +294,12 @@ cargo +nightly fuzz run --features tokio session_frames -- -max_total_time=60
 ```
 
 A nightly [`protocol-fuzz.yml`](../../.github/workflows/protocol-fuzz.yml) workflow runs all six
-targets for five minutes each and uploads their corpus and any crashing input as build artifacts;
-trigger it manually from the Actions tab
+targets for five minutes each and uploads their corpus and any crashing input as build artifacts.
+Each target starts from the corpus that the last run on `main` uploaded
+(`scripts/ci/restore-fuzz-corpus.ts`), and `cargo fuzz cmin` then drops the inputs that add no
+coverage, so the corpus grows with coverage and not with time. The artifacts last 14 days: after a
+longer pause a target starts from an empty corpus. A failed scheduled run opens or updates
+[one tracking issue](../reference/ci.md#scheduled-run-tracking-issues). Trigger it manually from the Actions tab
 (`workflow_dispatch`) to check a change before waiting for the schedule. It is deliberately not
 part of `ci.yml`'s `gate` job: a fuzz run's pass/fail is about coverage found that run, not a
 merge gate.
