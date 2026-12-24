@@ -354,6 +354,15 @@ interface HashedInstance {
   readonly value: CachedInstanceHash;
 }
 
+/**
+ * The memo key of an instance: its path, and everything {@link describeInstance}
+ * goes by. One file can be read under several slugs (a link beside its target,
+ * or Claude's hooks and settings) and each has its own title and validity.
+ */
+function memoKey({ kind, format }: LocationDefinition, slug: string, path: string): string {
+  return [kind, format, slug, path].join('\0');
+}
+
 async function hashFile(
   location: LocationDefinition,
   slug: string,
@@ -364,7 +373,7 @@ async function hashFile(
 ): Promise<HashedInstance> {
   const fingerprint = `${path}\0${metadata.size}\0${metadata.mtimeMs}`;
   const value = await options.cache.getOrComputeInstanceHash(
-    path,
+    memoKey(location, slug, path),
     fingerprint,
     options.force,
     async () => {
@@ -399,7 +408,7 @@ async function hashDirectory(
     rootMetadata.mtimeMs
   );
   const value = await options.cache.getOrComputeInstanceHash(
-    path,
+    memoKey(location, slug, path),
     fingerprint,
     options.force,
     async () => {
