@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { runProductionBrowserSmoke } from '../browser-production';
 import { ROOT_DIR } from '../lib/config';
 import type { runCommand, RunResult } from '../lib/exec';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { parseSmokeWorkflow, smokeStepTimeout } from './support/smoke-workflows';
+
+const makeDir = useScratchDirs();
 
 describe('hosted production browser regressions', () => {
   test('requires independent development and production browser outcomes', () => {
@@ -42,6 +47,25 @@ describe('hosted production browser regressions', () => {
     expect(production && smokeStepTimeout(production, {})).toBe(10);
     expect(development && smokeStepTimeout(development, {})).toBe(10);
     expect(job?.['timeout-minutes']).toBe(25);
+  });
+
+  test.each([
+    { log: '  3 passed (4.0s)\n  12 passed (1.2m)\n', line: '- 12 passed (1.2m)' },
+    { log: '  2 skipped\n', line: '- run log did not include a pass summary' },
+  ])('a green run writes its summary: $line', ({ log, line }) => {
+    const { jobs } = parseSmokeWorkflow(readText('.github/workflows/browser-smoke.yml'));
+    const step = jobs['browser-smoke']?.steps?.find(({ name }) => name === 'Smoke summary');
+    const directory = makeDir('browser-smoke-summary-');
+    writeFileSync(join(directory, 'smoke-run.log'), log);
+    // The flags Actions gives `shell: bash`, which the job sets as its default.
+    const child = Bun.spawnSync(
+      ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step?.run ?? 'exit 99'],
+      { cwd: directory, env: { ...process.env, GITHUB_STEP_SUMMARY: 'summary.md' } }
+    );
+    expect(child.exitCode, `Smoke summary step: ${child.stderr.toString()}`).toBe(0);
+    expect(readFileSync(join(directory, 'summary.md'), 'utf8')).toBe(
+      `### Browser smoke\n${line}\n`
+    );
   });
 
   test('keeps per-leg diagnostics distinct', () => {
