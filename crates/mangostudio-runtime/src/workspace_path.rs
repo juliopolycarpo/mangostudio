@@ -2,8 +2,7 @@
 //! [`crate::workspace::resolve_contained_workspace_path`] (containment) or a
 //! plain filesystem check ever sees it.
 //!
-//! Mirrors `apps/shared/src/workspaces/path.ts`'s `resolveWorkspacePath`:
-//! reject an empty (or all-whitespace) input, expand a leading `~` against
+//! In order: reject an empty (or all-whitespace) input, expand a leading `~` against
 //! this account's home directory, reject a relative result when the caller
 //! requires an absolute one, then lexically resolve the remainder against
 //! the current working directory. This is *not* a second containment
@@ -27,10 +26,7 @@ pub enum WorkspacePathError {
     /// This account's home directory (needed to expand `~`, or to resolve a
     /// relative input against the current working directory) could not be
     /// determined or read — an OS-level failure, not a question of the
-    /// input's own shape. `apps/shared/src/workspaces/path.ts` has no
-    /// equivalent case: Node's `os.homedir()` and `path.resolve()` do not
-    /// fail this way in practice, so its reference behaviour has nothing to
-    /// mirror here.
+    /// input's own shape.
     Unavailable(std::io::Error),
 }
 
@@ -48,8 +44,7 @@ impl std::error::Error for WorkspacePathError {}
 
 /// Expands a leading `~` (bare, or followed by `/` or `\`) against this
 /// account's home directory; every other input passes through unchanged.
-/// Mirrors `expandWorkspacePathHome` in `apps/shared/src/workspaces/path.ts`,
-/// including accepting either separator after the tilde.
+/// Either separator is accepted after the tilde on every platform.
 fn expand_home(path: &str) -> Result<PathBuf, WorkspacePathError> {
     if path == "~" {
         return home_dir().map_err(WorkspacePathError::Unavailable);
@@ -64,7 +59,7 @@ fn expand_home(path: &str) -> Result<PathBuf, WorkspacePathError> {
 /// Resolves `path` to a usable, absolute path.
 ///
 /// Trims only to test for emptiness — the returned path is built from the
-/// untrimmed input, matching `path.ts` exactly, so leading or trailing
+/// untrimmed input, so leading or trailing
 /// whitespace that is genuinely part of a path is never silently stripped
 /// (Windows is the one exception: `GetFullPathNameW`, which
 /// `std::path::absolute` calls there, strips trailing whitespace itself,
