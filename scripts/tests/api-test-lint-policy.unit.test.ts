@@ -10,9 +10,9 @@ const API_TEST = 'apps/api/tests/unit/example.test.ts';
 /** `line rule` of each problem the two policies' rules report for `lines`. */
 function restrictedLines(path: string, lines: readonly string[]): string[] {
   const { output } = lintConfiguredSource(path, `${lines.join('\n')}\n`);
-  return [
-    ...output.matchAll(/line="(\d+)" column="\d+" rule="no-restricted-(syntax|properties)"/g),
-  ].map(([, line, rule]) => `${line} ${rule}`);
+  return [...output.matchAll(/ no-restricted-(syntax|properties)\r?\n\s+at .+?:(\d+):\d+/g)].map(
+    ([, rule, line]) => `${line} ${rule}`
+  );
 }
 
 /** What `restrictedLines` returns when every line has one problem of `rule`. */

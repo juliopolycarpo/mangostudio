@@ -18,13 +18,14 @@ export function fixtureChildEnvironment(
 }
 
 /**
- * Markers Bun reads to detect a coding agent. With any of them set,
- * `bun test` prints failures only, so a nested run's `(pass)` lines vanish.
+ * Markers Bun reads to detect a coding agent. With any of them set, `bun test`
+ * prints failures only, so a nested run's `(pass)` lines vanish, and `bun lint`
+ * prints each problem as an XML element.
  */
 export const BUN_AGENT_MARKER_ENV = ['CLAUDECODE', 'REPL_ID', 'AGENT'] as const;
 
 /**
- * Environment for a nested `bun test` whose reporter output a test asserts on:
+ * Environment for a nested `bun test` or `bun lint` whose report a test asserts on:
  * the fixture child environment without the agent markers, so the nested run
  * reports the same lines from a terminal, from CI and from an agent session.
  *
