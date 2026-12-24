@@ -242,15 +242,11 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SOURCES_RESULT: ${{ needs.sources.result }}
-          QUALIFY_RESULT: ${{ needs.qualify.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
           DRY_RUN: ${{ inputs.dry_run }}
           REHEARSE: ${{ inputs.rehearse }}
         run: |
-          # A failed source resolution is a failed run, not a skipped one.
-          verdict="$QUALIFY_RESULT"
-          if [ "$SOURCES_RESULT" != "success" ]; then verdict="$SOURCES_RESULT"; fi
-          args=(report --verdict "$verdict")
+          args=(report --watch native --results "$RESULTS")
           if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
           if [ -n "$REHEARSE" ]; then args+=(--rehearse "$REHEARSE"); fi
           bun scripts/ci/native-platform-watch.ts "${args[@]}"

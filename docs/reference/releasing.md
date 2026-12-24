@@ -1063,8 +1063,8 @@ Deliberate boundaries:
 - A migration/recovery lane against an older database is deferred until a
   checked-in, non-secret fixture policy exists.
 
-Failures rely on the standard failed-scheduled-run notification (no auto-filed
-issues); npm debug logs and doctor JSON reports are uploaded only on failure and
+A failed scheduled run opens or updates [one tracking issue](./ci.md#scheduled-run-tracking-issues);
+npm debug logs and doctor JSON reports are uploaded only on failure and
 retained for 14 days.
 Reproduce a lane locally:
 

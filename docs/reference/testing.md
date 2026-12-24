@@ -1216,7 +1216,8 @@ unisolated lane came to rely on a rotating partition for safety.
 
 It is deliberately not merge-gating. A suite that fails weekly on a different
 seed is a bug report; making it block merges teaches everyone to re-run CI, and
-that habit outlasts the fix. `fail-fast: false` keeps one red lane from
+that habit outlasts the fix. A failed scheduled night opens or updates
+[one tracking issue](./ci.md#scheduled-run-tracking-issues) instead. `fail-fast: false` keeps one red lane from
 cancelling the others' evidence. A failure logs its seed and uploads the run log
 under `randomized-order-<lane>-seed-<n>`, because the order **is** the finding.
 Each job's log opens with the exact command to reproduce its own lane; read what

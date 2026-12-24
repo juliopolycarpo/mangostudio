@@ -544,21 +544,29 @@ CI gates without repeating these full native suites.
 
 A scheduled run (daily, 08:43 UTC) qualifies `main` alone, candidate side only, on all
 three hosts. It is skipped when `main` has not moved since the last successful scheduled
-run (`scripts/ci/native-platform-watch.ts gate`). After the jobs finish, the `report` job,
-the only one with `issues: write`, opens a `type: ci` issue naming the failing jobs and the
-run URL, or comments on the open one rather than opening a second, and closes it with a
-comment on the next green run. A native job that reaches its timeout is reported by Actions
-as `cancelled`, so a cancelled job counts as a failure and is listed; a run cancelled by a
-person skips the report step and leaves the issue alone.
+run (`scripts/ci/native-platform-watch.ts gate`).
 
-Only scheduled runs and rehearsals write the issue; a manual dispatch of the native
-qualification reports nothing, so a branch never leaves an issue behind. `workflow_dispatch`
+### Scheduled run tracking issues
+
+`native-bun-qualification.yml`, `nightly-distribution-health.yml` and
+`randomized-order-nightly.yml` each keep one tracking issue. After the jobs finish, the
+`report` job, the only one with `issues: write`, opens a `type: ci` issue naming the failing
+jobs and the run URL, or comments on the open one rather than opening a second, and closes it
+with a comment on the next green run. A job that reaches its timeout is reported by Actions as
+`cancelled`, so every result except `success` and `skipped` counts as a failure and is listed
+as GitHub wrote it; a run cancelled by a person skips the report step and leaves the issue
+alone.
+
+Only scheduled runs and native rehearsals write an issue; any other manual dispatch reports
+nothing, so a branch never leaves an issue behind. The native qualification's `workflow_dispatch`
 accepts `dry_run` (log the issue action only) and `rehearse` (`failure` or `success`: skip
 the native jobs and report that verdict). A rehearsal on another ref tracks its own issue and
 never touches the one for `main`; on `main` it is refused unless `dry_run` is set.
 
 GitHub disables scheduled workflows in a repository with no activity for 60 days. If the daily
 run stops appearing, re-enable it in the Actions tab.
+
+### Qualify a branch
 
 To qualify a branch after rebasing it, dispatch the workflow at that branch:
 
