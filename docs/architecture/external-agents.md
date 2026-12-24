@@ -540,7 +540,11 @@ The **runtime** attests what it can establish about itself, in
 `-v ~/.claude:/root/.claude` bind mount puts the host's vendor logins inside a container whose uid
 namespace and filesystem both still say "isolated". So the mount table is read and any mount at the
 credential home — or at `~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini` and the XDG equivalents — withdraws
-the attestation. A container whose mount table cannot be read attests nothing.
+the attestation. Symlinks count too: those directories, `~/.claude.json` and the sign-in files inside
+a vendor directory (such as `.credentials.json` or `auth.json`) are checked where they lead as well as
+where they are, so `ln -s /data/claude ~/.claude` on a mounted `/data` withdraws the attestation, and
+so does a link that cannot be followed. Links to anything else in a vendor directory, for example a
+shared `skills` folder, do not. A container whose mount table cannot be read attests nothing.
 
 A runtime newer than the hub may attest a method this table does not list. `runtime.health` reads
 the method as a bounded, URL-safe string, so the report is still accepted and the rest of the
