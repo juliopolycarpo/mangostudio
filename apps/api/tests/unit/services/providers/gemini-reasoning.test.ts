@@ -3,50 +3,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   buildInteractionsThinkingConfig,
   buildTextThinkingConfig,
-  getGeminiFamily,
 } from '../../../../src/services/providers/gemini/reasoning-config';
-
-describe('getGeminiFamily', () => {
-  it('detects gemini-2.5-pro as gemini-2.5', () => {
-    expect(getGeminiFamily('gemini-2.5-pro-preview')).toBe('gemini-2.5');
-  });
-
-  it('detects gemini-2.5-flash as gemini-2.5', () => {
-    expect(getGeminiFamily('gemini-2.5-flash')).toBe('gemini-2.5');
-  });
-
-  it('detects gemini-2.5-flash-lite as gemini-2.5', () => {
-    expect(getGeminiFamily('gemini-2.5-flash-lite')).toBe('gemini-2.5');
-  });
-
-  it('detects gemini-3-pro as gemini-3', () => {
-    expect(getGeminiFamily('gemini-3-pro-preview')).toBe('gemini-3');
-  });
-
-  it('detects gemini-3-flash as gemini-3', () => {
-    expect(getGeminiFamily('gemini-3-flash-preview')).toBe('gemini-3');
-  });
-
-  it('detects gemini-3.1-pro as gemini-3', () => {
-    expect(getGeminiFamily('gemini-3.1-pro')).toBe('gemini-3');
-  });
-
-  it('detects gemini-4-ultra as gemini-3 (forward-compatible)', () => {
-    expect(getGeminiFamily('gemini-4-ultra')).toBe('gemini-3');
-  });
-
-  it('detects gemini-2.0-flash as gemini-legacy', () => {
-    expect(getGeminiFamily('gemini-2.0-flash')).toBe('gemini-legacy');
-  });
-
-  it('detects gemini-1.5-pro as gemini-legacy', () => {
-    expect(getGeminiFamily('gemini-1.5-pro')).toBe('gemini-legacy');
-  });
-
-  it('defaults completely unknown models to gemini-legacy', () => {
-    expect(getGeminiFamily('some-unknown-model')).toBe('gemini-legacy');
-  });
-});
 
 describe('buildTextThinkingConfig', () => {
   describe('Gemini 3 models', () => {
@@ -121,6 +78,39 @@ describe('buildTextThinkingConfig', () => {
     it('returns undefined for gemini-1.5-pro', () => {
       expect(buildTextThinkingConfig('gemini-1.5-pro', false, 'medium')).toBeUndefined();
     });
+  });
+});
+
+describe('the lowest level when thinking is off', () => {
+  // https://ai.google.dev/gemini-api/docs/thinking#thinking-levels
+  it.each([
+    ['gemini-4-carbon', 'low'],
+    ['gemini-4-neon', 'low'],
+    ['gemini-4-hydrogen', 'low'],
+    ['gemini-3.8-flash', 'low'],
+    ['gemini-3.7-flash', 'low'],
+    ['gemini-flash-latest', 'low'],
+    ['gemini-3.1-pro-preview', 'low'],
+    ['gemini-helium', 'minimal'],
+    ['gemini-3.6-flash', 'minimal'],
+    ['gemini-3.5-flash', 'minimal'],
+    ['gemini-3.5-flash-lite', 'minimal'],
+    ['gemini-3.1-flash-lite', 'minimal'],
+    ['gemini-3-flash-preview', 'minimal'],
+    ['gemini-robotics-er-2-preview', 'minimal'],
+  ])('sends %s the level %s', (modelName, level) => {
+    expect(buildTextThinkingConfig(modelName, false, 'high')).toEqual({
+      includeThoughts: false,
+      thinkingLevel: level.toUpperCase(),
+    });
+    expect(buildInteractionsThinkingConfig(modelName, false, 'high')).toEqual({
+      thinking_level: level,
+      thinking_summaries: 'auto',
+    });
+  });
+
+  it('sends no thinking config to a speech model, which does not accept one', () => {
+    expect(buildTextThinkingConfig('gemini-3.8-flash-tts', false, 'high')).toBeUndefined();
   });
 });
 

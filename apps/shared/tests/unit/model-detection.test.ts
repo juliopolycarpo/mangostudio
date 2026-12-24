@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { isImageModelId, isReasoningModel } from '../../src/utils/model-detection';
+import { getGeminiFamily, isImageModelId, isReasoningModel } from '../../src/utils/model-detection';
 
 describe('isImageModelId', () => {
   it.each([
@@ -13,6 +13,9 @@ describe('isImageModelId', () => {
     'imagen-4.0-generate-001',
     'gemini-2.5-flash-image',
     'gemini-2.0-flash-image-generation',
+    'gemini-3-pro-image',
+    'gemini-nano-banana-2.1',
+    'gemini-nano-banana-3',
     'stable-diffusion-xl-1024-v1-0',
     'sdxl-turbo',
   ])('recognises %s as an image model', (modelId) => {
@@ -33,6 +36,26 @@ describe('isImageModelId', () => {
   it('is case-insensitive', () => {
     expect(isImageModelId('DALL-E-3')).toBe(true);
     expect(isImageModelId('GPT-IMAGE-1')).toBe(true);
+  });
+});
+
+describe('getGeminiFamily', () => {
+  it.each([
+    ['gemini-2.5-pro', 'gemini-2.5'],
+    ['gemini-2.5-flash-lite', 'gemini-2.5'],
+    ['gemini-3-pro-preview', 'gemini-3'],
+    ['gemini-3.1-pro-preview', 'gemini-3'],
+    ['gemini-4-neon', 'gemini-3'],
+    ['gemini-10-ultra', 'gemini-3'],
+    ['gemini-helium', 'gemini-3'],
+    ['gemini-robotics-er-2-preview', 'gemini-3'],
+    ['gemini-2.0-flash', 'gemini-legacy'],
+    ['gemini-1.5-pro', 'gemini-legacy'],
+    ['gemini-3.8-flash-tts', 'gemini-legacy'],
+    ['gemini-embedding-001', 'gemini-legacy'],
+    ['some-unknown-model', 'gemini-legacy'],
+  ] as const)('puts %s in %s', (modelId, family) => {
+    expect(getGeminiFamily(modelId)).toBe(family);
   });
 });
 
@@ -64,6 +87,11 @@ describe('isReasoningModel', () => {
     'codex-mini-latest',
     'gemini-2.5-flash',
     'gemini-3.0-pro',
+    'gemini-3-flash-preview',
+    'gemini-3.8-flash',
+    'gemini-4-carbon',
+    'gemini-helium',
+    'gemini-flash-latest',
     'deepseek-v4',
     'deepseek-r1',
     'deepseek-reasoner',
