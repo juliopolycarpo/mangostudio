@@ -36,7 +36,11 @@ export interface ParsedImportEntry {
   };
 }
 
-/** `${VAR}`, `${env:VAR}`, `${input:id}` — editor-specific expansions v1 rejects. */
+/**
+ * `${VAR}`, `${env:VAR}`, `${input:id}`: an editor expands these before it starts a server, and
+ * MangoStudio does not, so the server would receive the text itself. In a document MangoStudio
+ * exported the text is the stored value, which the server at the source already received.
+ */
 const PLACEHOLDER_PATTERN = /\$\{[^}]*\}/;
 
 /**
@@ -44,12 +48,12 @@ const PLACEHOLDER_PATTERN = /\$\{[^}]*\}/;
  * // Usage: parseMcpImportSource('{"mcpServers":{"github":{"command":"bunx"}}}')
  */
 export function parseMcpImportSource(source: string): ParsedImportEntry[] {
-  const { map, metadata } = extractServerDocument(source);
+  const { map, metadata, isMangoExport } = extractServerDocument(source);
   const entries: ParsedImportEntry[] = [];
   const seenSlugs = new Set<string>();
 
   for (const [key, value] of Object.entries(map)) {
-    const entry = mapServerEntry(key, value, readPortableMetadata(metadata[key]));
+    const entry = mapServerEntry(key, value, readPortableMetadata(metadata[key]), isMangoExport);
     if (entry.preview.action === 'create') {
       if (seenSlugs.has(entry.preview.slug)) {
         entries.push({
@@ -70,6 +74,8 @@ export function parseMcpImportSource(source: string): ParsedImportEntry[] {
 function extractServerDocument(source: string): {
   map: Record<string, unknown>;
   metadata: Record<string, unknown>;
+  /** The versioned document of `/portability/export`, already checked against its schema. */
+  isMangoExport: boolean;
 } {
   let parsed: unknown;
   try {
@@ -113,10 +119,11 @@ function extractServerDocument(source: string): {
       return {
         map: inner,
         metadata: readPortableMetadataMap(parsed['x-mangostudio']),
+        isMangoExport: parsed.version !== undefined,
       };
     }
   }
-  return { map: parsed, metadata: {} };
+  return { map: parsed, metadata: {}, isMangoExport: false };
 }
 
 interface PortableMetadataInput {
@@ -130,7 +137,8 @@ interface PortableMetadataInput {
 function mapServerEntry(
   key: string,
   value: unknown,
-  metadata: PortableMetadataInput
+  metadata: PortableMetadataInput,
+  isMangoExport: boolean
 ): ParsedImportEntry {
   const slug = deriveSlug(key);
   const base: McpImportPreviewEntry = {
@@ -154,7 +162,7 @@ function mapServerEntry(
   }
 
   return transport.kind === 'stdio'
-    ? mapStdioEntry(base, value, metadata)
+    ? mapStdioEntry(base, value, metadata, isMangoExport)
     : mapHttpEntry(base, value, metadata);
 }
 
@@ -176,7 +184,8 @@ function classifyTransport(value: Record<string, unknown>): TransportClass {
 function mapStdioEntry(
   base: McpImportPreviewEntry,
   value: Record<string, unknown>,
-  metadata: PortableMetadataInput
+  metadata: PortableMetadataInput,
+  isMangoExport: boolean
 ): ParsedImportEntry {
   const command = value.command;
   if (typeof command !== 'string' || command.trim().length === 0) {
@@ -191,7 +200,9 @@ function mapStdioEntry(
     return invalid(base, 'invalid-entry', 'env must map names to strings');
   }
 
-  const placeholder = findPlaceholder([command, ...args, ...Object.values(env)]);
+  const placeholder = isMangoExport
+    ? undefined
+    : findPlaceholder([command, ...args, ...Object.values(env)]);
   if (placeholder) return invalid(base, 'placeholder-value', placeholder);
 
   const publicEnv: Record<string, string> = {};

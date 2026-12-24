@@ -83,7 +83,9 @@ fingerprints, slug/name, canonical URL, and stdio command+arguments. Exact match
 **skip**; non-identical collisions require an explicit **skip**, **replace**, or **copy**
 decision, with a deterministic copy name/slug shown before apply. Unsupported transports,
 `${VAR}`-style placeholders, malformed entries, and duplicate source slugs are reported,
-never guessed.
+never guessed. An editor expands a placeholder before it starts the server; MangoStudio passes
+the text on unchanged. So a placeholder in the command, arguments or `env` of a v1 document is
+accepted: it is the stored value, and the server at the source already received it.
 
 Credential-shaped literals are redacted in preview and converted to write-only secret
 storage. Exported secret names are unresolved references; the destination must supply their

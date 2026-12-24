@@ -330,6 +330,49 @@ describe('mcp portability routes', () => {
     );
   });
 
+  it('imports in another account what it exported with a reference to a secret variable', async () => {
+    // eslint-disable-next-line no-template-curly-in-string -- the bridge expands it itself
+    const args = ['--header', 'Authorization: Bearer ${TOKEN}'];
+    const app = authedApp();
+    await addServer(app, {
+      name: 'Bridge',
+      slug: 'bridge',
+      transport: 'stdio',
+      command: 'bridge',
+      args,
+      secretEnv: { TOKEN: 'source-secret-value' },
+    });
+    const exported = (await (
+      await app.handle(jsonRequest('/mcp/servers/portability/export', 'POST', { all: true }))
+    ).json()) as ExportMcpServersResponse;
+
+    const destinationApp = authedApp(destination);
+    const preview = (await (
+      await destinationApp.handle(
+        jsonRequest('/mcp/servers/portability/import/preview', 'POST', { json: exported.content })
+      )
+    ).json()) as McpPortabilityPreviewResponse;
+    expect(preview.entries[0]).toMatchObject({
+      status: 'ready',
+      allowedDecisions: ['add', 'skip'],
+    });
+
+    const applied = await destinationApp.handle(
+      jsonRequest('/mcp/servers/portability/import/apply', 'POST', {
+        json: exported.content,
+        previewToken: preview.previewToken,
+        decisions: [
+          { key: 'bridge', decision: 'add', secretEnv: { TOKEN: 'destination-secret-value' } },
+        ],
+      })
+    );
+    expect(applied.status, await applied.clone().text()).toBe(200);
+    const { servers } = (await (
+      await destinationApp.handle(new Request('http://localhost/mcp/servers'))
+    ).json()) as McpServerListResponse;
+    expect(servers[0]).toMatchObject({ slug: 'bridge', command: 'bridge', args });
+  });
+
   it('previews exact matches and supports deterministic copy and replace decisions', async () => {
     const app = authedApp();
     const original = await addServer(app, {
