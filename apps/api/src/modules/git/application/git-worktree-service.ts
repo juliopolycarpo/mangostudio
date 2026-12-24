@@ -19,6 +19,7 @@ import { type GitInvalidationTarget, publishGitWriteInvalidation } from './git-r
 import {
   combinedCommandOutput,
   commandDetail,
+  GIT_MUTATION_TIMEOUT_MS,
   GitWriteError,
   mapWriteFailure,
   requireRepoRoot,
@@ -28,10 +29,6 @@ import {
   type OtherChatWorkdirs,
   type WorktreeOwnership,
 } from './worktree-ownership';
-
-// Adding a worktree checks out a whole tree, so it gets the same headroom a
-// commit gets rather than the default read timeout.
-const WORKTREE_CHECKOUT_TIMEOUT_MS = 60_000;
 
 type WorktreeMutation = 'worktreeAdd' | 'worktreeRemove';
 
@@ -95,14 +92,12 @@ export function addWorktree(
       if (input.mode === 'new-branch') {
         await runGit(['check-ref-format', '--branch', input.branch], {
           cwd: root,
-          signal,
           ...selection,
         });
       }
       await runGit(args, {
         cwd: root,
-        signal,
-        timeoutMs: WORKTREE_CHECKOUT_TIMEOUT_MS,
+        timeoutMs: GIT_MUTATION_TIMEOUT_MS,
         ...selection,
       });
     }
@@ -145,7 +140,7 @@ export function removeWorktree(
     'Removing worktree',
     'worktreeRemove',
     async (root, selection, ownership, paths) => {
-      const { worktrees } = await readWorktreeList(root, ownership, signal, selection);
+      const { worktrees } = await readWorktreeList(root, ownership, undefined, selection);
       // The target machine's path semantics, not the hub's: these are paths on
       // that filesystem, and comparing them through `node:path` here would
       // match nothing at all whenever the two platforms disagree. Reused from
@@ -165,7 +160,7 @@ export function removeWorktree(
       // an approximate path would let Git resolve it to a different worktree.
       await runGit(buildWorktreeRemoveArgs({ path: worktree.path, force: input.force }), {
         cwd: root,
-        signal,
+        timeoutMs: GIT_MUTATION_TIMEOUT_MS,
         ...selection,
       });
     }
@@ -231,7 +226,8 @@ function refuseUnremovableWorktree(worktree: GitWorktree): void {
  * The same lock every other repository mutation takes — `withRepoMutationLock`
  * keys on the common directory, which is exactly the state `worktree add` and
  * `worktree remove` write: the worktree registry and the ref database, shared
- * by every worktree of the repository.
+ * by every worktree of the repository. `signal` stops the call only until that
+ * lock is held, as `withMutationLock` explains.
  */
 async function runWorktreeMutation(
   workdir: string,
@@ -254,13 +250,13 @@ async function runWorktreeMutation(
     // needs to compare worktree paths: they are paths on the runtime, not the
     // hub, and every caller of this function is about that same machine.
     const paths = await readRuntimePaths(selection);
-    const ownership = createWorktreeOwnership(paths, selection, otherChatWorkdirs, signal);
+    const ownership = createWorktreeOwnership(paths, selection, otherChatWorkdirs);
     const worktrees = await withRepoMutationLock(
       selection,
       root,
       async () => {
         await mutation(root, selection, ownership, paths);
-        return await readWorktreeList(root, ownership, signal, selection);
+        return await readWorktreeList(root, ownership, undefined, selection);
       },
       signal
     );

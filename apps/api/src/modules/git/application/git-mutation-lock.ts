@@ -40,6 +40,10 @@ export interface RepoMutationLockOptions {
 /**
  * Serializes mutations that contend on one scope while letting others proceed.
  *
+ * `signal` stops a mutation that is still queued when its turn comes, and only
+ * then. Once `mutation` runs it must not be cancelled: Git killed halfway leaves
+ * `index.lock` and a half-written tree behind for every later write.
+ *
  * `scope` is an opaque key. Callers mutating a repository must not invent one —
  * {@link createRepoMutationLock} derives the only key they may use.
  *
@@ -49,9 +53,13 @@ export interface RepoMutationLockOptions {
 export function withMutationLock<T>(
   environmentId: string,
   scope: string,
-  mutation: () => Promise<T>
+  mutation: () => Promise<T>,
+  signal?: AbortSignal
 ): Promise<T> {
-  return mutationLock.runExclusive(`${environmentId}:${scope}`, mutation);
+  return mutationLock.runExclusive(`${environmentId}:${scope}`, async () => {
+    signal?.throwIfAborted();
+    return await mutation();
+  });
 }
 
 /**
@@ -124,7 +132,7 @@ export function createRepoMutationLock(options: RepoMutationLockOptions = {}) {
     signal?: AbortSignal
   ): Promise<T> {
     const scope = await resolveRepoLockScope(root, selection, signal);
-    return await withMutationLock(selection.environmentId, scope, mutation);
+    return await withMutationLock(selection.environmentId, scope, mutation, signal);
   }
 
   return { resolveRepoLockScope, withRepoMutationLock };

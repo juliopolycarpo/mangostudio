@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -719,6 +720,57 @@ describe('Git write routes', () => {
 
     const statusOutput = await runFixtureGit(workdir, ['status', '--porcelain']);
     expect(statusOutput).toContain('UU conflict.txt');
+  });
+
+  it.skipIf(!hasGit)('finishes a branch switch whose client went away', async () => {
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, '.gitattributes'), 'gated.txt filter=gate\n');
+    await writeFile(join(workdir, 'gated.txt'), 'main\n');
+    await runFixtureGit(workdir, ['add', '-A']);
+    await runFixtureGit(workdir, ['commit', '-m', 'main']);
+    await runFixtureGit(workdir, ['branch', '-M', 'main']);
+    await runFixtureGit(workdir, ['switch', '-c', 'topic']);
+    await writeFile(join(workdir, 'gated.txt'), 'topic\n');
+    await runFixtureGit(workdir, ['commit', '-am', 'topic']);
+    await runFixtureGit(workdir, ['switch', 'main']);
+    // The checkout of gated.txt announces itself and then waits for the test.
+    await runFixtureGit(workdir, [
+      'config',
+      'filter.gate.smudge',
+      'touch .git/gate-reached; while [ ! -e .git/gate-open ]; do sleep 0.05; done; cat',
+    ]);
+    const { app, chatId, user } = await createRouteFixture(workdir);
+    const bus = createRealtimeBus();
+    const topics: string[] = [];
+    bus.subscribe(user.id, (event) => topics.push(event.topic));
+    setRealtimeBusForTests(bus);
+
+    const client = new AbortController();
+    let settled = false;
+    const switched = app
+      .handle(
+        new Request(jsonRequest('/git/branches/switch', 'POST', { chatId, name: 'topic' }), {
+          signal: client.signal,
+        })
+      )
+      .finally(() => {
+        settled = true;
+      });
+    while (!settled && !existsSync(join(workdir, '.git', 'gate-reached'))) await Bun.sleep(20);
+    expect(settled).toBe(false);
+
+    client.abort();
+    // The runtime reads its requests in order, so by this answer it has seen any cancel.
+    await getBranches(app, chatId);
+    await writeFile(join(workdir, '.git', 'gate-open'), '');
+    await switched;
+
+    expect({
+      indexLocked: existsSync(join(workdir, '.git', 'index.lock')),
+      branch: await runFixtureGit(workdir, ['branch', '--show-current']),
+      status: await runFixtureGit(workdir, ['status', '--porcelain']),
+      published: topics.filter((topic) => topic === gitTopic(chatId)).length,
+    }).toEqual({ indexLocked: false, branch: 'topic', status: '', published: 1 });
   });
 
   it('enforces chat ownership for every write and stash-list route', async () => {

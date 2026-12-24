@@ -100,6 +100,34 @@ describe('withRepoMutationLock', () => {
     expect(log).toEqual(['main:enter', 'main:exit', 'linked:enter']);
   });
 
+  it('drops a mutation whose client left while it was queued', async () => {
+    const { withRepoMutationLock } = lockFor('posix');
+    const client = new AbortController();
+    const log: string[] = [];
+    const firstEntered = Promise.withResolvers<void>();
+    const firstHeld = Promise.withResolvers<void>();
+
+    const first = withRepoMutationLock(SELECTION, '/repo', async () => {
+      firstEntered.resolve();
+      await firstHeld.promise;
+    });
+    await firstEntered.promise;
+    const abandoned = withRepoMutationLock(
+      SELECTION,
+      '/repo',
+      () => Promise.resolve(log.push('abandoned')),
+      client.signal
+    );
+    const next = withRepoMutationLock(SELECTION, '/repo', () => Promise.resolve(log.push('next')));
+
+    client.abort();
+    firstHeld.resolve();
+
+    expect(await abandoned.catch((error: unknown) => error)).toBe(client.signal.reason);
+    await Promise.all([first, next]);
+    expect(log).toEqual(['next']);
+  });
+
   it('lets two different repositories overlap', async () => {
     const { withRepoMutationLock } = lockFor('posix');
     const log: string[] = [];
