@@ -529,6 +529,20 @@ pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result
     fs::rename(parent.join(from), parent.join(to))
 }
 
+/// Gives a direct child of `dir` a second name in it, refusing a taken one,
+/// with the Windows path handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn link_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    dir.hard_link(from, dir, to)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn link_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    let parent = final_path_from_handle(dir)?;
+    fs::hard_link(parent.join(from), parent.join(to))
+}
+
 /// Removes a file that is a direct child of `dir`, with the Windows path
 /// handling of [`rename_child`].
 #[cfg(not(windows))]
