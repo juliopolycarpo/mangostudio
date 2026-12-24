@@ -48,10 +48,6 @@ interface ProviderSettingsPolicy {
   structuredOutputSupported: boolean;
   /** Highest limit a user may set, or null when the provider takes none. */
   maxOutputTokensLimit: number | null;
-  defaults: Pick<
-    ResolvedProviderSettings,
-    'thinkingEnabled' | 'reasoningEffort' | 'maxToolIterations'
-  >;
 }
 
 const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
@@ -63,11 +59,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   openai: {
     displayName: 'OpenAI',
@@ -78,11 +69,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 128_000,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   'openai-compatible': {
     displayName: 'OpenAI compatible',
@@ -92,11 +78,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: true,
     maxOutputTokensLimit: 65_536,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   anthropic: {
     displayName: 'Anthropic',
@@ -109,11 +90,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   deepseek: {
     displayName: 'DeepSeek',
@@ -124,11 +100,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 64_000,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'high',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   cursor: {
     // Deprecated, and kept only so an existing connector and the settings it
@@ -140,11 +111,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     toolUseSupported: true,
     structuredOutputSupported: false,
     maxOutputTokensLimit: 128_000,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
   chatgpt: {
     displayName: 'ChatGPT',
@@ -156,11 +122,6 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
     structuredOutputSupported: false,
     // The backend takes no max_output_tokens, so the adapter never sends one.
     maxOutputTokensLimit: null,
-    defaults: {
-      thinkingEnabled: false,
-      reasoningEffort: 'medium',
-      maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
-    },
   },
 };
 
@@ -213,7 +174,6 @@ export function normalizeProviderRuntimeSettings(
   rawSettings: Partial<ProviderRuntimeSettings> | undefined
 ): ResolvedProviderSettings {
   const policy = getProviderSettingsPolicy(provider);
-  const defaults = policy.defaults;
   const reasoningEffort = normalizeReasoningEffort(provider, rawSettings?.reasoningEffort);
   const maxOutputTokens =
     policy.maxOutputTokensLimit === null
@@ -223,7 +183,7 @@ export function normalizeProviderRuntimeSettings(
   return {
     provider,
     thinkingEnabled: policy.reasoning.thinkingToggleSupported
-      ? (rawSettings?.thinkingEnabled ?? defaults.thinkingEnabled)
+      ? (rawSettings?.thinkingEnabled ?? false)
       : false,
     reasoningEffort,
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
