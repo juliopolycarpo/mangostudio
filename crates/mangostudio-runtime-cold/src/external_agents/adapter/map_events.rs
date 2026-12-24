@@ -10,8 +10,7 @@
 //!
 //! - **Questions ride the approval card.** The wire has no question event, so
 //!   a round of exactly one single-choice question is shown as an approval
-//!   whose option ids are the choice ids, as `codex/approvals.ts`'s
-//!   `userInputApproval` did. Every other round is declined without reaching
+//!   whose option ids are the choice ids. Every other round is declined without reaching
 //!   the wire. The card is recorded as a [`PendingInteraction::Question`], so
 //!   the answer goes back as a [`sdk::QuestionResponse`] and never as a
 //!   permission grant.
@@ -494,7 +493,7 @@ fn label_key(option: &sdk::PermissionOption) -> Option<&'static str> {
 
 /// The vendor marked it destructive, or it allows past the turn that asked:
 /// policy-changing, session-wide, persistent, or of a reach nobody stated.
-/// A reject is never destructive, however sticky, as in `cursor/approvals.ts`.
+/// A reject is never destructive, however sticky: it grants nothing.
 fn option_is_destructive(option: &sdk::PermissionOption) -> bool {
     use sdk::PermissionScope as Scope;
     if option.is_destructive() {

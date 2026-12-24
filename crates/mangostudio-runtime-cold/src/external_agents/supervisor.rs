@@ -1,8 +1,7 @@
 //! Owns every external-agent session this runtime hosts: admission, the
 //! aggregate cap, private scratch, consent revocation and awaited cleanup.
 //!
-//! A port of the session half of `apps/runtime/src/services/external-agents/
-//! supervisor.ts`. Vendor protocols are the SDK's; this module decides who may
+//! Vendor protocols are the SDK's; this module decides who may
 //! open what, holds what was opened, and proves it gone.
 //!
 //! # Owners

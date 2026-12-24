@@ -13,11 +13,9 @@
 //! - [`host`] — the real implementations of every trait [`detection`] and
 //!   [`locations`] leave injected: PATH walks and filesystem checks over
 //!   [`mangostudio_runtime_core::blocking`], `--version`/`winget list` subprocess probes over
-//!   [`mangostudio_runtime_core::subprocess`], mirroring
-//!   `apps/runtime/src/services/probing/host-env.ts`.
-//! - [`methods`] — the three RPC handlers built on top of the other three,
-//!   mirroring `apps/runtime/src/services/probing/service.ts`. This
-//!   module's own `register` function is what the transport layer's own
+//!   [`mangostudio_runtime_core::subprocess`].
+//! - [`methods`] — the three RPC handlers built on top of the other three.
+//!   This module's own `register` function is what the transport layer's own
 //!   `build_host_with_restart` calls.
 pub mod detection;
 pub mod host;

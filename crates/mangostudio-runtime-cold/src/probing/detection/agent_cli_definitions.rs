@@ -90,9 +90,7 @@ pub enum AgentCliDefinition {
 }
 
 impl AgentCliDefinition {
-    /// This definition's target id, for either variant — mirrors
-    /// `selectById`'s own `idOf` callback in `service.ts`, which reads
-    /// `definition.targetId` off either shape uniformly.
+    /// This definition's target id, for either variant.
     #[must_use]
     pub fn target_id(&self) -> AgentTargetId {
         match self {

@@ -1,7 +1,6 @@
 //! Identity-isolation attestation for this runtime's credential home.
 //!
-//! A port of `apps/runtime/src/services/external-agents/isolation.ts`. The
-//! external-agents cycle rests on the vendor owning authentication, which is
+//! Hosting external agents rests on the vendor owning authentication, which is
 //! only sound when the vendor credentials this process would use belong to
 //! the MangoStudio user whose turn runs. This module reports what it can
 //! **establish** and nothing more: there is no "assume yes" branch, no
@@ -223,9 +222,9 @@ pub(crate) fn detect_account_fingerprint_key() -> Option<AccountKey> {
     account_fingerprint_key(host_local_digest_key(&home, &secret)?)
 }
 
-/// The account key for a [`host_local_digest_key`]: the hex text's own bytes, the
-/// way `codex/adapter.ts` handed the same string to `createHmac`, so every
-/// fingerprint equals the one the TypeScript adapter stored on a continuation.
+/// The account key for a [`host_local_digest_key`]: the hex text's own bytes,
+/// not the bytes it decodes to. Continuations saved by older installs hold
+/// fingerprints keyed that way, and a new one must equal them.
 /// Takes the fresh digest's buffer so the adapter adds no intermediate copy.
 ///
 /// # Example
@@ -444,7 +443,6 @@ fn read_mount_info() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Ports `apps/runtime/tests/unit/services/external-agent-isolation.test.ts`.
     //! Container cases are Unix-only: mountinfo paths are `/`-separated.
 
     use super::*;

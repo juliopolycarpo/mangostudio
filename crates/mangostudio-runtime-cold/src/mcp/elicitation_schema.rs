@@ -1,6 +1,5 @@
-//! Port of `apps/runtime/src/services/mcp/elicitation-schema.ts`: flattens an MCP form
-//! `requestedSchema` into the hub's `McpElicitationField` descriptors. Only the primitive shapes
-//! the elicitation spec allows are kept; anything else is skipped so the card stays renderable.
+//! Flattens an MCP form `requestedSchema` into the hub's `McpElicitationField` descriptors. Only
+//! the primitive shapes the elicitation spec allows are kept; anything else is skipped so the card stays renderable.
 
 use serde_json::{Map, Value, json};
 
