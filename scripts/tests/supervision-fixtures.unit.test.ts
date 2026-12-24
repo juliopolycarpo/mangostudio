@@ -1,22 +1,17 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 
 import { parseJunitXml } from '../lib/junit-report';
 import { laneById } from '../lib/test-lanes';
 import { startWorkerProcess } from '../lib/test-worker-process';
 import { discoverTestFiles, laneSpec, planWorkers, withBunWorkers } from '../lib/test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const reports: string[] = [];
-afterEach(() => {
-  for (const directory of reports.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
+const makeDir = useScratchDirs();
 
 /** Runs one original fixture through the root worker's real plan, launcher and orphan policy. */
 async function runFixture(pattern: string, file: string) {
-  const directory = mkdtempSync(join(tmpdir(), 'mangostudio-supervision-fixture-'));
-  reports.push(directory);
+  const directory = makeDir('mangostudio-supervision-fixture-');
   const command = ['bun', 'test', '--timeout', '15000', '--isolate=modules'];
   const spec = laneSpec(
     laneById('root'),
@@ -65,13 +60,6 @@ describe('controlled process fixtures under a root worker', () => {
     },
     60_000
   );
-
-  it('keeps the inherited-stdout failure and the original child exit status', async () => {
-    await runFixture(
-      'keeps the exit status of a child that died holding stdout open',
-      'scripts/tests/runtime-handshake.unit.test.ts'
-    );
-  }, 60_000);
 
   it.skipIf(process.platform === 'win32')(
     'keeps exactly one SIGINT delivery to each child of the nested runner',

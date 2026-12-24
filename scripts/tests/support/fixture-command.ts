@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { settleWorker } from '../../lib/test-worker-settle';
 import type { FixtureJob } from './fixture-windows-job';
 
-export const FIXTURE_COMMAND_TIMEOUT_MS = 15_000;
+/** A hang bound, not an expectation: a real root check took over 15 s on an overloaded machine. */
+export const FIXTURE_COMMAND_TIMEOUT_MS = 45_000;
 export const FIXTURE_STOP_TIMEOUT_MS = 5_000;
 
 export class FixtureSettlementError extends Error {
