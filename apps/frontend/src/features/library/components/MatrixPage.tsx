@@ -8,6 +8,7 @@
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
 import type { ResourceKind } from '@mangostudio/shared/library';
+import { PROPAGATION_PREVIEW_MAX_RESOURCES } from '@mangostudio/shared/library/values';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
@@ -21,6 +22,7 @@ import { useCandidateLocations } from '../hooks/use-candidate-locations';
 import { useEnabledLocationIds } from '../hooks/use-enabled-location-ids';
 import { useLibraryMatrix } from '../hooks/use-library-matrix';
 import { CoverageMatrix, MatrixLegend } from './CoverageMatrix';
+import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
 import { LocationDiagnostics } from './LocationDiagnostics';
 import { MatrixFilters } from './MatrixFilters';
@@ -85,6 +87,7 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
   }
 
   const selectedCount = matrix.selected.size;
+  const isOverLimit = selectedCount > PROPAGATION_PREVIEW_MAX_RESOURCES;
 
   return (
     <div className="space-y-4">
@@ -114,6 +117,13 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
               <Button variant="subtle" size="sm" onClick={matrix.clearSelection}>
                 {l.matrix.clearSelection}
               </Button>
+              {isOverLimit && (
+                <InlineNote tone="warning">
+                  {formatMessage(l.matrix.selectionOverLimit, {
+                    max: String(PROPAGATION_PREVIEW_MAX_RESOURCES),
+                  })}
+                </InlineNote>
+              )}
               {candidates.isDetecting && (
                 <span className="text-fg-muted text-xs" data-testid="detecting-agents">
                   {l.locationSettings.detecting}
@@ -122,7 +132,7 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
               <Button
                 size="sm"
                 onClick={() => setWizardKeys([...matrix.selected])}
-                disabled={!candidates.isResolved}
+                disabled={!candidates.isResolved || isOverLimit}
               >
                 {l.matrix.propagate}
               </Button>

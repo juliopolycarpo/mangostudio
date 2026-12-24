@@ -3,6 +3,7 @@ export * from './formats';
 export * from './hash';
 export * from './keys';
 export * from './kind-rules';
+export * from './limits';
 export * from './locations';
 export * from './schemas';
 export * from './settings-sources';
