@@ -950,7 +950,9 @@ function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailur
 function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$TempInstall) {
   $installDir = Join-Path $InstallRoot $Version
   # A .rollback- name, so that -Prune sweeps a copy that could not be deleted.
-  $replacedName = ".rollback-$Version-$PID"
+  # Not $PID: with irm | iex that is the user's shell, the same for every install in the window,
+  # and a copy that is still locked keeps its name.
+  $replacedName = ".rollback-$Version-$([guid]::NewGuid().ToString('N'))"
   $replacedDir = Join-Path $InstallRoot $replacedName
   $versionLock = $null
   $installed = $false
