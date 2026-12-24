@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import type { GitRepoState } from '@mangostudio/shared/git';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 
 import type { RealtimeTopicListener } from '@/lib/realtime/realtime-client';
 
@@ -173,6 +173,67 @@ describe('useGitRealtimeInvalidation', () => {
 
     await waitFor(() => expect(refetchGithubContext).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(refetchPrs).toHaveBeenCalledTimes(1));
+  });
+
+  describe('at the subscribe ack', () => {
+    const FRAME_SENT_AT = 2_000;
+    const BEFORE = FRAME_SENT_AT - 1;
+    const AFTER = FRAME_SENT_AT + 1;
+
+    /** Mounts one cached read per key, acks the topic, and lists the keys read again. */
+    async function refetchedAfterAck(
+      reads: ReadonlyArray<{ key: readonly [slice: string, ...rest: string[]]; readAt: number }>
+    ): Promise<string[]> {
+      const refetched: string[] = [];
+      renderHook(() => {
+        useQueries({
+          queries: reads.map(({ key, readAt }) => ({
+            queryKey: key,
+            queryFn: () => {
+              refetched.push(key[0]);
+              return Promise.resolve(null);
+            },
+            initialData: null,
+            initialDataUpdatedAt: readAt,
+            staleTime: Number.POSITIVE_INFINITY,
+          })),
+        });
+        useGitRealtimeInvalidation('chat-1');
+      });
+      await act(async () => {
+        await listener({ type: 'subscribed', requestedAt: FRAME_SENT_AT });
+      });
+      return refetched.sort();
+    }
+
+    it('reads again only the slices read before the subscribe frame', async () => {
+      const refetched = await refetchedAfterAck([
+        { key: ['git-state', 'chat-1'], readAt: AFTER },
+        { key: ['git-history', 'chat-1'], readAt: BEFORE },
+        { key: ['git-branches', 'chat-1'], readAt: AFTER },
+        { key: ['git-stashes', 'chat-1'], readAt: BEFORE },
+        { key: ['github-context', 'chat-1', 'main'], readAt: AFTER },
+        { key: ['github-panel', 'prs', 'chat-1', 'open'], readAt: AFTER },
+      ]);
+
+      expect(refetched).toEqual(['git-history', 'git-stashes']);
+    });
+
+    it('reads a whole slice again when any of its queries is older than the frame', async () => {
+      const refetched = await refetchedAfterAck([
+        { key: ['git-branches', 'chat-1'], readAt: AFTER },
+        { key: ['git-worktrees', 'chat-1'], readAt: BEFORE },
+        { key: ['github-context', 'chat-1', 'main'], readAt: AFTER },
+        { key: ['github-panel', 'prs', 'chat-1', 'open'], readAt: BEFORE },
+      ]);
+
+      expect(refetched).toEqual([
+        'git-branches',
+        'git-worktrees',
+        'github-context',
+        'github-panel',
+      ]);
+    });
   });
 });
 

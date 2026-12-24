@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { githubKeys } from '@/features/github/queries';
 import { client } from '@/lib/api-client';
 import { isReadAfterSubscribe } from '@/lib/realtime/read-after-subscribe';
+import type { RealtimeSignal } from '@/lib/realtime/realtime-client';
 import {
   useRealtimeInvalidation,
   useRealtimeInvalidations,
@@ -212,30 +213,52 @@ async function invalidateChatGitScopes(
   chatId: string,
   scopes: readonly GitScope[]
 ): Promise<void> {
-  const keys: Record<GitScope, readonly unknown[]> = {
-    state: gitStateKeys.detail(chatId),
-    stashes: gitStashKeys.detail(chatId),
-    branches: gitBranchKeys.detail(chatId),
-    history: gitHistoryKeys.detail(chatId),
-    commits: [...gitCommitKeys.all, chatId],
-    diffs: [...gitDiffKeys.all, chatId],
-    github: [...githubContextKeys.all, chatId],
-  };
-  await Promise.all([
-    ...scopes.map((scope) => queryClient.invalidateQueries({ queryKey: keys[scope] })),
+  const keys = chatGitScopeKeys(chatId);
+  await Promise.all(
+    scopes
+      .flatMap((scope) => keys[scope])
+      .map((queryKey) => queryClient.invalidateQueries({ queryKey }))
+  );
+}
+
+/** The query keys each scope covers for one chat. */
+function chatGitScopeKeys(chatId: string): Record<GitScope, ReadonlyArray<readonly unknown[]>> {
+  return {
     // The list badges are a slimmer read of the same state; invalidating a chat
     // that is on screen refetches its badge, and one scrolled away only goes
     // stale, to refresh when its row returns.
-    ...(scopes.includes('state')
-      ? [queryClient.invalidateQueries({ queryKey: gitSummaryKeys.detail(chatId) })]
-      : []),
+    state: [gitStateKeys.detail(chatId), gitSummaryKeys.detail(chatId)],
+    stashes: [gitStashKeys.detail(chatId)],
     // Worktrees share the `branches` scope rather than owning one: which branch
     // is checked out where is exactly what a worktree write changes, and the
     // server publishes the same scope for both.
-    ...(scopes.includes('branches')
-      ? [queryClient.invalidateQueries({ queryKey: gitWorktreeKeys.detail(chatId) })]
-      : []),
-  ]);
+    branches: [gitBranchKeys.detail(chatId), gitWorktreeKeys.detail(chatId)],
+    history: [gitHistoryKeys.detail(chatId)],
+    commits: [[...gitCommitKeys.all, chatId]],
+    diffs: [[...gitDiffKeys.all, chatId]],
+    github: [[...githubContextKeys.all, chatId]],
+  };
+}
+
+/**
+ * The scopes a subscription ack has to refresh: those with a cached read that
+ * may predate the subscribe frame. See `isReadAfterSubscribe`.
+ */
+function scopesToCatchUp(
+  queryClient: QueryClient,
+  chatId: string,
+  requestedAt: number | undefined
+): GitScope[] {
+  const keys = chatGitScopeKeys(chatId);
+  const mayPredate = (queryKey: readonly unknown[]) =>
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .some((query) => !isReadAfterSubscribe(query.state.dataUpdatedAt, requestedAt));
+  return GIT_SCOPES.filter(
+    // The GitHub panel's reads go with the `github` scope but not with a chat.
+    (scope) => keys[scope].some(mayPredate) || (scope === 'github' && mayPredate(githubKeys.all))
+  );
 }
 
 async function fetchGitSummaryChunk(
@@ -358,24 +381,24 @@ export function useGitState(chatId: string) {
 
 /**
  * Keeps every mounted Git panel fresh across tabs and server-side workspace
- * changes. A subscription acknowledgement invalidates every slice because
- * events may have been missed while the socket was disconnected.
+ * changes. A subscription acknowledgement invalidates every slice read before
+ * the subscribe frame, because events may have been missed until then.
  */
 export function useGitRealtimeInvalidation(chatId: string): void {
   const queryClient = useQueryClient();
 
-  useRealtimeInvalidation(gitTopic(chatId), 'git-state', (signal) => {
-    if (signal.type === 'subscribed') {
-      return scheduleGitScopeInvalidation(queryClient, chatId, GIT_SCOPES);
-    }
-    // The realtime client dispatches only exact-topic matches to this listener,
+  const refresh = (signal: RealtimeSignal) => {
+    // The realtime client dispatches only exact-topic matches to a listener,
     // so a git subscription has already narrowed the validated event's scopes.
-    return scheduleGitScopeInvalidation(
-      queryClient,
-      chatId,
-      (signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES
-    );
-  });
+    const scopes =
+      signal.type === 'subscribed'
+        ? scopesToCatchUp(queryClient, chatId, signal.requestedAt)
+        : ((signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES);
+    if (scopes.length === 0) return;
+    return scheduleGitScopeInvalidation(queryClient, chatId, scopes);
+  };
+
+  useRealtimeInvalidation(gitTopic(chatId), 'git-state', refresh);
 
   // The same writes, announced for the whole repository: a commit or a pull
   // request made from a sibling chat, a linked worktree or a subdirectory never
@@ -386,20 +409,7 @@ export function useGitRealtimeInvalidation(chatId: string): void {
   useRealtimeInvalidation(
     repoKey === undefined ? null : repoTopic(repoKey),
     `git-repo-panel:${chatId}`,
-    (signal) => {
-      if (signal.type === 'invalidate') {
-        return scheduleGitScopeInvalidation(
-          queryClient,
-          chatId,
-          (signal.message.scopes as readonly GitScope[] | undefined) ?? GIT_SCOPES
-        );
-      }
-      // The ack is the barrier for whatever the topic missed before it took
-      // hold; only a read taken after the frame was sent is already covered.
-      const stateUpdatedAt = queryClient.getQueryState(gitStateKeys.detail(chatId))?.dataUpdatedAt;
-      if (isReadAfterSubscribe(stateUpdatedAt, signal.requestedAt)) return;
-      return scheduleGitScopeInvalidation(queryClient, chatId, GIT_SCOPES);
-    }
+    refresh
   );
 }
 
