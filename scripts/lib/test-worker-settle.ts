@@ -62,9 +62,12 @@ export interface WorkerIdentity {
  */
 export const PODMAN_PAUSE_COMMAND = 'catatonit -P';
 
+/** `Z` waits for its parent, and `X` shows for a moment while it is reaped. Neither runs. */
+const isRunning = ({ state }: ProcessEntry): boolean => state !== 'Z' && state !== 'X';
+
 /**
  * The processes of `entries` that belong to the worker: in its group, or
- * carrying its token. A zombie is not left behind, only unreaped, and podman's
+ * carrying its token. An exited one is not left behind, only unreaped, and podman's
  * pause process ({@link PODMAN_PAUSE_COMMAND}) is not the worker's.
  *
  * @example
@@ -76,7 +79,7 @@ export function findLeftovers(
 ): readonly Leftover[] {
   const marker = `${WORKER_TOKEN_ENV}=${who.token}`;
   return entries
-    .filter((entry) => entry.state !== 'Z')
+    .filter(isRunning)
     .filter((entry) => entry.command !== PODMAN_PAUSE_COMMAND)
     .filter(
       (entry) =>
@@ -294,7 +297,7 @@ export function noteWorkerPausers(
   options: { readonly table?: ProcessTable; readonly label: string }
 ): readonly string[] {
   const { table = systemProcessTable, label } = options;
-  const rows = table().filter((row) => row.state !== 'Z');
+  const rows = table().filter(isRunning);
   return pausersOf(rows, who).map((pauser) => describePauseProcess(pauser, who, label, false));
 }
 
@@ -327,7 +330,7 @@ export interface SweepOptions {
 export function sweepWorker(who: WorkerIdentity, options: SweepOptions): readonly string[] {
   const { table = systemProcessTable, sendSignal = process.kill, label } = options;
   if (who.pgid !== null) assertGroupId(who.pgid);
-  const rows = table().filter((row) => row.state !== 'Z');
+  const rows = table().filter(isRunning);
   const marker = `${WORKER_TOKEN_ENV}=${who.token}`;
   const carriesToken = (row: ProcessEntry): boolean =>
     who.token !== '' && (row.environ?.split('\n').includes(marker) ?? false);

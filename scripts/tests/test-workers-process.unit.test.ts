@@ -305,14 +305,14 @@ describe('ps process state reader', () => {
 
 describe('worker liveness assertions', () => {
   it.skipIf(process.platform !== 'linux')(
-    'reads zombie and live states after command names containing spaces and parentheses',
+    'reads exited and live states after command names containing spaces and parentheses',
     () => {
       for (const comm of ['cat fish', 'cat (fish) worker']) {
-        for (const state of ['Z', 'S']) {
+        for (const state of ['Z', 'X', 'S']) {
           const stat = new FakeSuccessfulProcessStat(comm, state);
           const table: ProcessStateTable = (pid) => readProcessState(pid, stat.read);
           expect(readProcessState(4242, stat.read)).toBe(state);
-          expect(isAlive(4242, table)).toBe(state !== 'Z');
+          expect(isAlive(4242, table), `state ${state}`).toBe(state === 'S');
         }
       }
     }

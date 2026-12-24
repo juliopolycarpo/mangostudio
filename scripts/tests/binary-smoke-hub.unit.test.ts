@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { SmokeHub } from '../lib/binary-smoke-hub';
 import { FakeSmokeHub } from './support/fake-smoke-hub';
+import { isAlive } from './support/process-liveness';
 
 describe('owned artifact hub', () => {
   test('starts and settles both lifetimes, draining each stderr before restart', async () => {
@@ -326,16 +327,6 @@ function spawnOrphaningHub(): Bun.Subprocess<'pipe', 'pipe', 'pipe'> {
   );
 }
 
-/** Live means present and not a zombie awaiting a reaper. */
-async function processIsLive(pid: number): Promise<boolean> {
-  try {
-    const stat = await Bun.file(`/proc/${pid}/stat`).text();
-    return stat.charAt(stat.lastIndexOf(')') + 2) !== 'Z';
-  } catch {
-    return false;
-  }
-}
-
 describe.skipIf(process.platform !== 'linux')('real hub that exits leaving a grandchild', () => {
   test('stop() reaps the grandchild no census observed', async () => {
     let spawned: Bun.Subprocess<'pipe', 'pipe', 'pipe'> | undefined;
@@ -351,13 +342,13 @@ describe.skipIf(process.platform !== 'linux')('real hub that exits leaving a gra
     const grandchild = Number((await new Response(spawned.stdout).text()).trim());
     expect(grandchild, 'expected the hub to print the grandchild pid').toBeGreaterThan(1);
     await spawned.exited;
-    expect(await processIsLive(grandchild), 'expected grandchild alive after hub exit').toBe(true);
+    expect(isAlive(grandchild), 'expected grandchild alive after hub exit').toBe(true);
     try {
       await hub.stop();
     } catch {
       // A forced cleanup is reported as a failure; this test asserts only that the orphan died.
     }
-    const survived = await processIsLive(grandchild);
+    const survived = isAlive(grandchild);
     // Never leave the orphan behind when the assertion below fails.
     if (survived) process.kill(grandchild, 'SIGKILL');
     expect(
