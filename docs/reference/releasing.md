@@ -901,7 +901,9 @@ approval archive, all bound by the publisher-attested `SHA256SUMS`. This allows
 complete-version verification after Actions artifacts expire. Partial publication
 still needs its original missing payloads: if those are expired or manually
 deleted, fail and publish a new source version. A deleted reservation is never
-silently replaced with a later build. Superseded releases removed by the existing
+silently replaced with a later build. The search for a reservation covers the canary
+runs created since 35 days before the commit's first CI run: GitHub allows a re-run for
+30 days, and a re-run can select a commit newer than itself. Superseded releases removed by the existing
 keep-window are not recreated by stale retries. Frozen `v<root>-canary` rolling aliases
 are excluded from per-SHA channel ordering; source-stamped history still requires
 immutable releases and proven source ancestry.

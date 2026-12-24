@@ -53,10 +53,9 @@ export interface ReleaseListEntry {
  * published per-commit canary is retained by the keep-window, newest first by
  * creation time — and the window is measured over published rows only, so a
  * newer interrupted upload can never evict a build that hubs can still use. A
- * draft is retention-exempt and always deleted: `canary-publish` runs
- * `cancel-in-progress`, and `gh release create` is internally
- * draft → upload → publish, so a superseded run leaves a partial copy of a
- * ~1.1 GB asset set that nothing will ever finish. `publish_release` only
+ * draft is retention-exempt and always deleted: `gh release create` is internally
+ * draft → upload → publish, so a run that is cancelled or loses its runner leaves
+ * a partial copy of a ~1.1 GB asset set that nothing will ever finish. `publish_release` only
  * clears one when the *same* tag is retried, and a per-commit tag never is.
  *
  * That is safe where this runs — after this job published its own release, in a

@@ -155,6 +155,8 @@ export function useAppState() {
     deleteChat: chats.deleteChat,
     restrictToolsToWorkdirOverride: currentChat?.restrictToolsToWorkdir ?? null,
     handleNewChat: chatActions.handleNewChat,
+    handleRenameChat: chatActions.handleRenameChat,
+    handleChangeChatModel: chatActions.handleChangeChatModel,
     handleNewChatWithRunner: chatActions.handleNewChatWithRunner,
     handleNewChatInWorkdir: chatActions.handleNewChatInWorkdir,
     handleSelectChat: chatActions.handleSelectChat,

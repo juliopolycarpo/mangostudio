@@ -21,6 +21,7 @@ import {
 } from './services/terminal-service';
 import { SessionTabs } from './SessionTabs';
 import { onNewTerminalSessionRequest } from './terminal-panel-request';
+import { TerminalListError } from './TerminalListError';
 import { TerminalUnavailableNotice } from './TerminalUnavailableNotice';
 import { useTerminalAvailability } from './use-terminal-availability';
 
@@ -140,6 +141,17 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
     );
   }
 
+  if (sessionsQuery.isError && !sessionsQuery.data) {
+    return (
+      <div className="p-4">
+        <TerminalListError
+          onRetry={() => void sessionsQuery.refetch()}
+          retrying={sessionsQuery.isFetching}
+        />
+      </div>
+    );
+  }
+
   if (sessionsQuery.isSuccess && sessions.length === 0) {
     return (
       // Top-anchored like the unavailable notice above, and with the page's
@@ -181,7 +193,12 @@ export function TerminalRailPanel({ chatId, environmentId }: TerminalRailPanelPr
         newSessionDisabled={unavailable}
         newSessionHint={unavailableHint}
         onRequestClose={setClosingId}
-        onRename={(id, title) => renameMutation.mutate({ id, body: { title } })}
+        onRename={(id, title) =>
+          renameMutation.mutate(
+            { id, body: { title } },
+            { onError: () => toast(t.terminal.renameFailed, 'error') }
+          )
+        }
         onPopOut={popOut}
       />
       {/* `pl-2` on top of the view's own 8px inset: the panel's gutter is 16px

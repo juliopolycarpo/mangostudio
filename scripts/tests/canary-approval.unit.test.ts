@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
 import {
+  CANARY_RERUN_WINDOW_DAYS,
   type CanaryApprovalApi,
   type CanaryApprovalAttestation,
   type CanaryApprovalDependencies,
@@ -26,6 +27,14 @@ const VERSION = '1.0.0-canary.aaaaaaa';
 const EXECUTION = 'e'.repeat(40);
 const ORIGIN = 'd'.repeat(40);
 const BASE = `repos/${REPO}`;
+const SOURCE_RUNS = `${BASE}/actions/workflows/5/runs?branch=main&event=push&head_sha=${SHA}&per_page=100`;
+const CANARY_RUNS = `${BASE}/actions/workflows/20/runs?branch=main&per_page=100`;
+const SOURCE_CREATED = '2026-11-04T09:00:00Z';
+/** The fixture source's creation time moved back by whole days, in the API's second precision. */
+function daysBeforeSource(days: number, seconds = 0): string {
+  const time = Date.parse(SOURCE_CREATED) - days * 86_400_000 - seconds * 1000;
+  return new Date(time).toISOString().replace('.000Z', 'Z');
+}
 const source: CanarySource = {
   repository: REPO,
   sourceSha: SHA,
@@ -58,7 +67,8 @@ class FakeApprovalApi implements CanaryApprovalApi {
       status: 200,
       body: { id: 20, path: '.github/workflows/canary.yml', state: 'active' },
     });
-    this.pages.set(`${BASE}/actions/workflows/20/runs?branch=main&per_page=100|workflow_runs`, []);
+    this.pages.set(`${CANARY_RUNS}|workflow_runs`, []);
+    this.pages.set(`${SOURCE_RUNS}|workflow_runs`, [{ id: 11, created_at: SOURCE_CREATED }]);
   }
   async getJson(path: string) {
     this.calls.push(path);
@@ -68,13 +78,21 @@ class FakeApprovalApi implements CanaryApprovalApi {
     if (!response) throw new Error(`Unexpected fake JSON ${path}`);
     return await Promise.resolve(response);
   }
+  /** Applies a trailing `created=>=` filter to the stored listing, as GitHub does. */
   async list(path: string, key?: string) {
     this.calls.push(path);
-    const error = this.failures.get(path);
+    const [listing = path, since] = path.split('&created=>=');
+    const error = this.failures.get(listing);
     if (error) throw error;
-    const response = this.pages.get(`${path}|${key ?? ''}`);
+    const response = this.pages.get(`${listing}|${key ?? ''}`);
     if (!response) throw new Error(`Unexpected fake list ${path}|${key}`);
-    return await Promise.resolve(response);
+    return await Promise.resolve(
+      since === undefined
+        ? response
+        : response.filter(
+            (entry) => Date.parse((entry as { created_at: string }).created_at) >= Date.parse(since)
+          )
+    );
   }
   async readBytes(path: string) {
     this.calls.push(path);
@@ -257,6 +275,7 @@ function addApproval(
     conclusion?: string;
     jobName?: string;
     execution?: string;
+    created?: string;
   } = {}
 ) {
   const id = options.id ?? 200;
@@ -277,8 +296,9 @@ function addApproval(
     head_repository: { id: 1, full_name: REPO },
     status: 'completed',
     conclusion: 'failure',
+    created_at: options.created ?? '2026-11-04T09:55:00Z',
   };
-  const runPath = `${BASE}/actions/workflows/20/runs?branch=main&per_page=100|workflow_runs`;
+  const runPath = `${CANARY_RUNS}|workflow_runs`;
   deps.github.pages.set(runPath, [...(deps.github.pages.get(runPath) ?? []), run]);
   const job: Record<string, unknown> = {
     id: id * 10,
@@ -442,6 +462,61 @@ test('deleted earliest index cannot be replaced by a later approval', async () =
     'successful version reservation has no artifact index'
   );
 });
+test('recovery reads no jobs of canary runs too old to have approved the source', async () => {
+  const { deps, payload } = await fixture();
+  // The jobs of every listed run cost a request, so runs of other versions stand in for history.
+  const history = [40, 100, 400].map((days, index) => {
+    const id = 300 + index;
+    addApproval(deps, payload, {
+      id,
+      number: 10 + index,
+      jobName: `Approve canary 1.0.0-canary.${String(index).repeat(7)} from ${ORIGIN}`,
+      created: daysBeforeSource(days),
+    });
+    return id;
+  });
+  addApproval(deps, payload, { id: 200, number: 20 });
+  const result = await loadCanaryApproval(source, VERSION, EXECUTION, deps);
+  expect(result.approvalPointer?.runId).toBe(200);
+  const walked = history.filter((id) =>
+    deps.github.calls.some((path) => path.includes(`/actions/runs/${id}/jobs`))
+  );
+  expect(walked, 'canary runs older than the re-run window whose jobs were read').toEqual([]);
+});
+test('a canary run created before its source and re-run later still reserves the version', async () => {
+  for (const missing of [false, true]) {
+    const { deps, payload } = await fixture();
+    // Its source job failed at first; the re-run on GitHub's last allowed day chose this source.
+    addApproval(deps, payload, {
+      id: 201,
+      number: 1,
+      attempt: 2,
+      missing,
+      created: daysBeforeSource(30, 3600),
+    });
+    const loading = loadCanaryApproval(source, VERSION, EXECUTION, deps);
+    if (missing) await expect(loading).rejects.toThrow('successful version reservation has no');
+    else expect((await loading).approvalPointer?.runId).toBe(201);
+    expect(deps.resolveCalls).toBe(0);
+  }
+});
+test('the window starts at the first CI run of the commit, not at the selected one', async () => {
+  const { deps, payload } = await fixture();
+  deps.github.pages.set(`${SOURCE_RUNS}|workflow_runs`, [
+    { id: 11, created_at: SOURCE_CREATED },
+    { id: 10, created_at: daysBeforeSource(20) },
+  ]);
+  addApproval(deps, payload, { created: daysBeforeSource(20 + CANARY_RERUN_WINDOW_DAYS) });
+  expect((await loadCanaryApproval(source, VERSION, EXECUTION, deps)).origin).toBe('actions');
+});
+test('a CI listing without the selected run fails before any approval is judged absent', async () => {
+  const { deps } = await fixture();
+  deps.github.pages.set(`${SOURCE_RUNS}|workflow_runs`, [{ id: 12, created_at: SOURCE_CREATED }]);
+  await expect(loadCanaryApproval(source, VERSION, EXECUTION, deps)).rejects.toThrow(
+    `Invalid source CI runs: expected run 11 for ${SHA}; received [12]`
+  );
+  expect(deps.resolveCalls).toBe(0);
+});
 test('an unrelated version deleted approval never blocks a new version', async () => {
   const { deps, payload } = await fixture();
   addApproval(deps, payload, {
@@ -589,10 +664,7 @@ test.each([401, 403, 500])('release HTTP%i never becomes missing evidence', asyn
 });
 test('network and incomplete index errors remain fatal', async () => {
   const { deps } = await fixture();
-  deps.github.failures.set(
-    `${BASE}/actions/workflows/20/runs?branch=main&per_page=100`,
-    new Error('Named fake incomplete1000run index')
-  );
+  deps.github.failures.set(CANARY_RUNS, new Error('Named fake incomplete1000run index'));
   await expect(loadCanaryApproval(source, VERSION, EXECUTION, deps)).rejects.toThrow(
     'incomplete1000run index'
   );
@@ -864,7 +936,11 @@ test('approval CLI rejects an extra whitespace-only ZIP member', async () => {
     respond(['api', '--include', path], response.status, json(response.body));
   for (const [pageKey, values] of deps.github.pages) {
     const separator = pageKey.lastIndexOf('|');
-    const path = pageKey.slice(0, separator);
+    const listing = pageKey.slice(0, separator);
+    const path =
+      listing === CANARY_RUNS
+        ? `${listing}&created=>=${daysBeforeSource(CANARY_RERUN_WINDOW_DAYS)}`
+        : listing;
     const key = pageKey.slice(separator + 1);
     respond(
       ['api', '--paginate', '--slurp', path],

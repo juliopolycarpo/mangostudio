@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { getAuth, resetAuth } from '../../../src/auth';
 import * as database from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
-import { trackAuthStartup } from '../../support/harness/auth-startup';
+import { useAuthStartupTracking } from '../../support/harness/auth-startup';
 import {
   authRunsOverRealDatabase,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
 import { BASE_TEST_AUTH } from '../../support/setup/test-environment';
 
+const trackAuthStartup = useAuthStartupTracking();
 const USER = { id: 'harness-user', name: 'Harness', email: 'harness@mangostudio.test' };
 
 /** What the respond-stream suites install: query-builder methods only, no `withoutPlugins`. */

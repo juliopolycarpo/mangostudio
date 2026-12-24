@@ -7,9 +7,13 @@ import { getAuthSecretValidationMessage, getConfig } from '../../../src/lib/conf
 import { REALTIME_WEBSOCKET_OPTIONS } from '../../../src/modules/realtime/http/realtime-routes';
 import { closedBodies } from '../../../src/plugins/closed-bodies';
 import { assertTestEnvironmentReady } from '../setup/test-environment';
-import { trackAuthStartup } from './auth-startup';
+import { useAuthStartupTracking } from './auth-startup';
 import { closedResponses } from './closed-responses';
 type ApiTestPlugin = Parameters<Elysia['use']>[0];
+
+// Belongs to the file that imports this module first. A lane without module isolation shares it
+// with the files after that one, which is fine: nothing is torn down between them.
+const trackAuthStartup = useAuthStartupTracking();
 
 /**
  * Creates a minimal Elysia app with the given plugins for route tests.

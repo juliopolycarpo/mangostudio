@@ -59,6 +59,7 @@ const REFUSAL_WIRE: ReadonlyArray<{
 }> = [
   { refusal: 'unreachable', status: 503, code: ERROR_CODES.ENVIRONMENT_UNAVAILABLE },
   { refusal: 'resolve-failed', status: 503, code: ERROR_CODES.PROVIDER_ERROR },
+  { refusal: 'not-ready', status: 503, code: ERROR_CODES.PROVIDER_ERROR },
   { refusal: 'isolation-unproven', status: 403, code: ERROR_CODES.PERMISSION_DENIED },
   { refusal: 'unsupported', status: 400, code: ERROR_CODES.VALIDATION },
   { refusal: 'unavailable', status: 400, code: ERROR_CODES.VALIDATION },

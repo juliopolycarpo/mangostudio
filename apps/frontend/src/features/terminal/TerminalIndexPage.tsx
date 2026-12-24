@@ -22,6 +22,7 @@ import {
   useRefreshTerminals,
   useTerminalSessionsQuery,
 } from './services/terminal-service';
+import { TerminalListError } from './TerminalListError';
 import { TerminalUnavailableNotice } from './TerminalUnavailableNotice';
 import { useTerminalAvailability } from './use-terminal-availability';
 
@@ -149,7 +150,12 @@ export function TerminalIndexPage() {
       ) : null}
 
       {showSessions ? (
-        noSessions ? (
+        sessionsQuery.isError && !sessionsQuery.data ? (
+          <TerminalListError
+            onRetry={() => void sessionsQuery.refetch()}
+            retrying={sessionsQuery.isFetching}
+          />
+        ) : noSessions ? (
           <EmptyState
             icon={<TerminalSquare size={ICON_LG} />}
             title={t.terminal.page.noSessions}
