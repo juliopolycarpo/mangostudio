@@ -282,15 +282,8 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
     Ok(binary)
 }
 
-#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
-fn quote_systemd_arg(value: &str) -> String {
-    // On a command line systemd reads `$$` as one literal `$`. Rust's `replace`
-    // has no JS-style `$$` substitution rule, so write `$$` here.
-    quote_systemd_word(&value.replace('$', "$$"))
-}
-
-/// One word of a unit setting. systemd reads `%%` as one `%`. `$` stays as it is: only a command
-/// line gives it a meaning, not `Environment=`.
+/// One word of a unit setting. systemd reads `%%` as one `%`. `$` stays as it is: systemd expands
+/// it only in the arguments after the program, not in the program path or in `Environment=`.
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 fn quote_systemd_word(value: &str) -> String {
     let escaped = value.replace('%', "%%");
@@ -310,7 +303,7 @@ fn render_systemd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
         "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nEnvironment={}\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
         mode.as_str(),
         quote_systemd_word(&format!("MANGO_HOME={}", home.to_string_lossy())),
-        quote_systemd_arg(&binary.to_string_lossy()),
+        quote_systemd_word(&binary.to_string_lossy()),
         mode.as_str()
     )
 }
@@ -458,7 +451,7 @@ fn operate(
                     .unwrap_or(false);
             let current = slot_current_binary_path(RuntimeSlot::Remote, home);
             return Ok(with_mode(
-                json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_arg(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}}),
+                json!({"schemaVersion":1,"platform":"linux","unitName":UNIT,"installed":installed,"enabled":enabled,"running":running,"execUsesCurrent":body.contains(&quote_systemd_word(&current.to_string_lossy())),"currentBinaryPresent":current.is_file(),"manager":{"unitPath":path}}),
                 unit_mode,
                 home,
             ));
@@ -2289,15 +2282,15 @@ mod tests {
     }
 
     #[test]
-    fn systemd_unit_escapes_a_dollar_as_exactly_two_dollars() {
+    fn systemd_unit_keeps_a_dollar_in_the_program_path() {
         let text = render_systemd(
             Path::new("/tmp/a$b/remote/current/mangostudio-runtime"),
             Path::new("/tmp/a$b"),
             ServiceMode::Connect,
         );
         assert!(
-            text.contains("ExecStart=/tmp/a$$b/remote/current/mangostudio-runtime connect"),
-            "expected ExecStart with `$` escaped as `$$`; received unit:\n{text}"
+            text.contains("ExecStart=/tmp/a$b/remote/current/mangostudio-runtime connect"),
+            "expected ExecStart with the path's `$` as written; received unit:\n{text}"
         );
     }
 
