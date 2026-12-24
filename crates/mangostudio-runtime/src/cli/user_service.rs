@@ -239,14 +239,19 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
             format!("remote credentials are unusable: {error}"),
         ));
     }
-    let credential = match mode {
-        ServiceMode::Connect => "pairingToken",
-        ServiceMode::Serve => "serveToken",
+    let (credential, remedy) = match mode {
+        ServiceMode::Connect => ("pairingToken", "run connect once with its token"),
+        // `serve` never writes down a token it was given, so only a run that generates one helps.
+        ServiceMode::Serve => (
+            "serveToken",
+            "run serve once without --token and without MANGOSTUDIO_RUNTIME_SERVE_TOKEN, so it \
+             generates a token and stores it; a token passed to serve is never stored",
+        ),
     };
     if credentials.stored_string(credential).is_none() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{mode:?} needs {credential}; run connect or serve once with its token"),
+            format!("{} needs {credential}; {remedy}", mode.as_str()),
         ));
     }
     let binary = slot_current_binary_path(RuntimeSlot::Remote, home);
@@ -279,12 +284,19 @@ fn check_install(mode: ServiceMode, home: &Path) -> io::Result<PathBuf> {
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
 fn quote_systemd_arg(value: &str) -> String {
-    // systemd reads `$$` as one literal `$` (and `%%` as one `%`). Rust's
-    // `replace` has no JS-style `$$` substitution rule, so write `$$` here.
-    let escaped = value.replace('%', "%%").replace('$', "$$");
+    // On a command line systemd reads `$$` as one literal `$`. Rust's `replace`
+    // has no JS-style `$$` substitution rule, so write `$$` here.
+    quote_systemd_word(&value.replace('$', "$$"))
+}
+
+/// One word of a unit setting. systemd reads `%%` as one `%`. `$` stays as it is: only a command
+/// line gives it a meaning, not `Environment=`.
+#[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
+fn quote_systemd_word(value: &str) -> String {
+    let escaped = value.replace('%', "%%");
     if escaped
         .chars()
-        .any(|char| char.is_whitespace() || char == '"' || char == '\\')
+        .any(|char| char.is_whitespace() || matches!(char, '"' | '\'' | '\\'))
     {
         format!("\"{}\"", escaped.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
@@ -293,10 +305,11 @@ fn quote_systemd_arg(value: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
-fn render_systemd(binary: &Path, mode: ServiceMode) -> String {
+fn render_systemd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
+        "[Unit]\nDescription=MangoStudio runtime ({})\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nEnvironment={}\nExecStart={} {}\nRestart=on-failure\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=30s\n\n[Install]\nWantedBy=default.target\n",
         mode.as_str(),
+        quote_systemd_word(&format!("MANGO_HOME={}", home.to_string_lossy())),
         quote_systemd_arg(&binary.to_string_lossy()),
         mode.as_str()
     )
@@ -311,9 +324,10 @@ fn xml_escape(text: &str) -> String {
 }
 
 #[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-fn render_launchd(binary: &Path, mode: ServiceMode) -> String {
+fn render_launchd(binary: &Path, home: &Path, mode: ServiceMode) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{LABEL}</string><key>EnvironmentVariables</key><dict><key>MANGO_HOME</key><string>{}</string></dict><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ExitTimeOut</key><integer>30</integer></dict></plist>\n",
+        xml_escape(&home.to_string_lossy()),
         xml_escape(&binary.to_string_lossy()),
         mode.as_str()
     )
@@ -374,9 +388,23 @@ fn operate(
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
             require(exec, "systemctl", &["--user", "show-environment"])?;
-            write_unit(&path, &render_systemd(&binary, mode))?;
+            let body = render_systemd(&binary, home, mode);
+            let replaces_another =
+                installed && fs::read_to_string(&path).ok().as_deref() != Some(body.as_str());
+            write_unit(&path, &body)?;
             require(exec, "systemctl", &["--user", "daemon-reload"])?;
-            require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
+            if replaces_another {
+                // `enable --now` leaves a running service on the unit it was started from.
+                // `restart` also starts a stopped one.
+                require(exec, "systemctl", &["--user", "enable", UNIT])?;
+                require(
+                    exec,
+                    "systemctl",
+                    &["--user", "--no-block", "restart", UNIT],
+                )?;
+            } else {
+                require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
+            }
             if !exec.run("loginctl", &["enable-linger"]).unwrap_or(false) {
                 eprintln!(
                     "mangostudio-runtime: could not enable user lingering; the service may stop at logout"
@@ -470,7 +498,7 @@ fn operate(
         ServiceAction::Install => {
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
-            write_unit(&path, &render_launchd(&binary, mode))?;
+            write_unit(&path, &render_launchd(&binary, home, mode))?;
             let _ = exec.run("launchctl", &["bootout", &target]);
             require(exec, "launchctl", &["bootstrap", &domain, &path_text])?;
             require(exec, "launchctl", &["kickstart", "-k", &target])?;
@@ -661,7 +689,7 @@ mod windows {
         )
     }
 
-    fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
+    pub(super) fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
             "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {}",
             encode_script(&task_runner(shim, home, mode))
@@ -752,7 +780,8 @@ mod windows {
         error.kind() == io::ErrorKind::WouldBlock || is_windows_access_denied(error)
     }
 
-    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<()> {
+    /// The task's status, once it is known to be absent or the current user's.
+    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<Value> {
         let status = operate(ServiceAction::Status, None, false, home, exec)?;
         if status["error"]
             .as_str()
@@ -771,7 +800,7 @@ mod windows {
                 ),
             ));
         }
-        Ok(())
+        Ok(status)
     }
 
     /// Operates the current user's root Scheduled Task. Usage: `operate(ServiceAction::Status, None, false, home, &ProcessExec)`.
@@ -788,7 +817,14 @@ mod windows {
             ServiceAction::Install => {
                 let mode = configured_mode(mode, home)?;
                 let shim = check_install(mode, home)?;
-                inspect_task_owner(home, exec)?;
+                let status = inspect_task_owner(home, exec)?;
+                let runs_this_action =
+                    status["execUsesCurrent"] == true && status["mode"] == mode.as_str();
+                if status["running"] == true && !runs_this_action {
+                    // Registering leaves the running instance on its old action, and
+                    // `Start-ScheduledTask` ignores a task that is already running.
+                    operate(ServiceAction::Stop, None, false, home, exec)?;
+                }
                 require(
                     exec,
                     &install_script(&shim, home, mode)?,
@@ -1112,6 +1148,80 @@ mod windows_tests {
         assert!(calls[1].find("Stop-ScheduledTask") < calls[1].find("Start-ScheduledTask"));
         assert!(calls[1].contains("AddMilliseconds("));
         assert!(!home.join("runtime/remote/runtime-update.lock").exists());
+    }
+
+    /// `Start-ScheduledTask` ignores a running task, so a reinstall that changes the action has
+    /// to stop the old one first, and one that changes nothing must leave it running.
+    #[test]
+    fn reinstalling_stops_a_running_task_only_when_its_action_changes() {
+        use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
+
+        let home = scratch_dir("win-service-reinstall");
+        std::fs::create_dir_all(&*home).unwrap();
+        write_runtime_slot_config(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("setup", Some(json!({"state":"configured","by":"cli"}))),
+                ("hubUrl", Some(json!("wss://hub.example"))),
+                ("serveListen", Some(json!("0.0.0.0:8787"))),
+            ],
+        )
+        .unwrap();
+        write_runtime_slot_credentials(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("pairingToken", Some(json!("pairing"))),
+                ("serveToken", Some(json!("serving"))),
+            ],
+        )
+        .unwrap();
+        let source = home.join("downloaded-runtime.exe");
+        std::fs::write(&source, b"runtime bytes").unwrap();
+        super::super::install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
+        let shim = slot_current_binary_path(RuntimeSlot::Remote, &home);
+        let running_connect = json!({
+            "installed": true,
+            "state": "Running",
+            "enabled": true,
+            "execute": "powershell.exe",
+            "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
+            "principal": "julio",
+            "principalSid": "S-1-5-21-1",
+            "currentSid": "S-1-5-21-1",
+        });
+        for (mode, expected) in [
+            (ServiceMode::Connect, vec!["register"]),
+            (ServiceMode::Serve, vec!["stop", "register"]),
+        ] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: running_connect.to_string(),
+            };
+            operate(ServiceAction::Install, Some(mode), false, &home, &exec).unwrap();
+            let calls = exec.calls.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .filter_map(|script| {
+                    if script.contains("Register-ScheduledTask") {
+                        Some("register")
+                    } else if script.contains("Stop-ScheduledTask") {
+                        Some("stop")
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                received,
+                expected,
+                "expected {expected:?} installing {} over a running connect task | \
+                 received: {received:?}",
+                mode.as_str()
+            );
+        }
     }
 
     /// A settle waits out a busy slot and an access denial (a lock or
@@ -2155,6 +2265,7 @@ mod tests {
     fn systemd_unit_names_current_and_thirty_second_stop_cap() {
         let text = render_systemd(
             Path::new("/tmp/remote/current/mangostudio-runtime"),
+            Path::new("/tmp"),
             ServiceMode::Connect,
         );
         assert!(text.contains("ExecStart=/tmp/remote/current/mangostudio-runtime connect"));
@@ -2166,6 +2277,7 @@ mod tests {
     fn systemd_unit_escapes_a_dollar_as_exactly_two_dollars() {
         let text = render_systemd(
             Path::new("/tmp/a$b/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/a$b"),
             ServiceMode::Connect,
         );
         assert!(
@@ -2178,11 +2290,63 @@ mod tests {
     fn launchd_plist_names_current_and_thirty_second_stop_cap() {
         let text = render_launchd(
             Path::new("/tmp/mango & co/remote/current/mangostudio-runtime"),
+            Path::new("/tmp/mango & co"),
             ServiceMode::Serve,
         );
         assert!(text.contains("/current/mangostudio-runtime"));
         assert!(text.contains("/tmp/mango &amp; co/remote/current"));
         assert!(text.contains("<key>ExitTimeOut</key><integer>30</integer>"));
+    }
+
+    /// The service manager starts the runtime without the shell's environment, so a runtime
+    /// installed under a custom `MANGO_HOME` would otherwise read `~/.mango`.
+    #[test]
+    fn units_carry_the_mango_home_they_were_installed_under() {
+        let home = Path::new(r#"/data/50% o'mango $home "x""#);
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        let systemd = render_systemd(&binary, home, ServiceMode::Connect);
+        let expected = r#"Environment="MANGO_HOME=/data/50%% o'mango $home \"x\"""#;
+        assert!(
+            systemd.lines().any(|line| line == expected),
+            "expected the line {expected} | received unit:\n{systemd}"
+        );
+        let launchd = render_launchd(&binary, home, ServiceMode::Connect);
+        let expected = "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                        <string>/data/50% o'mango $home &quot;x&quot;</string></dict>";
+        assert!(
+            launchd.contains(expected),
+            "expected {expected} | received plist:\n{launchd}"
+        );
+    }
+
+    /// Units written before `MANGO_HOME` was added stay on disk until the next install.
+    #[test]
+    fn the_mode_is_read_from_units_with_and_without_a_mango_home() {
+        let home = Path::new("/data/mango");
+        let binary = home.join("runtime/remote/current/mangostudio-runtime");
+        for mode in [ServiceMode::Connect, ServiceMode::Serve] {
+            let systemd = render_systemd(&binary, home, mode);
+            let launchd = render_launchd(&binary, home, mode);
+            let old_systemd = systemd.replace("Environment=MANGO_HOME=/data/mango\n", "");
+            let old_launchd = launchd.replace(
+                "<key>EnvironmentVariables</key><dict><key>MANGO_HOME</key>\
+                 <string>/data/mango</string></dict>",
+                "",
+            );
+            assert!(
+                !old_systemd.contains("MANGO_HOME") && !old_launchd.contains("MANGO_HOME"),
+                "expected old units without MANGO_HOME | received:\n{old_systemd}\n{old_launchd}"
+            );
+            for body in [&systemd, &launchd, &old_systemd, &old_launchd] {
+                let received = mode_from_unit_body(body);
+                assert!(
+                    received == Some(mode),
+                    "expected mode {} | received {:?} from:\n{body}",
+                    mode.as_str(),
+                    received.map(ServiceMode::as_str)
+                );
+            }
+        }
     }
 
     #[test]
@@ -2407,7 +2571,7 @@ mod tests {
         let binary = slot_current_binary_path(RuntimeSlot::Remote, &home);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&binary, ServiceMode::Serve),
+            &render_systemd(&binary, &home, ServiceMode::Serve),
         )
         .unwrap();
         let installed = operate(ServiceAction::Status, None, false, &home, &home, &fake).unwrap();
@@ -2463,7 +2627,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn reinstalling_rewrites_the_unit_and_re_enables_it() {
+    fn reinstalling_restarts_the_service_only_when_its_unit_changed() {
         let home = configured_home(
             "service-reinstall",
             &[
@@ -2476,43 +2640,44 @@ mod tests {
             ],
             true,
         );
-        let fake = FakeExec(Mutex::new(Vec::new()));
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Connect),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Serve),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
+        let enable_now = "systemctl --user enable --now mangostudio-runtime.service";
+        let enable = "systemctl --user enable mangostudio-runtime.service";
+        let restart = "systemctl --user --no-block restart mangostudio-runtime.service";
+        for (step, mode, expected) in [
+            ("a first install", ServiceMode::Connect, vec![enable_now]),
+            (
+                "an unchanged reinstall",
+                ServiceMode::Connect,
+                vec![enable_now],
+            ),
+            ("a changed mode", ServiceMode::Serve, vec![enable, restart]),
+        ] {
+            let fake = FakeExec(Mutex::new(Vec::new()));
+            operate(
+                ServiceAction::Install,
+                Some(mode),
+                false,
+                &home,
+                &home,
+                &fake,
+            )
+            .unwrap();
+            let calls = fake.0.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .map(String::as_str)
+                .filter(|call| call.contains(" enable ") || call.contains(" restart "))
+                .collect();
+            assert_eq!(
+                received, expected,
+                "expected {step} to run {expected:?} | received: {received:?}"
+            );
+        }
 
         let body = fs::read_to_string(unit_path(&home)).unwrap();
         assert!(
             body.contains("/current/mangostudio-runtime serve\n"),
             "expected the rewritten unit to run serve | received:\n{body}"
-        );
-        let enables = fake
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|call| {
-                call.as_str() == "systemctl --user enable --now mangostudio-runtime.service"
-            })
-            .count();
-        assert!(
-            enables == 2,
-            "expected enable calls: 2 | received: {enables}"
         );
     }
 
@@ -2659,6 +2824,38 @@ mod tests {
         );
     }
 
+    /// `serve --token -` does not store its token, so telling the operator to run serve "with its
+    /// token" leads back to the same refusal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_token_names_the_run_that_stores_one() {
+        for (mode, expected) in [
+            (
+                ServiceMode::Connect,
+                "connect needs pairingToken; run connect once with its token",
+            ),
+            (
+                ServiceMode::Serve,
+                "serve needs serveToken; run serve once without --token",
+            ),
+        ] {
+            let home = configured_home(
+                "service-missing-token",
+                &[
+                    ("hubUrl", Some(json!("wss://hub.example"))),
+                    ("serveListen", Some(json!("0.0.0.0:8787"))),
+                ],
+                &[],
+                true,
+            );
+            let error = check_install(mode, &home).expect_err("no token is stored");
+            assert!(
+                error.to_string().starts_with(expected),
+                "expected a refusal starting with: {expected} | received: {error}"
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn exec_uses_current_is_false_for_a_unit_pointing_at_another_homes_current() {
@@ -2672,7 +2869,7 @@ mod tests {
         let foreign_binary = slot_current_binary_path(RuntimeSlot::Remote, &foreign);
         write_unit(
             &unit_path(&home),
-            &render_systemd(&foreign_binary, ServiceMode::Connect),
+            &render_systemd(&foreign_binary, &foreign, ServiceMode::Connect),
         )
         .unwrap();
         let fake = FakeExec(Mutex::new(Vec::new()));

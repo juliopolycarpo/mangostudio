@@ -130,11 +130,19 @@ On Unix, the unit runs `~/.mango/runtime/remote/current/mangostudio-runtime`.
 On Windows, the task runs the stable
 `%USERPROFILE%\.mango\runtime\remote\mangostudio-runtime.cmd` shim. Both pass
 only the subcommand (`connect` or `serve`) — no hub URL, listen address, or
-tokens on the command line. Configure those first:
+tokens on the command line. The unit also sets `MANGO_HOME` to the home it was
+installed under, so a runtime kept outside `~/.mango` finds its configuration.
+Units written before this was added do not set it: run `service install` again.
+Configure the rest first:
 
 - **connect** — run `connect` once so `hubUrl` and a pairing token are stored.
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve
-  token are stored.
+  token are stored. Leave out `--token` and `MANGOSTUDIO_RUNTIME_SERVE_TOKEN` for
+  that run: `serve` stores the token it generates, never one it is given.
+
+Running `install` again applies a changed unit, for example another `--mode`: a
+running service is restarted on it. On Linux and Windows an unchanged install
+leaves the running service alone; on macOS every install restarts it.
 
 `install` refuses when setup is still `pending` or the chosen mode was never
 configured, and names the missing step.
@@ -173,6 +181,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now mangostudio-runtime.service
 loginctl enable-linger "$USER"
 ```
+
+When it replaces a different unit, it runs `enable` and then `restart` instead of
+`enable --now`, which would leave a running service on the old unit.
 
 User services stop when you log out unless **linger** is enabled for your
 account. The CLI attempts `loginctl enable-linger` automatically. When that
