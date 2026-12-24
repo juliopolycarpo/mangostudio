@@ -308,10 +308,9 @@ describe('api lanes', () => {
 describe('frontend lane', () => {
   const frontend = laneById('frontend');
 
-  // `mock.module` leaks across files without isolation (measured on 1.4.0 and
-  // 1.4.2), so
-  // the flag is load-bearing, and `--no-isolate` would quietly re-share the
-  // module graph even under `--parallel`.
+  // Files share module state without isolation (1.4.2 leaked `mock.module` too, 1.5.0
+  // does not), so the flag is load-bearing, and `--no-isolate` would quietly
+  // re-share the module graph even under `--parallel`.
   it('isolates modules per file, never --no-isolate', async () => {
     const scripts = await readScripts(frontend.manifest);
     for (const key of ['test', 'test:unit', 'test:integration', 'test:coverage']) {
@@ -350,7 +349,7 @@ describe('frontend lane', () => {
     }
   });
 
-  // Bun's own `coverageThreshold` is enforced per *file* (still on 1.4.2) — any workspace
+  // Bun's own `coverageThreshold` is enforced per *file* (still on 1.5.0) — any workspace
   // with a legitimately uncovered file fails every positive value — and a miss
   // prints nothing. Pinned as absent so re-adding it is a deliberate act, not a
   // copy-paste from Bun's docs.

@@ -14,16 +14,14 @@
  * has a spawn in it, never at workflow scope (it is part of every test task's
  * turbo cache key and only this workspace's preload reads it).
  *
- * `bun test` exposes no current-test API — neither `expect.getState()` nor a
- * hook argument carries one on 1.4.2 — so an event is stamped with elapsed time
- * instead. Interleaved with the reporter's own `(pass)`/`(fail)` lines that
- * places a spawn between two named tests, and CI's per-file `##[group]` headers
- * place it in a file.
+ * Every event carries the test that was running when it was printed. An exit can
+ * land in a later test than its spawn; the pid ties the two together.
  *
- * Wrapping by property assignment rather than `mock.module`: a module mock in
- * this repo survives `mock.restore()` and leaks into unrelated files.
+ * Wrapping by property assignment rather than `mock.module`: a module mock
+ * survives `mock.restore()`.
  */
 
+import { expect } from 'bun:test';
 import { createRequire } from 'node:module';
 
 const ENABLE_FLAG = 'MANGOSTUDIO_SPAWN_DIAGNOSTICS';
@@ -41,7 +39,8 @@ function clip(text: string): string {
 function report(event: string, detail: string): void {
   // stderr, so the ordering against the reporter's own output is the ordering
   // that happened rather than whatever two buffers agree on.
-  console.error(`[spawn-diagnostics] +${Date.now() - startedAtMs}ms ${event} ${detail}`);
+  const test = expect.getState().currentTestName ?? 'outside a test';
+  console.error(`[spawn-diagnostics] +${Date.now() - startedAtMs}ms [${test}] ${event} ${detail}`);
 }
 
 /** `Bun.spawn` takes either an argv array or an options bag carrying one. */

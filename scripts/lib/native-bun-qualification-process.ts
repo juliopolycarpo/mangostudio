@@ -236,7 +236,7 @@ export async function captureSnapshot(
   ]);
   if (code === 0) return out;
   const elapsedMs = Math.round(now() - started);
-  // Bun 1.4.3 marks even natural exits as killed. A signal is observable, but
+  // Bun (1.4.3 to 1.5.0) marks even natural exits as killed. A signal is observable, but
   // does not prove whether the configured timeout or another actor sent it.
   const outcome = child.signalCode
     ? `terminated by ${child.signalCode} after ${elapsedMs}ms (exit ${code}; budget ${timeoutMs}ms)`

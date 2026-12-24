@@ -145,7 +145,7 @@ function fullRunReason(lane: ChangedLane, files: readonly string[]): string | nu
  * `bun test --changed` walks the module graph from the changed files to the
  * test files, but it stops at a workspace symlink: an edit under apps/shared
  * selects no api or frontend test even though both import it (measured on Bun
- * 1.4.2), and a file that is read rather than imported (a manifest, a fixture,
+ * 1.5.0), and a file that is read rather than imported (a manifest, a fixture,
  * a workflow) selects nothing at all. A lane whose changes reach it in either
  * way runs whole; every other lane gets `--changed` and lets Bun choose.
  *
