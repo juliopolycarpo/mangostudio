@@ -6,14 +6,17 @@
 
 import type { UpgradeReport, UpgradeStreamEvent } from '@mangostudio/shared/updates';
 
+import { getConfig, getVersion } from '../../lib/config';
 import { readState } from '../../lib/server-state';
+import { currentInstallOriginProbe } from '../../modules/machine/application/hub-service';
 import {
   createUpgradeService,
   type UpgradeRunRequest,
   type UpgradeService,
 } from '../../modules/updates/application/upgrade-service';
+import { detectInstallOrigin, rollbackTarget } from '../../modules/updates/domain/install-origin';
 import type { UpgradeArgs } from '../args';
-import { writeLine } from '../output';
+import { writeError, writeLine } from '../output';
 import { createProcessController, type ProcessController } from '../process-control';
 import { isInteractiveTerminal, promptYesNo } from '../prompt';
 
@@ -24,6 +27,10 @@ export interface UpgradeCliDeps {
   readonly isInteractive: () => boolean;
   readonly confirm: (question: string) => Promise<boolean>;
   readonly log: (message: string) => void;
+  /** Prints beside the report without mixing into `--json` output. */
+  readonly warn: (message: string) => void;
+  /** What the previous version would find in the database, when it could not open it. */
+  readonly rollbackWarning: () => Promise<string | undefined>;
 }
 
 /** Preview, confirm, and run (or roll back) an upgrade. // Usage: await runUpgrade(parseUpgradeArgs(rest)) */
@@ -82,6 +89,8 @@ function finish(report: UpgradeReport, args: UpgradeArgs, d: Required<UpgradeCli
 }
 
 async function runRollback(args: UpgradeArgs, d: Required<UpgradeCliDeps>): Promise<number> {
+  const warning = await d.rollbackWarning();
+  if (warning) d.warn(warning);
   if (!args.yes) {
     const proceed = d.isInteractive() && (await d.confirm('Roll back to the previous version?'));
     if (!proceed) {
@@ -199,5 +208,20 @@ function resolveDeps(deps: Partial<UpgradeCliDeps>): Required<UpgradeCliDeps> {
     isInteractive: deps.isInteractive ?? isInteractiveTerminal,
     confirm: deps.confirm ?? promptYesNo,
     log: deps.log ?? writeLine,
+    warn: deps.warn ?? writeError,
+    rollbackWarning: deps.rollbackWarning ?? currentRollbackWarning,
   };
+}
+
+/** Reads the database of this install. An unreadable one must not block the rollback. */
+async function currentRollbackWarning(): Promise<string | undefined> {
+  const { record } = detectInstallOrigin(currentInstallOriginProbe());
+  const target = record && rollbackTarget(record, getVersion());
+  if (!target) return undefined;
+  const { path } = getConfig().database;
+  const { rollbackDatabaseWarning } = await import('../../server/newer-database');
+  return await rollbackDatabaseWarning(path, target).catch(
+    (error: unknown) =>
+      `WARNING: could not read ${path} to check whether version ${target} can open it: ${error instanceof Error ? error.message : String(error)}`
+  );
 }

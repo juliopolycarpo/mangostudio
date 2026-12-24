@@ -209,6 +209,19 @@ export function detectInstallOrigin(probe: InstallOriginProbe): InstallOrigin {
   return fromLauncher(probe, base) ?? fromDistRoot(probe, base) ?? fromPath(probe, base);
 }
 
+/**
+ * The version `--rollback` returns to, by the rule the install script applies. A record that
+ * names another version than the running one is what an upgrade that stopped before writing it
+ * leaves, and that version, not `previousVersion`, is then the target.
+ * // Usage: rollbackTarget(record, getVersion())
+ */
+export function rollbackTarget(
+  record: Pick<InstallOriginRecord, 'version' | 'previousVersion'>,
+  runningVersion: string
+): string | undefined {
+  return record.version === runningVersion ? record.previousVersion : record.version;
+}
+
 /** What {@link restartLauncher} reads about this machine; every field is injected so the rules stay pure. */
 export interface RestartLauncherProbe {
   readonly platform: NodeJS.Platform;

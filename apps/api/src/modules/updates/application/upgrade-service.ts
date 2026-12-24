@@ -74,6 +74,7 @@ import {
   type InstallOrigin,
   type InstallOriginProbe,
   restartLauncher,
+  rollbackTarget,
 } from '../domain/install-origin';
 import { type ReleasePlatformId, resolveBuildPlatformId } from '../domain/platform-id';
 import {
@@ -773,11 +774,9 @@ async function rollbackInner(
   }
 
   // Only the case with nothing to roll back to is decided here. The script picks
-  // the version: a record that names another version than the running one is what
-  // an upgrade that stopped before writing it leaves, and that version, not
-  // `previousVersion`, is then the target.
+  // the version itself, by the rule `rollbackTarget` mirrors.
   const { record } = installedVia;
-  if (!record || (!record.previousVersion && record.version === d.getVersion())) {
+  if (!record || rollbackTarget(record, d.getVersion()) === undefined) {
     // Neither a package-manager reason nor a plan command applies here —
     // both fields are optional, and inventing one would misdirect the CLI's
     // "Run: <command>" line toward something that does not fix this.

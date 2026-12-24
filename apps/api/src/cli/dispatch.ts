@@ -3,6 +3,7 @@
  * turns an operator-facing error into a clean stderr message + non-zero exit.
  */
 
+import { startRefusal } from '../server/start-log-markers';
 import { releaseRuntimeConnections } from '../services/runtime-client/runtime-connection-release';
 import {
   parseDoctorArgs,
@@ -129,7 +130,8 @@ export async function dispatch(
       writeError(`Could not release runtime connections: ${detail}`);
     });
     if (isOperatorError(error)) {
-      writeError(error.message);
+      // The detached parent reads the reason back from the child's log.
+      writeError(command === '__serve' ? startRefusal(error.message) : error.message);
       process.exit(1);
       return;
     }

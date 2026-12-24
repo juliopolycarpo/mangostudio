@@ -109,3 +109,50 @@ any cleanup failure is reported as a warning. A crash or cleanup failure can lea
 `.mango-backup-*` staging. Remove it after confirming the process stopped. A crash after
 publication can leave a complete archive without a success message. Verify its manifest
 and member hashes before relying on it.
+
+## Database copies made before an update
+
+A new version can change the database when it starts. An older version cannot open the changed
+database, and says which version can:
+
+```text
+Server failed to start: the database was updated by version 0.3.0 of MangoStudio, and this version (0.2.0) cannot open it.
+```
+
+`mangostudio serve -d` prints the same message as `mangostudio serve`. The version comes from the
+`hub_schema_versions` table, where every start records the running version and its last
+migration. A database updated by a version from before that table has no version to name.
+
+Before the Hub changes an existing database, it saves a copy in `database-copies`, next to the
+database (`~/.mango/database-copies` by default):
+
+- The name holds the version that made the change and the time in UTC, for example
+  `database.sqlite.before-0.3.0-20270104T091500Z.sqlite`.
+- The two newest copies are kept. Older ones are deleted after the update succeeds. Files with
+  other names are never touched.
+- The copy holds everything in the database, credentials included. On POSIX the directory is
+  0700 and the file 0600.
+- It is a copy of the database only. It has no uploads, images, skills or checkpoints.
+- The Hub holds the lock described under [Consistency boundary](#consistency-boundary) while it
+  copies and migrates, so a backup or a second Hub cannot run at the same time.
+- The copy needs free space for twice the size of the database, plus 64 MiB. With less, or when
+  the copy fails for another reason, the Hub logs a warning and updates the database without a
+  copy. The update itself is one transaction: if it fails, the database stays as it was.
+
+MangoStudio never puts a copy back by itself, because the current database can hold newer
+chats. To go back to a copy by hand:
+
+1. Stop the Hub with `mangostudio stop`, or `mangostudio service stop` for a service.
+2. Move `database.sqlite`, `database.sqlite-wal` and `database.sqlite-shm` (the last two may not
+   exist) to another folder. Move all three together: a leftover `-wal` file does not belong to
+   the copy and can damage it. Keep them, since they hold everything saved after the update.
+3. Copy the file from `database-copies` to `database.sqlite` in its old place.
+4. Install the older version, for example with `mangostudio upgrade --rollback --no-restart`,
+   and start it.
+
+Everything saved after the update is missing from the copy. To return to it, install the newer
+version, stop the Hub and move the files from step 2 back.
+
+`mangostudio upgrade --rollback` reads the database first. When the previous version cannot open
+it, or nothing shows that it can, the command prints a warning with the copies before it asks
+or continues.

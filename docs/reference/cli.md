@@ -302,7 +302,9 @@ names one, `MANGOSTUDIO_BIN_DIR`. A legacy layout (version directories with no
 runs the script with its own `--rollback`, which picks the version from the origin
 record; `--check` resolves and reports without downloading. The two are refused
 together: a rollback resolves nothing, so there is no preview to give, and running
-one under `--check` would move the pointer.
+one under `--check` would move the pointer. A rollback never changes the database. When the
+previous version cannot open it, `--rollback` first prints a warning on stderr with the
+[copies made before an update](../operations/backup.md#database-copies-made-before-an-update).
 
 Delegated commands (the package-manager rows) are **printed** by default. With
 `--yes` they are **run** on macOS and Linux with the hub's allowlisted env
@@ -630,6 +632,11 @@ detached child process (via `Bun.spawn` with `detached` + `unref`). The parent
 redirects the child's stdout/stderr to a timestamped log file, waits for the
 server to report healthy, prints the PID and log path, then exits. The child
 keeps running independently.
+
+When the child refuses to start, the parent prints the reason from the child's log, beside the
+log's path. The parent waits 5 s for a healthy child. While the child
+[copies and updates its database](../operations/backup.md#database-copies-made-before-an-update)
+that limit does not run, for up to 30 minutes.
 
 The detached child does **not** inherit the parent shell's full environment: it
 is launched with a minimal allowlist (runtime config plus the system/networking

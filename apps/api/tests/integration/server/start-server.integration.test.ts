@@ -190,6 +190,48 @@ describe('startServer via __serve', () => {
     TEST_TIMEOUT_MS
   );
 
+  it(
+    'says from serve -d which version can open a database that a newer one updated',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-newer-database-' });
+      const databasePath = join(running.tempDir, 'database.sqlite');
+      const env = {
+        ...serverEnv(running.tempDir, running.port),
+        DATABASE_PATH: databasePath,
+        BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+      };
+      try {
+        const migrate = Bun.spawnSync({
+          cmd: ['bun', join(import.meta.dir, '../../../src/db/migrate.ts')],
+          env,
+        });
+        expect(migrate.exitCode, migrate.stderr.toString()).toBe(0);
+        const database = new SQLiteDatabase(databasePath);
+        const lastMigration = '999_from_a_newer_version';
+        database
+          .query('INSERT INTO kysely_migration (name, timestamp) VALUES (?, ?)')
+          .run(lastMigration, new Date().toISOString());
+        database
+          .query('INSERT INTO hub_schema_versions VALUES (?, ?, ?)')
+          .run('9.8.7', lastMigration, Date.now() + 1);
+        database.close();
+
+        running.spawn({ cmd: ['bun', ENTRY, 'serve', String(running.port), '-d'], env });
+
+        expect(await running.waitForExit(EXIT_TIMEOUT_MS)).toBe(1);
+        expect(running.diagnostics()).toContain(
+          'Server failed to start: the database was updated by version 9.8.7 of MangoStudio'
+        );
+        expect(running.diagnostics()).toContain('Logs: ');
+        expect(running.diagnostics()).not.toContain('    at ');
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
   let fixture: ManagedProcessFixture | null = null;
 
   beforeEach(async () => {

@@ -5,6 +5,7 @@
  */
 
 import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
@@ -14,6 +15,7 @@ import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
 import { readState, type ServerState } from '../lib/server-state';
 import type { HubExecutable } from '../modules/machine/domain/hub-executable';
+import { isUpdatingDatabase, refusalInLog } from '../server/start-log-markers';
 import { CliError } from './errors';
 import { confirmsHealthy } from './health';
 import { createProcessController, type ProcessController } from './process-control';
@@ -73,9 +75,13 @@ export interface DetachDeps {
   spawn: (port: number, host: string, logFile: string, options: DetachOptions) => number;
   readState: typeof readState;
   confirmsHealthy: typeof confirmsHealthy;
+  /** The child's log so far, or an empty string when it wrote none. */
+  readLog: (logFile: string) => Promise<string>;
 }
 
 const START_TIMEOUT_MS = 5000;
+/** The longest a start may spend copying and migrating a large database. */
+const DATABASE_UPDATE_TIMEOUT_MS = 30 * 60_000;
 const POLL_INTERVAL_MS = 100;
 
 /**
@@ -138,17 +144,30 @@ function namesSpawnedHub(state: ServerState, child: PendingChild, d: DetachDeps)
  * spawned process dies or the budget runs out; resolves to the hub's pid. A
  * bind to one explicit LAN address cannot be probed over loopback, so there
  * the state file is the readiness signal — see `confirmsHealthy`.
+ *
+ * The child's log says why it refused to start, and whether it is still
+ * updating its database. The budget starts again when that update ends, since
+ * copying and migrating a large one takes longer than a whole start.
  */
 async function confirmStarted(
   child: PendingChild,
   d: DetachDeps,
   timeoutMs: number
 ): Promise<number> {
-  const deadline = d.now() + timeoutMs;
+  const updateDeadline = d.now() + DATABASE_UPDATE_TIMEOUT_MS;
+  let deadline = d.now() + timeoutMs;
 
   while (d.now() < deadline) {
     if (!d.controller.isAlive(child.pid)) {
-      throw new CliError(`Server failed to start. See logs: ${child.logFile}`);
+      const refusal = refusalInLog(await d.readLog(child.logFile));
+      throw new CliError(
+        refusal === undefined
+          ? `Server failed to start. See logs: ${child.logFile}`
+          : `Server failed to start: ${refusal}\nLogs: ${child.logFile}`
+      );
+    }
+    if (d.now() < updateDeadline && isUpdatingDatabase(await d.readLog(child.logFile))) {
+      deadline = Math.min(d.now() + timeoutMs, updateDeadline);
     }
     const state = await d.readState();
     if (
@@ -541,5 +560,7 @@ function resolveDeps(deps: Partial<DetachDeps>): DetachDeps {
     spawn: deps.spawn ?? spawnServeChild,
     readState: deps.readState ?? readState,
     confirmsHealthy: deps.confirmsHealthy ?? confirmsHealthy,
+    // A log that cannot be read says nothing about the child; its pid still does.
+    readLog: deps.readLog ?? ((logFile) => readFile(logFile, 'utf8').catch(() => '')),
   };
 }

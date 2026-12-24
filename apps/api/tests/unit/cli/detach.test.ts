@@ -17,6 +17,11 @@ import {
 } from '../../../src/cli/detach';
 import type { ServerState } from '../../../src/lib/server-state';
 import { installerArgv } from '../../../src/modules/updates/infrastructure/installer-invocation';
+import {
+  DATABASE_UPDATE_FINISHED,
+  DATABASE_UPDATE_STARTED,
+  startRefusal,
+} from '../../../src/server/start-log-markers';
 import { FakeProcessController } from '../../support/mocks/fake-process-controller';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
@@ -73,6 +78,48 @@ describe('spawnDetached', () => {
     const deps = baseDeps({ controller: new FakeProcessController([]) });
 
     await expect(spawnDetached(3001, 'localhost', deps)).rejects.toThrow(/failed to start/i);
+  });
+
+  it('repeats the reason the child gave for not starting', async () => {
+    const deps = baseDeps({
+      controller: new FakeProcessController([]),
+      readLog: () =>
+        Promise.resolve(`other output\n${startRefusal('the database is newer.\nInstall 9.8.7')}\n`),
+    });
+
+    await expect(spawnDetached(3001, 'localhost', deps)).rejects.toThrow(
+      /^Server failed to start: the database is newer\.\nInstall 9\.8\.7\nLogs: /
+    );
+  });
+
+  it('waits past its usual limit while the child updates a large database', async () => {
+    // Healthy only after 60 s, 58 of which go to the update.
+    let now = 0;
+    const deps = baseDeps({
+      now: () => now,
+      sleep: (ms) => {
+        now += ms;
+        return Promise.resolve();
+      },
+      readLog: () =>
+        Promise.resolve(
+          [DATABASE_UPDATE_STARTED, ...(now >= 58_000 ? [DATABASE_UPDATE_FINISHED] : [])].join('\n')
+        ),
+      confirmsHealthy: () => Promise.resolve(now >= 60_000),
+    });
+
+    const result = await spawnDetached(3001, 'localhost', deps);
+
+    expect(result.pid).toBe(CHILD_PID);
+  });
+
+  it('gives up on a database update that never ends', async () => {
+    const deps = baseDeps({
+      readLog: () => Promise.resolve(DATABASE_UPDATE_STARTED),
+      confirmsHealthy: () => Promise.resolve(false),
+    });
+
+    await expect(spawnDetached(3001, 'localhost', deps)).rejects.toThrow(/did not become healthy/i);
   });
 
   it('fails when the child never becomes healthy', async () => {
