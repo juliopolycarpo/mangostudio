@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -43,6 +43,7 @@ import {
   createEnvironmentRepository,
   type UpdateEnvironmentRecord,
 } from '../../../src/modules/environments/infrastructure/environment-repository';
+import { registerActiveTurn } from '../../../src/modules/generation/application/active-turn-registry';
 import { createLibraryBackupIndex } from '../../../src/modules/library/infrastructure/backup-index-repository';
 import {
   createRealtimeBus,
@@ -887,6 +888,111 @@ describe('environment entity routes', () => {
     expect(body).toContain('"type":"exit"');
     expect(body).toContain('"status":"succeeded"');
     expect(ensured).toBe(true);
+  });
+
+  describe('an out-of-band upgrade of a connected environment', () => {
+    const NEW_VERSION = '9.9.9-test';
+    const originalVersion = process.env.VERSION;
+
+    beforeEach(() => {
+      process.env.VERSION = NEW_VERSION;
+    });
+
+    afterEach(() => {
+      if (originalVersion === undefined) delete process.env.VERSION;
+      else process.env.VERSION = originalVersion;
+    });
+
+    /**
+     * A connected SSH environment on runtime 9.9.8 whose host already has the new
+     * bytes on disk, so the push succeeds and every later dial meets 9.9.9.
+     */
+    async function connectOutdatedSshEnvironment(environmentId: string) {
+      let dials = 0;
+      const outdated = fakeConnector(provisionedFakeRuntime({ runtimeVersion: '9.9.8-test' }));
+      const upgraded = fakeConnector(provisionedFakeRuntime({ runtimeVersion: NEW_VERSION }));
+      const { app, repository, manager } = createTestApp(
+        {
+          ssh: (...dial) => {
+            dials += 1;
+            return dials === 1 ? outdated(...dial) : upgraded(...dial);
+          },
+        },
+        undefined,
+        undefined,
+        (runtimeManager) =>
+          createRuntimeLifecycleService({
+            manager: runtimeManager,
+            commandRunner: () => () =>
+              Promise.resolve({ stdout: NEW_VERSION, stderr: '', exitCode: 0 }),
+          })
+      );
+      await insertTestUser(TEST_USER);
+      await repository.create({
+        id: environmentId,
+        userId: TEST_USER.id,
+        name: 'Build box',
+        transportKind: 'ssh',
+        config: { host: 'build-box.test' },
+        enabled: true,
+      });
+      await manager.connect(TEST_USER.id, environmentId);
+      await manager.refreshManifest(TEST_USER.id, environmentId);
+
+      const upgrade = async (): Promise<string> => {
+        const started = await app.handle(
+          jsonRequest(`/environments/${environmentId}/runtime/install`, 'POST', {
+            action: 'upgrade',
+          })
+        );
+        expect(started.status).toBe(200);
+        const { runId } = (await started.json()) as { runId: string };
+        const log = await app.handle(
+          new Request(`http://localhost/environments/${environmentId}/runtime/runs/${runId}/log`)
+        );
+        return await log.text();
+      };
+      return {
+        manager,
+        upgrade,
+        runningVersion: () => manager.getStatus(TEST_USER.id, environmentId).runtimeVersion,
+      };
+    }
+
+    it('replaces the live connection, so the environment runs the new runtime', async () => {
+      const { manager, upgrade, runningVersion } =
+        await connectOutdatedSshEnvironment('ssh-connected-upgrade');
+      expect(runningVersion()).toBe('9.9.8-test');
+
+      const log = await upgrade();
+
+      expect(log).toContain('"status":"succeeded"');
+      expect(runningVersion()).toBe(NEW_VERSION);
+      expect(log).toContain(`is connected on runtime ${NEW_VERSION}`);
+      await manager.closeAll();
+    });
+
+    it('keeps the connection while a reply uses it, and says so', async () => {
+      const environmentId = 'ssh-busy-upgrade';
+      const { manager, upgrade, runningVersion } =
+        await connectOutdatedSshEnvironment(environmentId);
+      const chat = await insertTestChat(TEST_USER.id, { environmentId });
+      const release = registerActiveTurn(`reply-of-${chat.id}`, {
+        userId: TEST_USER.id,
+        chatId: chat.id,
+        abort: () => undefined,
+      });
+      try {
+        const log = await upgrade();
+
+        expect(log).toContain('"status":"succeeded"');
+        expect(log).toContain('because of work running on it: 1 running reply');
+        expect(runningVersion()).toBe('9.9.8-test');
+      } finally {
+        release();
+        await manager.closeAll();
+      }
+    });
   });
 
   it('keeps a connected WSL upgrade on the out-of-band provisioner path', async () => {

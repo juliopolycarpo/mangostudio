@@ -845,6 +845,12 @@ rather than by a handshake failure the user cannot act on. Releases publish stan
 `mangostudio-runtime-<version>-<platform>` binaries beside the platform archives
 for one-liner installs and hub-driven WSL/SSH push.
 
+Install, upgrade and reinstall from the environment card write those bytes beside the running
+runtime, so a connected environment then has to move to them. The hub closes the live
+connection and opens a new one, unless a reply, an open terminal or a tool install is using it.
+In that case the connection stays, the run still succeeds, and its log names the work and asks
+the user to disconnect and connect when it is done.
+
 The merge above collapses what used to be two separate `wsl.exe` launches — one for the
 slot probe, one for the platform/version check — into one: a connect that already matches
 costs a single launch instead of two, and a cold install costs one fewer launch than before.

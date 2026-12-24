@@ -81,6 +81,7 @@ function createFakeService(
   let startCalls = 0;
   let lastContext: InstallRequestContext | null = null;
   const service: InstallService = {
+    countActiveRuns: () => 0,
     listRecipes(context) {
       lastContext = context;
       return Promise.resolve([PREVIEW]);
