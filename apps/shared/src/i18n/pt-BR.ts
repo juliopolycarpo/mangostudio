@@ -3205,6 +3205,7 @@ export const messages = {
       cellPresent: 'Presente',
       cellAbsent: 'Não instalado',
       cellNotPermitted: 'Não informado',
+      cellFailed: 'Falha na verificação',
       cellUnknown: 'Ainda não verificado',
       rowGroupRuntime: 'Toolchains',
       rowGroupAgent: 'Agentes',

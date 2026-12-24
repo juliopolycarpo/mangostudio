@@ -128,6 +128,7 @@ export const messages: FeatureMessages<'environments'> = {
       cellPresent: 'Present',
       cellAbsent: 'Not installed',
       cellNotPermitted: 'Not reported',
+      cellFailed: 'Check failed',
       cellUnknown: 'Not checked yet',
       rowGroupRuntime: 'Toolchains',
       rowGroupAgent: 'Agents',

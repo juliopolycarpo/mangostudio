@@ -9,6 +9,7 @@ import { describe, expect, it } from 'bun:test';
 
 import type { Environment } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
+import userEvent from '@testing-library/user-event';
 
 import { CapabilityDiff } from '../../../../src/features/environments/components/CapabilityDiff';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
@@ -168,6 +169,39 @@ describe('CapabilityDiff', () => {
     });
     expect(statesOf('runtime:bun')).toEqual(['present', 'not-permitted']);
     expect(screen.getAllByText(en.environments.scope.cellNotPermitted).length).toBeGreaterThan(0);
+    scenario.restore();
+  });
+
+  it('says which check failed, and fills the column once a retry succeeds', async () => {
+    const scenario = createFetchScenario();
+    scenario.install();
+    const node = installation({ path: '/usr/bin/node', version: '22.13.0', effective: true });
+    const runtimes = [runtimeStatus({ id: 'node', installations: [node], effective: node })];
+    const ubuntuRuntimes = '/api/environments/runtimes?environmentId=ubuntu';
+    scenario
+      .respondWithJson('GET', '/api/environments/runtimes', { body: runtimes })
+      .respondWithJson('GET', '/api/environments/agents', { body: [] })
+      .respondWithJson('GET', '/api/environments/agents?environmentId=ubuntu', { body: [] })
+      .respondWithJson('GET', ubuntuRuntimes, {
+        status: 500,
+        body: { error: 'injected failure', code: 'INTERNAL' },
+      });
+
+    renderDiff([WINDOWS, environment({ id: 'ubuntu', name: 'Ubuntu' })]);
+
+    await screen.findAllByTestId('capability-diff-row');
+    expect(statesOf('runtime:node')).toEqual(['present', 'failed']);
+    const failure = screen.getByTestId('capability-diff-failure');
+    expect(failure).toHaveTextContent('Ubuntu');
+    expect(failure).toHaveTextContent(en.environments.loadError);
+
+    scenario.respondWithJson('GET', ubuntuRuntimes, { body: runtimes });
+    await userEvent.click(
+      within(failure).getByRole('button', { name: en.environments.actions.retry })
+    );
+
+    await waitFor(() => expect(statesOf('runtime:node')).toEqual(['present', 'present']));
+    expect(screen.queryByTestId('capability-diff-failure')).toBeNull();
     scenario.restore();
   });
 
