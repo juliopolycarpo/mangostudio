@@ -14,9 +14,15 @@ validated recovery implementation; do not unpack an archive over a running insta
 The command resolves the configured database, uploads, generated images, tool avatars,
 agent definitions, skills and checkpoints. Checkpoints are included unless explicitly
 omitted. Profile/app settings and user history live in the database. Missing optional roots
-are recorded in the manifest. A present unreadable root, unsupported filename, case collision,
-symlink (including a configured root itself, even if dangling), multiply linked file or
-special file fails the entire capture. All configured roots must be disjoint, including
+are recorded in the manifest.
+
+A capture that has to stop names the entry the way the archive would (`uploads/album/cat.png`)
+and says what to do. It stops for a file it may not read, a configured root that is a symlink
+(even if dangling), a limit, and anything that changes while it runs. An entry inside a root that the
+archive cannot hold does not stop it. The capture leaves out symlinks, hard links, special files,
+names that some systems cannot store, and the second of two names that differ only in case. It
+prints them with the reason, up to 20, and lists all of them under `skipped` in `manifest.json`.
+Everything inside a folder on that list is missing too. All configured roots must be disjoint, including
 checkpoints when omitted. The output must be outside those roots and on a filesystem
 that supports hard links. Capture refuses existing destinations and paths reserved for
 configuration or secrets before staging, even when those managed files are absent.
@@ -89,8 +95,8 @@ corruption, not trust. A future restore must validate all paths, types and limit
 
 Capture permits 10,000 scanned entries, 10,000 data members, 32 MiB per file (including the
 database), 128 MiB total expanded data, 140 MiB compressed output and depth 32. Compression
-is fixed to gzip level 6; input bounds also bound expansion and memory use. It refuses
-Windows-reserved names, forbidden characters, trailing dots/spaces and case/Unicode collisions.
+is fixed to gzip level 6; input bounds also bound expansion and memory use. It leaves
+out Windows-reserved names, forbidden characters, trailing dots/spaces and case/Unicode collisions.
 Staging is adjacent to the destination, private (0700 directory / 0600 files on POSIX),
 and cleaned up after capture. On Windows, the current user SID is resolved
 with whoami and icacls removes inherited grants and grants that user full access before

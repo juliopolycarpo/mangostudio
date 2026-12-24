@@ -46,7 +46,7 @@ export const BACKUP_EXCLUSIONS = [
   'connector credentials and environment variables',
   'sessions, accounts, API keys, runtime pairing tokens and secret metadata',
   'runtime binaries, pointers, service state, caches, logs, audit and transient state',
-  'symlinks and special files (capture refuses them)',
+  'symlinks, hard links, special files and names another system cannot store',
 ];
 
 /** Redact only the private snapshot, then vacuum away deleted credential bytes. */

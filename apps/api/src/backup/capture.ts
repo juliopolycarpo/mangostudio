@@ -19,6 +19,7 @@ import {
   BACKUP_LIMITS,
   type BackupManifest,
   BackupManifestSchema,
+  type BackupSkipReason,
 } from '@mangostudio/shared/backup';
 import Value from 'typebox/value';
 
@@ -54,6 +55,73 @@ export function backupRoots(config: MangoConfig, checkpoints: boolean): Root[] {
   ];
 }
 
+/**
+ * A capture that has to stop at one entry: where it is, what is wrong and what to do about it.
+ * `path` is the name the entry would have in the archive, so it starts with the root ID.
+ */
+function refusal(path: string, problem: string, action: string): Error {
+  // Quoted: a file name may hold control characters.
+  return new Error(`Backup stopped at ${JSON.stringify(path)}: ${problem} ${action}`);
+}
+
+const LEAVE_OUT_CHECKPOINTS =
+  'Checkpoints usually take the most space; --no-checkpoints leaves them out.';
+
+function describeBytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function overFileLimit(path: string, bytes: number): Error {
+  return refusal(
+    path,
+    `it has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(CAPTURE_LIMITS.fileBytes)} per file.`,
+    'Move it out of the folder and run the backup again.'
+  );
+}
+
+function overDatabaseLimit(bytes: number): Error {
+  return refusal(
+    'database.sqlite',
+    `the database has ${describeBytes(bytes)}, over the byte limit of ${describeBytes(CAPTURE_LIMITS.fileBytes)} per file.`,
+    'Copy the database file by hand while the Hub is stopped.'
+  );
+}
+
+function overTotalLimit(path: string): Error {
+  return refusal(
+    path,
+    `the archive would pass the byte limit of ${describeBytes(CAPTURE_LIMITS.totalBytes)} for all files.`,
+    `Move large files out of the folders and run the backup again. ${LEAVE_OUT_CHECKPOINTS}`
+  );
+}
+
+function overCountLimit(path: string): Error {
+  return refusal(
+    path,
+    `there are more than ${CAPTURE_LIMITS.files} files and folders.`,
+    `Move some out and run the backup again. ${LEAVE_OUT_CHECKPOINTS}`
+  );
+}
+
+const STOP_WRITERS = 'Stop the programs that write there and run the backup again.';
+
+const FREE_SPACE = 'Free some space where the archive is written, or choose another folder.';
+
+/** Turns a raw filesystem error into a refusal that names the archive path. */
+function unreadable(path: string, error: unknown): unknown {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (typeof code !== 'string') return error;
+  if (code === 'ENOENT') return refusal(path, 'it disappeared during the backup.', STOP_WRITERS);
+  if (code === 'ENOSPC') return refusal(path, 'the disk is full.', FREE_SPACE);
+  if (code === 'EACCES' || code === 'EPERM')
+    return refusal(
+      path,
+      `it cannot be read (${code}).`,
+      'Give your user access to it, or move it.'
+    );
+  return error;
+}
+
 function check(signal?: AbortSignal): void {
   signal?.throwIfAborted();
 }
@@ -85,7 +153,9 @@ async function physicalBackupLocation(source: string): Promise<string> {
     });
     const parent = dirname(ancestor);
     if (entry || parent === ancestor) {
-      throw new Error('Backup cannot resolve a configured path through its ancestor.');
+      throw new Error(
+        `Backup cannot resolve a configured path through its ancestor: ${source} goes through ${ancestor}, a link that leads nowhere. Fix or remove that link.`
+      );
     }
     missing.push(basename(ancestor));
     ancestor = parent;
@@ -125,6 +195,7 @@ function excludedName(name: string, parent: string): boolean {
 async function copyBounded(
   source: string,
   destination: string,
+  archivePath: string,
   maxBytes: number,
   signal?: AbortSignal
 ): Promise<void> {
@@ -135,8 +206,9 @@ async function copyBounded(
   );
   try {
     const metadata = await input.stat();
-    if (!metadata.isFile()) throw new Error('Backup source is not a regular file.');
-    if (metadata.nlink !== 1) throw new Error('Backup refuses multiply linked source files.');
+    if (!metadata.isFile() || metadata.nlink !== 1) {
+      throw refusal(archivePath, 'it is not a regular file any more.', STOP_WRITERS);
+    }
     const output = await open(destination, 'wx', 0o600);
     try {
       const buffer = Buffer.alloc(64 * 1024);
@@ -147,7 +219,11 @@ async function copyBounded(
         if (bytesRead === 0) break;
         total += bytesRead;
         if (total > maxBytes)
-          throw new Error('Backup source exceeds its byte limit during capture.');
+          throw refusal(
+            archivePath,
+            'it grew over the byte limit during the backup.',
+            STOP_WRITERS
+          );
         let written = 0;
         while (written < bytesRead) {
           check(signal);
@@ -157,7 +233,8 @@ async function copyBounded(
             bytesRead - written,
             total - bytesRead + written
           );
-          if (bytesWritten <= 0) throw new Error('Backup file write made no progress.');
+          if (bytesWritten <= 0)
+            throw refusal(archivePath, 'its copy could not be written.', FREE_SPACE);
           written += bytesWritten;
         }
       }
@@ -190,7 +267,10 @@ export async function captureBackup(
     throw error;
   });
   if (occupied) {
-    throw Object.assign(new Error('Backup destination already exists.'), { code: 'EEXIST' });
+    throw Object.assign(
+      new Error(`Backup destination already exists: ${output}. Choose another name or move it.`),
+      { code: 'EEXIST' }
+    );
   }
   const environmentFile = getConfigEnvFilePath(config.configFilePath);
   const fallbackDir = config.secretStore.unsafeFileFallbackDir.trim();
@@ -208,7 +288,9 @@ export async function captureBackup(
     ...configuredPaths.map(resolveLegacyAtomicWritePath),
   ]);
   if ([...managedPaths].some((path) => inside(output, path))) {
-    throw new Error('Backup destination overlaps a managed configuration or secret path.');
+    throw new Error(
+      `Backup destination overlaps a managed configuration or secret path: ${output}. Choose another path.`
+    );
   }
   const databasePath = await realpath(config.database.path);
   const configuredRoots = await Promise.all(
@@ -218,8 +300,10 @@ export async function captureBackup(
       const components =
         process.platform === 'win32' ? root.source.split(/[\\/]/u) : root.source.split('/');
       if (components.includes('..')) {
-        throw new Error(
-          "Backup refuses configured roots containing parent traversal ('..'). Use an explicit directory path without '..' components."
+        throw refusal(
+          root.id,
+          `the configured folder ${root.source} contains parent traversal ('..').`,
+          "Configure the folder without '..'."
         );
       }
       // Remove lexical trailing separators/dot components before lstat: both
@@ -229,13 +313,25 @@ export async function captureBackup(
         // Inspect the configured directory entry before canonicalizing it:
         // realpath alone would hide both live and dangling root symlinks.
         const entry = await lstat(source);
-        if (entry.isSymbolicLink()) throw new Error('Backup refuses symlinks at configured roots.');
-        if (!entry.isDirectory()) throw new Error('Configured backup roots must be directories.');
+        if (entry.isSymbolicLink()) {
+          throw refusal(
+            root.id,
+            `the configured folder ${source} is a symlink.`,
+            'Configure the folder it points to.'
+          );
+        }
+        if (!entry.isDirectory()) {
+          throw refusal(
+            root.id,
+            `the configured folder ${source} is not a directory.`,
+            'Configure a directory, or move the file away.'
+          );
+        }
         return { ...root, source: await realpath(source), present: true };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT')
           return { ...root, source, present: false };
-        throw error;
+        throw unreadable(root.id, error);
       }
     })
   );
@@ -250,7 +346,9 @@ export async function captureBackup(
       .slice(0, index)
       .find((other) => inside(root.path, other.path) || inside(other.path, root.path));
     if (overlap) {
-      throw new Error(`Configured backup roots overlap: ${overlap.id} and ${root.id}.`);
+      throw new Error(
+        `Configured backup roots overlap: ${overlap.id} and ${root.id}. Configure separate folders: ${overlap.path} and ${root.path}.`
+      );
     }
     if (
       inside(root.path, output) ||
@@ -258,8 +356,10 @@ export async function captureBackup(
       inside(root.path, databasePath) ||
       inside(root.path, configurationPath)
     ) {
-      throw new Error(
-        'A data root overlaps the archive, database or configuration; relocate the output or use non-overlapping roots.'
+      throw refusal(
+        root.id,
+        `the data root ${root.path} overlaps the archive, the database or the configuration file.`,
+        'Write the archive to another folder, or configure the folder elsewhere.'
       );
     }
   }
@@ -276,19 +376,19 @@ export async function captureBackup(
     staging = await mkdtemp(join(dirname(output), '.mango-backup-'));
     await protectStaging(staging);
     if ((await stat(databasePath)).size > CAPTURE_LIMITS.fileBytes)
-      throw new Error('Backup database exceeds the file byte limit.');
+      throw overDatabaseLimit((await stat(databasePath)).size);
     source = new Database(databasePath, { create: false });
     source.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
     const pages = source.query('PRAGMA page_count').get() as { page_count: number };
     const pageSize = source.query('PRAGMA page_size').get() as { page_size: number };
     if (pages.page_count * pageSize.page_size > CAPTURE_LIMITS.fileBytes) {
-      throw new Error('Backup database including committed WAL exceeds the file byte limit.');
+      throw overDatabaseLimit(pages.page_count * pageSize.page_size);
     }
     // serialize() includes the committed WAL state while the write reservation
     // prevents a concurrent DB writer from changing referenced media rows.
     const serialized = source.serialize();
     if (serialized.byteLength > CAPTURE_LIMITS.fileBytes) {
-      throw new Error('Backup database serialized image exceeds the file byte limit.');
+      throw overDatabaseLimit(serialized.byteLength);
     }
     // sqlite3_deserialize cannot reopen an in-memory WAL database. The bytes
     // already contain committed WAL pages; reset only this private image's
@@ -299,8 +399,7 @@ export async function captureBackup(
     try {
       redactBackupDatabase(snapshot, options.checkpoints);
       const bytes = snapshot.serialize();
-      if (bytes.byteLength > CAPTURE_LIMITS.totalBytes)
-        throw new Error('Backup database exceeds the expanded byte limit.');
+      if (bytes.byteLength > CAPTURE_LIMITS.totalBytes) throw overTotalLimit('database.sqlite');
       await writeFile(join(staging, 'database.sqlite'), bytes, { mode: 0o600 });
     } finally {
       snapshot.close();
@@ -316,11 +415,15 @@ export async function captureBackup(
       checkpoints: options.checkpoints,
       portableSecrets: options.includeSecrets ? ['hub-auth-secret'] : [],
       exclusions: [...BACKUP_EXCLUSIONS],
+      skipped: [],
       roots: resolvedRoots,
       files: [],
     };
+    const skip = (path: string, reason: BackupSkipReason) =>
+      manifest.skipped?.push({ path, reason });
     let totalBytes = 0;
-    const fingerprints = new Map<string, string>();
+    /** What each captured file and folder looked like, by its name in the archive. */
+    const fingerprints = new Map<string, { source: string; seen: string }>();
     const fingerprint = async (path: string) => {
       const value = await lstat(path, { bigint: true });
       return `${value.dev}:${value.ino}:${value.mode}:${value.size}:${value.mtimeNs}:${value.ctimeNs}`;
@@ -329,13 +432,9 @@ export async function captureBackup(
       check(options.signal);
       const file = Bun.file(path);
       const size = (await stat(path)).size;
-      if (
-        size > CAPTURE_LIMITS.fileBytes ||
-        totalBytes + size > CAPTURE_LIMITS.totalBytes ||
-        manifest.files.length >= CAPTURE_LIMITS.files
-      ) {
-        throw new Error('Backup exceeds the file, count or expanded byte limit.');
-      }
+      if (size > CAPTURE_LIMITS.fileBytes) throw overFileLimit(name, size);
+      if (totalBytes + size > CAPTURE_LIMITS.totalBytes) throw overTotalLimit(name);
+      if (manifest.files.length >= CAPTURE_LIMITS.files) throw overCountLimit(name);
       const bytes = new Uint8Array(await file.arrayBuffer());
       totalBytes += size;
       manifest.files.push({
@@ -365,31 +464,41 @@ export async function captureBackup(
       depth: number
     ): Promise<void> => {
       check(options.signal);
-      if (depth > CAPTURE_LIMITS.depth)
-        throw new Error('Backup exceeds the directory depth limit.');
+      if (depth > CAPTURE_LIMITS.depth) {
+        throw refusal(
+          prefix,
+          `it is nested deeper than the depth limit of ${CAPTURE_LIMITS.depth} folders.`,
+          'Move it closer to the top folder and run the backup again.'
+        );
+      }
       const meta = await lstat(path);
-      if (!meta.isDirectory() && !meta.isFile())
-        throw new Error('Backup refuses symlinks and special files.');
+      if (!meta.isDirectory() && !meta.isFile()) {
+        skip(prefix, meta.isSymbolicLink() ? 'symlink' : 'special-file');
+        return;
+      }
       const canonicalPath = await realpath(path);
-      if (!inside(root, canonicalPath))
-        throw new Error('Backup source escaped its configured root.');
+      if (!inside(root, canonicalPath)) {
+        throw refusal(prefix, 'it moved out of its folder during the backup.', STOP_WRITERS);
+      }
       if (meta.isFile() && managedPaths.has(canonicalPath)) {
         manifest.exclusions.push(prefix);
         return;
       }
-      fingerprints.set(path, await fingerprint(path));
+      // Another name of the file may be a secret this capture leaves out.
+      if (meta.isFile() && meta.nlink !== 1) {
+        skip(prefix, 'hard-link');
+        return;
+      }
+      fingerprints.set(prefix, { source: path, seen: await fingerprint(path) });
       if (meta.isFile()) {
-        if (
-          meta.size > CAPTURE_LIMITS.fileBytes ||
-          totalBytes + meta.size > CAPTURE_LIMITS.totalBytes
-        ) {
-          throw new Error('Backup exceeds the file or expanded byte limit.');
-        }
+        if (meta.size > CAPTURE_LIMITS.fileBytes) throw overFileLimit(prefix, meta.size);
+        if (totalBytes + meta.size > CAPTURE_LIMITS.totalBytes) throw overTotalLimit(prefix);
         const staged = join(staging as string, prefix);
         await mkdir(dirname(staged), { recursive: true, mode: 0o700 });
         await copyBounded(
           path,
           staged,
+          prefix,
           Math.min(CAPTURE_LIMITS.fileBytes, CAPTURE_LIMITS.totalBytes - totalBytes),
           options.signal
         );
@@ -400,8 +509,7 @@ export async function captureBackup(
       const names: string[] = [];
       const directory = await opendir(path);
       for await (const entry of directory) {
-        if (++entriesSeen > CAPTURE_LIMITS.files)
-          throw new Error('Backup exceeds the entry count limit.');
+        if (++entriesSeen > CAPTURE_LIMITS.files) throw overCountLimit(prefix);
         names.push(entry.name);
       }
       const folded = new Set<string>();
@@ -411,17 +519,22 @@ export async function captureBackup(
           continue;
         }
         const key = name.normalize('NFC').toLowerCase();
-        if (!portableBackupName(name) || folded.has(key))
-          throw new Error('Backup source has a non-portable or case-colliding name.');
+        const child = `${prefix}/${name}`;
+        if (!portableBackupName(name) || folded.has(key)) {
+          skip(child, folded.has(key) ? 'name-collision' : 'unsupported-name');
+          continue;
+        }
         folded.add(key);
-        await walk(root, join(path, name), `${prefix}/${name}`, depth + 1);
+        await walk(root, join(path, name), child, depth + 1).catch((error: unknown) => {
+          throw unreadable(child, error);
+        });
       }
     };
     for (const root of resolvedRoots) {
       if (!root.present) continue;
-      if (!(await stat(root.source)).isDirectory())
-        throw new Error('Configured backup roots must be directories.');
-      await walk(root.source, root.source, root.id, 0);
+      await walk(root.source, root.source, root.id, 0).catch((error: unknown) => {
+        throw unreadable(root.id, error);
+      });
     }
     await hooks.afterFilesStaged?.();
     for (const root of resolvedRoots.filter((root) => !root.present)) {
@@ -431,21 +544,28 @@ export async function captureBackup(
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
         throw error;
       }
-      throw new Error('Backup source changed during capture: an absent root appeared.');
+      throw refusal(root.id, 'the folder appeared: it changed during capture.', STOP_WRITERS);
     }
     // Fail the entire capture if any observed file/directory changed or disappeared.
-    for (const [path, before] of fingerprints) {
+    for (const [name, { source: path, seen }] of fingerprints) {
       check(options.signal);
-      if ((await fingerprint(path)) !== before)
-        throw new Error('Backup source changed during capture. Stop external writers and retry.');
+      const now = await fingerprint(path).catch((error: unknown) => {
+        throw unreadable(name, error);
+      });
+      if (now !== seen) throw refusal(name, 'it changed during capture.', STOP_WRITERS);
     }
-    if (!Value.Check(BackupManifestSchema, manifest)) throw new Error('Invalid backup manifest.');
+    if (!Value.Check(BackupManifestSchema, manifest)) {
+      const [invalid] = Value.Errors(BackupManifestSchema, manifest);
+      throw new Error(
+        `Invalid backup manifest at ${invalid?.instancePath ?? '/'}: ${invalid?.message ?? 'unknown shape'}. This is a bug in MangoStudio; please report it.`
+      );
+    }
     const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
     if (
       manifestBytes.byteLength > CAPTURE_LIMITS.fileBytes ||
       totalBytes + manifestBytes.byteLength > CAPTURE_LIMITS.totalBytes
     ) {
-      throw new Error('Backup manifest exceeds the expanded byte limit.');
+      throw overTotalLimit('manifest.json');
     }
     await writeFile(join(staging, 'manifest.json'), manifestBytes, { mode: 0o600 });
     files['manifest.json'] = manifestBytes;
@@ -459,9 +579,16 @@ export async function captureBackup(
     const archiveHandle = await open(archivePath, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
     try {
       const archive = await archiveHandle.stat();
-      if (!archive.isFile()) throw new Error('Backup archive is not a regular file.');
-      if (archive.size > CAPTURE_LIMITS.archiveBytes)
-        throw new Error('Backup exceeds the compressed byte limit.');
+      if (!archive.isFile()) {
+        throw new Error(
+          `Backup archive ${archivePath} is not a regular file any more. Choose a folder that only your user can write to.`
+        );
+      }
+      if (archive.size > CAPTURE_LIMITS.archiveBytes) {
+        throw new Error(
+          `Backup archive has ${describeBytes(archive.size)}, over the compressed byte limit of ${describeBytes(CAPTURE_LIMITS.archiveBytes)}. ${LEAVE_OUT_CHECKPOINTS}`
+        );
+      }
       check(options.signal);
       await archiveHandle.chmod(0o600);
       await archiveHandle.sync();

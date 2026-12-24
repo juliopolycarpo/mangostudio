@@ -24,7 +24,11 @@ import Value from 'typebox/value';
 
 import { CAPTURE_LIMITS, captureBackup, portableBackupName } from '../../../src/backup/capture';
 import { acquireCaptureLock } from '../../../src/backup/capture-lock';
-import { parseBackupArgs, skippedPathLines } from '../../../src/cli/commands/backup';
+import {
+  parseBackupArgs,
+  skippedEntryLines,
+  skippedPathLines,
+} from '../../../src/cli/commands/backup';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import { getConfig, getConfigEnvFilePath } from '../../../src/lib/config';
@@ -198,7 +202,9 @@ it('reserves the write boundary, rejects a mutation race and cleans private stag
   };
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', barrier)
-  ).rejects.toThrow('changed during capture');
+  ).rejects.toThrow(
+    'Backup stopped at "uploads/media.txt": it changed during capture. Stop the programs'
+  );
   expect(
     (await readdir(root)).filter(
       (name) => name.startsWith('.mango-backup') || name.endsWith('.capture-lock')
@@ -227,24 +233,109 @@ it('cancels after staging without publishing or retaining temporary files', asyn
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
 });
 
-it.each(['database', 'config'])('refuses a hard-linked raw %s under uploads', async (source) => {
+it('refuses a database that has a second name under uploads', async () => {
   const { root, config, db, output } = await fixture();
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  await writeFile(config.configFilePath, '[auth]\nsecret="raw-config-sensitive-fixture"');
-  const original = source === 'database' ? config.database.path : config.configFilePath;
-  const alias = join(config.uploads.dir, 'attachment.bin');
-  await fs.link(original, alias);
-  expect((await lstat(alias)).nlink).toBe(2);
+  await fs.link(config.database.path, join(config.uploads.dir, 'attachment.bin'));
 
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow(
-    source === 'database' ? 'single-link regular database file' : 'multiply linked source files'
-  );
+  ).rejects.toThrow('single-link regular database file');
   expect(await Bun.file(output).exists()).toBe(false);
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup-'))).toBe(false);
-  expect((await lstat(original)).nlink).toBe(2);
+  expect((await lstat(config.database.path)).nlink).toBe(2);
 });
+
+it('leaves out a hard link to the configuration file, and lists it', async () => {
+  const { config, output } = await fixture();
+  await writeFile(config.configFilePath, '[auth]\nsecret="raw-config-sensitive-fixture"');
+  await fs.link(config.configFilePath, join(config.uploads.dir, 'attachment.bin'));
+
+  const manifest = await captureBackup(
+    config,
+    { output, checkpoints: true, includeSecrets: false },
+    'test'
+  );
+
+  const files = await new Bun.Archive(await readFile(output)).files();
+  expect(files.has('uploads/attachment.bin')).toBe(false);
+  expect(manifest.skipped).toEqual([{ path: 'uploads/attachment.bin', reason: 'hard-link' }]);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'captures the rest around entries the archive cannot hold, and lists each with its reason',
+  async () => {
+    const { config, output } = await fixture();
+    const skill = join(config.skills.dir, 'mine');
+    await mkdir(join(skill, 'notes: draft'), { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), 'kept');
+    await writeFile(join(skill, 'notes: draft', 'inner.md'), 'inside a skipped folder');
+    await symlink(config.uploads.dir, join(skill, 'shared'), 'dir');
+    await symlink('nowhere', join(skill, 'dangling'));
+    expect(Bun.spawnSync(['mkfifo', join(skill, 'pipe')]).exitCode).toBe(0);
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+
+    const files = await new Bun.Archive(await readFile(output)).files();
+    expect([...files.keys()].filter((path) => path.startsWith('skills/'))).toEqual([
+      'skills/mine/SKILL.md',
+    ]);
+    expect(manifest.skipped).toEqual([
+      { path: 'skills/mine/dangling', reason: 'symlink' },
+      { path: 'skills/mine/notes: draft', reason: 'unsupported-name' },
+      { path: 'skills/mine/pipe', reason: 'special-file' },
+      { path: 'skills/mine/shared', reason: 'symlink' },
+    ]);
+    expect(JSON.parse((await files.get('manifest.json')?.text()) ?? '')).toEqual(manifest);
+    expect(skippedEntryLines(manifest.skipped ?? [])).toEqual([
+      'WARNING: the archive is missing 4 of your files or folders, with everything inside them:',
+      '  "skills/mine/dangling": a symlink; copy its target into the folder to include it',
+      '  "skills/mine/notes: draft": a name some systems cannot store; rename it to include it',
+      '  "skills/mine/pipe": not a regular file',
+      '  "skills/mine/shared": a symlink; copy its target into the folder to include it',
+    ]);
+  }
+);
+
+// macOS and Windows fold case, so two such names cannot exist there.
+it.skipIf(process.platform !== 'linux')(
+  'keeps one of two names that differ only in case, and lists the other',
+  async () => {
+    const { config, output } = await fixture();
+    await writeFile(join(config.uploads.dir, 'Photo.png'), 'upper');
+    await writeFile(join(config.uploads.dir, 'photo.png'), 'lower');
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+
+    expect(manifest.files.map(({ path }) => path)).toContain('uploads/Photo.png');
+    expect(manifest.skipped).toEqual([{ path: 'uploads/photo.png', reason: 'name-collision' }]);
+  }
+);
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'names the file it may not read, and what to do about it',
+  async () => {
+    const { config, output } = await fixture();
+    await mkdir(join(config.uploads.dir, 'album'));
+    const locked = join(config.uploads.dir, 'album', 'locked.png');
+    await writeFile(locked, 'private');
+    await fs.chmod(locked, 0o000);
+
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toThrow(
+      'Backup stopped at "uploads/album/locked.png": it cannot be read (EACCES). Give your user access to it, or move it.'
+    );
+  }
+);
 
 it.skipIf(process.platform === 'win32')(
   'excludes the actual file read through the paired environment symlink',
@@ -449,7 +540,9 @@ it.skipIf(process.platform === 'win32')(
     try {
       await expect(
         captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-      ).rejects.toThrow('Backup source is not a regular file');
+      ).rejects.toThrow(
+        'Backup stopped at "uploads/media.txt": it is not a regular file any more.'
+      );
       expect(captureFlags).toBeDefined();
       expect(Number(captureFlags) & constants.O_NONBLOCK).toBe(constants.O_NONBLOCK);
       expect(await Bun.file(output).exists()).toBe(false);
@@ -507,7 +600,7 @@ it.skipIf(process.platform === 'win32').each(['root', 'ancestor'])(
 
     await expect(
       captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('A data root overlaps the archive');
+    ).rejects.toThrow(/^Backup stopped at "uploads": the data root .* overlaps the archive/);
     expect(await Bun.file(output).exists()).toBe(false);
   }
 );
@@ -635,7 +728,9 @@ it('refuses an oversized file before copying and preserves an existing destinati
   await truncate(large, CAPTURE_LIMITS.fileBytes + 1);
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow('byte limit');
+  ).rejects.toThrow(
+    'Backup stopped at "uploads/large.bin": it has 32.0 MiB, over the byte limit of 32.0 MiB per file. Move it out'
+  );
   await rm(large);
   await writeFile(output, 'existing archive');
   await expect(
@@ -645,8 +740,8 @@ it('refuses an oversized file before copying and preserves an existing destinati
   expect((await readdir(root)).some((name) => name.startsWith('.mango-backup'))).toBe(false);
 });
 
-it('refuses source links, overlapping output and nonportable names', async () => {
-  const { config, output } = await fixture();
+it('refuses overlapping output and nonportable names', async () => {
+  const { config } = await fixture();
   await expect(
     captureBackup(
       config,
@@ -658,12 +753,6 @@ it('refuses source links, overlapping output and nonportable names', async () =>
       'test'
     )
   ).rejects.toThrow('overlaps');
-  if (process.platform !== 'win32') {
-    await symlink(config.database.path, join(config.uploads.dir, 'escape'));
-    await expect(
-      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('symlinks');
-  }
   for (const name of ['CON.txt', 'a:b', '../x', 'end.', 'x\\y'])
     expect(portableBackupName(name)).toBe(false);
   expect(portableBackupName('portable-fixture.md')).toBe(true);
@@ -766,7 +855,9 @@ it('refuses excessive nesting before publishing a partial archive', async () => 
   }
   await expect(
     captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-  ).rejects.toThrow('depth limit');
+  ).rejects.toThrow(
+    /^Backup stopped at "uploads(?:\/nested)+": it is nested deeper than the depth limit of 32 folders\. Move it/
+  );
   expect(await Bun.file(output).exists()).toBe(false);
 });
 
@@ -920,7 +1011,7 @@ it('refuses an oversized serialized image before deserializing it', async () => 
   try {
     await expect(
       captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
-    ).rejects.toThrow('serialized image');
+    ).rejects.toThrow('Backup stopped at "database.sqlite": the database has 32.0 MiB');
     expect(await Bun.file(output).exists()).toBe(false);
   } finally {
     oversizedSerializer.mockRestore();

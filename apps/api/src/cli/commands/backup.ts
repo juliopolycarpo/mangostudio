@@ -1,3 +1,5 @@
+import type { BackupSkippedEntry, BackupSkipReason } from '@mangostudio/shared/backup';
+
 import { captureBackup, type CaptureOptions } from '../../backup/capture';
 import { BACKUP_EXCLUSIONS } from '../../backup/privacy';
 import { getConfig, getVersion } from '../../lib/config';
@@ -46,6 +48,33 @@ export function skippedPathLines(exclusions: readonly string[]): string[] {
   ];
 }
 
+const SKIP_REASONS: Record<BackupSkipReason, string> = {
+  symlink: 'a symlink; copy its target into the folder to include it',
+  'special-file': 'not a regular file',
+  'hard-link': 'a hard link to a file that has another name; copy it to include it',
+  'unsupported-name': 'a name some systems cannot store; rename it to include it',
+  'name-collision':
+    'the same name as its neighbour apart from upper and lower case; rename it to include it',
+};
+
+/**
+ * The warning that names user files the archive does not hold, or none when it holds them all.
+ *
+ * @example
+ * skippedEntryLines([{ path: 'skills/shared', reason: 'symlink' }]);
+ */
+export function skippedEntryLines(skipped: readonly BackupSkippedEntry[]): string[] {
+  if (skipped.length === 0) return [];
+  const hidden = skipped.length - MAX_SKIPPED_PATHS_SHOWN;
+  return [
+    `WARNING: the archive is missing ${skipped.length} of your files or folders, with everything inside them:`,
+    ...skipped
+      .slice(0, MAX_SKIPPED_PATHS_SHOWN)
+      .map(({ path, reason }) => `  ${JSON.stringify(path)}: ${SKIP_REASONS[reason]}`),
+    ...(hidden > 0 ? [`  and ${hidden} more, listed in the archive's manifest.json`] : []),
+  ];
+}
+
 /** Capture configured user data only after the running Hub has stopped. */
 export async function runBackup(options: CaptureOptions): Promise<void> {
   const state = await readState();
@@ -72,6 +101,7 @@ export async function runBackup(options: CaptureOptions): Promise<void> {
       `Backup captured: ${manifest.files.length} files. Reauthorize connectors and environments after recovery.`
     );
     for (const line of skippedPathLines(manifest.exclusions)) writeLine(line);
+    for (const line of skippedEntryLines(manifest.skipped ?? [])) writeLine(line);
   } catch (error) {
     throw error instanceof CliError
       ? error
