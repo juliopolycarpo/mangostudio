@@ -19,7 +19,7 @@ function runFixtureSuite(sources: readonly string[]) {
     const environment = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !/^(?:TMPDIR|TEMP|TMP)$/iu.test(name))
     );
-    const result = Bun.spawnSync([process.execPath, 'test', ...files], {
+    const result = Bun.spawnSync([process.execPath, 'test', '--isolate=modules', ...files], {
       cwd: ROOT,
       env: { ...environment, TMPDIR: directory, TEMP: directory, TMP: directory },
       timeout: 20_000,
@@ -34,43 +34,55 @@ function runFixtureSuite(sources: readonly string[]) {
   }
 }
 
-function installerTest(name: string, fail = false): string {
+/** A file whose tests share the launcher of one `useFakeCli('win32')`; the last one can fail. */
+function launcherUserFile(fail: boolean): string {
   return `
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { installCompiledFakeCli } from ${FAKE_CLI};
+import { useFakeCli } from ${FAKE_CLI};
 
-test(${JSON.stringify(name)}, () => {
-  const directory = mkdtempSync(join(tmpdir(), 'case-'));
-  try {
-    installCompiledFakeCli(directory, 'fixture', 'process.exitCode = 0;');
-    const launchers = readdirSync(tmpdir()).filter((name) => name.startsWith('mango-fake-cli-'));
-    expect(launchers).toHaveLength(1);
-    const record = join(tmpdir(), 'first-launcher.txt');
-    if (existsSync(record)) expect(launchers[0]).toBe(readFileSync(record, 'utf8'));
-    else writeFileSync(record, launchers[0]);
-    ${fail ? `throw new Error(${JSON.stringify(INTENTIONAL_FAILURE)});` : ''}
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+const installFakeCli = useFakeCli('win32');
+const launchers = () => readdirSync(tmpdir()).filter((name) => name.startsWith('mango-fake-cli-'));
+let first = [];
+
+test('first launcher user', () => {
+  first = launchers();
+  expect(first).toHaveLength(1);
+  mkdirSync(join(tmpdir(), 'first'));
+  installFakeCli(join(tmpdir(), 'first'), 'fixture', 'process.exitCode = 0;');
+});
+
+test('second launcher user', () => {
+  mkdirSync(join(tmpdir(), 'second'));
+  installFakeCli(join(tmpdir(), 'second'), 'fixture', 'process.exitCode = 0;');
+  expect(launchers()).toEqual(first);
+  ${fail ? `throw new Error(${JSON.stringify(INTENTIONAL_FAILURE)});` : ''}
 });
 `;
 }
 
-test('removes the launcher cache after a direct single-file Bun test invocation', () => {
-  const result = runFixtureSuite([installerTest('installs compiled fixture')]);
+/** A file that installs no fake CLI, so it must not find or pay for a launcher. */
+const NO_LAUNCHER_FILE = `
+import { expect, test } from 'bun:test';
+import { readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+test('has no launcher', () => {
+  expect(readdirSync(tmpdir()).filter((name) => name.startsWith('mango-fake-cli-'))).toEqual([]);
+});
+`;
+
+test('compiles one launcher for the file that uses it and none for the others', () => {
+  const result = runFixtureSuite([NO_LAUNCHER_FILE, launcherUserFile(false), NO_LAUNCHER_FILE]);
   expect(result.exitCode, result.diagnostics).toBe(0);
-  expect(result.diagnostics).toContain('1 pass');
+  expect(result.diagnostics).toContain('4 pass');
   expect(result.cacheDirectories).toEqual([]);
 }, 30_000);
 
-test('reuses the launcher across files and removes it after a failing test', () => {
-  const result = runFixtureSuite([
-    installerTest('first launcher user'),
-    installerTest('second launcher user', true),
-  ]);
+test('removes the launcher after a failing test', () => {
+  const result = runFixtureSuite([launcherUserFile(true)]);
   expect(result.exitCode, result.diagnostics).toBe(1);
   expect(result.diagnostics).toContain('1 pass');
   expect(result.diagnostics).toContain('1 fail');
@@ -84,19 +96,16 @@ test('removes the private launcher directory when compiler spawning throws', () 
 import { expect, spyOn, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { disposeCompiledFakeCli, installCompiledFakeCli } from ${FAKE_CLI};
+import { CompiledFakeCli } from ${FAKE_CLI};
 
 test('compiler startup error leaves no directory', () => {
-  // On Windows the preload has already compiled the launcher; drop it so
-  // this install compiles, and meets the failure below.
-  disposeCompiledFakeCli();
   function rejectCompilerStart(command) {
     expect(command).toContain('--compile');
     throw new Error('fixture compiler startup failed');
   }
   const compiler = spyOn(Bun, 'spawnSync').mockImplementationOnce(rejectCompilerStart);
   try {
-    expect(() => installCompiledFakeCli(tmpdir(), 'unused', '')).toThrow('fixture compiler startup failed');
+    expect(() => new CompiledFakeCli().path()).toThrow('fixture compiler startup failed');
     expect(readdirSync(tmpdir()).filter((name) => name.startsWith('mango-fake-cli-'))).toEqual([]);
   } finally {
     compiler.mockRestore();

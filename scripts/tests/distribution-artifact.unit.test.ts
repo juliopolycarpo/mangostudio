@@ -14,9 +14,11 @@ import {
   validateArtifactEvidence,
 } from '../lib/distribution-artifact';
 import { removeTreeWithRetry } from '../lib/remove-tree';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
 import { ghFailure, ghHttp, ghPages, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
+
+const installFakeCli = useFakeCli();
 
 const approval: ApprovedArtifact = {
   repository: 'owner/repo',

@@ -14,7 +14,9 @@ import type { CanaryPromotionReceipt } from '../lib/canary-publication-evidence'
 import type { CanarySource } from '../lib/canary-source';
 import type { DistributionManifest } from '../lib/distribution-manifest';
 import { removeTreeWithRetry } from '../lib/remove-tree';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
+
+const installFakeCli = useFakeCli();
 
 const REPO = 'owner/repo';
 const SHA = 'a'.repeat(40);

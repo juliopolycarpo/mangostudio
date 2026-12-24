@@ -11,9 +11,11 @@ import {
 } from '../lib/canary-promotion-source';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { removeTreeWithRetry } from '../lib/remove-tree';
-import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { fakeCliEnvironment, useFakeCli } from './support/fake-cli';
 import { ghFailure, ghServing, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
+
+const installFakeCli = useFakeCli();
 
 const source = { repository: 'owner/repo', runId: 100, runAttempt: 3, sourceSha: 'a'.repeat(40) };
 const version = '1.0.0-canary.aaaaaaa';
