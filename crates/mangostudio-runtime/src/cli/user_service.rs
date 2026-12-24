@@ -383,17 +383,23 @@ fn operate(
 ) -> io::Result<Value> {
     let path = unit_path(account_home);
     let installed = path.is_file();
+    // Exists while a running service may still be on the unit this one replaced. systemd ignores
+    // the suffix.
+    let restart_due = path.with_extension("service.restart-due");
     match action {
         ServiceAction::Install => {
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
             require(exec, "systemctl", &["--user", "show-environment"])?;
             let body = render_systemd(&binary, home, mode);
-            let replaces_another =
-                installed && fs::read_to_string(&path).ok().as_deref() != Some(body.as_str());
+            if installed && fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
+                // Written before the unit, so an install that stops anywhere after it is
+                // finished by the next one, which finds the unit's text already in place.
+                write_unit(&restart_due, "")?;
+            }
             write_unit(&path, &body)?;
             require(exec, "systemctl", &["--user", "daemon-reload"])?;
-            if replaces_another {
+            if restart_due.is_file() {
                 // `enable --now` leaves a running service on the unit it was started from.
                 // `restart` also starts a stopped one.
                 require(exec, "systemctl", &["--user", "enable", UNIT])?;
@@ -402,6 +408,7 @@ fn operate(
                     "systemctl",
                     &["--user", "--no-block", "restart", UNIT],
                 )?;
+                fs::remove_file(&restart_due)?;
             } else {
                 require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
             }
@@ -416,6 +423,7 @@ fn operate(
                 require(exec, "systemctl", &["--user", "disable", UNIT])?;
                 require(exec, "systemctl", &["--user", "--no-block", "stop", UNIT])?;
                 fs::remove_file(&path)?;
+                let _ = fs::remove_file(&restart_due);
                 require(exec, "systemctl", &["--user", "daemon-reload"])?;
             }
         }
@@ -818,11 +826,13 @@ mod windows {
                 let mode = configured_mode(mode, home)?;
                 let shim = check_install(mode, home)?;
                 let status = inspect_task_owner(home, exec)?;
-                let runs_this_action =
-                    status["execUsesCurrent"] == true && status["mode"] == mode.as_str();
-                if status["running"] == true && !runs_this_action {
+                let runs_this_action = status["running"] == true
+                    && status["execUsesCurrent"] == true
+                    && status["mode"] == mode.as_str();
+                if status["installed"] == true && !runs_this_action {
                     // Registering leaves the running instance on its old action, and
-                    // `Start-ScheduledTask` ignores a task that is already running.
+                    // `Start-ScheduledTask` ignores a task that is already running. A task that
+                    // is not running can still have a runtime left by a stop that failed halfway.
                     operate(ServiceAction::Stop, None, false, home, exec)?;
                 }
                 require(
@@ -1153,7 +1163,7 @@ mod windows_tests {
     /// `Start-ScheduledTask` ignores a running task, so a reinstall that changes the action has
     /// to stop the old one first, and one that changes nothing must leave it running.
     #[test]
-    fn reinstalling_stops_a_running_task_only_when_its_action_changes() {
+    fn reinstalling_stops_everything_but_a_task_running_the_same_action() {
         use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
 
         let home = scratch_dir("win-service-reinstall");
@@ -1181,24 +1191,29 @@ mod windows_tests {
         std::fs::write(&source, b"runtime bytes").unwrap();
         super::super::install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
         let shim = slot_current_binary_path(RuntimeSlot::Remote, &home);
-        let running_connect = json!({
-            "installed": true,
-            "state": "Running",
-            "enabled": true,
-            "execute": "powershell.exe",
-            "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
-            "principal": "julio",
-            "principalSid": "S-1-5-21-1",
-            "currentSid": "S-1-5-21-1",
-        });
-        for (mode, expected) in [
-            (ServiceMode::Connect, vec!["register"]),
-            (ServiceMode::Serve, vec!["stop", "register"]),
+        let connect_task = |state: &str| {
+            json!({
+                "installed": true,
+                "state": state,
+                "enabled": true,
+                "execute": "powershell.exe",
+                "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
+                "principal": "julio",
+                "principalSid": "S-1-5-21-1",
+                "currentSid": "S-1-5-21-1",
+            })
+        };
+        for (state, mode, expected) in [
+            ("Running", ServiceMode::Connect, vec!["register"]),
+            ("Running", ServiceMode::Serve, vec!["stop", "register"]),
+            // What a stop that could not end the old runtime leaves behind.
+            ("Ready", ServiceMode::Connect, vec!["stop", "register"]),
+            ("Ready", ServiceMode::Serve, vec!["stop", "register"]),
         ] {
             let exec = FakeTaskExec {
                 calls: Mutex::new(Vec::new()),
                 timeouts: Mutex::new(Vec::new()),
-                output: running_connect.to_string(),
+                output: connect_task(state).to_string(),
             };
             operate(ServiceAction::Install, Some(mode), false, &home, &exec).unwrap();
             let calls = exec.calls.lock().unwrap();
@@ -1217,7 +1232,7 @@ mod windows_tests {
             assert_eq!(
                 received,
                 expected,
-                "expected {expected:?} installing {} over a running connect task | \
+                "expected {expected:?} installing {} over a {state} connect task | \
                  received: {received:?}",
                 mode.as_str()
             );
@@ -2723,6 +2738,59 @@ mod tests {
                 == Some("systemctl --user enable --now mangostudio-runtime.service"),
             "expected the install to stop at enable | received: {calls:?}"
         );
+    }
+
+    /// The unit already has its new text after any of these failures, so the text alone cannot
+    /// tell the next install that the running service is still on the old one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn installing_again_finishes_a_change_that_failed_halfway() {
+        for failing in ["daemon-reload", "enable", "restart"] {
+            let home = configured_home(
+                &format!("service-half-{failing}"),
+                &[
+                    ("hubUrl", Some(json!("wss://hub.example"))),
+                    ("serveListen", Some(json!("0.0.0.0:8787"))),
+                ],
+                &[
+                    ("pairingToken", Some(json!("pairing"))),
+                    ("serveToken", Some(json!("serving"))),
+                ],
+                true,
+            );
+            let install = |mode, exec: &FailingVerbExec| {
+                operate(
+                    ServiceAction::Install,
+                    Some(mode),
+                    false,
+                    &home,
+                    &home,
+                    exec,
+                )
+            };
+            let answering = |failing| FailingVerbExec {
+                failing,
+                calls: Mutex::new(Vec::new()),
+            };
+            install(ServiceMode::Connect, &answering("nothing")).unwrap();
+            install(ServiceMode::Serve, &answering(failing))
+                .expect_err("the manager refused a step of the change");
+
+            for (attempt, restarts) in [("the next install", 1), ("the one after it", 0)] {
+                let exec = answering("nothing");
+                install(ServiceMode::Serve, &exec).unwrap();
+                let calls = exec.calls.lock().unwrap();
+                let received = calls
+                    .iter()
+                    .filter(|call| call.contains(" restart "))
+                    .count();
+                assert_eq!(
+                    received, restarts,
+                    "expected {attempt} after a failed {failing} to restart the service \
+                     {restarts} time(s) | received: {calls:?}"
+                );
+            }
+        }
     }
 
     #[cfg(target_os = "linux")]
