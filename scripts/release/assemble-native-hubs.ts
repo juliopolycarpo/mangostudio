@@ -7,9 +7,10 @@ import { ROOT_DIR } from '../lib/config';
 import { parseRuntimeProfile } from '../lib/distribution-manifest';
 import { assembleNativeHubs } from '../lib/native-hub-assembly';
 import { resolveReleaseVersion } from '../lib/release-version';
+import { isCommitSha } from '../lib/script-guards';
 
 const sourceSha = process.env.SOURCE_SHA?.trim();
-if (!sourceSha || !/^[a-f\d]{40}$/.test(sourceSha)) {
+if (!isCommitSha(sourceSha)) {
   throw new Error(`expected SOURCE_SHA: full Git SHA | received: ${String(sourceSha)}`);
 }
 const version = resolveReleaseVersion();

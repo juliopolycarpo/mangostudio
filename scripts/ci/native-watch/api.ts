@@ -9,7 +9,7 @@ import {
   parseJsonReply,
   sendGitHubRequest,
 } from '../../lib/github-retry';
-import { isJsonRecord } from '../../lib/script-guards';
+import { isCommitSha, isJsonRecord } from '../../lib/script-guards';
 
 export interface TrackingIssue {
   readonly number: number;
@@ -139,7 +139,7 @@ export class GithubNativeWatchApi implements NativeWatchApi {
     if (!Array.isArray(runs)) throw malformedResponse({ request: `GET ${path}` }, expected, body);
     const sha = isJsonRecord(runs[0]) ? runs[0].head_sha : undefined;
     if (runs.length === 0) return null;
-    if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) {
+    if (!isCommitSha(sha)) {
       throw new Error(
         `Invalid run head_sha ${JSON.stringify(sha)}; expected 40 lowercase hex characters`
       );

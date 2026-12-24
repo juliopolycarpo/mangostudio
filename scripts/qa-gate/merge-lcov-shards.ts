@@ -310,14 +310,7 @@ const mergeRecordGroup = (group: readonly LcovRecord[]): LcovRecord => {
 export const mergeLcovRecords = (
   shards: readonly (readonly LcovRecord[])[]
 ): readonly LcovRecord[] => {
-  const grouped = new Map<string, LcovRecord[]>();
-  for (const shard of shards) {
-    for (const record of shard) {
-      const group = grouped.get(record.sourcePath);
-      if (group) group.push(record);
-      else grouped.set(record.sourcePath, [record]);
-    }
-  }
+  const grouped = Map.groupBy(shards.flat(), (record) => record.sourcePath);
   return [...grouped.entries()]
     .sort(([a], [b]) => compareText(a, b))
     .map(([, group]) => mergeRecordGroup(group));

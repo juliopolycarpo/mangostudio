@@ -13,7 +13,7 @@ import { type CanaryTagAncestry, planCanaryTagUpdates } from './canary-tags';
 import type { DistributionManifest } from './distribution-manifest';
 import { MAIN_PACKAGE, NPM_PLATFORMS, platformPackageName } from './npm-pack';
 import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord } from './script-guards';
+import { isCommitSha, requireJsonRecord } from './script-guards';
 
 /** Complete paginated release reads, in addition to the selected release's integrity boundary. */
 export interface CanaryPublicationAuditGitHub extends CanaryReleaseClient {
@@ -105,9 +105,7 @@ export async function auditCanaryPublication(
     }
     if (
       selectedTag.status === 200 &&
-      (typeof selectedTag.body !== 'string' ||
-        !/^[0-9a-f]{40}$/.test(selectedTag.body) ||
-        selectedTag.body !== manifest.sourceSha)
+      (!isCommitSha(selectedTag.body) || selectedTag.body !== manifest.sourceSha)
     ) {
       throw new Error(
         `Fresh CI approval tag ${tag}: expected exact full source ${manifest.sourceSha}; received ${JSON.stringify(selectedTag.body)}`
@@ -314,12 +312,7 @@ async function resolveCanaryTag(
   const prefix = identifier.startsWith('g') ? identifier.slice(1) : identifier;
   const resolved = await github.resolveTag(tag);
   if (allowAbsent && resolved.status === 404) return null;
-  if (
-    resolved.status !== 200 ||
-    typeof resolved.body !== 'string' ||
-    !/^[0-9a-f]{40}$/.test(resolved.body) ||
-    !resolved.body.startsWith(prefix)
-  ) {
+  if (resolved.status !== 200 || !isCommitSha(resolved.body) || !resolved.body.startsWith(prefix)) {
     throw new Error(
       `Unproven published canary tag ${tag}: expected HTTP200 full commit SHA with prefix ${prefix}; received status=${resolved.status} body=${JSON.stringify(resolved.body)}`
     );

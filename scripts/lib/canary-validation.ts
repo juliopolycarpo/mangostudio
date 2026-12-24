@@ -539,7 +539,7 @@ function relevance(
         `push commit ${sha}`
       );
       const tree = requireJsonRecord(commit.tree, `push commit ${sha} tree`).sha;
-      if (commit.sha !== sha || typeof tree !== 'string' || !/^[a-f0-9]{40}$/.test(tree)) {
+      if (commit.sha !== sha || !isCommitSha(tree)) {
         throw new Error(
           `push tree proof: expected commit ${sha} and full root tree SHA; received ${JSON.stringify(commit)}`
         );

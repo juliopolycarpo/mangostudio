@@ -25,7 +25,7 @@ import {
   nativeCompilerArtifacts,
   requireNativeBuildFeatures,
 } from './native-bun-qualification-source';
-import { sha256OfBytes } from './script-guards';
+import { isCommitSha, sha256OfBytes } from './script-guards';
 
 export interface NativeWindowsTool {
   readonly path: string;
@@ -918,8 +918,8 @@ export async function runNativeWindowsJob(
     'separate sealed helper and private requests outside source and uploaded evidence, with evidence outside source'
   );
   requireValue(
-    /^[a-f0-9]{40}$/.test(context.sourceSha) &&
-      /^[a-f0-9]{40}$/.test(context.toolingSha) &&
+    isCommitSha(context.sourceSha) &&
+      isCommitSha(context.toolingSha) &&
       /^[a-f0-9]{64}$/.test(context.helperSha256),
     context,
     'sealed source/tooling commits and helper SHA256'
