@@ -204,6 +204,12 @@ work = "another-key-here"
 
 MangoStudio will sync these keys automatically the next time the Settings page is loaded or a generation is requested.
 
+Keys you write by hand are shared by every user of the hub. A key that a user adds in Settings
+with the `config.toml` method belongs to that user only: the hub also lists its name in a second
+table, for example `[gemini_api_keys_private]`, and never shares a key listed there, even after its
+connector or its owner's account is gone. To share such a key, delete its line from that table once
+the connector no longer exists.
+
 ### Cursor
 
 Cursor is **not** a connector. It runs as an external agent — pick it in the composer's runner

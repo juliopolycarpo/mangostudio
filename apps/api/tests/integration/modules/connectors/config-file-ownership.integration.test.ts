@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 
 import { sql } from 'kysely';
 
@@ -7,10 +8,6 @@ import { getConfig } from '../../../../src/lib/config';
 import { readTomlStringSections } from '../../../../src/lib/toml';
 import { addConnector } from '../../../../src/modules/connectors/application/add-connector';
 import { listConnectors } from '../../../../src/modules/connectors/application/list-connectors';
-import {
-  persistSecret,
-  removeSecret,
-} from '../../../../src/modules/connectors/infrastructure/secret-persistence';
 import { makeOpenAISuccessFetch, withFetch } from '../../../support/connectors';
 import { insertTestUser } from '../../../support/factories';
 
@@ -18,7 +15,6 @@ const CONNECTOR_NAME = 'owned-config-key';
 
 describe('config-file connector ownership', () => {
   afterEach(async () => {
-    await removeSecret('unused', CONNECTOR_NAME, 'openai', 'config-file');
     await getDb().deleteFrom('secret_metadata').where('name', '=', CONNECTOR_NAME).execute();
   });
 
@@ -102,7 +98,10 @@ describe('config-file connector ownership', () => {
 
   it('refuses the name of a key written into the config file by hand', async () => {
     const user = await insertTestUser();
-    await persistSecret('unused', CONNECTOR_NAME, 'openai', 'config-file', 'sk-live-by-hand');
+    writeFileSync(
+      getConfig().configFilePath,
+      `[openai_api_keys]\n${CONNECTOR_NAME} = "sk-live-by-hand"\n`
+    );
 
     await withFetch(makeOpenAISuccessFetch(globalThis.fetch), async () => {
       await expect(addOwnedKey(user.id, 'sk-live-second-key')).rejects.toEqual(refusal);

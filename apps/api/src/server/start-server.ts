@@ -30,6 +30,7 @@ import {
 } from '../lib/server-state';
 import { unclaimedHubWarning } from '../lib/unclaimed-hub';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
+import { markPrivateConfigFileKeys } from '../modules/connectors/infrastructure/secret-persistence';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
 import { externalSessionManager } from '../modules/external-agents/application/external-session-manager';
 import {
@@ -113,6 +114,7 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   const { port, host } = cfg.server;
 
   await runMigrations();
+  await markPrivateConfigFileKeys();
   // External turns first: they carry their own terminal vocabulary, and the
   // generic sweep below would clear the same rows without recording why.
   await reconcileExternalTurns({ reason: 'hub-restarted' }, getDb());

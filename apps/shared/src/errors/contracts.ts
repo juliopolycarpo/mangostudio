@@ -20,6 +20,8 @@ export const ERROR_CODES = {
    * can echo part of the key.
    */
   PROVIDER_CREDENTIAL_REJECTED: 'PROVIDER_CREDENTIAL_REJECTED',
+  /** A connector was not deleted because its key could not be removed from `config.toml` or `.env`. */
+  CONNECTOR_KEY_NOT_REMOVED: 'CONNECTOR_KEY_NOT_REMOVED',
   /**
    * The environment a request targets could not be reached: its runtime is not
    * installed, failed to start, is backing off after a failure, or is disabled.

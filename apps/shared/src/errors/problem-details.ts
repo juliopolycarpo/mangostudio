@@ -66,6 +66,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   OPERATION_EXPIRED: 'Operation expired',
   PROVIDER_ERROR: 'Provider error',
   PROVIDER_CREDENTIAL_REJECTED: 'Provider rejected the connector key',
+  CONNECTOR_KEY_NOT_REMOVED: 'Connector key not removed',
   ENVIRONMENT_UNAVAILABLE: 'Environment unavailable',
   GENERATION_EMPTY: 'Empty generation',
   OWNERSHIP: 'Not the owner',

@@ -51,6 +51,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Provider rejected the connector key',
   ],
   [
+    'CONNECTOR_KEY_NOT_REMOVED',
+    'https://mangostudio.dev/problems/connector-key-not-removed',
+    'Connector key not removed',
+  ],
+  [
     'ENVIRONMENT_UNAVAILABLE',
     'https://mangostudio.dev/problems/environment-unavailable',
     'Environment unavailable',

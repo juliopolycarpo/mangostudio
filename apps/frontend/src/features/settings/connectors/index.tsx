@@ -2,6 +2,7 @@
 
 import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 import type { Connector } from '@mangostudio/shared/connectors';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { useState } from 'react';
 
 import { SettingsPage } from '@/components/settings/SettingsPage';
@@ -9,7 +10,8 @@ import { SettingsLoadError, SettingsLoading } from '@/components/settings/Settin
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { formatMessage } from '@/lib/i18n-format';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { deleteConnector } from './api';
 import { AddConnectorModal } from './components/AddConnectorModal';
@@ -69,7 +71,15 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
       toast(s.deleteSuccess, 'success');
     } catch (err) {
       console.error(err);
-      toast(resolveApiErrorMessage(err, s.failedToDelete), 'error');
+      const keyNotRemoved =
+        err instanceof ApiError && err.code === ERROR_CODES.CONNECTOR_KEY_NOT_REMOVED;
+      const file = connector?.source === 'environment' ? '.env' : 'config.toml';
+      toast(
+        keyNotRemoved
+          ? formatMessage(s.keyNotRemoved, { file })
+          : resolveApiErrorMessage(err, s.failedToDelete),
+        'error'
+      );
     } finally {
       await reloadConnectors();
       setConnectorToDelete(null);

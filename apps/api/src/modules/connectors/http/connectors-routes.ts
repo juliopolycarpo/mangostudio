@@ -20,7 +20,11 @@ import {
 import { SecretStorageUnavailableError } from '../../../services/secret-store';
 import { addConnector, ConnectorValidationError } from '../application/add-connector';
 import { ChatGptUsageActionError } from '../application/chatgpt-usage';
-import { ConnectorNotFoundError, ConnectorOwnershipError } from '../application/connector-errors';
+import {
+  ConnectorKeyNotRemovedError,
+  ConnectorNotFoundError,
+  ConnectorOwnershipError,
+} from '../application/connector-errors';
 import { listConnectors } from '../application/list-connectors';
 import { removeConnector } from '../application/remove-connector';
 import { updateConnectorModels } from '../application/update-connector-models';
@@ -45,6 +49,11 @@ export function handleConnectorError(error: unknown) {
   }
 
   if (error instanceof ConnectorNotFoundError) {
+    return apiErrorStatus(error.status, { error: error.message, code: error.code });
+  }
+
+  if (error instanceof ConnectorKeyNotRemovedError) {
+    console.error('[connectors] Failed to remove a connector key:', error.cause);
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
