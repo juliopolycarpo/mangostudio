@@ -6,6 +6,7 @@
  * parameters are all resolved here.
  */
 
+import type { PromptCachePreference } from '@mangostudio/shared/provider-settings';
 import type { MessagePart, ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
@@ -66,6 +67,11 @@ export interface ResponsesRequestPolicy {
    * public API (e.g. the ChatGPT-plan backend).
    */
   readonly contextLimit?: (modelName: string) => number;
+  /** Request fields for the user's cache preference, on a backend that lets a request choose. */
+  readonly promptCacheParams?: (
+    modelName: string,
+    preference: PromptCachePreference | undefined
+  ) => Record<string, unknown>;
 }
 
 /**
@@ -101,6 +107,7 @@ export interface BuildResponsesCreateParamsOptions {
   maxOutputTokens?: number;
   enableCompaction?: boolean;
   providerCompactionThreshold?: number;
+  promptCachePreference?: PromptCachePreference;
   contextLimit: number;
 }
 
@@ -162,6 +169,7 @@ export function buildResponsesCreateParams(
     maxOutputTokens,
     enableCompaction = true,
     providerCompactionThreshold,
+    promptCachePreference,
     contextLimit,
   } = options;
 
@@ -199,6 +207,7 @@ export function buildResponsesCreateParams(
     ...(useReasoning ? { reasoning: { effort: reasoningEffort, summary: reasoningSummary } } : {}),
     ...outputLimit,
     ...contextManagement,
+    ...policy.promptCacheParams?.(model, promptCachePreference),
   };
 }
 
@@ -245,10 +254,6 @@ export function buildResponsesTextInput(
     })),
     ...buildResponsesCurrentUserInput(req),
   ];
-}
-
-export function buildResponsesInput(req: TextGenerationRequest): Array<Record<string, unknown>> {
-  return buildResponsesTextInput(req);
 }
 
 function buildResponsesCurrentUserInput(

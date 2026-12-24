@@ -4,9 +4,12 @@ import type { AgentEvent } from '@mangostudio/shared/types';
 
 import {
   assembleSubagentResult,
+  recoverSubagentSummary,
   runSubagentStreamLoop,
   type SubagentTurnSession,
 } from '../../../../src/modules/generation/application/subagent-turn-stages';
+import { normalizeProviderRuntimeSettings } from '../../../../src/services/providers/core/provider-settings-policy';
+import type { AgentTurnRequest, GenerationConfig } from '../../../../src/services/providers/types';
 
 /**
  * A provider whose agent stream replays one scripted event list per turn, in
@@ -175,5 +178,45 @@ describe('runSubagentStreamLoop reasoning transcript', () => {
 
     expect(result.trace.messages.map((message) => message.role)).toEqual(['system', 'assistant']);
     expect(result.trace.lastMessage).toBe('All done.');
+  });
+});
+
+describe('subagent provider settings', () => {
+  function captureConfigs() {
+    const configs: Array<GenerationConfig | undefined> = [];
+    const session = createScriptedAgentSession([]);
+    Object.assign(session.runtime, {
+      runtimeSettings: normalizeProviderRuntimeSettings('openai', {
+        providerCompactionEnabled: false,
+        parallelToolCallsEnabled: true,
+      }),
+    });
+    session.provider.generateAgentTurnStream = async function* (req: AgentTurnRequest) {
+      await Promise.resolve();
+      configs.push(req.generationConfig);
+      yield { type: 'turn_completed' };
+    };
+    return { configs, session };
+  }
+
+  test("the tool loop honours the provider's compaction setting", async () => {
+    const { configs, session } = captureConfigs();
+
+    await runSubagentStreamLoop(session);
+
+    expect(configs).toHaveLength(1);
+    expect(configs[0]?.enableProviderCompaction).toBe(false);
+    expect(configs[0]?.parallelToolCallsEnabled).toBe(true);
+  });
+
+  test("the summarize turn honours the provider's compaction setting", async () => {
+    const { configs, session } = captureConfigs();
+
+    await recoverSubagentSummary(session, null);
+
+    expect(configs).toHaveLength(1);
+    expect(configs[0]?.enableProviderCompaction).toBe(false);
+    // It offers no tools, so the parallel-call setting does not apply.
+    expect(configs[0]?.parallelToolCallsEnabled).toBe(false);
   });
 });

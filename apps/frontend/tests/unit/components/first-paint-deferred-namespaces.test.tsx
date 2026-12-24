@@ -111,11 +111,7 @@ function ChatSurface() {
         disabled={false}
         isGenerating={false}
         onStop={jest.fn()}
-        thinkingEnabled={false}
-        reasoningEffort="medium"
-        onThinkingToggle={jest.fn()}
-        onReasoningEffortChange={jest.fn()}
-        reasoningVisible={false}
+        thinking={null}
         contextInfo={null}
         fallbackNotice={null}
         seedContextInfo={jest.fn()}

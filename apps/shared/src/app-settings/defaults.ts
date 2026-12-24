@@ -40,7 +40,6 @@ import type {
   PromptSettings,
   RuleFileSetting,
 } from '../prompt-rules';
-import type { ReasoningEffort } from '../types';
 import { isRecord } from '../utils/is-record';
 import {
   CHAT_SIDEBAR_WIDTH_DEFAULT,
@@ -112,7 +111,6 @@ export const DEFAULT_CONTEXT_SETTINGS: ContextSettings = {
   dangerThreshold: 0.92,
   hardStopThreshold: 0.97,
   preferredSummaryModel: 'current_model',
-  providerCompactionEnabled: true,
 };
 
 export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
@@ -181,9 +179,6 @@ export const DEFAULT_EXTERNAL_API_SETTINGS: ExternalApiSettings = {
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   promptSettings: DEFAULT_PROMPT_SETTINGS,
   globalImageQuality: '1K',
-  thinkingEnabled: false,
-  reasoningEffort: 'medium',
-  maxToolIterations: MAX_TOOL_ITERATIONS_DEFAULT,
   multiAgentSettings: DEFAULT_MULTI_AGENT_SETTINGS,
   contextSettings: DEFAULT_CONTEXT_SETTINGS,
   chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
@@ -209,16 +204,6 @@ function isContextCompactionBehavior(value: unknown): value is ContextCompaction
     value === 'auto_compact_current_chat' ||
     value === 'continue_with_summary_new_chat' ||
     value === 'off'
-  );
-}
-
-function isReasoningEffort(value: unknown): value is ReasoningEffort {
-  return (
-    value === 'low' ||
-    value === 'medium' ||
-    value === 'high' ||
-    value === 'xhigh' ||
-    value === 'max'
   );
 }
 
@@ -284,15 +269,6 @@ export function normalizePromptSettings(value: unknown): PromptSettings {
   };
 }
 
-export function clampMaxToolIterations(value: number): number {
-  if (!Number.isFinite(value)) return MAX_TOOL_ITERATIONS_DEFAULT;
-
-  const rounded = Math.round(value);
-  if (rounded < MAX_TOOL_ITERATIONS_MIN) return MAX_TOOL_ITERATIONS_MIN;
-  if (rounded > MAX_TOOL_ITERATIONS_MAX) return MAX_TOOL_ITERATIONS_MAX;
-  return rounded;
-}
-
 export function normalizeContextSettings(value: unknown): ContextSettings {
   if (!isRecord(value)) return DEFAULT_CONTEXT_SETTINGS;
 
@@ -331,10 +307,6 @@ export function normalizeContextSettings(value: unknown): ContextSettings {
       typeof value.preferredSummaryModel === 'string' && value.preferredSummaryModel.length > 0
         ? value.preferredSummaryModel
         : DEFAULT_CONTEXT_SETTINGS.preferredSummaryModel,
-    providerCompactionEnabled:
-      typeof value.providerCompactionEnabled === 'boolean'
-        ? value.providerCompactionEnabled
-        : DEFAULT_CONTEXT_SETTINGS.providerCompactionEnabled,
   };
 }
 
@@ -818,18 +790,6 @@ export function normalizeAppSettings(
     globalImageQuality: isImageQuality(value.globalImageQuality)
       ? value.globalImageQuality
       : DEFAULT_APP_SETTINGS.globalImageQuality,
-    thinkingEnabled:
-      typeof value.thinkingEnabled === 'boolean'
-        ? value.thinkingEnabled
-        : DEFAULT_APP_SETTINGS.thinkingEnabled,
-    reasoningEffort: isReasoningEffort(value.reasoningEffort)
-      ? value.reasoningEffort
-      : DEFAULT_APP_SETTINGS.reasoningEffort,
-    maxToolIterations: clampMaxToolIterations(
-      typeof value.maxToolIterations === 'number'
-        ? value.maxToolIterations
-        : DEFAULT_APP_SETTINGS.maxToolIterations
-    ),
     multiAgentSettings: normalizeMultiAgentSettings(value.multiAgentSettings),
     contextSettings: normalizeContextSettings(value.contextSettings),
     chatTitleSettings: normalizeChatTitleSettings(value.chatTitleSettings),

@@ -50,9 +50,9 @@ Write reasoning in the same language as the user message.
 
 ## Prompt Caching
 
-O DeepSeek suporta prompt caching automático. Comportamento do cache:
+O DeepSeek [usa cache em toda requisição por conta própria](https://api-docs.deepseek.com/guides/kv_cache) e não aceita opção para mudar isso. Comportamento do cache:
 
-- **Todos os modelos** reportam `promptCaching: true` no catálogo.
+- **Todos os modelos** reportam `promptCaching: true` no catálogo, e as configurações do provedor reportam `promptCachingSupported: true` sem `promptCachePreferences`.
 - A estratégia de **prefixo estável** mantém prompt de sistema + definições de tools + histórico persistido consistentes entre turnos para maximizar cache hit rate.
 
 ## Tool Calling
@@ -91,11 +91,11 @@ Antes de qualquer chamada à API, a base URL é validada contra endereços priva
 
 ## Comparação Com OpenAI-compatible
 
-| Aspecto             | DeepSeek                        | OpenAI-compatible            |
-| ------------------- | ------------------------------- | ---------------------------- |
-| Tipo de provedor    | `deepseek` de primeira classe   | `openai-compatible` genérico |
-| Tokens de reasoning | campo `reasoning_content`       | depende do endpoint          |
-| Prompt caching      | nativo, com métricas capturadas | depende do endpoint          |
-| Continuação         | local ao turno                  | local ao turno               |
-| Catálogo de modelos | API do DeepSeek                 | por endpoint                 |
-| Suporte a tools     | apenas modelos v4               | depende do endpoint          |
+| Aspecto             | DeepSeek                      | OpenAI-compatible            |
+| ------------------- | ----------------------------- | ---------------------------- |
+| Tipo de provedor    | `deepseek` de primeira classe | `openai-compatible` genérico |
+| Tokens de reasoning | campo `reasoning_content`     | depende do endpoint          |
+| Prompt caching      | nativo, automático            | depende do endpoint          |
+| Continuação         | local ao turno                | local ao turno               |
+| Catálogo de modelos | API do DeepSeek               | por endpoint                 |
+| Suporte a tools     | apenas modelos v4             | depende do endpoint          |

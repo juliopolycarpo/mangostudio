@@ -6,10 +6,12 @@ import {
 } from '@mangostudio/shared/app-settings';
 
 import {
+  buildGenerationConfig,
   buildProviderSettingsDescriptor,
   mergeProviderRuntimeSettings,
   normalizeProviderRuntimeSettings,
 } from '../../../../src/services/providers/core/provider-settings-policy';
+import { toDeepSeekModelInfo } from '../../../../src/services/providers/deepseek/model-catalog';
 
 describe('provider settings policy', () => {
   it('maps DeepSeek compatible efforts to supported values', () => {
@@ -48,6 +50,30 @@ describe('provider settings policy', () => {
     expect(flag('openai')).toBeUndefined();
   });
 
+  it('leaves thinking off for every provider until the user turns it on', () => {
+    const providers = [
+      'gemini',
+      'openai',
+      'openai-compatible',
+      'anthropic',
+      'deepseek',
+      'cursor',
+      'chatgpt',
+    ] as const;
+
+    expect(
+      providers.filter((provider) => normalizeProviderRuntimeSettings(provider, {}).thinkingEnabled)
+    ).toEqual([]);
+  });
+
+  it('reports DeepSeek caching as its model catalog does, with nothing to choose', () => {
+    const descriptor = buildProviderSettingsDescriptor('deepseek');
+
+    expect(toDeepSeekModelInfo('deepseek-v4-pro').capabilities.promptCaching).toBe(true);
+    expect(descriptor.promptCachingSupported).toBe(true);
+    expect(descriptor.promptCachePreferences).toEqual([]);
+  });
+
   it('lets request settings override saved defaults', () => {
     const settings = mergeProviderRuntimeSettings(
       'deepseek',
@@ -79,6 +105,32 @@ describe('provider settings policy', () => {
     expect(
       normalizeProviderRuntimeSettings('anthropic', { maxOutputTokens: 1_000_000 }).maxOutputTokens
     ).toBe(64_000);
+  });
+
+  it('builds a generation config that carries every setting a provider call reads', () => {
+    const settings = normalizeProviderRuntimeSettings('openai', {
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 900,
+      providerCompactionEnabled: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    });
+
+    expect(buildGenerationConfig(settings)).toEqual({
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 900,
+      enableProviderCompaction: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    });
+    expect(
+      buildGenerationConfig(settings, {
+        parallelToolCallsEnabled: false,
+        providerCompactionThreshold: 0.8,
+      })
+    ).toMatchObject({ parallelToolCallsEnabled: false, providerCompactionThreshold: 0.8 });
   });
 
   it('normalizes unsupported cursor efforts to medium', () => {

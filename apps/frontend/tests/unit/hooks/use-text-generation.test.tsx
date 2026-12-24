@@ -175,7 +175,6 @@ function makeProps(overrides: Partial<TextGenerationProps> = {}) {
     } as unknown as TextGenerationProps['optimistic'],
     thinkingEnabled: true,
     reasoningEffort: 'medium' as const,
-    maxToolIterations: 10,
     contextSettings: DEFAULT_CONTEXT_SETTINGS,
     chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
     currentChatId: 'chat-1',
@@ -414,13 +413,13 @@ describe('useTextGeneration — text deltas reach the cache once per frame', () 
   });
 });
 
-describe('useTextGeneration — maxToolIterations forwarding', () => {
+describe('useTextGeneration — turn settings forwarding', () => {
   beforeEach(() => {
     mockStream.mockReset();
   });
 
-  it('forwards maxToolIterations from props into the stream request body', async () => {
-    const props = makeProps({ maxToolIterations: 7 });
+  it('sends the shown thinking values, and leaves the iteration limit to the hub', async () => {
+    const props = makeProps({ thinkingEnabled: false, reasoningEffort: 'high' });
     mockStream.mockImplementation(
       makeStreamFn([{ type: 'done', done: true, generationTime: '0.5s' }])
     );
@@ -435,8 +434,8 @@ describe('useTextGeneration — maxToolIterations forwarding', () => {
 
     expect(mockStream).toHaveBeenCalled();
     const firstCall = mockStream.mock.calls[0];
-    const request = firstCall[0] as { maxToolIterations?: number };
-    expect(request.maxToolIterations).toBe(7);
+    expect(firstCall[0]).toMatchObject({ thinkingEnabled: false, reasoningEffort: 'high' });
+    expect(firstCall[0]).not.toHaveProperty('maxToolIterations');
   });
 
   it('forwards contextSettings into the stream request body', async () => {
@@ -444,7 +443,6 @@ describe('useTextGeneration — maxToolIterations forwarding', () => {
       contextSettings: {
         ...DEFAULT_CONTEXT_SETTINGS,
         warningThreshold: 0.88,
-        providerCompactionEnabled: false,
       },
     });
     mockStream.mockImplementation(

@@ -10,7 +10,10 @@ import {
   listMcpBridgeServers,
   type McpBridgeServerSnapshot,
 } from '../../../services/mcp/tool-bridge';
-import { mergeProviderRuntimeSettings } from '../../../services/providers/core/provider-settings-policy';
+import {
+  mergeProviderRuntimeSettings,
+  type ResolvedProviderSettings,
+} from '../../../services/providers/core/provider-settings-policy';
 import type { ToolDefinition } from '../../../services/providers/types';
 import { getAllTools } from '../../../services/tools';
 import type { EffectiveToolSettings } from '../../../services/tools/types';
@@ -30,7 +33,7 @@ export interface ResolvedAgentRuntime {
   readonly toolDefinitions: ReadonlyArray<ToolDefinition>;
   readonly allowedToolNames: ReadonlySet<string>;
   readonly toolSettingsByName: ReadonlyMap<string, EffectiveToolSettings>;
-  readonly runtimeSettings: ProviderRuntimeSettings;
+  readonly runtimeSettings: ResolvedProviderSettings;
   readonly runtimeHash: string;
   /** Every considered tool with its rejection reason — the inspector's input. */
   readonly toolCandidates: ReadonlyArray<ToolCapabilityCandidate>;
@@ -66,6 +69,8 @@ export async function resolveAgentRuntime(
     listSavedToolSettings(input.db, input.userId),
     listTurnMcpServers(input, profile),
   ]);
+  // The order that decides a turn: a value set on a saved agent, then the
+  // request, then the provider's setting.
   const runtimeSettings = mergeProviderRuntimeSettings(input.provider, savedProviderSettings, {
     ...input.requestRuntimeSettings,
     ...getAgentRuntimeSettings(profile),

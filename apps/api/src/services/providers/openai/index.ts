@@ -27,6 +27,7 @@ import { createOpenAIClientRuntimeLoader, type OpenAIClientRuntime } from './cli
 import { generateImageWithOpenAIClient } from './image-generation';
 import { listModelsWithCache, resolveAuthContext, secretService } from './model-catalog';
 import { extractReasoningChunks, extractReasoningFromCompleted } from './normalizers';
+import { openAIPromptCacheParams } from './prompt-cache';
 import { streamAgentTurnWithResponsesAPI, streamWithResponsesAPI } from './responses-stream';
 
 export { OpenAIAuthError, OpenAIConfigError } from './client';
@@ -63,7 +64,12 @@ const openAIProvider: AIProvider = {
     if (isReasoningModel(req.modelName) && req.generationConfig?.thinkingEnabled) {
       yield* streamWithResponsesAPI(client, req);
     } else {
-      yield* streamChatCompletionText(client, req, 'max_completion_tokens');
+      yield* streamChatCompletionText(
+        client,
+        req,
+        'max_completion_tokens',
+        openAIPromptCacheParams(req.modelName, req.generationConfig?.promptCachePreference)
+      );
     }
   },
 

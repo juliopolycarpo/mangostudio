@@ -219,7 +219,7 @@ describe('app settings agent-CLI detection', () => {
     await seedDetectedCodex(userId);
     nowMs += DETECTED_DEFAULTS_TTL_MS;
 
-    const write = updateAppSettings(getDb(), userId, { thinkingEnabled: false });
+    const write = updateAppSettings(getDb(), userId, { externalApiSettings: { enabled: false } });
     expect(
       await settlesWithoutTheProbe(write),
       'expected write: pending until the refresh | received: persisted with the stale value'
@@ -234,7 +234,7 @@ describe('app settings agent-CLI detection', () => {
     await seedDetectedCodex(userId);
     nowMs += DETECTED_DEFAULTS_TTL_MS;
 
-    const write = updateAppSettings(getDb(), userId, { thinkingEnabled: false });
+    const write = updateAppSettings(getDb(), userId, { externalApiSettings: { enabled: false } });
     await settlesWithoutTheProbe(write);
     probing.rejectProbe(1, new Error('runtime handshake timed out'));
 
@@ -243,7 +243,9 @@ describe('app settings agent-CLI detection', () => {
   });
 
   it('fails a write that has no detected value to fall back to', async () => {
-    const write = updateAppSettings(getDb(), nextUserId(), { thinkingEnabled: false });
+    const write = updateAppSettings(getDb(), nextUserId(), {
+      externalApiSettings: { enabled: false },
+    });
     await settlesWithoutTheProbe(write);
     probing.rejectProbe(0, new Error('runtime handshake timed out'));
 
@@ -387,7 +389,7 @@ describe('app settings read that never waits for detection', () => {
     const userId = nextUserId();
     expect((await readAppSettings(getDb(), userId)).libraryLocationDefaultsPending).toBe(true);
 
-    const write = writeAppSettings(getDb(), userId, { thinkingEnabled: false });
+    const write = writeAppSettings(getDb(), userId, { externalApiSettings: { enabled: false } });
     expect(
       await settlesWithoutTheProbe(write),
       'expected write: pending until detection | received: persisted over the placeholder'

@@ -78,9 +78,6 @@ type ForwardedChipRowProps = Omit<
  * is the boundary where the props become optional.
  */
 const CHIP_ROW_DEFAULTS = {
-  thinkingEnabled: false,
-  reasoningEffort: 'medium',
-  reasoningVisible: false,
   threadUsage: null,
   agents: [],
   isAgentListLoading: false,

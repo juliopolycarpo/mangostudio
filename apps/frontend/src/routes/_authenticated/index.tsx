@@ -44,11 +44,7 @@ function ChatRoute() {
       disabled={app.isGenerating}
       isGenerating={app.isGenerating}
       onStop={app.handleStop}
-      thinkingEnabled={app.settings.thinkingEnabled}
-      reasoningEffort={app.settings.reasoningEffort}
-      onThinkingToggle={app.settings.setThinkingEnabled}
-      onReasoningEffortChange={app.settings.setReasoningEffort}
-      reasoningVisible={reasoningVisible}
+      thinking={reasoningVisible ? app.thinking : null}
       contextInfo={app.contextInfo}
       threadUsage={app.threadUsage}
       fallbackNotice={app.fallbackNotice}

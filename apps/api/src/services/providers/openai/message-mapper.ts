@@ -11,10 +11,7 @@ import {
   unsupportedAttachmentNotes,
 } from '../core/attachment-content';
 
-export {
-  buildResponsesInput,
-  buildResponsesUserMessage as buildOpenAIResponsesUserMessage,
-} from '../core/responses-protocol/request-builder';
+export { buildResponsesUserMessage as buildOpenAIResponsesUserMessage } from '../core/responses-protocol/request-builder';
 
 import type { ModelCapabilities, ProviderRuntimeAttachment, TextGenerationRequest } from '../types';
 

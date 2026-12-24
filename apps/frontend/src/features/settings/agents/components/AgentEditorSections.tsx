@@ -235,12 +235,24 @@ function AgentReasoningSection({ draft, labels, onDraftChange }: AgentReasoningS
   const id = useId();
   return (
     <AgentEditorSection title={labels.sectionReasoning}>
-      <CheckboxOption
-        label={labels.thinking}
-        checked={draft.thinkingEnabled ?? false}
-        onChange={(thinkingEnabled) => onDraftChange({ thinkingEnabled })}
-      />
       <div className="grid gap-4 sm:grid-cols-2">
+        {/* Three answers, not a checkbox: an agent that sets nothing follows the
+            provider, and an unticked box would have read as "off". */}
+        <SettingsField label={labels.thinking} htmlFor={`${id}-thinking`}>
+          <Select
+            id={`${id}-thinking`}
+            value={draft.thinkingEnabled === undefined ? '' : draft.thinkingEnabled ? 'on' : 'off'}
+            onChange={(value) =>
+              onDraftChange({ thinkingEnabled: value ? value === 'on' : undefined })
+            }
+            ariaLabel={labels.thinking}
+            options={[
+              { value: '', label: labels.thinkingDefaultOption },
+              { value: 'on', label: labels.thinkingOn },
+              { value: 'off', label: labels.thinkingOff },
+            ]}
+          />
+        </SettingsField>
         <SettingsField label={labels.reasoningEffort} htmlFor={`${id}-effort`}>
           <Select
             id={`${id}-effort`}

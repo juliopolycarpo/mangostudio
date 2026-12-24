@@ -1,12 +1,6 @@
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
-import { MAX_TOOL_ITERATIONS_DEFAULT } from '@mangostudio/shared/app-settings';
 import { appendMergedMessagePart, mergeMessageParts } from '@mangostudio/shared/generation';
-import type {
-  ContinuationReasonCode,
-  MessagePart,
-  ProviderType,
-  ReasoningEffort,
-} from '@mangostudio/shared/types';
+import type { ContinuationReasonCode, MessagePart, ProviderType } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
@@ -24,6 +18,7 @@ import {
 } from '../../../services/providers/core/continuation-logger';
 import { decideContinuation } from '../../../services/providers/core/continuation-runtime';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import type {
   AgentEvent,
   AgentTurnRequest,
@@ -97,8 +92,6 @@ export interface StreamTextTurnSession {
   /** The part of the system prompt that is stable across turns (see TurnContext). */
   continuationSystemPrompt: string | undefined;
   effectivePrompt: string;
-  thinkingEnabled: boolean;
-  reasoningEffort: ReasoningEffort;
   attachmentIds: string[];
   warmupPromise: Promise<void>;
   runtimeAttachments: Awaited<ReturnType<typeof resolveProviderRuntimeAttachments>>;
@@ -159,7 +152,6 @@ export async function prepareStreamTextTurn(
     environmentId,
   } = turnContext;
   const { modelId } = resolvedModel;
-  const runtimeSettings = agentRuntime.runtimeSettings;
 
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
@@ -233,8 +225,6 @@ export async function prepareStreamTextTurn(
     effectiveSystemPrompt,
     continuationSystemPrompt,
     effectivePrompt,
-    thinkingEnabled: runtimeSettings.thinkingEnabled ?? true,
-    reasoningEffort: runtimeSettings.reasoningEffort ?? 'medium',
     attachmentIds,
     warmupPromise,
     runtimeAttachments: [],
@@ -640,7 +630,7 @@ export async function* runAgentToolLoop(
   } = session;
   const { modelId, capabilities } = resolvedModel;
   const runtimeSettings = agentRuntime.runtimeSettings;
-  const maxIter = runtimeSettings.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT;
+  const maxIter = runtimeSettings.maxToolIterations;
 
   const richHistory = await loadRichHistory(
     chatId,
@@ -669,15 +659,9 @@ export async function* runAgentToolLoop(
       signal,
       attachments: loop.isFirstIteration ? runtimeAttachments : undefined,
       modelCapabilities: capabilities,
-      generationConfig: {
-        thinkingEnabled: session.thinkingEnabled,
-        reasoningEffort: session.reasoningEffort,
-        maxOutputTokens: runtimeSettings.maxOutputTokens,
-        promptCachePreference: runtimeSettings.promptCachePreference,
-        parallelToolCallsEnabled: runtimeSettings.parallelToolCallsEnabled,
-        enableProviderCompaction: runtimeSettings.providerCompactionEnabled,
+      generationConfig: buildGenerationConfig(runtimeSettings, {
         providerCompactionThreshold: input.contextSettings?.warningThreshold,
-      },
+      }),
     };
 
     loop.pendingCalls = new Map();
@@ -806,7 +790,7 @@ export async function* finalizeToolLoopExhausted(
   pendingCallCount: number
 ): AsyncGenerator<StreamEvent> {
   const { db, userId, chatId, agentRuntime } = session;
-  const maxIter = agentRuntime.runtimeSettings.maxToolIterations ?? MAX_TOOL_ITERATIONS_DEFAULT;
+  const maxIter = agentRuntime.runtimeSettings.maxToolIterations;
 
   const detail = `Reached ${maxIter} iterations with ${pendingCallCount} pending tool calls`;
   session.allParts.push({ type: 'system_event', event: 'tool_loop_exhausted', detail });

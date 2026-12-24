@@ -252,7 +252,9 @@ async function respondStream(
         attachmentIds,
         model: resolvedModel.modelId,
         promptSettings: body.promptSettings,
-        thinkingEnabled: body.thinkingEnabled ?? body.thinkingVisibility !== 'off',
+        // Left undefined when the body says nothing, so the provider's setting decides.
+        thinkingEnabled:
+          body.thinkingEnabled ?? (body.thinkingVisibility === 'off' ? false : undefined),
         reasoningEffort: body.reasoningEffort,
         maxToolIterations: body.maxToolIterations,
         contextSettings: body.contextSettings,

@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from 'bun:test';
 
-import { fireEvent, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 
 import { ContextSettings } from '../../../src/components/settings/ContextSettings';
 import { DEFAULT_CONTEXT_SETTINGS } from '../../../src/hooks/use-global-settings';
@@ -23,7 +23,6 @@ function renderSettings(overrides: Partial<React.ComponentProps<typeof ContextSe
     setDangerThreshold: jest.fn(),
     setHardStopThreshold: jest.fn(),
     setPreferredSummaryModel: jest.fn(),
-    setProviderCompactionEnabled: jest.fn(),
     ...overrides,
   };
 
@@ -57,11 +56,11 @@ describe('ContextSettings', () => {
     expect(props.setCompactionBehavior).toHaveBeenCalledWith('off');
   });
 
-  it('updates provider-side compaction through the provided setter', () => {
-    const props = renderSettings();
+  // One toggle decides, and it is on each provider's page.
+  it('offers no provider-side compaction toggle', () => {
+    renderSettings();
 
-    fireEvent.click(screen.getByLabelText('Allow provider-side compaction'));
-
-    expect(props.setProviderCompactionEnabled).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 });

@@ -20,12 +20,11 @@ Controlam preferências globais que valem para todos os provedores e tools.
 | -------------------- | --------------------------------- | ------------------------- |
 | `promptSettings`     | `PromptSettings`                  | Prompts padrão do sistema |
 | `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                    |
-| `thinkingEnabled`    | `boolean`                         | `false`                   |
-| `reasoningEffort`    | `ReasoningEffort`                 | `'medium'`                |
-| `maxToolIterations`  | `number` (1–1000)                 | `1000`                    |
 | `contextSettings`    | `ContextSettings`                 | Defaults de compactação   |
 
 Tema e idioma são preferências do frontend em `localStorage`, controladas por `apps/frontend/src/hooks/use-theme.tsx` e `use-i18n.tsx`. Não fazem parte de `AppSettings`. Outros grupos persistidos incluem multiagente, título de chat, workspace, Git, exibição de chat, API externa, agentes externos e perfis; consulte seus formatos no schema.
+
+`thinkingEnabled`, `reasoningEffort` e `maxToolIterations` foram aposentados aqui: ficam nas [configurações do provedor](#shape-das-runtime-settings). O `PUT` ainda os aceita de abas abertas antes da mudança e não armazena nada.
 
 **API:**
 
@@ -159,9 +158,17 @@ As flags descrevem suporte configurável no MangoStudio, não todo o comportamen
 | OpenAI                 | Sim                | Sim            | Sim   | Sim               |
 | OpenAI-compatible      | Não                | Não            | Sim   | Sim               |
 | Anthropic              | Sim                | Sim            | Sim   | Não               |
-| DeepSeek               | Sim                | Não            | Sim   | Não               |
+| DeepSeek               | Sim                | Sim            | Sim   | Não               |
 | Cursor (descontinuado) | Sim                | Não            | Sim   | Não               |
 | ChatGPT                | Sim                | Não            | Sim   | Não               |
+
+`promptCachePreferences` lista as escolhas de cache que uma requisição consegue cumprir, e a página de configurações oferece só essas:
+
+| Provedor  | Escolhas                       | O que é enviado                                                                                                              |
+| --------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| Anthropic | `auto`, `stable-prefix`, `off` | `cache_control` no prompt do sistema, nas tools e na conversa; só nos dois primeiros; em nada                                |
+| OpenAI    | `auto`, `off`                  | `off` envia `prompt_cache_options.mode: 'explicit'` sem breakpoint a partir do GPT-5.6; modelos anteriores sempre usam cache |
+| Outros    | nenhuma                        | Nada. O Gemini documenta uma opção de saída via `cache_control` que passa a valer em 2027-01-12                              |
 
 Os settings são normalizados contra a policy do provedor em toda leitura e escrita. Por exemplo, Anthropic sempre retorna `structuredOutputSupported: false` independentemente do dado salvo.
 
@@ -170,6 +177,18 @@ Os settings são normalizados contra a policy do provedor em toda leitura e escr
 Use `ProviderRuntimeSettings`, derivado do schema em `@mangostudio/shared/provider-settings`; o [schema canônico](../../../apps/shared/src/provider-settings/schemas.ts) inclui `provider` obrigatório e `thinkingEnabled`, `reasoningEffort`, `maxOutputTokens`, `maxToolIterations`, `providerCompactionEnabled`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) e `parallelToolCallsEnabled` opcionais.
 
 `maxOutputTokens` vai em cada turno de agente. Na Anthropic o limite inclui o raciocínio: o orçamento de raciocínio usa no máximo metade dele, e abaixo de 2048 o raciocínio é omitido. O ChatGPT não aceita limite, então seu descriptor traz `maxOutputTokensLimit: null` e a página de configurações esconde o campo.
+
+Um turno usa o raciocínio, o esforço de raciocínio e o limite de iterações de tools do primeiro destes que define um valor:
+
+1. O agente selecionado, quando o usuário salvou um valor nele.
+2. A requisição (`thinkingEnabled`, `reasoningEffort`, `maxToolIterations`).
+3. A configuração do provedor.
+
+Um agente embutido que ninguém salvou não carrega nenhum dos três. Os outros campos, incluindo a compactação pelo provedor, vêm da configuração do provedor. `buildGenerationConfig()` transforma o resultado nas opções da chamada ao provedor em turnos com streaming, em `/api/respond` e em subagentes.
+
+Sem valor salvo, o raciocínio fica desligado em todos os provedores, a compactação pelo provedor fica ligada e um turno pode usar 1.000 iterações de tools. O esforço padrão é `medium`, ou `high` no DeepSeek.
+
+A migration `072_carry_app_turn_settings_to_providers` trouxe para cá os valores aposentados do nível do aplicativo. Um provedor sem configurações salvas recebeu os valores diferentes do padrão. Onde o provedor já tinha configurações salvas, raciocínio e compactação só continuaram ligados se estavam ligados nos dois lugares, e ficou o menor limite de iterações. O esforço do aplicativo substituiu o do provedor quando este estava no padrão ou era maior.
 
 ## Tool Settings
 

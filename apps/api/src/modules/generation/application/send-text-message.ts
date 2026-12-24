@@ -4,6 +4,7 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
+import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { resolveProviderRuntimeAttachments } from '../../attachments/application/runtime-attachment-resolver';
@@ -147,11 +148,7 @@ export async function sendTextMessage(
       systemPrompt: input.systemPrompt,
       modelName: modelId,
       signal: input.signal,
-      generationConfig: {
-        thinkingEnabled: providerSettings.thinkingEnabled ?? true,
-        reasoningEffort: providerSettings.reasoningEffort ?? 'medium',
-        maxOutputTokens: providerSettings.maxOutputTokens,
-      },
+      generationConfig: buildGenerationConfig(providerSettings),
       attachments: runtimeAttachments,
       modelCapabilities: capabilities,
     });

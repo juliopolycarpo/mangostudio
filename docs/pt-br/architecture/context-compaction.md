@@ -78,7 +78,7 @@ Provedores stateful como OpenAI e Gemini suportam compactação no servidor:
 - **OpenAI** — parâmetro `context_management` com `compact_threshold`. A conversa é compactada automaticamente no servidor quando o limiar é atingido.
 - **Gemini** — compactação de interações embutida e tratada de forma transparente pela API.
 
-A compactação no lado do provedor é habilitada por padrão e pode ser desativada por request via `contextSettings.providerCompactionEnabled`.
+A compactação no lado do provedor é habilitada por padrão e pode ser desligada por provedor em Settings → Providers (`providerCompactionEnabled`). Os subagentes seguem a mesma configuração. Uma requisição que ainda envia `contextSettings.providerCompactionEnabled` é aceita e o campo é ignorado.
 
 ## Funções Da Política De Contexto
 
@@ -103,13 +103,12 @@ A tabela curada de modelos usa esta prioridade de lookup:
 
 Usuários podem configurar o comportamento de compactação em Settings → Context:
 
-| Configuração                | Padrão          | Finalidade                                                                  |
-| --------------------------- | --------------- | --------------------------------------------------------------------------- |
-| `compactionBehavior`        | `ask`           | `ask`, `auto_compact_current_chat`, `continue_with_summary_new_chat`, `off` |
-| `warningThreshold`          | `0.85`          | Razão de aviso                                                              |
-| `dangerThreshold`           | `0.92`          | Razão de perigo                                                             |
-| `hardStopThreshold`         | `0.97`          | Razão de parada                                                             |
-| `preferredSummaryModel`     | `current_model` | Seleção de modelo de resumo                                                 |
-| `providerCompactionEnabled` | `true`          | Preferência de compactação do provedor                                      |
+| Configuração            | Padrão          | Finalidade                                                                  |
+| ----------------------- | --------------- | --------------------------------------------------------------------------- |
+| `compactionBehavior`    | `ask`           | `ask`, `auto_compact_current_chat`, `continue_with_summary_new_chat`, `off` |
+| `warningThreshold`      | `0.85`          | Razão de aviso                                                              |
+| `dangerThreshold`       | `0.92`          | Razão de perigo                                                             |
+| `hardStopThreshold`     | `0.97`          | Razão de parada                                                             |
+| `preferredSummaryModel` | `current_model` | Seleção de modelo de resumo                                                 |
 
 Campos canônicos: `ContextSettingsSchema` em `apps/shared/src/chat/schemas.ts`; defaults: `DEFAULT_CONTEXT_SETTINGS` em `apps/shared/src/app-settings/defaults.ts`.

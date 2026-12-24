@@ -215,6 +215,7 @@ describe('capability cache invalidation', () => {
           reasoningWithToolsSupported: true,
         },
         promptCachingSupported: false,
+        promptCachePreferences: [],
         toolUseSupported: true,
         structuredOutputSupported: false,
         maxOutputTokensLimit: 64_000,

@@ -26,8 +26,8 @@ import type { AppSettings, AppSettingsPutBody, LibraryLocationSettings } from '.
  * the merge rather than before is what lets `null` mean "back to the default".
  *
  * @example
- * mergeAppSettingsPatch({ thinkingEnabled: true, reasoningEffort: 'high' }, { thinkingEnabled: false });
- * // => { thinkingEnabled: false, reasoningEffort: 'high' }
+ * mergeAppSettingsPatch({ globalImageQuality: '4K', gitSettings }, { globalImageQuality: '1K' });
+ * // => { globalImageQuality: '1K', gitSettings }
  */
 export function mergeAppSettingsPatch(stored: unknown, patch: AppSettingsPutBody): unknown {
   return mergeValue(stored, patch, []);

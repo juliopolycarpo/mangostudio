@@ -1,24 +1,20 @@
 import type { ProviderType } from '@mangostudio/shared/types';
 import { useCallback, useMemo } from 'react';
 
-import { useProviderSettings } from '@/features/settings/providers/hooks/use-provider-settings';
 import { resolveActiveModeModel } from '@/utils/model-utils';
 
-import type { useGlobalSettings } from './use-global-settings';
 import type { useModelCatalog } from './use-model-catalog';
 
 interface UseActiveChatModelParams {
   readonly catalog: ReturnType<typeof useModelCatalog>['catalog'];
   /** Whether the hub has answered with a catalog yet (`useModelCatalog().isResolved`). */
   readonly isCatalogResolved: boolean;
-  readonly settings: ReturnType<typeof useGlobalSettings>;
   readonly currentTextModel?: string | null;
 }
 
 export function useActiveChatModel({
   catalog,
   isCatalogResolved,
-  settings,
   currentTextModel,
 }: UseActiveChatModelParams) {
   const activeModels = catalog.textModels;
@@ -39,13 +35,10 @@ export function useActiveChatModel({
     return modelOption?.provider ?? null;
   }, [activeModels, currentTextModel]);
 
-  const { descriptor: providerDescriptor } = useProviderSettings(lockedProvider);
-  const effectiveThinkingEnabled =
-    providerDescriptor?.settings.thinkingEnabled ?? settings.thinkingEnabled;
-  const effectiveReasoningEffort =
-    providerDescriptor?.settings.reasoningEffort ?? settings.reasoningEffort;
-  const effectiveMaxToolIterations =
-    providerDescriptor?.settings.maxToolIterations ?? settings.maxToolIterations;
+  // Whose settings the next turn uses. Unlike `lockedProvider` it is known for
+  // a chat with no model stored yet, which runs on the first active model.
+  const activeProvider =
+    activeModels.find((model) => model.modelId === activeModel)?.provider ?? null;
 
   return {
     activeModels,
@@ -54,8 +47,6 @@ export function useActiveChatModel({
     isModelSelectorDisabled,
     isModelResolving,
     lockedProvider,
-    effectiveThinkingEnabled,
-    effectiveReasoningEffort,
-    effectiveMaxToolIterations,
+    activeProvider,
   };
 }

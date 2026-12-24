@@ -1,5 +1,10 @@
 import type { Database } from 'bun:sqlite';
 
+import { UpdateProviderRuntimeSettingsBodySchema } from '@mangostudio/shared/provider-settings';
+import Value from 'typebox/value';
+
+import { safeJsonParse } from '../lib/safe-parse';
+
 /** Only inventoried portable tables retain rows; future tables fail closed. */
 const PORTABLE_TABLES = new Set([
   'user',
@@ -10,6 +15,7 @@ const PORTABLE_TABLES = new Set([
   'generated_images',
   'chat_attachments',
   'user_app_settings',
+  'user_provider_settings',
   'product_operations',
   'user_skill_settings',
   'chat_todos',
@@ -21,6 +27,19 @@ const PORTABLE_TABLES = new Set([
   'kysely_migration',
   'kysely_migration_lock',
 ]);
+
+/** Switches, numbers and fixed choices, so no value can hold a credential. */
+const PORTABLE_PROVIDER_FIELDS = [
+  'thinkingEnabled',
+  'reasoningEffort',
+  'maxOutputTokens',
+  'maxToolIterations',
+  'providerCompactionEnabled',
+  'promptCachePreference',
+  'parallelToolCallsEnabled',
+] as const satisfies ReadonlyArray<
+  keyof (typeof UpdateProviderRuntimeSettingsBodySchema)['properties']
+>;
 
 export const BACKUP_EXCLUSIONS = [
   'OS keychain and vendor-managed credentials',
@@ -49,8 +68,9 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
     db.exec(
       "UPDATE mcp_servers SET envJson='{}', argsJson='[]', command=NULL, url=NULL, enabled=0"
     );
-  for (const table of ['user_provider_settings', 'user_tool_settings', 'user_agent_settings']) {
-    // These are arbitrary provider/tool payloads, not a finite credential schema.
+  if (tables.has('user_provider_settings')) redactProviderSettings(db);
+  for (const table of ['user_tool_settings', 'user_agent_settings']) {
+    // These are arbitrary tool/agent payloads, not a finite credential schema.
     if (tables.has(table)) db.exec(`DELETE FROM "${table}"`);
   }
   if (tables.has('chats'))
@@ -70,4 +90,20 @@ export function redactBackupDatabase(db: Database, checkpoints: boolean): void {
   }
   if (!checkpoints && tables.has('file_checkpoints')) db.exec('DELETE FROM file_checkpoints');
   db.exec('VACUUM');
+}
+
+/** Keeps the known fields of each provider's settings while their values fit the schema. */
+function redactProviderSettings(db: Database): void {
+  const rows = db.query('SELECT id, settingsJson FROM user_provider_settings').all() as {
+    id: string;
+    settingsJson: string;
+  }[];
+  const update = db.query('UPDATE user_provider_settings SET settingsJson = ? WHERE id = ?');
+  for (const row of rows) {
+    const stored = safeJsonParse(row.settingsJson) as Record<string, unknown> | null;
+    const kept = PORTABLE_PROVIDER_FIELDS.filter((field) =>
+      Value.Check(UpdateProviderRuntimeSettingsBodySchema.properties[field], stored?.[field])
+    ).map((field) => [field, stored?.[field]]);
+    update.run(JSON.stringify(Object.fromEntries(kept)), row.id);
+  }
 }

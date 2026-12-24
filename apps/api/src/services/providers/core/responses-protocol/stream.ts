@@ -88,6 +88,7 @@ export async function* streamResponses(
     reasoningEffort: effort,
     reasoningSummary: 'auto',
     maxOutputTokens: req.generationConfig?.maxOutputTokens,
+    promptCachePreference: req.generationConfig?.promptCachePreference,
     contextLimit: resolveResponsesContextLimit(policy, req.modelName),
   }) as unknown as OpenAI.Responses.ResponseCreateParamsStreaming;
 
@@ -191,6 +192,7 @@ export async function* streamAgentTurnWithResponses(
       maxOutputTokens: req.generationConfig?.maxOutputTokens,
       enableCompaction: req.generationConfig?.enableProviderCompaction ?? true,
       providerCompactionThreshold: req.generationConfig?.providerCompactionThreshold,
+      promptCachePreference: req.generationConfig?.promptCachePreference,
       contextLimit,
     }) as unknown as OpenAI.Responses.ResponseCreateParamsStreaming;
     return client.responses.create(

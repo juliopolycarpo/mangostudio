@@ -233,7 +233,8 @@ function ProviderSettingsEditor({
           onChange={setForm}
         />
         <CacheSettingsSection
-          cachingSupported={descriptor.promptCachingSupported}
+          preferences={descriptor.promptCachePreferences}
+          alwaysOnForSomeModels={descriptor.promptCacheAlwaysOnForSomeModels}
           form={form}
           onChange={setForm}
         />

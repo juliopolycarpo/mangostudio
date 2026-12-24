@@ -169,7 +169,7 @@ export async function readAppSettings(
  * waited for detection before it persisted.
  *
  * @example
- * return writeAppSettings(db, user.id, { thinkingEnabled: false });
+ * return writeAppSettings(db, user.id, { globalImageQuality: '1K' });
  *
  * `writerId` is the writing tab's id, carried onto the invalidation this write
  * publishes so that tab can skip its own echo.
@@ -249,7 +249,7 @@ function answer(
  * why every existing caller keeps working unchanged.
  *
  * @example
- * await updateAppSettings(db, user.id, { thinkingEnabled: false });
+ * await updateAppSettings(db, user.id, { globalImageQuality: '1K' });
  */
 export async function updateAppSettings(
   db: Kysely<Database>,

@@ -1,3 +1,4 @@
+export { clampReasoningEffort } from './reasoning-effort';
 export {
   DEPRECATED_PROVIDERS,
   isDeprecatedModelId,

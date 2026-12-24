@@ -41,7 +41,7 @@ const TEST_AUTH_SECRET = 'test-secret-at-least-32-characters-long';
  * fresh module graph, not each test. With fixed ids the file was therefore
  * order-dependent, and in one direction it failed: run "updates built-in
  * default settings per user" first and its persisted `default` override is what
- * "synthesizes default from legacy app settings and enabled tools" then reads,
+ * "synthesizes default from enabled tools, …" then reads,
  * so the assertion on `Legacy chat prompt` gets `Persisted chat prompt`.
  * Reproduced with `bun test --randomize --seed=2` (also 4, 5, 6; 1, 3, 7, 8 are
  * clean), and it is what the randomized-order nightly has reported every night
@@ -135,7 +135,7 @@ describe('settings agents routes', () => {
     });
   });
 
-  it('synthesizes default from legacy app settings and enabled tools', async () => {
+  it('synthesizes default from enabled tools, without copies of app-level turn settings', async () => {
     await getDb()
       .insertInto('user_app_settings')
       .values({
@@ -179,10 +179,10 @@ describe('settings agents routes', () => {
       id: 'default',
       // The settings page shows only the agent's own prompt; turns get the setting.
       systemPrompt: '',
-      thinkingEnabled: true,
-      reasoningEffort: 'high',
-      maxToolIterations: 4,
     });
+    expect(payload).not.toHaveProperty('thinkingEnabled');
+    expect(payload).not.toHaveProperty('reasoningEffort');
+    expect(payload).not.toHaveProperty('maxToolIterations');
     expect((await getAgentProfile(getDb(), testUser.id, 'default')).systemPrompt).toBe(
       'Legacy chat prompt'
     );

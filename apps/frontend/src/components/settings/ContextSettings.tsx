@@ -8,7 +8,6 @@ import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingsSliderRow } from '@/components/settings/SettingsSliderRow';
-import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Callout } from '@/components/ui/Callout';
 import { Select } from '@/components/ui/Select';
 import { useI18n } from '@/hooks/use-i18n';
@@ -22,7 +21,6 @@ interface ContextSettingsProps {
   setDangerThreshold: (value: number) => void;
   setHardStopThreshold: (value: number) => void;
   setPreferredSummaryModel: (value: string) => void;
-  setProviderCompactionEnabled: (value: boolean) => void;
 }
 
 const THRESHOLD_MIN = 50;
@@ -40,7 +38,6 @@ export function ContextSettings({
   setDangerThreshold,
   setHardStopThreshold,
   setPreferredSummaryModel,
-  setProviderCompactionEnabled,
 }: ContextSettingsProps) {
   const { t } = useI18n('settings');
   const s = t.settings.context;
@@ -68,12 +65,6 @@ export function ContextSettings({
             ]}
           />
         </SettingsRow>
-        <SettingToggle
-          label={s.providerCompactionLabel}
-          description={s.providerCompactionDescription}
-          checked={settings.providerCompactionEnabled}
-          onChange={setProviderCompactionEnabled}
-        />
         <SettingsRow label={s.summaryModelLabel} hint={s.summaryModelDescription} layout="field">
           <Select
             value={settings.preferredSummaryModel}

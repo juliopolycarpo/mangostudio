@@ -20,12 +20,11 @@ Controls global preferences that apply across all providers and tools.
 | -------------------- | --------------------------------- | ---------------------- |
 | `promptSettings`     | `PromptSettings`                  | Default system prompts |
 | `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                 |
-| `thinkingEnabled`    | `boolean`                         | `false`                |
-| `reasoningEffort`    | `ReasoningEffort`                 | `'medium'`             |
-| `maxToolIterations`  | `number` (1–1000)                 | `1000`                 |
 | `contextSettings`    | `ContextSettings`                 | Compaction defaults    |
 
 Theme and language are frontend preferences stored in browser `localStorage`, owned by `apps/frontend/src/hooks/use-theme.tsx` and `use-i18n.tsx`. They are outside `AppSettings`. Other stored groups include multi-agent, chat-title, workspace, Git, chat-display, external API, external-agent and profile settings; use the schema for their shapes.
+
+`thinkingEnabled`, `reasoningEffort` and `maxToolIterations` are retired here: [provider settings](#runtime-settings-shape) hold them. `PUT` still accepts them from tabs opened before the change and stores nothing.
 
 **API:**
 
@@ -161,9 +160,17 @@ These flags describe MangoStudio configuration support, not all vendor-side beha
 | OpenAI              | Yes             | Yes            | Yes   | Yes               |
 | OpenAI-compatible   | No              | No             | Yes   | Yes               |
 | Anthropic           | Yes             | Yes            | Yes   | No                |
-| DeepSeek            | Yes             | No             | Yes   | No                |
+| DeepSeek            | Yes             | Yes            | Yes   | No                |
 | Cursor (deprecated) | Yes             | No             | Yes   | No                |
 | ChatGPT             | Yes             | No             | Yes   | No                |
+
+`promptCachePreferences` lists the cache choices a request can carry out, and the settings page offers only those:
+
+| Provider  | Choices                        | What is sent                                                                                                      |
+| --------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Anthropic | `auto`, `stable-prefix`, `off` | `cache_control` on the system prompt, tools and conversation; on the first two only; on nothing                   |
+| OpenAI    | `auto`, `off`                  | `off` sends `prompt_cache_options.mode: 'explicit'` with no breakpoint from GPT-5.6 on; older models always cache |
+| Others    | none                           | Nothing. Gemini documents a `cache_control` opt-out that takes effect on 2027-01-12                               |
 
 Settings are normalized against the provider policy on every read and write. For example, Anthropic will always return `structuredOutputSupported: false` regardless of saved data.
 
@@ -172,6 +179,18 @@ Settings are normalized against the provider policy on every read and write. For
 Use the schema-derived `ProviderRuntimeSettings` from `@mangostudio/shared/provider-settings`; the canonical [schema](../../apps/shared/src/provider-settings/schemas.ts) includes required `provider` and optional `thinkingEnabled`, `reasoningEffort`, `maxOutputTokens`, `maxToolIterations`, `providerCompactionEnabled`, `promptCachePreference` (`auto` / `stable-prefix` / `off`) and `parallelToolCallsEnabled`.
 
 `maxOutputTokens` is sent with each agent turn. For Anthropic it covers thinking as well: the thinking budget takes at most half of the limit, and thinking is left out under 2048. ChatGPT takes no limit, so its descriptor has `maxOutputTokensLimit: null` and the settings page hides the field.
+
+A turn takes thinking, reasoning effort and the tool iteration limit from the first of these that sets a value:
+
+1. The selected agent, when the user saved a value on it.
+2. The request (`thinkingEnabled`, `reasoningEffort`, `maxToolIterations`).
+3. The provider's setting.
+
+A built-in agent nobody saved carries none of the three. The other fields, provider compaction included, come from the provider's setting. `buildGenerationConfig()` turns the result into the provider call options for streamed turns, `/api/respond` and subagents.
+
+Without a saved value, thinking is off for every provider, provider compaction is on and a turn may take 1,000 tool iterations. The default effort is `medium`, or `high` for DeepSeek.
+
+Migration `072_carry_app_turn_settings_to_providers` moved the retired app-level values here. A provider with no saved settings received the values that differed from the defaults. Where the provider had saved settings, thinking and compaction stayed on only if both places had them on, and the lower iteration limit was kept. The app-level effort replaced a provider effort that was at its default or higher.
 
 ## Tool Settings
 

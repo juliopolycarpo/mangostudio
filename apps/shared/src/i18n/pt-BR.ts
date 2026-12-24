@@ -641,9 +641,6 @@ export const messages = {
         newChat: 'Continuar em um chat resumido',
         off: 'Desativar avisos',
       },
-      providerCompactionLabel: 'Permitir compactação pelo provider',
-      providerCompactionDescription:
-        'Quando disponível, deixe o provider compactar o estado com cursor perto do limite de aviso.',
       warningThresholdLabel: 'Limite de aviso',
       warningThresholdDescription:
         'Mostrar ações de compactação quando o uso de contexto atingir esta porcentagem da janela.',
@@ -722,7 +719,10 @@ export const messages = {
         'Enquanto estiver vazio, o agente usa o "System prompt de texto padrão" das configurações de Prompts.',
       model: 'Modelo sobrescrito',
       modelDefaultOption: 'Usar o modelo padrão do agente',
-      thinking: 'Ativar raciocínio',
+      thinking: 'Raciocínio',
+      thinkingDefaultOption: 'Usar a configuração do provedor',
+      thinkingOn: 'Ligado',
+      thinkingOff: 'Desligado',
       reasoningEffort: 'Esforço de raciocínio',
       reasoningEffortDefaultOption: 'Usar o padrão do provedor',
       reasoningEfforts: {
@@ -983,10 +983,11 @@ export const messages = {
       saving: 'Salvando…',
       saveError: 'Falha ao salvar configurações do provedor',
       loadError: 'Falha ao carregar provedores',
-      perProviderSettings: 'Configurações por provedor substituem os padrões globais.',
+      perProviderSettings:
+        'Configurações de execução de cada provedor. Um valor salvo em um agente tem precedência.',
       noProviders: 'Nenhum provedor de IA disponível.',
       detailDescription:
-        'Configurações de execução de {provider}. Elas substituem os padrões globais nos turnos dele.',
+        'Configurações de execução de {provider}. Um valor salvo em um agente tem precedência.',
       thinkingEnabled: 'Ativar raciocínio',
       thinkingEnabledHint:
         'Deixa o modelo raciocinar antes de responder. Mais lento, e usa mais tokens.',
@@ -996,7 +997,8 @@ export const messages = {
       reasoningEffortHint: 'Quanto tempo o modelo raciocina antes de responder.',
       maxOutputTokens: 'Máx. tokens de saída',
       maxToolIterations: 'Máx. iterações de ferramentas',
-      maxToolIterationsHint: 'Substitui o valor global da página Ferramentas.',
+      maxToolIterationsHint:
+        'O máximo de rodadas de chamada de ferramentas que o modelo pode fazer em um turno.',
       parallelToolCalls: 'Chamadas paralelas de ferramentas',
       parallelToolCallsHint:
         'Deixa o modelo pedir várias ferramentas num só passo, em vez de uma por vez.',
@@ -1006,8 +1008,9 @@ export const messages = {
       cachePreference: 'Preferência de cache de prompt',
       cachePreferenceHint:
         'Guardar em cache o início repetido de cada prompt deixa os turnos seguintes mais rápidos e baratos.',
+      cacheAlwaysOnHint: 'Alguns modelos sempre usam cache. "Desligado" não muda isso neles.',
       cacheAuto: 'Automático',
-      cacheStablePrefix: 'Prefixo estável',
+      cacheStablePrefix: 'Só o prompt do sistema e as ferramentas',
       cacheOff: 'Desligado',
       capabilityThinking: 'Raciocínio',
       capabilityTools: 'Ferramentas',
@@ -1034,10 +1037,6 @@ export const messages = {
       loadError: 'Falha ao carregar ferramentas',
       saveError: 'Falha ao salvar as configurações da ferramenta',
       noTools: 'Nenhuma ferramenta disponível.',
-      maxToolIterationsLabel: 'Iterações máximas de ferramentas',
-      maxToolIterationsDescription:
-        'Limite máximo de rodadas de chamada de ferramentas que o modelo pode executar em um turno.',
-      executionTitle: 'Execução',
       autoModelOption: 'Automático (primeiro disponível)',
       letAiDecideQualityLabel: 'IA decide a qualidade',
       letAiDecideQualityDescription:
@@ -4433,6 +4432,10 @@ export const messages = {
     enable: 'Raciocínio',
     enabled: 'Raciocínio ativo',
     disabled: 'Raciocínio desativado',
+    on: 'ligado',
+    off: 'desligado',
+    setByAgent: 'Definido pelo agente selecionado. Mude na página de configurações do agente.',
+    saveError: 'Não foi possível salvar a configuração de raciocínio.',
     effort: 'Esforço',
     effortLow: 'Baixo',
     effortMedium: 'Médio',

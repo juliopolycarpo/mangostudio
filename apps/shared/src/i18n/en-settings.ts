@@ -70,9 +70,6 @@ export const messages: Pick<Messages, 'settings'> = {
         newChat: 'Continue in summarized chat',
         off: 'Turn prompts off',
       },
-      providerCompactionLabel: 'Allow provider-side compaction',
-      providerCompactionDescription:
-        'When supported, let the provider compact cursor-based state near your warning threshold.',
       warningThresholdLabel: 'Warning threshold',
       warningThresholdDescription:
         'Show compaction choices when context usage reaches this percentage of the window.',
@@ -150,7 +147,10 @@ export const messages: Pick<Messages, 'settings'> = {
         'While this is empty, the agent uses the "Default text system prompt" from the Prompts settings.',
       model: 'Model override',
       modelDefaultOption: 'Use the agent default model',
-      thinking: 'Enable thinking',
+      thinking: 'Thinking',
+      thinkingDefaultOption: 'Use the provider setting',
+      thinkingOn: 'On',
+      thinkingOff: 'Off',
       reasoningEffort: 'Reasoning effort',
       reasoningEffortDefaultOption: 'Use the provider default',
       reasoningEfforts: {
@@ -409,10 +409,11 @@ export const messages: Pick<Messages, 'settings'> = {
       saving: 'Saving…',
       saveError: 'Failed to save provider settings',
       loadError: 'Failed to load providers',
-      perProviderSettings: 'Per-provider runtime settings override global defaults.',
+      perProviderSettings:
+        'Runtime settings for each provider. A value saved on an agent takes precedence.',
       noProviders: 'No AI providers available.',
       detailDescription:
-        'Runtime settings for {provider}. They override the global defaults for its turns.',
+        'Runtime settings for {provider}. A value saved on an agent takes precedence.',
       thinkingEnabled: 'Enable thinking',
       thinkingEnabledHint: 'Let the model reason before it answers. Slower, and uses more tokens.',
       thinkingAlwaysOnHint:
@@ -421,7 +422,7 @@ export const messages: Pick<Messages, 'settings'> = {
       reasoningEffortHint: 'How long the model reasons before it answers.',
       maxOutputTokens: 'Max output tokens',
       maxToolIterations: 'Max tool iterations',
-      maxToolIterationsHint: 'Overrides the global value on the Tools page.',
+      maxToolIterationsHint: 'The most tool-calling rounds the model may take in a single turn.',
       parallelToolCalls: 'Parallel tool calls',
       parallelToolCallsHint:
         'Let the model ask for several tools in one step instead of one at a time.',
@@ -431,8 +432,9 @@ export const messages: Pick<Messages, 'settings'> = {
       cachePreference: 'Prompt cache preference',
       cachePreferenceHint:
         'Caching the repeated start of each prompt makes follow-up turns faster and cheaper.',
+      cacheAlwaysOnHint: 'Some models always cache. "Off" does not change them.',
       cacheAuto: 'Auto',
-      cacheStablePrefix: 'Stable prefix',
+      cacheStablePrefix: 'System prompt and tools only',
       cacheOff: 'Off',
       capabilityThinking: 'Thinking',
       capabilityTools: 'Tools',
@@ -459,10 +461,6 @@ export const messages: Pick<Messages, 'settings'> = {
       loadError: 'Failed to load tools',
       saveError: 'Failed to save tool settings',
       noTools: 'No tools available.',
-      maxToolIterationsLabel: 'Max tool iterations',
-      maxToolIterationsDescription:
-        'Upper bound on how many tool-calling rounds the model may take in a single turn.',
-      executionTitle: 'Execution',
       autoModelOption: 'Auto (first available)',
       letAiDecideQualityLabel: 'Let AI decide quality',
       letAiDecideQualityDescription:

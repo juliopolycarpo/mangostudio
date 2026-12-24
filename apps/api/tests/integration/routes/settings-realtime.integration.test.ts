@@ -86,7 +86,10 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', { ...DEFAULT_APP_SETTINGS, thinkingEnabled: true })
+      jsonRequest('/settings/app', {
+        ...DEFAULT_APP_SETTINGS,
+        externalApiSettings: { enabled: true },
+      })
     );
 
     expect(response.status).toBe(200);
@@ -100,7 +103,7 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-writer-1' }
       )
     );
@@ -114,7 +117,9 @@ describe('settings realtime invalidation', () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(jsonRequest('/settings/app', { thinkingEnabled: true }));
+    const response = await app.handle(
+      jsonRequest('/settings/app', { externalApiSettings: { enabled: true } })
+    );
 
     expect(response.status).toBe(200);
     expect(settingsWriterIds()).toEqual([undefined]);
@@ -130,7 +135,7 @@ describe('settings realtime invalidation', () => {
     const response = await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'w'.repeat(65) }
       )
     );
@@ -148,14 +153,14 @@ describe('settings realtime invalidation', () => {
     await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: true },
+        { externalApiSettings: { enabled: true } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-a' }
       )
     );
     await app.handle(
       jsonRequest(
         '/settings/app',
-        { thinkingEnabled: false },
+        { externalApiSettings: { enabled: false } },
         { [REALTIME_WRITER_ID_HEADER]: 'tab-b' }
       )
     );
@@ -204,7 +209,10 @@ describe('settings realtime invalidation', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      jsonRequest('/settings/app', { ...DEFAULT_APP_SETTINGS, thinkingEnabled: true })
+      jsonRequest('/settings/app', {
+        ...DEFAULT_APP_SETTINGS,
+        externalApiSettings: { enabled: true },
+      })
     );
 
     expect(response.status).toBe(200);

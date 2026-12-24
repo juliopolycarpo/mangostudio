@@ -47,6 +47,7 @@ describe('sendTextMessage provider settings', () => {
       thinkingEnabled: true,
       reasoningEffort: 'high',
       maxOutputTokens: 900,
+      enableProviderCompaction: true,
     });
   });
 });

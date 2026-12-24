@@ -1,6 +1,7 @@
 /**
- * Prompt caching and provider compaction section. A provider without caching
- * keeps only the compaction switch, so the heading names what is actually there.
+ * Prompt caching and provider compaction section. A provider that leaves no
+ * choice about caching keeps only the compaction switch, so the heading names
+ * what is actually there.
  */
 
 import type {
@@ -15,29 +16,41 @@ import { Select } from '@/components/ui/Select';
 import { useI18n } from '@/hooks/use-i18n';
 
 interface CacheSettingsSectionProps {
-  cachingSupported: boolean;
+  /** The preferences the provider can honour; empty hides the control. */
+  preferences: ReadonlyArray<PromptCachePreference>;
+  alwaysOnForSomeModels?: boolean;
   form: UpdateProviderRuntimeSettingsBody;
   onChange: (form: UpdateProviderRuntimeSettingsBody) => void;
 }
 
-const CACHE_OPTIONS: { value: PromptCachePreference; labelKey: string }[] = [
-  { value: 'auto', labelKey: 'cacheAuto' },
-  { value: 'stable-prefix', labelKey: 'cacheStablePrefix' },
-  { value: 'off', labelKey: 'cacheOff' },
-];
+const CACHE_LABEL_KEYS = {
+  auto: 'cacheAuto',
+  'stable-prefix': 'cacheStablePrefix',
+  off: 'cacheOff',
+} as const satisfies Record<PromptCachePreference, string>;
 
 export function CacheSettingsSection({
-  cachingSupported,
+  preferences,
+  alwaysOnForSomeModels,
   form,
   onChange,
 }: CacheSettingsSectionProps) {
   const { t } = useI18n('settings');
   const s = t.settings.providers;
+  const cachingOffered = preferences.length > 0;
 
   return (
-    <SettingsSection title={cachingSupported ? s.sectionCache : s.sectionCompaction}>
-      {cachingSupported && (
-        <SettingsRow label={s.cachePreference} hint={s.cachePreferenceHint} layout="field">
+    <SettingsSection title={cachingOffered ? s.sectionCache : s.sectionCompaction}>
+      {cachingOffered && (
+        <SettingsRow
+          label={s.cachePreference}
+          hint={
+            alwaysOnForSomeModels
+              ? `${s.cachePreferenceHint} ${s.cacheAlwaysOnHint}`
+              : s.cachePreferenceHint
+          }
+          layout="field"
+        >
           <Select
             id="cache-preference"
             value={form.promptCachePreference ?? 'auto'}
@@ -45,10 +58,7 @@ export function CacheSettingsSection({
               onChange({ ...form, promptCachePreference: value as PromptCachePreference })
             }
             ariaLabel={s.cachePreference}
-            options={CACHE_OPTIONS.map(({ value, labelKey }) => ({
-              value,
-              label: String(s[labelKey as keyof typeof s]),
-            }))}
+            options={preferences.map((value) => ({ value, label: s[CACHE_LABEL_KEYS[value]] }))}
           />
         </SettingsRow>
       )}

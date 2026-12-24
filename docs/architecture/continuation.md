@@ -213,8 +213,8 @@ Stateful providers (OpenAI, Gemini) support server-side compaction via:
 - OpenAI: `context_management` param with `compact_threshold`
 - Gemini: built-in interaction compaction
 
-Compaction is enabled by default and can be disabled per-request via
-`contextSettings.providerCompactionEnabled`.
+Compaction is enabled by default and can be turned off per provider in
+Settings → Providers (`providerCompactionEnabled`).
 
 ### DeepSeek-specific continuation
 

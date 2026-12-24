@@ -43,7 +43,8 @@ copiados. O config portátil contém somente schema e mapeamento das raízes por
 A cópia privada do banco mantém histórico, usuários, referências de mídia, perfis e
 preferências da aplicação, skills habilitadas, tarefas, checkpoints e identidades de
 ferramentas. Ambientes e MCP preservam apenas metadados desabilitados, sem parâmetros,
-variáveis, URLs ou configuração de transporte. Overrides de providers, ferramentas e
+variáveis, URLs ou configuração de transporte. As configurações de providers mantêm
+somente as opções, os números e as escolhas fixas conhecidas. Overrides de ferramentas e
 agentes são omitidos conservadoramente. Credenciais de contas, hashes de senha, sessões,
 verificações, chaves de API, tokens de pareamento, metadados de segredos, continuidade de
 providers, auditoria, instalações e linhas de tabelas desconhecidas são removidos. A
