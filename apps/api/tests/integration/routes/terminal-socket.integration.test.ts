@@ -880,6 +880,37 @@ describe('terminal socket relay', () => {
     expect((await viewer.closed).code).toBe(TERMINAL_SOCKET_CLOSE_CODES.GONE);
   });
 
+  it('announces a replay only once an earlier viewer has rendered the output', async () => {
+    const user = await insertTestUser();
+    const runtime = new FakeTerminalRuntimeClient({
+      attachResult: { scrollback: Buffer.from('welcome\u001b[6n').toString('base64') },
+    });
+    const service = relayService(runtime);
+    const session = await service.open(user.id, { environmentId: ENVIRONMENT_ID });
+    const isData = (message: TerminalServerMessage) => message.type === 'data';
+
+    // Nobody has answered the shell yet, and nothing says the first viewer ever drew this.
+    const first = await openViewer(service, user.id, session.id);
+    await first.nextMessage(isData);
+    const second = await openViewer(service, user.id, session.id);
+    await second.nextMessage(isData);
+    const acknowledged = runtime.waitForCall('ack');
+    second.socket.send(encodeTerminalClientMessage({ type: 'ack', bytes: 11 }));
+    await acknowledged;
+    const third = await openViewer(service, user.id, session.id);
+    await third.nextMessage(isData);
+
+    expect({
+      first: first.messages.map((message) => message.type),
+      second: second.messages.map((message) => message.type),
+      third: third.messages.slice(0, 1),
+    }).toEqual({
+      first: ['data'],
+      second: ['data'],
+      third: [{ type: 'replay', replay: { bytes: 11 } }],
+    });
+  });
+
   it('sends one consent-revoked exit when shell access is withdrawn mid-session', async () => {
     const user = await insertTestUser();
     const runtime = new FakeTerminalRuntimeClient();

@@ -49,6 +49,7 @@ describe('createTerminalSocket', () => {
       onUnauthorized,
       onStatusChange: (status) => statuses.push(status),
       onData: (bytes) => data.push(bytes),
+      onReplay: () => undefined,
       onExit: () => undefined,
       onNotice: () => undefined,
       onWriteError: (error) => writeErrors.push(error),

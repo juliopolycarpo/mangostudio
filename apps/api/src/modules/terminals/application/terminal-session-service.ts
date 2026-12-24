@@ -109,11 +109,20 @@ export interface TerminalSessionService {
     userId: string,
     sessionId: string
   ): { readonly session: TerminalSession; readonly client: TerminalRuntimeClient } | null;
-  /** Registers a viewer if the session exists and its first login attach is available. */
+  /**
+   * Registers a viewer if the session exists and its first login attach is available.
+   * `alreadyRendered` says whether an earlier viewer answered what the scrollback asks.
+   */
   attachViewer(
     sessionId: string,
     viewer: TerminalSessionViewer
-  ): { readonly replaced: TerminalSessionViewer | null; readonly firstLoginAttach: boolean } | null;
+  ): {
+    readonly replaced: TerminalSessionViewer | null;
+    readonly firstLoginAttach: boolean;
+    readonly alreadyRendered: boolean;
+  } | null;
+  /** A viewer sent input or acknowledged output, so it has rendered the session's scrollback. */
+  recordRendered(sessionId: string): void;
   /** Allows takeovers after the first login replay is acknowledged. // Usage: service.completeFirstLoginAttach(id, viewer) */
   completeFirstLoginAttach(sessionId: string, viewer: TerminalSessionViewer): void;
   /**
@@ -147,6 +156,8 @@ interface TerminalSessionEntry {
   ownerUserId: string;
   client: TerminalRuntimeClient;
   viewer: TerminalSessionViewer | null;
+  /** Whether a viewer has rendered this session's output before. */
+  rendered: boolean;
   loginAttach: 'waiting' | 'attaching' | null;
   cleanupPending: 'revoked' | 'abandoned_login' | null;
 }
@@ -495,6 +506,7 @@ export function createTerminalSessionService(
             ownerUserId: userId,
             client,
             viewer: null,
+            rendered: false,
             loginAttach: body.loginTarget ? 'waiting' : null,
             cleanupPending: status === 'exited' ? 'revoked' : null,
           });
@@ -706,7 +718,7 @@ export function createTerminalSessionService(
       if (firstLoginAttach) entry.loginAttach = 'attaching';
       entry.session.attached = true;
       entry.session.lastActivityAt = d.now();
-      return { replaced, firstLoginAttach };
+      return { replaced, firstLoginAttach, alreadyRendered: entry.rendered };
     },
 
     completeFirstLoginAttach(sessionId, viewer) {
@@ -737,6 +749,11 @@ export function createTerminalSessionService(
       }
       entry.session.lastActivityAt = d.now();
       return true;
+    },
+
+    recordRendered(sessionId) {
+      const entry = sessions.get(sessionId);
+      if (entry) entry.rendered = true;
     },
 
     touchActivity(sessionId) {

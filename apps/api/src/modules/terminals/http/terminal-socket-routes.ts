@@ -286,6 +286,12 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
     }
 
     const scrollback = Buffer.from(attachResult.scrollback, 'base64');
+    // Not on a first attach: a shell may be waiting for the answer to what it asked at startup.
+    if (claim.alreadyRendered && scrollback.length > 0) {
+      relay.push(
+        encodeTerminalServerMessage({ type: 'replay', replay: { bytes: scrollback.length } })
+      );
+    }
     for (const chunk of chunkTerminalBytes(scrollback, TERMINAL_CHUNK_MAX_BYTES)) {
       relay.push(encodeTerminalServerMessage({ type: 'data', data: chunk }));
     }
@@ -378,6 +384,7 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
     try {
       switch (decoded.type) {
         case 'data':
+          service.recordRendered(state.sessionId);
           await writeInput(state, client, Buffer.from(decoded.data).toString('base64'));
           return;
         case 'resize':
@@ -389,6 +396,7 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
           service.recordResize(state.sessionId, decoded.cols, decoded.rows);
           return;
         case 'ack':
+          service.recordRendered(state.sessionId);
           if (state.loginReplayRemaining !== null && state.viewer) {
             state.loginReplayRemaining -= decoded.bytes;
             if (state.loginReplayRemaining <= 0) {
