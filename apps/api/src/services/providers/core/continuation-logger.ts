@@ -92,20 +92,6 @@ export function logPersistenceError(params: PersistenceErrorParams): void {
   });
 }
 
-export interface StateClearedParams {
-  chatId: string;
-  reason: string;
-  error?: string;
-}
-
-export function logStateCleared(params: StateClearedParams): void {
-  logEvent('state_cleared', {
-    chatId: params.chatId,
-    reason: params.reason,
-    ...(params.error ? { error: params.error } : {}),
-  });
-}
-
 export interface ContextInfoParams {
   chatId: string;
   provider: ProviderType;

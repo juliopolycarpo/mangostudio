@@ -43,6 +43,13 @@ executed the last successful turn.
 }
 ```
 
+The cursor may continue the chat only while the provider's conversation says the same as the
+transcript. Storing a text message, editing one or retrying a tool call clears it, in
+`message-repository.ts` and `tool-call-retry.ts`, so a turn reads it before it stores its prompt.
+Only a turn that finished saves a new one, in the transaction that settles its message, and not
+when another message was stored or another turn was writing meanwhile. A turn that was stopped,
+failed, ran out of tool iterations or died with the hub leaves none, and the next turn replays.
+
 Only **durable** envelopes (modes `responses` or `interactions`) with a
 valid cursor are stored here. Stateless-loop (turn-local) envelopes are
 filtered out by `decideTurnPersistence` — they never touch the database.
@@ -84,8 +91,8 @@ Why:
 - Using stale cursors can resurrect provider-internal state that the provider
   has since invalidated, causing hard-to-diagnose 404s and data corruption.
 
-The orchestrator reads exclusively from `chats.lastProviderState` (line
-130-135 of `stream-text-turn.ts`).
+The orchestrator reads exclusively from `chats.lastProviderState`, in
+`prepareStreamTextTurn`.
 
 ---
 
@@ -239,7 +246,7 @@ DeepSeek uses `turn-local` continuation strategy. Key rules:
 
 | Symptom                                     | Likely cause                                   | Where to look                                                                      |
 | ------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Every turn starts with `degrade_to_replay`  | `chats.lastProviderState` is null or malformed | Check the chat row in DB; look for `[continuation][clear]` log lines               |
+| Every turn starts with `degrade_to_replay`  | `chats.lastProviderState` is null or malformed | Check the chat row in DB; null is expected after a turn that did not finish        |
 | `cursor_expired` mid-turn with tool results | Cursor went stale during tool execution        | Cursor error handler in `responses-protocol/stream.ts` or `interactions-stream.ts` |
 | Provider mismatch on every switch           | `lastProviderState` has stale provider         | Expected — first turn after switch always degrades                                 |
 | Wrong model called                          | `resolve-model.ts` selected different model    | Check `modelId` at top of `stream-text-turn.ts`                                    |

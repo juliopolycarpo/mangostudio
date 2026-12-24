@@ -243,7 +243,7 @@ describe('POST /respond/stream — agent resolution', () => {
     expect(typeof contextInfo?.estimatedInputTokens).toBe('number');
 
     const contextUpdate = dbMock.chatSetCalls.find((u) => typeof u.lastContextState === 'string');
-    expect(contextUpdate?.lastProviderState).toBeNull();
+    expect(contextUpdate).toBeDefined();
 
     const persistedContext = parsePersistedRecord(contextUpdate?.lastContextState);
     expect(persistedContext).toMatchObject({ mode: 'replay', severity: 'normal' });

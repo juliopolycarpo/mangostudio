@@ -28,6 +28,7 @@ import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import { getOwnedChat, type OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
+import { clearProviderCursor } from '../../messages/infrastructure/provider-cursor';
 import { finalizeCheckpointedAiResponse } from '../infrastructure/conversation-persistence';
 import { ActiveTurnConflictError, findActiveTurnByChat } from './active-turn-registry';
 import { resolveRunnerAgentProfile } from './resolve-runner-agent';
@@ -236,6 +237,8 @@ export async function reserveToolCallRetry(
       'A turn is running in this chat, or the message changed; try again.'
     );
   }
+  // The provider's own copy of the conversation will not have the new result.
+  await clearProviderCursor(input.chatId, db);
 
   return {
     chat,

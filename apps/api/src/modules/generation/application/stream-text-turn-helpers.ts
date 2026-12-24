@@ -590,8 +590,10 @@ interface TurnCompletedContext {
 }
 
 /**
- * Persist the durable provider state for a completed model turn and emit the
- * context_info event describing token usage and the resolved display mode.
+ * Record a completed model response in the turn's execution state, persist the
+ * chat's context snapshot, and emit the context_info event describing token usage
+ * and the resolved display mode. The provider cursor is not saved here: a response
+ * that called tools is unanswered until the turn finishes.
  *
  * // Usage: yield* handleTurnCompleted(turnCtx);
  */
@@ -649,7 +651,6 @@ export async function* handleTurnCompleted(ctx: TurnCompletedContext): AsyncGene
   await ctx.db
     .updateTable('chats')
     .set({
-      lastProviderState: ctx.executionState.durableProviderState,
       lastContextState: JSON.stringify(contextState),
     })
     .where('id', '=', ctx.chatId)

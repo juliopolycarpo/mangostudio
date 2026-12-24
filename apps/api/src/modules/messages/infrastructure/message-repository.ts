@@ -20,6 +20,7 @@ import {
   withCheckpointSnapshot,
 } from './message-checkpoint-deltas';
 import { decodeMessageParts, readMessageParts } from './message-parts-codec';
+import { clearProviderCursor } from './provider-cursor';
 import { annotateUserRetriedToolResults } from './user-retry-annotation';
 
 export interface CreateMessageData {
@@ -189,6 +190,8 @@ export async function insertMessage(data: CreateMessageData, db: Kysely<Database
       expandedText: data.expandedText ?? null,
     })
     .execute();
+  // Image requests are not part of the history a provider is sent.
+  if (data.interactionMode !== 'image') await clearProviderCursor(data.chatId, db);
 }
 
 export async function updateMessage(
@@ -238,7 +241,7 @@ export async function updateMessage(
   await withCheckpointSnapshot(db, async (trx) => {
     const stored = await trx
       .selectFrom('messages')
-      .select(['id', 'text', 'parts', 'providerState', 'generationTime', 'isGenerating'])
+      .select(['id', 'chatId', 'text', 'parts', 'providerState', 'generationTime', 'isGenerating'])
       .where('id', '=', id)
       .executeTakeFirst();
     let merged: typeof updates = updates;
@@ -263,6 +266,9 @@ export async function updateMessage(
       }
     }
     await trx.updateTable('messages').set(merged).where('id', '=', id).execute();
+    if (stored && ('text' in updates || 'parts' in updates)) {
+      await clearProviderCursor(stored.chatId, trx);
+    }
   });
 }
 

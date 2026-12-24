@@ -13,7 +13,6 @@ import {
 } from '../../../services/providers/core/continuation-envelope';
 import {
   logDegrade,
-  logStateCleared,
   logValidContinuation,
 } from '../../../services/providers/core/continuation-logger';
 import { decideContinuation } from '../../../services/providers/core/continuation-runtime';
@@ -99,6 +98,8 @@ export interface StreamTextTurnSession {
   generatedImageArtifacts: PersistedGeneratedImageInput[];
   delegationState: { subagentCallCount: number };
   fullText: string;
+  /** The chat's cursor before this turn's messages were stored, which cleared it. */
+  previousProviderCursor: string | null;
   executionState: AgentTurnExecutionState;
   checkpoint: ReturnType<typeof createTurnCheckpointPart>;
   checkpointWriter: TurnCheckpointWriter;
@@ -121,6 +122,13 @@ interface AgentLoopState {
   pendingCalls: Map<string, { name: string; argsStr: string }>;
   turnCompleted: boolean;
   degradedThisTurn: boolean;
+}
+
+interface AgentLoopResult {
+  exhausted: boolean;
+  pendingCallCount: number;
+  /** Names the last response, when the provider completed it and keeps it. */
+  providerCursor: string | null;
 }
 
 /**
@@ -184,6 +192,14 @@ export async function prepareStreamTextTurn(
     : await expandNativeSlashCommand(db, userId, input.prompt);
   const effectivePrompt = promptRules.toProviderPrompt(expandedPrompt);
 
+  // Read before the prompt is stored: storing it clears the cursor. A resumed turn
+  // stored its messages earlier, so it finds none and replays the history.
+  const chatRow = await db
+    .selectFrom('chats')
+    .select('lastProviderState')
+    .where('id', '=', chatId)
+    .executeTakeFirst();
+
   if (!input.preparedTurn) {
     await persistTextTurnStart(
       {
@@ -232,6 +248,7 @@ export async function prepareStreamTextTurn(
     generatedImageArtifacts: [],
     delegationState: { subagentCallCount: 0 },
     fullText: '',
+    previousProviderCursor: chatRow?.lastProviderState ?? null,
     executionState: {
       durableProviderState: null,
       turnLocalState: null,
@@ -267,7 +284,7 @@ function checkpointTurn(
 /**
  * Resolve provider runtime attachments and await provider warmup. Runs inside
  * the orchestrator try/catch so a missing/invalid attachment is persisted as an
- * error response and clears stale provider state, rather than escaping uncaught.
+ * error response, rather than escaping uncaught.
  */
 export async function resolveTurnAttachments(session: StreamTextTurnSession): Promise<void> {
   session.runtimeAttachments = await resolveProviderRuntimeAttachments(
@@ -334,19 +351,12 @@ function* emitContinuationDegradation(
 async function* prepareAgentContinuation(
   session: StreamTextTurnSession
 ): AsyncGenerator<StreamEvent, string | null> {
-  const { db, chatId, provider, agentRuntime, toolDefs, continuationSystemPrompt, resolvedModel } =
+  const { chatId, provider, agentRuntime, toolDefs, continuationSystemPrompt, resolvedModel } =
     session;
   const { modelId } = resolvedModel;
 
-  const chatRow = await db
-    .selectFrom('chats')
-    .select('lastProviderState')
-    .where('id', '=', chatId)
-    .executeTakeFirst();
-  const lastProviderState = chatRow?.lastProviderState ?? null;
-
   const decision = decideContinuation({
-    lastProviderState,
+    lastProviderState: session.previousProviderCursor,
     provider: provider.providerType,
     modelName: modelId,
     agentId: agentRuntime.profile.id,
@@ -614,7 +624,7 @@ async function* executePendingToolCalls(
  */
 export async function* runAgentToolLoop(
   session: StreamTextTurnSession
-): AsyncGenerator<StreamEvent, { exhausted: boolean; pendingCallCount: number }> {
+): AsyncGenerator<StreamEvent, AgentLoopResult> {
   const {
     provider,
     agentRuntime,
@@ -685,32 +695,12 @@ export async function* runAgentToolLoop(
   }
 
   const exhausted = loop.pendingCalls.size > 0 && !signal?.aborted;
-  return { exhausted, pendingCallCount: loop.pendingCalls.size };
-}
-
-/**
- * Forgets the chat's provider state when this turn produced no durable cursor,
- * so the next turn does not continue from one that is out of date.
- */
-async function clearProviderState(session: StreamTextTurnSession, reason: string): Promise<void> {
-  if (session.executionState.durableProviderState) return;
-
-  await session.db
-    .updateTable('chats')
-    .set({ lastProviderState: null })
-    .where('id', '=', session.chatId)
-    .execute()
-    .catch((err) => {
-      logStateCleared({ chatId: session.chatId, reason, error: String(err) });
-    });
-}
-
-/**
- * Clear stale chat-level provider state when no durable cursor was produced.
- */
-export async function clearStaleProviderState(session: StreamTextTurnSession): Promise<void> {
-  if (session.signal?.aborted) return;
-  await clearProviderState(session, 'no_durable_state');
+  return {
+    exhausted,
+    pendingCallCount: loop.pendingCalls.size,
+    // A stream that ended without completing left the state of an earlier round.
+    providerCursor: loop.turnCompleted ? session.executionState.durableProviderState : null,
+  };
 }
 
 /** Time since the turn started, as the message row stores it. */
@@ -727,7 +717,11 @@ function turnGenerationTime(session: StreamTextTurnSession): string {
  */
 function settleAssistantMessage(
   session: StreamTextTurnSession,
-  { text, generationTime }: { text: string; generationTime: string }
+  {
+    text,
+    generationTime,
+    providerCursor,
+  }: { text: string; generationTime: string; providerCursor?: string | null }
 ): Promise<boolean> {
   return finalizeCheckpointedAiResponse(
     {
@@ -737,6 +731,7 @@ function settleAssistantMessage(
       text,
       parts: mergeMessageParts(session.allParts),
       providerState: session.executionState.durableProviderState,
+      providerCursor,
       generationTime,
       modelName: session.resolvedModel.modelId,
       generatedImages: session.generatedImageArtifacts,
@@ -746,10 +741,12 @@ function settleAssistantMessage(
 }
 
 /**
- * Persist a successful turn and emit the done event.
+ * Persist a successful turn with the cursor the next one continues from, and
+ * emit the done event.
  */
 export async function* finalizeSuccessfulTurn(
-  session: StreamTextTurnSession
+  session: StreamTextTurnSession,
+  providerCursor: string | null = null
 ): AsyncGenerator<StreamEvent> {
   const { db, aiMsgId, userId, chatId } = session;
 
@@ -769,6 +766,7 @@ export async function* finalizeSuccessfulTurn(
   const finalized = await settleAssistantMessage(session, {
     text: session.fullText,
     generationTime,
+    providerCursor,
   });
   if (!finalized) return;
 
@@ -783,7 +781,7 @@ export async function* finalizeSuccessfulTurn(
 }
 
 /**
- * Handle tool-loop exhaustion: clear state, persist error, and emit events.
+ * Handle tool-loop exhaustion: persist error, and emit events.
  */
 export async function* finalizeToolLoopExhausted(
   session: StreamTextTurnSession,
@@ -796,8 +794,6 @@ export async function* finalizeToolLoopExhausted(
   session.allParts.push({ type: 'system_event', event: 'tool_loop_exhausted', detail });
   yield { type: 'system_event', event: 'tool_loop_exhausted', detail };
   yield { type: 'error', error: TOOL_LOOP_EXHAUSTED_MESSAGE };
-
-  await clearProviderState(session, 'loop_exhausted');
 
   const generationTime = turnGenerationTime(session);
   reconcileInterruptedMessageParts(session.allParts);
@@ -821,7 +817,7 @@ export async function* finalizeToolLoopExhausted(
 }
 
 /**
- * Handle an unexpected turn failure: clear stale state, persist error, emit event.
+ * Handle an unexpected turn failure: persist error, emit event.
  */
 export async function* finalizeTurnError(
   session: StreamTextTurnSession,
@@ -836,8 +832,6 @@ export async function* finalizeTurnError(
 
   const { rawMessage, message, code } = describeTurnFailure(error);
   streamTextTurnLogger.error('turn_failed', { chatId, message: rawMessage });
-
-  await clearProviderState(session, 'turn_error');
 
   try {
     const generationTime = turnGenerationTime(session);
