@@ -146,6 +146,8 @@ export const messages: FeatureMessages<'git'> = {
       amendLabel: 'Amend latest commit',
       amendHint: 'Replaces the latest local commit.',
       amendExit: 'Leave amend mode',
+      amendTargetChanged:
+        'Nothing was amended: the latest commit changed since you started. Start again to see it.',
       submit: 'Commit changes',
       submitting: 'Committing…',
       success: 'Committed {hash}',

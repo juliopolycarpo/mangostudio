@@ -486,7 +486,7 @@ describe('Git write routes', () => {
       const amended = await postJson(app, '/git/commit', {
         chatId,
         title: 'amended subject',
-        amend: true,
+        amend: beforeAmend,
       });
       const amendedPayload = (await amended.json()) as CommitResponse;
       expect(amended.status).toBe(200);
@@ -512,10 +512,31 @@ describe('Git write routes', () => {
       const amendWithoutHead = await postJson(app, '/git/commit', {
         chatId,
         title: 'missing head',
-        amend: true,
+        amend: '0'.repeat(40),
       });
       expect(amendWithoutHead.status).toBe(409);
       expect(await amendWithoutHead.json()).toMatchObject({ code: 'AMEND_WITHOUT_HEAD' });
+    }
+  );
+
+  it.skipIf(!hasGit)(
+    'refuses to amend a commit that landed after the form was opened',
+    async () => {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      const { app, chatId } = await createRouteFixture(workdir);
+      const shown = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+      await writeFile(join(workdir, 'tracked.txt'), 'from a terminal\n');
+      await runFixtureGit(workdir, ['commit', '-am', 'from a terminal']);
+
+      const response = await postJson(app, '/git/commit', {
+        chatId,
+        title: 'reworded',
+        amend: shown,
+      });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'HEAD_CHANGED' });
+      expect(await runFixtureGit(workdir, ['log', '--format=%s'])).toBe('from a terminal\ninitial');
     }
   );
 

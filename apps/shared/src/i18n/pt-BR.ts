@@ -1818,6 +1818,8 @@ export const messages = {
       amendLabel: 'Alterar o commit mais recente',
       amendHint: 'Substitui o commit local mais recente.',
       amendExit: 'Sair do modo de alteração',
+      amendTargetChanged:
+        'Nada foi alterado: o commit mais recente mudou desde que você começou. Comece de novo para vê-lo.',
       submit: 'Criar commit',
       submitting: 'Criando commit…',
       success: 'Commit {hash} criado',

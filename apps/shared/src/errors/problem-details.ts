@@ -74,6 +74,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   CHATGPT_REAUTH_REQUIRED: 'ChatGPT re-authentication required',
   NOTHING_TO_COMMIT: 'Nothing to commit',
   AMEND_WITHOUT_HEAD: 'Amend without a HEAD commit',
+  HEAD_CHANGED: 'Latest commit changed',
   SIGNING_FAILED: 'Commit signing failed',
   STASH_CONFLICT: 'Stash conflict',
   STASH_CHANGED: 'Stash list changed',

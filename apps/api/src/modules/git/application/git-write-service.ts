@@ -125,12 +125,12 @@ export function mapWriteFailure(error: unknown, operation: string): never {
   throw error;
 }
 
-async function hasHead(repo: LockedRepo): Promise<boolean> {
+/** The commit HEAD points at; undefined in a repository without commits. */
+async function readHeadHash(repo: LockedRepo): Promise<string | undefined> {
   try {
-    await repo.git(['rev-parse', '--verify', 'HEAD']);
-    return true;
+    return (await repo.git(['rev-parse', '--verify', 'HEAD'])).stdout.trim();
   } catch (error) {
-    if (error instanceof GitCliError && error.exitCode === 128) return false;
+    if (error instanceof GitCliError && error.exitCode === 128) return undefined;
     throw error;
   }
 }
@@ -329,7 +329,7 @@ export function unstagePaths(
     async (repo) => {
       const paths = selectedPaths(repo.root, selection);
       const args =
-        selection.all || !(await hasHead(repo))
+        selection.all || (await readHeadHash(repo)) === undefined
           ? ['reset', '--', ...paths]
           : ['restore', '--staged', '--', ...paths];
       await repo.git(args);
@@ -387,6 +387,24 @@ export function discardPaths(
   );
 }
 
+/**
+ * Refuses an amend unless HEAD is still the commit the author was shown: another
+ * chat, an agent or a terminal may have committed since, and amending would
+ * replace that commit under the old one's message.
+ */
+async function requireHead(repo: LockedRepo, expectedHash: string): Promise<void> {
+  const headHash = await readHeadHash(repo);
+  if (headHash === undefined) {
+    throw new GitWriteError('There is no commit to amend.', 409, ERROR_CODES.AMEND_WITHOUT_HEAD);
+  }
+  if (headHash === expectedHash) return;
+  throw new GitWriteError(
+    `The latest commit is ${headHash}, expected ${expectedHash}.`,
+    409,
+    ERROR_CODES.HEAD_CHANGED
+  );
+}
+
 export function commitChanges(
   workdir: string,
   input: Pick<CommitBody, 'title' | 'body' | 'amend'>,
@@ -400,14 +418,7 @@ export function commitChanges(
     signal,
     { label: 'Commit', publishes: 'commit', mapFailure: mapCommitFailure },
     async (repo) => {
-      const amend = input.amend ?? false;
-      if (amend && !(await hasHead(repo))) {
-        throw new GitWriteError(
-          'There is no commit to amend.',
-          409,
-          ERROR_CODES.AMEND_WITHOUT_HEAD
-        );
-      }
+      if (input.amend !== undefined) await requireHead(repo, input.amend);
 
       const title = input.title.trim();
       const body = input.body?.trim() || undefined;
@@ -415,7 +426,7 @@ export function commitChanges(
         buildCommitArgs({
           title,
           body,
-          amend,
+          amend: input.amend !== undefined,
           signOff: settings.signOff,
           signCommits: settings.signCommits,
         })
