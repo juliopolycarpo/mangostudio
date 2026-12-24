@@ -24,6 +24,7 @@ import {
 } from '../../messages/infrastructure/message-checkpoint-deltas';
 import { messagePartsOrEmpty } from '../../messages/infrastructure/message-parts-codec';
 import { insertMessage } from '../../messages/infrastructure/message-repository';
+import { recordRecoveredImages } from '../infrastructure/conversation-persistence';
 import { IMAGE_ABANDONED_ERROR, IMAGE_ABANDONED_ERROR_CODE } from './image-interruption';
 import type { ResolvedModel } from './resolve-model';
 import { classifyToolRetrySafety } from './tool-retry-safety';
@@ -374,7 +375,10 @@ async function interruptCheckpointedMessageIn(
     .where('id', '=', input.messageId)
     .where('isGenerating', '=', 1)
     .executeTakeFirst();
-  return result.numUpdatedRows > 0n;
+  if (result.numUpdatedRows === 0n) return false;
+  // Only the final write of a turn lists its images, and this turn never got there.
+  await recordRecoveredImages({ messageId: input.messageId, parts: parsed }, db);
+  return true;
 }
 
 export async function reconcileStaleTurns(

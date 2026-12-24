@@ -10,6 +10,10 @@ import Value from 'typebox/value';
 
 import { getDb } from '../../../../src/db/database';
 import {
+  insertGeneratedImageArtifact,
+  listGeneratedImagesForGallery,
+} from '../../../../src/modules/generated-images/infrastructure/generated-image-repository';
+import {
   CHECKPOINT_MAX_INTERVAL_MS,
   CHECKPOINT_TEXT_INTERVAL_CHARS,
   createDatabaseCheckpointStore,
@@ -1279,3 +1283,116 @@ async function deltaRowsFor(messageId: string): Promise<number> {
     .executeTakeFirstOrThrow();
   return result.count;
 }
+
+describe('images of a turn the hub did not finish', () => {
+  const finishedImage = (imageId: string): MessagePart => ({
+    type: 'generated_image',
+    imageId,
+    toolCallId: 'image-call',
+    status: 'completed',
+    prompt: 'A mango',
+    imageUrl: `/images/${imageId}.png`,
+    modelName: 'image-model',
+    generationTime: '2.0s',
+  });
+
+  async function insertCrashedMessage(parts: MessagePart[]) {
+    const { user, chat } = await createOwnedChat();
+    const messageId = crypto.randomUUID();
+    await insertMessage(
+      {
+        id: messageId,
+        chatId: chat.id,
+        role: 'ai',
+        text: '',
+        timestamp: 5_000,
+        isGenerating: true,
+        interactionMode: 'chat',
+        parts: JSON.stringify([checkpoint(messageId), ...parts]),
+      },
+      getDb()
+    );
+    return { user, chat, messageId };
+  }
+
+  const galleryOf = async (userId: string) =>
+    (await listGeneratedImagesForGallery(userId, {}, getDb())).map(({ item }) => item);
+
+  it('lists the finished ones in the gallery and not the others', async () => {
+    const imageId = crypto.randomUUID();
+    const { user, chat, messageId } = await insertCrashedMessage([
+      finishedImage(imageId),
+      {
+        type: 'generated_image',
+        imageId: crypto.randomUUID(),
+        toolCallId: 'image-call',
+        status: 'generating',
+        prompt: 'Never finished',
+      },
+    ]);
+
+    await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb());
+
+    const rows = await getDb()
+      .selectFrom('generated_images')
+      .selectAll()
+      .where('userId', '=', user.id)
+      .execute();
+    expect(rows).toEqual([
+      {
+        id: imageId,
+        userId: user.id,
+        chatId: chat.id,
+        messageId,
+        toolCallId: 'image-call',
+        prompt: 'A mango',
+        imageUrl: `/images/${imageId}.png`,
+        modelName: 'image-model',
+        generationTime: '2.0s',
+        createdAt: 5_000,
+        metadataJson: null,
+      },
+    ]);
+    expect(await galleryOf(user.id)).toHaveLength(1);
+  });
+
+  it('keeps the row of an image that a finished turn had listed already', async () => {
+    const imageId = crypto.randomUUID();
+    const { user, chat, messageId } = await insertCrashedMessage([finishedImage(imageId)]);
+    // As after a crash during a retry, which opens a finished message again.
+    await insertGeneratedImageArtifact(
+      {
+        id: imageId,
+        userId: user.id,
+        chatId: chat.id,
+        messageId,
+        prompt: 'A mango',
+        imageUrl: `/images/${imageId}.png`,
+        createdAt: 4_000,
+      },
+      getDb()
+    );
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+
+    const rows = await getDb()
+      .selectFrom('generated_images')
+      .select(['id', 'createdAt'])
+      .where('messageId', '=', messageId)
+      .execute();
+    expect(rows).toEqual([{ id: imageId, createdAt: 4_000 }]);
+  });
+
+  it('settles a message whose stored image has no prompt', async () => {
+    const { user, chat } = await insertCrashedMessage([
+      { ...finishedImage(crypto.randomUUID()), prompt: null } as unknown as MessagePart,
+    ]);
+
+    expect(
+      await reconcileStaleTurns({ chatId: chat.id, reasonCode: 'server_restart' }, getDb())
+    ).toBe(1);
+    expect(await galleryOf(user.id)).toEqual([]);
+  });
+});
