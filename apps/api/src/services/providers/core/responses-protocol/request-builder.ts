@@ -256,10 +256,6 @@ export function buildResponsesTextInput(
   ];
 }
 
-export function buildResponsesInput(req: TextGenerationRequest): Array<Record<string, unknown>> {
-  return buildResponsesTextInput(req);
-}
-
 function buildResponsesCurrentUserInput(
   req: Pick<
     AgentTurnRequest | TextGenerationRequest,

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 
+import { buildResponsesTextInput } from '../../../../src/services/providers/core/responses-protocol/request-builder';
 import {
   buildChatMessages,
   buildOpenAIResponsesUserMessage,
-  buildResponsesInput,
 } from '../../../../src/services/providers/openai/message-mapper';
 import type {
   ProviderRuntimeAttachment,
@@ -116,15 +116,15 @@ describe('buildChatMessages', () => {
   });
 });
 
-describe('buildResponsesInput', () => {
+describe('buildResponsesTextInput', () => {
   it('returns only the user message when history is empty', () => {
-    const result = buildResponsesInput(baseReq());
+    const result = buildResponsesTextInput(baseReq());
     expect(result).toHaveLength(1);
     expect(result[0]).toEqual({ role: 'user', content: 'Hello' });
   });
 
   it('maps history before the user message', () => {
-    const result = buildResponsesInput(
+    const result = buildResponsesTextInput(
       baseReq({
         history: [
           { role: 'user', text: 'Q' },
@@ -139,7 +139,7 @@ describe('buildResponsesInput', () => {
   });
 
   it('returns empty prompt user message when prompt is empty and no attachments', () => {
-    const result = buildResponsesInput(baseReq({ prompt: '' }));
+    const result = buildResponsesTextInput(baseReq({ prompt: '' }));
     expect(result).toHaveLength(1);
     expect(result[0]).toEqual({ role: 'user', content: '' });
   });
