@@ -1990,6 +1990,21 @@ describe('install.ps1 reinstall over an installed version', () => {
       expect(readdirSync(l.rootLinux).filter((name) => name.startsWith('.rollback-'))).toEqual([]);
     }, 90000);
 
+    test(`installs again in the same window while the first replaced copy is locked (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        withRunningHub(l, l.root, `${script}; ${script}`),
+        powershell
+      );
+
+      expect(result.stdout).toContain('The replaced copy is still in use');
+      expect(result.stdout, result.stderr).not.toContain('install failed');
+      expect(result.stdout.match(/Installed MangoStudio 0\.1\.0/g)).toHaveLength(2);
+      expect(readFileSync(join(installed, 'mangostudio.exe'), 'utf8')).toBe('new hub');
+    }, 90000);
+
     test(`leaves the install as it was when Windows refuses to move it (${powershell})`, () => {
       const { installed, script, ...l } = reinstall();
 
