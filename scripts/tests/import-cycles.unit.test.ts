@@ -1228,6 +1228,33 @@ describe('import cycle checks', () => {
     expect(result.stderr).toContain('Expression expected');
   });
 
+  // Each prefix makes the compiler's token reader skip what follows it.
+  test.each([
+    ['a regex with a backtick', "export const tick = /`/;\nexport * from './b';\n"],
+    ['a regex with a comment opener', "export const open = /\\/*/;\nexport * from './b';\n"],
+    ['JSX text with a backtick', "export const p = <p>a ` b</p>;\nexport * from './b';\n"],
+    ['a deferred import', "import defer * as b from './b';\nexport { b };\n"],
+  ])('finds a cycle through an import after %s', (name, source) => {
+    const root = createFixture();
+    injectCycle(root, 'apps/api/src', { 'a.tsx': source, 'b.ts': "import './a';\n" });
+    expect(
+      scanImportCycles(['apps/api'], root).map(({ files }) => files),
+      `(import cycles): expected the a.tsx and b.ts cycle after ${name}`
+    ).toEqual([['apps/api/src/a.tsx', 'apps/api/src/b.ts', 'apps/api/src/a.tsx']]);
+  });
+
+  test.each([
+    ['block comments', `import${'/**/'.repeat(20_000)}'./b';\n`],
+    ['line comments', `import${'//\n'.repeat(20_000)}'./b';\n`],
+    ['angle brackets', `import './b';\n// import<${'><'.repeat(20_000)}\n`],
+  ])('reads a file with many %s after "import" in linear time', (_name, source) => {
+    const root = createFixture();
+    injectCycle(root, 'apps/api/src', { 'a.ts': source, 'b.ts': 'export const b = 1;\n' });
+    const started = performance.now();
+    expect(scanImportCycles(['apps/api'], root)).toEqual([]);
+    expect(performance.now() - started, 'expected under 1000 ms').toBeLessThan(1000);
+  });
+
   test('cycle scanner ignores import-like text inside a regular expression', async () => {
     const root = createFixture();
     injectCycle(root, 'apps/api/src', {

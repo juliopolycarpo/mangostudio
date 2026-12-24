@@ -110,6 +110,10 @@ describe('shared root check guard', () => {
     `type AgentId = import('${SHARED_ROOT}').AgentId;`,
     `type Shared = typeof import('${SHARED_ROOT}');`,
     "import { AgentId } from '@mangostudio/\\u0073hared';",
+    "import { AgentId } from '@mangostudio/\\u{73}hared';",
+    "import { AgentId } from '@mangostudio/\\x73hared';",
+    "import { AgentId } from '@mangostudio\\/shared';",
+    "import { AgentId } from '@mango\\\nstudio/shared';",
   ])('rejects the private literal root: %s', (source) => {
     const root = createCheckout('apps/api/src/forbidden.ts', source);
     expect(() => assertNoSharedRootImports(root)).toThrow('apps/api/src/forbidden.ts:1:');

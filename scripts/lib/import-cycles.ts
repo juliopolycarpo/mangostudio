@@ -180,7 +180,10 @@ function importSpecifier(node: ts.Node): ts.StringLiteralLike | undefined {
   return ts.isStringLiteralLike(argument) ? argument : undefined;
 }
 
-function importsFrom(file: string, text: string): ImportSpecifier[] {
+type ImportReader = (file: string, text: string) => ImportSpecifier[];
+
+/** Reads every import from the full syntax tree, and rejects a file with a syntax error. */
+function parsedImports(file: string, text: string): ImportSpecifier[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
   // The compiler exposes syntax diagnostics on its SourceFile at runtime;
   // TypeScript's public declaration omits this parser field.
@@ -204,6 +207,48 @@ function importsFrom(file: string, text: string): ImportSpecifier[] {
     ts.forEachChild(node, (child) => {
       pending.push(child);
     });
+  }
+  return imports;
+}
+
+const TRANSPILERS = {
+  ts: new Bun.Transpiler({ loader: 'ts' }),
+  tsx: new Bun.Transpiler({ loader: 'tsx' }),
+};
+
+/** A space, or a whole comment. Each has one way to match, so the pattern below cannot backtrack for long. */
+const TRIVIA = String.raw`\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n`;
+
+/** `from`, `import` or `require`, then only spaces, comments, type arguments and parentheses, then a quote. */
+const IMPORT_SITE = new RegExp(
+  String.raw`\b(?:from|import|require)\b(?:(?:${TRIVIA})*<[^'"\`;]*>)?(?:${TRIVIA}|\()*['"\`]`,
+  'g'
+);
+
+/**
+ * Reads the imports without a syntax tree, about four times faster. The
+ * compiler's token reader does not know regex literals and JSX text, so it can
+ * be wrong both ways:
+ *
+ *   - It misses an import after a regex with a backtick or a comment opener in
+ *     it. A file with an import site it did not report is parsed in full, as is
+ *     one Bun cannot parse, so that a syntax error is still rejected.
+ *   - It reports an import that is only text. That can add an edge and never
+ *     hide one, so `scanImportCycles` confirms a cycle with the full parser.
+ */
+function quickImports(file: string, text: string): ImportSpecifier[] {
+  try {
+    // `scanImports` rejects the hashbang that `bun` itself accepts.
+    TRANSPILERS[/\.[cm]?ts$/i.test(file) ? 'ts' : 'tsx'].scanImports(text.replace(/^#!/, '//'));
+  } catch {
+    return parsedImports(file, text);
+  }
+  const imports = ts
+    .preProcessFile(text, true, true)
+    .importedFiles.map(({ fileName, pos }) => ({ text: fileName, position: pos }));
+  const reported = new Set(imports.map(({ position }) => position));
+  for (const site of text.matchAll(IMPORT_SITE)) {
+    if (!reported.has(site.index + site[0].length - 1)) return parsedImports(file, text);
   }
   return imports;
 }
@@ -254,14 +299,18 @@ function readBoundedSource(path: string, root: string): string {
   }
 }
 
-function graphFor(files: Set<string>, root: string): Map<string, Edge[]> {
+function graphFor(
+  files: Set<string>,
+  root: string,
+  readImports: ImportReader
+): Map<string, Edge[]> {
   const graph = new Map<string, Edge[]>();
   const memo = new ResolutionMemo();
   for (const file of files) {
     const source = readBoundedSource(file, root);
     const { options, cache } = memo.contextFor(file);
     const targets = new Map<string, Edge>();
-    for (const entry of importsFrom(file, source)) {
+    for (const entry of readImports(file, source)) {
       const resolved = ts.resolveModuleName(entry.text, file, options, ts.sys, cache).resolvedModule
         ?.resolvedFileName;
       if (!resolved || !SOURCE.test(resolved)) continue;
@@ -288,7 +337,8 @@ function graphFor(files: Set<string>, root: string): Map<string, Edge[]> {
 
 function loadImportGraph(
   roots: readonly string[],
-  root: string
+  root: string,
+  readImports: ImportReader
 ): { base: string; graph: Map<string, Edge[]> } {
   const base = canonical(root);
   const files = new Set<string>();
@@ -310,7 +360,7 @@ function loadImportGraph(
   if (files.size === 0) {
     throw new Error(`No JS or TS files found under cycle roots: ${roots.join(', ')}`);
   }
-  return { base, graph: graphFor(files, base) };
+  return { base, graph: graphFor(files, base, readImports) };
 }
 
 /**
@@ -320,7 +370,7 @@ function loadImportGraph(
  * @example listImportGraphFiles(['apps/api'], process.cwd()); // ['apps/api/src/app.ts', ...]
  */
 export function listImportGraphFiles(roots: readonly string[], root: string): string[] {
-  const { base, graph } = loadImportGraph(roots, root);
+  const { base, graph } = loadImportGraph(roots, root, quickImports);
   return [...graph.keys()].map((file) => toPosixPath(relative(base, file))).sort();
 }
 
@@ -332,7 +382,11 @@ export function listImportGraphFiles(roots: readonly string[], root: string): st
  * @example scanImportCycles(['apps/api'], process.cwd());
  */
 export function scanImportCycles(roots: readonly string[], root: string): ImportCycle[] {
-  const { base, graph } = loadImportGraph(roots, root);
+  if (findCycles(loadImportGraph(roots, root, quickImports)).length === 0) return [];
+  return findCycles(loadImportGraph(roots, root, parsedImports));
+}
+
+function findCycles({ base, graph }: ReturnType<typeof loadImportGraph>): ImportCycle[] {
   const state = new Map<string, 'active' | 'done'>();
   const stack: string[] = [];
   const positions = new Map<string, number>();
