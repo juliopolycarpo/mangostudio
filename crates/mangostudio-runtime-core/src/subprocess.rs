@@ -137,6 +137,32 @@ impl PtyChild {
 
 pub use pipe_child::{GateError, PipeChild, Reaped};
 
+/// Bound on joining an output drain once the child's tree is gone.
+#[doc(hidden)]
+pub const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Joins an output drain: it ends by itself once every writer has closed. A descendant that
+/// escaped the tree with the pipe or terminal open is cut off after [`DRAIN_TIMEOUT`], and the
+/// aborted task is still awaited.
+///
+/// # Example
+/// ```ignore
+/// let drain = tokio::spawn(read_output(output, on_data));
+/// child.wait_tree().await?;
+/// join_drain(drain).await;
+/// ```
+#[doc(hidden)]
+pub async fn join_drain(mut drain: tokio::task::JoinHandle<()>) {
+    if tokio::time::timeout(DRAIN_TIMEOUT, &mut drain)
+        .await
+        .is_ok()
+    {
+        return;
+    }
+    drain.abort();
+    let _ = drain.await;
+}
+
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use supervisor::PendingSettler;

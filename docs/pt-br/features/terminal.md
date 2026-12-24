@@ -84,6 +84,11 @@ Uma sessão termina quando o usuário a fecha, quando fica sem visualizador por
 `idle_timeout_minutes`, quando a conexão do runtime cai ou quando o hub para. O registro do hub
 fica em memória; sessões não sobrevivem a um reinício do hub.
 
+Encerrar uma sessão mata tudo o que está na sessão do próprio shell, inclusive jobs em segundo
+plano. Um daemon iniciado com `setsid`, `tmux` ou `ssh-agent` continua rodando. Ele não segura a
+sessão aberta: a saída que ainda chegar 500 ms depois do fim do shell é descartada e o
+encerramento é informado.
+
 ## Quem pode abrir uma
 
 A mesma capacidade de `shell.run`: `allow.shell` no runtime. No runtime **Local** — um processo
