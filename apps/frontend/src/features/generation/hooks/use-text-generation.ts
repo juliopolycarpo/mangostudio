@@ -663,9 +663,13 @@ export function useTextGeneration({
         await sendWithExternalConsent(activeChatId, () => {
           const onChunk = (chunk: StreamChunk) => {
             if (chunk.type === 'done') sawDoneChunk = true;
+            // The hub names the stored user message right after it stored one, so an error of a
+            // send without that id (see `refusalIsOnlyCopy`) is a refusal, whatever it says.
             if (
               chunk.type === 'error' &&
-              (chunk.unavailableReason || isExternalAgentKindCode(chunk.code))
+              ((!recovery && !review) ||
+                chunk.unavailableReason ||
+                isExternalAgentKindCode(chunk.code))
             )
               refusedBeforeStart = true;
             streamState = reduceTextGenerationStreamChunk(streamState, chunk, {

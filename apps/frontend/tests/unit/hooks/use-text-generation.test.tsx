@@ -2168,6 +2168,44 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       ).toBe('write the migration');
     });
 
+    // An unreachable machine and a stopping hub are both noticed after the stream opened.
+    it.each([
+      { error: 'The environment is not reachable.', code: 'ENVIRONMENT_UNAVAILABLE' },
+      { error: 'MangoStudio is stopping, so no new reply can start.' },
+    ])('goes back when the stream starts with an error (%j)', async (refused) => {
+      mockStream.mockImplementation(makeStreamFn([{ type: 'error', ...refused, done: true }]));
+      const { result } = renderWithQueryClient(makeProps());
+      const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({
+        sent: false,
+        draft: 'write the migration',
+      });
+      expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
+    });
+
+    it('stays sent when the error comes after the message was stored', async () => {
+      mockStream.mockImplementation(
+        makeStreamFn([
+          { type: 'user_message_id', messageId: 'server-user', done: false },
+          { type: 'error', error: 'upstream error', done: true },
+        ])
+      );
+      const { result } = renderWithQueryClient(makeProps());
+
+      let sent: boolean | undefined;
+      await act(async () => {
+        sent = await result.current.generation.handleRespond('write the migration');
+      });
+
+      expect({ sent, draft: getComposerDraft('chat-1') }).toEqual({ sent: true, draft: '' });
+    });
+
     it('goes in front of what the user has typed since', async () => {
       const props = makeProps();
       mockStream.mockImplementation(() => {
@@ -2548,7 +2586,10 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
   it('still re-reads after a terminal error chunk that names no reason', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
-      makeStreamFn([{ type: 'error', error: 'provider exploded', done: true }])
+      makeStreamFn([
+        { type: 'user_message_id', messageId: 'server-user', done: false },
+        { type: 'error', error: 'provider exploded', done: true },
+      ])
     );
 
     const { result } = renderWithQueryClient(props);
