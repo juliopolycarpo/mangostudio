@@ -1,4 +1,5 @@
 import { captureBackup, type CaptureOptions } from '../../backup/capture';
+import { BACKUP_EXCLUSIONS } from '../../backup/privacy';
 import { getConfig, getVersion } from '../../lib/config';
 import { isStateLive, readState } from '../../lib/server-state';
 import { CliError } from '../errors';
@@ -22,6 +23,27 @@ export function parseBackupArgs(args: string[]): CaptureOptions {
   }
   if (!output) throw new CliError('Missing backup archive path. Usage: backup <archive.tar.gz>');
   return { output, checkpoints, includeSecrets };
+}
+
+const MAX_SKIPPED_PATHS_SHOWN = 20;
+
+/**
+ * The lines that name the paths the capture left out, or none when it took them all.
+ * The fixed categories every archive leaves out are not repeated here.
+ *
+ * @example
+ * skippedPathLines(['skills/notes/.env']);
+ */
+export function skippedPathLines(exclusions: readonly string[]): string[] {
+  const skipped = exclusions.filter((entry) => !BACKUP_EXCLUSIONS.includes(entry));
+  if (skipped.length === 0) return [];
+  const hidden = skipped.length - MAX_SKIPPED_PATHS_SHOWN;
+  return [
+    `Left out of the archive (${skipped.length}):`,
+    // Quoted: a file name may hold control characters.
+    ...skipped.slice(0, MAX_SKIPPED_PATHS_SHOWN).map((path) => `  ${JSON.stringify(path)}`),
+    ...(hidden > 0 ? [`  and ${hidden} more, listed in the archive's manifest.json`] : []),
+  ];
 }
 
 /** Capture configured user data only after the running Hub has stopped. */
@@ -49,6 +71,7 @@ export async function runBackup(options: CaptureOptions): Promise<void> {
     writeLine(
       `Backup captured: ${manifest.files.length} files. Reauthorize connectors and environments after recovery.`
     );
+    for (const line of skippedPathLines(manifest.exclusions)) writeLine(line);
   } catch (error) {
     throw error instanceof CliError
       ? error
