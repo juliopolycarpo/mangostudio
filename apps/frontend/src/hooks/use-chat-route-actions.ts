@@ -31,10 +31,39 @@ export function useChatRouteActions({
   const { t } = useI18n();
   const { toast } = useToast();
 
+  // The three below report their own failure: every caller fires them from a click
+  // or a chord and drops the promise.
   const handleNewChat = useCallback(async () => {
-    await chats.createChat();
+    try {
+      await chats.createChat();
+    } catch {
+      toast(t.chat.createFailed, 'error');
+      return;
+    }
     await navigate({ to: '/' });
-  }, [chats, navigate]);
+  }, [chats, navigate, t, toast]);
+
+  const handleRenameChat = useCallback(
+    async (chatId: string, title: string) => {
+      try {
+        await chats.updateChat(chatId, { title });
+      } catch {
+        toast(t.chat.renameFailed, 'error');
+      }
+    },
+    [chats, t, toast]
+  );
+
+  const handleChangeChatModel = useCallback(
+    async (chatId: string, textModel: string) => {
+      try {
+        await chats.updateChat(chatId, { textModel });
+      } catch {
+        toast(t.chat.modelChangeFailed, 'error');
+      }
+    },
+    [chats, t, toast]
+  );
 
   /**
    * A chat that starts on a chosen runner, on the machine that runner came from.
@@ -84,7 +113,8 @@ export function useChatRouteActions({
           await chats.deleteChat(chat.id);
           return false;
         }
-      });
+        // Creating the chat, or taking it back, can be refused as well.
+      }).catch(() => false);
       if (!bound) {
         toast(t.chat.newChatRunnerFailed, 'error');
         return;
@@ -135,7 +165,8 @@ export function useChatRouteActions({
           await chats.deleteChat(chat.id);
           return null;
         }
-      });
+        // Creating the chat, or taking it back, can be refused as well.
+      }).catch(() => null);
       if (!boundChatId) {
         toast(t.chat.newChatWorkdirFailed, 'error');
         return null;
@@ -177,6 +208,8 @@ export function useChatRouteActions({
 
   return {
     handleNewChat,
+    handleRenameChat,
+    handleChangeChatModel,
     handleNewChatWithRunner,
     handleNewChatInWorkdir,
     handleSelectChat,
