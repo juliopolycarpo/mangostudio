@@ -1,0 +1,214 @@
+{
+  "cases": [
+    {
+      "name": "scalar: escaped quotes",
+      "document": "---\nvalue: \"say \\\"hi\\\"\"\nitems:\n  - \"say \\\"hi\\\"\"\n---\n",
+      "frontmatter": {
+        "value": "say \"hi\"",
+        "items": [
+          "say \"hi\""
+        ]
+      }
+    },
+    {
+      "name": "scalar: an escaped backslash",
+      "document": "---\nvalue: \"a\\\\b\"\nitems:\n  - \"a\\\\b\"\n---\n",
+      "frontmatter": {
+        "value": "a\\b",
+        "items": [
+          "a\\b"
+        ]
+      }
+    },
+    {
+      "name": "scalar: escaped breaks",
+      "document": "---\nvalue: \"one\\ntwo\\tthree\"\nitems:\n  - \"one\\ntwo\\tthree\"\n---\n",
+      "frontmatter": {
+        "value": "one\ntwo\tthree",
+        "items": [
+          "one\ntwo\tthree"
+        ]
+      }
+    },
+    {
+      "name": "scalar: a quoted colon and hash",
+      "document": "---\nvalue: \"key: value # not a comment\"\nitems:\n  - \"key: value # not a comment\"\n---\n",
+      "frontmatter": {
+        "value": "key: value # not a comment",
+        "items": [
+          "key: value # not a comment"
+        ]
+      }
+    },
+    {
+      "name": "scalar: unicode escapes",
+      "document": "---\nvalue: \"caf\\u00e9 \\ud83e\\udd6d\"\nitems:\n  - \"caf\\u00e9 \\ud83e\\udd6d\"\n---\n",
+      "frontmatter": {
+        "value": "café 🥭",
+        "items": [
+          "café 🥭"
+        ]
+      }
+    },
+    {
+      "name": "scalar: unicode text",
+      "document": "---\nvalue: \"café 🥭\"\nitems:\n  - \"café 🥭\"\n---\n",
+      "frontmatter": {
+        "value": "café 🥭",
+        "items": [
+          "café 🥭"
+        ]
+      }
+    },
+    {
+      "name": "scalar: an invalid escape stays as written",
+      "document": "---\nvalue: \"C:\\Users\\me\"\nitems:\n  - \"C:\\Users\\me\"\n---\n",
+      "frontmatter": {
+        "value": "C:\\Users\\me",
+        "items": [
+          "C:\\Users\\me"
+        ]
+      }
+    },
+    {
+      "name": "scalar: two quoted words",
+      "document": "---\nvalue: \"yes\" and \"no\"\nitems:\n  - \"yes\" and \"no\"\n---\n",
+      "frontmatter": {
+        "value": "yes\" and \"no",
+        "items": [
+          "yes\" and \"no"
+        ]
+      }
+    },
+    {
+      "name": "scalar: a trailing backslash",
+      "document": "---\nvalue: \"ends with \\\"\nitems:\n  - \"ends with \\\"\n---\n",
+      "frontmatter": {
+        "value": "ends with \\",
+        "items": [
+          "ends with \\"
+        ]
+      }
+    },
+    {
+      "name": "scalar: single quotes have no escapes",
+      "document": "---\nvalue: 'a\\nb'\nitems:\n  - 'a\\nb'\n---\n",
+      "frontmatter": {
+        "value": "a\\nb",
+        "items": [
+          "a\\nb"
+        ]
+      }
+    },
+    {
+      "name": "scalar: bare text has no escapes",
+      "document": "---\nvalue: a\\nb\nitems:\n  - a\\nb\n---\n",
+      "frontmatter": {
+        "value": "a\\nb",
+        "items": [
+          "a\\nb"
+        ]
+      }
+    },
+    {
+      "name": "block: folded text with a colon adds no key",
+      "document": "---\nname: demo\ndescription: >\n  Use when the user: asks.\n  Second line.\nlicense: MIT\n---\nbody\n",
+      "frontmatter": {
+        "name": "demo",
+        "description": "Use when the user: asks. Second line.\n",
+        "license": "MIT"
+      }
+    },
+    {
+      "name": "block: literal text keeps its line breaks",
+      "document": "---\ndescription: |\n  One: 1\n  Two\nname: demo\n---\nbody\n",
+      "frontmatter": {
+        "description": "One: 1\nTwo\n",
+        "name": "demo"
+      }
+    },
+    {
+      "name": "block: strip and keep",
+      "document": "---\na: >-\n  x\n  y\n\nb: |-\n  x\n\nc: >+\n  x\n\nd: |+\n  x\n\n\ne: 1\n---\nbody\n",
+      "frontmatter": {
+        "a": "x y",
+        "b": "x",
+        "c": "x\n\n",
+        "d": "x\n\n\n",
+        "e": 1
+      }
+    },
+    {
+      "name": "block: blank lines separate folded paragraphs",
+      "document": "---\nd: >\n\n  one\n  two\n\n  three\n\n\n  four\n---\nbody\n",
+      "frontmatter": {
+        "d": "\none two\nthree\n\nfour\n"
+      }
+    },
+    {
+      "name": "block: folded lines indented further keep their breaks",
+      "document": "---\nd: >\n  List:\n    - a\n    - b\n\n  end\n  .\n---\nbody\n",
+      "frontmatter": {
+        "d": "List:\n  - a\n  - b\n\nend .\n"
+      }
+    },
+    {
+      "name": "block: an indentation indicator in either order",
+      "document": "---\na: |2-\n    x\n  y\nb: |-2\n    x\n  y\n---\nbody\n",
+      "frontmatter": {
+        "a": "  x\ny",
+        "b": "  x\ny"
+      }
+    },
+    {
+      "name": "block: a comment after the header, none inside",
+      "document": "---\nd: >- # note\n  # heading\n  text\n---\nbody\n",
+      "frontmatter": {
+        "d": "# heading text"
+      }
+    },
+    {
+      "name": "block: text of a block is never a number, a boolean or a list",
+      "document": "---\na: >-\n  12\nb: |-\n  true\nc: |-\n  [x, y]\n---\nbody\n",
+      "frontmatter": {
+        "a": "12",
+        "b": "true",
+        "c": "[x, y]"
+      }
+    },
+    {
+      "name": "block: an empty block",
+      "document": "---\na: >\nb: |\n\nc: x\n---\nbody\n",
+      "frontmatter": {
+        "a": "",
+        "b": "",
+        "c": "x"
+      }
+    },
+    {
+      "name": "block: a block under an indented key",
+      "document": "---\n  a: >\n    x\n    y\n  b: z\n---\nbody\n",
+      "frontmatter": {
+        "a": "x y\n",
+        "b": "z"
+      }
+    },
+    {
+      "name": "block: text after the indicator is a plain scalar",
+      "document": "---\na: > 5 files\nb: |x\nc: \">\"\nd: >--\n---\nbody\n",
+      "frontmatter": {
+        "a": "> 5 files",
+        "b": "|x",
+        "c": ">",
+        "d": ">--"
+      }
+    },
+    {
+      "name": "block: CRLF line endings",
+      "document": "---\r\nd: >\r\n  x\r\n  y\r\n\r\n  z\r\n---\r\n",
+      "frontmatter": {
+        "d": "x y\nz\n"
+      }
+    }
+  ]
+}

@@ -233,6 +233,19 @@ Stay inside the allowed scope.
     expect(markdown.split('\n').filter((line) => line.startsWith('toolsEnabled'))).toEqual(lines);
   });
 
+  it('keeps the text of block scalars when a hand-written agent is saved', () => {
+    const profile = parseAgentMarkdown(
+      '---\nname: Writer\ndescription: >\n  Use when: asked.\n  Drafts text.\nnotes: |\n  One: 1\n  Two\n---\n\nWrite.\n',
+      { id: 'user:writer' }
+    );
+    expect(profile.description).toBe('Use when: asked. Drafts text.');
+    expect(profile.metadata).toEqual({ notes: 'One: 1\nTwo\n' });
+
+    expect(parseAgentMarkdown(serializeAgentMarkdown(profile), { id: 'user:writer' })).toEqual(
+      profile
+    );
+  });
+
   it('writes a metadata entry named like a profile field nowhere', () => {
     const markdown = serializeAgentMarkdown({
       ...parseAgentMarkdown('Prompt', { id: 'user:shadow' }),

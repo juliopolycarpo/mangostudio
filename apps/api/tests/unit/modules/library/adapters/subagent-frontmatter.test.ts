@@ -26,6 +26,24 @@ describe('subagent frontmatter adapters', () => {
     expect(result.notes.map((note) => note.field)).toEqual(['permissionMode', 'tools']);
   });
 
+  it('carries a block-scalar description whole and reports no field its text resembles', async () => {
+    const adapter = createSubagentAdapter('markdown-frontmatter', 'toml-agent');
+    const result = await adapter.adapt({
+      content:
+        '---\nname: reviewer\ndescription: |\n  Example: review this.\n  Then stop.\n---\n\nReview the diff.\n',
+      kind: 'subagent',
+      from: 'markdown-frontmatter',
+      to: 'toml-agent',
+      resourceKey: 'subagent:reviewer',
+      sourceLocationId: 'claude-agents',
+      targetLocationId: 'codex-agents',
+    });
+    if (!result.ok) throw new Error(`Expected an adapted agent, received ${result.error.message}`);
+
+    expect(parseTomlDocument(result.content).description).toBe('Example: review this.\nThen stop.');
+    expect(result.notes).toEqual([]);
+  });
+
   it('normalizes Claude Markdown into Codex TOML and reports unsupported fields once', async () => {
     const adapter = createSubagentAdapter('markdown-frontmatter', 'toml-agent');
     const result = await adapter.adapt({

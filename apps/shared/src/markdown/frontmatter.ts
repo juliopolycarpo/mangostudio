@@ -1,11 +1,20 @@
 /**
  * Minimal YAML-frontmatter parser for markdown documents delimited by `---`
- * lines. Supports the scalar, inline-array, and block-array subset used by
- * agent and skill markdown files — not general YAML.
+ * lines. Supports the scalar, block-scalar, inline-array, and block-array subset
+ * used by agent and skill markdown files, not general YAML: a real parser rejects
+ * files the vendors' own CLIs load, such as `description: Use when: asked`.
+ *
+ * `crates/mangostudio-runtime/src/library/frontmatter.rs` is the same parser in
+ * Rust, and both replay `frontmatter-cases.json` from that crate's fixtures.
  */
 
 const FRONTMATTER_BOUNDARY = '---';
 const ARRAY_ITEM_PREFIX = '- ';
+/**
+ * `|` or `>`, then a chomping and an indentation indicator in either order. Text
+ * after it other than a comment makes the value a plain scalar, as `> 5 files` is.
+ */
+const BLOCK_SCALAR_HEADER = /^([|>])(?:([+-])([1-9])?|([1-9])([+-])?)?(?:[\t ]+#.*)?$/;
 
 export type MarkdownFrontmatterValue = string | number | boolean | ReadonlyArray<string>;
 export type MarkdownFrontmatter = Record<string, MarkdownFrontmatterValue>;
@@ -44,7 +53,8 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
   const frontmatter: MarkdownFrontmatter = {};
   let arrayKey: string | undefined;
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
     const trimmedLine = line.trim();
     if (!trimmedLine || trimmedLine.startsWith('#')) {
       continue;
@@ -77,10 +87,80 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
       continue;
     }
 
+    const header = BLOCK_SCALAR_HEADER.exec(rawValue);
+    if (header) {
+      const parentIndent = leadingSpaces(line);
+      const start = index + 1;
+      let end = start;
+      while (end < lines.length && isBlockScalarLine(lines[end] ?? '', parentIndent)) end += 1;
+      frontmatter[key] = readBlockScalar(lines.slice(start, end), parentIndent, {
+        folded: header[1] === '>',
+        chomping: header[2] ?? header[5],
+        indentation: header[3] ?? header[4],
+      });
+      index = end - 1;
+      continue;
+    }
+
     frontmatter[key] = parseFrontmatterScalar(rawValue);
   }
 
   return frontmatter;
+}
+
+function leadingSpaces(line: string): number {
+  return line.length - line.replace(/^ +/, '').length;
+}
+
+function isBlockScalarLine(line: string, parentIndent: number): boolean {
+  const indent = leadingSpaces(line);
+  return indent === line.length || indent > parentIndent;
+}
+
+/** Folding and chomping as YAML 1.2 section 8.1 defines them. */
+function readBlockScalar(
+  lines: ReadonlyArray<string>,
+  parentIndent: number,
+  header: {
+    readonly folded: boolean;
+    readonly chomping: string | undefined;
+    readonly indentation: string | undefined;
+  }
+): string {
+  // Without an indicator the first line with text sets the indentation.
+  const firstTextLine = lines.find((line) => leadingSpaces(line) < line.length);
+  const indent = header.indentation
+    ? parentIndent + Number(header.indentation)
+    : firstTextLine === undefined
+      ? Number.POSITIVE_INFINITY
+      : leadingSpaces(firstTextLine);
+
+  let text = '';
+  let hasText = false;
+  let emptyLines = 0;
+  let previousKeepsBreaks = false;
+  for (const line of lines) {
+    const content = line.slice(Math.min(indent, leadingSpaces(line)));
+    if (!content) {
+      emptyLines += 1;
+      continue;
+    }
+    // Folding joins two lines unless either is indented further than the block.
+    const keepsBreaks = !header.folded || /^[\t ]/.test(content);
+    if (hasText && !keepsBreaks && !previousKeepsBreaks) {
+      text += emptyLines === 0 ? ' ' : '\n'.repeat(emptyLines);
+    } else {
+      text += '\n'.repeat(emptyLines + (hasText ? 1 : 0));
+    }
+    text += content;
+    hasText = true;
+    emptyLines = 0;
+    previousKeepsBreaks = keepsBreaks;
+  }
+
+  if (header.chomping === '-') return text;
+  if (header.chomping === '+') return text + '\n'.repeat(emptyLines + (hasText ? 1 : 0));
+  return hasText ? `${text}\n` : text;
 }
 
 function parseFrontmatterScalar(rawValue: string): MarkdownFrontmatterValue {
