@@ -28,15 +28,6 @@ import {
   setThirdPartySkillDirsForTest,
 } from '../../../../src/modules/skills/application/skill-discovery';
 import { closeAllMcpClients } from '../../../../src/services/mcp/connection-manager';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../../src/services/providers/types';
 import { makeAgentProfile } from '../../../integration/routes/_respond-stream-helpers';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
 import {
@@ -45,6 +36,12 @@ import {
   PICTURE_TOOL_RESOURCE_TEXT,
   startControlledTurnMcpFixture,
 } from '../../../support/fixtures/mcp/turn-mcp-fixture';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const RESOLVED_MODEL = {
@@ -58,97 +55,17 @@ let chatId: string;
 let skillsDir: string;
 let mediaDir: string;
 let fixture: ControlledTurnMcpFixture;
-let previousProvider: AIProvider | null = null;
-let captured = false;
 
-/**
- * Named fake provider that calls a single named tool on the first iteration,
- * then finishes. Records each request so tests can assert on the exposed tool
- * definitions.
- */
-class SingleToolCallProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-  private iteration = 0;
-
-  constructor(
-    private readonly toolName: string,
-    private readonly toolArgs: Record<string, unknown> = {}
-  ) {}
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(req);
-    this.iteration += 1;
-    if (this.iteration === 1) {
-      yield { type: 'tool_call_started', callId: 'call-1', name: this.toolName };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'call-1',
-        name: this.toolName,
-        arguments: JSON.stringify(this.toolArgs),
-      };
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'assistant_text_delta', text: 'done' };
+/** Calls one tool as `call-1` in the first round, then answers `done`. */
+function singleToolCallProvider(
+  toolName: string,
+  toolArgs: Record<string, unknown> = {}
+): FakeAgentProvider {
+  return new FakeAgentProvider(function* (_request, round) {
+    if (round > 1) return yield* reply('done');
+    yield* toolCall('call-1', toolName, toolArgs);
     yield { type: 'turn_completed' };
-  }
-}
-
-/** Provider that calls a skill and an MCP tool in the same turn, then finishes. */
-class SkillPlusMcpProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  private iteration = 0;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.iteration += 1;
-    if (this.iteration === 1) {
-      yield { type: 'tool_call_started', callId: 'skill-1', name: 'skill' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'skill-1',
-        name: 'skill',
-        arguments: JSON.stringify({ name: 'notes' }),
-      };
-      yield { type: 'tool_call_started', callId: 'mcp-1', name: 'mcp__echo-server__echo' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'mcp-1',
-        name: 'mcp__echo-server__echo',
-        arguments: JSON.stringify({ text: 'cross-feature' }),
-      };
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'assistant_text_delta', text: 'done' };
-    yield { type: 'turn_completed' };
-  }
+  });
 }
 
 async function insertServer(slug: string, timeoutMs: number | null = null): Promise<string> {
@@ -230,20 +147,7 @@ async function loadAiParts(): Promise<Array<Record<string, unknown>>> {
     : [];
 }
 
-function installProvider(provider: AIProvider): void {
-  // Capture the original provider only on the first install of a test; a second
-  // install would otherwise snapshot the fake we just registered, and afterEach
-  // would restore that fake instead of the real provider.
-  if (!captured) {
-    try {
-      previousProvider = getProvider('openai-compatible');
-    } catch {
-      previousProvider = null;
-    }
-    captured = true;
-  }
-  registerProvider(provider);
-}
+const installProvider = useProviderOverride();
 
 beforeEach(async () => {
   skillsDir = mkdtempSync(join(tmpdir(), 'mango-mcp-turn-skills-'));
@@ -264,9 +168,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
-  captured = false;
   await closeAllMcpClients();
   await fixture.close();
   fixture.assertNoOpenServers();
@@ -279,7 +180,7 @@ afterEach(async () => {
 describe('MCP tool round trip end-to-end', () => {
   it('bridges a server tool into the turn and records its result in message parts', async () => {
     await insertServer('echo-server');
-    const provider = new SingleToolCallProvider('mcp__echo-server__echo', { text: 'hi mcp' });
+    const provider = singleToolCallProvider('mcp__echo-server__echo', { text: 'hi mcp' });
     installProvider(provider);
 
     const events = await collectTurn('Use the echo tool.');
@@ -306,7 +207,7 @@ describe('MCP tool round trip end-to-end', () => {
 
   it('maps every supported content block and reloads rich-media provenance', async () => {
     await insertServer('camera');
-    const provider = new SingleToolCallProvider('mcp__camera__picture', {});
+    const provider = singleToolCallProvider('mcp__camera__picture', {});
     installProvider(provider);
 
     const events = await collectTurn('Take a picture.');
@@ -381,7 +282,7 @@ describe('MCP tool round trip end-to-end', () => {
 
   it('rejects malformed SDK content as a typed tool error without unsafe persistence', async () => {
     await insertServer('odd-server');
-    installProvider(new SingleToolCallProvider('mcp__odd-server__unusual-content'));
+    installProvider(singleToolCallProvider('mcp__odd-server__unusual-content'));
 
     const events = await collectTurn('Inspect unusual content.');
 
@@ -402,7 +303,7 @@ describe('MCP tool round trip end-to-end', () => {
 
   it('hides a disabled server tools on the next turn', async () => {
     const serverId = await insertServer('echo-server');
-    const first = new SingleToolCallProvider('mcp__echo-server__echo', { text: 'x' });
+    const first = singleToolCallProvider('mcp__echo-server__echo', { text: 'x' });
     installProvider(first);
     await collectTurn('Turn one.');
     expect(first.requests[0]?.toolDefinitions?.map((tool) => tool.name)).toContain(
@@ -415,7 +316,7 @@ describe('MCP tool round trip end-to-end', () => {
       .where('id', '=', serverId)
       .execute();
 
-    const second = new SingleToolCallProvider('mcp__echo-server__echo', { text: 'x' });
+    const second = singleToolCallProvider('mcp__echo-server__echo', { text: 'x' });
     installProvider(second);
     await collectTurn('Turn two.');
     expect(second.requests[0]?.toolDefinitions?.map((tool) => tool.name)).not.toContain(
@@ -425,7 +326,7 @@ describe('MCP tool round trip end-to-end', () => {
 
   it('surfaces a server tool error as a typed error result without failing the turn', async () => {
     await insertServer('echo-server');
-    installProvider(new SingleToolCallProvider('mcp__echo-server__boom'));
+    installProvider(singleToolCallProvider('mcp__echo-server__boom'));
 
     const events = await collectTurn('Trigger the error.');
 
@@ -437,7 +338,7 @@ describe('MCP tool round trip end-to-end', () => {
 
   it('caps an oversized server tool result with a truncation marker', async () => {
     await insertServer('echo-server');
-    installProvider(new SingleToolCallProvider('mcp__echo-server__big'));
+    installProvider(singleToolCallProvider('mcp__echo-server__big'));
 
     const events = await collectTurn('Dump a lot of text.');
 
@@ -451,7 +352,7 @@ describe('MCP tool round trip end-to-end', () => {
     // Long enough to cover the stdio spawn and initialize the Rust runtime
     // also bounds by the row timeout; the tool itself never answers.
     await insertServer('echo-server', 1_000);
-    installProvider(new SingleToolCallProvider('mcp__echo-server__hang'));
+    installProvider(singleToolCallProvider('mcp__echo-server__hang'));
 
     const events = await collectTurn('Call the slow tool.');
 
@@ -480,7 +381,14 @@ describe('cross-feature turn (skill + MCP)', () => {
   it('runs a skill load and an MCP call in a single turn', async () => {
     writeSkill('notes', 'Take structured notes.');
     await insertServer('echo-server');
-    installProvider(new SkillPlusMcpProvider());
+    installProvider(
+      new FakeAgentProvider(function* (_request, round) {
+        if (round > 1) return yield* reply('done');
+        yield* toolCall('skill-1', 'skill', { name: 'notes' });
+        yield* toolCall('mcp-1', 'mcp__echo-server__echo', { text: 'cross-feature' });
+        yield { type: 'turn_completed' };
+      })
+    );
 
     const events = await collectTurn('Load notes and echo.');
 

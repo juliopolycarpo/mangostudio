@@ -26,13 +26,13 @@ type ScriptedTurn = (
 
 /**
  * Plays `script` for every agent turn and records the requests. It lists no models, answers a
- * plain text call with an empty reply and accepts any credentials: a test that needs more than an
+ * plain text call with an empty reply and passes every healthcheck: a test that needs more than an
  * agent turn wants its own fake.
  *
  * @example
  * const provider = new FakeAgentProvider(function* (request, round) {
- *   if (round === 1) yield* toolCall('call-1', 'read_file', { path: 'a.txt' });
- *   else yield { type: 'assistant_text_delta', text: 'done' };
+ *   if (round > 1) return yield* reply('done');
+ *   yield* toolCall('call-1', 'read_file', { path: 'a.txt' });
  *   yield { type: 'turn_completed' };
  * });
  */
@@ -60,14 +60,6 @@ export class FakeAgentProvider implements AIProvider {
   healthcheck(): Promise<void> {
     return Promise.resolve();
   }
-
-  validateApiKey(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
-  }
 }
 
 /** The two events a provider sends for one complete tool call. */
@@ -78,6 +70,12 @@ export function* toolCall(
 ): Iterable<AgentEvent> {
   yield { type: 'tool_call_started', callId, name };
   yield { type: 'tool_call_completed', callId, name, arguments: JSON.stringify(args) };
+}
+
+/** The events of a turn that answers with `text` and ends. */
+export function* reply(text: string): Iterable<AgentEvent> {
+  yield { type: 'assistant_text_delta', text };
+  yield { type: 'turn_completed' };
 }
 
 /**

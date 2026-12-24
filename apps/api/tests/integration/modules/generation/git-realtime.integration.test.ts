@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { gitTopic, type RealtimeInvalidateEvent } from '@mangostudio/shared/realtime';
@@ -9,21 +7,18 @@ import { getDb } from '../../../../src/db/database';
 import { streamTextTurn } from '../../../../src/modules/generation/application/stream-text-turn';
 import { resetGitRealtimeInvalidationsForTests } from '../../../../src/modules/git/application/git-realtime-service';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../../src/services/providers/types';
-import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../../src/services/realtime/realtime-bus';
 import { makeAgentProfile } from '../../../integration/routes/_respond-stream-helpers';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
-import { removeFixtureDir } from '../../../support/remove-fixture-dir';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 const RESOLVED_MODEL = {
   modelId: 'git-realtime-model',
@@ -31,39 +26,15 @@ const RESOLVED_MODEL = {
   capabilities: { text: true, image: false, streaming: true, tools: true },
 };
 
-class ScriptedFileMutationProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  private iteration = 0;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(_request: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.iteration += 1;
-
-    if (this.iteration === 1) {
+/** Creates three files in one round, then answers after the trailing debounce. */
+function fileMutationProvider(): FakeAgentProvider {
+  return new FakeAgentProvider(async function* (_request, round) {
+    if (round === 1) {
       for (let index = 1; index <= 3; index += 1) {
-        const callId = `create-${index}`;
-        yield { type: 'tool_call_started', callId, name: 'create_file' };
-        yield {
-          type: 'tool_call_completed',
-          callId,
-          name: 'create_file',
-          arguments: JSON.stringify({
-            path: `file-${index}.txt`,
-            content: `content ${index}\n`,
-          }),
-        };
+        yield* toolCall(`create-${index}`, 'create_file', {
+          path: `file-${index}.txt`,
+          content: `content ${index}\n`,
+        });
       }
       yield { type: 'turn_completed' };
       return;
@@ -72,30 +43,23 @@ class ScriptedFileMutationProvider implements AIProvider {
     // Keep the turn open beyond the trailing debounce so the file-change event
     // arrives before the broader completion refresh.
     await Bun.sleep(650);
-    yield { type: 'assistant_text_delta', text: 'Created three files.' };
-    yield { type: 'turn_completed' };
-  }
+    yield* reply('Created three files.');
+  });
 }
 
-let previousProvider: AIProvider;
+const installProvider = useProviderOverride();
+
 let user: UserFixture;
 let chatId: string;
 let workdir: string;
 let realtimeEvents: RealtimeInvalidateEvent[];
 
 beforeEach(async () => {
-  previousProvider = getProvider('openai-compatible');
-  registerProvider(new ScriptedFileMutationProvider());
+  installProvider(fileMutationProvider());
 
-  workdir = await mkdtemp(join(tmpdir(), 'mango-git-realtime-'));
+  workdir = makeFixtureDir();
   user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  chatId = chat.id;
-  await getDb()
-    .updateTable('chats')
-    .set({ workdir, restrictToolsToWorkdir: 1 })
-    .where('id', '=', chatId)
-    .execute();
+  chatId = (await insertTestChat(user.id, { workdir, restrictToolsToWorkdir: 1 })).id;
 
   realtimeEvents = [];
   const bus = createRealtimeBus();
@@ -103,12 +67,12 @@ beforeEach(async () => {
   setRealtimeBusForTests(bus);
 });
 
-afterEach(async () => {
+afterEach(() => {
   resetGitRealtimeInvalidationsForTests();
   setRealtimeBusForTests(undefined);
-  registerProvider(previousProvider);
-  await removeFixtureDir({ role: 'git-realtime', path: workdir });
 });
+
+const makeFixtureDir = useFixtureDirs('git-realtime');
 
 describe('Git realtime invalidation during generation', () => {
   it('coalesces a burst of file mutations and publishes a broader turn refresh', async () => {

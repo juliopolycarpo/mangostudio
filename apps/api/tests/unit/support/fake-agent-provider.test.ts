@@ -8,6 +8,7 @@ import type {
 } from '../../../src/services/providers/types';
 import {
   FakeAgentProvider,
+  reply,
   toolCall,
   useProviderOverride,
 } from '../../support/providers/fake-agent-provider';
@@ -22,7 +23,8 @@ async function playTurn(provider: FakeAgentProvider, modelName: string): Promise
 describe('FakeAgentProvider', () => {
   it('plays the script per round and records each request', async () => {
     const provider = new FakeAgentProvider(function* (_request, round) {
-      if (round === 1) yield* toolCall('call-1', 'read_file', { path: 'a.txt' });
+      if (round > 1) return yield* reply('done');
+      yield* toolCall('call-1', 'read_file', { path: 'a.txt' });
       yield { type: 'turn_completed' };
     });
 
@@ -36,7 +38,10 @@ describe('FakeAgentProvider', () => {
       },
       { type: 'turn_completed' },
     ]);
-    expect(await playTurn(provider, 'second')).toEqual([{ type: 'turn_completed' }]);
+    expect(await playTurn(provider, 'second')).toEqual([
+      { type: 'assistant_text_delta', text: 'done' },
+      { type: 'turn_completed' },
+    ]);
     expect(provider.requests.map(({ modelName }) => modelName)).toEqual(['first', 'second']);
   });
 

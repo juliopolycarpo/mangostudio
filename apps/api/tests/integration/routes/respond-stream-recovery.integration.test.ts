@@ -7,16 +7,7 @@ import { getDb } from '../../../src/db/database';
 import { createTurnCheckpointPart } from '../../../src/modules/generation/application/turn-checkpoint';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { insertMessage } from '../../../src/modules/messages/infrastructure/message-repository';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../src/services/providers/types';
+import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import {
   insertTestChat,
   insertTestConnector,
@@ -24,45 +15,26 @@ import {
   type UserFixture,
 } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import {
+  FakeAgentProvider,
+  reply,
+  useProviderOverride,
+} from '../../support/providers/fake-agent-provider';
 import { buildRespondStreamRequest } from './_respond-stream-helpers';
 
 const MODEL_ID = 'recovery-prompt-fit-model';
 
-class RecoveryPromptProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(request: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(request);
-    yield { type: 'assistant_text_delta', text: 'Recovered.' };
-    yield { type: 'turn_completed' };
-  }
-}
+const installProvider = useProviderOverride();
 
 let user: UserFixture;
 let chatId = '';
-let provider: RecoveryPromptProvider;
-let previousProvider: AIProvider;
+let provider: FakeAgentProvider;
 let restoreAuth: (() => void) | null = null;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
 beforeEach(async () => {
-  previousProvider = getProvider('openai-compatible');
-  provider = new RecoveryPromptProvider();
-  registerProvider(provider);
+  provider = new FakeAgentProvider(() => reply('Recovered.'));
+  installProvider(provider);
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
   await insertTestConnector(user.id, {
@@ -79,8 +51,6 @@ beforeEach(async () => {
 afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  registerProvider(previousProvider);
-  invalidateProviderRoutingCache(user.id);
 });
 
 describe('POST /respond/stream — recovery prompt fitting', () => {

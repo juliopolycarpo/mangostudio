@@ -14,17 +14,13 @@ import { loadConfigForTest } from '../../../../src/lib/config';
 import { streamTextTurn } from '../../../../src/modules/generation/application/stream-text-turn';
 import { resetLibraryDiscoveryCache } from '../../../../src/modules/library/application/library-discovery';
 import { listByChatId } from '../../../../src/modules/messages/infrastructure/message-repository';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../../src/services/providers/types';
 import { makeAgentProfile } from '../../../integration/routes/_respond-stream-helpers';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
+import {
+  FakeAgentProvider,
+  reply,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const RESOLVED_MODEL = {
@@ -33,36 +29,12 @@ const RESOLVED_MODEL = {
   capabilities: { text: true, image: false, streaming: true, tools: true },
 };
 
-/** Named fake: records every request and answers with one fixed reply. */
-class RecordingProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(req);
-    yield { type: 'assistant_text_delta', text: 'ok' };
-    yield { type: 'turn_completed' };
-  }
-}
+const installProvider = useProviderOverride();
 
 let user: UserFixture;
 let chatId: string;
 let configHome: string;
-let previousProvider: AIProvider | null = null;
-let provider: RecordingProvider;
+let provider: FakeAgentProvider;
 
 async function runTurn(prompt: string): Promise<void> {
   for await (const _event of streamTextTurn(
@@ -96,18 +68,11 @@ beforeEach(async () => {
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
 
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  provider = new RecordingProvider();
-  registerProvider(provider);
+  provider = new FakeAgentProvider(() => reply('ok'));
+  installProvider(provider);
 });
 
 afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   removeFixtureDirSync({ role: 'native-command-turn', path: configHome });
   resetLibraryDiscoveryCache();
 });

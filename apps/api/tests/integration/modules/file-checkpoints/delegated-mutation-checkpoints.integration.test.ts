@@ -26,7 +26,6 @@ import { join } from 'node:path';
 
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
 import {
@@ -35,22 +34,23 @@ import {
 } from '../../../../src/modules/agents/application/agent-settings-service';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { runSubagentTurn } from '../../../../src/modules/generation/application/subagent-runner';
-import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
 import { upsertToolSettings } from '../../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AgentEvent, AIProvider } from '../../../../src/services/providers/types';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { bashPath } from '../../../support/bash-path';
 import {
   type ChatFixture,
   insertTestChat,
   insertTestConnector,
+  insertTestMessage,
   type UserFixture,
 } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../../support/shell-availability';
 
@@ -64,47 +64,22 @@ type ScriptedCall = { name: string; args: Record<string, unknown> };
 let tempDir: string;
 let chat: ChatFixture;
 let parentMessageId: string;
-let scriptedCall: ScriptedCall = { name: 'write_file', args: {} };
-let previousProvider: AIProvider | null = null;
 
 registerTools();
+
+const installProvider = useProviderOverride();
 
 /**
  * Emits one tool call, then a summary once its result comes back — the minimum
  * shape `runSubagentStreamLoop` needs to reach `executeSubagentTools` and then
  * terminate.
  */
-class ScriptedProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(request: { toolResults?: unknown }): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    if (request.toolResults) {
-      yield { type: 'assistant_text_delta', text: 'Done.' };
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'tool_call_started', callId: 'sub-call-1', name: scriptedCall.name };
-    yield {
-      type: 'tool_call_completed',
-      callId: 'sub-call-1',
-      name: scriptedCall.name,
-      arguments: JSON.stringify(scriptedCall.args),
-    };
+function singleCallProvider(call: ScriptedCall): FakeAgentProvider {
+  return new FakeAgentProvider(function* (request) {
+    if (request.toolResults) return yield* reply('Done.');
+    yield* toolCall('sub-call-1', call.name, call.args);
     yield { type: 'turn_completed' };
-  }
+  });
 }
 
 const multiAgentSettings: MultiAgentSettings = {
@@ -163,41 +138,20 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   tempDir = mkdtempSync(join(tmpdir(), 'delegated-checkpoints-test-'));
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(new ScriptedProvider());
-
   chat = await insertTestChat(user.id);
   // `resolveModel` needs a connector row enabling MODEL_ID, or the turn rejects
   // the model as unavailable before any tool runs.
   await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
-  parentMessageId = fixtures.uuid();
-  await insertMessage(
-    {
-      id: parentMessageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      timestamp: Date.now(),
-      isGenerating: false,
-      interactionMode: 'chat',
-    },
-    getDb()
-  );
+  parentMessageId = await insertTestMessage(chat.id, { role: 'ai' });
 });
 
 afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   removeFixtureDirSync({ role: 'delegated-mutation-checkpoints', path: tempDir });
 });
 
 async function delegate(call: ScriptedCall, subagentToolNames: string[]) {
   await configureAgents(chat.userId, subagentToolNames);
-  scriptedCall = call;
+  installProvider(singleCallProvider(call));
   return await runSubagentTurn({
     db: getDb(),
     userId: chat.userId,

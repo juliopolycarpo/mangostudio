@@ -49,19 +49,23 @@ import {
   closeAllMcpClients,
   setMcpClientConnectorForTest,
 } from '../../../../src/services/mcp/connection-manager';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AgentEvent, AIProvider } from '../../../../src/services/providers/types';
 import { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
-import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
+import {
+  insertTestChat,
+  insertTestConnector,
+  insertTestUser,
+  type UserFixture,
+} from '../../../support/factories';
 import { connectFakeRuntime } from '../../../support/fake-runtime-host';
 import { makeFakeMcpHandle } from '../../../support/fixtures/mcp/fake-handle';
+import {
+  FakeAgentProvider,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import {
   FakeRuntimeDefinition,
@@ -79,29 +83,8 @@ let user: UserFixture;
 let chatId: string;
 let skillsDir: string;
 let agentsDir: string;
-let previousProvider: AIProvider | null = null;
 
-/** Named minimal fake so model routing resolves to a live provider object. */
-class NoopProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    yield { type: 'turn_completed' };
-  }
-}
+const installProvider = useProviderOverride();
 
 async function insertServer(slug: string, enabled: number): Promise<string> {
   const id = `${user.id}-${slug}`;
@@ -126,28 +109,6 @@ async function insertServer(slug: string, enabled: number): Promise<string> {
     })
     .execute();
   return id;
-}
-
-async function insertConnectorForModel(): Promise<void> {
-  await getDb()
-    .insertInto('secret_metadata')
-    .values({
-      id: `${user.id}-connector`,
-      name: 'Capability Test Connector',
-      provider: 'openai-compatible',
-      configured: 1,
-      source: 'config-file',
-      maskedSuffix: null,
-      updatedAt: Date.now(),
-      lastValidatedAt: null,
-      lastValidationError: null,
-      enabledModels: JSON.stringify([MODEL_ID]),
-      userId: user.id,
-      baseUrl: null,
-      organizationId: null,
-      projectId: null,
-    })
-    .execute();
 }
 
 function writeSkill(root: string, slug: string): void {
@@ -278,20 +239,13 @@ beforeEach(async () => {
   user = await insertTestUser();
   const chat = await insertTestChat(user.id);
   chatId = chat.id;
-  await insertConnectorForModel();
+  await insertTestConnector(user.id, { enabledModels: [MODEL_ID] });
   await allowAllToolsForDefaultAgent();
-
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(new NoopProvider());
+  // Model routing only needs a live provider object; no turn runs here.
+  installProvider(new FakeAgentProvider(() => []));
 });
 
 afterEach(async () => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   setMcpClientConnectorForTest(null);
   await closeAllMcpClients();
   setThirdPartySkillDirsForTest(null);
