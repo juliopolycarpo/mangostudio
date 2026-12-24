@@ -42,7 +42,7 @@ import {
   externalRemedyFor,
   externalRemedyForError,
   ExternalSteerDeliveryUnknownResultSchema,
-  ExternalSteerRejectedResultSchema,
+  ExternalSteerRefusedResponseSchema,
   ExternalSteerRejectionReasonSchema,
   ExternalSteerResponseSchema,
   ExternalSteerSuccessResponseSchema,
@@ -513,14 +513,18 @@ describe('steering', () => {
     expect(Value.Check(ExternalSteerResponseSchema, unknown)).toBe(true);
     expect(Value.Check(ExternalSteerResponseSchema, { accepted: true })).toBe(true);
     expect(
-      Value.Check(ExternalSteerResponseSchema, { accepted: false, reasonCode: 'id-reused' })
+      Value.Check(ExternalSteerResponseSchema, {
+        accepted: false,
+        reasonCode: 'id-reused',
+        recorded: false,
+      })
     ).toBe(true);
   });
 
   it('splits the steer route by status: 200 never admits a refusal, 409 only admits one', () => {
     const accepted = { accepted: true };
     const unknown = { accepted: false, deliveryUnknown: true };
-    const rejected = { accepted: false, reasonCode: 'turn-not-steerable' };
+    const rejected = { accepted: false, reasonCode: 'turn-not-steerable', recorded: true };
 
     for (const body of [accepted, unknown]) {
       expect(
@@ -528,7 +532,7 @@ describe('steering', () => {
         `(steer 200): expected ${JSON.stringify(body)} to be an accepted outcome`
       ).toBe(true);
       expect(
-        Value.Check(ExternalSteerRejectedResultSchema, body),
+        Value.Check(ExternalSteerRefusedResponseSchema, body),
         `(steer 409): expected ${JSON.stringify(body)} to be refused as a rejection`
       ).toBe(false);
     }
@@ -536,10 +540,18 @@ describe('steering', () => {
       Value.Check(ExternalSteerSuccessResponseSchema, rejected),
       `(steer 200): expected ${JSON.stringify(rejected)} to be refused as a success body`
     ).toBe(false);
-    expect(Value.Check(ExternalSteerRejectedResultSchema, rejected)).toBe(true);
     for (const reasonCode of EXTERNAL_STEER_REJECTION_REASONS) {
-      expect(Value.Check(ExternalSteerRejectedResultSchema, { accepted: false, reasonCode })).toBe(
+      const refusal = { accepted: false, reasonCode };
+      expect(Value.Check(ExternalSteerRefusedResponseSchema, { ...refusal, recorded: false })).toBe(
         true
+      );
+      // The composer decides by `recorded` whether to keep the text, so a
+      // refusal that does not say is not one.
+      expect(Value.Check(ExternalSteerRefusedResponseSchema, refusal)).toBe(false);
+      // The runtime does not know what the hub stored and never says.
+      expect(Value.Check(ExternalAgentSteerResultSchema, refusal)).toBe(true);
+      expect(Value.Check(ExternalAgentSteerResultSchema, { ...refusal, recorded: true })).toBe(
+        false
       );
     }
   });

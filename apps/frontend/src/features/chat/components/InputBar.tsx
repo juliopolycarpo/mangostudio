@@ -156,8 +156,9 @@ export function InputBar({
   const steerError = lastSteerError?.chatId === chatId ? lastSteerError : null;
   const [dragging, setDragging] = useState(false);
   // By chat: a steer that failed without an answer must be retried under its own
-  // id, and only in the chat it was meant for.
-  const pendingSteerIds = useRef(new Map<string, string>());
+  // id, and only in the chat it was meant for. The text is part of it: the hub
+  // refuses a known id with other text, so an edited steer takes a new one.
+  const unansweredSteers = useRef(new Map<string, { clientMessageId: string; text: string }>());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const history = usePromptHistory(chatId);
 
@@ -357,18 +358,20 @@ export function InputBar({
     setSteering(true);
     setLastSteerError(null);
     try {
-      const clientMessageId = pendingSteerIds.current.get(chatId) ?? crypto.randomUUID();
-      pendingSteerIds.current.set(chatId, clientMessageId);
-      const result = await steerExternalTurn(chatId, {
-        clientMessageId,
-        text,
-      });
+      const unanswered = unansweredSteers.current.get(chatId);
+      const steer =
+        unanswered?.text === text ? unanswered : { clientMessageId: crypto.randomUUID(), text };
+      unansweredSteers.current.set(chatId, steer);
+      const result = await steerExternalTurn(chatId, steer);
       // An answer, even "unknown", settles this id: the hub keeps it for good, so
       // the next send is the user's own choice and takes a fresh one. Resending
       // the unknown one here, or after a reload, would never reach the agent
       // again and must not be done on the user's behalf.
-      pendingSteerIds.current.delete(chatId);
-      setPrompt('');
+      unansweredSteers.current.delete(chatId);
+      // A refusal the hub did not record leaves this box with the only copy. Text
+      // that reached the draft meanwhile, an MCP prompt for one, was not sent.
+      const inTranscript = !('reasonCode' in result) || result.recorded;
+      if (inTranscript && getComposerDraft(chatId) === text) setPrompt('');
       // The outcome itself renders inline in the turn once the live stream
       // reports it; this is only for a rejection nobody else will surface.
       if (!result.accepted) {

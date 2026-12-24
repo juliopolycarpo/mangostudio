@@ -247,7 +247,8 @@ describe('external agent steer route', () => {
       'session-lost',
       'turn-not-steerable',
     ] as const) {
-      const app = mount(stubSteerController({ accepted: false, reasonCode }).controller);
+      const refused = { accepted: false, reasonCode, recorded: true } as const;
+      const app = mount(stubSteerController(refused).controller);
       const response = await app.handle(
         post(`/chats/${chatId}/external-agent/steer`, {
           clientMessageId: `steer-${reasonCode}`,
@@ -255,7 +256,7 @@ describe('external agent steer route', () => {
         })
       );
       expect(response.status).toBe(409);
-      expect(await response.json()).toEqual({ accepted: false, reasonCode });
+      expect(await response.json()).toEqual(refused);
       restoreAuth?.();
     }
   });

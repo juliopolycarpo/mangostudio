@@ -460,7 +460,7 @@ describe('InputBar — mid-turn steering', () => {
     scenario
       .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
         status: 409,
-        body: { accepted: false, reasonCode: 'turn-not-steerable' },
+        body: { accepted: false, reasonCode: 'turn-not-steerable', recorded: true },
       })
       .install();
 
@@ -477,6 +477,8 @@ describe('InputBar — mid-turn steering', () => {
       await user.type(screen.getByRole('textbox'), 'switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
 
+      // The transcript shows the refused text, so the box does not keep it too.
+      await waitFor(() => expect(screen.getByRole('textbox')).toHaveValue(''));
       expect(await screen.findByRole('status')).toHaveTextContent(
         /cannot take new input right now/i
       );
@@ -492,12 +494,12 @@ describe('InputBar — mid-turn steering', () => {
     );
   }
 
-  it('resends a steer the server refused under a fresh id', async () => {
+  it('keeps a refused steer the hub did not record, and resends it under a fresh id', async () => {
     const scenario = createFetchScenario();
     scenario
       .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
         status: 409,
-        body: { accepted: false, reasonCode: 'turn-not-steerable' },
+        body: { accepted: false, reasonCode: 'turn-already-completed', recorded: false },
       })
       .install();
 
@@ -514,7 +516,7 @@ describe('InputBar — mid-turn steering', () => {
       await user.type(screen.getByRole('textbox'), 'switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
       await screen.findByRole('status');
-      await user.type(screen.getByRole('textbox'), 'switch to plan mode');
+      expect(screen.getByRole('textbox')).toHaveValue('switch to plan mode');
       await user.click(screen.getByRole('button', { name: 'Steer' }));
       await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(2));
 
@@ -636,6 +638,43 @@ describe('InputBar — mid-turn steering', () => {
       const [first, second, retry] = steerBodies(scenario);
       expect(second?.clientMessageId).not.toBe(first?.clientMessageId);
       expect(retry).toEqual(first);
+    } finally {
+      scenario.restore();
+    }
+  });
+
+  it('sends a steer edited after a failure under a fresh id, which the hub would refuse otherwise', async () => {
+    const scenario = createFetchScenario();
+    scenario
+      .respondWithJson('POST', '/api/chats/chat-1/external-agent/steer', {
+        status: 500,
+        body: { error: 'runtime disconnected mid-call' },
+      })
+      .install();
+
+    try {
+      const user = userEvent.setup();
+      renderInputBar({
+        chatId: 'chat-1',
+        runner: EXTERNAL_RUNNER,
+        externalDescriptor: steerableDescriptor(),
+        isGenerating: true,
+        disabled: true,
+      });
+
+      await user.type(screen.getByRole('textbox'), 'switch to plan mode');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await screen.findByRole('status');
+      await user.type(screen.getByRole('textbox'), ' first');
+      await user.click(screen.getByRole('button', { name: 'Steer' }));
+      await waitFor(() => expect(scenario.fetchMock).toHaveBeenCalledTimes(2));
+
+      const [first, edited] = steerBodies(scenario);
+      expect(edited?.text).toBe('switch to plan mode first');
+      expect(
+        edited?.clientMessageId,
+        `(steer id of an edited text): expected a new id | received: ${first?.clientMessageId} again`
+      ).not.toBe(first?.clientMessageId);
     } finally {
       scenario.restore();
     }

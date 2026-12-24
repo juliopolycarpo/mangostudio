@@ -2772,7 +2772,11 @@ describe('external turn controller', () => {
 
       // The session supports steering in general; this turn does not, which is
       // exactly what `turn-not-steerable` is for.
-      expect(outcome).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(outcome).toEqual({
+        accepted: false,
+        reasonCode: 'turn-not-steerable',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
       const parts = (await readAssistantRow()).parts;
       expect(parts.some((part) => part.type === 'external_steer')).toBe(false);
@@ -2902,7 +2906,7 @@ describe('external turn controller', () => {
         clientMessageId: 'steer-1',
         text: 'switch to plan mode',
       });
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
 
       const part = steerPartOf((await readAssistantRow()).parts, 'steer-1');
       expect(part).toMatchObject({
@@ -2932,7 +2936,11 @@ describe('external turn controller', () => {
       });
       expect((await running).reason).toBe('limit-exceeded');
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: true,
+      });
       expect(runtime.calls.steer, 'expected the vendor to receive no steer').toHaveLength(0);
       const { status, reasonCode } = steerPartOf((await readAssistantRow()).parts, 'steer-1');
       expect(
@@ -2988,7 +2996,7 @@ describe('external turn controller', () => {
         clientMessageId: 'steer-1',
         text: 'edited draft',
       });
-      expect(second).toEqual({ accepted: false, reasonCode: 'id-reused' });
+      expect(second).toEqual({ accepted: false, reasonCode: 'id-reused', recorded: false });
 
       // The edit never reached the runtime, and the durable record still
       // shows only the original text — the second call must not have
@@ -3044,7 +3052,7 @@ describe('external turn controller', () => {
       const first = await controller
         .steer({ userId, chatId, clientMessageId: 'steer-1', text: 'switch approach' })
         .catch((error: unknown) => ({ threw: String(error) }));
-      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
       expectSteerNotAccepted(steerPartOf((await readAssistantRow()).parts, 'steer-1'));
 
       const second = await controller.steer({
@@ -3081,7 +3089,7 @@ describe('external turn controller', () => {
         .steer({ userId, chatId, clientMessageId: 'steer-1', text: 'switch approach' })
         .catch((error: unknown) => ({ threw: String(error) }));
 
-      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable' });
+      expect(first).toEqual({ accepted: false, reasonCode: 'turn-not-steerable', recorded: true });
       expect(notifications).toEqual([
         {
           clientMessageId: 'steer-1',
@@ -3187,6 +3195,7 @@ describe('external turn controller', () => {
       await expect(steering).resolves.toEqual({
         accepted: false,
         reasonCode: 'turn-not-steerable',
+        recorded: true,
       });
       await running;
       expect(steerPartOf((await readAssistantRow()).parts, 'steer-1')).toMatchObject({
@@ -3205,7 +3214,11 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
     });
 
@@ -3222,7 +3235,11 @@ describe('external turn controller', () => {
         text: 'hijacked',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
 
       runtime.emit({ type: 'completed' });
@@ -3244,7 +3261,11 @@ describe('external turn controller', () => {
         text: 'too late',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(result).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: false,
+      });
       expect(runtime.calls.steer).toHaveLength(0);
       expect((await readAssistantRow()).parts).toEqual(finishedParts);
     });
@@ -3269,7 +3290,7 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'not-supported' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'not-supported', recorded: true });
       expect(runtime.calls.steer).toHaveLength(0);
       const part = steerPartOf((await readAssistantRow()).parts, 'steer-1');
       expect(part.status).toBe('rejected');
@@ -3292,7 +3313,7 @@ describe('external turn controller', () => {
         text: 'hello?',
       });
 
-      expect(result).toEqual({ accepted: false, reasonCode: 'session-lost' });
+      expect(result).toEqual({ accepted: false, reasonCode: 'session-lost', recorded: true });
 
       runtime.emit({ type: 'completed' });
       await running;
@@ -3399,7 +3420,11 @@ describe('external turn controller', () => {
       if (dispatched !== 0) {
         throw new Error(`expected runtime steer calls after cancel: 0 | received: ${dispatched}`);
       }
-      expect(outcome).toEqual({ accepted: false, reasonCode: 'turn-already-completed' });
+      expect(outcome).toEqual({
+        accepted: false,
+        reasonCode: 'turn-already-completed',
+        recorded: true,
+      });
       expect(notifications).toEqual([
         {
           clientMessageId: 'steer-1',

@@ -1383,12 +1383,24 @@ export const ExternalSteerAcceptedResultSchema = Type.Object(
 );
 export type ExternalSteerAcceptedResult = Static<typeof ExternalSteerAcceptedResultSchema>;
 
-/** The steer was refused, for a reason the composer can name. The steer route's 409 body. */
+/** The steer was refused, for a reason the composer can name. What the runtime answers. */
 export const ExternalSteerRejectedResultSchema = Type.Object(
   { accepted: Type.Literal(false), reasonCode: ExternalSteerRejectionReasonSchema },
   { additionalProperties: false }
 );
 export type ExternalSteerRejectedResult = Static<typeof ExternalSteerRejectedResultSchema>;
+
+/**
+ * The steer route's 409 body: the refusal, and whether the steered text is in the
+ * transcript. The hub records a steer before it asks the agent, so a refusal can
+ * come from either side of that write and `reasonCode` does not say which. When
+ * `recorded` is false the caller holds the only copy of the text.
+ */
+export const ExternalSteerRefusedResponseSchema = Type.Object(
+  { ...ExternalSteerRejectedResultSchema.properties, recorded: Type.Boolean() },
+  { additionalProperties: false }
+);
+export type ExternalSteerRefusedResponse = Static<typeof ExternalSteerRefusedResponseSchema>;
 
 /** What the runtime answers a steer with: taken or refused, never "unknown". */
 export const ExternalAgentSteerResultSchema = Type.Union([
@@ -1420,7 +1432,7 @@ export type ExternalSteerDeliveryUnknownResult = Static<
 /**
  * The steer route's 200 body: the outcomes that are not a refusal. Accepted, or
  * the hub's "delivery unknown", which is an answer rather than a failure. A
- * refusal answers 409 with {@link ExternalSteerRejectedResultSchema}, so Eden's
+ * refusal answers 409 with {@link ExternalSteerRefusedResponseSchema}, so Eden's
  * `data` can never type as one.
  */
 export const ExternalSteerSuccessResponseSchema = Type.Union([
@@ -1432,7 +1444,7 @@ export type ExternalSteerSuccessResponse = Static<typeof ExternalSteerSuccessRes
 /** Every outcome a steer has, across the route's statuses. What the hub's controller returns. */
 export const ExternalSteerResponseSchema = Type.Union([
   ExternalSteerSuccessResponseSchema,
-  ExternalSteerRejectedResultSchema,
+  ExternalSteerRefusedResponseSchema,
 ]);
 export type ExternalSteerResponse = Static<typeof ExternalSteerResponseSchema>;
 
