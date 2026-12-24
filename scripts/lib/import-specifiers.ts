@@ -130,3 +130,23 @@ export function collectModuleSpecifiers(source: string, path: string): ModuleSpe
   visit(sourceFile);
   return specifiers;
 }
+
+/**
+ * `source` with string escapes decoded (`'@scope/\u0073hared'` reads
+ * `'@scope/shared'`), to look for a specifier before paying for a syntax tree.
+ * A plain substring search would let an escape-spelled import through.
+ *
+ * @example
+ * if (decodeEscapes(source).includes('@scope/internal/')) collectModuleSpecifiers(source, path);
+ */
+export function decodeEscapes(source: string): string {
+  if (!source.includes('\\')) return source;
+  return source.replace(
+    /\\(?:u([\da-f]{4})|u\{([\da-f]{1,6})\}|x([\da-f]{2})|(\r?\n)|([^]))/gi,
+    (_match, short?: string, long?: string, byte?: string, newline?: string, other?: string) => {
+      const code = Number.parseInt(short ?? long ?? byte ?? '', 16);
+      if (code <= 0x10ffff) return String.fromCodePoint(code);
+      return newline ? '' : (other ?? '');
+    }
+  );
+}

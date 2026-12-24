@@ -4,6 +4,7 @@ import ts from '@typescript/typescript6';
 
 import {
   collectModuleSpecifiers,
+  decodeEscapes,
   isRequire,
   literalText,
   unwrapExpression,
@@ -114,5 +115,30 @@ describe('import specifier helpers', () => {
     "const a = other.require('pkg');",
   ])('finds no dependency edge in %s', (source) => {
     expect(collectModuleSpecifiers(source, 'case.ts'), source).toEqual([]);
+  });
+});
+
+describe('decodeEscapes', () => {
+  // The compiler decides what each literal means; the decoded text must agree.
+  it.each([
+    String.raw`'@scope/\u0073hared'`,
+    String.raw`'@scope/\u{73}hared'`,
+    String.raw`'@scope/\x73hared'`,
+    String.raw`'\@sc\ope\/shared'`,
+    "'@scope/sha\\\nred'",
+    "'@scope/sha\\\r\nred'",
+    "'@scope/shared'",
+  ])('reads %j as the compiler does', (literal) => {
+    const [specifier] = collectModuleSpecifiers(`import ${literal};`, 'case.ts');
+    expect(specifier?.text).toBe('@scope/shared');
+    expect(decodeEscapes(`import ${literal};`)).toBe("import '@scope/shared';");
+  });
+
+  it('does not join an escaped backslash with the letters after it', () => {
+    expect(decodeEscapes(String.raw`'a\\u0073b'`)).toBe(String.raw`'a\u0073b'`);
+  });
+
+  it('drops a code point that does not exist instead of failing', () => {
+    expect(decodeEscapes(String.raw`/\u{110000}/`)).toBe('//');
   });
 });
