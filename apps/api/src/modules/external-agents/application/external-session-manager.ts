@@ -542,6 +542,8 @@ export function createExternalSessionManager(
    * have. Comparing the generation across the await is what closes that.
    */
   const reapGenerations = new Map<string, number>();
+  /** Like {@link reapGenerations}, for the reaps that also dropped the continuation. */
+  const withdrawalGenerations = new Map<string, number>();
   /**
    * Chats whose unresumable mark could not be written, by the runtime session it belongs to.
    * Read by the next open, which then starts a new conversation and retries the write.
@@ -739,6 +741,7 @@ export function createExternalSessionManager(
     const record = teardown(chatId, reason);
     notifyHolds(chatId, reason, explicit);
     if (!keepContinuation) {
+      withdrawalGenerations.set(chatId, (withdrawalGenerations.get(chatId) ?? 0) + 1);
       // The lease goes with the pointer it protects. Keeping it would leave the
       // vendor session unadoptable by anyone until it expired, on behalf of a
       // chat that is no longer attached to it.
@@ -814,6 +817,8 @@ export function createExternalSessionManager(
 
     const generation = reapGenerations.get(input.chatId) ?? 0;
     const reaped = () => (reapGenerations.get(input.chatId) ?? 0) !== generation;
+    const withdrawalGeneration = withdrawalGenerations.get(input.chatId) ?? 0;
+    const withdrawn = () => (withdrawalGenerations.get(input.chatId) ?? 0) !== withdrawalGeneration;
     const stored = await readContinuation(input.chatId, db);
     // A stale binding is dropped before the open, not after: resuming against
     // another environment's session id would hand one binding's conversation to
@@ -959,9 +964,10 @@ export function createExternalSessionManager(
       record.unsubscribe();
       const reapedWhileOpening = reaped();
       try {
-        // Only a reap withdraws the row. A stop leaves the conversation the open just started or
-        // resumed on record, so the next turn resumes it instead of silently starting over.
-        if (reapedWhileOpening) await deleteContinuation(input.chatId, db);
+        // Only a reap that drops the continuation withdraws the row. A stop, a lost connection or
+        // the user's Disconnect leaves the conversation the open just started or resumed on
+        // record, so the next turn resumes it instead of silently starting over.
+        if (withdrawn()) await deleteContinuation(input.chatId, db);
       } finally {
         await closeOpened();
       }
