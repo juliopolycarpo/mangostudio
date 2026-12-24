@@ -435,7 +435,7 @@ export function buildCorpus(): CorpusFixture[] {
   return fixtures;
 }
 
-/** The committed corpus document: `bun run contracts:emit`'s seventh artifact. */
+/** The committed corpus document: `bun run contracts:emit`'s last artifact. */
 export function corpusDocument(): Record<string, unknown> {
   return {
     $comment: `Generated from apps/shared/src/runtime-contract. Regenerate with "bun run contracts:emit".`,

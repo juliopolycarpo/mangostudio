@@ -9,23 +9,21 @@ TypeScript hub and for the Rust runtime (`crates/mangostudio-runtime`) alike.
 
 `apps/shared/src/runtime-contract/` defines the contract in TypeBox: every method's `params`
 and `result`, every event topic's payload, the capability manifest, and the error vocabulary.
-`scripts/runtime-contract/emit.ts` renders it into eight committed artifacts under
-`apps/shared/src/runtime-contract/generated/`: seven schema and string documents, plus the
+`scripts/runtime-contract/emit.ts` renders it into six committed artifacts under
+`apps/shared/src/runtime-contract/generated/`: five schema and string documents, plus the
 behavioural conformance corpus covered in its own section below.
 
 - `catalog.json` — every method and event, conforming to the Mango Protocol's own
   `catalog.json` schema (`crates/mango-protocol`'s `Catalog` type).
 - `hub-catalog.json` — the methods and events the hub serves to runtimes.
-- `manifest.schema.json`, `health.schema.json`, `install-output.schema.json`,
-  `runtime-home.schema.json` — standalone JSON Schema documents for shapes that are not on the
-  method/event table (or, for `install-output.schema.json`, that also need to stand alone
-  outside the event wire).
+- `manifest.schema.json`, `runtime-home.schema.json` — standalone JSON Schema documents for shapes
+  that are not on the method/event table.
 - `strings.json` — the contracts that are not schemas at all: error kinds, the update exit
   code, the pairing token prefix, runtime-home file names. Nothing here is derivable from a
   type; it is a fact one process must spell exactly the way another reads it.
 
 `bun run contracts:check` (part of `bun run check`) fails the build the moment any of these
-eight files drifts from what the TypeBox definitions would produce. That is what makes the
+six files drifts from what the TypeBox definitions would produce. That is what makes the
 crate below safe to embed them.
 
 `crates/mangostudio-runtime-contract` embeds the generated contract with `include_str!`.
@@ -38,10 +36,8 @@ the measured size reduction.
 
 The crate parses the catalog into `mango_protocol::Catalog`, compiles a `jsonschema` validator
 for every method, every event, the manifest and the runtime-home documents, and gives the
-dispatcher typed access to the manifest, error vocabulary and runtime-home constants. It embeds
-neither `health.schema.json` nor `install-output.schema.json`: the catalog carries the same
-payloads as the `runtime.health` result and the `install.output` event. It has no Tokio or OS
-dependency.
+dispatcher typed access to the manifest, error vocabulary and runtime-home constants. `health --json` prints the
+`runtime.health` result, so the catalog describes both. It has no Tokio or OS dependency.
 `crates/mangostudio-runtime` uses it to serve the contract over a real session.
 
 ## Why there is no Rust code generation
@@ -68,7 +64,7 @@ implementations can both be spec-compliant and still validate a real-world value
 particularly at the edges (recursive `$ref`, `format`, ambiguous `anyOf`). Textual equality is
 the wrong gate for that question; a behavioural one is.
 
-`scripts/runtime-contract/corpus.ts` builds `generated/conformance-corpus.json`, the eighth artifact
+`scripts/runtime-contract/corpus.ts` builds `generated/conformance-corpus.json`, the sixth artifact
 gated by `contracts:emit` and `contracts:check`:
 
 - One valid seed per method `params`, method `result`, and topic `payload`, from
