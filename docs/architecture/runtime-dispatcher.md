@@ -234,7 +234,7 @@ interrupt its remaining operations. A dropped caller also cannot release a runni
 
 `rust-snapshot-compat.integration.test.ts` checks the production Rust host through Hub clients
 against the recorded TypeScript answers: binary capture, missing files, size errors, reverse replay, freshness,
-retry conflicts, permissive base64 decoding, move collisions, and symlink or junction containment.
+retry conflicts, refusal of malformed base64, move collisions, and symlink or junction containment.
 It also exercises cross-device moves on Linux when the test filesystem provides two devices,
 including long filenames and retrying after source-removal permissions are restored.
 `cargo-shim.yml`'s real-binary qualification job includes this suite on macOS and Windows.

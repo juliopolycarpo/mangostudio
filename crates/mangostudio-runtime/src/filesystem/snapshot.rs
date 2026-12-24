@@ -160,7 +160,7 @@ impl Service {
         run_blocking(move || {
             io::check_cancel(&cancel)?;
             self.authorize("snapshot.stage-chunk", false)?;
-            let bytes = decode_node_base64(&params.content_base64);
+            let bytes = decode_content(&params.content_base64, "stage a snapshot chunk")?;
             if bytes.len() as u64 > SNAPSHOT_CHUNK_MAX_BYTES {
                 return Err(RemoteError::new(
                     codes::INVALID_PARAMS,
@@ -730,7 +730,7 @@ fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'
             Some(source) => {
                 let sha256 = match source {
                     RestoreSource::Inline(content) => {
-                        ContentDigest::of(&decode_node_base64(content)).sha256
+                        ContentDigest::of(&decode_content(content, &restoring(path))?).sha256
                     }
                     RestoreSource::Staged { hash, .. } => hash.to_owned(),
                 };
@@ -854,7 +854,7 @@ fn restore_content(
 ) -> Result<(), RemoteError> {
     let (mtime, digest) = match source {
         RestoreSource::Inline(content_base64) => {
-            let bytes = decode_node_base64(content_base64);
+            let bytes = decode_content(content_base64, &restoring(path))?;
             let content = io::Payload::Bytes(&bytes);
             let mtime = service.write_io.restore(policy, path, content, current)?;
             (mtime, ContentDigest::of(&bytes))
@@ -892,41 +892,22 @@ fn snapshot_conflict(path: &Path) -> RemoteError {
     .with_detail("resolvedPath", path.display().to_string())
 }
 
-/// Decodes the permissive `Buffer.from(value, "base64")` subset used by the
-/// TypeScript runtime: each UTF-16 code unit is truncated to its low byte,
-/// ASCII noise is ignored, both alphabets are accepted, and the first padding
-/// marker ends the input.
-fn decode_node_base64(content: &str) -> Vec<u8> {
-    let mut sextets = Vec::with_capacity(content.len());
-    for byte in content.encode_utf16().map(|unit| unit as u8) {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' => break,
-            _ => continue,
-        };
-        sextets.push(value);
-    }
-    let mut bytes = Vec::with_capacity(sextets.len() / 4 * 3 + 2);
-    let (groups, remainder) = sextets.as_chunks::<4>();
-    for group in groups {
-        bytes.push(group[0] << 2 | group[1] >> 4);
-        bytes.push(group[1] << 4 | group[2] >> 2);
-        bytes.push(group[2] << 6 | group[3]);
-    }
-    match remainder {
-        [first, second] => bytes.push(first << 2 | second >> 4),
-        [first, second, third] => {
-            bytes.push(first << 2 | second >> 4);
-            bytes.push(second << 4 | third >> 2);
-        }
-        [] | [_] => {}
-        _ => unreachable!("base64 remainder is at most three sextets"),
-    }
-    bytes
+fn restoring(path: &Path) -> String {
+    format!("restore \"{}\"", path.display())
+}
+
+/// Every hub sends what `Buffer.toString('base64')` writes, so anything else is
+/// damaged content that must not reach a file.
+fn decode_content(content: &str, action: &str) -> Result<Vec<u8>, RemoteError> {
+    STANDARD.decode(content).map_err(|error| {
+        RemoteError::new(
+            codes::INVALID_PARAMS,
+            format!(
+                "Cannot {action}: received contentBase64 of {} characters that is malformed ({error}); expected standard base64 with padding.",
+                content.len()
+            ),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -2739,21 +2720,62 @@ mod tests {
         assert!(!outside.join("file").exists());
     }
 
-    #[test]
-    fn base64_restore_matches_nodes_permissive_utf16_buffer_decoding() {
-        for (encoded, decoded) in [
-            ("TQ", b"M".as_slice()),
-            ("TWE===", b"Ma".as_slice()),
-            ("T!W@E#", b"Ma".as_slice()),
-            ("-_8", &[251, 255][..]),
-            ("A===", b"".as_slice()),
-            ("AA=A", &[0][..]),
-            ("\u{0154}Q==", b"M".as_slice()),
-            ("\u{ff34}Q==", &[225][..]),
-            ("💖TQ==", b"".as_slice()),
-            ("T\u{013d}Q==", b"".as_slice()),
-        ] {
-            assert_eq!(decode_node_base64(encoded), decoded, "{encoded}");
+    #[tokio::test]
+    async fn malformed_base64_is_refused_before_a_revert_changes_anything() {
+        let (home, service) = fixture();
+        let [first, second] = ["first", "second"].map(|name| home.join(name));
+        for path in [&first, &second] {
+            std::fs::write(path, b"after").unwrap();
+        }
+        for malformed in ["YmVmb3J", "YmVm\nb3Jl", "_-8=", "%%%"] {
+            let error = revert(
+                &service,
+                SnapshotRevertParams {
+                    chat_id: "chat".to_owned(),
+                    containment_root: None,
+                    expected: vec![
+                        expected(first.clone(), b"after"),
+                        expected(second.clone(), b"after"),
+                    ],
+                    operations: vec![
+                        restore(first.clone(), "YmVmb3Jl"),
+                        restore(second.clone(), malformed),
+                    ],
+                },
+            )
+            .await
+            .expect_err("malformed content is not restored");
+            assert_eq!(
+                error.code,
+                codes::INVALID_PARAMS,
+                "{malformed:?}: {error:?}"
+            );
+            assert!(
+                error.message.contains(&second.display().to_string())
+                    && error.message.contains("expected standard base64"),
+                "expected the path and the shape named | received: {}",
+                error.message
+            );
+            for path in [&first, &second] {
+                assert_eq!(std::fs::read(path).unwrap(), b"after", "{malformed:?}");
+            }
+
+            let staged = Arc::clone(&service)
+                .stage_snapshot_chunk(
+                    SnapshotStageChunkParams {
+                        staged_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+                        offset: 0,
+                        content_base64: malformed.to_owned(),
+                    },
+                    CancellationToken::new(),
+                )
+                .await
+                .expect_err("a malformed chunk is not staged");
+            assert_eq!(
+                staged.code,
+                codes::INVALID_PARAMS,
+                "{malformed:?}: {staged:?}"
+            );
         }
     }
 }

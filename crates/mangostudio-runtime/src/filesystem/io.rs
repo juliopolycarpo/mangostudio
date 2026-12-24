@@ -1188,7 +1188,7 @@ fn publish_absent(
     leaf: &Path,
     path: &Path,
     (temp, file): (&Path, &File),
-    bytes: &mut Payload<'_>,
+    (bytes, mode): (&mut Payload<'_>, Option<fs::Permissions>),
     publication: &NoReplacePublication,
 ) -> Result<Option<f64>, RemoteError> {
     // The file is published by then, so a temporary that stays is no failure.
@@ -1206,6 +1206,9 @@ fn publish_absent(
         return Ok(None);
     }
     let created = write_exclusive_in(dir, leaf, path, create_error, |created| {
+        if let Some(mode) = mode {
+            created.set_permissions(mode)?;
+        }
         bytes.rewind()?;
         bytes.write_to(created)
     })?;
@@ -1518,8 +1521,8 @@ fn write_replacement_in_with_hook(
     let mtime = (|| {
         hook(ReplacementHookPhase::BeforeWrite, temp_path);
         bytes.write_to(&mut file)?;
-        if let Some(mode) = mode {
-            file.set_permissions(mode)?;
+        if let Some(mode) = &mode {
+            file.set_permissions(mode.clone())?;
         }
         Ok(mtime(&file.metadata()?))
     })()
@@ -1547,7 +1550,8 @@ fn write_replacement_in_with_hook(
     let copied = match destination {
         Destination::Absent(publication) => {
             let temporary = (temp_path, &file);
-            publish_absent(dir, leaf, path, temporary, &mut bytes, publication).map_err(discard)?
+            publish_absent(dir, leaf, path, temporary, (&mut bytes, mode), publication)
+                .map_err(discard)?
         }
         Destination::Holding(_) => {
             // On a Windows drive in WSL nobody can open the new name while a
@@ -1654,10 +1658,7 @@ fn temporary_matches(
     expected_identity: ObjectIdentity,
     expected_hash: &str,
 ) -> bool {
-    matches!(
-        named_file_match_state_in(dir, temp, expected_identity, expected_hash),
-        Ok(NamedFileMatch::Matches)
-    )
+    names_same_object(dir, temp, expected_identity) && holds_content(dir, temp, expected_hash)
 }
 
 /// Read-only, no-follow options for inspecting a name the caller may not own.
@@ -1757,7 +1758,7 @@ fn move_no_overwrite_bound_with_hooks(
 ) -> Result<String, RemoteError> {
     let from_parent = capability::verified_parent(policy, from, false)?;
     let to_parent = capability::verified_parent(policy, to, true)?;
-    let mut source = inspect_move_source(policy, &from_parent, from)?;
+    let source = inspect_move_source(policy, &from_parent, from)?;
     if expected.is_some_and(|sha256| sha256 != source.hash) {
         return Err(destination_changed_error(from));
     }
@@ -1782,11 +1783,15 @@ fn move_no_overwrite_bound_with_hooks(
             }
         }
         Err(capability::ParentOperationError::Io(error))
-            if error.kind() == std::io::ErrorKind::CrossesDevices =>
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::CrossesDevices
+                    | std::io::ErrorKind::InvalidInput
+                    | std::io::ErrorKind::Unsupported
+            ) =>
         {
-            let mut hooks = NoopMoveCopyHooks;
-            copy_move_no_overwrite(&from_parent, &to_parent, &mut source, from, to, &mut hooks)
-                .map(|()| source.hash)
+            let (from, to) = ((&from_parent, from), (&to_parent, to));
+            move_by_copy(from, to, source, publication, after_commit)
         }
         Err(capability::ParentOperationError::Io(error))
             if error.kind() == std::io::ErrorKind::AlreadyExists =>
@@ -1800,7 +1805,7 @@ fn move_no_overwrite_bound_with_hooks(
             Err(if both_names {
                 move_both_names_error(from, to)
             } else {
-                move_atomic_error(from, to, error)
+                move_refused_error(from, to, error)
             })
         }
         Err(capability::ParentOperationError::Access(error)) => Err(error),
@@ -1838,719 +1843,73 @@ fn inspect_move_source(
     })
 }
 
-struct PreparedMoveCopy {
-    file: File,
-    temporary: OsString,
-    identity: ObjectIdentity,
-}
-
-struct MovePaths<'a> {
-    from: &'a Path,
-    to: &'a Path,
-}
-
-struct PreparedCopyMove<'a> {
-    from_parent: &'a VerifiedParent,
-    to_parent: &'a VerifiedParent,
-    source: &'a mut MoveSource,
-    prepared: &'a PreparedMoveCopy,
-    paths: MovePaths<'a>,
-}
-
-enum NamedFileState {
-    Absent,
-    Present,
-    Uncertain,
-}
-
-enum NamedFileMatch {
-    Matches,
-    DoesNotMatch,
-    Uncertain,
-}
-
-enum SourceRestoreOutcome {
-    Restored,
-    NotCommitted,
-    CommittedUncertain,
-}
-
-trait MoveCopyHooks {
-    fn destination_temporary_name(&mut self) -> Result<OsString, RemoteError> {
-        temporary_name()
-    }
-
-    fn source_temporary_name(&mut self) -> Result<OsString, RemoteError> {
-        temporary_name()
-    }
-
-    fn before_copy(&mut self, _: &Path) -> std::io::Result<()> {
-        Ok(())
-    }
-
-    fn after_copy(&mut self, _: &Path) {}
-
-    fn before_publish(&mut self, _: &Path) {}
-
-    fn after_publish(&mut self, _: &Path) {}
-
-    fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-        Ok(())
-    }
-
-    fn after_source_stage(&mut self, _: &Path) {}
-
-    fn after_source_restore(&mut self, _: &Path) {}
-
-    fn before_temporary_cleanup(&mut self, _: &Path) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-struct NoopMoveCopyHooks;
-
-impl MoveCopyHooks for NoopMoveCopyHooks {}
-
-/// Copies a retained source across devices, publishes it without replacing a
-/// destination, and removes the original only after staging and revalidating it.
+/// Finishes a move that no rename can do, across file systems or on one that has
+/// no rename that refuses a taken name: copies the file, reads the copy back,
+/// and removes the source while it still has the copied content.
 ///
-/// The source staging name is intentionally retained when ownership cannot be
-/// proved. On a filesystem without descriptor-relative unlink, that preserves a
-/// concurrently replaced name instead of deleting it during cleanup.
-fn copy_move_no_overwrite(
-    from_parent: &VerifiedParent,
-    to_parent: &VerifiedParent,
-    source: &mut MoveSource,
-    from: &Path,
-    to: &Path,
-    hooks: &mut impl MoveCopyHooks,
-) -> Result<(), RemoteError> {
-    if !retained_source_matches(source)
-        || !named_file_matches(from_parent, source.identity, &source.hash)
-    {
-        return Err(copy_source_changed_error(from, to));
-    }
-
-    let prepared = copy_source_to_temporary(to_parent, source, from, to, hooks)?;
-    let mut copied = PreparedCopyMove {
-        from_parent,
-        to_parent,
-        source,
-        prepared: &prepared,
-        paths: MovePaths { from, to },
-    };
-    let temporary_path = copied.paths.to.with_file_name(&copied.prepared.temporary);
-    let unavailable = match named_file_state(copied.to_parent) {
-        NamedFileState::Absent => None,
-        NamedFileState::Present => Some(destination_exists_error(to)),
-        NamedFileState::Uncertain => Some(destination_availability_uncertain_error(from, to)),
-    };
-    if let Some(error) = unavailable {
-        remove_owned_move_temporary(
-            copied.to_parent,
-            &copied.prepared.temporary,
-            copied.prepared.identity,
-            &copied.source.hash,
-            &temporary_path,
-            &copied.paths,
-            hooks,
-        )?;
-        return Err(error);
-    }
-    if let Err(cause) = hooks.before_source_stage(from) {
-        return Err(abort_unpublished_copy_before_source_stage(
-            &mut copied,
-            cause,
-            hooks,
-        ));
-    }
-    if !retained_source_matches(copied.source)
-        || !named_file_matches(
-            copied.from_parent,
-            copied.source.identity,
-            &copied.source.hash,
-        )
-    {
-        return Err(retain_copied_temporary_after_source_stage_failure(
-            from,
-            to,
-            &temporary_path,
-            "the source no longer identifies the captured bytes",
-            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-        ));
-    }
-    let tombstone = match hooks.source_temporary_name() {
-        Ok(tombstone) => tombstone,
-        Err(cause) => {
-            return Err(abort_unpublished_copy_before_source_stage(
-                &mut copied,
-                cause,
-                hooks,
-            ));
-        }
-    };
-    let tombstone_path = from.with_file_name(&tombstone);
-    if let Err(cause) = copied.from_parent.with_parent(|dir, leaf| {
-        NATIVE_NO_REPLACE
-            .rename(
-                (dir, leaf),
-                (dir, Path::new(&tombstone)),
-                &copied.source.file,
-            )
-            .map_err(io_error)
-    }) {
-        return Err(abort_unpublished_copy_before_source_stage(
-            &mut copied,
-            cause,
-            hooks,
-        ));
-    }
-    hooks.after_source_stage(&tombstone_path);
-    if !named_file_matches_at(
-        copied.from_parent,
-        &tombstone,
-        copied.source.identity,
-        &copied.source.hash,
-    ) {
-        return Err(staged_source_and_copy_uncertain_error(
-            from,
-            to,
-            &tombstone_path,
-            &temporary_path,
-        ));
-    }
-
-    hooks.before_publish(&temporary_path);
-    if !matches!(named_file_state(copied.from_parent), NamedFileState::Absent)
-        || !named_file_matches_at(
-            copied.to_parent,
-            &copied.prepared.temporary,
-            copied.prepared.identity,
-            &copied.source.hash,
-        )
-    {
-        return Err(recover_staged_source_after_copy_failure(
-            &mut copied,
-            &tombstone,
-            CopiedMoveState::Temporary,
-            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-            false,
-            hooks,
-        ));
-    }
-    if let Err(cause) = publish_temporary_no_replace(copied.to_parent, copied.prepared) {
-        // The no-replace rename refusing an existing name is the destination
-        // that appeared after the pre-stage absence check.
-        let destination_appeared = cause.kind() == std::io::ErrorKind::AlreadyExists;
-        return Err(recover_staged_source_after_copy_failure(
-            &mut copied,
-            &tombstone,
-            CopiedMoveState::Temporary,
-            cause,
-            destination_appeared,
-            hooks,
-        ));
-    }
-    hooks.after_publish(to);
-    let destination_match = named_file_match_state(
-        copied.to_parent,
-        copied.prepared.identity,
-        &copied.source.hash,
-    );
-    match (destination_match, named_file_state(copied.from_parent)) {
-        (NamedFileMatch::Matches, NamedFileState::Absent) => {}
-        (NamedFileMatch::Matches, source_state) => {
-            return Err(published_destination_source_state_error(
-                from,
-                to,
-                &tombstone_path,
-                source_state,
-            ));
-        }
-        (NamedFileMatch::DoesNotMatch, _) => {
-            return Err(recover_staged_source_after_copy_failure(
-                &mut copied,
-                &tombstone,
-                CopiedMoveState::Published,
-                std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-                false,
-                hooks,
-            ));
-        }
-        (NamedFileMatch::Uncertain, _) => {
-            return Err(published_destination_verification_uncertain_error(
-                from,
-                to,
-                &tombstone_path,
-            ));
-        }
-    }
-    remove_owned_move_temporary(
-        copied.from_parent,
-        &tombstone,
-        copied.source.identity,
-        &copied.source.hash,
-        &tombstone_path,
-        &copied.paths,
-        hooks,
-    )
-}
-
-fn retained_source_matches(source: &mut MoveSource) -> bool {
-    let Ok(metadata) = source.file.metadata() else {
-        return false;
-    };
-    if !metadata.is_file()
-        || !object_identity(&source.file, &metadata)
-            .is_ok_and(|identity| identity == source.identity)
-        || source.file.rewind().is_err()
-    {
-        return false;
-    }
-    let matches = hash_open_file(&mut source.file).is_ok_and(|hash| hash == source.hash);
-    source.file.rewind().is_ok() && matches
-}
-
-fn copy_source_to_temporary(
-    to_parent: &VerifiedParent,
-    source: &mut MoveSource,
-    from: &Path,
-    to: &Path,
-    hooks: &mut impl MoveCopyHooks,
-) -> Result<PreparedMoveCopy, RemoteError> {
-    to_parent.with_parent(|dir, _| {
-        let temporary = hooks.destination_temporary_name()?;
-        let temporary_path = to.with_file_name(&temporary);
-        let mut file = open_move_temporary(dir, &temporary)
-            .map_err(|cause| copy_temporary_create_error(from, to, &temporary_path, cause))?;
-        hooks
-            .before_copy(&temporary_path)
-            .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
-        source
-            .file
-            .rewind()
-            .and_then(|()| std::io::copy(&mut source.file, &mut file))
-            .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
-        file.set_permissions(source.mode.clone())
-            .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
-        let metadata = file
-            .metadata()
-            .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
-        let identity = object_identity(&file, &metadata)
-            .map_err(|cause| copy_temporary_uncertain_error(from, to, &temporary_path, cause))?;
-        if !temporary_matches(dir, Path::new(&temporary), identity, &source.hash) {
-            return Err(copy_temporary_uncertain_error(
-                from,
-                to,
-                &temporary_path,
-                std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-            ));
-        }
-        hooks.after_copy(&temporary_path);
-        if !temporary_matches(dir, Path::new(&temporary), identity, &source.hash) {
-            return Err(copy_temporary_uncertain_error(
-                from,
-                to,
-                &temporary_path,
-                std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-            ));
-        }
-        Ok(PreparedMoveCopy {
-            file,
-            temporary,
-            identity,
-        })
-    })
-}
-
-fn open_move_temporary(dir: &cap_std::fs::Dir, temporary: &OsString) -> std::io::Result<File> {
-    let mut options = CapOpenOptions::new();
-    options.read(true).write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use cap_std::fs::OpenOptionsExt as _;
-
-        // The copied bytes must never be exposed through the temporary name
-        // before the source mode is applied after the stream completes.
-        options.mode(0o600);
-    }
-    #[cfg(windows)]
-    {
-        use cap_std::fs::OpenOptionsExt as _;
-        use windows_sys::Win32::Storage::FileSystem::{
-            DELETE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        };
-
-        options.access_mode(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE);
-    }
-    dir.open_with(temporary, &options)
-        .map(|file| file.into_std())
-}
-
-fn publish_temporary_no_replace(
-    parent: &VerifiedParent,
-    prepared: &PreparedMoveCopy,
-) -> std::io::Result<()> {
-    parent
+/// `after_copy` lets a test act between the two.
+fn move_by_copy(
+    (from_parent, from): (&VerifiedParent, &Path),
+    (to_parent, to): (&VerifiedParent, &Path),
+    source: MoveSource,
+    publication: &NoReplacePublication,
+    after_copy: impl FnOnce(),
+) -> Result<String, RemoteError> {
+    let MoveSource {
+        mut file,
+        hash,
+        mode,
+        ..
+    } = source;
+    to_parent
         .with_parent(|dir, leaf| {
-            let temporary = (dir, Path::new(&prepared.temporary));
-            Ok(NATIVE_NO_REPLACE.rename(temporary, (dir, leaf), &prepared.file))
-        })
-        .map_err(|error| std::io::Error::other(error.message))?
-}
-
-fn named_file_matches(parent: &VerifiedParent, identity: ObjectIdentity, hash: &str) -> bool {
-    parent
-        .with_parent(|dir, leaf| Ok(temporary_matches(dir, leaf, identity, hash)))
-        .unwrap_or(false)
-}
-
-fn named_file_match_state(
-    parent: &VerifiedParent,
-    identity: ObjectIdentity,
-    hash: &str,
-) -> NamedFileMatch {
-    parent
-        .with_parent(|dir, leaf| named_file_match_state_in(dir, leaf, identity, hash))
-        .unwrap_or(NamedFileMatch::Uncertain)
-}
-
-fn named_file_match_state_in(
-    dir: &cap_std::fs::Dir,
-    leaf: &Path,
-    expected_identity: ObjectIdentity,
-    expected_hash: &str,
-) -> Result<NamedFileMatch, RemoteError> {
-    let options = read_nofollow_options();
-    let file = match dir.open_with(leaf, &options) {
-        Ok(file) => file.into_std(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(NamedFileMatch::DoesNotMatch);
-        }
-        Err(_) => return Ok(NamedFileMatch::Uncertain),
-    };
-    let metadata = match file.metadata() {
-        Ok(metadata) => metadata,
-        Err(_) => return Ok(NamedFileMatch::Uncertain),
-    };
-    if !metadata.is_file() {
-        return Ok(NamedFileMatch::DoesNotMatch);
-    }
-    let current_identity = match object_identity(&file, &metadata) {
-        Ok(identity) => identity,
-        Err(_) => return Ok(NamedFileMatch::Uncertain),
-    };
-    if current_identity != expected_identity {
-        return Ok(NamedFileMatch::DoesNotMatch);
-    }
-    let mut file = file;
-    match hash_open_file(&mut file) {
-        Ok(hash) if hash == expected_hash => Ok(NamedFileMatch::Matches),
-        Ok(_) => Ok(NamedFileMatch::DoesNotMatch),
-        Err(_) => Ok(NamedFileMatch::Uncertain),
-    }
-}
-
-fn named_file_state(parent: &VerifiedParent) -> NamedFileState {
-    parent
-        .with_parent(|dir, leaf| match dir.symlink_metadata(leaf) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(NamedFileState::Absent)
+            // The publication decides; this only saves writing a copy.
+            if dir.symlink_metadata(leaf).is_ok() {
+                return Err(create_error(already_exists()));
             }
-            Ok(_) => Ok(NamedFileState::Present),
-            Err(_) => Ok(NamedFileState::Uncertain),
+            let copy = Replacement {
+                bytes: Payload::Stream {
+                    source: &mut file,
+                    sha256: &hash,
+                },
+                mode: Some(mode),
+                destination: Destination::Absent(publication),
+                reread: Reread::Content,
+            };
+            write_replacement_in(dir, leaf, to, &temporary_name()?, copy)
         })
-        .unwrap_or(NamedFileState::Uncertain)
-}
-
-fn named_file_matches_at(
-    parent: &VerifiedParent,
-    leaf: &OsString,
-    identity: ObjectIdentity,
-    hash: &str,
-) -> bool {
-    parent
-        .with_parent(|dir, _| Ok(temporary_matches(dir, Path::new(leaf), identity, hash)))
-        .unwrap_or(false)
-}
-
-fn remove_owned_move_temporary(
-    parent: &VerifiedParent,
-    temporary: &OsString,
-    identity: ObjectIdentity,
-    hash: &str,
-    temporary_path: &Path,
-    paths: &MovePaths<'_>,
-    hooks: &mut impl MoveCopyHooks,
-) -> Result<(), RemoteError> {
-    hooks
-        .before_temporary_cleanup(temporary_path)
-        .map_err(|cause| {
-            copy_temporary_uncertain_error(paths.from, paths.to, temporary_path, cause)
-        })?;
-    parent.with_parent(|dir, _| {
-        if !temporary_matches(dir, Path::new(temporary), identity, hash) {
-            return Err(copy_temporary_uncertain_error(
-                paths.from,
-                paths.to,
-                temporary_path,
-                std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-            ));
-        }
-        dir.remove_file(temporary).map_err(|cause| {
-            copy_temporary_uncertain_error(paths.from, paths.to, temporary_path, cause)
-        })
-    })
-}
-
-fn abort_unpublished_copy_before_source_stage(
-    copied: &mut PreparedCopyMove<'_>,
-    cause: impl std::fmt::Display,
-    hooks: &mut impl MoveCopyHooks,
-) -> RemoteError {
-    let temporary_path = copied.paths.to.with_file_name(&copied.prepared.temporary);
-    if !retained_source_matches(copied.source)
-        || !named_file_matches(
-            copied.from_parent,
-            copied.source.identity,
-            &copied.source.hash,
-        )
-    {
-        return retain_copied_temporary_after_source_stage_failure(
-            copied.paths.from,
-            copied.paths.to,
-            &temporary_path,
-            "the source no longer identifies the captured bytes",
-            cause,
-        );
-    }
-
-    if let Err(cleanup) = remove_owned_move_temporary(
-        copied.to_parent,
-        &copied.prepared.temporary,
-        copied.prepared.identity,
-        &copied.source.hash,
-        &temporary_path,
-        &copied.paths,
-        hooks,
-    ) {
-        return retain_copied_temporary_after_source_stage_failure(
-            copied.paths.from,
-            copied.paths.to,
-            &temporary_path,
-            "the verified temporary copy could not be removed",
-            format!("{cause}; cleanup: {}", cleanup.message),
-        );
-    }
-
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" could not stage the source before publishing a destination. The source was retained and the verified temporary copy was removed. Cause: {cause}",
-        copied.paths.from.display(),
-        copied.paths.to.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn retain_copied_temporary_after_source_stage_failure(
-    from: &Path,
-    to: &Path,
-    temporary: &Path,
-    reason: &str,
-    cause: impl std::fmt::Display,
-) -> RemoteError {
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" could not stage the source before publishing a destination. Temporary \"{}\" was retained because {reason}. Inspect it before retrying. Cause: {cause}",
-        from.display(),
-        to.display(),
-        temporary.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-enum CopiedMoveState {
-    Temporary,
-    Published,
-}
-
-/// Restores the staged source after a copied move failed, and reports what is
-/// left. `destination_appeared` marks a publish refused because the
-/// destination now exists: once the source is restored and the temporary
-/// removed, nothing of this move remains, so that case answers the same
-/// already-exists error the pre-stage check gives instead of asking the
-/// caller to inspect paths that are back as they were.
-fn recover_staged_source_after_copy_failure(
-    copied: &mut PreparedCopyMove<'_>,
-    tombstone: &OsString,
-    state: CopiedMoveState,
-    cause: impl std::fmt::Display,
-    destination_appeared: bool,
-    hooks: &mut impl MoveCopyHooks,
-) -> RemoteError {
-    let tombstone_path = copied.paths.from.with_file_name(tombstone);
-    let temporary_path = copied.paths.to.with_file_name(&copied.prepared.temporary);
-    match restore_staged_source_no_replace(
-        copied.from_parent,
-        copied.source,
-        tombstone,
-        copied.paths.from,
-        hooks,
-    ) {
-        SourceRestoreOutcome::Restored => {}
-        SourceRestoreOutcome::NotCommitted => {
-            return staged_source_and_copy_recovery_error(
-                copied.paths.from,
-                copied.paths.to,
-                &tombstone_path,
-                &temporary_path,
-                state,
-                cause,
-            );
-        }
-        SourceRestoreOutcome::CommittedUncertain => {
-            return committed_source_restore_uncertain_error(
-                copied.paths.from,
-                copied.paths.to,
-                &temporary_path,
-                state,
-                cause,
-            );
-        }
-    }
-
-    if matches!(state, CopiedMoveState::Temporary)
-        && let Err(cleanup) = remove_owned_move_temporary(
-            copied.to_parent,
-            &copied.prepared.temporary,
-            copied.prepared.identity,
-            &copied.source.hash,
-            &temporary_path,
-            &copied.paths,
-            hooks,
-        )
-    {
-        return path_error(format!(
-            "Copied move from \"{}\" to \"{}\" restored the staged source, but temporary \"{}\" was retained because cleanup could not prove ownership. Inspect all paths before retrying. Cause: {cause}; cleanup: {}",
-            copied.paths.from.display(),
-            copied.paths.to.display(),
-            temporary_path.display(),
-            cleanup.message,
-        ))
-        .with_detail("pathsMayHaveChanged", true);
-    }
-
-    if destination_appeared && matches!(state, CopiedMoveState::Temporary) {
-        return destination_exists_error(copied.paths.to);
-    }
-    let publication = match state {
-        CopiedMoveState::Temporary => "The destination was not published",
-        CopiedMoveState::Published => "The destination changed after publication",
-    };
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" could not complete. {publication}; the staged source was restored without replacing a recreated source. Inspect both paths before retrying. Cause: {cause}",
-        copied.paths.from.display(),
-        copied.paths.to.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-/// Restores a staged source only while the retained descriptor and tombstone
-/// still identify the captured bytes. The no-replace rename preserves a source
-/// recreated by another writer.
-fn restore_staged_source_no_replace(
-    parent: &VerifiedParent,
-    source: &mut MoveSource,
-    tombstone: &OsString,
-    restored_path: &Path,
-    hooks: &mut impl MoveCopyHooks,
-) -> SourceRestoreOutcome {
-    if !retained_source_matches(source) {
-        return SourceRestoreOutcome::NotCommitted;
-    }
-    parent
-        .with_parent(|dir, leaf| {
-            if !temporary_matches(dir, Path::new(tombstone), source.identity, &source.hash) {
-                return Ok(SourceRestoreOutcome::NotCommitted);
-            }
-            let staged = (dir, Path::new(tombstone));
-            if NATIVE_NO_REPLACE
-                .rename(staged, (dir, leaf), &source.file)
-                .is_err()
-            {
-                return Ok(SourceRestoreOutcome::NotCommitted);
-            }
-            hooks.after_source_restore(restored_path);
-            if temporary_matches(dir, leaf, source.identity, &source.hash) {
-                Ok(SourceRestoreOutcome::Restored)
+        .map_err(|error| {
+            if detail_flag(&error, "alreadyExists") == Some(true) {
+                destination_exists_error(to)
+            } else if detail_flag(&error, "pathsMayHaveChanged") == Some(true) {
+                error
             } else {
-                Ok(SourceRestoreOutcome::CommittedUncertain)
+                move_refused_error(from, to, error.message)
             }
-        })
-        .unwrap_or(SourceRestoreOutcome::NotCommitted)
-}
-
-fn staged_source_and_copy_uncertain_error(
-    from: &Path,
-    to: &Path,
-    tombstone: &Path,
-    temporary: &Path,
-) -> RemoteError {
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" staged source recovery at \"{}\", but that path no longer identifies the captured source. Destination publication was skipped and temporary \"{}\" was retained. Inspect all recovery paths before retrying.",
-        from.display(),
-        to.display(),
-        tombstone.display(),
-        temporary.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn staged_source_and_copy_recovery_error(
-    from: &Path,
-    to: &Path,
-    tombstone: &Path,
-    temporary: &Path,
-    state: CopiedMoveState,
-    cause: impl std::fmt::Display,
-) -> RemoteError {
-    let copy_path = copied_move_location(&state, temporary);
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" could not restore staged source recovery at \"{}\" without replacing a recreated source. {copy_path} Inspect all paths before retrying. Cause: {cause}",
-        from.display(),
-        to.display(),
-        tombstone.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn committed_source_restore_uncertain_error(
-    from: &Path,
-    to: &Path,
-    temporary: &Path,
-    state: CopiedMoveState,
-    cause: impl std::fmt::Display,
-) -> RemoteError {
-    let copy_path = copied_move_location(&state, temporary);
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" committed source restoration, but the source no longer identifies the captured bytes. {copy_path} Inspect both paths before retrying. Cause: {cause}",
-        from.display(),
-        to.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-/// Describes where the copied bytes remain after a failed copied move.
-fn copied_move_location(state: &CopiedMoveState, temporary: &Path) -> String {
-    match state {
-        CopiedMoveState::Temporary => {
-            format!(
-                "Temporary \"{}\" was retained for recovery.",
-                temporary.display()
-            )
-        }
-        CopiedMoveState::Published => {
-            "The destination may contain the copied bytes or a replacement.".to_owned()
-        }
+        })?;
+    // Some file systems keep the name of a file that is open.
+    drop(file);
+    after_copy();
+    let remove = |parent: &VerifiedParent, path: &Path| {
+        parent.with_parent(|dir, leaf| remove_holding(dir, leaf, path, &hash, publication, |_| {}))
+    };
+    let refusal = match remove(from_parent, from) {
+        Ok(()) => return Ok(hash),
+        // Somebody else removed it, so the copy is the only file left.
+        Err(error) if is_not_found(&error) => return Ok(hash),
+        Err(error) => error,
+    };
+    // Without the source the copy may be the only one, so it goes only while the
+    // source is still what was copied.
+    let source_stays = from_parent
+        .with_parent(|dir, leaf| Ok(holds_content(dir, leaf, &hash)))
+        .unwrap_or(false);
+    if source_stays && remove(to_parent, to).is_ok() {
+        return Err(move_refused_error(from, to, refusal.message));
     }
+    let mut error = move_both_names_error(from, to);
+    error.message = format!("{} Cause: {}", error.message, refusal.message);
+    Err(error)
 }
 
 fn destination_exists_error(destination: &Path) -> RemoteError {
@@ -2559,105 +1918,6 @@ fn destination_exists_error(destination: &Path) -> RemoteError {
         destination.display()
     ))
     .with_detail("alreadyExists", true)
-}
-
-fn destination_availability_uncertain_error(from: &Path, to: &Path) -> RemoteError {
-    path_error(format!(
-        "Could not confirm that destination \"{}\" is absent before staging source \"{}\". The source was retained and no copied destination was published.",
-        to.display(),
-        from.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn published_destination_source_state_error(
-    from: &Path,
-    to: &Path,
-    tombstone: &Path,
-    state: NamedFileState,
-) -> RemoteError {
-    let recovery_state = match state {
-        NamedFileState::Present => format!(
-            "the source was recreated, so recovery path \"{}\" was left untouched",
-            tombstone.display()
-        ),
-        NamedFileState::Uncertain => format!(
-            "the source and recovery path \"{}\" could not be checked",
-            tombstone.display()
-        ),
-        NamedFileState::Absent => unreachable!("the caller handles an absent source"),
-    };
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" published a destination that still identifies the copied bytes, but {recovery_state}. Inspect source, destination, and recovery paths before retrying.",
-        from.display(),
-        to.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn published_destination_verification_uncertain_error(
-    from: &Path,
-    to: &Path,
-    tombstone: &Path,
-) -> RemoteError {
-    path_error(format!(
-        "Copied move from \"{}\" to \"{}\" published a destination, but it could not be verified to identify the copied bytes. Source recovery path \"{}\" was left untouched. Inspect source, destination, and recovery paths before retrying.",
-        from.display(),
-        to.display(),
-        tombstone.display(),
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn copy_source_changed_error(from: &Path, to: &Path) -> RemoteError {
-    path_error(format!(
-        "Could not copy \"{}\" to \"{}\": the retained source changed before the cross-device move began. Both paths were left in place.",
-        from.display(),
-        to.display()
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn copy_temporary_uncertain_error(
-    from: &Path,
-    to: &Path,
-    temporary: &Path,
-    cause: std::io::Error,
-) -> RemoteError {
-    path_error(format!(
-        "Could not copy \"{}\" to \"{}\" across filesystems. Temporary \"{}\" was left in place because ownership could not be proved. Inspect it before retrying. Cause: {cause}",
-        from.display(),
-        to.display(),
-        temporary.display()
-    ))
-    .with_detail("pathsMayHaveChanged", true)
-}
-
-fn copy_temporary_create_error(
-    from: &Path,
-    to: &Path,
-    temporary: &Path,
-    cause: std::io::Error,
-) -> RemoteError {
-    path_error(format!(
-        "Could not create temporary destination \"{}\" while copying \"{}\" to \"{}\" across filesystems. No temporary copy was created. Cause: {cause}",
-        temporary.display(),
-        from.display(),
-        to.display(),
-    ))
-}
-
-#[cfg(test)]
-fn copy_move_no_overwrite_bound_with_hooks(
-    policy: &CompiledPolicy,
-    from: &Path,
-    to: &Path,
-    hooks: &mut impl MoveCopyHooks,
-) -> Result<(), RemoteError> {
-    let from_parent = capability::verified_parent(policy, from, false)?;
-    let to_parent = capability::verified_parent(policy, to, true)?;
-    let mut source = inspect_move_source(policy, &from_parent, from)?;
-    copy_move_no_overwrite(&from_parent, &to_parent, &mut source, from, to, hooks)
 }
 
 #[cfg(not(windows))]
@@ -2779,9 +2039,9 @@ fn move_both_names_error(from: &Path, to: &Path) -> RemoteError {
     .with_detail("pathsMayHaveChanged", true)
 }
 
-fn move_atomic_error(from: &Path, to: &Path, cause: std::io::Error) -> RemoteError {
+fn move_refused_error(from: &Path, to: &Path, cause: impl std::fmt::Display) -> RemoteError {
     path_error(format!(
-        "Could not atomically move \"{}\" to \"{}\" without replacing an existing destination. Both paths were left unchanged. Cause: {cause}",
+        "Could not move \"{}\" to \"{}\" without replacing an existing destination. Both paths were left unchanged. Cause: {cause}",
         from.display(),
         to.display()
     ))
@@ -3131,300 +2391,6 @@ mod tests {
         .unwrap()
     }
 
-    struct ForcedCopyFailure {
-        temporary: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for ForcedCopyFailure {
-        fn before_copy(&mut self, temporary: &Path) -> std::io::Result<()> {
-            self.temporary = Some(temporary.to_path_buf());
-            Err(std::io::Error::other("forced copy failure"))
-        }
-    }
-
-    #[cfg(unix)]
-    struct PrivateTemporaryBeforeCopy {
-        mode: Option<u32>,
-    }
-
-    #[cfg(unix)]
-    impl MoveCopyHooks for PrivateTemporaryBeforeCopy {
-        fn before_copy(&mut self, temporary: &Path) -> std::io::Result<()> {
-            use std::os::unix::fs::PermissionsExt;
-
-            self.mode = Some(fs::metadata(temporary)?.permissions().mode() & 0o777);
-            Ok(())
-        }
-    }
-
-    struct DestinationCollisionWithCleanupFailure {
-        destination: PathBuf,
-        temporary: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for DestinationCollisionWithCleanupFailure {
-        fn after_copy(&mut self, _: &Path) {
-            fs::write(&self.destination, b"external destination").unwrap();
-        }
-
-        fn before_temporary_cleanup(&mut self, temporary: &Path) -> std::io::Result<()> {
-            self.temporary = Some(temporary.to_path_buf());
-            Err(std::io::Error::other("forced cleanup failure"))
-        }
-    }
-
-    struct TemporarySwapBeforePublish {
-        temporary: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for TemporarySwapBeforePublish {
-        fn before_publish(&mut self, temporary: &Path) {
-            self.temporary = Some(temporary.to_path_buf());
-            fs::remove_file(temporary).unwrap();
-            fs::write(temporary, b"external temporary").unwrap();
-        }
-    }
-
-    struct PublishedDestinationSwap;
-
-    impl MoveCopyHooks for PublishedDestinationSwap {
-        fn after_publish(&mut self, destination: &Path) {
-            fs::remove_file(destination).unwrap();
-            fs::write(destination, b"external destination").unwrap();
-        }
-    }
-
-    struct SourceRecreatedAfterPublication {
-        source: PathBuf,
-        tombstone: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for SourceRecreatedAfterPublication {
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-        }
-
-        fn after_publish(&mut self, _: &Path) {
-            fs::write(&self.source, b"external source").unwrap();
-        }
-
-        fn after_source_restore(&mut self, _: &Path) {
-            panic!("a verified destination with a recreated source must not be restored");
-        }
-    }
-
-    #[cfg(not(windows))]
-    struct SourceParentRenamedAfterPublication {
-        source_parent: PathBuf,
-        relocated_parent: PathBuf,
-        tombstone: Option<PathBuf>,
-    }
-
-    #[cfg(not(windows))]
-    impl MoveCopyHooks for SourceParentRenamedAfterPublication {
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-        }
-
-        fn after_publish(&mut self, _: &Path) {
-            fs::rename(&self.source_parent, &self.relocated_parent).unwrap();
-        }
-
-        fn after_source_restore(&mut self, _: &Path) {
-            panic!("a verified destination with an uncheckable source must not be restored");
-        }
-    }
-
-    #[cfg(not(windows))]
-    struct DestinationParentRenamedAfterPublication {
-        destination_parent: PathBuf,
-        relocated_parent: PathBuf,
-        tombstone: Option<PathBuf>,
-    }
-
-    #[cfg(not(windows))]
-    impl MoveCopyHooks for DestinationParentRenamedAfterPublication {
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-        }
-
-        fn after_publish(&mut self, _: &Path) {
-            fs::rename(&self.destination_parent, &self.relocated_parent).unwrap();
-        }
-
-        fn after_source_restore(&mut self, _: &Path) {
-            panic!("an uncheckable destination must retain source recovery");
-        }
-    }
-
-    struct ForcedSourceStageFailure;
-
-    impl MoveCopyHooks for ForcedSourceStageFailure {
-        fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-            Err(std::io::Error::other("forced source stage failure"))
-        }
-    }
-
-    struct SourceStageFailureBeforePublication {
-        destination: PathBuf,
-    }
-
-    impl MoveCopyHooks for SourceStageFailureBeforePublication {
-        fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-            assert!(
-                !self.destination.exists(),
-                "the destination must remain private until source staging succeeds"
-            );
-            Err(std::io::Error::other("forced source stage failure"))
-        }
-    }
-
-    struct OccupiedDestinationBeforeSourceStage;
-
-    impl MoveCopyHooks for OccupiedDestinationBeforeSourceStage {
-        fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-            panic!("a known occupied destination must be rejected before source staging");
-        }
-    }
-
-    struct DestinationSwapBeforeSourceStageFailure {
-        destination: PathBuf,
-    }
-
-    impl MoveCopyHooks for DestinationSwapBeforeSourceStageFailure {
-        fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-            fs::write(&self.destination, b"external destination").unwrap();
-            Err(std::io::Error::other("forced source stage failure"))
-        }
-    }
-
-    struct SourceStageNameFailure;
-
-    impl MoveCopyHooks for SourceStageNameFailure {
-        fn source_temporary_name(&mut self) -> Result<OsString, RemoteError> {
-            Err(RemoteError::new(
-                codes::INTERNAL,
-                "forced source tombstone name failure",
-            ))
-        }
-    }
-
-    struct OccupiedDestinationTemporary {
-        temporary: OsString,
-    }
-
-    impl MoveCopyHooks for OccupiedDestinationTemporary {
-        fn destination_temporary_name(&mut self) -> Result<OsString, RemoteError> {
-            Ok(self.temporary.clone())
-        }
-    }
-
-    #[cfg(not(windows))]
-    struct SourceParentRenamedBeforeSourceStage {
-        source_parent: PathBuf,
-        relocated_parent: PathBuf,
-    }
-
-    #[cfg(not(windows))]
-    impl MoveCopyHooks for SourceParentRenamedBeforeSourceStage {
-        fn before_source_stage(&mut self, _: &Path) -> std::io::Result<()> {
-            fs::rename(&self.source_parent, &self.relocated_parent)
-        }
-    }
-
-    struct DestinationSwapDuringSourceStage {
-        destination: PathBuf,
-        tombstone: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for DestinationSwapDuringSourceStage {
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-            fs::write(&self.destination, b"external destination").unwrap();
-        }
-    }
-
-    struct BeforePublishAfterSourceStage {
-        source: PathBuf,
-        tombstone: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for BeforePublishAfterSourceStage {
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-        }
-
-        fn before_publish(&mut self, _: &Path) {
-            assert!(
-                !self.source.exists(),
-                "source must be staged before publish"
-            );
-            assert!(
-                self.tombstone.as_ref().is_some_and(|path| path.exists()),
-                "staged source must be recoverable before publish"
-            );
-        }
-    }
-
-    struct SourceRecreatedBeforeRestore {
-        source: PathBuf,
-        destination: PathBuf,
-        temporary: Option<PathBuf>,
-        tombstone: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for SourceRecreatedBeforeRestore {
-        fn after_copy(&mut self, temporary: &Path) {
-            self.temporary = Some(temporary.to_path_buf());
-        }
-
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-            fs::write(&self.source, b"external source").unwrap();
-            fs::write(&self.destination, b"external destination").unwrap();
-        }
-    }
-
-    struct SourceSwapAfterRestore {
-        destination: PathBuf,
-        temporary: Option<PathBuf>,
-        tombstone: Option<PathBuf>,
-    }
-
-    impl MoveCopyHooks for SourceSwapAfterRestore {
-        fn after_copy(&mut self, temporary: &Path) {
-            self.temporary = Some(temporary.to_path_buf());
-        }
-
-        fn after_source_stage(&mut self, tombstone: &Path) {
-            self.tombstone = Some(tombstone.to_path_buf());
-            fs::write(&self.destination, b"external destination").unwrap();
-        }
-
-        fn after_source_restore(&mut self, source: &Path) {
-            fs::remove_file(source).unwrap();
-            fs::write(source, b"external source").unwrap();
-        }
-    }
-
-    #[cfg(not(windows))]
-    struct SourceSwapBeforeStage {
-        temporary: Option<PathBuf>,
-    }
-
-    #[cfg(not(windows))]
-    impl MoveCopyHooks for SourceSwapBeforeStage {
-        fn after_copy(&mut self, temporary: &Path) {
-            self.temporary = Some(temporary.to_path_buf());
-        }
-
-        fn before_source_stage(&mut self, source: &Path) -> std::io::Result<()> {
-            fs::remove_file(source).unwrap();
-            fs::write(source, b"external source").unwrap();
-            Ok(())
-        }
-    }
-
     #[cfg(unix)]
     struct BeforeWriteModeCapture {
         root: PathBuf,
@@ -3744,316 +2710,6 @@ mod tests {
         assert_eq!(fs::read(&to).unwrap(), b"cross-device bytes");
     }
 
-    #[test]
-    fn copy_move_helper_preserves_bytes_mode_and_an_exclusive_destination() {
-        let root = scratch_dir("fs-io-copy-move-helper");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"copied bytes").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
-        }
-        let policy = copy_fallback_policy(&root);
-
-        copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut NoopMoveCopyHooks,
-        )
-        .unwrap();
-
-        assert!(!source.exists());
-        assert_eq!(fs::read(&destination).unwrap(), b"copied bytes");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
-                0o640
-            );
-        }
-        fs::write(&source, b"later source").unwrap();
-        assert!(
-            copy_move_no_overwrite_bound_with_hooks(
-                &policy,
-                &source,
-                &destination,
-                &mut NoopMoveCopyHooks,
-            )
-            .is_err()
-        );
-        assert_eq!(fs::read(&source).unwrap(), b"later source");
-        assert_eq!(fs::read(&destination).unwrap(), b"copied bytes");
-    }
-
-    #[test]
-    fn copy_move_stages_the_source_before_running_the_publish_hook() {
-        let root = scratch_dir("fs-io-copy-move-stage-before-publish-hook");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = BeforePublishAfterSourceStage {
-            source: source.clone(),
-            tombstone: None,
-        };
-
-        copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-            .unwrap();
-
-        assert!(!source.exists());
-        assert_eq!(fs::read(&destination).unwrap(), b"captured source");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_uses_bounded_temporary_names_for_a_234_byte_source_leaf() {
-        let root = scratch_dir("fs-io-copy-move-long-source-leaf");
-        let source = root.join("s".repeat(234));
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut NoopMoveCopyHooks,
-        )
-        .unwrap();
-
-        assert!(!source.exists());
-        assert_eq!(fs::read(&destination).unwrap(), b"captured source");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_keeps_a_long_source_when_staging_fails_and_allows_a_retry() {
-        let root = scratch_dir("fs-io-copy-move-long-source-stage-failure");
-        let source = root.join("s".repeat(234));
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        let error = copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut ForcedSourceStageFailure,
-        )
-        .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-
-        copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut NoopMoveCopyHooks,
-        )
-        .unwrap();
-        assert!(!source.exists());
-        assert_eq!(fs::read(&destination).unwrap(), b"captured source");
-    }
-
-    #[test]
-    fn copy_move_keeps_the_source_when_staging_fails_before_publication() {
-        let root = scratch_dir("fs-io-copy-move-source-stage-failure");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        let error = copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut ForcedSourceStageFailure,
-        )
-        .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-    }
-
-    #[test]
-    fn copy_move_never_publishes_a_destination_before_source_staging_succeeds() {
-        let root = scratch_dir("fs-io-copy-move-stage-before-publish");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceStageFailureBeforePublication {
-            destination: destination.clone(),
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-    }
-
-    #[test]
-    fn copy_move_rejects_an_existing_destination_before_staging_the_source() {
-        let root = scratch_dir("fs-io-copy-move-existing-destination-before-stage");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        fs::write(&destination, b"external destination").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        let error = copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut OccupiedDestinationBeforeSourceStage,
-        )
-        .unwrap_err();
-
-        assert_eq!(
-            error.message,
-            format!(
-                "\"{}\" already exists. Choose a different destination.",
-                destination.display()
-            )
-        );
-        assert!(
-            error
-                .details
-                .as_ref()
-                .is_none_or(|details| !details.contains_key("pathsMayHaveChanged"))
-        );
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-        assert!(!fs::read_dir(&root).unwrap().any(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".mango-")
-        }));
-    }
-
-    #[test]
-    fn copy_move_keeps_a_destination_replaced_before_source_stage_failure() {
-        let root = scratch_dir("fs-io-copy-move-source-stage-ownership-uncertain");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = DestinationSwapBeforeSourceStageFailure {
-            destination: destination.clone(),
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-    }
-
-    #[test]
-    fn copy_move_keeps_the_source_when_tombstone_generation_fails_before_publication() {
-        let root = scratch_dir("fs-io-copy-move-source-stage-name-failure");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        let error = copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut SourceStageNameFailure,
-        )
-        .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_reports_both_paths_when_the_source_parent_cannot_be_reopened() {
-        let root = scratch_dir("fs-io-copy-move-source-parent-reopen");
-        let source_parent = root.join("source-parent");
-        let relocated_parent = root.join("relocated-parent");
-        fs::create_dir(&source_parent).unwrap();
-        let source = source_parent.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceParentRenamedBeforeSourceStage {
-            source_parent,
-            relocated_parent: relocated_parent.clone(),
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert_eq!(
-            fs::read(relocated_parent.join("source")).unwrap(),
-            b"captured source"
-        );
-        assert!(!destination.exists());
-    }
-
-    #[test]
-    fn copy_move_does_not_report_an_uncreated_temporary_as_recovery_data() {
-        let root = scratch_dir("fs-io-copy-move-temporary-collision");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        let temporary = OsString::from("occupied-temporary");
-        fs::write(&source, b"captured source").unwrap();
-        fs::write(root.join(&temporary), b"external temporary").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = OccupiedDestinationTemporary {
-            temporary: temporary.clone(),
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["kind"], "path_access");
-        assert!(
-            error
-                .message
-                .contains(&root.join(&temporary).display().to_string())
-        );
-        assert!(!error.message.contains("left in place"));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-        assert_eq!(
-            fs::read(root.join(&temporary)).unwrap(),
-            b"external temporary"
-        );
-    }
-
     /// macOS refuses file names that are not UTF-8, so only Linux can host this.
     #[cfg(target_os = "linux")]
     #[test]
@@ -4072,29 +2728,6 @@ mod tests {
             }
             assert_eq!(entry_names(&parent), [path.file_name().unwrap()]);
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn copy_move_creates_a_private_temp_before_streaming_and_restores_source_mode() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = scratch_dir("fs-io-copy-move-private-temp");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = PrivateTemporaryBeforeCopy { mode: None };
-
-        copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-            .unwrap();
-
-        assert_eq!(hooks.mode.unwrap() & 0o077, 0);
-        assert_eq!(
-            fs::metadata(&destination).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
     }
 
     #[cfg(unix)]
@@ -4172,317 +2805,6 @@ mod tests {
             fs::metadata(&new_destination).unwrap().permissions().mode() & 0o777,
             default_mode
         );
-    }
-
-    #[test]
-    fn copy_move_keeps_a_recovery_temp_when_copy_fails() {
-        let root = scratch_dir("fs-io-copy-move-copy-failure");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = ForcedCopyFailure { temporary: None };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-        assert!(temporary.exists());
-    }
-
-    #[test]
-    fn copy_move_keeps_a_recovery_temp_when_destination_cleanup_fails() {
-        let root = scratch_dir("fs-io-copy-move-cleanup-failure");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = DestinationCollisionWithCleanupFailure {
-            destination: destination.clone(),
-            temporary: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-        assert!(temporary.exists());
-    }
-
-    #[test]
-    fn copy_move_does_not_publish_a_temporary_replaced_before_commit() {
-        let root = scratch_dir("fs-io-copy-move-temporary-swap");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = TemporarySwapBeforePublish { temporary: None };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert!(!destination.exists());
-        assert_eq!(fs::read(&temporary).unwrap(), b"external temporary");
-    }
-
-    #[test]
-    fn copy_move_restores_the_source_when_destination_changes_after_publication() {
-        let root = scratch_dir("fs-io-copy-move-destination-swap");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-
-        let error = copy_move_no_overwrite_bound_with_hooks(
-            &policy,
-            &source,
-            &destination,
-            &mut PublishedDestinationSwap,
-        )
-        .unwrap_err();
-
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-    }
-
-    #[test]
-    fn copy_move_keeps_verified_destination_and_tombstone_when_source_reappears() {
-        let root = scratch_dir("fs-io-copy-move-source-recreated-after-publication");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceRecreatedAfterPublication {
-            source: source.clone(),
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let tombstone = hooks.tombstone.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains("source was recreated"));
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert!(error.message.contains(&tombstone.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"external source");
-        assert_eq!(fs::read(&destination).unwrap(), b"captured source");
-        assert_eq!(fs::read(&tombstone).unwrap(), b"captured source");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_retains_recovery_when_the_source_cannot_be_rechecked_after_publish() {
-        let root = scratch_dir("fs-io-copy-move-source-parent-after-publish");
-        let source_parent = root.join("source-parent");
-        let relocated_parent = root.join("relocated-source-parent");
-        fs::create_dir(&source_parent).unwrap();
-        let source = source_parent.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceParentRenamedAfterPublication {
-            source_parent,
-            relocated_parent: relocated_parent.clone(),
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let tombstone = hooks.tombstone.unwrap();
-        let relocated_tombstone = relocated_parent.join(tombstone.file_name().unwrap());
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains("could not be checked"));
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert!(error.message.contains(&tombstone.display().to_string()));
-        assert!(!source.exists());
-        assert_eq!(fs::read(&destination).unwrap(), b"captured source");
-        assert_eq!(fs::read(&relocated_tombstone).unwrap(), b"captured source");
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_retains_recovery_when_the_published_destination_cannot_be_verified() {
-        let root = scratch_dir("fs-io-copy-move-destination-parent-after-publish");
-        let destination_parent = root.join("destination-parent");
-        let relocated_parent = root.join("relocated-destination-parent");
-        fs::create_dir(&destination_parent).unwrap();
-        let source = root.join("source");
-        let destination = destination_parent.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = DestinationParentRenamedAfterPublication {
-            destination_parent,
-            relocated_parent: relocated_parent.clone(),
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let tombstone = hooks.tombstone.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(
-            error
-                .message
-                .contains("could not be verified to identify the copied bytes")
-        );
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert!(error.message.contains(&tombstone.display().to_string()));
-        assert!(!source.exists());
-        assert_eq!(
-            fs::read(relocated_parent.join("destination")).unwrap(),
-            b"captured source"
-        );
-        assert_eq!(fs::read(&tombstone).unwrap(), b"captured source");
-    }
-
-    /// A destination that appears after the pre-stage absence check makes
-    /// the no-replace publish refuse. Once the staged source is restored and
-    /// the temporary removed nothing of the move remains, so the caller gets
-    /// the same already-exists error the pre-stage check gives, not a
-    /// "paths may have changed" recovery report.
-    #[test]
-    fn copy_move_reports_a_destination_created_before_publish_as_already_existing() {
-        let root = scratch_dir("fs-io-copy-move-source-stage-destination-swap");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = DestinationSwapDuringSourceStage {
-            destination: destination.clone(),
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let expected = destination_exists_error(&destination);
-        assert_eq!(
-            (&error.message, &error.details),
-            (&expected.message, &expected.details),
-            "expected the already-exists error | received: {error:?}"
-        );
-        let tombstone = hooks.tombstone.unwrap();
-        assert_eq!(fs::read(&source).unwrap(), b"captured source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-        assert!(!tombstone.exists());
-        let mut left: Vec<_> = fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            ["destination", "source"],
-            "expected only the restored source and the external destination | received: {left:?}"
-        );
-    }
-
-    #[test]
-    fn copy_move_preserves_staged_and_copied_recovery_when_source_is_recreated() {
-        let root = scratch_dir("fs-io-copy-move-source-recreated-before-restore");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceRecreatedBeforeRestore {
-            source: source.clone(),
-            destination: destination.clone(),
-            temporary: None,
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        let tombstone = hooks.tombstone.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert!(error.message.contains(&tombstone.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"external source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-        assert_eq!(fs::read(&temporary).unwrap(), b"captured source");
-        assert_eq!(fs::read(&tombstone).unwrap(), b"captured source");
-    }
-
-    #[test]
-    fn copy_move_reports_a_source_swap_after_restore_without_claiming_a_tombstone() {
-        let root = scratch_dir("fs-io-copy-move-source-swap-after-restore");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceSwapAfterRestore {
-            destination: destination.clone(),
-            temporary: None,
-            tombstone: None,
-        };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        let tombstone = hooks.tombstone.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains("committed source restoration"));
-        assert!(error.message.contains(&source.display().to_string()));
-        assert!(error.message.contains(&destination.display().to_string()));
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert!(!error.message.contains(&tombstone.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"external source");
-        assert_eq!(fs::read(&destination).unwrap(), b"external destination");
-        assert_eq!(fs::read(&temporary).unwrap(), b"captured source");
-        assert!(!tombstone.exists());
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn copy_move_retains_a_captured_temporary_when_the_source_changes_before_staging() {
-        let root = scratch_dir("fs-io-copy-move-source-swap");
-        let source = root.join("source");
-        let destination = root.join("destination");
-        fs::write(&source, b"captured source").unwrap();
-        let policy = copy_fallback_policy(&root);
-        let mut hooks = SourceSwapBeforeStage { temporary: None };
-
-        let error =
-            copy_move_no_overwrite_bound_with_hooks(&policy, &source, &destination, &mut hooks)
-                .unwrap_err();
-
-        let temporary = hooks.temporary.unwrap();
-        assert_eq!(error.details.unwrap()["pathsMayHaveChanged"], true);
-        assert!(error.message.contains(&temporary.display().to_string()));
-        assert_eq!(fs::read(&source).unwrap(), b"external source");
-        assert!(!destination.exists());
-        assert_eq!(fs::read(&temporary).unwrap(), b"captured source");
     }
 
     /// `std::fs` drops the dots and spaces that end a Windows name. A file
@@ -5879,6 +4201,147 @@ mod tests {
             assert_eq!(detail_flag(&error, "alreadyExists"), Some(true), "{label}");
             assert_eq!(fs::read(&from).unwrap(), b"second", "{label}");
             assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+        }
+    }
+
+    const RECORDED_ACROSS_DEVICES: NoReplacePublication = NoReplacePublication {
+        rename: |_, _, _, _, _| Err(std::io::ErrorKind::CrossesDevices.into()),
+        ..RECORDED
+    };
+
+    /// The file systems that make a move copy the file.
+    const COPYING: [(&str, NoReplacePublication); 2] = [
+        ("across devices", RECORDED_ACROSS_DEVICES),
+        ("no rename or link", RECORDED_WITHOUT_NO_REPLACE),
+    ];
+
+    /// Moves `from` to `to` by copying, with `after_copy` run once the copy has
+    /// its name and the source is still there.
+    fn move_copied(
+        policy: &CompiledPolicy,
+        publication: &NoReplacePublication,
+        [from, to]: [&Path; 2],
+        after_copy: impl FnOnce(),
+    ) -> Result<String, RemoteError> {
+        move_no_overwrite_bound_with_hooks(policy, from, to, None, publication, || {}, after_copy)
+    }
+
+    #[test]
+    fn a_move_that_has_to_copy_keeps_content_and_mode_and_never_overwrites() {
+        let root = scratch_dir("fs-move-by-copy");
+        for (kind, publication) in COPYING {
+            for (lane, policy) in write_policies(&root) {
+                let label = format!("{kind}, {lane}");
+                let directory = root.join(&label);
+                fs::create_dir(&directory).unwrap();
+                let [from, to] = ["from", "to"].map(|name| directory.join(name));
+                fs::write(&from, b"content").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
+                }
+                let permissions = fs::metadata(&from).unwrap().permissions();
+
+                let hash = move_copied(&policy, &publication, [&from, &to], || {})
+                    .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+                assert_eq!(hash, sha256_hex(b"content"), "{label}");
+                assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+                assert_eq!(
+                    fs::metadata(&to).unwrap().permissions(),
+                    permissions,
+                    "{label}"
+                );
+                assert_eq!(entry_names(&directory), ["to"], "{label}");
+
+                fs::write(&from, b"second").unwrap();
+                let error = move_copied(&policy, &publication, [&from, &to], || {})
+                    .expect_err("a taken name is never replaced");
+                assert_eq!(detail_flag(&error, "alreadyExists"), Some(true), "{label}");
+                assert_eq!(fs::read(&from).unwrap(), b"second", "{label}");
+                assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+                assert_eq!(entry_names(&directory), ["from", "to"], "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_move_that_has_to_copy_keeps_whatever_was_saved_meanwhile() {
+        for (label, publication) in COPYING {
+            for saved_destination in [None, Some(b"saved destination".as_slice())] {
+                let root = scratch_dir("fs-move-by-copy-saved");
+                let [from, to] = ["from", "to"].map(|name| root.join(name));
+                fs::write(&from, b"content").unwrap();
+                let save = || {
+                    fs::write(&from, b"saved source").unwrap();
+                    if let Some(content) = saved_destination {
+                        fs::write(&to, content).unwrap();
+                    }
+                };
+                let error = move_copied(&unrestricted(), &publication, [&from, &to], save)
+                    .expect_err("a source that changed is not removed");
+                assert_eq!(
+                    detail_flag(&error, "pathsMayHaveChanged"),
+                    Some(true),
+                    "{label}"
+                );
+                for path in [&from, &to] {
+                    assert!(
+                        error.message.contains(&path.display().to_string()),
+                        "{label}: expected {} named | received: {}",
+                        path.display(),
+                        error.message
+                    );
+                }
+                assert_eq!(fs::read(&from).unwrap(), b"saved source", "{label}");
+                let kept = saved_destination.unwrap_or(b"content");
+                assert_eq!(fs::read(&to).unwrap(), kept, "{label}");
+                assert_eq!(entry_names(&root), ["from", "to"], "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_move_that_has_to_copy_is_done_when_the_source_is_already_gone() {
+        for (label, publication) in COPYING {
+            let root = scratch_dir("fs-move-by-copy-gone");
+            let [from, to] = ["from", "to"].map(|name| root.join(name));
+            fs::write(&from, b"content").unwrap();
+            let remove = || fs::remove_file(&from).unwrap();
+            let hash = move_copied(&unrestricted(), &publication, [&from, &to], remove);
+            assert_eq!(hash.ok(), Some(sha256_hex(b"content")), "{label}");
+            assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_move_that_has_to_copy_leaves_no_copy_when_the_source_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        for (label, publication) in COPYING {
+            let root = scratch_dir("fs-move-by-copy-read-only");
+            let locked = root.join("locked");
+            fs::create_dir(&locked).unwrap();
+            let [from, to] = [locked.join("from"), root.join("to")];
+            fs::write(&from, b"content").unwrap();
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+            let result = move_copied(&unrestricted(), &publication, [&from, &to], || {});
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+
+            let error = result.expect_err("a read-only directory keeps its files");
+            assert!(
+                error.message.contains("Both paths were left unchanged")
+                    && error.message.contains("Permission denied"),
+                "{label}: received {}",
+                error.message
+            );
+            assert_eq!(fs::read(&from).unwrap(), b"content", "{label}");
+            assert_eq!(entry_names(&root), ["locked"], "{label}");
         }
     }
 
