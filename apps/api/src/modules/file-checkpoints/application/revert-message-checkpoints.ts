@@ -27,7 +27,7 @@ import {
 } from '../infrastructure/checkpoint-blob-store';
 import {
   listActiveCheckpointsForMessage,
-  markMessageCheckpointsReverted,
+  markCheckpointsReverted,
 } from '../infrastructure/checkpoint-repository';
 import { listUncheckpointedSourcesForMessage } from '../infrastructure/uncheckpointed-source-repository';
 
@@ -103,7 +103,7 @@ export async function revertMessageFileCheckpoints(
     );
   }
 
-  await markMessageCheckpointsReverted(db, chatId, messageId, Date.now());
+  await markCheckpointsReverted(db, rows, Date.now());
   return { ...result, uncheckpointedSources };
 }
 

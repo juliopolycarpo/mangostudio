@@ -25,6 +25,10 @@ import {
   checkpointBlobSize,
   hashCheckpointBytes,
 } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
+import {
+  listActiveCheckpointsForMessage,
+  markCheckpointsReverted,
+} from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
 import { executeApplyPatch } from '../../../../src/services/tools/builtin/apply-patch';
 import { executeCreateFile } from '../../../../src/services/tools/builtin/create-file';
 import { executeDeleteFile } from '../../../../src/services/tools/builtin/delete-file';
@@ -262,6 +266,37 @@ describe('revertMessageFileCheckpoints', () => {
   });
 });
 
+/** A retried tool call writes for its message again, after or during a revert. */
+describe('a write for a message that was reverted', () => {
+  it('can be reverted to what the user had in the file', async () => {
+    const path = await seedAndRead('notes.md', 'original\n');
+    await executeWriteFile({ path, content: 'from the turn\n' }, turnContext());
+    await revert();
+
+    await seedAndRead('notes.md', 'my own work\n');
+    await executeWriteFile({ path, content: 'from the retry\n' }, turnContext());
+
+    expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
+    expect(await readText(path)).toBe('my own work\n');
+  });
+
+  it('stays revertable when it lands before the revert has marked its rows', async () => {
+    const undone = join(tempDir, 'undone.txt');
+    const rewritten = join(tempDir, 'rewritten.txt');
+    const added = join(tempDir, 'added.txt');
+    await executeCreateFile({ path: undone, content: 'turn\n' }, turnContext());
+    await executeCreateFile({ path: rewritten, content: 'turn\n' }, turnContext());
+    const undoneRows = await listActiveCheckpointsForMessage(getDb(), chat.id, messageId);
+
+    await executeWriteFile({ path: rewritten, content: 'retry\n' }, turnContext());
+    await executeCreateFile({ path: added, content: 'retry\n' }, turnContext());
+    await markCheckpointsReverted(getDb(), undoneRows, Date.now());
+
+    const active = await listActiveCheckpointsForMessage(getDb(), chat.id, messageId);
+    expect(active.map(({ path }) => path)).toEqual([rewritten, added]);
+  });
+});
+
 /**
  * Reverting restores files and then marks the rows. Nothing makes those two
  * writes one unit, so the bookkeeping half can fail on its own and leave a
@@ -270,7 +305,7 @@ describe('revertMessageFileCheckpoints', () => {
  * changed by someone else.
  */
 describe('revert retried after its bookkeeping write did not land', () => {
-  /** Exactly what a failed markMessageCheckpointsReverted leaves behind. */
+  /** Exactly what a failed markCheckpointsReverted leaves behind. */
   async function reopenRevertedRows(): Promise<void> {
     await getDb()
       .updateTable('file_checkpoints')
