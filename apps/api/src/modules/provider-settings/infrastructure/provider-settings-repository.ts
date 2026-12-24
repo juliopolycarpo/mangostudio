@@ -7,7 +7,6 @@ import { safeJsonParse } from '../../../lib/safe-parse';
 import {
   isProviderType,
   normalizeProviderRuntimeSettings,
-  type ResolvedProviderSettings,
 } from '../../../services/providers/core/provider-settings-policy';
 import { generateId } from '../../../utils/id';
 
@@ -15,7 +14,7 @@ export async function getProviderSettings(
   db: Kysely<Database>,
   userId: string,
   provider: ProviderType
-): Promise<ResolvedProviderSettings> {
+): Promise<ProviderRuntimeSettings> {
   const row = await db
     .selectFrom('user_provider_settings')
     .select(['settingsJson'])
@@ -76,7 +75,7 @@ export async function upsertProviderSettings(
 function parseSettingsRow(
   provider: ProviderType,
   row: Pick<UserProviderSettingsSelect, 'settingsJson'> | undefined
-): ResolvedProviderSettings {
+): ProviderRuntimeSettings {
   const parsed = safeJsonParse(row?.settingsJson);
   return normalizeProviderRuntimeSettings(provider, parsed ?? undefined);
 }

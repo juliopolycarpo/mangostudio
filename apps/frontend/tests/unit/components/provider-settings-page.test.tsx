@@ -48,6 +48,7 @@ const DEEPSEEK_DESCRIPTOR = {
     thinkingEnabled: true,
     reasoningEffort: 'high',
     maxToolIterations: 15,
+    providerCompactionEnabled: true,
   },
   deprecated: false,
 };

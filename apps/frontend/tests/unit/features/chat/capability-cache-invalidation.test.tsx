@@ -224,6 +224,7 @@ describe('capability cache invalidation', () => {
           thinkingEnabled: false,
           reasoningEffort: 'high',
           maxToolIterations: 15,
+          providerCompactionEnabled: true,
         },
         runtimeAvailable: true,
       },

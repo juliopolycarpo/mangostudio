@@ -7,6 +7,7 @@ import {
   DEPRECATED_PROVIDERS,
   isDeprecatedModelId,
   isDeprecatedProvider,
+  ProviderRuntimeSettingsSchema,
   ProviderSettingsDescriptorSchema,
   ReasoningEffortSchema,
   UpdateProviderRuntimeSettingsBodySchema,
@@ -67,6 +68,49 @@ describe('provider settings contracts', () => {
     ).toBe(false);
   });
 
+  it('requires in the response only the fields the hub always fills', () => {
+    const settings: Record<string, unknown> = {
+      provider: 'openai',
+      thinkingEnabled: true,
+      reasoningEffort: 'high',
+      maxOutputTokens: 4_096,
+      maxToolIterations: 10,
+      providerCompactionEnabled: true,
+      promptCachePreference: 'auto',
+      parallelToolCallsEnabled: true,
+    };
+    const required = Object.keys(settings).filter((field) => {
+      const { [field]: _omitted, ...rest } = settings;
+      return !Value.Check(ProviderRuntimeSettingsSchema, rest);
+    });
+
+    expect(Value.Check(ProviderRuntimeSettingsSchema, settings)).toBe(true);
+    expect(required).toEqual([
+      'provider',
+      'thinkingEnabled',
+      'reasoningEffort',
+      'maxToolIterations',
+      'providerCompactionEnabled',
+    ]);
+  });
+
+  it('requires no field in an update, and checks each one it is given', () => {
+    const invalidUpdates = [
+      { thinkingEnabled: 'on' },
+      { reasoningEffort: 'extreme' },
+      { maxOutputTokens: 1_000_001 },
+      { maxToolIterations: 1.5 },
+      { providerCompactionEnabled: 1 },
+      { promptCachePreference: 'always' },
+      { parallelToolCallsEnabled: null },
+    ];
+
+    expect(Value.Check(UpdateProviderRuntimeSettingsBodySchema, {})).toBe(true);
+    expect(
+      invalidUpdates.filter((body) => Value.Check(UpdateProviderRuntimeSettingsBodySchema, body))
+    ).toEqual([]);
+  });
+
   it('validates a provider descriptor response shape', () => {
     const descriptor = {
       provider: 'openai',
@@ -89,6 +133,7 @@ describe('provider settings contracts', () => {
         thinkingEnabled: true,
         reasoningEffort: 'xhigh',
         maxToolIterations: 10,
+        providerCompactionEnabled: true,
       },
       deprecated: false,
     };
@@ -129,6 +174,7 @@ describe('provider settings contracts', () => {
           thinkingEnabled: true,
           reasoningEffort: 'medium',
           maxToolIterations: 10,
+          providerCompactionEnabled: true,
         },
         deprecated: true,
       })
@@ -157,6 +203,7 @@ describe('provider settings contracts', () => {
           thinkingEnabled: true,
           reasoningEffort: 'medium',
           maxToolIterations: 10,
+          providerCompactionEnabled: true,
         },
       })
     ).toBe(false);

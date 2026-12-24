@@ -10,10 +10,7 @@ import {
   listMcpBridgeServers,
   type McpBridgeServerSnapshot,
 } from '../../../services/mcp/tool-bridge';
-import {
-  mergeProviderRuntimeSettings,
-  type ResolvedProviderSettings,
-} from '../../../services/providers/core/provider-settings-policy';
+import { mergeProviderRuntimeSettings } from '../../../services/providers/core/provider-settings-policy';
 import type { ToolDefinition } from '../../../services/providers/types';
 import { getAllTools } from '../../../services/tools';
 import type { EffectiveToolSettings } from '../../../services/tools/types';
@@ -33,7 +30,7 @@ export interface ResolvedAgentRuntime {
   readonly toolDefinitions: ReadonlyArray<ToolDefinition>;
   readonly allowedToolNames: ReadonlySet<string>;
   readonly toolSettingsByName: ReadonlyMap<string, EffectiveToolSettings>;
-  readonly runtimeSettings: ResolvedProviderSettings;
+  readonly runtimeSettings: ProviderRuntimeSettings;
   readonly runtimeHash: string;
   /** Every considered tool with its rejection reason — the inspector's input. */
   readonly toolCandidates: ReadonlyArray<ToolCapabilityCandidate>;

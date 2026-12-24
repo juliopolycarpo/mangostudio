@@ -73,30 +73,35 @@ export const ReasoningPolicySchema = Type.Object({
   reasoningWithToolsSupported: Type.Boolean(),
 });
 
+const ProviderSettingsFieldsSchema = {
+  thinkingEnabled: Type.Boolean(),
+  reasoningEffort: ReasoningEffortSchema,
+  maxOutputTokens: Type.Integer({ minimum: 1, maximum: 1_000_000 }),
+  maxToolIterations: Type.Integer({
+    minimum: MAX_TOOL_ITERATIONS_MIN,
+    maximum: MAX_TOOL_ITERATIONS_MAX,
+  }),
+  providerCompactionEnabled: Type.Boolean(),
+  promptCachePreference: PromptCachePreferenceSchema,
+  parallelToolCallsEnabled: Type.Boolean(),
+};
+
+/**
+ * One provider's settings as the hub resolves them. A field is optional only
+ * when its absence says something: no limit or preference was chosen, or the
+ * provider has none.
+ */
 export const ProviderRuntimeSettingsSchema = Type.Object({
   provider: ProviderTypeSchema,
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxOutputTokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  providerCompactionEnabled: Type.Optional(Type.Boolean()),
-  promptCachePreference: Type.Optional(PromptCachePreferenceSchema),
-  parallelToolCallsEnabled: Type.Optional(Type.Boolean()),
+  ...ProviderSettingsFieldsSchema,
+  maxOutputTokens: Type.Optional(ProviderSettingsFieldsSchema.maxOutputTokens),
+  promptCachePreference: Type.Optional(ProviderSettingsFieldsSchema.promptCachePreference),
+  parallelToolCallsEnabled: Type.Optional(ProviderSettingsFieldsSchema.parallelToolCallsEnabled),
 });
 
-export const UpdateProviderRuntimeSettingsBodySchema = Type.Object({
-  thinkingEnabled: Type.Optional(Type.Boolean()),
-  reasoningEffort: Type.Optional(ReasoningEffortSchema),
-  maxOutputTokens: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
-  maxToolIterations: Type.Optional(
-    Type.Integer({ minimum: MAX_TOOL_ITERATIONS_MIN, maximum: MAX_TOOL_ITERATIONS_MAX })
-  ),
-  providerCompactionEnabled: Type.Optional(Type.Boolean()),
-  promptCachePreference: Type.Optional(PromptCachePreferenceSchema),
-  parallelToolCallsEnabled: Type.Optional(Type.Boolean()),
-});
+export const UpdateProviderRuntimeSettingsBodySchema = Type.Partial(
+  Type.Object(ProviderSettingsFieldsSchema)
+);
 
 export const ProviderSettingsDescriptorSchema = Type.Object({
   provider: ProviderTypeSchema,

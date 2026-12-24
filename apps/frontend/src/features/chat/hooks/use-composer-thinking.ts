@@ -1,8 +1,5 @@
 import type { AgentProfile } from '@mangostudio/shared/agents';
-import {
-  clampReasoningEffort,
-  type ProviderRuntimeSettings,
-} from '@mangostudio/shared/provider-settings';
+import { clampReasoningEffort } from '@mangostudio/shared/provider-settings';
 import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 
 import {
@@ -42,14 +39,10 @@ export function useComposerThinking(
   const { mutate: save } = useSaveProviderThinking();
   if (!provider || !descriptor?.reasoning.thinkingToggleSupported) return null;
 
-  const { reasoning } = descriptor;
-  const settings: Partial<ProviderRuntimeSettings> = descriptor.settings;
+  const { reasoning, settings } = descriptor;
   return {
-    enabled: agent?.thinkingEnabled ?? settings.thinkingEnabled ?? false,
-    effort: clampReasoningEffort(
-      agent?.reasoningEffort ?? settings.reasoningEffort ?? reasoning.defaultEffort,
-      reasoning
-    ),
+    enabled: agent?.thinkingEnabled ?? settings.thinkingEnabled,
+    effort: clampReasoningEffort(agent?.reasoningEffort ?? settings.reasoningEffort, reasoning),
     efforts: reasoning.supportedEfforts,
     enabledSetByAgent: agent?.thinkingEnabled !== undefined,
     effortSetByAgent: agent?.reasoningEffort !== undefined,

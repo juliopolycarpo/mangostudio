@@ -4,10 +4,16 @@ import {
   MAX_TOOL_ITERATIONS_DEFAULT,
   MAX_TOOL_ITERATIONS_MAX,
 } from '@mangostudio/shared/app-settings';
+import {
+  ProviderSettingsDescriptorSchema,
+  ProviderTypeSchema,
+} from '@mangostudio/shared/provider-settings';
+import Value from 'typebox/value';
 
 import {
   buildGenerationConfig,
   buildProviderSettingsDescriptor,
+  isProviderType,
   mergeProviderRuntimeSettings,
   normalizeProviderRuntimeSettings,
 } from '../../../../src/services/providers/core/provider-settings-policy';
@@ -64,6 +70,24 @@ describe('provider settings policy', () => {
     expect(
       providers.filter((provider) => normalizeProviderRuntimeSettings(provider, {}).thinkingEnabled)
     ).toEqual([]);
+  });
+
+  it('answers every provider with settings that satisfy the response contract', () => {
+    const providers = ProviderTypeSchema.anyOf.map((literal) => literal.const);
+
+    expect(
+      providers.filter(
+        (provider) =>
+          !Value.Check(ProviderSettingsDescriptorSchema, buildProviderSettingsDescriptor(provider))
+      )
+    ).toEqual([]);
+  });
+
+  it('recognizes the contract provider types and no inherited property name', () => {
+    const providers = ProviderTypeSchema.anyOf.map((literal) => literal.const);
+
+    expect(providers.filter((provider) => !isProviderType(provider))).toEqual([]);
+    expect(['', 'mistral', 'toString', '__proto__'].filter(isProviderType)).toEqual([]);
   });
 
   it('reports DeepSeek caching as its model catalog does, with nothing to choose', () => {
