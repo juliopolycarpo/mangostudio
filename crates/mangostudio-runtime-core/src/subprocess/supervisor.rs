@@ -19,18 +19,27 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::{MAX_CONCURRENT_CHILD_PROCESSES, PlatformChild, platform};
+use super::{
+    MAX_CONCURRENT_CHILD_PROCESSES, MAX_CONCURRENT_SHELL_COMMANDS, PlatformChild, platform,
+};
 use crate::blocking::run_blocking;
 
 /// The object-safe future returned by process ports.
 pub type ProcessFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The largest number of requests that may own supervisor admission state at once.
+/// The largest number of [`ProcessPool::Short`] requests that may own supervisor admission state
+/// at once.
 ///
 /// Four of these can own a child (see [`MAX_CONCURRENT_CHILD_PROCESSES`]); the
 /// remaining slots are bounded queueing. Refusing a larger burst keeps a caller
 /// from creating unbounded tasks that each retain request input and consent state.
 pub const MAX_SUPERVISED_PROCESS_REQUESTS: usize = 16;
+
+/// The same bound for [`ProcessPool::Shell`]: as many commands may queue as may run.
+const MAX_SUPERVISED_SHELL_REQUESTS: usize = 2 * MAX_CONCURRENT_SHELL_COMMANDS;
+
+/// How long a [`ProcessPool::Shell`] request queues before it is refused.
+const SHELL_QUEUE_WAIT: Duration = Duration::from_secs(60);
 
 /// The maximum outstanding stop requests for one owned process.
 ///
@@ -46,7 +55,7 @@ const MAX_PROCESS_CONTROL_COMMANDS: usize = 16;
 /// unreaped zombie group member as "still live" and polls forever, and `wait_for_job_empty` does
 /// the same for a Job whose last process cannot be terminated. Without a bound here, one wedged
 /// descendant would hold this request's [`ProcessControl::wait`] open forever *and* keep one of
-/// the [`MAX_CONCURRENT_CHILD_PROCESSES`] slots plus a blocking thread for the process lifetime.
+/// its [`ProcessPool`]'s slots plus a blocking thread for the process lifetime.
 /// A caller that asked for cleanup must not wait longer than this on top of its own budget —
 /// the same rule the pre-supervisor `REAP_TIMEOUT` enforced, with more room for the empty-group
 /// poll this cleanup additionally performs.
@@ -74,6 +83,19 @@ pub struct ProcessRequest {
     /// gh, shell, MCP, install, and probe child stays hidden; `tests/spawn_boundary.rs` keeps
     /// spawn sites from bypassing the request.
     pub hide_window: bool,
+    /// Which slots the process runs in; [`ProcessRequest::new`] picks [`ProcessPool::Short`].
+    pub pool: ProcessPool,
+}
+
+/// The slots a process competes for, and whether its deadline covers the wait for one.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProcessPool {
+    /// Git, `gh`, probes and other bounded work. The deadline includes queueing.
+    #[default]
+    Short,
+    /// Commands a user wrote. The deadline starts when a slot is free; the queue has its own
+    /// bound, and running out of it is [`ProcessStartError::LimitExceeded`].
+    Shell,
 }
 
 impl ProcessRequest {
@@ -102,6 +124,7 @@ impl ProcessRequest {
             budget: ProcessBudget::new(Duration::from_secs(5), 64 * 1024, 64 * 1024),
             output_tap: None,
             hide_window: true,
+            pool: ProcessPool::Short,
         }
     }
 
@@ -198,7 +221,8 @@ pub enum ProcessStdin {
 /// Deadline and per-stream capture limits for one process.
 #[derive(Clone, Copy, Debug)]
 pub struct ProcessBudget {
-    /// Total time from admission queueing through terminal cleanup.
+    /// Total time through terminal cleanup, from the request for [`ProcessPool::Short`] and from
+    /// the free slot for [`ProcessPool::Shell`].
     pub deadline: Duration,
     /// Retained stdout bytes; excess is drained and marked truncated.
     pub max_stdout_bytes: usize,
@@ -260,7 +284,7 @@ pub enum ProcessStartError {
     SpawnFailed(io::Error),
     /// The supervisor worker stopped before reporting a start result.
     SupervisorUnavailable,
-    /// Every running and bounded-queue admission slot is occupied.
+    /// The request's pool is full: its queue has no room, or a shell command queued too long.
     LimitExceeded,
 }
 
@@ -293,7 +317,8 @@ impl ProcessSpawner for DefaultProcessSpawner {
         check: Arc<dyn LaunchCheck>,
         cancel: CancellationToken,
     ) -> ProcessFuture<'_, Result<ProcessControl, ProcessStartError>> {
-        let admission = match Arc::clone(admission_pool()).try_acquire_owned() {
+        let slots = process_slots(request.pool);
+        let admission = match Arc::clone(&slots.admission).try_acquire_owned() {
             Ok(admission) => admission,
             Err(_) => return Box::pin(async { Err(ProcessStartError::LimitExceeded) }),
         };
@@ -367,7 +392,7 @@ pub struct ProcessTerminal {
     pub cause: ProcessTerminalCause,
     /// Direct-child exit status when waiting succeeded.
     pub exit: Option<ProcessExit>,
-    /// Time from request start to final cleanup.
+    /// Time to final cleanup, measured from where [`ProcessBudget::deadline`] starts.
     pub elapsed: Duration,
     /// Captured stdout.
     pub stdout: ProcessCapture,
@@ -561,25 +586,48 @@ impl StopRequest {
     }
 }
 
-fn process_pool() -> &'static Arc<Semaphore> {
-    static POOL: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    POOL.get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_CHILD_PROCESSES)))
+/// The process-wide permits of one [`ProcessPool`].
+struct ProcessSlots {
+    /// Held from the request to its terminal record; refuses a burst the queue cannot hold.
+    admission: Arc<Semaphore>,
+    /// Held while a child may exist.
+    running: Arc<Semaphore>,
 }
 
-fn admission_pool() -> &'static Arc<Semaphore> {
-    static POOL: OnceLock<Arc<Semaphore>> = OnceLock::new();
-    POOL.get_or_init(|| Arc::new(Semaphore::new(MAX_SUPERVISED_PROCESS_REQUESTS)))
+impl ProcessSlots {
+    fn new(admitted: usize, running: usize) -> Self {
+        Self {
+            admission: Arc::new(Semaphore::new(admitted)),
+            running: Arc::new(Semaphore::new(running)),
+        }
+    }
+}
+
+fn process_slots(pool: ProcessPool) -> &'static ProcessSlots {
+    static SHORT: OnceLock<ProcessSlots> = OnceLock::new();
+    static SHELL: OnceLock<ProcessSlots> = OnceLock::new();
+    match pool {
+        ProcessPool::Short => SHORT.get_or_init(|| {
+            ProcessSlots::new(
+                MAX_SUPERVISED_PROCESS_REQUESTS,
+                MAX_CONCURRENT_CHILD_PROCESSES,
+            )
+        }),
+        ProcessPool::Shell => SHELL.get_or_init(|| {
+            ProcessSlots::new(MAX_SUPERVISED_SHELL_REQUESTS, MAX_CONCURRENT_SHELL_COMMANDS)
+        }),
+    }
 }
 
 async fn supervise_start(
     mut request: ProcessRequest,
     check: Arc<dyn LaunchCheck>,
     cancel: CancellationToken,
-    started: Instant,
+    mut started: Instant,
     result_tx: oneshot::Sender<Result<ProcessControl, ProcessStartError>>,
     admission: tokio::sync::OwnedSemaphorePermit,
 ) {
-    let Some(deadline) = started.checked_add(request.budget.deadline) else {
+    let Some(mut deadline) = started.checked_add(request.budget.deadline) else {
         let error = io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
@@ -590,18 +638,27 @@ async fn supervise_start(
         let _ = result_tx.send(Err(ProcessStartError::SpawnFailed(error)));
         return;
     };
+    let (queue_deadline, queue_expired) = match request.pool {
+        ProcessPool::Short => (deadline, ProcessStartError::TimedOutBeforeStart),
+        ProcessPool::Shell => (started + SHELL_QUEUE_WAIT, ProcessStartError::LimitExceeded),
+    };
     let permit = tokio::select! {
         biased;
         () = cancel.cancelled() => {
             let _ = result_tx.send(Err(ProcessStartError::CancelledBeforeStart));
             return;
         }
-        () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
-            let _ = result_tx.send(Err(ProcessStartError::TimedOutBeforeStart));
+        () = tokio::time::sleep_until(tokio::time::Instant::from_std(queue_deadline)) => {
+            let _ = result_tx.send(Err(queue_expired));
             return;
         }
-        permit = Arc::clone(process_pool()).acquire_owned() => permit.expect("the process pool is never closed"),
+        permit = Arc::clone(&process_slots(request.pool).running).acquire_owned() => permit.expect("the process pool is never closed"),
     };
+    if request.pool == ProcessPool::Shell {
+        let queued = started.elapsed();
+        started += queued;
+        deadline = deadline.checked_add(queued).unwrap_or(deadline);
+    }
 
     let budget = request.budget;
     let output_tap = request.output_tap.take();
@@ -1085,7 +1142,7 @@ impl ProcessCapture {
 ///
 /// The kept buffer grows with the output a child actually produced instead of being allocated
 /// at the cap: `shell.run` asks for 8 MiB per stream, which a cap-sized allocation would hold
-/// for the whole call on every invocation — both streams, four children at a time — however
+/// for the whole call on every invocation — both streams, every running shell — however
 /// little the child printed.
 #[cfg(test)]
 async fn read_capped<R>(reader: R, max_bytes: usize, stop: CancellationToken) -> ProcessCapture
@@ -1568,9 +1625,11 @@ mod tests {
 
     use super::{
         AlwaysAllow, DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessCapture,
-        ProcessControl, ProcessRequest, ProcessSpawner, ProcessStartError, ProcessStdin,
-        ProcessTerminal, ProcessTerminalCause, wait_for_terminal, watch,
+        ProcessControl, ProcessPool, ProcessRequest, ProcessSpawner, ProcessStartError,
+        ProcessStdin, ProcessTerminal, ProcessTerminalCause, process_slots, wait_for_terminal,
+        watch,
     };
+    use crate::subprocess::MAX_CONCURRENT_SHELL_COMMANDS;
     use crate::test_support::scratch_dir;
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -1757,6 +1816,65 @@ mod tests {
             }
             other => panic!("expected an invalid deadline error, got {other:?}"),
         }
+    }
+
+    /// Occupies every running slot of the shell pool until the permit is dropped.
+    async fn hold_every_shell_slot() -> tokio::sync::SemaphorePermit<'static> {
+        process_slots(ProcessPool::Shell)
+            .running
+            .acquire_many(MAX_CONCURRENT_SHELL_COMMANDS as u32)
+            .await
+            .expect("the shell pool is never closed")
+    }
+
+    /// The clock is paused, so the minute in the queue passes as soon as nothing else can run.
+    #[tokio::test(start_paused = true)]
+    async fn a_shell_request_leaves_a_full_queue_after_its_own_bound() {
+        let _guard = process_test_guard().await;
+        let _slots = hold_every_shell_slot().await;
+        let mut shell = request(PathBuf::from("/bin/true"));
+        shell.pool = ProcessPool::Shell;
+
+        let error = DefaultProcessSpawner
+            .start(shell, Arc::new(PanicIfCalled), CancellationToken::new())
+            .await
+            .expect_err("no slot is ever free");
+
+        assert!(
+            matches!(error, ProcessStartError::LimitExceeded),
+            "expected LimitExceeded from a full shell queue | received {error:?}"
+        );
+    }
+
+    /// The hold outlasts the whole budget, so a deadline that included it could not start.
+    #[tokio::test]
+    async fn a_shell_budget_starts_when_a_slot_is_free() {
+        let _guard = process_test_guard().await;
+        let slots = hold_every_shell_slot().await;
+        let deadline = Duration::from_secs(3);
+        let mut shell = ProcessRequest::new("/bin/sh", ["-c".to_string(), "exit 0".to_string()])
+            .with_budget(ProcessBudget::new(deadline, 1_024, 1_024));
+        shell.pool = ProcessPool::Shell;
+        let start = tokio::spawn(DefaultProcessSpawner.start(
+            shell,
+            Arc::new(AlwaysAllow),
+            CancellationToken::new(),
+        ));
+
+        tokio::time::sleep(deadline + Duration::from_millis(100)).await;
+        drop(slots);
+        let terminal = start
+            .await
+            .unwrap()
+            .expect("expected the queued command to start | received a start error")
+            .wait()
+            .await;
+
+        assert_eq!(
+            terminal.cause,
+            ProcessTerminalCause::Exited,
+            "expected the command to run to its end | received {terminal:?}"
+        );
     }
 
     #[tokio::test]

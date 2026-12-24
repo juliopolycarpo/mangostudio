@@ -19,8 +19,8 @@ use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::source::ConsentSource;
 use mangostudio_runtime_core::registry::Registry;
 use mangostudio_runtime_core::subprocess::{
-    DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessRequest, ProcessSpawner,
-    ProcessStartError, ProcessTerminal, ProcessTerminalCause,
+    DefaultProcessSpawner, LaunchCheck, MAX_CONCURRENT_SHELL_COMMANDS, ProcessBudget, ProcessPool,
+    ProcessRequest, ProcessSpawner, ProcessStartError, ProcessTerminal, ProcessTerminalCause,
 };
 use mangostudio_runtime_core::tool_argument::invalid_argument;
 
@@ -280,6 +280,7 @@ fn prepare_shell(
         vec!["-c", &params.command]
     };
     let mut request = ProcessRequest::new(program, args);
+    request.pool = ProcessPool::Shell;
     request.cwd = shell_cwd(params.cwd.as_deref(), &host.home_dir)?;
     let env = toolchain::build(
         host,
@@ -405,6 +406,13 @@ fn refusal(method: &str, message: &str) -> RemoteError {
 fn start_error(method: &str, args: &[String], error: ProcessStartError) -> RemoteError {
     let (message, aborted): (String, bool) = match error {
         ProcessStartError::LaunchDenied(error) => return error,
+        ProcessStartError::LimitExceeded if method == "shell.run" => (
+            format!(
+                "The command did not run: {MAX_CONCURRENT_SHELL_COMMANDS} shell commands are \
+                 already running on this machine. Try again when one of them finishes."
+            ),
+            false,
+        ),
         ProcessStartError::LimitExceeded => ("Process admission limit exceeded.".into(), false),
         ProcessStartError::CancelledBeforeStart => ("Command aborted before launch.".into(), true),
         ProcessStartError::TimedOutBeforeStart => {

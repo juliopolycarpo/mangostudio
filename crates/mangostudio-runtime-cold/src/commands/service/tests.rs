@@ -587,6 +587,83 @@ async fn admitted_mutation_finishes_after_the_caller_cancels() {
     assert_eq!(result["exitCode"], 0);
 }
 
+/// Git shares no slot with the shell commands of the same machine, which may run for minutes.
+#[cfg(unix)]
+#[tokio::test]
+async fn git_runs_while_every_shell_slot_is_taken() {
+    let home = scratch_dir("commands-shell-slots");
+    let release = home.join("release");
+    let service = Arc::new(Service {
+        consent: Arc::new(ConsentSource::new(RuntimeSlot::Host, home.to_path_buf())),
+        spawner: Arc::new(DefaultProcessSpawner),
+    });
+    let shells: Vec<_> = (0..MAX_CONCURRENT_SHELL_COMMANDS)
+        .map(|index| {
+            let service = Arc::clone(&service);
+            let params = json!({
+                "kind": "bash",
+                "command": format!("> ready-{index}; while [ ! -f release ]; do sleep 0.05; done"),
+                "cwd": home.path(),
+                "timeoutMs": 120_000,
+                "maxOutputBytes": 1_024,
+            });
+            tokio::spawn(async move {
+                service
+                    .run("shell.run", params, CancellationToken::new(), 100_000)
+                    .await
+            })
+        })
+        .collect();
+    let running = || {
+        (0..MAX_CONCURRENT_SHELL_COMMANDS)
+            .filter(|index| home.join(format!("ready-{index}")).exists())
+            .count()
+    };
+    let all_running = tokio::time::timeout(Duration::from_secs(20), async {
+        while running() < MAX_CONCURRENT_SHELL_COMMANDS {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok();
+    let started = running();
+
+    let git = service
+        .run(
+            "git.exec",
+            json!({"args":["--version"],"cwd":home.path()}),
+            CancellationToken::new(),
+            100_000,
+        )
+        .await;
+    std::fs::write(&release, "release").unwrap();
+    for shell in shells {
+        let result = shell.await.unwrap().expect("a released shell succeeds");
+        assert_eq!(result["exitCode"], 0, "expected exit 0 | received {result}");
+    }
+
+    let git = git.unwrap_or_else(|error| {
+        panic!(
+            "expected git to run beside {started} shell commands | received: {}",
+            error.message
+        )
+    });
+    assert_eq!(git["exitCode"], 0, "expected exit 0 | received {git}");
+    assert!(
+        all_running,
+        "expected {MAX_CONCURRENT_SHELL_COMMANDS} shell commands at once | received {started}"
+    );
+}
+
+#[test]
+fn a_full_shell_queue_says_the_command_did_not_run() {
+    assert_eq!(
+        start_error("shell.run", &[], ProcessStartError::LimitExceeded).message,
+        "The command did not run: 16 shell commands are already running on this machine. Try \
+         again when one of them finishes."
+    );
+}
+
 #[test]
 fn windows_forced_shell_exit_matches_bun_without_rewriting_natural_exits() {
     let mut observed = terminal(1);

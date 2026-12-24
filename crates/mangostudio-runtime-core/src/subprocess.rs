@@ -170,12 +170,12 @@ pub use supervisor::PendingSettler;
 pub use supervisor::{
     AlwaysAllow, DefaultProcessSpawner, LaunchCheck, LaunchCheckError,
     MAX_SUPERVISED_PROCESS_REQUESTS, ProcessBudget, ProcessCapture, ProcessControl, ProcessExit,
-    ProcessFuture, ProcessOutputChunk, ProcessOutputTap, ProcessRequest, ProcessSignal,
-    ProcessSpawner, ProcessStartError, ProcessStdin, ProcessStop, ProcessStream, ProcessTerminal,
-    ProcessTerminalCause,
+    ProcessFuture, ProcessOutputChunk, ProcessOutputTap, ProcessPool, ProcessRequest,
+    ProcessSignal, ProcessSpawner, ProcessStartError, ProcessStdin, ProcessStop, ProcessStream,
+    ProcessTerminal, ProcessTerminalCause,
 };
 
-/// How many children this process runs at once, across every caller.
+/// How many [`ProcessPool::Short`] children this process runs at once, across every caller.
 ///
 /// A `--version` probe (this module's first user, in `health`) is
 /// cheap and short-lived, but nothing stops a future caller from asking for
@@ -186,6 +186,12 @@ pub use supervisor::{
 /// (unlike a bound of 1, which would serialise unrelated calls through a
 /// single child slot for no shared resource this module actually owns).
 pub const MAX_CONCURRENT_CHILD_PROCESSES: usize = 4;
+
+/// How many [`ProcessPool::Shell`] children this process runs at once.
+///
+/// A shell command may run for ten minutes and mostly waits on something else, so its pool is
+/// larger than the short one and separate from it: long commands never hold a slot Git needs.
+pub const MAX_CONCURRENT_SHELL_COMMANDS: usize = 16;
 
 /// The bounds one [`run_bounded_child`] call enforces.
 #[derive(Debug, Clone, Copy)]
