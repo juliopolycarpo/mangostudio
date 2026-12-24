@@ -61,6 +61,14 @@ const MAX_PROCESS_CONTROL_COMMANDS: usize = 16;
 /// poll this cleanup additionally performs.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a cancelled or timed-out tree has between SIGTERM and SIGKILL.
+///
+/// Git removes its `index.lock` on SIGTERM and cannot on SIGKILL, after which every later write to
+/// that repository is refused. The grace adds to the deadline, and fits the five seconds a closing
+/// session gives its handlers, so it also holds when the runtime shuts down. Windows Job children
+/// have no such signal and are terminated at once.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+
 /// Exact launch configuration for one process.
 #[derive(Clone, Debug)]
 pub struct ProcessRequest {
@@ -493,12 +501,13 @@ impl ProcessControl {
         self.request_stop(StopRequest::Interrupt)
     }
 
-    /// Records post-launch request cancellation and forcibly stops the owned tree.
+    /// Records post-launch request cancellation and stops the owned tree: SIGTERM, then SIGKILL
+    /// two seconds later (Windows ends the tree at once).
     pub fn cancel(&self) -> ProcessFuture<'_, ProcessStop> {
         self.request_stop(StopRequest::Cancel)
     }
 
-    /// Closes by forcibly stopping the owned tree. Concurrent callers wait on this one worker.
+    /// Closes by killing the owned tree at once. Concurrent callers wait on this one worker.
     pub fn close(&self) -> ProcessFuture<'_, ProcessStop> {
         self.request_stop(StopRequest::Force)
     }
@@ -572,7 +581,7 @@ enum StopRequest {
 }
 
 impl StopRequest {
-    /// Whether this request force-stops the whole tree (and so ends capture)
+    /// Whether this request ends with the whole tree killed (and so ends capture)
     /// rather than asking the target to exit.
     ///
     /// # Example
@@ -880,9 +889,11 @@ async fn supervise_child(
 
     let mut stops = StopState::default();
     let mut stopped_capture = StoppedCapture::default();
+    // When a tree that was asked to stop is killed; `None` before the request and after the kill.
+    let mut kill_at = None;
     if let Some(request) = initial_stop {
         let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-        let dispatched = dispatch_stop(&mut child, request).is_ok();
+        let dispatched = dispatch_stop(&mut child, request, &mut kill_at).is_ok();
         // Only a dispatched stop latches: `force_requested` is what disables the deadline arm
         // below, so latching it on a *failed* dispatch would retire this worker's only remaining
         // bound and leave the target running with nothing left to stop it.
@@ -896,7 +907,7 @@ async fn supervise_child(
             status = child.wait_target() => break status.ok(),
             () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)), if stops.deadline_armed() => {
                 let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-                let dispatch = dispatch_stop(&mut child, StopRequest::Force);
+                let dispatch = dispatch_stop(&mut child, StopRequest::Timeout, &mut kill_at);
                 stops.record(StopRequest::Timeout);
                 stopped_capture.record(capture_was_open);
                 if let Err(error) = dispatch {
@@ -906,10 +917,14 @@ async fn supervise_child(
                     // `wait_target` past this point would block the caller forever on a target
                     // nothing here can stop, so publish the timeout instead — the same give-up
                     // the pre-supervisor `REAP_TIMEOUT` performed, reported rather than silent.
-                    eprintln!(
-                        "mangostudio-runtime: could not force a bounded child's process tree to \
-                         stop at its deadline: {error}"
-                    );
+                    report_unstoppable(&error);
+                    break None;
+                }
+            }
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(kill_at.unwrap_or(deadline))), if kill_at.is_some() => {
+                kill_at = None;
+                if let Err(error) = child.force() {
+                    report_unstoppable(&error);
                     break None;
                 }
             }
@@ -920,7 +935,7 @@ async fn supervise_child(
                     continue;
                 }
                 let capture_was_open = capture_was_open(&stdout_reader, &stderr_reader);
-                match dispatch_stop(&mut child, command.request) {
+                match dispatch_stop(&mut child, command.request, &mut kill_at) {
                     Ok(()) => {
                         stops.record(command.request);
                         if command.request.is_forceful() {
@@ -938,11 +953,16 @@ async fn supervise_child(
     if let Some(writer) = stdin_writer {
         writer.abort();
     }
+    // The leader can end on SIGTERM before its children do: `git pull` dies while the `git merge`
+    // under it still removes its lock. They hold the pipes, so EOF or the end of the grace says
+    // when the rest may be killed.
+    let (drain_deadline, post_exit_drain) =
+        kill_at.map_or((deadline, budget.post_exit_drain), |at| (at, STOP_GRACE));
     let (mut stdout, mut stderr, drain_reached_deadline) = collect_output(
         &mut stdout_reader,
         &mut stderr_reader,
-        deadline,
-        budget.post_exit_drain,
+        drain_deadline,
+        post_exit_drain,
         &stdout_stop,
         &stderr_stop,
     )
@@ -1248,12 +1268,31 @@ async fn wait_for_terminal(
     }
 }
 
-fn dispatch_stop(child: &mut PlatformChild, request: StopRequest) -> io::Result<()> {
-    if request.is_forceful() {
-        child.force()
-    } else {
-        child.interrupt()
+/// Sends `request` to the tree. A cancel or a timeout asks first where the platform can, and sets
+/// `kill_at` for the caller to finish with a kill.
+fn dispatch_stop(
+    child: &mut PlatformChild,
+    request: StopRequest,
+    kill_at: &mut Option<Instant>,
+) -> io::Result<()> {
+    match request {
+        StopRequest::Interrupt => child.interrupt(),
+        StopRequest::Force => child.force(),
+        StopRequest::Cancel | StopRequest::Timeout => {
+            if child.interrupt().is_err() {
+                return child.force();
+            }
+            *kill_at = Some(Instant::now() + STOP_GRACE);
+            Ok(())
+        }
     }
+}
+
+fn report_unstoppable(error: &io::Error) {
+    eprintln!(
+        "mangostudio-runtime: could not force a bounded child's process tree to stop at its \
+         deadline: {error}"
+    );
 }
 
 fn process_exit(status: ExitStatus) -> ProcessExit {
@@ -1626,8 +1665,8 @@ mod tests {
     use super::{
         AlwaysAllow, DefaultProcessSpawner, LaunchCheck, ProcessBudget, ProcessCapture,
         ProcessControl, ProcessPool, ProcessRequest, ProcessSpawner, ProcessStartError,
-        ProcessStdin, ProcessTerminal, ProcessTerminalCause, process_slots, wait_for_terminal,
-        watch,
+        ProcessStdin, ProcessTerminal, ProcessTerminalCause, STOP_GRACE, process_slots,
+        wait_for_terminal, watch,
     };
     use crate::subprocess::MAX_CONCURRENT_SHELL_COMMANDS;
     use crate::test_support::scratch_dir;
@@ -2023,6 +2062,111 @@ mod tests {
         let interrupted = observed(interrupted.await.expect("interrupt task joins"));
         assert_eq!(interrupted.cause, terminal.cause);
         assert_eq!(interrupted.exit, terminal.exit);
+    }
+
+    /// Holds `lock` until SIGTERM and removes it, as git does with `index.lock`.
+    fn lock_holder(lock: &Path, cleanup: &str) -> String {
+        format!(
+            "trap '{cleanup} rm -f \"{0}\"; exit 1' TERM\n: > '{0}'\nwhile :; do sleep 0.05; done",
+            lock.display()
+        )
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_or_timed_out_child_can_remove_its_lock() {
+        let _guard = process_test_guard().await;
+        for expected in [
+            ProcessTerminalCause::Cancelled,
+            ProcessTerminalCause::TimedOut,
+        ] {
+            let dir = scratch_dir("process-stop-lock");
+            let lock = dir.join("index.lock");
+            let mut request = request(script(&dir, "holder.sh", &lock_holder(&lock, "")));
+            request.budget.deadline = match expected {
+                ProcessTerminalCause::TimedOut => Duration::from_secs(3),
+                _ => Duration::from_secs(60),
+            };
+            let control = DefaultProcessSpawner
+                .start(request, Arc::new(AlwaysAllow), CancellationToken::new())
+                .await
+                .expect("the holder starts");
+            wait_for_file(&lock).await;
+
+            let terminal = match expected {
+                ProcessTerminalCause::Cancelled => observed(control.cancel().await),
+                _ => control.wait().await,
+            };
+
+            assert_eq!(terminal.cause, expected);
+            assert!(
+                !lock.exists(),
+                "expected the {expected:?} child to remove its lock on SIGTERM | received: \
+                 {terminal:?} with the lock still there"
+            );
+        }
+    }
+
+    /// The leader has no trap and dies at once; its child needs a moment to clean up.
+    #[tokio::test]
+    async fn a_child_of_the_stopped_leader_can_still_remove_its_lock() {
+        let _guard = process_test_guard().await;
+        let dir = scratch_dir("process-stop-child-lock");
+        let lock = dir.join("index.lock");
+        let holder = script(&dir, "holder.sh", &lock_holder(&lock, "sleep 0.2;"));
+        let leader = script(
+            &dir,
+            "leader.sh",
+            &format!("'{}'\nexit 0", holder.display()),
+        );
+        let mut request = request(leader);
+        request.budget.deadline = Duration::from_secs(60);
+        let control = DefaultProcessSpawner
+            .start(request, Arc::new(AlwaysAllow), CancellationToken::new())
+            .await
+            .expect("the leader starts");
+        wait_for_file(&lock).await;
+
+        let terminal = observed(control.cancel().await);
+
+        assert_eq!(terminal.cause, ProcessTerminalCause::Cancelled);
+        assert!(
+            !lock.exists(),
+            "expected the leader's child to remove its lock before the kill | received: \
+             {terminal:?} with the lock still there"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_child_that_ignores_term_is_killed_after_the_grace() {
+        let _guard = process_test_guard().await;
+        let dir = scratch_dir("process-stop-ignores-term");
+        let ready = dir.join("ready");
+        let mut request = request(ignored_term_script(&dir, &ready));
+        request.budget.deadline = Duration::from_secs(60);
+        let control = DefaultProcessSpawner
+            .start(request, Arc::new(AlwaysAllow), CancellationToken::new())
+            .await
+            .expect("the script starts");
+        wait_for_file(&ready).await;
+
+        let asked = std::time::Instant::now();
+        let terminal = observed(control.cancel().await);
+
+        assert_eq!(terminal.cause, ProcessTerminalCause::Cancelled);
+        let signal = terminal
+            .exit
+            .and_then(|exit| exit.signal)
+            .map(|signal| signal.number);
+        assert_eq!(
+            signal,
+            Some(libc::SIGKILL),
+            "expected SIGKILL to end a child that ignores SIGTERM | received {signal:?}"
+        );
+        let took = asked.elapsed();
+        assert!(
+            took >= STOP_GRACE,
+            "expected the kill to wait {STOP_GRACE:?} | received {took:?}"
+        );
     }
 
     /// An ignored TERM still reaches the request deadline, which escalates the target group to
