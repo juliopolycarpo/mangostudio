@@ -1280,7 +1280,8 @@ A missing image is pulled on demand. A cold pull of a large image runs for minut
 reported as its own phase and the card says "Pulling image" instead of showing `connecting`
 long enough to read as a hub that has stopped answering. The launch itself passes
 `--pull=never`: by then the image is present, and a silent download inside the handshake window
-is the one shape this must not have.
+is the one shape this must not have. The card's button reads Disconnect for as long as any attempt
+is open, and pressing it aborts the pull; the refusal the stopped Connect then gets is not shown.
 
 The handshake is a phase too, for every launch that spawns a child (Local, `stdio`, `wsl`, `ssh`,
 `container`). `spawnRuntimeChild` raises `onHandshakeStart` once the launcher has returned a
