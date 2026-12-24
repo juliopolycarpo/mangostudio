@@ -568,6 +568,7 @@ export const messages = {
   gallery: {
     title: 'Galeria',
     empty: 'Suas criações aparecerão aqui.',
+    loadError: 'Não foi possível carregar suas imagens.',
     download: 'Baixar imagem completa',
     downloadImage: 'Baixar imagem',
     viewImage: 'Ver imagem: {prompt}',

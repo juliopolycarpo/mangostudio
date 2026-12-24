@@ -577,6 +577,7 @@ export const messages: CoreMessages = {
   gallery: {
     title: 'Gallery',
     empty: 'Your creations will appear here.',
+    loadError: 'Could not load your images.',
     download: 'Download full image',
     downloadImage: 'Download image',
     viewImage: 'View image: {prompt}',
