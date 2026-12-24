@@ -207,6 +207,35 @@ describe('resolveToolCandidates', () => {
     ]);
   });
 
+  it('builds a dynamic definition from the saved parameters', () => {
+    const tool = makeRegisteredTool('dynamic');
+    tool.settings.defaultParameters = { maxItems: 4 };
+    tool.settings.parameterDescriptors = [
+      {
+        name: 'maxItems',
+        label: 'Max items',
+        type: 'number',
+        required: true,
+        defaultValue: 4,
+        min: 1,
+        max: 8,
+      },
+    ];
+    tool.buildDefinition = (settings) => ({
+      ...tool.definition,
+      parameters: { ...tool.definition.parameters, maxItems: settings.parameters.maxItems },
+    });
+
+    const [candidate] = resolveCandidates({
+      profile: makeProfile(),
+      registeredTools: [tool],
+      mcpServers: [],
+      toolSettings: settingsMap({ dynamic: { parameters: { maxItems: 2 } } }),
+    });
+
+    expect(candidate?.definition?.parameters).toMatchObject({ maxItems: 2 });
+  });
+
   it('uses buildDefinition for effective builtins and preserves definition order', () => {
     const dynamicDefinition: ToolDefinition = {
       name: 'alpha',

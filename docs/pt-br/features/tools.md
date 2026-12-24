@@ -236,12 +236,11 @@ Executam um comando de shell e retornam `stdout`, `stderr`, código de saída e 
 
 A settings policy em `settings-policy.ts` oferece funções puras para:
 
-| Função                                         | Finalidade                                             |
-| ---------------------------------------------- | ------------------------------------------------------ |
-| `getDefaultToolSettings(tool)`                 | Retorna defaults a partir dos metadados da tool        |
-| `mergeToolSettings(tool, saved?, updates?)`    | Faz merge em três etapas: defaults < saved < overrides |
-| `normalizeToolParameters(tool, params)`        | Valida nomes, tipos, min/max e valores permitidos      |
-| `getToolDefinitionsForTools(tools, settings?)` | Filtra tools habilitadas e produz definitions          |
+| Função                                      | Finalidade                                             |
+| ------------------------------------------- | ------------------------------------------------------ |
+| `getDefaultToolSettings(tool)`              | Retorna defaults a partir dos metadados da tool        |
+| `mergeToolSettings(tool, saved?, updates?)` | Faz merge em três etapas: defaults < saved < overrides |
+| `normalizeToolParameters(tool, params)`     | Valida nomes, tipos, min/max e valores permitidos      |
 
 A normalização de parâmetros lança `ToolParameterError` com mensagem descritiva quando valores são inválidos. `executeTool()` captura isso via `getSafeEffectiveToolSettings()` e cai para defaults para evitar que settings corrompidos quebrem a execução da tool.
 
