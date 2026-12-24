@@ -175,7 +175,7 @@ struct Release<'a> {
     /// talking to a loopback fake must not be routed through the developer's
     /// proxy.
     honor_proxy_env: bool,
-    /// How a trash tree is moved back to the version directory: `fs::rename` in
+    /// How a trash tree is moved back to the version directory: `move_tree` in
     /// production, a refusing fake in the test of a restore that fails.
     restore_rename: fn(&Path, &Path) -> io::Result<()>,
 }
@@ -195,7 +195,7 @@ impl Release<'static> {
             read_timeout: READ_TIMEOUT,
             lock_ceiling: LOCK_CEILING,
             honor_proxy_env: true,
-            restore_rename: |from, to| fs::rename(from, to),
+            restore_rename: move_tree,
         })
     }
 }
@@ -974,6 +974,32 @@ fn sync_directory(directory: &Path) {
 #[cfg(windows)]
 fn sync_directory(_directory: &Path) {}
 
+/// `fs::rename` that waits up to a second for another program to let go of a
+/// file in the tree. A virus scanner reads a tree right after it was written,
+/// which is when it moves into place, and Windows refuses to rename a directory
+/// with an open file inside.
+fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
+    retry_while_held(Duration::from_millis(100), || fs::rename(from, to))
+}
+
+/// Repeats `rename` up to ten times while Windows reports a held file: a
+/// sharing violation (32), or an access denial (5), which on Unix is an I/O
+/// error that no wait repairs.
+fn retry_while_held(delay: Duration, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..10 {
+        match rename() {
+            Err(error)
+                if error.raw_os_error() == Some(32)
+                    || (cfg!(windows) && error.raw_os_error() == Some(5)) =>
+            {
+                thread::sleep(delay);
+            }
+            settled => return settled,
+        }
+    }
+    rename()
+}
+
 /// Put the verified `staging` tree at `install_dir`. The tree being replaced,
 /// if any, is one this launcher judged unfit to leave in place, so it is moved
 /// to a trash directory and deleted after the new one is in, rather than
@@ -992,18 +1018,18 @@ fn replace_install(
     let trash = release.trash_path(install_root);
     let had_previous = install_dir.exists();
     if had_previous {
-        fs::rename(install_dir, &trash).map_err(|error| {
+        move_tree(install_dir, &trash).map_err(|error| {
             format!(
                 "cannot replace the install at {}: {error}",
                 install_dir.display()
             )
         })?;
     }
-    if let Err(error) = fs::rename(staging, install_dir) {
+    if let Err(error) = move_tree(staging, install_dir) {
         if had_previous {
             // Best effort: put back what was there so a start that can still
             // run it does.
-            let _ = fs::rename(&trash, install_dir);
+            let _ = move_tree(&trash, install_dir);
         }
         return Err(format!(
             "cannot move the new install into {}: {error}; the verified files stay in {} for the next start",
@@ -2530,6 +2556,32 @@ mod tests {
     }
 
     // --- replacing a tree ---
+
+    #[test]
+    fn a_rename_is_repeated_only_while_a_file_is_held() {
+        // (code of the failures, how many before a success, expected attempts, expected code)
+        for (code, failures, attempts, outcome) in [
+            (32, 2, 3, None),
+            (32, 100, 10, Some(32)),
+            (2, 100, 1, Some(2)),
+            (5, 100, if cfg!(windows) { 10 } else { 1 }, Some(5)),
+        ] {
+            let mut calls = 0;
+            let result = retry_while_held(Duration::ZERO, || {
+                calls += 1;
+                if calls <= failures {
+                    Err(io::Error::from_raw_os_error(code))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!(
+                (calls, result.err().and_then(|error| error.raw_os_error())),
+                (attempts, outcome),
+                "expected (attempts, error) after {failures} failures with OS error {code}"
+            );
+        }
+    }
 
     /// Puts the install in a state where moving its directory aside fails.
     /// On Windows that is what a process reading the binary does, simulated with
