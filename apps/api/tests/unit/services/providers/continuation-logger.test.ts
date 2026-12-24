@@ -5,7 +5,6 @@ import {
   logDegrade,
   logPersistenceError,
   logProviderDegrade,
-  logStateCleared,
   logStateUpdate,
   logValidContinuation,
 } from '../../../../src/services/providers/core/continuation-logger';
@@ -145,27 +144,6 @@ describe('continuation-logger', () => {
       expect(entries[0].event).toBe('persist_error');
       expect(entries[0].error).toBe('DB connection failed');
       expect(entries[0].phase).toBe('turn_state');
-    });
-  });
-
-  describe('logStateCleared', () => {
-    it('emits state_cleared without error', () => {
-      const entries = captureWarn();
-      logStateCleared({ chatId: 'chat_001', reason: 'no_durable_state' });
-      expect(entries).toHaveLength(1);
-      expect(entries[0].event).toBe('state_cleared');
-      expect(entries[0].reason).toBe('no_durable_state');
-      expect(entries[0].error).toBeUndefined();
-    });
-
-    it('includes error when provided', () => {
-      const entries = captureWarn();
-      logStateCleared({
-        chatId: 'chat_001',
-        reason: 'loop_exhausted',
-        error: 'timeout',
-      });
-      expect(entries[0].error).toBe('timeout');
     });
   });
 

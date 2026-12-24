@@ -3,7 +3,6 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../../../db/types';
 import { publishGitTurnCompletionInvalidation } from '../../git/application/git-realtime-service';
 import {
-  clearStaleProviderState,
   finalizeInterruptedTurn,
   finalizeSuccessfulTurn,
   finalizeToolLoopExhausted,
@@ -33,12 +32,11 @@ export async function* streamTextTurn(
       yield* finalizeToolLoopExhausted(session, loopResult.pendingCallCount);
       return;
     }
-    await clearStaleProviderState(session);
 
     if (session.signal?.aborted) {
       await finalizeInterruptedTurn(session, getAbortInterruptionReason(session.signal));
     } else {
-      yield* finalizeSuccessfulTurn(session);
+      yield* finalizeSuccessfulTurn(session, loopResult.providerCursor);
     }
   } catch (error) {
     yield* finalizeTurnError(session, error);

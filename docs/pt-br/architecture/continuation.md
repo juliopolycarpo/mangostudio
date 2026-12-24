@@ -36,6 +36,8 @@ Persistido na tabela `chats` após cada turno concluído. Carrega o `Continuatio
 }
 ```
 
+O cursor só pode continuar o chat enquanto a conversa guardada pelo provedor for igual à transcrição. Salvar ou editar uma mensagem de texto e repetir uma chamada de tool limpam o cursor. Só um turno que terminou salva um novo, na transação que finaliza a mensagem, e não se outra mensagem foi salva ou outro turno estava escrevendo nesse meio-tempo. Um turno parado, com falha, sem iterações de tool restantes ou interrompido pela queda do hub não deixa cursor, e o próximo turno faz replay.
+
 Somente envelopes **duráveis** com modos `responses` ou `interactions` e cursor válido são armazenados aqui. Envelopes `stateless-loop` são filtrados por `decideTurnPersistence` e nunca tocam o banco.
 
 `chats.lastProviderState` é a fonte **exclusiva** de continuação cross-turn. `providerState` no nível da mensagem nunca é lido para continuação.
@@ -168,7 +170,7 @@ O DeepSeek usa estratégia de continuação `turn-local`. Regras principais:
 
 | Sintoma                                     | Causa provável                               | Onde olhar                                                                              |
 | ------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Todo turno começa com `degrade_to_replay`   | `chats.lastProviderState` é nulo ou inválido | Verifique a linha do chat no DB e logs `[continuation][clear]`                          |
+| Todo turno começa com `degrade_to_replay`   | `chats.lastProviderState` é nulo ou inválido | Verifique a linha do chat no DB; nulo é esperado após um turno que não terminou         |
 | `cursor_expired` no meio do turno com tools | Cursor expirou durante execução de tools     | Handler de erro de cursor em `responses-protocol/stream.ts` ou `interactions-stream.ts` |
 | Mismatch de provedor em toda troca          | `lastProviderState` guarda provedor antigo   | Esperado: o primeiro turno após trocar sempre degrada                                   |
 | Modelo errado foi chamado                   | `resolve-model.ts` escolheu outro modelo     | Verifique `modelId` no topo de `stream-text-turn.ts`                                    |

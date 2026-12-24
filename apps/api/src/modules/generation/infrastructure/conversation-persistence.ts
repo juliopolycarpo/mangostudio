@@ -11,6 +11,7 @@ import {
   type CreateMessageData,
   insertMessage,
 } from '../../messages/infrastructure/message-repository';
+import { saveProviderCursor } from '../../messages/infrastructure/provider-cursor';
 
 const logger = createDiagnosticLogger('conversation-persistence');
 
@@ -223,6 +224,8 @@ export interface FinalizeCheckpointedAiResponseInput {
   text: string;
   parts: MessagePart[];
   providerState?: string | null;
+  /** The cursor the chat's next turn continues from; only a turn that finished has one. */
+  providerCursor?: string | null;
   generationTime: string;
   modelName: string;
   generatedImages?: PersistedGeneratedImageInput[];
@@ -262,6 +265,12 @@ export function finalizeCheckpointedAiResponse(
       },
       trx
     );
+    if (input.providerCursor) {
+      await saveProviderCursor(
+        { chatId: input.chatId, messageId: input.id, cursor: input.providerCursor },
+        trx
+      );
+    }
 
     return true;
   });
