@@ -311,7 +311,7 @@ describe('parseUpgradeArgs', () => {
     // rollback — moving the pointer and restarting the hub — under a flag
     // that means "resolve and report, change nothing" everywhere else.
     expect(() => parseUpgradeArgs(['--rollback', '--check', '--yes'])).toThrow(
-      /--rollback has nothing to preview/
+      'upgrade --rollback has nothing to preview; drop --check to roll back.'
     );
   });
 
