@@ -112,6 +112,7 @@ export const RuntimeSnapshotRevertParamsSchema = Type.Object({
        * Hash this path holds once the revert has completed, when the caller can
        * derive it. Supplying it lets a retry after a revert whose bookkeeping
        * failed recognise its own finished work instead of reporting a conflict.
+       * A runtime that resumes reverts derives it from the operations instead.
        */
       revertedHash: Type.Optional(Type.String()),
     })

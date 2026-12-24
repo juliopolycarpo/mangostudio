@@ -139,7 +139,6 @@ pub(super) struct SnapshotRevertParams {
 pub(super) struct SnapshotExpectedPath {
     pub path: PathBuf,
     pub after_hash: String,
-    pub reverted_hash: Option<String>,
 }
 
 #[derive(Deserialize)]
