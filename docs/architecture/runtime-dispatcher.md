@@ -219,17 +219,18 @@ Windows-only junction tests and Unix non-UTF-8 identity tests live in `filesyste
 ### Snapshot behavior
 
 The three snapshot methods share the filesystem path locks and freshness ledger. Capture
-encodes raw bytes up to 8 MiB; hash reads incrementally; revert checks expected hashes before
-replaying the supplied reverse operations. Rust rechecks consent and containment after hashing,
+returns a file of up to 1 MiB inline and streams a larger one into the staging area, up to the
+limit the caller sets; hash reads incrementally; revert checks expected hashes before replaying the
+supplied reverse operations. Rust rechecks consent and containment after hashing,
 under the same locks, before the first mutation. Once replay starts, cancellation does not
 interrupt its remaining operations. A dropped caller also cannot release a running worker's locks.
 
-| TypeScript assertion                                                                               | Rust coverage (`filesystem::snapshot::tests`)                        |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `services/snapshot.test.ts`: rejects a file past the snapshot limit                                | `capture_enforces_the_eight_mebibyte_limit_and_preflights_its_frame` |
-| `services/snapshot.test.ts`: rejects an escape when containmentRoot is set                         | `revert_uses_the_typescript_containment_error_for_a_symlink_escape`  |
-| `services/cancellation.test.ts`: refuses an already-reverted retry cancelled during its final hash | `a_cancel_during_the_final_hash_refuses_an_already_reverted_retry`   |
-| `services/cancellation.test.ts`: finishes every revert operation after cancellation during replay  | `cancellation_after_the_first_replay_operation_completes_the_replay` |
+| TypeScript assertion                                                                               | Rust coverage (`filesystem::snapshot::tests`)                              |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `services/snapshot.test.ts`: rejects a file past the snapshot limit                                | `capture_refuses_a_file_past_the_requested_limit_and_names_size_and_limit` |
+| `services/snapshot.test.ts`: rejects an escape when containmentRoot is set                         | `revert_uses_the_typescript_containment_error_for_a_symlink_escape`        |
+| `services/cancellation.test.ts`: refuses an already-reverted retry cancelled during its final hash | `a_cancel_during_the_final_hash_refuses_an_already_reverted_retry`         |
+| `services/cancellation.test.ts`: finishes every revert operation after cancellation during replay  | `cancellation_after_the_first_replay_operation_completes_the_replay`       |
 
 `rust-snapshot-compat.integration.test.ts` checks the production Rust host through Hub clients
 against the recorded TypeScript answers: binary capture, missing files, size errors, reverse replay, freshness,
