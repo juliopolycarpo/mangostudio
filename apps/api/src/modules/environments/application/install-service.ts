@@ -152,6 +152,8 @@ interface PreparedInstall {
   readonly id: string;
   readonly userId: string;
   readonly recipeId: InstallRecipeId;
+  /** The confirmation described this machine, and the artifact is for its platform. */
+  readonly environmentId: string;
   readonly inputKey: string;
   readonly expiresAt: number;
   readonly artifact: InstallerArtifact;
@@ -809,6 +811,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           (candidate) =>
             candidate.userId === context.userId &&
             candidate.recipeId === recipe.id &&
+            candidate.environmentId === scope.environmentId &&
             candidate.inputKey === recipeInputKey(body.input)
         );
         await Promise.all(matchingPreparations.map(cleanupPreparation));
@@ -817,6 +820,7 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           id: deps.generateId(),
           userId: context.userId,
           recipeId: recipe.id,
+          environmentId: scope.environmentId,
           inputKey: recipeInputKey(body.input),
           expiresAt: deps.now() + PREPARATION_TTL_MS,
           artifact,
@@ -875,6 +879,11 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
           ) {
             throw new InstallPreparationError(
               'A current preparation for this recipe and input is required.'
+            );
+          }
+          if (preparation.environmentId !== environmentId) {
+            throw new InstallPreparationError(
+              `This install was prepared for environment "${preparation.environmentId}", not "${environmentId}". Prepare it again for the environment you want.`
             );
           }
           preparations.delete(preparation.id);
