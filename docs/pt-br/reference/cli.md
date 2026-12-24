@@ -136,6 +136,12 @@ mangostudio status
 mangostudio stop
 ```
 
+`serve lan` e qualquer host fora do loopback deixam outras máquinas abrirem o hub. Se ele ainda
+não tem conta, `serve` mostra um aviso: quem o abrir primeiro fica com a primeira conta, e uma
+conta pode rodar comandos nesta máquina. Depois da primeira conta, o cadastro fica fechado, a
+menos que `ALLOW_SIGN_UP=true` ou `allowSignUp = true` em `[security]` o abra. Veja
+[Contas](../operations/deployment.md#contas).
+
 Para detalhes de `service` (o que a unidade roda, a lista de variáveis de
 ambiente permitidas, a passagem de bastão na instalação, linger no Linux),
 `restart`, `logs`, modo background, instância única, arquivos de runtime, códigos

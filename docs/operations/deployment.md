@@ -42,6 +42,10 @@ Useful environment variables:
 | `BETTER_AUTH_URL`    | Public URL when deployed behind a domain                                      |
 | `TRUST_PROXY`        | Set to `true` only behind a header-overwriting proxy                          |
 | `ALLOWED_ORIGINS`    | Comma-separated browser origins allowed when the frontend is served elsewhere |
+| `ALLOW_SIGN_UP`      | Set to `true` to admit accounts after the first one                           |
+
+The container listens on every interface, and the first account goes to whoever opens the hub
+first. Open it and create yours right after `docker run`. See [Accounts](#accounts).
 
 `ALLOWED_ORIGINS` is only half of a split deployment. It tells this API which origin to accept
 requests from; the bundle also has to be told where the API is. Unpack
@@ -222,6 +226,27 @@ target is built and checked.
 
 ## Configuration
 
+### Accounts
+
+An account can run commands on the hub's machine as the hub's OS user, so a hub does not take
+new ones from everyone who can reach it. The first account can always be created. After that,
+sign-up is closed: the sign-in page says so and the API answers 403 with the code
+`SIGN_UP_CLOSED`. Accounts that already exist are not affected.
+
+**Breaking default:** earlier versions admitted anyone. To let more people create an account, open
+sign-up with `ALLOW_SIGN_UP=true` (environment or `.env`) or in config.toml, and restart the hub:
+
+```toml
+[security]
+allowSignUp = true
+```
+
+Turn it off again once they have signed up.
+
+A hub that listens beyond loopback and has no account prints a warning when it starts, because
+whoever opens it first gets the first account. Create yours before you expose the hub: start it
+once on `localhost`, sign up, then restart it with the public host.
+
 ### Listen-default upgrade notice
 
 **Breaking default:** an unconfigured hub now binds `localhost` in foreground and
@@ -279,6 +304,7 @@ url = "https://your-domain.com"
 - Set `auth.secret` to a strong random string (32+ characters).
 - Set `auth.url` to your public-facing URL.
 - Use a reverse proxy for TLS termination.
+- Create your account before the hub is reachable by others ([Accounts](#accounts)).
 
 ## Database
 

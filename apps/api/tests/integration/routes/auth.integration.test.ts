@@ -4,10 +4,13 @@ import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors'
 import { Elysia } from 'elysia';
 import Value from 'typebox/value';
 
+import { loadConfigForTest } from '../../../src/lib/config';
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { authRoutes } from '../../../src/routes/auth';
+import { insertTestUser } from '../../support/factories';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
+import { BASE_TEST_AUTH } from '../../support/setup/test-environment';
 
 const app = createApiTestApp(authRoutes);
 
@@ -30,6 +33,20 @@ describe('Auth routes', () => {
   test('GET /auth/ok — deve retornar ok', async () => {
     const res = await app.handle(new Request('http://localhost/auth/ok'));
     expect(res.status).toBe(200);
+  });
+
+  test('GET /auth/sign-up-status says whether a sign-up would be admitted', async () => {
+    await insertTestUser();
+    const readStatus = async (allowSignUp: boolean): Promise<unknown> => {
+      loadConfigForTest({
+        auth: { ...BASE_TEST_AUTH },
+        security: { trustProxy: false, allowDirectLoopback: true, allowSignUp },
+      });
+      return (await app.handle(new Request('http://localhost/auth/sign-up-status'))).json();
+    };
+
+    expect(await readStatus(false)).toEqual({ open: false });
+    expect(await readStatus(true)).toEqual({ open: true });
   });
 
   test('POST /auth/sign-up/email — deve falhar com dados inválidos', async () => {

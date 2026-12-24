@@ -319,6 +319,10 @@ describe('smokeHubEnv', () => {
     );
   });
 
+  test('opens sign-up, which the specs with an account of their own need', () => {
+    expect(smokeHubEnv(root(), { ALLOW_SIGN_UP: 'false' }, host).ALLOW_SIGN_UP).toBe('true');
+  });
+
   test('ignores a developer-exported database path or hub home', () => {
     const env = smokeHubEnv(
       root(),

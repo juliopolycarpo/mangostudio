@@ -28,12 +28,16 @@ examples.
 
 ### Auth Endpoints
 
-| Method | Path                      | Purpose             |
-| ------ | ------------------------- | ------------------- |
-| `POST` | `/api/auth/sign-up/email` | Create account      |
-| `POST` | `/api/auth/sign-in/email` | Log in              |
-| `GET`  | `/api/auth/get-session`   | Get current session |
-| `POST` | `/api/auth/sign-out`      | Log out             |
+| Method | Path                       | Purpose                                                    |
+| ------ | -------------------------- | ---------------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`  | Create account                                             |
+| `POST` | `/api/auth/sign-in/email`  | Log in                                                     |
+| `GET`  | `/api/auth/get-session`    | Get current session                                        |
+| `POST` | `/api/auth/sign-out`       | Log out                                                    |
+| `GET`  | `/api/auth/sign-up-status` | Whether a sign-up would be admitted: `{ "open": boolean }` |
+
+Sign-up creates the hub's first account. After that it answers 403 `SIGN_UP_CLOSED` unless the hub
+is configured with `ALLOW_SIGN_UP=true` ([Accounts](../operations/deployment.md#accounts)).
 
 ## Chat Endpoints
 
@@ -421,6 +425,7 @@ error response that participates, and publishes the schema as
 | Code                           | HTTP Status | Meaning                                                                                                                               |
 | ------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `UNAUTHORIZED`                 | 401         | Missing or invalid session                                                                                                            |
+| `SIGN_UP_CLOSED`               | 403         | The hub has an account and its configuration does not open sign-up                                                                    |
 | `OWNERSHIP`                    | 403         | Resource not owned by the user                                                                                                        |
 | `NOT_FOUND`                    | 404         | Resource does not exist                                                                                                               |
 | `VALIDATION`                   | 422         | Invalid request body or semantics                                                                                                     |

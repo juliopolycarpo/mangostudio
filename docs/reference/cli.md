@@ -615,6 +615,14 @@ mangostudio status
 mangostudio stop
 ```
 
+## Serving other machines
+
+`serve lan` and any host other than loopback let other machines open the hub. If the hub has no
+account yet, `serve` prints a warning: whoever opens it first gets the first account, and an
+account can run commands on this machine. After the first account, sign-up is closed unless
+`ALLOW_SIGN_UP=true` or `allowSignUp = true` under `[security]` opens it. See
+[Accounts](../operations/deployment.md#accounts).
+
 ## How background mode works
 
 `serve -d` re-executes the same binary with a hidden `__serve` subcommand as a

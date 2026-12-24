@@ -7,6 +7,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Card } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSignUpStatus } from '@/hooks/use-sign-up-status';
 import { authClient } from '@/lib/auth-client';
 
 export const Route = createLazyFileRoute('/login')({
@@ -16,6 +17,7 @@ export const Route = createLazyFileRoute('/login')({
 function LoginPage() {
   const router = useRouter();
   const { t } = useI18n();
+  const signUp = useSignUpStatus();
   const { data: session, isPending } = authClient.useSession();
   const { redirect } = Route.useSearch();
   const [email, setEmail] = useState('');
@@ -110,11 +112,19 @@ function LoginPage() {
             {loading ? t.auth.loginLoading : t.auth.loginButton}
           </Button>
 
-          <p className="text-center text-sm text-fg-muted">
-            {t.auth.noAccount}{' '}
-            <Link to="/signup" className="text-accent-fg underline underline-offset-2">
-              {t.auth.signupLink}
-            </Link>
+          {/* The line keeps its height while the hub answers, so a closed hub never
+              shows a sign-up link first and takes it back. */}
+          <p className="min-h-5 text-center text-sm text-fg-muted">
+            {signUp.pending ? null : signUp.closed ? (
+              t.auth.signupClosed
+            ) : (
+              <>
+                {t.auth.noAccount}{' '}
+                <Link to="/signup" className="text-accent-fg underline underline-offset-2">
+                  {t.auth.signupLink}
+                </Link>
+              </>
+            )}
           </p>
         </form>
       </Card>

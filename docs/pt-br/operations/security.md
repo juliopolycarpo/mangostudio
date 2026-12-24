@@ -21,6 +21,12 @@ Apenas o commit mais recente da branch `main` recebe correções de segurança. 
 - Sessões são validadas em toda request protegida da API por `requireAuth`.
 - Senhas dos usuários usam o hash scrypt padrão do Better Auth. A versão 1.7.10 fixada no lockfile delega ao `@better-auth/utils` 0.5.0; `apps/api/src/auth.ts` não configura overrides de hash ou verificação de senha.
 
+### Quem Pode Criar Uma Conta
+
+- Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, por exemplo por um servidor MCP stdio. Dê contas apenas a quem você deixaria usar esse usuário de sistema.
+- A primeira conta sempre pode ser criada. Depois dela, o cadastro responde 403 `SIGN_UP_CLOSED`, a menos que o hub esteja configurado com `ALLOW_SIGN_UP=true` ou `allowSignUp = true` em `[security]`. As contas existentes continuam entrando nos dois casos.
+- Um hub novo que escuta além do loopback dá a primeira conta a quem o abrir primeiro, e avisa isso ao iniciar. Crie a sua antes de expor o hub, ou assim que ele subir.
+
 ### Armazenamento De Chaves De API
 
 Cada conector persiste o backend de secrets selecionado no metadado `source`. A resolução lê esse backend; não há uma prioridade global ambiente → TOML → armazenamento do SO.

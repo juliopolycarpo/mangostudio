@@ -28,6 +28,7 @@ import {
   type ServerState,
   writeState,
 } from '../lib/server-state';
+import { unclaimedHubWarning } from '../lib/unclaimed-hub';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
 import { externalSessionManager } from '../modules/external-agents/application/external-session-manager';
@@ -173,6 +174,8 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   }
 
   logRunning(host, port, devFrontendDir !== null);
+  const warning = await unclaimedHubWarning(host, getDb());
+  if (warning) console.warn(`[api] WARNING: ${warning}`);
 
   return { port, host, stop };
 }

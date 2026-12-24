@@ -4,6 +4,7 @@
   "/api/api-keys/{id}": ["delete"],
   "/api/auth/*": ["delete", "get", "head", "options", "patch", "post", "put", "trace"],
   "/api/auth/ok": ["get"],
+  "/api/auth/sign-up-status": ["get"],
   "/api/chats/": ["get", "post"],
   "/api/chats/adopt-external-session": ["post"],
   "/api/chats/overview": ["get"],

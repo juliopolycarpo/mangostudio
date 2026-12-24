@@ -2,14 +2,16 @@
  * Auth routes: bridge between Elysia and Better Auth.
  */
 
+import { SignUpStatusSchema } from '@mangostudio/shared/auth';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type Elysia, status } from 'elysia';
 import type { Kysely } from 'kysely';
 
-import { AUTH_BASE_PATH, getAuth } from '../auth';
+import { AUTH_BASE_PATH, getAuth, isSignUpOpen } from '../auth';
 import { getDb } from '../db/database';
 import { withFullDurability } from '../db/durability';
 import type { Database } from '../db/types';
+import { createKeyedLock } from '../lib/keyed-lock';
 import { createDiagnosticLogger } from '../lib/logger';
 
 const BETTER_AUTH_ACCEPT_METHODS = ['GET', 'POST'];
@@ -41,28 +43,43 @@ export const CREDENTIAL_REVOKING_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/api-key/update',
 ]);
 
-/** True for a POST to an endpoint in {@link CREDENTIAL_REVOKING_AUTH_PATHS}. */
-export function isCredentialRevokingRequest(request: Request): boolean {
-  if (request.method !== 'POST') return false;
+/** The Better Auth endpoint a POST names, as a path after the base path, or null for another request. */
+function postedAuthEndpoint(request: Request): string | null {
+  if (request.method !== 'POST') return null;
   const { pathname } = new URL(request.url);
-  if (!pathname.toLowerCase().startsWith(`${AUTH_BASE_PATH}/`)) return false;
+  if (!pathname.toLowerCase().startsWith(`${AUTH_BASE_PATH}/`)) return null;
   // Doubled and trailing slashes reach the same endpoint, so they must not dodge the match.
-  const endpoint = pathname
+  return pathname
     .slice(AUTH_BASE_PATH.length)
     .toLowerCase()
     .replace(/\/{2,}/g, '/')
     .replace(/\/+$/, '');
-  return CREDENTIAL_REVOKING_AUTH_PATHS.has(endpoint);
 }
+
+/** True for a POST to an endpoint in {@link CREDENTIAL_REVOKING_AUTH_PATHS}. */
+export function isCredentialRevokingRequest(request: Request): boolean {
+  const endpoint = postedAuthEndpoint(request);
+  return endpoint !== null && CREDENTIAL_REVOKING_AUTH_PATHS.has(endpoint);
+}
+
+/**
+ * Runs sign-ups one at a time. Better Auth checks and inserts in separate
+ * statements, so two first sign-ups at once would each find a hub with no
+ * account and both be admitted. One hub owns a database, so a lock in this
+ * process is enough.
+ */
+const signUpLock = createKeyedLock();
 
 /**
  * Hands a request to Better Auth. A credential-revoking one runs with the database
  * at `FULL` (see {@link CREDENTIAL_REVOKING_AUTH_PATHS}); the rest do not touch it.
  *
- * The body is read before the window opens. The route skips Elysia's parse, so
- * Better Auth reads the body itself, and a client that trickles it in would hold
- * every other write at `FULL` for as long as it likes. The handler gets the
- * buffered copy.
+ * A sign-up waits for the one before it (see `signUpLock`).
+ *
+ * The body is read before the window opens or the lock is taken. The route skips
+ * Elysia's parse, so Better Auth reads the body itself, and a client that trickles
+ * it in would hold every other write at `FULL`, or every other sign-up, for as
+ * long as it likes. The handler gets the buffered copy.
  */
 export async function handleAuthRequest(
   request: Request,
@@ -71,7 +88,9 @@ export async function handleAuthRequest(
     readonly handler: (request: Request) => Promise<Response>;
   } = { db: getDb(), handler: (incoming) => getAuth().handler(incoming) }
 ): Promise<Response> {
-  if (!isCredentialRevokingRequest(request)) return deps.handler(request);
+  const revoking = isCredentialRevokingRequest(request);
+  const signingUp = postedAuthEndpoint(request)?.startsWith('/sign-up/') ?? false;
+  if (!revoking && !signingUp) return deps.handler(request);
   const body = await request.arrayBuffer();
   const buffered = new Request(request.url, {
     method: request.method,
@@ -79,6 +98,7 @@ export async function handleAuthRequest(
     body,
     signal: request.signal,
   });
+  if (signingUp) return signUpLock.runExclusive('sign-up', () => deps.handler(buffered));
   return withFullDurability(deps.db, 'auth_request', () => deps.handler(buffered));
 }
 
@@ -87,6 +107,9 @@ export const authRoutes = (app: Elysia) =>
   app.group('/auth', (app) =>
     app
       .get('/ok', () => ({ ok: true }))
+      .get('/sign-up-status', { response: { 200: SignUpStatusSchema } }, async () => ({
+        open: await isSignUpOpen(),
+      }))
       // `parse: 'none'` keeps Elysia from reading the body, because Better Auth
       // is handed the untouched `Request` and reads it itself. Registering any
       // globally scoped error handler makes the framework materialise the body

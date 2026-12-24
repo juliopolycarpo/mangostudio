@@ -21,6 +21,12 @@ Only the latest commit on the `main` branch receives security fixes. We do not m
 - Sessions are validated on every protected API request via `requireAuth` middleware.
 - User passwords use Better Auth’s default scrypt hashing. The locked Better Auth 1.7.10 delegates to `@better-auth/utils` 0.5.0; `apps/api/src/auth.ts` configures no password hash/verify override.
 
+### Who can create an account
+
+- An account can run commands on the hub's machine as the hub's OS user, for example through a stdio MCP server. Only give accounts to people you would let use that OS account.
+- The first account can always be created. After that, sign-up answers 403 `SIGN_UP_CLOSED` unless the hub is configured with `ALLOW_SIGN_UP=true` or `allowSignUp = true` under `[security]`. Existing accounts keep signing in either way.
+- A new hub that listens beyond loopback gives its first account to whoever opens it first, and says so when it starts. Create yours before you expose the hub, or as soon as it is up.
+
 ### API Key Storage
 
 Each connector persists its selected secret backend in its `source` metadata. Resolution reads that backend; there is no global environment → TOML → OS-store priority chain.

@@ -97,6 +97,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'https://mangostudio.dev/problems/last-copy-unacknowledged',
     'Last copy not acknowledged',
   ],
+  ['SIGN_UP_CLOSED', 'https://mangostudio.dev/problems/sign-up-closed', 'Sign-up closed'],
   [
     'EXTERNAL_API_DISABLED',
     'https://mangostudio.dev/problems/external-api-disabled',

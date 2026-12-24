@@ -135,6 +135,12 @@ export interface MangoConfig {
      * mean "at this machine's keyboard".
      */
     allowDirectLoopback: boolean;
+    /**
+     * Whether anyone who reaches the hub may create an account once it has one.
+     * The first account can always be created. Off by default, because an account
+     * can run commands on the hub's machine.
+     */
+    allowSignUp: boolean;
   };
   updates: {
     /** Whether the hub checks the release host for a newer build. */
@@ -205,7 +211,7 @@ const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
   library: { backupDir: '', backupRetentionCount: 10, backupRetentionBytes: 512 * 1024 * 1024 },
   checkpoints: { dir: '', maxFileBytes: SNAPSHOT_DEFAULT_MAX_BYTES },
   auth: { secret: '', url: '' },
-  security: { trustProxy: false, allowDirectLoopback: true },
+  security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: false },
   updates: { check: true, channel: null },
   environments: { ltsRefresh: false, installsEnabled: false, container: false, wslExecutable: '' },
   terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
@@ -316,6 +322,9 @@ const ENV_KEY_MAP: Record<string, (cfg: MangoConfig, value: string) => void> = {
   },
   ALLOW_DIRECT_LOOPBACK: (cfg, v) => {
     cfg.security.allowDirectLoopback = parseBooleanFlag(v);
+  },
+  ALLOW_SIGN_UP: (cfg, v) => {
+    cfg.security.allowSignUp = parseBooleanFlag(v);
   },
   MANGO_UPDATES_CHECK: (cfg, v) => {
     cfg.updates.check = parseBooleanFlag(v);
@@ -755,6 +764,9 @@ function applyToml(cfg: MangoConfig, parsed: Record<string, unknown>): void {
     if (typeof security.trustProxy === 'boolean') cfg.security.trustProxy = security.trustProxy;
     if (typeof security.allowDirectLoopback === 'boolean') {
       cfg.security.allowDirectLoopback = security.allowDirectLoopback;
+    }
+    if (typeof security.allowSignUp === 'boolean') {
+      cfg.security.allowSignUp = security.allowSignUp;
     }
   }
 

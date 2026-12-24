@@ -96,6 +96,11 @@ Two steps depend on _where the browser is_, not on the account:
 
 ## A second person on the same hub
 
+The hub takes one account by default. To admit another person, set `ALLOW_SIGN_UP=true` in
+`~/.mango/.env`, restart the hub, let them sign up, and remove the setting again. Their account can
+run commands on the hub's machine as your OS user. See
+[Accounts](../operations/deployment.md#accounts).
+
 Agent CLI sign-ins on the Local machine belong to the operating-system account
 the hub runs as. Once a second MangoStudio account exists on the same hub, those
 sign-ins stop being offered — they are not the second person's to use, and

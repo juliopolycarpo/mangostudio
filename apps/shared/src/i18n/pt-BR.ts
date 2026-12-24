@@ -18,6 +18,9 @@ export const messages = {
     hasAccount: 'Já tem conta?',
     loginError: 'Não foi possível entrar. Confira o email e a senha e tente de novo.',
     signupError: 'Não foi possível criar a conta. Confira os dados e tente de novo.',
+    signupClosed: 'Este hub não está aceitando novas contas.',
+    signupClosedHint:
+      'Se você precisa de uma, peça a quem administra este hub para definir ALLOW_SIGN_UP=true e reiniciá-lo.',
     hubUnreachable:
       'Não foi possível acessar o MangoStudio. Confira se ele está em execução e tente de novo.',
     logoutButton: 'Sair',

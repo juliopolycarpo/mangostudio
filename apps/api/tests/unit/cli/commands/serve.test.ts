@@ -27,6 +27,14 @@ class FakeDetachedHost {
     return Promise.resolve({ pid: 7, port, logFile: '/l.log' });
   };
 
+  /** The hosts the command asked about, in order. */
+  warnedAbout: string[] = [];
+
+  unclaimedHubWarning = (host: string): Promise<string | null> => {
+    this.warnedAbout.push(host);
+    return Promise.resolve(`nobody owns the hub on ${host}`);
+  };
+
   log = (message: string): void => {
     this.messages.push(message);
   };
@@ -252,10 +260,14 @@ describe('runServe (detached)', () => {
         controller: new FakeProcessController(),
         ensureAuthSecret: noop,
         spawnDetached: fake.spawnDetached,
+        unclaimedHubWarning: fake.unclaimedHubWarning,
         log: fake.log,
       }
     );
     expect(fake.host).toBe(entry.expected);
+    // The hub's own warning goes to a log file, so the terminal has to say it as well.
+    expect(fake.warnedAbout).toEqual([entry.expected]);
+    expect(fake.messages.at(-1)).toBe(`WARNING: nobody owns the hub on ${entry.expected}`);
   });
 
   it('rejects an invalid port before touching state', async () => {

@@ -5,9 +5,12 @@ import {
   API_KEY_PREFIX,
   type ApiKeyScope,
 } from '@mangostudio/shared/api-keys';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { betterAuth } from 'better-auth';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import type { Kysely } from 'kysely';
 
+import { hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
 import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
@@ -61,6 +64,23 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     secret: config.auth.secret,
     baseURL: config.auth.url,
 
+    hooks: {
+      // Asked before the endpoint runs, so a closed hub neither hashes a password
+      // nor says whether the email is taken. `ctx.path` is the endpoint Better Auth
+      // matched, whatever spelling of the URL reached it. The route runs sign-ups
+      // one at a time, so two first ones cannot both pass (`routes/auth.ts`).
+      before: createAuthMiddleware(async (ctx) => {
+        if (!ctx.path.startsWith('/sign-up/') || (await isSignUpOpen(db))) return;
+        const message = 'This hub is not accepting new accounts.';
+        // `message` is what Better Auth's client reads, `error` the hub's own contract.
+        throw new APIError('FORBIDDEN', {
+          error: message,
+          message,
+          code: ERROR_CODES.SIGN_UP_CLOSED,
+        });
+      }),
+    },
+
     plugins: [
       apiKey({
         apiKeyHeaders: API_KEY_HEADER,
@@ -82,6 +102,14 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
       }),
     ],
   });
+}
+
+/**
+ * Whether a sign-up would be admitted now: always for the first account, after
+ * that only when the hub's configuration opens it.
+ */
+export async function isSignUpOpen(db: Kysely<Database> = getDb()): Promise<boolean> {
+  return getConfig().security.allowSignUp || !(await hasAnyAccount(db));
 }
 
 type AuthInstance = ReturnType<typeof createAuthInstance>;

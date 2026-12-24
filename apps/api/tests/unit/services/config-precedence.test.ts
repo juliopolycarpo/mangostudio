@@ -42,6 +42,7 @@ const WATCHED_ENV_KEYS = [
   'IMAGES_DIR',
   'TRUST_PROXY',
   'ALLOW_DIRECT_LOOPBACK',
+  'ALLOW_SIGN_UP',
   'MANGO_UPDATES_CHECK',
   'MANGO_UPDATES_CHANNEL',
   'MANGO_SECRET_STORE_UNSAFE_FILE_FALLBACK_DIR',
@@ -342,6 +343,16 @@ describe('config precedence', () => {
     const cfg = loadConfig(TMP_TOML);
 
     expect(cfg.security.allowDirectLoopback).toBe(true);
+  });
+
+  test('security.allowSignUp is off unless the configuration opens it', () => {
+    expect(loadConfig(join(TMP_DIR, 'nonexistent.toml')).security.allowSignUp).toBe(false);
+
+    writeFileSync(TMP_TOML, '[security]\nallowSignUp = true\n');
+    expect(loadConfig(TMP_TOML).security.allowSignUp).toBe(true);
+
+    process.env.ALLOW_SIGN_UP = 'false';
+    expect(loadConfig(TMP_TOML).security.allowSignUp).toBe(false);
   });
 
   test('updates.check defaults to true', () => {
