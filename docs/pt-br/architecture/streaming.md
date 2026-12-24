@@ -105,7 +105,7 @@ const request: RespondStreamBody = {
 };
 ```
 
-Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `systemPrompt`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`.
+Campos obrigatórios: `chatId` e `prompt`. Opcionais: `attachmentIds`, `model`, `promptSettings`, `thinkingEnabled`, `reasoningEffort`, `thinkingVisibility`, `maxToolIterations`, `contextSettings`, `toolIntent`, `agentId`, `externalTurn` e `recovery`. Consulte [`RespondStreamBodySchema`](../../../apps/shared/src/generation/schemas.ts) para formatos e limites. `toolIntent`, quando presente, é o literal `image_generation_requested`. `systemPrompt` é aceito para clientes antigos e ignorado: a base é o prompt do próprio agente.
 
 **Validações prévias** que retornam erro HTTP antes dos headers SSE:
 
@@ -125,7 +125,6 @@ O async generator principal que dirige o turno:
    - Mapeia eventos do provedor para eventos públicos em `stream-text-turn-stages.ts`; `tool_call_arguments_delta` e `assistant_text_delta` internos não são tipos wire públicos.
    - Ao receber tool calls, executa tools e devolve os resultados.
    - Em `turn_completed`, calcula o snapshot de contexto, persiste o estado e produz `done`.
-4. **Fallback** — Se o provedor não suportar streaming agentic, cai para `generateTextStream()` ou `generateText()`.
 
 ## Consumo No Frontend
 

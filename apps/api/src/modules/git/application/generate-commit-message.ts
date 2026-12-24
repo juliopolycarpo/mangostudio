@@ -25,7 +25,6 @@ export class NoCommitChangesError extends Error {
 
 export interface GenerateCommitMessageInput {
   readonly userId: string;
-  readonly chatId: string;
   readonly environmentId: string;
   readonly repoRoot: string;
   readonly status: GitStatus;
@@ -112,8 +111,6 @@ export async function generateCommitMessageUseCase(
 
   const { text } = await generateShortText({
     userId: input.userId,
-    chatId: input.chatId,
-    environmentId: input.environmentId,
     requestedModel: selectedModel(input),
     prompt: commitContext.context,
     systemPrompt: input.systemPrompt,

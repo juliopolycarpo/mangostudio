@@ -130,8 +130,8 @@ describe('openai-provider', () => {
     const { openAIProvider } = await import('../../../../src/services/providers/openai/index');
     expect(typeof openAIProvider.generateText).toBe('function');
     expect(typeof openAIProvider.listModels).toBe('function');
-    expect(typeof openAIProvider.validateApiKey).toBe('function');
-    expect(typeof openAIProvider.resolveApiKey).toBe('function');
+    expect(typeof openAIProvider.generateAgentTurnStream).toBe('function');
+    expect(typeof openAIProvider.healthcheck).toBe('function');
   });
 });
 
@@ -152,7 +152,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore,
@@ -174,7 +173,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -199,7 +197,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore: new InMemorySecretStore(),
@@ -245,7 +242,6 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
         provider: 'openai',
         tomlSection: 'openai_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () => Promise.resolve(),
       },
       {
         secretStore,

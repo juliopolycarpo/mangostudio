@@ -223,20 +223,13 @@ const chatGptProvider: AIProvider = {
 
   invalidateModelCache: listModelsWithCache.invalidate,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('chatgpt healthcheck requires a stored token bundle.');
-    }
-    await this.validateApiKey(req.apiKey);
-  },
-
   /**
-   * Validates a raw token bundle. Probes the backend with the current access
+   * Validates a raw token bundle, passed as the API key. Probes the backend with the current access
    * token when it is still valid; refreshing here would rotate the stored
    * refresh token without persisting it, so the refresh probe runs only for
    * expired bundles (creation-time validation, where nothing is stored yet).
    */
-  async validateApiKey(apiKey: string): Promise<void> {
+  async healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
     const bundle = parseChatGptTokenBundle(apiKey);
     if (bundle.expiresAt > Date.now()) {
       await probeBackend(bundle);
@@ -247,12 +240,6 @@ const chatGptProvider: AIProvider = {
       authBaseUrl: getConfig().chatgpt.authBaseUrl,
     });
     await probeBackend(refreshed);
-  },
-
-  /** Resolves a fresh access token for the connector serving the model. */
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { bundle } = await resolveRuntime(userId, modelName);
-    return bundle.accessToken;
   },
 };
 

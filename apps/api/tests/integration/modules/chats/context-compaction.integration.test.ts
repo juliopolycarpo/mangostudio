@@ -16,6 +16,7 @@ import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 let previousOpenAICompatibleProvider: AIProvider | null = null;
 
@@ -39,8 +40,8 @@ function registerSummaryProvider(summaryText: string): void {
     providerType: 'openai-compatible',
     generateText: () => Promise.resolve({ text: summaryText }),
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 
@@ -115,8 +116,8 @@ describe('compactChatUseCase during a generating turn', () => {
         return Promise.resolve({ text: 'Summary.' });
       },
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('test-key'),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
     });
     const { userId, chatId } = await seedCompactableChat(modelId);
     // The row holds the turn's first checkpoint; the rest of the answer is in deltas.

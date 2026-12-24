@@ -4,8 +4,9 @@
  * The baseURL is stored per-connector in secret_metadata.baseUrl.
  */
 
+import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
+
 import { validateBaseUrl } from '../core/base-url-policy';
-import { isImageModelId, isReasoningModel } from '../core/capability-detector';
 import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { PROVIDER_PROBE_TIMEOUT_MS, withAbortTimeout } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
@@ -43,9 +44,6 @@ const secretService = createProviderSecretService({
   tomlSection: 'openai_compatible_api_keys',
   envVarPrefix: 'OPENAI_API_KEY',
   shouldSyncConfigEntry: ({ existing }) => Boolean(existing?.baseUrl?.trim()),
-  validateFn: (_apiKey, _fetchImpl) => {
-    return Promise.reject(new Error('Cannot validate an openai-compatible key without a baseUrl.'));
-  },
 });
 
 /**
@@ -157,7 +155,6 @@ const lifecycle = createProviderLifecycle<PreparedCompatibleRuntime>({
   provider: 'openai-compatible',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
 });
 
 const openAICompatibleProvider: AIProvider = {
@@ -190,20 +187,17 @@ const openAICompatibleProvider: AIProvider = {
   isModelListIncomplete: listModelsWithCache.isIncomplete,
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
-  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 
   async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('openai-compatible healthcheck requires an API key.');
-    }
     if (!req.baseUrl?.trim()) {
       throw new Error('openai-compatible healthcheck requires a baseUrl.');
     }
 
     const baseUrl = req.baseUrl.trim();
     await validateBaseUrl(baseUrl);
-    const client = createCompatibleClient(req.apiKey.trim(), baseUrl, {
+    const client = createCompatibleClient(req.apiKey, baseUrl, {
       timeoutMs: PROVIDER_PROBE_TIMEOUT_MS,
       maxRetries: 0,
     });
@@ -218,15 +212,6 @@ const openAICompatibleProvider: AIProvider = {
           message: `OpenAI-compatible healthcheck timed out for ${baseUrl}.`,
         })
     );
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await secretService.validateApiKey(apiKey);
-  },
-
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { apiKey } = await resolveClientConfig(userId, modelName);
-    return apiKey;
   },
 };
 

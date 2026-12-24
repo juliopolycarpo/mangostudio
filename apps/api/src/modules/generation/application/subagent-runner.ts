@@ -12,7 +12,6 @@ import {
   logSubagentEvent,
   prepareSubagentTurn,
   recoverSubagentSummary,
-  runPlainSubagentText,
   runSubagentStreamLoop,
   type SubagentTurnSession,
 } from './subagent-turn-stages';
@@ -196,7 +195,7 @@ function assertTargetAllowed(parent: AgentProfile, target: AgentProfile): void {
 
 /**
  * Execute one subagent turn by orchestrating the stage functions: prepare,
- * stream (or plain text), recover, and assemble.
+ * stream, recover, and assemble.
  */
 async function executeSubagentTurn(
   input: SubagentRuntimeInput & {
@@ -219,16 +218,6 @@ async function runPreparedSubagentTurn(
   session: SubagentTurnSession,
   startedAt: number
 ): Promise<SubagentRunResult> {
-  const { input } = session;
-
-  if (!session.provider.generateAgentTurnStream) {
-    const text = await runPlainSubagentText(session);
-    session.summary = text;
-    const result = assembleSubagentResult(session, Date.now() - startedAt);
-    input.onEvent?.({ type: 'text', agentId: session.runtime.profile.id, text: result.summary });
-    return result;
-  }
-
   const { providerState } = await runSubagentStreamLoop(session);
 
   if (!session.summary.trim() && session.tools.length > 0) {

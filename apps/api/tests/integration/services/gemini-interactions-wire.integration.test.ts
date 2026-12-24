@@ -269,24 +269,14 @@ describe('Gemini Interactions wire contract', () => {
     ]);
   });
 
-  it('encodes structured output as a tagged response_format', async () => {
+  it('encodes the reasoning effort as generation_config', async () => {
     const server = startServer();
     const req = baseRequest({
-      generationConfig: {
-        thinkingEnabled: true,
-        reasoningEffort: 'high',
-        structuredOutput: { name: 'answer', schema: { type: 'object' }, strict: true },
-      },
+      generationConfig: { thinkingEnabled: true, reasoningEffort: 'high' },
     });
 
     await collectAgentEvents(streamGeminiAgentTurn(req, server.client));
 
-    expect(server.lastBody.response_mime_type).toBeUndefined();
-    expect(server.lastBody.response_format).toEqual({
-      type: 'text',
-      mime_type: 'application/json',
-      schema: { type: 'object' },
-    });
     expect(server.lastBody.generation_config).toEqual({
       thinking_level: 'high',
       thinking_summaries: 'auto',

@@ -16,6 +16,7 @@ import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 const TEST_USER = {
   id: 'test-user-generate-image',
@@ -70,8 +71,8 @@ function registerImageProvider(
       return Promise.resolve({ imageUrl: responseImageUrl });
     },
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 
@@ -87,8 +88,8 @@ function registerNoImageProvider(): void {
     generateText: () => Promise.resolve({ text: '' }),
     // generateImage is undefined
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 

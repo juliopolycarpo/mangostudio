@@ -24,10 +24,13 @@ const secretService = createProviderSecretService({
   provider: 'deepseek',
   tomlSection: 'deepseek_api_keys',
   envVarPrefix: 'DEEPSEEK_API_KEY',
-  validateFn: (apiKey, fetchImpl) => validateDeepSeekApiKey({ apiKey, fetchImpl }),
 });
 
-async function resolveClientConfig(
+/**
+ * Key and base URL of the connector that serves `modelName`: one that enables it
+ * by name first, then one with no model list.
+ */
+export async function resolveClientConfig(
   userId: string,
   modelName?: string
 ): Promise<{
@@ -87,7 +90,6 @@ const lifecycle = createProviderLifecycle<PreparedDeepSeekRuntime>({
   provider: 'deepseek',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
 });
 
 const deepSeekProvider: AIProvider = {
@@ -122,27 +124,11 @@ const deepSeekProvider: AIProvider = {
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
-  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('deepseek healthcheck requires an API key.');
-    }
-
-    await validateDeepSeekApiKey({
-      apiKey: req.apiKey.trim(),
-      baseUrl: req.baseUrl,
-    });
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await secretService.validateApiKey(apiKey);
-  },
-
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    const { apiKey } = await resolveClientConfig(userId, modelName);
-    return apiKey;
+  healthcheck({ apiKey, baseUrl }: ProviderHealthcheckRequest): Promise<void> {
+    return validateDeepSeekApiKey({ apiKey, baseUrl });
   },
 };
 

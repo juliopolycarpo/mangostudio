@@ -9,6 +9,7 @@ import {
 } from '../../../../src/services/providers/core/provider-observability';
 import { createProviderRegistryForTests } from '../../../../src/services/providers/core/provider-registry';
 import type { AIProvider } from '../../../../src/services/providers/types';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 let providerTypeCounter = 0;
 
@@ -36,11 +37,9 @@ function makeStubProvider(type: ProviderType): AIProvider {
     listModels() {
       return Promise.resolve([]);
     },
-    validateApiKey() {
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck() {
       return Promise.resolve();
-    },
-    resolveApiKey() {
-      return Promise.resolve('stub-key');
     },
   };
 }

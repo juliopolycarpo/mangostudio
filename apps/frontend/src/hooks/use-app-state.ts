@@ -72,7 +72,6 @@ export function useAppState() {
     chats,
     getActiveModel: modelState.getActiveModel,
     isModelResolving: modelState.isModelResolving,
-    systemPrompt: settings.globalTextSystemPrompt,
     promptSettings: settings.promptSettings,
     optimistic,
     thinkingEnabled: modelState.effectiveThinkingEnabled,

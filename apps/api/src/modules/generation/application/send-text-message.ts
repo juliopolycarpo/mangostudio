@@ -97,7 +97,6 @@ export async function sendTextMessage(
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
-    purpose: 'text',
   });
   const providerSettings = await getProviderSettings(db, input.userId, provider.providerType);
 
@@ -143,8 +142,6 @@ export async function sendTextMessage(
     // a whole-response deadline, and a client that hangs up cancels the vendor call.
     result = await generateTextWithIdleDeadline(provider, {
       userId: input.userId,
-      environmentId: chat.environmentId,
-      chatId: input.chatId,
       history,
       prompt: effectivePrompt,
       systemPrompt: input.systemPrompt,

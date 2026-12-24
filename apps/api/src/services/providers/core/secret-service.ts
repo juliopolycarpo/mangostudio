@@ -22,7 +22,6 @@ import {
 } from '../../secret-store/metadata';
 import { bunSecretStore, type SecretStore } from '../../secret-store/store';
 
-type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 const DEFAULT_SYNC_TTL_MS = 30_000;
 
 let syncTtlMsOverride: number | null = null;
@@ -67,8 +66,6 @@ export interface ProviderSecretServiceConfig {
   tomlSection: string;
   /** Environment variable prefix, e.g. 'GEMINI_API_KEY'. */
   envVarPrefix: string;
-  /** Called to validate a candidate API key against the real provider. */
-  validateFn: (apiKey: string, fetchImpl: FetchLike) => Promise<void>;
   /** Optional gate used to decide whether a config-file entry should become connector metadata. */
   shouldSyncConfigEntry?: (entry: {
     name: string;
@@ -80,7 +77,6 @@ export interface ProviderSecretServiceConfig {
 /** Injectable dependencies (primarily for testing). */
 export interface ProviderSecretServiceDeps {
   secretStore?: SecretStore;
-  fetchImpl?: FetchLike;
   now?: () => number;
   listMetadata?: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
   listConfigFileNames?: (provider: string) => Promise<string[]>;
@@ -136,7 +132,6 @@ export function isPlaceholderConfigSecretValue(value: string): boolean {
 /** Return type for createProviderSecretService. */
 export interface ProviderSecretServiceInstance {
   resolveApiKey(userId: string, requestedModel?: string): Promise<string>;
-  validateApiKey(apiKey: string): Promise<void>;
   syncConfigFileConnectors(userId: string): Promise<void>;
   listMeta: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
   resolveSecretValue: (connector: SecretMetadataRow) => Promise<string | null>;
@@ -151,7 +146,6 @@ export function createProviderSecretService(
   deps: ProviderSecretServiceDeps = {}
 ): ProviderSecretServiceInstance {
   const secretStore = deps.secretStore ?? bunSecretStore;
-  const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
   const listMeta = deps.listMetadata ?? listSecretMetadata;
   const listConfigFileNames = deps.listConfigFileNames ?? listConfigFileSecretNames;
@@ -304,10 +298,6 @@ export function createProviderSecretService(
       }
 
       throw new ProviderApiKeyMissingError(config.provider);
-    },
-
-    async validateApiKey(apiKey: string): Promise<void> {
-      await config.validateFn(apiKey, fetchImpl);
     },
 
     syncConfigFileConnectors,

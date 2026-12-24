@@ -45,8 +45,6 @@ export interface TurnContextInput {
   prompt: string;
   attachmentIds?: string[];
   model?: string;
-  /** Clients still send it; the agent's own prompt is the base, so it is not read. */
-  systemPrompt?: string;
   promptSettings?: PromptSettings;
   thinkingEnabled?: boolean;
   reasoningEffort?: ReasoningEffort;
@@ -156,7 +154,6 @@ export async function resolveTurnContext(
       : promptRules.firstTurnSystemRules;
   }
   if (
-    provider.generateAgentTurnStream &&
     input.toolIntent === 'image_generation_requested' &&
     allowedToolNames.has(GENERATE_IMAGE_TOOL_NAME)
   ) {

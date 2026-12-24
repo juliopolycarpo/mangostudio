@@ -19,6 +19,7 @@ import type {
 } from '../../../../src/services/providers/types';
 import { GENERATE_IMAGE_TOOL_NAME } from '../../../../src/services/tools/builtin/generate-image';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 
 const USER_ID = 'user-generate-image-abort-signal';
 const MODEL_ID = 'fake-abort-signal-image-model';
@@ -37,8 +38,8 @@ class AbortObservingImageProvider implements AIProvider {
 
   generateText: AIProvider['generateText'] = () => Promise.resolve({ text: '' });
   listModels: AIProvider['listModels'] = () => Promise.resolve([]);
-  validateApiKey: AIProvider['validateApiKey'] = () => Promise.resolve();
-  resolveApiKey: AIProvider['resolveApiKey'] = () => Promise.resolve('fake-api-key');
+  generateAgentTurnStream = refuseAgentTurn;
+  healthcheck: AIProvider['healthcheck'] = () => Promise.resolve();
 
   generateImage = (request: ImageGenerationRequest): Promise<ImageGenerationResult> => {
     this.callCount += 1;

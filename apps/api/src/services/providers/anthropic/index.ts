@@ -5,9 +5,9 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk';
+import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
-import { isReasoningModel } from '../core/capability-detector';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import { withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
@@ -87,30 +87,6 @@ const secretService = createProviderSecretService({
   provider: 'anthropic',
   tomlSection: 'anthropic_api_keys',
   envVarPrefix: 'ANTHROPIC_API_KEY',
-  validateFn: async (apiKey) => {
-    const client = new Anthropic({ apiKey });
-    try {
-      await withAbortTimeout(
-        (signal) => client.models.list({ limit: 1 }, { signal }),
-        'Anthropic API validation timed out.',
-        undefined,
-        () =>
-          recordProviderProbeTimeout({
-            provider: 'anthropic',
-            operation: 'healthcheck',
-            message: 'Anthropic API validation timed out.',
-          })
-      );
-    } catch (err) {
-      const sdkErr = narrowSdkError(err);
-      if (sdkErr.status === 401 || sdkErr.status === 403) {
-        throw new Error('Anthropic rejected the API key. Verify that it is valid and enabled.', {
-          cause: err,
-        });
-      }
-      throw new Error(`Anthropic API validation failed: ${sdkErr.message}`, { cause: err });
-    }
-  },
 });
 
 function buildMessages(req: TextGenerationRequest): Anthropic.MessageCreateParams['messages'] {
@@ -195,7 +171,6 @@ const lifecycle = createProviderLifecycle<PreparedAnthropicRuntime>({
   provider: 'anthropic',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
 });
 
 /**
@@ -298,24 +273,32 @@ const anthropicProvider: AIProvider = {
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
-  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  syncConfigFileConnectors: secretService.syncConfigFileConnectors,
   warmup: lifecycle.warmup,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('anthropic healthcheck requires an API key.');
+  async healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
+    const client = new Anthropic({ apiKey });
+    try {
+      await withAbortTimeout(
+        (signal) => client.models.list({ limit: 1 }, { signal }),
+        'Anthropic API validation timed out.',
+        undefined,
+        () =>
+          recordProviderProbeTimeout({
+            provider: 'anthropic',
+            operation: 'healthcheck',
+            message: 'Anthropic API validation timed out.',
+          })
+      );
+    } catch (err) {
+      const sdkErr = narrowSdkError(err);
+      if (sdkErr.status === 401 || sdkErr.status === 403) {
+        throw new Error('Anthropic rejected the API key. Verify that it is valid and enabled.', {
+          cause: err,
+        });
+      }
+      throw new Error(`Anthropic API validation failed: ${sdkErr.message}`, { cause: err });
     }
-
-    await secretService.validateApiKey(req.apiKey.trim());
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await secretService.validateApiKey(apiKey);
-  },
-
-  // Migrated from ESLint
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    return secretService.resolveApiKey(userId, modelName);
   },
 };
 

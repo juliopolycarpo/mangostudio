@@ -26,7 +26,7 @@ interface StatelessChatTurn {
   readonly client: OpenAI;
   readonly req: AgentTurnRequest;
   /** Request fields only this provider takes. */
-  readonly extraBody: Readonly<Record<string, unknown>>;
+  readonly extraBody?: Readonly<Record<string, unknown>>;
   readonly fallbackErrorMessage: string;
 }
 

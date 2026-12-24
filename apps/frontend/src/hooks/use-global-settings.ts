@@ -673,12 +673,9 @@ export function useGlobalSettings() {
     }));
   }, [saveSettings]);
 
-  const globalTextSystemPrompt = settings.promptSettings.textSystemPrompt;
-
   return {
     isLoading,
     error,
-    globalTextSystemPrompt,
     promptSettings: settings.promptSettings,
     setTextSystemPrompt,
     setImageSystemPrompt,

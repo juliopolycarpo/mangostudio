@@ -36,14 +36,6 @@ export async function* streamAnthropicAgentTurn(
 ): AsyncIterable<AgentEvent> {
   const loopState = parseAnthropicLoopState(req.providerState);
 
-  // Anthropic Messages API has no native JSON Schema constraint. Structured
-  // output for Claude is achieved through prompt engineering and must be
-  // opted into by the caller — surface the mismatch loudly so callers can see
-  // their request was dropped instead of silently ignored.
-  if (req.generationConfig?.structuredOutput) {
-    anthropicStreamLogger.warn('structured_output_ignored', { model: req.modelName });
-  }
-
   const providerPrompt = buildAnthropicProviderPrompt(req);
   const currentInput = buildAnthropicCurrentInput(req, providerPrompt);
   const messages = buildAnthropicRequestMessages(req, loopState, currentInput);

@@ -153,7 +153,6 @@ export async function* generateImagesForToolPlan(
     await warmProviderForRequest(provider.providerType, {
       userId: context.userId,
       modelName,
-      purpose: 'image',
     });
     providerGenerateImage = (request) => {
       if (!provider.generateImage) {

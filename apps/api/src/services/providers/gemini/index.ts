@@ -46,7 +46,6 @@ const lifecycle = createProviderLifecycle<PreparedGeminiRuntime>({
   provider: 'gemini',
   loadPreparedRuntime,
   invalidateCachedModels: listModelsWithCache.invalidate,
-  syncConfigFileConnectors: syncGeminiConfigFileConnectors,
 });
 
 const geminiProvider: AIProvider = {
@@ -86,24 +85,11 @@ const geminiProvider: AIProvider = {
   isModelListIncomplete: listModelsWithCache.isIncomplete,
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
-  syncConfigFileConnectors: lifecycle.syncConfigFileConnectors,
+  syncConfigFileConnectors: syncGeminiConfigFileConnectors,
   warmup: lifecycle.warmup,
 
-  async healthcheck(req: ProviderHealthcheckRequest): Promise<void> {
-    if (!req.apiKey?.trim()) {
-      throw new Error('gemini healthcheck requires an API key.');
-    }
-
-    await validateGeminiApiKey(req.apiKey.trim());
-  },
-
-  async validateApiKey(apiKey: string): Promise<void> {
-    await validateGeminiApiKey(apiKey);
-  },
-
-  // Migrated from ESLint
-  async resolveApiKey(userId: string, modelName?: string): Promise<string> {
-    return getResolvedGeminiApiKey(userId, modelName);
+  healthcheck({ apiKey }: ProviderHealthcheckRequest): Promise<void> {
+    return validateGeminiApiKey(apiKey);
   },
 };
 

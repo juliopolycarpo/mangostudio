@@ -46,12 +46,8 @@ class RecordingProvider implements AIProvider {
     return Promise.resolve([]);
   }
 
-  validateApiKey(): Promise<void> {
+  healthcheck(): Promise<void> {
     return Promise.resolve();
-  }
-
-  resolveApiKey(): Promise<string> {
-    return Promise.resolve('test-key');
   }
 
   async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {

@@ -20,6 +20,7 @@ import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const TEST_USER = {
@@ -361,8 +362,8 @@ describe('sendTextMessage failed turn', () => {
       providerType: 'openai-compatible',
       generateText: () => Promise.reject(failure),
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('test-key'),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
     });
   }
 
@@ -464,8 +465,8 @@ function registerTextProvider(
       return Promise.resolve({ text: responseText });
     },
     listModels: () => Promise.resolve([]),
-    validateApiKey: () => Promise.resolve(),
-    resolveApiKey: () => Promise.resolve('test-key'),
+    generateAgentTurnStream: refuseAgentTurn,
+    healthcheck: () => Promise.resolve(),
   });
 }
 

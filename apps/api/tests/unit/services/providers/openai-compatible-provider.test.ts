@@ -95,8 +95,6 @@ function createTestService(
         provider: 'openai-compatible',
         tomlSection: 'openai_compatible_api_keys',
         envVarPrefix: 'OPENAI_API_KEY',
-        validateFn: () =>
-          Promise.reject(new Error('Cannot validate an openai-compatible key without a baseUrl.')),
       },
       {
         secretStore,
@@ -195,8 +193,8 @@ describe('openai-compatible-provider', () => {
       await import('../../../../src/services/providers/openai-compatible/index');
     expect(typeof openAICompatibleProvider.generateText).toBe('function');
     expect(typeof openAICompatibleProvider.listModels).toBe('function');
-    expect(typeof openAICompatibleProvider.validateApiKey).toBe('function');
-    expect(typeof openAICompatibleProvider.resolveApiKey).toBe('function');
+    expect(typeof openAICompatibleProvider.generateAgentTurnStream).toBe('function');
+    expect(typeof openAICompatibleProvider.healthcheck).toBe('function');
   });
 });
 

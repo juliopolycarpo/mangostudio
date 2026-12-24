@@ -52,23 +52,18 @@ class ControlledProvider implements AIProvider {
   directCalls = 0;
   directFail = false;
   directGate: Promise<void> | undefined;
-  directEnvironment: string | undefined;
   fail = false;
   release: (() => void) | undefined;
-  generateText(request: TextGenerationRequest): ReturnType<AIProvider['generateText']> {
+  generateText(_request: TextGenerationRequest): ReturnType<AIProvider['generateText']> {
     this.directCalls++;
-    this.directEnvironment = request.environmentId;
     if (this.directFail) return Promise.reject(new Error('controlled direct turn failure'));
     return (this.directGate ?? Promise.resolve()).then(() => ({ text: 'Answer' }));
   }
   listModels(): ReturnType<AIProvider['listModels']> {
     return Promise.resolve([]);
   }
-  validateApiKey() {
+  healthcheck() {
     return Promise.resolve();
-  }
-  resolveApiKey() {
-    return Promise.resolve('test-key');
   }
   async *generateAgentTurnStream(_request: AgentTurnRequest): AsyncIterable<AgentEvent> {
     this.calls++;
@@ -289,7 +284,7 @@ describe('durable authorized product operations over real routes/storage', () =>
       }
     }
   );
-  it('dispatches a keyed direct turn with the environment bound when its key was claimed', async () => {
+  it('dispatches a keyed turn with the environment bound when its key was claimed', async () => {
     const operationId = 'binding-at-admission';
     await sql`CREATE TRIGGER change_environment_after_claim
       AFTER INSERT ON product_operations WHEN NEW.operationId = 'binding-at-admission'
@@ -297,12 +292,16 @@ describe('durable authorized product operations over real routes/storage', () =>
         UPDATE chats SET environmentId = 'changed-after-admission' WHERE id = NEW.chatId;
       END`.execute(db);
     try {
-      const response = await app.handle(
-        request('/respond', { chatId, prompt: 'Hello', model: 'operation-test', operationId })
-      );
+      const response = await submit(operationId);
       expect(response.status).toBe(200);
-      await waitFor(() => provider.directCalls === 1);
-      expect(provider.directEnvironment).toBe('local');
+      // The turn connects to its environment's runtime before it calls the
+      // provider, so the environment written after the claim would fail it here.
+      await waitFor(async () => {
+        provider.release?.();
+        return (await receipt(operationId)).state !== 'running';
+      });
+      expect(provider.calls).toBe(1);
+      expect((await receipt(operationId)).state).toBe('completed');
     } finally {
       await sql`DROP TRIGGER change_environment_after_claim`.execute(db);
     }

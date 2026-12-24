@@ -1,4 +1,5 @@
-import { isReasoningModel } from '../core/capability-detector';
+import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
+
 import { getModelContextLimit } from '../core/context-policy';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';

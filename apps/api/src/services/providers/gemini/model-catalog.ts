@@ -3,8 +3,8 @@
  */
 
 import type { Model } from '@google/genai/web';
+import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
-import { isImageModelId, isReasoningModel } from '../core/capability-detector';
 import { withModelCache } from '../core/model-cache';
 import { withPromiseTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';

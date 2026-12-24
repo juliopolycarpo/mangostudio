@@ -12,12 +12,6 @@ import type {
   ReasoningEffort,
 } from '@mangostudio/shared/types';
 
-/** Chat workdir restriction policy (same shape as tool {@link ToolContext.workdirPolicy}). */
-interface ProviderWorkdirPolicy {
-  root: string;
-  restricted: boolean;
-}
-
 export type { AgentEvent };
 
 /** Minimal message shape for text generation context. */
@@ -69,31 +63,10 @@ export interface ToolDefinition {
   parameters: Record<string, unknown>; // JSON Schema object
 }
 
-/**
- * Request for schema-constrained model output.
- *
- * Providers that support native JSON Schema constraints (OpenAI Responses,
- * OpenAI-compatible Chat Completions with `response_format`, Gemini with
- * `response_format`) map this config to their vendor-specific wire format.
- * Providers without native support log a warning and continue unconstrained —
- * see each adapter for its degrade path.
- */
-export interface StructuredOutputConfig {
-  /** JSON Schema the model output must conform to. */
-  schema: Record<string, unknown>;
-  /** Schema name — required by OpenAI Responses and Chat Completions. */
-  name: string;
-  /** When true, enforce strict JSON Schema adherence. Defaults to true at the adapter. */
-  strict?: boolean;
-}
-
 /** Generation configuration passed through to provider adapters. */
 export interface GenerationConfig {
   thinkingEnabled: boolean;
   reasoningEffort: ReasoningEffort;
-  tools?: ToolDefinition[];
-  toolSettings?: Record<string, { enabled: boolean; parameters: Record<string, unknown> }>;
-  maxToolIterations?: number;
   /**
    * Output limit for a streamed reply, thinking included where the vendor
    * counts it. `generateText` calls ignore it: short call sites (a title, a
@@ -103,8 +76,6 @@ export interface GenerationConfig {
   maxOutputTokens?: number;
   promptCachePreference?: PromptCachePreference;
   parallelToolCallsEnabled?: boolean;
-  /** Optional schema constraint for model output. Honored by supporting providers; others warn + continue. */
-  structuredOutput?: StructuredOutputConfig;
   /**
    * When true (default), stateful providers may use server-side compaction
    * to reduce context window pressure during long conversations.
@@ -118,16 +89,6 @@ export interface GenerationConfig {
 /** Request for a single agentic turn — supports tool calling and provider-side continuation. */
 export interface AgentTurnRequest {
   userId: string;
-  /** Chat-owned runtime environment for provider-routed tool execution. */
-  environmentId?: string;
-  /** Owning chat — required for provider-routed tool execution and continuation logging. */
-  chatId?: string;
-  /** Assistant message of the turn — file mutations run by the provider join its checkpoint. */
-  assistantMessageId?: string;
-  /** Chat-bound server directory for builtin path tools when the provider runs its own tool loop. */
-  workdir?: string;
-  /** When set with `restricted: true`, builtin path tools must stay inside `workdir`. */
-  workdirPolicy?: ProviderWorkdirPolicy;
   modelName: string;
   agentId?: AgentId;
   agentRuntimeHash?: string;
@@ -174,14 +135,6 @@ export interface AgentTurnRequest {
 /** Input for text generation. */
 export interface TextGenerationRequest {
   userId: string;
-  /** Chat-owned runtime environment for provider-routed tool execution. */
-  environmentId?: string;
-  /** Owning chat — required for provider-routed tool execution and continuation logging. */
-  chatId?: string;
-  /** Assistant message of the turn — file mutations run by the provider join its checkpoint. */
-  assistantMessageId?: string;
-  workdir?: string;
-  workdirPolicy?: ProviderWorkdirPolicy;
   history: TextContextMessage[];
   prompt: string;
   systemPrompt?: string;
@@ -196,7 +149,6 @@ export interface TextGenerationRequest {
    */
   timeoutMs?: number;
   generationConfig?: GenerationConfig;
-  providerState?: string; // for cross-turn continuity
   attachments?: ProviderRuntimeAttachment[];
   modelCapabilities?: ModelCapabilities;
 }
@@ -204,19 +156,13 @@ export interface TextGenerationRequest {
 /** Output from text generation. */
 export interface TextGenerationResult {
   text: string;
-  parts?: MessagePart[];
-  providerState?: string;
 }
 
 /** A single chunk yielded during streaming — now type-discriminated. */
 export interface StreamingChunk {
-  type: 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'error';
+  type: 'text' | 'thinking' | 'error';
   text?: string;
-  toolCallId?: string;
-  name?: string;
-  args?: Record<string, unknown>;
   content?: string;
-  isError?: boolean;
   done: boolean;
 }
 
@@ -256,16 +202,14 @@ export interface ModelInfo {
   capabilities: ModelCapabilities;
 }
 
-type ProviderWarmupPurpose = 'text' | 'stream-text' | 'agent-turn' | 'image';
-
 export interface ProviderWarmupRequest {
   userId: string;
   modelName?: string;
-  purpose: ProviderWarmupPurpose;
 }
 
 export interface ProviderHealthcheckRequest {
-  apiKey?: string;
+  /** Trimmed and never empty: `healthcheckProviderConnection` checks it first. */
+  apiKey: string;
   baseUrl?: string;
   organizationId?: string;
   projectId?: string;
@@ -273,8 +217,8 @@ export interface ProviderHealthcheckRequest {
 
 /**
  * Contract that all AI provider adapters must implement.
- * Optional methods (generateTextStream, generateImage, generateAgentTurnStream) may be absent
- * when the underlying provider does not support the capability.
+ * Optional methods (generateTextStream, generateImage) may be absent when the
+ * underlying provider does not support the capability.
  */
 export interface AIProvider {
   readonly providerType: ProviderType;
@@ -285,7 +229,7 @@ export interface AIProvider {
    * Streams a single agentic turn, emitting AgentEvent items.
    * The orchestrator calls this in a loop until turn_completed with no pending tool calls.
    */
-  generateAgentTurnStream?(req: AgentTurnRequest): AsyncIterable<AgentEvent>;
+  generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent>;
   listModels(userId: string): Promise<ModelInfo[]>;
   /**
    * Whether the list `listModels` last returned is a stand-in for a failed or
@@ -297,7 +241,6 @@ export interface AIProvider {
   invalidatePreparedRuntime?(userId?: string): void;
   syncConfigFileConnectors?(userId: string): Promise<void>;
   warmup?(req: ProviderWarmupRequest): Promise<void>;
-  healthcheck?(req: ProviderHealthcheckRequest): Promise<void>;
-  validateApiKey(apiKey: string): Promise<void>;
-  resolveApiKey(userId: string, modelName?: string): Promise<string>;
+  /** Checks candidate connector credentials against the vendor; rejects when they do not work. */
+  healthcheck(req: ProviderHealthcheckRequest): Promise<void>;
 }

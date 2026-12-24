@@ -13,8 +13,8 @@ describe('gemini-provider adapter', () => {
 
     expect(typeof provider.generateText).toBe('function');
     expect(typeof provider.listModels).toBe('function');
-    expect(typeof provider.validateApiKey).toBe('function');
-    expect(typeof provider.resolveApiKey).toBe('function');
+    expect(typeof provider.generateAgentTurnStream).toBe('function');
+    expect(typeof provider.healthcheck).toBe('function');
   });
 
   it('implements optional generateImage', async () => {

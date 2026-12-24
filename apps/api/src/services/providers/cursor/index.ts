@@ -71,14 +71,6 @@ const cursorProvider: AIProvider = {
   healthcheck(): Promise<void> {
     return refuse();
   },
-
-  validateApiKey(_apiKey: string): Promise<void> {
-    return refuse();
-  },
-
-  resolveApiKey(_userId: string, _modelName?: string): Promise<string> {
-    return refuse();
-  },
 };
 
 export { cursorProvider };

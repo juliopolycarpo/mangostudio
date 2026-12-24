@@ -2,13 +2,13 @@
  * OpenAI DALL-E image generation.
  */
 
+import { isImageModelId } from '@mangostudio/shared/utils/model-detection';
 import type OpenAI from 'openai';
 
 import {
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
-import { isImageModelId } from '../core/capability-detector';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../types';
 
 interface OpenAIClientRuntimeLike {

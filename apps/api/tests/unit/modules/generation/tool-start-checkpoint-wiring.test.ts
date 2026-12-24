@@ -190,8 +190,7 @@ async function runTurn(
         yield { type: 'turn_completed' };
       },
       listModels: () => Promise.resolve([]),
-      validateApiKey: () => Promise.resolve(),
-      resolveApiKey: () => Promise.resolve('key'),
+      healthcheck: () => Promise.resolve(),
     },
     input: { chatId: 'chat-tool-start', userId: 'user-tool-start', prompt: 'Hi' },
     db: getDb(),
