@@ -7,7 +7,12 @@ import { TEST_LANES } from '../lib/test-lanes';
 import { verifyReleaseTag } from '../release/verify-release-tag';
 import { readText } from './support/read-text';
 import { useScratchDirs } from './support/scratch-dirs';
-import { extractJobBlock, extractStepBlocks, runScriptLines } from './support/workflow-blocks';
+import {
+  extractJobBlock,
+  extractStepBlocks,
+  runScriptLines,
+  runScripts,
+} from './support/workflow-blocks';
 
 const makeSuiteDir = useScratchDirs('all');
 const makeDir = useScratchDirs();
@@ -201,9 +206,7 @@ describe('trusted release tag verification', () => {
         EXPECTED_RELEASE_TAG: 'v1.0.5',
       };
       for (const step of [load, verify]) {
-        const script = runScriptLines(step ?? '')
-          .map(({ text }) => text.trimStart())
-          .join('\n');
+        const script = runScripts(step ?? '')[0]?.script ?? '';
         const result = Bun.spawnSync(['bash', '-euo', 'pipefail', '-c', script], {
           cwd: directory,
           env,
@@ -312,9 +315,7 @@ describe('release signature gates', () => {
           step.includes('name: Load the release verifier')
         );
         expect(load).toBeDefined();
-        const script = runScriptLines(load ?? '')
-          .map(({ text }) => text.trimStart())
-          .join('\n');
+        const script = runScripts(load ?? '')[0]?.script ?? '';
         const result = Bun.spawnSync(['bash', '-euo', 'pipefail', '-c', script], {
           cwd: directory,
           env: {
@@ -378,9 +379,9 @@ describe('release signature gates', () => {
 
   test('release dry-run does not repeat the tag signature fixtures', () => {
     const workflow = readText('.github/workflows/release-dry-run.yml');
-    const runs = runScriptLines(workflow)
-      .map(({ text }) => text)
-      .filter((text) => text.includes('verify-release-tag.unit.test.ts'));
+    const runs = runScriptLines(workflow).filter((line) =>
+      line.includes('verify-release-tag.unit.test.ts')
+    );
     expect(
       runs,
       'expected no run: line naming verify-release-tag.unit.test.ts in release-dry-run.yml'

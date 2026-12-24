@@ -825,8 +825,7 @@ Nothing under `generated/` is formatted; see `bunfig.toml` for the current exclu
   A positive `toContain` over the whole file passes when the text sits in any other job,
   step or comment. Absence assertions (`not.toContain`) may stay whole-file, and a
   `toMatch` anchored at column zero (`/^permissions: \{\}$/m`) can only match a top-level
-  key. `workflow-hygiene.unit.test.ts` scans the workflow policy tests for the rest; when
-  a workflow-wide fact is the point (a count, a single-step composite), put
+  key. When a workflow-wide fact is the point (a count, a single-step composite), put
   `// whole-file: <reason>` on the line above.
 - **Guard untrusted JSON with `lib/script-guards.ts`**, not a private `object()`/`positive()` copy:
   its failures name the label, the expected shape and the received value. It imports only

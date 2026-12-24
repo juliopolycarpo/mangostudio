@@ -142,100 +142,70 @@ describe('extractStepBlocksUsing', () => {
   });
 });
 
-describe('workflow scalar projections', () => {
-  test('run lines retain comments, indentation, source positions and inline continuations', () => {
-    const source = [
-      'defaults:',
-      '  # Keep defaults.run a mapping.',
-      '  run:',
-      '    shell: bash',
-      'steps:',
-      '  - run: >-',
-      '      # Script comments are script text.',
-      '      echo first',
+describe('parsed workflow values', () => {
+  test('run lines come from every step of a job or step block, trimmed and without blanks', () => {
+    const block = [
+      '    defaults:',
+      '      run:',
+      '        shell: bash',
+      '    steps:',
+      '      - run: |',
+      '          # Script comments are script text.',
+      '          echo first',
       '',
-      '      echo last',
-      '    env:',
-      '      OUTSIDE: ignored',
-      '  - run: echo inline',
-      '      continuation',
-      '    shell: bash',
+      '          echo last',
+      '        env:',
+      '          OUTSIDE: ignored',
+      '      - { "run": "echo flow" }',
     ].join('\n');
-    expect(runScriptLines(source)).toEqual([
-      { line: 7, text: '      # Script comments are script text.' },
-      { line: 8, text: '      echo first' },
-      { line: 10, text: '      echo last' },
-      { line: 13, text: '  - run: echo inline' },
-      { line: 14, text: '      continuation' },
-    ]);
+    const lines = ['# Script comments are script text.', 'echo first', 'echo last', 'echo flow'];
+    expect(runScriptLines(block)).toEqual(lines);
+    expect(runScriptLines(`  build:\n${block}`)).toEqual(lines);
+    expect(runScriptLines('      - name: Step\n        run: echo one')).toEqual(['echo one']);
   });
 
-  test('run opener keeps the line boundary at an embedded line separator', () => {
-    const source = 'run:\u2028echo unsupported\n  following text\nrun: echo valid';
-    expect(runScriptLines(source)).toEqual([{ line: 3, text: 'run: echo valid' }]);
-  });
-
-  test('upload paths ignore comments without absorbing the next sibling key', () => {
+  test('with inputs are the strings the action receives, and an empty one is left out', () => {
     const step = [
-      '  with:',
-      '    path: |-',
-      '      dist/app.tar.gz',
-      '',
-      '      # YAML comment ignored by path policy.',
-      '# A dedented comment does not end the paths.',
-      '      dist/checksums.txt',
-      '    name: archive',
-      '    path: dist/inline.zip',
+      '      - uses: ./.github/actions/cache-scoped',
+      '        with:',
+      "          family: 'bun' # trailing comment",
+      '          empty:',
+      '          read-only: true',
+      '          multiline: |',
+      '            nested: text',
+      '            line two',
+      '          # Comments are not inputs.',
+      '          "mode": "restore"',
+      '        env:',
+      '          OUTSIDE: ignored',
     ].join('\n');
-    expect(uploadPaths(step)).toEqual(['dist/app.tar.gz', 'dist/checksums.txt', 'dist/inline.zip']);
-    expect(uploadPaths('    path: >\n      one\n      two\n    name: stop')).toEqual([
-      'one',
-      'two',
-    ]);
-    expect(uploadPaths('    path:\n      one\n    name: stop')).toEqual(['one']);
-  });
-
-  test('upload paths revisit matching lines inside the preceding path block', () => {
-    const step = '    path: |\n      path: nested.zip\n      last.txt\n    name: stop';
-    expect(uploadPaths(step)).toEqual(['path: nested.zip', 'last.txt', 'nested.zip']);
-  });
-
-  test('upload paths leave a pipe after non-ASCII whitespace inline', () => {
-    expect(uploadPaths('    path:\u00a0|\n      content.txt\n    name: stop')).toEqual(['|']);
-  });
-
-  test('flat inputs omit a value containing only non-ASCII whitespace', () => {
-    expect(parseWithInputs('    with:\n      empty:\u00a0\n      mode: restore')).toEqual({
+    expect(parseWithInputs(step)).toEqual({
+      family: 'bun',
+      'read-only': 'true',
+      multiline: 'nested: text\nline two\n',
       mode: 'restore',
     });
+    expect(parseWithInputs('      - run: echo no inputs')).toEqual({});
   });
 
-  test('with-inputs keep flat values and omit empty, literal and folded scalars', () => {
-    const step = [
-      '  - uses: ./.github/actions/cache-scoped',
-      '    with:',
-      "      family: 'bun'",
-      '      empty:',
-      '      multiline: |',
-      '        line one',
-      '        line two',
-      '      folded: >-',
-      '        more content',
-      '      # Comments are not inputs.',
-      '      mode: "restore"',
-      '      key: build-cache',
-      '    env:',
-      '      OUTSIDE: ignored',
-    ].join('\n');
-    expect(parseWithInputs(step)).toEqual({ family: 'bun', mode: 'restore', key: 'build-cache' });
-    expect(parseWithInputs('  - run: echo no inputs')).toEqual({});
-  });
-
-  test('flat with-input projection preserves its existing line-oriented interpretation', () => {
-    // This convenience reader is not the structural github-script policy.
-    // Preserve its existing output rather than changing policy in this refactor.
-    expect(
-      parseWithInputs('    with:\n      script: |\n        nested: legacy\n      family: bun')
-    ).toEqual({ nested: 'legacy', family: 'bun' });
+  test('upload paths are the lines of the path input, whatever its spelling', () => {
+    const upload = (...path: string[]) =>
+      [
+        '      - uses: actions/upload-artifact@v7',
+        '        with:',
+        ...path,
+        '          name: x',
+      ].join('\n');
+    const block = upload(
+      '          path: |-',
+      '            dist/app.tar.gz',
+      '',
+      '            # The action skips this line.',
+      '            dist/checksums.txt'
+    );
+    expect(uploadPaths(block)).toEqual(['dist/app.tar.gz', 'dist/checksums.txt']);
+    expect(uploadPaths(upload('          path: dist/app.zip # archive'))).toEqual(['dist/app.zip']);
+    expect(uploadPaths(upload('          "path": "dist/app.zip"'))).toEqual(['dist/app.zip']);
+    expect(uploadPaths(upload())).toEqual([]);
   });
 });

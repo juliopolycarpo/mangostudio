@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { readText } from './support/read-text';
-import {
-  extractJobBlocks,
-  extractStepBlocks,
-  extractStepBlocksAtIndent,
-  runScriptLines,
-} from './support/workflow-blocks';
 import { compositeActionFiles, workflowFiles } from './support/workflow-files';
 
 type Environment = Readonly<Record<string, unknown>>;
@@ -51,46 +45,29 @@ function setsZero(...environments: readonly (Environment | undefined)[]): boolea
   return setting === '0' || setting === 0;
 }
 
-/** Parse only the env mapping at this YAML key depth, excluding run script text. */
-function environmentAt(source: string, indent: number): Environment | undefined {
-  const lines = source.split('\n');
-  const marker = new RegExp(`^ {${indent}}env:`);
-  const start = lines.findIndex((line) => marker.test(line));
-  if (start < 0) return undefined;
-  const remaining = lines.slice(start + 1);
-  const end = remaining.findIndex(
-    (line) => line.trim() !== '' && !line.trimStart().startsWith('#') && line.search(/\S/) <= indent
-  );
-  const block = [lines[start].slice(indent), ...remaining.slice(0, end < 0 ? undefined : end)].join(
-    '\n'
-  );
-  return (Bun.YAML.parse(block) as { env?: Environment }).env;
+interface CargoWorkflow {
+  readonly env?: Environment;
+  readonly jobs?: Readonly<Record<string, { env?: Environment; steps?: readonly CargoStep[] }>>;
 }
 
-/** Preserve the existing script extractor and read the step's own env mapping. */
-function stepInfo(block: string): CargoStep {
-  const indent = (block.match(/^ */)?.[0].length ?? 0) + 2;
-  return {
-    name: /name:\s*(.+)/.exec(block)?.[1],
-    run: runScriptLines(block)
-      .map(({ text }) => text.trim())
-      .join('\n'),
-    env: environmentAt(block.replace(/^( *)- /, '$1  '), indent),
-  };
-}
-
-/** Derive compiling jobs and their env mappings without parsing unrelated matrix expressions. */
+/** The jobs of a workflow that compile Rust in debug, with every env mapping that reaches them. */
 function cargoJobs(file: string, text: string): CargoJob[] {
-  const workflowEnv = environmentAt(text.split(/\njobs:/)[0], 0);
-  return extractJobBlocks(`\n${text}`)
-    .map(({ job, block }) => ({
+  const { env: workflowEnv, jobs = {} } = Bun.YAML.parse(text) as CargoWorkflow;
+  return Object.entries(jobs)
+    .map(([name, { env, steps = [] }]) => ({
       file,
-      name: job,
+      name,
       workflowEnv,
-      env: environmentAt(block.split(/\n {4}steps:/)[0], 4),
-      compilingSteps: extractStepBlocks(block).map(stepInfo).filter(compilesDebug),
+      env,
+      compilingSteps: steps.filter(compilesDebug),
     }))
     .filter((job) => job.compilingSteps.length > 0);
+}
+
+/** The steps of a composite action. */
+function actionSteps(text: string): readonly CargoStep[] {
+  const action = Bun.YAML.parse(text) as { runs?: { steps?: readonly CargoStep[] } };
+  return action.runs?.steps ?? [];
 }
 
 describe('Cargo compilation detection', () => {
@@ -158,29 +135,6 @@ describe('CARGO_INCREMENTAL environment precedence', () => {
   });
 });
 
-describe('YAML env mapping extraction', () => {
-  test('reads block and inline mappings at the intended depth', () => {
-    expect(environmentAt('env:\n  CARGO_INCREMENTAL: "0"\njobs:\n', 0)).toEqual({
-      CARGO_INCREMENTAL: '0',
-    });
-    expect(environmentAt('    env: { CARGO_INCREMENTAL: 0 }\n    steps:\n', 4)).toEqual({
-      CARGO_INCREMENTAL: 0,
-    });
-    expect(
-      environmentAt('      run: |\n        env:\n          CARGO_INCREMENTAL: "0"\n', 6)
-    ).toBeUndefined();
-  });
-
-  test('reads a first-key step env for workflow and composite list indents', () => {
-    expect(
-      stepInfo('      - env:\n          CARGO_INCREMENTAL: "0"\n        run: cargo check\n').env
-    ).toEqual({ CARGO_INCREMENTAL: '0' });
-    expect(
-      stepInfo('    - env:\n        CARGO_INCREMENTAL: 0\n      run: cargo check\n').env
-    ).toEqual({ CARGO_INCREMENTAL: 0 });
-  });
-});
-
 describe('CARGO_INCREMENTAL in CI', () => {
   test('a job override cannot be satisfied by the workflow environment', () => {
     const workflow =
@@ -200,6 +154,14 @@ describe('CARGO_INCREMENTAL in CI', () => {
       setsZero(job.compilingSteps[0].env, job.env, job.workflowEnv),
       'expected actual env mapping | received accepted script text'
     ).toBe(false);
+  });
+
+  test('a step may spell its env and run keys in any order and style', () => {
+    const [job] = cargoJobs(
+      'order.yml',
+      'jobs:\n  compile:\n    steps:\n      - env: { CARGO_INCREMENTAL: 0 }\n        "run": cargo check\n'
+    );
+    expect(setsZero(job.compilingSteps[0].env, job.env, job.workflowEnv)).toBe(true);
   });
 
   test('release-only and non-compiling jobs are excluded', () => {
@@ -245,8 +207,7 @@ describe('CARGO_INCREMENTAL in CI', () => {
 
   test('every compiling composite step declares CARGO_INCREMENTAL=0', () => {
     const steps = compositeActionFiles().flatMap((file) => {
-      return extractStepBlocksAtIndent(readText(file), 4)
-        .map(stepInfo)
+      return actionSteps(readText(file))
         .filter(compilesDebug)
         .map((step) => ({ file, step }));
     });

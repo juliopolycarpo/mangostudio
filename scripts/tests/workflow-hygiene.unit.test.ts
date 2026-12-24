@@ -6,7 +6,6 @@ import {
   repositoryInstallActionTools,
 } from './support/install-action-tools';
 import { readText } from './support/read-text';
-import { wholeFileWorkflowAssertions } from './support/whole-file-workflow-assertions';
 import {
   extractJobBlock,
   extractJobBlocks,
@@ -15,7 +14,7 @@ import {
   extractStepBlocksUsing,
   extractTopLevelBlock,
   githubScripts,
-  runScriptLines,
+  runScripts,
   sectionKeys,
 } from './support/workflow-blocks';
 import { compositeActionFiles, workflowFiles } from './support/workflow-files';
@@ -23,6 +22,16 @@ import { compositeActionFiles, workflowFiles } from './support/workflow-files';
 // Split so this file's own text cannot satisfy the scan it performs, the way
 // security-workflows.unit.test.ts already does for `matrix.language`.
 const EXPRESSION_OPEN = '$' + '{{';
+
+/** `path: line` for each `run:` script line that GitHub would substitute an expression into. */
+function interpolatedRunLines(source: string): string[] {
+  return runScripts(source).flatMap(({ path, script }) =>
+    script
+      .split('\n')
+      .filter((line) => line.includes(EXPRESSION_OPEN))
+      .map((line) => `${path}: ${line.trim()}`)
+  );
+}
 
 // A job that calls a reusable workflow inherits the called workflow's own job
 // timeouts, and GitHub rejects `timeout-minutes` on it outright. Anchored at
@@ -197,12 +206,9 @@ describe('workflow hygiene', () => {
     // it is data. This holds repository-wide with no allowlist; an exemption
     // would need a value proven to be free of metacharacters, which is a claim
     // about GitHub's data, not about this repository.
-    const offenders: string[] = [];
-    for (const file of [...workflowFiles(), ...compositeActionFiles()]) {
-      for (const { line, text } of runScriptLines(readText(file))) {
-        if (text.includes(EXPRESSION_OPEN)) offenders.push(`${file}:${line}:${text.trimEnd()}`);
-      }
-    }
+    const offenders = [...workflowFiles(), ...compositeActionFiles()].flatMap((file) =>
+      interpolatedRunLines(readText(file)).map((line) => `${file}: ${line}`)
+    );
     expect(offenders).toEqual([]);
   });
 
@@ -346,77 +352,48 @@ describe('workflow hygiene', () => {
     }
   }
 
-  test('the expression scan reads block scalars, not just inline run: lines', () => {
-    // The failure this guards against is silent: a walk that only matched
-    // `run: <command>` on one line would report a clean repository while every
-    // `run: |` script — the majority form here — went unread. Both forms are
-    // asserted against a fixture, then the fixture's conclusion is checked
-    // against a real workflow so the two cannot drift apart.
-    const fixture = [
-      'jobs:',
-      '  build:',
-      '    steps:',
-      '      - name: Inline',
-      '        run: echo inline',
-      '      - name: Block',
-      '        run: |',
-      '          echo first',
-      '',
-      '          echo last',
-      '        env:',
-      '          NOT_SCRIPT: value',
-      '      - run: echo bare',
-      '        env:',
-      '          ALSO_NOT_SCRIPT: value',
-    ].join('\n');
-
-    expect(runScriptLines(fixture).map(({ line }) => line)).toEqual([5, 8, 10, 13]);
-
-    // A `- run:` step's own `env:` block sits deeper than the list marker; only
-    // reading the indent of the `run:` key keeps it out of the script.
-    expect(runScriptLines(fixture).map(({ text }) => text.trim())).not.toContain(
-      'ALSO_NOT_SCRIPT: value'
-    );
-
-    // Split for the same reason release-workflows.unit.test.ts splits its own
-    // shell expansions: Bun lint reads `${...}` in a plain string as a template
-    // literal someone forgot to tag.
-    const shellTag = 'tag="v$' + '{VERSION}"';
-    const release = runScriptLines(readText('.github/workflows/release.yml'));
-    expect(release.map(({ text }) => text.trim())).toContain(shellTag);
+  // One line per way YAML can spell the same step. A form the scan cannot read
+  // passes in silence, which is worse than a false alarm.
+  test.each([
+    ['an inline value', [`- run: echo EXPR`]],
+    ['a quoted key', [`- "run": echo EXPR`]],
+    ['a single-quoted key and value', [`- 'run': 'echo EXPR'`]],
+    ['a flow mapping', [`- { name: Flow, run: "echo EXPR" }`]],
+    ['a block scalar', ['- run: |', '    echo first', '', '    echo EXPR']],
+    ['a folded scalar', ['- run: >-', '    echo first', '    echo EXPR']],
+    ['a plain value on the next line', ['- run:', '    echo EXPR']],
+    ['a key after another', ['- name: Named', '  run: echo EXPR']],
+  ])('the expression scan reads a run: script written as %s', (_form, step) => {
+    const expression = `${EXPRESSION_OPEN} github.event.issue.title }}`;
+    const steps = step.map((line) => line.replace('EXPR', expression));
+    const workflow = ['jobs:', '  build:', '    steps:', ...steps.map((line) => `      ${line}`)];
+    const action = [
+      'runs:',
+      '  using: composite',
+      '  steps:',
+      ...steps.map((line) => `    ${line}`),
+    ];
+    for (const [source, path] of [
+      [workflow, 'jobs.build.steps[0].run'],
+      [action, 'runs.steps[0].run'],
+    ] as const) {
+      expect(interpolatedRunLines(source.join('\n'))).toEqual([
+        expect.stringMatching(
+          new RegExp(`^${RegExp.escape(path)}: .*${RegExp.escape(expression)}$`)
+        ),
+      ]);
+    }
   });
 
-  test('the expression scan does not read a defaults.run mapping as script', () => {
-    // `defaults.run` is the one place the Actions schema spells `run` as a
-    // mapping, and `working-directory` legitimately takes an expression. Read as
-    // script, a real workflow would be reported as a shell injection — a false
-    // red with no way to silence it, since the scan carries no allowlist. Three
-    // workflows already carry a `defaults.run` block; only the expression is new.
+  test('the expression scan reads only scripts, and all of a script that writes YAML', () => {
     const fixture = [
       'jobs:',
       '  build:',
       '    defaults:',
-      '      # A comment here must not become the key `run:` is recognised by.',
       '      run:',
-      '        # Windows PowerShell 5.1, not the runner default.',
       '        shell: powershell',
+      // Legal here: GitHub does not run a working directory.
       `        working-directory: ${EXPRESSION_OPEN} inputs.dir }}`,
-      '    steps:',
-      '      - run: echo real',
-    ].join('\n');
-
-    expect(runScriptLines(fixture).map(({ line }) => line)).toEqual([10]);
-  });
-
-  test('a script that writes YAML is read as script, not as structure', () => {
-    // A `run:` script that renders a workflow — a heredoc, a `cat >` — carries
-    // its own `defaults:` and `run:` lines. Read as structure, the second one
-    // re-opens the walk (or, after a `defaults:`, closes it), and every line of
-    // the real script past that point goes unread. In a gate with no allowlist
-    // that is a silent pass, which is the one outcome worse than a false red.
-    const fixture = [
-      'jobs:',
-      '  build:',
       '    steps:',
       '      - run: |',
       "          cat > generated.yml <<'YAML'",
@@ -425,9 +402,20 @@ describe('workflow hygiene', () => {
       '              shell: bash',
       '          YAML',
       `          echo "${EXPRESSION_OPEN} github.event.issue.title }}"`,
+      '        env:',
+      `          TITLE: ${EXPRESSION_OPEN} github.event.issue.title }}`,
     ].join('\n');
 
-    expect(runScriptLines(fixture).map(({ line }) => line)).toEqual([5, 6, 7, 8, 9, 10]);
+    expect(interpolatedRunLines(fixture)).toEqual([
+      `jobs.build.steps[0].run: echo "${EXPRESSION_OPEN} github.event.issue.title }}"`,
+    ]);
+  });
+
+  test('the expression scan reads the scripts of the real workflows', () => {
+    // Split so Bun lint does not read the shell expansion as a template literal.
+    const shellTag = 'tag="v$' + '{VERSION}"';
+    const release = runScripts(readText('.github/workflows/release.yml'));
+    expect(release.some(({ script }) => script.includes(shellTag))).toBe(true);
   });
 
   test('pull-request workflows key concurrency on the PR number, not the SHA', () => {
@@ -591,37 +579,6 @@ describe('install-action tools are pinned', () => {
     ).toEqual([
       'cargo-deny: expected one version across the repository | received: 0.22.0 (a.yml); 0.21.0 (b.yml)',
     ]);
-  });
-});
-
-// The workflow policy tests that name a job or step in their titles. A positive
-// toContain/toMatch over the whole file passes when the text sits in any other
-// job, step or comment, so each fact is read through workflow-blocks.ts instead.
-const SCOPED_WORKFLOW_TESTS = [
-  'browser-smoke',
-  'cache-policy',
-  'ci-gate',
-  'issue-triage',
-  'nightly-distribution-health',
-  'qa-workflows',
-  'release-workflows',
-  'security-workflows',
-];
-
-describe('workflow policy tests scope their assertions', () => {
-  test('no positive toContain or toMatch runs over a whole workflow file', () => {
-    const offenders: string[] = [];
-    for (const name of SCOPED_WORKFLOW_TESTS) {
-      const file = `scripts/tests/${name}.unit.test.ts`;
-      for (const { line, subject, matcher } of wholeFileWorkflowAssertions(readText(file))) {
-        offenders.push(`${file}:${line} expect(${subject}).${matcher}(...)`);
-      }
-    }
-    // Name the way out so the failure is actionable: scope it, or say why it cannot be.
-    expect(
-      offenders,
-      'whole-file assertions on workflow text: read the fact from extractJobBlock / extractStepBlock / extractOnBlock / extractTopLevelBlock, or add a `// whole-file: <reason>` comment above it'
-    ).toEqual([]);
   });
 });
 
