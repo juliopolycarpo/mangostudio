@@ -42,8 +42,9 @@ Flags:
   --use <version>    Point at an already installed version without downloading
   --rollback         Point at the version that was current before the last switch
   --prune            Remove installed versions other than current and previous
-  --uninstall        Remove the install root and the linked binary
-  --help             Show this help message
+  --uninstall        Remove the installed versions, the installer's own files and the linked
+                     binary; the install root goes only if nothing else is in it
+  --help            Show this help message
 
 Environment:
   MANGOSTUDIO_VERSION         Install a specific version instead of latest (the --version flag wins)
@@ -516,42 +517,28 @@ same_directory() {
   [ -d "$1" ] && [ -d "$2" ] && [ "$1" -ef "$2" ]
 }
 
-# Whether <path> lies inside <root>, however either is spelled (see
-# same_directory): true when some ancestor of <path> is the root directory.
-path_is_inside() {
-  local root="$1" path="$2" parent
-  # A relative target resolves from the link's directory, not from here.
-  case "$path" in /*) ;; *) return 1 ;; esac
-  while :; do
-    parent="${path%/*}"
-    # No slash left to strip, or nothing before it: the walk has run out.
-    { [ "$parent" = "$path" ] || [ -z "$parent" ]; } && return 1
-    same_directory "$parent" "$root" && return 0
-    path="$parent"
-  done
-}
-
-# A pre-`current` install: the bin link (or the no-symlink wrapper) points
-# straight at "<root>/<version>/mangostudio".
-legacy_target_version() {
-  local root="$1" bin_link="$2" target='' version version_dir
+# The entry of <root> the bin link (or the no-symlink wrapper) runs the hub
+# from: "<root>/<entry>/mangostudio", with `current` or a version as the entry.
+# Fails for a link to anywhere else.
+linked_root_entry() {
+  local root="$1" bin_link="$2" target='' entry entry_dir
   if [ -L "$bin_link" ]; then
     target="$(readlink "$bin_link")"
   elif [ -f "$bin_link" ]; then
-    target="$(sed -n -E 's/^exec "([^"]+)".*/\1/p' "$bin_link")" || true
+    target="$(sed -n -E 's/^exec "([^"]+)".*/\1/p' "$bin_link" 2>/dev/null)" || true
   fi
   [ -n "$target" ] || return 1
 
   case "$target" in
     */*/mangostudio)
-      version_dir="${target%/mangostudio}"
-      version="${version_dir##*/}"
-      case "$version" in
-        [0-9]*.[0-9]*.[0-9]*)
-          # The version directory must sit directly in the root. It need not
-          # exist (a legacy link can dangle), so compare its parent.
-          if same_directory "${version_dir%/*}" "$root"; then
-            printf '%s\n' "$version"
+      entry_dir="${target%/mangostudio}"
+      entry="${entry_dir##*/}"
+      case "$entry" in
+        current | [0-9]*.[0-9]*.[0-9]*)
+          # The entry must sit directly in the root. It need not exist (the
+          # link can dangle), so compare its parent.
+          if same_directory "${entry_dir%/*}" "$root"; then
+            printf '%s\n' "$entry"
             return 0
           fi
           ;;
@@ -559,6 +546,25 @@ legacy_target_version() {
       ;;
   esac
   return 1
+}
+
+# A pre-`current` install: the bin link points straight at a version.
+legacy_target_version() {
+  local entry
+  entry="$(linked_root_entry "$1" "$2")" || return 1
+  [ "$entry" != 'current' ] || return 1
+  printf '%s\n' "$entry"
+}
+
+# Whether <dir> is a version this installer (or the Cargo launcher) put there.
+# The name alone proves nothing in a shared root such as /opt, where another
+# program can keep a 1.2.3 of its own: the hub has to be in it. A symlink is
+# never ours.
+is_installed_version() {
+  case "${1##*/}" in
+    [0-9]*.[0-9]*.[0-9]*) [ ! -L "$1" ] && [ -f "${1}/mangostudio" ] ;;
+    *) return 1 ;;
+  esac
 }
 
 resolve_current_version_or_legacy() {
@@ -1149,35 +1155,53 @@ do_prune() {
   record_prune "$INSTALL_ROOT" "${remaining[@]+"${remaining[@]}"}"
 }
 
+# Remove what this installer and the Cargo launcher create in the root, by name,
+# and the root itself only once it is empty: MANGOSTUDIO_INSTALL_DIR may name a
+# directory other programs use.
 do_uninstall() {
-  local -a removed=()
+  local root="$INSTALL_ROOT" record="${INSTALL_ROOT}/install-origin.json"
+  local entry recorded
+  local -a versions=()
 
-  if [ -L "$BIN_LINK" ]; then
-    local target
-    target="$(readlink "$BIN_LINK")"
-    if path_is_inside "$INSTALL_ROOT" "$target"; then
-      rm -f "$BIN_LINK"
-      removed+=("$BIN_LINK")
-    fi
-  elif [ -f "$BIN_LINK" ] && grep -q "exec \"${INSTALL_ROOT}/" "$BIN_LINK" 2>/dev/null; then
+  if linked_root_entry "$root" "$BIN_LINK" >/dev/null; then
     rm -f "$BIN_LINK"
-    removed+=("$BIN_LINK")
+    log "Removed ${BIN_LINK}"
+    # Only a bin directory inside the root is the installer's to remove.
+    entry="${BIN_LINK%/*}"
+    if same_directory "${entry%/*}" "$root"; then rmdir "$entry" 2>/dev/null || true; fi
   fi
 
-  if [ -d "$INSTALL_ROOT" ]; then
-    rm -rf "$INSTALL_ROOT"
-    removed+=("$INSTALL_ROOT")
-  fi
-
-  if [ "${#removed[@]}" -eq 0 ]; then
-    log 'Nothing to uninstall.'
+  for entry in "$root"/*; do
+    if is_installed_version "$entry"; then versions+=("$entry"); fi
+  done
+  recorded="$(origin_field "$record" version)"
+  if [ "${#versions[@]}" -eq 0 ] && [ -z "$recorded" ]; then
+    log "No MangoStudio install found in ${root}; nothing in it was removed."
     return
   fi
 
-  local item
-  for item in "${removed[@]}"; do
-    log "Removed ${item}"
-  done
+  if entry="$(current_version "$root")" \
+    && { [ "$entry" = "$recorded" ] || is_installed_version "${root}/${entry}"; }; then
+    rm -f "${root}/current"
+  fi
+  if [ "${#versions[@]}" -gt 0 ]; then rm -rf "${versions[@]}"; fi
+  # A pattern that matches nothing stays a literal name, which rm -f ignores.
+  rm -rf "$root"/.current.[0-9]* \
+    "$root"/.install-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.staging-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.rollback-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-staging-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-trash-[0-9]*.[0-9]*.[0-9]* \
+    "$root"/.launcher-[0-9]*.[0-9]*.[0-9]*.lock \
+    "$root"/install-origin.json.tmp.[0-9]*
+  # Last, so that an uninstall that stopped halfway still finds an install.
+  rm -f "$record"
+
+  if rmdir "$root" 2>/dev/null; then
+    log "Removed ${root}"
+  else
+    log "Removed MangoStudio from ${root} and kept the directory, which has other files in it"
+  fi
 }
 
 # Clears TMP_DIR on the way out without letting the trap's own exit status

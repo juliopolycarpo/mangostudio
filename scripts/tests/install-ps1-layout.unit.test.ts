@@ -41,6 +41,8 @@ import { FIXTURE_DIR_PREFIX, sweepFixtureUserPath } from './support/windows-user
 
 const INSTALL_PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const POWERSHELL = Bun.which('powershell.exe');
+/** Every PowerShell of this host, for the cases where Windows PowerShell 5.1 and PowerShell 7 differ. */
+const POWERSHELLS = ['powershell.exe', 'pwsh.exe'].filter((name) => Bun.which(name) !== null);
 const WINDOWS_BINARY = process.env.MANGOSTUDIO_TEST_WINDOWS_BINARY;
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -179,7 +181,12 @@ function psArg(value: string): string {
   return /^-[A-Za-z]/.test(value) ? value : psQuote(value);
 }
 
-function run(scriptPath: string, args: string[], env: Record<string, string>): RunResult {
+function run(
+  scriptPath: string,
+  args: string[],
+  env: Record<string, string>,
+  powershell: string | null = POWERSHELL
+): RunResult {
   const assignments = Object.entries(env)
     .map(([key, value]) => `$env:${key} = ${psQuote(value)}`)
     .join('; ');
@@ -187,7 +194,7 @@ function run(scriptPath: string, args: string[], env: Record<string, string>): R
   const command =
     `${assignments ? `${assignments}; ` : ''}& ${psQuote(scriptPath)} ${argString}`.trim();
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -422,6 +429,115 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     }
   );
 
+  // Named fake of the user PATH edit: reports the call and leaves the registry alone.
+  const FAKE_REMOVE_USER_PATH =
+    'function Remove-UserPath([string]$BinDir) { Write-Host "fake Remove-UserPath $BinDir"; return $true }';
+
+  /** What another program keeps in a root like C:\Tools, some of it named like an entry of ours. */
+  function addForeignEntries(rootLinux: string): string[] {
+    mkdirSync(join(rootLinux, '1.2.3'), { recursive: true });
+    writeFileSync(join(rootLinux, '1.2.3', 'other-program.exe'), 'keep-me');
+    mkdirSync(join(rootLinux, '.staging-other'));
+    writeFileSync(join(rootLinux, 'notes.txt'), 'keep-me');
+    return ['.staging-other', '1.2.3', 'notes.txt'];
+  }
+
+  /** PowerShell that links `<root>\<name>` to `<root>\<target>` with a junction. */
+  function junction(l: Layout, name: string, target: string): string {
+    return `New-Item -ItemType Junction -Path ${psQuote(`${l.root}\\${name}`)} -Target ${psQuote(`${l.root}\\${target}`)} | Out-Null`;
+  }
+
+  for (const powershell of POWERSHELLS) {
+    test(`-Uninstall in a shared root removes only what the installer put there (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
+      mkdirSync(join(l.rootLinux, '0.1.0'));
+      writeFileSync(join(l.rootLinux, '0.1.0', 'mangostudio.exe'), 'not a real binary');
+      const foreign = addForeignEntries(l.rootLinux);
+      for (const scratch of [
+        '.install-0.3.0-1234',
+        '.staging-0.3.0-1234',
+        '.rollback-0.2.0-1234',
+        '.launcher-staging-0.3.0.12-1',
+        '.launcher-trash-0.3.0.12-1',
+      ]) {
+        mkdirSync(join(l.rootLinux, scratch));
+      }
+      writeFileSync(join(l.rootLinux, '.launcher-0.3.0-canary.abc1234.lock'), '');
+      writeFileSync(join(l.rootLinux, 'install-origin.json.tmp.1234'), '{}');
+      writeFileSync(join(l.binLinux, 'other-tool.cmd'), 'keep-me');
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '0.2.0'),
+          junction(l, '.current.1234', '0.2.0'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(existsSync(l.rootLinux), `expected ${l.root} kept | received: removed`).toBe(true);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(foreign);
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+      expect(readdirSync(l.binLinux)).toEqual(['other-tool.cmd']);
+      // other-tool.cmd is still found through this PATH entry.
+      expect(result.stdout).not.toContain('fake Remove-UserPath');
+      expect(result.stdout).toContain('kept the directory');
+    }, 30000);
+
+    test(`-Uninstall leaves a root that never held an install alone and says so (${powershell})`, () => {
+      const l = layout();
+      const foreign = addForeignEntries(l.rootLinux);
+      mkdirSync(join(l.rootLinux, '.staging-1.2.3-77'));
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '1.2.3'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(result.stdout).toContain('No MangoStudio install found in');
+      expect(existsSync(l.rootLinux), `expected ${l.root} kept | received: removed`).toBe(true);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(
+        ['.staging-1.2.3-77', 'current', ...foreign].sort()
+      );
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+    }, 30000);
+
+    test(`-Uninstall removes the default layout, bin directory and PATH entry included (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+      mkdirSync(join(l.rootLinux, 'bin'));
+      writeFileSync(
+        join(l.rootLinux, 'bin', 'mangostudio.cmd'),
+        '@echo off\r\n"%~dp0..\\0.2.0\\mangostudio.exe" %*\r\n'
+      );
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          junction(l, 'current', '0.2.0'),
+          FAKE_REMOVE_USER_PATH,
+          `Invoke-Uninstall ${psQuote(l.root)} ${psQuote(`${l.root}\\bin`)}`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(existsSync(l.rootLinux) ? readdirSync(l.rootLinux) : []).toEqual([]);
+      expect(existsSync(l.rootLinux), `expected ${l.root} removed once empty`).toBe(false);
+      expect(result.stdout).toContain(`fake Remove-UserPath ${l.root}\\bin`);
+    }, 30000);
+  }
+
   test.skipIf(!POWERSHELL)(
     '-Prune and -Uninstall never fail on host architecture detection',
     () => {
@@ -498,9 +614,13 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
  * functions without the side effects of a full install (the script guards
  * `Invoke-Main` on `$MyInvocation.InvocationName`).
  */
-function runDotSourced(scriptPath: string, script: string): RunResult {
+function runDotSourced(
+  scriptPath: string,
+  script: string,
+  powershell: string | null = POWERSHELL
+): RunResult {
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',

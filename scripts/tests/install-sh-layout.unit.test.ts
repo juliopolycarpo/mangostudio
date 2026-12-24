@@ -797,6 +797,78 @@ describe('install.sh layout', () => {
 
     expect(existsSync(join(bin, 'mangostudio'))).toBe(true);
   });
+
+  /** What another program keeps in a root like /opt, some of it named like an entry of ours. */
+  function addForeignEntries(root: string): string[] {
+    mkdirSync(join(root, '1.2.3'), { recursive: true });
+    writeFileSync(join(root, '1.2.3', 'other-program'), 'keep-me');
+    mkdirSync(join(root, '.staging-other'));
+    mkdirSync(join(root, 'other-app', 'mangostudio'), { recursive: true });
+    fixtureSymlink('other-app', join(root, '4.5.6'));
+    writeFileSync(join(root, 'notes.txt'), 'keep-me');
+    return ['.staging-other', '1.2.3', '4.5.6', 'notes.txt', 'other-app'];
+  }
+
+  test('--uninstall in a shared root removes only what the installer put there', () => {
+    const { workDir, root, bin, env } = layout();
+    const foreign = addForeignEntries(root);
+    for (const version of ['0.1.0', '0.2.0']) {
+      const archive = buildReleaseArchive(
+        workDir,
+        `mangostudio-${version}-${PLATFORM}.tar.gz`,
+        version
+      );
+      expect(run(['--local', archive], env).exitCode).toBe(0);
+    }
+
+    const result = run(['--uninstall'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(existsSync(root), `expected ${root} kept | received: removed`).toBe(true);
+    expect(readdirSync(root).sort()).toEqual(foreign);
+    expect(readFileSync(join(root, '1.2.3', 'other-program'), 'utf8')).toBe('keep-me');
+    expect(existsSync(join(bin, 'mangostudio'))).toBe(false);
+    expect(result.stdout).toContain('kept the directory');
+  });
+
+  test('--uninstall leaves a root that never held an install alone and says so', () => {
+    const { root, env } = layout();
+    const foreign = addForeignEntries(root);
+    fixtureSymlink('1.2.3', join(root, 'current'));
+    mkdirSync(join(root, '.staging-1.2.3-77'));
+
+    const result = run(['--uninstall'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(result.stdout).toContain('No MangoStudio install found in');
+    expect(existsSync(root), `expected ${root} kept | received: removed`).toBe(true);
+    expect(readdirSync(root).sort()).toEqual(['.staging-1.2.3-77', 'current', ...foreign].sort());
+  });
+
+  test('--uninstall removes the locks, scratch entries and bin directory it finds in its own root', () => {
+    const { workDir, root, env } = layout();
+    const inRoot = { ...env, MANGOSTUDIO_BIN_DIR: join(root, 'bin') };
+    const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+    expect(run(['--local', archive], inRoot).exitCode).toBe(0);
+    for (const scratch of [
+      '.install-0.2.0.1234',
+      '.staging-0.2.0-1234',
+      '.rollback-0.1.0-1234',
+      '.launcher-staging-0.2.0.12-1',
+      '.launcher-trash-0.2.0.12-1',
+    ]) {
+      mkdirSync(join(root, scratch));
+    }
+    writeFileSync(join(root, '.launcher-0.2.0-canary.abc1234.lock'), '');
+    writeFileSync(join(root, 'install-origin.json.tmp.1234'), '{}');
+    fixtureSymlink('0.1.0', join(root, '.current.1234'));
+
+    const result = run(['--uninstall'], inRoot);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(existsSync(root) ? readdirSync(root) : []).toEqual([]);
+    expect(existsSync(root), `expected ${root} removed once empty`).toBe(false);
+  });
 });
 
 // The Cargo launcher serializes installs of one version on an exclusive advisory lock on

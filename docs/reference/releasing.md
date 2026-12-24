@@ -588,6 +588,14 @@ The hub binary also embeds the same bytes
 (`apps/api/src/modules/updates/infrastructure/embedded-installers.ts`) and runs
 them locally for `--use`, `--prune`, and `--uninstall`.
 
+`MANGOSTUDIO_INSTALL_DIR` may name a directory other programs use, so `--uninstall`
+removes entries by name instead of the whole root: version directories that contain
+the hub binary, `current`, `install-origin.json`, and the lock and scratch entries of
+the scripts, the hub and the Cargo launcher. The root goes only when nothing else is
+left in it, and a root without an install is not touched. `install.ps1` also keeps the
+user PATH entry of a bin directory that still has other files in it. A new kind of
+entry in the root has to be added to `do_uninstall` and `Invoke-Uninstall`.
+
 ### How the binary upgrades itself
 
 `mangostudio upgrade` never reimplements the install layout and never downloads
