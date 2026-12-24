@@ -156,9 +156,10 @@ pub fn join_path(platform: &str, parts: &[&str]) -> String {
 /// ```
 #[must_use]
 pub fn dirname_path(platform: &str, path: &str) -> String {
-    let seps = separator_chars(platform);
-    match path.rfind(seps) {
-        Some(0) => path[..=0].to_string(),
+    let root = root_length(platform, path);
+    match path.rfind(separator_chars(platform)) {
+        // Without its separator, `C:` is the current directory of that drive.
+        Some(index) if index < root => path[..root].to_string(),
         Some(index) => path[..index].to_string(),
         None => ".".to_string(),
     }
@@ -435,6 +436,19 @@ mod tests {
     #[test]
     fn dirname_path_keeps_a_single_char_root() {
         assert_eq!(dirname_path("linux", "/node"), "/");
+    }
+
+    #[test]
+    fn dirname_path_stops_at_a_windows_root() {
+        for (path, parent) in [
+            ("C:\\node.exe", "C:\\"),
+            ("C:/node.exe", "C:/"),
+            ("C:\\", "C:\\"),
+            ("\\\\server\\share\\node.exe", "\\\\server\\share\\"),
+            ("\\\\server\\share\\", "\\\\server\\share\\"),
+        ] {
+            assert_eq!(dirname_path("win32", path), parent, "{path}");
+        }
     }
 
     #[test]
