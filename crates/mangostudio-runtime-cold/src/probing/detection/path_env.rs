@@ -122,52 +122,25 @@ fn separator_chars(platform: &str) -> &'static [char] {
 /// assert_eq!(join_path("linux", &["/usr/bin/", "node"]), "/usr/bin/node");
 /// assert_eq!(join_path("linux", &["/usr/bin", "node"]), "/usr/bin/node");
 /// assert_eq!(join_path("win32", &["C:\\Program Files", "nodejs"]), "C:\\Program Files\\nodejs");
+/// assert_eq!(join_path("win32", &["\\\\srv\\bin", "node.exe"]), "\\\\srv\\bin\\node.exe");
 /// ```
 #[must_use]
 pub fn join_path(platform: &str, parts: &[&str]) -> String {
     let sep = separator(platform);
     let seps = separator_chars(platform);
-    let mut segments: Vec<&str> = Vec::new();
-    let mut prefix = String::new();
-    let mut seen_first = false;
-
-    for part in parts {
-        if part.is_empty() {
-            continue;
-        }
-        let scan = if seen_first {
-            *part
-        } else {
-            seen_first = true;
-            let (leading, remainder) = leading_prefix(platform, seps, part);
-            prefix = leading;
-            remainder
-        };
-        segments.extend(scan.split(seps).filter(|segment| !segment.is_empty()));
+    let mut parts = parts.iter().copied().filter(|part| !part.is_empty());
+    let (mut joined, rooted, rest) = split_root(platform, seps, parts.next().unwrap_or_default());
+    // A bare drive (`C:`) is rooted by the join itself; `C:foo` stays relative to its drive.
+    if rooted || (rest.is_empty() && !joined.is_empty()) {
+        joined.push(sep);
     }
-
-    let joined: Vec<&str> = segments;
-    format!("{prefix}{}", joined.join(&sep.to_string()))
-}
-
-/// Splits an absolute-path prefix (a POSIX/win32 leading separator, or a
-/// win32 drive letter like `C:`) off the first non-empty part, so the
-/// remainder can be split into ordinary segments the same way every later
-/// part is — this is what lets an embedded `/` inside a win32 root
-/// (`C:/Users/x`) still normalize to `\` like the rest of the join.
-fn leading_prefix<'a>(platform: &str, seps: &[char], part: &'a str) -> (String, &'a str) {
-    if platform == "win32" {
-        let bytes = part.as_bytes();
-        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            let after_colon = &part[2..];
-            let remainder = after_colon.strip_prefix(seps).unwrap_or(after_colon);
-            return (format!("{}{}", &part[..2], separator(platform)), remainder);
-        }
-    }
-    if let Some(remainder) = part.strip_prefix(seps) {
-        return (separator(platform).to_string(), remainder);
-    }
-    (String::new(), part)
+    let segments: Vec<&str> = std::iter::once(rest)
+        .chain(parts)
+        .flat_map(|part| part.split(seps))
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    joined.push_str(&segments.join(&sep.to_string()));
+    joined
 }
 
 /// The parent directory of `path`, the way `node:path`'s
@@ -311,11 +284,13 @@ fn split_root<'a>(platform: &str, seps: &[char], path: &'a str) -> (String, bool
 /// `\\server\share` and the remainder after it, when `path` is a UNC path.
 fn unc_share<'a>(seps: &[char], path: &'a str) -> Option<(String, &'a str)> {
     let without = path.strip_prefix(seps)?.strip_prefix(seps)?;
-    let mut parts = without.splitn(3, seps);
-    let server = parts.next().filter(|part| !part.is_empty())?;
-    let share = parts.next().filter(|part| !part.is_empty())?;
-    let rest = &without[server.len() + 1 + share.len()..];
-    Some((format!("\\\\{server}\\{share}"), rest))
+    let (server, rest) = without.split_once(seps)?;
+    let rest = rest.trim_start_matches(seps);
+    let share = rest.split(seps).next().unwrap_or_default();
+    if server.is_empty() || share.is_empty() {
+        return None;
+    }
+    Some((format!("\\\\{server}\\{share}"), &rest[share.len()..]))
 }
 
 /// Byte length of `normalized`'s root (`/`, `C:\`, `\\server\share\`), so
@@ -419,6 +394,36 @@ mod tests {
             join_path("win32", &["C:/Users/x", "AppData/Roaming", "fnm"]),
             "C:\\Users\\x\\AppData\\Roaming\\fnm"
         );
+    }
+
+    /// Every expected value below is what `path.win32.join(...parts)` from `node:path` returned.
+    #[test]
+    fn join_path_matches_node_for_win32_roots() {
+        let cases: [(&[&str], &str); 13] = [
+            (&[r"\\tools\bin", "node.exe"], r"\\tools\bin\node.exe"),
+            (
+                &[r"\\srv\share\bin\", "node.exe"],
+                r"\\srv\share\bin\node.exe",
+            ),
+            (&["//srv/share", "a"], r"\\srv\share\a"),
+            (&[r"\\srv\share"], r"\\srv\share\"),
+            (&[r"\\srv\\share\x", "a"], r"\\srv\share\x\a"),
+            (&[r"\\?\C:\x", "a"], r"\\?\C:\x\a"),
+            (&[r"\\?\UNC\s\h\x", "a"], r"\\?\UNC\s\h\x\a"),
+            (&[r"\\\srv\x", "a"], r"\srv\x\a"),
+            (&[r"\foo", "a"], r"\foo\a"),
+            (&[r"C:\\\x", "a"], r"C:\x\a"),
+            (&["C:", "a"], r"C:\a"),
+            (&["C:foo", "a"], r"C:foo\a"),
+            (&["foo", "a"], r"foo\a"),
+        ];
+        for (parts, expected) in cases {
+            let received = join_path("win32", parts);
+            assert_eq!(
+                received, expected,
+                "join_path(win32, {parts:?}): expected {expected} | received {received}"
+            );
+        }
     }
 
     #[test]
