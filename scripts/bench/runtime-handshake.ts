@@ -29,7 +29,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, stat } from 'node:fs/promises';
-import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { Session } from '@mangostudio/protocol';
@@ -60,6 +60,7 @@ import {
   settleBenchmarkWork,
 } from './benchmark-child-scope';
 import { buildProfileOf, newestWorkspaceBuild } from './runtime-binary';
+import { hostEnvironment } from './runtime-session';
 import { runtimeVersion, RuntimeVersionError } from './runtime-version';
 
 /** Far above any budget the hub uses, so a slow sample is measured, not refused. */
@@ -265,12 +266,9 @@ async function environmentNotes(
   freshCopy: boolean,
   buildLabel: string | undefined
 ) {
-  const cpu = cpus();
   const size = (await stat(binary)).size;
   return {
-    os: `${platform()} ${release()} ${arch()}`,
-    cpu: `${cpu[0]?.model.trim() ?? 'unknown'} x${cpu.length}`,
-    memoryGiB: Math.round(totalmem() / 2 ** 30),
+    ...hostEnvironment(),
     bun: Bun.version,
     binary,
     binaryMiB: Math.round((size / 2 ** 20) * 10) / 10,

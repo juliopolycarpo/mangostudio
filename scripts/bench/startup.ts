@@ -31,6 +31,7 @@ import {
   settleBenchmarkWork,
 } from './benchmark-child-scope';
 import { assertBenchmarkPlatform } from './benchmark-platform';
+import { peakRssKb as readPeakRssKb } from './runtime-session';
 
 const READY_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 5;
@@ -62,17 +63,6 @@ function printHelp(): never {
   --json        Print only the JSON receipt
   --help        Show this help message`);
   process.exit(0);
-}
-
-async function readPeakRssKb(pid: number): Promise<number | null> {
-  if (process.platform !== 'linux') return null;
-  try {
-    const status = await Bun.file(`/proc/${pid}/status`).text();
-    const value = status.match(/VmHWM:\s+(\d+) kB/)?.[1];
-    return value === undefined ? null : Number(value);
-  } catch {
-    return null;
-  }
 }
 
 function spawnHub(binary: string, home: string, port: number) {

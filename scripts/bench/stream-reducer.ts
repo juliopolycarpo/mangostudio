@@ -27,6 +27,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { median } from '../lib/latency-stats';
 import { log } from '../lib/log';
 import { parsePositiveIntegers, roundTo } from './stream-numbers';
 
@@ -291,14 +292,6 @@ export function runStream(
     retainedHeapMiB,
     identity,
   };
-}
-
-export function median(samples: readonly number[]): number {
-  const sorted = [...samples].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1
-    ? (sorted[middle] as number)
-    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
 }
 
 async function loadModules(frontendDir: string): Promise<StreamModules> {
