@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
 import { discoverTestFiles } from '../lib/test-workers';
+import { isAlive } from './support/process-liveness';
 import { useScratchDirs } from './support/scratch-dirs';
 import { readPidFile, signalPid } from './support/signal-pid';
 
@@ -237,15 +238,6 @@ describe('bun test --parallel', () => {
 });
 
 describe('bun test --no-orphans', () => {
-  const isAlive = (pid: number): boolean => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   /** Polls until `ready()` or the deadline; returns whether it became true. */
   async function until(ready: () => boolean, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
@@ -306,22 +298,23 @@ describe('bun test --no-orphans', () => {
       );
       const pidOf = (file: string): number => (started ? readPidFile(file) : 0);
       const pids = [...new Set([coordinatorFile, runnerFile, childFile].map(pidOf))];
+      const alivePids = (): number[] => pids.filter((pid) => isAlive(pid));
       try {
         expect(
           started,
           'expected the hanging test to be running | received: it never started'
         ).toBe(true);
         expect(
-          pids.filter(isAlive),
-          `expected every process of the run to be alive before the kill | received alive: ${pids.filter(isAlive)} of ${pids}`
+          alivePids(),
+          `expected every process of the run to be alive before the kill | received alive: ${alivePids()} of ${pids}`
         ).toEqual(pids);
 
         launcher.kill('SIGKILL');
 
-        const gone = await until(() => pids.every((pid) => !isAlive(pid)), 10_000);
+        const gone = await until(() => alivePids().length === 0, 10_000);
         expect(
           gone,
-          `expected bun test and the child its test started (pids ${pids}) to exit with their launcher | received alive: ${pids.filter(isAlive)}`
+          `expected bun test and the child its test started (pids ${pids}) to exit with their launcher | received alive: ${alivePids()}`
         ).toBe(true);
       } finally {
         for (const pid of pids) {

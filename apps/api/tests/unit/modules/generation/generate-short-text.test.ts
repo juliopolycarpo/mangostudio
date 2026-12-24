@@ -1,25 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 
 import { generateShortText } from '../../../../src/modules/generation/application/generate-short-text';
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider, TextGenerationRequest } from '../../../../src/services/providers/types';
+import { getProvider } from '../../../../src/services/providers/core/provider-registry';
+import type { TextGenerationRequest } from '../../../../src/services/providers/types';
 import { insertTestConnector, insertTestUser } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 
 describe('generateShortText', () => {
-  let realProvider: AIProvider;
+  const installProvider = useProviderOverride();
   let events: string[];
   let requests: TextGenerationRequest[];
 
   beforeEach(() => {
-    realProvider = getProvider('openai-compatible');
     events = [];
     requests = [];
-    registerProvider({
-      ...realProvider,
+    installProvider({
+      ...getProvider('openai-compatible'),
       warmup: (request) => {
         events.push(`warm ${request?.modelName}`);
         return Promise.resolve();
@@ -30,10 +27,6 @@ describe('generateShortText', () => {
         return Promise.resolve({ text: 'Weekly notes' });
       },
     });
-  });
-
-  afterEach(() => {
-    registerProvider(realProvider);
   });
 
   it('warms the provider of the requested model, then asks it without history or thinking', async () => {
