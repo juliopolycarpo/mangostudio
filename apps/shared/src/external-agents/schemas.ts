@@ -857,7 +857,8 @@ export type ExternalAgentAuthState = Static<typeof ExternalAgentAuthStateSchema>
  *
  * - `nonresumable`: the agent refused further turns on the stored conversation (Claude after a
  *   forced stop or a resume it could not verify), so the hub started a new one. Also when another
- *   chat has taken the conversation over, which the hub will not resume in two chats at once.
+ *   chat has taken the conversation over, which the hub will not resume in two chats at once, and
+ *   when it belongs to another vendor account, machine or folder than the chat has now.
  * - `unavailable`: the agent could not load the stored conversation and said so on open (Codex
  *   `no rollout found`, an ACP stale session), and the hub accepted its fallback.
  */

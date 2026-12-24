@@ -633,7 +633,17 @@ would leave the thing just decided to be unaccountable still running.
 **Discovery is cached; authorization is not.** Both paths consult the registry. A turn is refused
 with `EXTERNAL_ISOLATION_UNPROVEN` even when a stale descriptor said otherwise, and the
 `credentialHomeFingerprint` is part of a continuation's binding, so a resumed vendor session that
-silently moved to a different OS identity starts fresh instead.
+silently moved to a different OS identity starts fresh instead, and the turn reports
+`conversationReset: nonresumable`.
+
+**A failed account check is not another account.** The Codex account fingerprint is part of that
+binding too, and a probe whose `account/read` or app-server failed reports `authState: unknown` with
+no account. The hub records that as `unverified`, which matches every account, so the stored
+conversation is resumed and keeps the last fingerprint that was verified. Codex on a provider of its
+own reports the same and is not blocked. Claude, Cursor and Antigravity report no fingerprint, so an
+account change there is never detected. When a known account, the machine, the workspace or the
+credential home really changed, the stored row is replaced by the new conversation only after that
+has opened: a failed open loses nothing.
 
 ### What an operator does about it
 
@@ -1689,7 +1699,8 @@ send fails; the row is marked, so the next send opens a fresh conversation.
 When a reopen could not continue the earlier conversation, the turn says so. The hub reports
 `conversationReset` (`nonresumable` or `unavailable`) on the `external_session_started` chunk and on
 the stored `external_turn` part, and the turn footer renders the notice from the app's own copy.
-`nonresumable` is the hub's deliberate fresh open; `unavailable` is an open that sent a resume
+`nonresumable` is the hub's deliberate fresh open, also when the stored conversation belongs to
+another account, machine or folder; `unavailable` is an open that sent a resume
 reference and came back with the harness's `fallbackReason` (an eager harness that fell back). A
 Claude open's `resumed: false` alone does not raise the notice: it only means the resume is
 unconfirmed. The notice describes the send, not the session: a session reports its reset once, to

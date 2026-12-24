@@ -91,6 +91,7 @@ import {
   DEFAULT_RETRY_POLICY,
 } from '../domain/external-turn-retry-policy';
 import { ExternalTurnTranscript } from '../domain/external-turn-transcript';
+import { UNVERIFIED_VENDOR_ACCOUNT } from '../infrastructure/external-session-continuation-repository';
 import { sealAttemptsForMessage } from '../infrastructure/external-turn-attempt-repository';
 import { cacheExternalAccountLimitsBestEffort } from './external-account-limits';
 import {
@@ -297,7 +298,10 @@ interface StartExternalTurnInput {
    * client-supplied path would be the vendor's working directory.
    */
   readonly canonicalWorkspacePath: string;
-  /** From discovery; absent when the adapter reported no account identity. */
+  /**
+   * From discovery; absent when the adapter reported no account identity, and
+   * `UNVERIFIED_VENDOR_ACCOUNT` when its account check failed.
+   */
   readonly vendorAccountFingerprint?: string | null;
   /**
    * The environment's attested credential home.
@@ -899,7 +903,11 @@ export function createExternalTurnController(
             userId: input.userId,
             environmentId: context.chat.environmentId,
             targetId,
-            vendorAccountFingerprint: input.vendorAccountFingerprint ?? null,
+            // Filed as "no account identity" when the account check failed, where the client looks.
+            vendorAccountFingerprint:
+              input.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT
+                ? null
+                : (input.vendorAccountFingerprint ?? null),
           },
           event.limits,
           { sessionId: handle.sessionId }
