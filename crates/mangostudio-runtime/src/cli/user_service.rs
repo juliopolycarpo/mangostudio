@@ -383,9 +383,23 @@ fn operate(
             let mode = configured_mode(mode, home)?;
             let binary = check_install(mode, home)?;
             require(exec, "systemctl", &["--user", "show-environment"])?;
-            write_unit(&path, &render_systemd(&binary, home, mode))?;
+            let body = render_systemd(&binary, home, mode);
+            let replaces_another =
+                installed && fs::read_to_string(&path).ok().as_deref() != Some(body.as_str());
+            write_unit(&path, &body)?;
             require(exec, "systemctl", &["--user", "daemon-reload"])?;
-            require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
+            if replaces_another {
+                // `enable --now` leaves a running service on the unit it was started from.
+                // `restart` also starts a stopped one.
+                require(exec, "systemctl", &["--user", "enable", UNIT])?;
+                require(
+                    exec,
+                    "systemctl",
+                    &["--user", "--no-block", "restart", UNIT],
+                )?;
+            } else {
+                require(exec, "systemctl", &["--user", "enable", "--now", UNIT])?;
+            }
             if !exec.run("loginctl", &["enable-linger"]).unwrap_or(false) {
                 eprintln!(
                     "mangostudio-runtime: could not enable user lingering; the service may stop at logout"
@@ -670,7 +684,7 @@ mod windows {
         )
     }
 
-    fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
+    pub(super) fn task_arguments(shim: &Path, home: &Path, mode: ServiceMode) -> String {
         format!(
             "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand {}",
             encode_script(&task_runner(shim, home, mode))
@@ -761,7 +775,8 @@ mod windows {
         error.kind() == io::ErrorKind::WouldBlock || is_windows_access_denied(error)
     }
 
-    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<()> {
+    /// The task's status, once it is known to be absent or the current user's.
+    fn inspect_task_owner(home: &Path, exec: &impl Exec) -> io::Result<Value> {
         let status = operate(ServiceAction::Status, None, false, home, exec)?;
         if status["error"]
             .as_str()
@@ -780,7 +795,7 @@ mod windows {
                 ),
             ));
         }
-        Ok(())
+        Ok(status)
     }
 
     /// Operates the current user's root Scheduled Task. Usage: `operate(ServiceAction::Status, None, false, home, &ProcessExec)`.
@@ -797,7 +812,14 @@ mod windows {
             ServiceAction::Install => {
                 let mode = configured_mode(mode, home)?;
                 let shim = check_install(mode, home)?;
-                inspect_task_owner(home, exec)?;
+                let status = inspect_task_owner(home, exec)?;
+                let runs_this_action =
+                    status["execUsesCurrent"] == true && status["mode"] == mode.as_str();
+                if status["running"] == true && !runs_this_action {
+                    // Registering leaves the running instance on its old action, and
+                    // `Start-ScheduledTask` ignores a task that is already running.
+                    operate(ServiceAction::Stop, None, false, home, exec)?;
+                }
                 require(
                     exec,
                     &install_script(&shim, home, mode)?,
@@ -1121,6 +1143,80 @@ mod windows_tests {
         assert!(calls[1].find("Stop-ScheduledTask") < calls[1].find("Start-ScheduledTask"));
         assert!(calls[1].contains("AddMilliseconds("));
         assert!(!home.join("runtime/remote/runtime-update.lock").exists());
+    }
+
+    /// `Start-ScheduledTask` ignores a running task, so a reinstall that changes the action has
+    /// to stop the old one first, and one that changes nothing must leave it running.
+    #[test]
+    fn reinstalling_stops_a_running_task_only_when_its_action_changes() {
+        use crate::runtime_home::{write_runtime_slot_config, write_runtime_slot_credentials};
+
+        let home = scratch_dir("win-service-reinstall");
+        std::fs::create_dir_all(&*home).unwrap();
+        write_runtime_slot_config(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("setup", Some(json!({"state":"configured","by":"cli"}))),
+                ("hubUrl", Some(json!("wss://hub.example"))),
+                ("serveListen", Some(json!("0.0.0.0:8787"))),
+            ],
+        )
+        .unwrap();
+        write_runtime_slot_credentials(
+            RuntimeSlot::Remote,
+            &home,
+            &[
+                ("pairingToken", Some(json!("pairing"))),
+                ("serveToken", Some(json!("serving"))),
+            ],
+        )
+        .unwrap();
+        let source = home.join("downloaded-runtime.exe");
+        std::fs::write(&source, b"runtime bytes").unwrap();
+        super::super::install_source(&source, RuntimeSlot::Remote, "1.2.3", &home).unwrap();
+        let shim = slot_current_binary_path(RuntimeSlot::Remote, &home);
+        let running_connect = json!({
+            "installed": true,
+            "state": "Running",
+            "enabled": true,
+            "execute": "powershell.exe",
+            "arguments": super::windows::task_arguments(&shim, &home, ServiceMode::Connect),
+            "principal": "julio",
+            "principalSid": "S-1-5-21-1",
+            "currentSid": "S-1-5-21-1",
+        });
+        for (mode, expected) in [
+            (ServiceMode::Connect, vec!["register"]),
+            (ServiceMode::Serve, vec!["stop", "register"]),
+        ] {
+            let exec = FakeTaskExec {
+                calls: Mutex::new(Vec::new()),
+                timeouts: Mutex::new(Vec::new()),
+                output: running_connect.to_string(),
+            };
+            operate(ServiceAction::Install, Some(mode), false, &home, &exec).unwrap();
+            let calls = exec.calls.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .filter_map(|script| {
+                    if script.contains("Register-ScheduledTask") {
+                        Some("register")
+                    } else if script.contains("Stop-ScheduledTask") {
+                        Some("stop")
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                received,
+                expected,
+                "expected {expected:?} installing {} over a running connect task | \
+                 received: {received:?}",
+                mode.as_str()
+            );
+        }
     }
 
     /// A settle waits out a busy slot and an access denial (a lock or
@@ -2526,7 +2622,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn reinstalling_rewrites_the_unit_and_re_enables_it() {
+    fn reinstalling_restarts_the_service_only_when_its_unit_changed() {
         let home = configured_home(
             "service-reinstall",
             &[
@@ -2539,43 +2635,44 @@ mod tests {
             ],
             true,
         );
-        let fake = FakeExec(Mutex::new(Vec::new()));
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Connect),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
-        operate(
-            ServiceAction::Install,
-            Some(ServiceMode::Serve),
-            false,
-            &home,
-            &home,
-            &fake,
-        )
-        .unwrap();
+        let enable_now = "systemctl --user enable --now mangostudio-runtime.service";
+        let enable = "systemctl --user enable mangostudio-runtime.service";
+        let restart = "systemctl --user --no-block restart mangostudio-runtime.service";
+        for (step, mode, expected) in [
+            ("a first install", ServiceMode::Connect, vec![enable_now]),
+            (
+                "an unchanged reinstall",
+                ServiceMode::Connect,
+                vec![enable_now],
+            ),
+            ("a changed mode", ServiceMode::Serve, vec![enable, restart]),
+        ] {
+            let fake = FakeExec(Mutex::new(Vec::new()));
+            operate(
+                ServiceAction::Install,
+                Some(mode),
+                false,
+                &home,
+                &home,
+                &fake,
+            )
+            .unwrap();
+            let calls = fake.0.lock().unwrap();
+            let received: Vec<_> = calls
+                .iter()
+                .map(String::as_str)
+                .filter(|call| call.contains(" enable ") || call.contains(" restart "))
+                .collect();
+            assert_eq!(
+                received, expected,
+                "expected {step} to run {expected:?} | received: {received:?}"
+            );
+        }
 
         let body = fs::read_to_string(unit_path(&home)).unwrap();
         assert!(
             body.contains("/current/mangostudio-runtime serve\n"),
             "expected the rewritten unit to run serve | received:\n{body}"
-        );
-        let enables = fake
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|call| {
-                call.as_str() == "systemctl --user enable --now mangostudio-runtime.service"
-            })
-            .count();
-        assert!(
-            enables == 2,
-            "expected enable calls: 2 | received: {enables}"
         );
     }
 

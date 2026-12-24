@@ -139,6 +139,10 @@ Configure the rest first:
 - **serve** — run `serve --listen <host:port>` once so `serveListen` and a serve
   token are stored.
 
+Running `install` again applies a changed unit, for example another `--mode`: a
+running service is restarted on it. On Linux and Windows an unchanged install
+leaves the running service alone; on macOS every install restarts it.
+
 `install` refuses when setup is still `pending` or the chosen mode was never
 configured, and names the missing step.
 
@@ -176,6 +180,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now mangostudio-runtime.service
 loginctl enable-linger "$USER"
 ```
+
+When it replaces a different unit, it runs `enable` and then `restart` instead of
+`enable --now`, which would leave a running service on the old unit.
 
 User services stop when you log out unless **linger** is enabled for your
 account. The CLI attempts `loginctl enable-linger` automatically. When that
