@@ -186,6 +186,11 @@ keys: callers send `x-api-key`, `apiKeyGuard` enforces the per-user toggle and
 scope, and Better Auth resolves the key into the same session path so
 `requireAuth` stays unchanged. See [`reference/external-api.md`](./../reference/external-api.md).
 
+In the browser, one page load serves one account. When a different user signs in,
+`AccountGate` reloads the page before any route renders, and `lib/tab-account.ts`
+empties `sessionStorage`, so module-level stores need no sign-out handling. The same
+user signing in again keeps the query cache and unsent drafts.
+
 ### Rate Limiting
 
 In-memory rate limiter (`rate-limit.ts`) that counts requests per (bucket,

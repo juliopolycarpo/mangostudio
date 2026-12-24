@@ -19,6 +19,7 @@ import { cleanup, configure } from '@testing-library/react';
 
 import { resetThinkingBlockStateForTest } from '../../../src/features/chat/components/ThinkingBlock';
 import { resetComposerDraftsForTest } from '../../../src/features/chat/lib/composer-draft-store';
+import { resetTabAccountForTest } from '../../../src/lib/tab-account';
 import { restoreClipboard } from '../harness/clipboard';
 import { restoreRealTimers } from '../harness/timers';
 import { resetTestSession } from './auth-client-stub';
@@ -160,5 +161,7 @@ afterEach(async () => {
   // Same story for a thought's expansion and its measured elapsed time, which
   // have to survive a virtualized row unmounting mid-stream.
   resetThinkingBlockStateForTest();
+  // And for the account the page belongs to.
+  resetTabAccountForTest();
   sessionStorage.clear();
 });
