@@ -646,13 +646,10 @@ function escapeXml(value: string): string {
 /** The program a systemd or launchd unit body starts, or null when unreadable. */
 export function execPathFromUnitBody(body: string): string | null {
   const execStart = body.match(/^ExecStart=(.+)$/m)?.[1]?.trim();
-  if (execStart) return firstSystemdArg(execStart);
+  // `%%` is how a unit spells the `%` of a path.
+  if (execStart) return splitSystemdProgram(execStart).program.replaceAll('%%', '%');
   const first = body.match(/<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/);
   return first?.[1] ? unescapeXml(first[1]) : null;
-}
-
-function firstSystemdArg(execStart: string): string {
-  return splitSystemdProgram(execStart).program;
 }
 
 /**
