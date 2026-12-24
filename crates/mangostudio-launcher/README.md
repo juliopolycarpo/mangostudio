@@ -90,8 +90,8 @@ When an install is needed:
   exited. What blocks the move on Windows is a process with a file of the tree
   open, such as a scanner, or with its working directory inside it. The launcher
   first tries to open the two binaries without sharing, before downloading, and
-  moves nothing for that check. A blocker elsewhere in the tree passes it; then
-  the swap fails after the download and the verified files are adopted by the
+  moves nothing for that check. A blocker elsewhere in the tree passes it; the
+  move waits a second for it to let go, and then the swap fails after the download and the verified files are adopted by the
   next start. If the tree cannot be replaced, the installed build starts with a
   warning when its binaries are intact.
 - A start with no version directory first moves back a trash tree whose
