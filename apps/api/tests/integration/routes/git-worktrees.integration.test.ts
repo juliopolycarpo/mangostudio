@@ -20,8 +20,8 @@ import {
 } from '../../../src/services/realtime/realtime-bus';
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { asGitPath } from '../../support/git-path';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
@@ -57,37 +57,12 @@ let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 /** A repository with one commit — `worktree add` needs a resolvable HEAD. */
 async function createTempRepo(): Promise<{ root: string; parent: string }> {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-worktrees-')));
   tempDirs.push(parent);
   const root = join(parent, 'main');
-  await runFixtureGit(parent, ['init', 'main']);
-  await runFixtureGit(root, ['config', 'user.email', 'worktrees@mangostudio.test']);
-  await runFixtureGit(root, ['config', 'user.name', 'Worktree Test']);
-  await runFixtureGit(root, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally; point at this repo's own
-  // hooks directory so a global hook cannot fail the fixture.
-  await runFixtureGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
-  await writeFile(join(root, 'tracked.txt'), 'initial\n');
-  await runFixtureGit(root, ['add', 'tracked.txt']);
-  await runFixtureGit(root, ['commit', '-m', 'initial']);
+  await initFixtureRepository(root, { files: { 'tracked.txt': 'initial\n' } });
   return { root, parent };
 }
 

@@ -30,7 +30,7 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -66,35 +66,8 @@ const EXPECTED_WRITE_SCOPES = {
 async function createTempRepo(): Promise<string> {
   const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-write-routes-')));
   tempDirs.push(path);
-  await runFixtureGit(path, ['init']);
-  await runFixtureGit(path, ['config', 'user.email', 'git-write@mangostudio.test']);
-  await runFixtureGit(path, ['config', 'user.name', 'Git Write Test']);
-  await runFixtureGit(path, ['config', 'commit.gpgSign', 'false']);
-  // Git for Windows ships `core.autocrlf=true` at system scope, which the route's
-  // own Git also reads, so a restore from the index or a stash would write CRLF.
-  // The restore tests assert the bytes they wrote; pin them to LF.
-  await runFixtureGit(path, ['config', 'core.autocrlf', 'false']);
-  // Developer machines may set core.hooksPath globally (e.g. to force
-  // Signed-off-by). Pointing at this repo's own hooks directory outranks
-  // the global path while still running fixtures that install local hooks.
-  await runFixtureGit(path, ['config', 'core.hooksPath', join(path, '.git', 'hooks')]);
+  await initFixtureRepository(path);
   return path;
-}
-
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
 }
 
 async function createRouteFixture(workdir: string) {
@@ -488,7 +461,7 @@ describe('Git write routes', () => {
       });
       expect(signedOff.status).toBe(200);
       expect(await runFixtureGit(workdir, ['log', '-1', '--format=%B'])).toContain(
-        'Signed-off-by: Git Write Test <git-write@mangostudio.test>'
+        'Signed-off-by: Fixture <fixture@mangostudio.test>'
       );
 
       const beforeAmend = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);

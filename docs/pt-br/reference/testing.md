@@ -265,7 +265,9 @@ O que o launcher define, além do home:
   de assinatura, a identidade e o `core.hooksPath` de quem desenvolve nunca chegam aos
   repositórios de fixture que os testes montam. Uma fixture que monta o próprio `env` para o
   `git` deve repassá-la (`tests/support/git-fixture-env.ts`); do contrário o Git volta ao
-  `~/.gitconfig` real.
+  `~/.gitconfig` real. `initFixtureRepository` e `runFixtureGit` (`tests/support/git-repository.ts`)
+  já fazem isso e também fixam no repositório a identidade, a assinatura, os hooks e o fim de
+  linha, para o Git que as rotas executam.
 - `MANGOSTUDIO_REAL_HOME` carrega o home original do launcher. O preload da API aborta a lane
   com os valores recebido e esperado quando `homedir()` ainda é igual a ele, que é como um
   launcher cujo `HOME` não teve efeito é pego antes do primeiro teste. Uma execução sem a

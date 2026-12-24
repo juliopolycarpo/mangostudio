@@ -39,7 +39,7 @@ import type { EffectiveToolSettings } from '../../../../src/services/tools/types
 import { bashPath } from '../../../support/bash-path';
 import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
-import { gitFixtureEnv } from '../../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../../support/git-repository';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../../support/shell-availability';
 
@@ -139,28 +139,9 @@ async function runBash(
   await runCalls([bashCall('call-1', command, cwd)], checkpointWorkspaceWrites);
 }
 
-function git(...args: string[]): void {
-  const result = Bun.spawnSync(['git', ...args], { cwd: workdir, env: gitFixtureEnv() });
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `git ${args.join(' ')} failed in ${workdir}: expected exit 0 | received ${result.exitCode}: ${result.stderr.toString()}`
-    );
-  }
-}
-
 /** A repository with one commit holding `files`, plus whatever `.gitignore` names. */
-function initRepository(files: Record<string, string | Uint8Array>, ignore = ''): void {
-  git('init', '-q');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'user.name', 'Fixture');
-  git('config', 'commit.gpgsign', 'false');
-  writeFileSync(join(workdir, '.gitignore'), ignore);
-  for (const [name, content] of Object.entries(files)) {
-    mkdirSync(join(workdir, name, '..'), { recursive: true });
-    writeFileSync(join(workdir, name), content);
-  }
-  git('add', '-A');
-  git('commit', '-q', '-m', 'fixture');
+function initRepository(files: Record<string, string | Uint8Array>, ignore = ''): Promise<void> {
+  return initFixtureRepository(workdir, { files: { '.gitignore': ignore, ...files } });
 }
 
 async function storedSources(): Promise<string[]> {
@@ -183,7 +164,7 @@ function read(name: string): string {
 
 describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it('restores edited, created and deleted files and leaves ignored output alone', async () => {
-    initRepository({ 'a.txt': 'a-original\n', 'b.txt': 'b-original\n' }, 'out/\n');
+    await initRepository({ 'a.txt': 'a-original\n', 'b.txt': 'b-original\n' }, 'out/\n');
     await runBash(
       "printf 'a-shell\\n' > a.txt; rm b.txt; printf 'new\\n' > c.txt; mkdir -p out; printf 'artifact\\n' > out/build.bin"
     );
@@ -199,7 +180,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('restores the uncommitted bytes a file held before the command, not HEAD', async () => {
-    initRepository({ 'a.txt': 'committed\n' });
+    await initRepository({ 'a.txt': 'committed\n' });
     writeFileSync(join(workdir, 'a.txt'), 'uncommitted work\n');
     await runBash("printf 'clobbered\\n' > a.txt");
 
@@ -211,7 +192,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     const binary = new Uint8Array([
       0xef, 0xbb, 0xbf, 0x00, 0xff, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x0d, 0x0a,
     ]);
-    initRepository({ 'data.bin': binary });
+    await initRepository({ 'data.bin': binary });
     await runBash("printf 'text now\\n' > data.bin");
 
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
@@ -219,7 +200,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('checkpoints the writes of a command that then fails', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     await runBash("printf 'half-done\\n' > a.txt; exit 3");
 
     expect(await revert()).toEqual({ revertedFiles: 1, uncheckpointedSources: [] });
@@ -227,7 +208,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('records nothing for a command that changes nothing', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     await runBash('cat a.txt');
 
     expect(await storedSources()).toEqual([]);
@@ -235,7 +216,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('keeps today’s disclosure when the option is off', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     await runBash("printf 'a-shell\\n' > a.txt", false);
 
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
@@ -253,7 +234,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it('falls back to the disclosure when the workspace has too many files to snapshot', async () => {
     const files: Record<string, string> = {};
     for (let index = 0; index < 501; index++) files[`bulk/f${index}.txt`] = `${index}\n`;
-    initRepository(files);
+    await initRepository(files);
     await runBash("printf 'a-shell\\n' > bulk/f0.txt");
 
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
@@ -262,7 +243,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
 
   it('falls back to the disclosure when the workspace holds too many bytes to snapshot', async () => {
     const chunk = 'x'.repeat(6 * 1024 * 1024);
-    initRepository({ 'big1.txt': chunk, 'big2.txt': chunk, 'big3.txt': chunk });
+    await initRepository({ 'big1.txt': chunk, 'big2.txt': chunk, 'big3.txt': chunk });
     await runBash("printf 'a-shell\\n' > big1.txt");
 
     expect(await revert()).toEqual({ revertedFiles: 0, uncheckpointedSources: ['shell'] });
@@ -270,7 +251,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('does not claim coverage for a command that runs outside the workdir', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     const outside = mkdtempSync(join(tmpdir(), 'shell-workspace-outside-'));
     try {
       await runBash(`printf 'x\\n' > ${bashPath(join(outside, 'o.txt'))}`, true, outside);
@@ -281,7 +262,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('never deletes a pre-existing ignored file when the command un-ignores it', async () => {
-    initRepository({ 'a.txt': 'a\n' }, 'secret.env\n');
+    await initRepository({ 'a.txt': 'a\n' }, 'secret.env\n');
     writeFileSync(join(workdir, 'secret.env'), 'API_KEY=1\n');
     await runBash("printf '' > .gitignore");
 
@@ -293,7 +274,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('never deletes a pre-existing ignored file the command force-adds', async () => {
-    initRepository({ 'a.txt': 'a\n' }, 'cache/\n');
+    await initRepository({ 'a.txt': 'a\n' }, 'cache/\n');
     mkdirSync(join(workdir, 'cache'));
     writeFileSync(join(workdir, 'cache', 'kept.txt'), 'cached\n');
     await runBash('git add -f cache/kept.txt');
@@ -303,7 +284,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('reverts a file a builtin tool and a shell command both changed to its first state', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     const path = join(workdir, 'a.txt');
     await runCalls([
       readFileCall('call-0', path),
@@ -316,7 +297,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('reverts a file a shell command and then a builtin tool changed to its first state', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     const path = join(workdir, 'a.txt');
     await runCalls([
       bashCall('call-1', "printf 'from bash\\n' > a.txt"),
@@ -337,14 +318,14 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     }
 
     it('is true when a row came from a shell workspace capture', async () => {
-      initRepository({ 'a.txt': 'a-original\n' });
+      await initRepository({ 'a.txt': 'a-original\n' });
       await runBash("printf 'a-shell\\n' > a.txt");
 
       expect(await previewFlag()).toBe(true);
     });
 
     it('is false when only builtin tools wrote', async () => {
-      initRepository({ 'a.txt': 'a-original\n' });
+      await initRepository({ 'a.txt': 'a-original\n' });
       const path = join(workdir, 'a.txt');
       await runCalls([readFileCall('call-1', path), writeFileCall('call-2', path, 'built in\n')]);
 
@@ -352,7 +333,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     });
 
     it('is false when the shell ran without workspace checkpoints', async () => {
-      initRepository({ 'a.txt': 'a-original\n' });
+      await initRepository({ 'a.txt': 'a-original\n' });
       const path = join(workdir, 'a.txt');
       await runCalls(
         [
@@ -367,7 +348,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
     });
 
     it('is true when a shell capture widens a row a builtin call opened', async () => {
-      initRepository({ 'a.txt': 'a-original\n' });
+      await initRepository({ 'a.txt': 'a-original\n' });
       const path = join(workdir, 'a.txt');
       await runCalls([
         readFileCall('call-1', path),
@@ -385,7 +366,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'never deletes a pre-existing file the snapshot could not read once the command makes it readable',
     async () => {
-      initRepository({ 'a.txt': 'a\n' });
+      await initRepository({ 'a.txt': 'a\n' });
       const locked = join(workdir, 'locked.txt');
       writeFileSync(locked, 'precious\n', { mode: 0o000 });
       chmodSync(locked, 0o000);
@@ -406,8 +387,8 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it.skipIf(process.platform === 'win32')(
     'leaves the only copy of a case-only rename alone when git folds case',
     async () => {
-      initRepository({ 'Foo.ts': 'export const foo = 1;\n' });
-      git('config', 'core.ignorecase', 'true');
+      await initRepository({ 'Foo.ts': 'export const foo = 1;\n' });
+      await runFixtureGit(workdir, ['config', 'core.ignorecase', 'true']);
       await runBash('git mv Foo.ts foo.ts && ln -s foo.ts Foo.ts');
 
       await revert();
@@ -422,7 +403,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')(
     'keeps the only copy of a case-only rename on a case-insensitive filesystem',
     async () => {
-      initRepository({ 'Foo.ts': 'export const foo = 1;\n' });
+      await initRepository({ 'Foo.ts': 'export const foo = 1;\n' });
       await runBash('git mv Foo.ts foo.ts');
 
       await revert();
@@ -433,7 +414,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   );
 
   it('does not claim a file whose modification time says the command did not write it', async () => {
-    initRepository({ 'a.txt': 'a\n' });
+    await initRepository({ 'a.txt': 'a\n' });
     // Another process's file looks the same from the listing: new, regular and
     // not ignored. Its timestamp is the only thing that places it before the run.
     await runBash("printf 'not ours\\n' > older.txt; touch -d '2001-01-01 00:00:00' older.txt");
@@ -444,7 +425,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   });
 
   it('still reverts a file the command moved, though a move keeps its modification time', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     utimesSync(join(workdir, 'a.txt'), new Date('2001-01-01'), new Date('2001-01-01'));
     await runBash('mv a.txt moved.txt');
 
@@ -456,7 +437,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   it.skipIf(process.platform === 'win32')(
     'leaves an untracked symlink a command wrote through exactly as it was',
     async () => {
-      initRepository({ 'a.txt': 'a\n' }, 'real.txt\n');
+      await initRepository({ 'a.txt': 'a\n' }, 'real.txt\n');
       writeFileSync(join(workdir, 'real.txt'), 'real-original\n');
       symlinkSync('real.txt', join(workdir, 'link.txt'));
       await runBash("printf 'through the link\\n' > link.txt");
@@ -471,7 +452,7 @@ describe.skipIf(!runnable)('shell workspace checkpoints', () => {
   );
 
   it('refuses to revert over an edit made after the command', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initRepository({ 'a.txt': 'a-original\n' });
     await runBash("printf 'a-shell\\n' > a.txt");
     writeFileSync(join(workdir, 'a.txt'), 'edited later\n');
 

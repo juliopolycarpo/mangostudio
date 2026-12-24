@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,7 +23,7 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
@@ -33,36 +33,13 @@ let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 /** A repository with one commit on `main` and a bare `origin` it can push to. */
 async function createRepoWithRemote(parent: string, name: string): Promise<string> {
   const root = join(parent, name);
-  await mkdir(root);
-  await runFixtureGit(root, ['init', '--initial-branch=main']);
-  await runFixtureGit(root, ['config', 'user.email', 'repo-realtime@mangostudio.test']);
-  await runFixtureGit(root, ['config', 'user.name', 'Repo Realtime Test']);
-  await runFixtureGit(root, ['config', 'commit.gpgSign', 'false']);
-  await runFixtureGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
-  await mkdir(join(root, 'packages', 'api'), { recursive: true });
-  await writeFile(join(root, 'tracked.txt'), 'initial\n');
-  await writeFile(join(root, 'packages', 'api', 'index.ts'), 'export {};\n');
-  await runFixtureGit(root, ['add', '.']);
-  await runFixtureGit(root, ['commit', '-m', 'initial']);
+  await initFixtureRepository(root, {
+    branch: 'main',
+    files: { 'tracked.txt': 'initial\n', 'packages/api/index.ts': 'export {};\n' },
+  });
   const remote = join(parent, `${name}-origin.git`);
   await runFixtureGit(parent, ['init', '--bare', '--initial-branch=main', remote]);
   await runFixtureGit(root, ['remote', 'add', 'origin', remote]);

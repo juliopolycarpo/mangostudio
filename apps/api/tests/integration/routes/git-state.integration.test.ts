@@ -17,8 +17,8 @@ import {
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { asGitPath } from '../../support/git-path';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -35,18 +35,6 @@ async function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
   return realpath(path);
-}
-
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<void> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'ignore',
-    stderr: 'pipe',
-  });
-  const stderr = await new Response(proc.stderr).text();
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
 }
 
 function getState(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
@@ -114,23 +102,7 @@ describe('git routes', () => {
 
   it.skipIf(!hasGit)('reports staged and unstaged edits from a real repository', async () => {
     const workdir = await createTempDir();
-    await runFixtureGit(workdir, ['init']);
-    // Developer machines may set core.hooksPath globally; point at this repo's
-    // own hooks directory so global hooks cannot fail the fixture commit.
-    await runFixtureGit(workdir, ['config', 'core.hooksPath', join(workdir, '.git', 'hooks')]);
-    await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
-    await runFixtureGit(workdir, ['add', 'tracked.txt']);
-    await runFixtureGit(workdir, [
-      '-c',
-      'user.email=git-routes@mangostudio.test',
-      '-c',
-      'user.name=Git Routes Test',
-      '-c',
-      'commit.gpgSign=false',
-      'commit',
-      '-m',
-      'initial',
-    ]);
+    await initFixtureRepository(workdir, { files: { 'tracked.txt': 'initial\n' } });
     await writeFile(join(workdir, 'tracked.txt'), 'staged\n');
     await runFixtureGit(workdir, ['add', 'tracked.txt']);
     await writeFile(join(workdir, 'tracked.txt'), 'unstaged\n');

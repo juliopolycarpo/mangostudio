@@ -12,7 +12,7 @@ import Value from 'typebox/value';
 
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -31,46 +31,12 @@ async function createTempDir(): Promise<string> {
   return realpath(path);
 }
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const exitCode = await proc.exited;
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
-/** Identity and signing are forced per command so developer globals cannot fail it. */
-async function commitFixture(cwd: string, message: string): Promise<void> {
-  await runFixtureGit(cwd, ['add', '--all']);
-  await runFixtureGit(cwd, [
-    '-c',
-    'user.email=git-batch@mangostudio.test',
-    '-c',
-    'user.name=Git Batch Test',
-    '-c',
-    'commit.gpgSign=false',
-    'commit',
-    '-m',
-    message,
-  ]);
-}
-
 async function createFixtureRepo(): Promise<string> {
   const workdir = await createTempDir();
-  await runFixtureGit(workdir, ['init', '--initial-branch=main']);
-  // Developer machines may set core.hooksPath globally; point at this repo's
-  // own hooks directory so global hooks cannot fail the fixture commit.
-  await runFixtureGit(workdir, ['config', 'core.hooksPath', join(workdir, '.git', 'hooks')]);
-  await writeFile(join(workdir, 'tracked.txt'), 'initial\n');
-  await commitFixture(workdir, 'initial');
+  await initFixtureRepository(workdir, {
+    branch: 'main',
+    files: { 'tracked.txt': 'initial\n' },
+  });
   return workdir;
 }
 
@@ -185,7 +151,7 @@ describe('POST /git/state/batch', () => {
     await runFixtureGit(tracking, ['config', 'branch.main.remote', 'origin']);
     await runFixtureGit(tracking, ['config', 'branch.main.merge', 'refs/heads/main']);
     await writeFile(join(tracking, 'tracked.txt'), 'second\n');
-    await commitFixture(tracking, 'second');
+    await runFixtureGit(tracking, ['commit', '-am', 'second']);
 
     const detached = await createFixtureRepo();
     const head = await runFixtureGit(detached, ['rev-parse', 'HEAD']);

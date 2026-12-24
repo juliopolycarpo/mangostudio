@@ -17,7 +17,7 @@ import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../src/services/provider
 import { getProvider } from '../../../src/services/providers/core/provider-registry';
 import type { TextGenerationRequest } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
@@ -29,33 +29,10 @@ let restoreAuth: (() => void) | null = null;
 const installProvider = useProviderOverride();
 let providerOutput = '';
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 async function createTempRepo(): Promise<string> {
   const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-commit-message-routes-')));
   tempDirs.push(path);
-  await runFixtureGit(path, ['init']);
-  await runFixtureGit(path, ['config', 'user.email', 'commit-message@mangostudio.test']);
-  await runFixtureGit(path, ['config', 'user.name', 'Commit Message Test']);
-  await runFixtureGit(path, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally (e.g. to force
-  // Signed-off-by). Pointing at this repo's own hooks directory outranks
-  // the global path.
-  await runFixtureGit(path, ['config', 'core.hooksPath', join(path, '.git', 'hooks')]);
+  await initFixtureRepository(path);
   return path;
 }
 

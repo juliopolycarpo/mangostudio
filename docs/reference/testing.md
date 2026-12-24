@@ -1605,6 +1605,8 @@ What the launcher sets, besides the home:
   does not receive that variable, and the parity tests need test-spawned and runtime-spawned Git
   to read the same configuration. A fixture that builds its own `env` for `git` must forward it
   (`tests/support/git-fixture-env.ts`), or Git falls back to the real `~/.gitconfig`.
+  `initFixtureRepository` and `runFixtureGit` (`tests/support/git-repository.ts`) do that and also
+  pin identity, signing, hooks and line endings in the repository, for the Git the routes run.
 - API tests remove recursive temp directories with `removeFixtureDir` / `removeFixtureDirSync`
   (`tests/support/remove-fixture-dir.ts`), which retry Windows `EBUSY`/`EPERM`/`ENOTEMPTY` with a
   bound and name the role, path and errno. `fixture-teardown-policy.test.ts` fails on any other
