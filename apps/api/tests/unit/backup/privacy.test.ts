@@ -176,3 +176,40 @@ it('keeps the text of a turn running during capture but not the provider state i
     await db.destroy();
   }
 });
+
+it('keeps the choices saved for a provider and removes anything that could be a credential', () => {
+  const db = new SQLiteDatabase(':memory:');
+  try {
+    db.exec('CREATE TABLE user_provider_settings(id TEXT, provider TEXT, settingsJson TEXT)');
+    const choices = {
+      thinkingEnabled: false,
+      reasoningEffort: 'low',
+      maxOutputTokens: 4096,
+      maxToolIterations: 25,
+      providerCompactionEnabled: false,
+      promptCachePreference: 'off',
+      parallelToolCallsEnabled: true,
+    };
+    const insert = db.query('INSERT INTO user_provider_settings VALUES (?, ?, ?)');
+    insert.run('known', 'openai', JSON.stringify({ ...choices, apiKey: 'unknown-field-secret' }));
+    insert.run(
+      'misplaced',
+      'gemini',
+      JSON.stringify({ thinkingEnabled: true, reasoningEffort: 'misplaced-secret' })
+    );
+    insert.run('unreadable', 'deepseek', 'unreadable-secret');
+
+    redactBackupDatabase(db, true);
+
+    const rows = db.query('SELECT id, settingsJson FROM user_provider_settings').all() as {
+      id: string;
+      settingsJson: string;
+    }[];
+    expect(
+      Object.fromEntries(rows.map((row) => [row.id, JSON.parse(row.settingsJson) as unknown]))
+    ).toEqual({ known: choices, misplaced: { thinkingEnabled: true }, unreadable: {} });
+    expect(Buffer.from(db.serialize()).includes('secret')).toBe(false);
+  } finally {
+    db.close();
+  }
+});

@@ -49,8 +49,9 @@ The portable config contains only schema/root mappings by default. The private d
 snapshot retains user/history, media references, profile/app settings, skill enablement,
 todos, checkpoint metadata and tool identities. Environment and MCP names survive as
 disabled metadata; launch parameters, environment variables, URLs and transport config
-are removed. Provider/tool/agent override payloads are conservatively omitted because they
-can carry arbitrary credentials. Account credentials/password hashes, sessions, verification
+are removed. Provider settings keep only their known switches, numbers and fixed choices.
+Tool/agent override payloads are conservatively omitted because they can carry arbitrary
+credentials. Account credentials/password hashes, sessions, verification
 values, API keys, pairing tokens, secret metadata, provider continuation state, audit/logging,
 install state and unrecognized table rows are removed. Redaction and vacuum operate on a
 private copy, never the source database. The retained Kysely migration ledger describes its

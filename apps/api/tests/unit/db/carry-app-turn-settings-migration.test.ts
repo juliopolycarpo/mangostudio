@@ -335,13 +335,11 @@ describe('072_carry_app_turn_settings_to_providers', () => {
     expect(await storedProviders('user')).toEqual(migrated);
   });
 
-  // A backup drops the provider rows and keeps the app-level row and the
-  // migration ledger, so an older one still has this migration pending.
+  // A backup taken before this release has the app-level row and the migration
+  // ledger but no provider rows, so this migration is still pending on it.
   it('carries the app-level choices of a backup taken before it', async () => {
     await storeApp('user', { ...UNTOUCHED_APP, maxToolIterations: 5 });
-    await storeProvider('user', 'gemini', UNTOUCHED_PROVIDER);
     redactBackupDatabase(sqlite, true);
-    expect(await storedProviders('user')).toEqual({});
 
     await migrateTo(TARGET);
 
