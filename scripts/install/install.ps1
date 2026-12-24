@@ -23,9 +23,6 @@ param(
   [switch]$Help
 )
 
-$ErrorActionPreference = 'Stop'
-Set-StrictMode -Version Latest
-
 # Windows PowerShell 5.1 does not auto-load System.Net.Http, which is used for
 # resolving the latest GitHub Release redirect below. PowerShell 7 already has
 # it loaded; this is a harmless no-op there.
@@ -775,7 +772,9 @@ function Expand-InstallArchive([string]$ArchivePath, [string]$Version, [string]$
     if ($ArchivePath -like '*.tgz') {
       Expand-NpmTarball $ArchivePath $tempInstall
     } elseif ($ArchivePath -like '*.zip') {
-      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force
+      # Expand-Archive is a module function, which does not see the caller's
+      # $ErrorActionPreference.
+      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force -ErrorAction Stop
     } else {
       Fail "unsupported archive type: $ArchivePath"
     }
@@ -1163,6 +1162,15 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
 }
 
 function Invoke-Main {
+  # Set here, not at the top of the file: `irm ... | iex` runs the file in the
+  # user's own scope, where they would stay on after the install. Every function
+  # above inherits them from this one.
+  $ErrorActionPreference = 'Stop'
+  Set-StrictMode -Version Latest
+  # Windows PowerShell 5.1 redraws its progress bar for every block it reads,
+  # which takes most of the time of a download.
+  $ProgressPreference = 'SilentlyContinue'
+
   if ($Help) {
     Show-Usage
     return

@@ -549,7 +549,8 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
 /**
  * Run `script` with install.ps1 dot-sourced, so a case can call one of its
  * functions without the side effects of a full install (the script guards
- * `Invoke-Main` on `$MyInvocation.InvocationName`).
+ * `Invoke-Main` on `$MyInvocation.InvocationName`). The preferences are the ones
+ * `Invoke-Main` sets for those functions.
  */
 function runDotSourced(
   scriptPath: string,
@@ -562,9 +563,62 @@ function runDotSourced(
     '-ExecutionPolicy',
     'Bypass',
     '-Command',
-    `. ${psQuote(scriptPath)}; ${script}`,
+    `. ${psQuote(scriptPath)}; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; ${script}`,
   ]);
 }
+
+describe('install.ps1 session preferences', () => {
+  // Refuses the host before any download, so Invoke-Main runs without the network.
+  const UNSUPPORTED_HOST =
+    "$env:PROCESSOR_ARCHITECTURE = 'bogus-arch'; $env:PROCESSOR_ARCHITEW6432 = ''";
+  // Named fake of the download: reports the progress preference it would run under.
+  const FAKE_INVOKE_WEB_REQUEST =
+    'function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { throw "fake Invoke-WebRequest progress=$ProgressPreference" }';
+
+  for (const powershell of POWERSHELLS) {
+    test(`iex leaves the preferences of the user's session alone (${powershell})`, () => {
+      const l = layout();
+
+      const result = sh([
+        powershell,
+        '-NoProfile',
+        '-Command',
+        [
+          UNSUPPORTED_HOST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          `try { Get-Content -Raw -Encoding UTF8 ${psQuote(l.scriptPath)} | Invoke-Expression } catch { Write-Host "failed: $($_.Exception.Message)" }`,
+          'Write-Host "error=$ErrorActionPreference progress=$ProgressPreference"',
+          "try { $null = $neverAssigned; Write-Host 'strict=off' } catch { Write-Host 'strict=on' }",
+        ].join('; '),
+      ]);
+
+      expect(result.stdout.replace(/\r/g, '').trim().split('\n'), result.stderr).toEqual([
+        'failed: unsupported architecture: bogus-arch',
+        'error=Continue progress=Continue',
+        'strict=off',
+      ]);
+    }, 30000);
+
+    test(`downloads run without the progress bar (${powershell})`, () => {
+      const l = layout();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_INVOKE_WEB_REQUEST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          "$Version = '0.1.0'",
+          'try { Invoke-Main } catch { Write-Host $_.Exception.Message }',
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain(
+        'fake Invoke-WebRequest progress=SilentlyContinue'
+      );
+    }, 30000);
+  }
+});
 
 describe('install.ps1 shim target', () => {
   // cmd.exe decodes a .cmd in the console's OEM code page, so a path holding a
