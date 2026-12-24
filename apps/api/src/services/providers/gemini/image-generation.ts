@@ -59,6 +59,37 @@ export async function saveGeminiGeneratedImageFromResponse(
 }
 
 /**
+ * The `imageSize` values each image family accepts, `1K` always among them.
+ * https://ai.google.dev/gemini-api/docs/image-generation#aspect-ratios-and-image-size
+ */
+const IMAGE_SIZES_BY_FAMILY: ReadonlyArray<readonly [family: RegExp, sizes: readonly string[]]> = [
+  [/^gemini-3\.1-flash-lite-image/, ['1K']],
+  [/^gemini-3\.1-flash-image/, ['512', '1K', '2K', '4K']],
+  [/^gemini-(?:3-pro-image|nano-banana)/, ['1K', '2K', '4K']],
+];
+
+/**
+ * The `imageConfig` for a model, or undefined for a family whose options are not
+ * known: Google answers an option a model does not support with an error. A size
+ * the model does not offer becomes its default, `1K`.
+ *
+ * @example
+ * buildGeminiImageConfig('gemini-3-pro-image', '4K'); // { aspectRatio: '1:1', imageSize: '4K' }
+ */
+export function buildGeminiImageConfig(
+  modelName: string,
+  imageQuality: string
+): { aspectRatio: string; imageSize?: string } | undefined {
+  const id = modelName.toLowerCase();
+  if (id.startsWith('gemini-2.5-flash-image')) return { aspectRatio: '1:1' };
+  const sizes = IMAGE_SIZES_BY_FAMILY.find(([family]) => family.test(id))?.[1];
+  if (!sizes) return undefined;
+  // MangoStudio's setting is `512px`; the API's value is `512`.
+  const requested = imageQuality === '512px' ? '512' : imageQuality;
+  return { aspectRatio: '1:1', imageSize: sizes.includes(requested) ? requested : '1K' };
+}
+
+/**
  * Generates an image using the Gemini API.
  *
  * @param userId - The user ID for key resolution.
@@ -136,18 +167,8 @@ export async function generateGeminiImage(
     config.systemInstruction = systemPrompt;
   }
 
-  if (
-    modelName === 'gemini-3.1-flash-image-preview' ||
-    modelName === 'gemini-3-pro-image-preview'
-  ) {
-    let finalImageSize = imageSize;
-    if (modelName === 'gemini-3-pro-image-preview' && imageSize === '512px') {
-      finalImageSize = '1K';
-    }
-    config.imageConfig = { aspectRatio: '1:1', imageSize: finalImageSize };
-  } else if (modelName === 'gemini-2.5-flash-image') {
-    config.imageConfig = { aspectRatio: '1:1' };
-  }
+  const imageConfig = buildGeminiImageConfig(modelName, imageSize);
+  if (imageConfig) config.imageConfig = imageConfig;
 
   // `@google/genai` 2.x does read `signal.aborted` before dispatch, so this is
   // no longer the only thing standing between a Stop and a paid request — but

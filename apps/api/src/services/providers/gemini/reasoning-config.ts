@@ -9,17 +9,19 @@
  */
 
 import type { ReasoningEffort } from '@mangostudio/shared/types';
+import { getGeminiFamily } from '@mangostudio/shared/utils/model-detection';
 
-// ---------------------------------------------------------------------------
-// Model-family detection
-// ---------------------------------------------------------------------------
+/**
+ * Models that accept the `minimal` level: Gemini 3 Flash and Flash-Lite up to 3.6,
+ * Gemini Helium and Robotics-ER 2. Gemini 3.8 Flash and the other Gemini 4 models
+ * answer it with an error, so a model not listed gets `low`, which they all accept.
+ * https://ai.google.dev/gemini-api/docs/thinking#thinking-levels
+ */
+const MINIMAL_LEVEL_MODELS = /^gemini-(?:3(?:\.[0-6])?-flash|helium|robotics-er-2)(?:-|$)/i;
 
-type GeminiFamily = 'gemini-2.5' | 'gemini-3' | 'gemini-legacy';
-
-export function getGeminiFamily(modelName: string): GeminiFamily {
-  if (/gemini-2\.5/i.test(modelName)) return 'gemini-2.5';
-  if (/gemini-[3-9]/i.test(modelName)) return 'gemini-3';
-  return 'gemini-legacy';
+/** The lowest level a Gemini 3+ model accepts; none of them can turn thinking off. */
+function lowestThinkingLevel(modelName: string): 'minimal' | 'low' {
+  return MINIMAL_LEVEL_MODELS.test(modelName) ? 'minimal' : 'low';
 }
 
 // ---------------------------------------------------------------------------
@@ -52,10 +54,6 @@ function isGemini25Pro(modelName: string): boolean {
   return /gemini-2\.5-pro/i.test(modelName);
 }
 
-function isGeminiFlash(modelName: string): boolean {
-  return /flash/i.test(modelName);
-}
-
 export function buildTextThinkingConfig(
   modelName: string,
   thinkingEnabled: boolean,
@@ -82,10 +80,7 @@ export function buildTextThinkingConfig(
 
   // Gemini 3+
   if (!thinkingEnabled) {
-    // 3 Pro/3.1 Pro cannot disable — use LOW (minimum)
-    // 3 Flash supports MINIMAL (~512 tokens)
-    const level = isGeminiFlash(modelName) ? 'MINIMAL' : 'LOW';
-    return { includeThoughts: false, thinkingLevel: level };
+    return { includeThoughts: false, thinkingLevel: lowestThinkingLevel(modelName).toUpperCase() };
   }
   return { includeThoughts: true, thinkingLevel: TEXT_LEVEL_MAP[reasoningEffort] };
 }
@@ -134,8 +129,7 @@ export function buildInteractionsThinkingConfig(
 
   // Gemini 3+
   if (!thinkingEnabled) {
-    const level = isGeminiFlash(modelName) ? 'minimal' : 'low';
-    return { thinking_level: level, thinking_summaries: 'auto' };
+    return { thinking_level: lowestThinkingLevel(modelName), thinking_summaries: 'auto' };
   }
   return {
     thinking_level: INTERACTIONS_LEVEL_MAP[reasoningEffort],
