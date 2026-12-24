@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { PREVIEW_MARKER } from '../../lib/changelog';
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { type CommitEntry, renderCommitsSection } from '../commit-log';
 import { QA_METRICS_MARKER as TS_METRICS_MARKER } from '../render/document';
 import {
@@ -24,11 +24,7 @@ import {
   readReportBody,
 } from './managed-comments.mjs';
 
-const tempDirs: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeDir = useScratchDirs();
 
 interface FakeComment {
   readonly id: number;
@@ -385,8 +381,7 @@ describe('publishQaComments', () => {
   ] as const)(
     'a failed %s still publishes the other comment',
     async (_label, failedKind, okKind) => {
-      const dir = await mkdtemp(join(tmpdir(), 'mango-publish-'));
-      tempDirs.push(dir);
+      const dir = makeDir('mango-publish-');
       const markers = { metrics: QA_METRICS_MARKER, commits: QA_COMMITS_MARKER };
       await writeFile(
         join(dir, `${okKind}.md`),
@@ -477,8 +472,7 @@ describe('publishQaComments', () => {
 
 describe('readReportBody', () => {
   const writeReport = async (name: string, content: string): Promise<string> => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-publish-'));
-    tempDirs.push(dir);
+    const dir = makeDir('mango-publish-');
     const path = join(dir, name);
     await writeFile(path, content, 'utf8');
     return path;

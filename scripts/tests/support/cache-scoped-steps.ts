@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { readText } from './read-text';
+import { createScratchDirs } from './scratch-dirs';
 
 const CACHE_SCOPED_MANIFEST = '.github/actions/cache-scoped/action.yml';
 
@@ -90,8 +90,9 @@ export async function runCompositeStep(
   cwd: string,
   manifestPath: string = CACHE_SCOPED_MANIFEST
 ): Promise<StepResult> {
-  const scratch = mkdtempSync(join(tmpdir(), 'cache-scoped-step-'));
+  const scratchDirs = createScratchDirs();
   try {
+    const scratch = scratchDirs.make('cache-scoped-step-');
     const outputFile = join(scratch, 'github-output');
     const summaryFile = join(scratch, 'step-summary');
     const scriptFile = join(scratch, 'step.sh');
@@ -129,7 +130,7 @@ export async function runCompositeStep(
       summary: readFileSync(summaryFile, 'utf8'),
     };
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    scratchDirs.removeAll();
   }
 }
 

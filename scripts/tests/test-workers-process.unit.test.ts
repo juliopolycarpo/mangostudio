@@ -5,7 +5,7 @@
  * the processes end up in them.
  */
 import { afterEach, describe, expect, it, onTestFinished } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -48,6 +48,7 @@ import {
   readPsProcessState,
   TRANSITIONAL_STATE_READS,
 } from './support/process-liveness';
+import { createScratchDirs } from './support/scratch-dirs';
 import { fakeLane } from './support/test-worker-fakes';
 import { DrainFixtureScope, withOwnedDrainFixture } from './support/worker-drain-fixture';
 import {
@@ -59,15 +60,12 @@ import {
 
 const TEST_DIR = 'tests/unit';
 const FILES = fakeLane(8, 1);
-const workspaces: string[] = [];
+const scratch = createScratchDirs();
 const activeLanes: WorkerLaneOwner[] = [];
 
 afterEach(async () => {
-  const paths = workspaces.splice(0);
   const lanes = activeLanes.splice(0);
-  await settleWorkerLanesBeforeRemoval(lanes, () => {
-    for (const dir of paths) rmSync(dir, { recursive: true, force: true });
-  });
+  await settleWorkerLanesBeforeRemoval(lanes, () => scratch.removeAll());
 });
 
 /** Register a cancellation lane before it starts, for example `const owner = ownLane(controller)`. */
@@ -79,8 +77,7 @@ function ownLane(controller: AbortController): WorkerLaneOwner {
 }
 
 function workspace() {
-  const root = mkdtempSync(join(tmpdir(), 'mangostudio-worker-process-'));
-  workspaces.push(root);
+  const root = scratch.make('mangostudio-worker-process-');
   for (const file of FILES) {
     mkdirSync(dirname(join(root, file.path)), { recursive: true });
     writeFileSync(join(root, file.path), '');
@@ -458,8 +455,7 @@ const writtenPidFiles = (dir: string): string[] =>
 
 describe('writtenPidFiles', () => {
   it('lists only renamed PID files, not ones still staged', () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     writeFileSync(join(pidDir, 'worker-2.pid'), '2');
     writeFileSync(join(pidDir, 'worker-1.pid'), '1');
     writeFileSync(join(pidDir, 'worker-3.pid.tmp'), '3');
@@ -473,8 +469,7 @@ describe('writtenPidFiles', () => {
 // Settlement is POSIX: Windows has no group to lead (the runner says so there).
 describe.skipIf(process.platform === 'win32')('workers that must settle', () => {
   it('signals the whole group on cancellation without relying on settlement to reap a child', async () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     const controller = new AbortController();
     const owner = ownLane(controller);
     owner.verify(() => {
@@ -630,8 +625,7 @@ describe('a worker that leaks a process holding its pipes', () => {
       await withOwnedDrainFixture(scope, {
         async start() {
           controller.signal.throwIfAborted();
-          pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-          workspaces.push(pidDir);
+          pidDir = scratch.make('mangostudio-worker-pids-');
           const began = Date.now();
           scope.markLaneStarted();
           const result = await lane.start(() =>
@@ -687,8 +681,7 @@ describe('a worker that leaks a process holding its pipes', () => {
 
 describe('cancelling real worker processes', () => {
   it('ends every worker and fails the lane naming each', async () => {
-    const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-    workspaces.push(pidDir);
+    const pidDir = scratch.make('mangostudio-worker-pids-');
     const controller = new AbortController();
     const owner = ownLane(controller);
     owner.verify(() => {
@@ -1413,8 +1406,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('forwards a cancellation to the worker’s whole group, child included', async () => {
-      const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-      workspaces.push(pidDir);
+      const pidDir = scratch.make('mangostudio-worker-pids-');
       const controller = new AbortController();
       const owner = ownLane(controller);
       const running = owner.start(() =>
@@ -1447,8 +1439,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('that leaves a child behind has it killed when the worker exits', async () => {
-      const pidDir = mkdtempSync(join(tmpdir(), 'mangostudio-worker-pids-'));
-      workspaces.push(pidDir);
+      const pidDir = scratch.make('mangostudio-worker-pids-');
       const { verdict } = await runLane(2, { 1: 'leak' }, { pidDir });
 
       expect(verdict.failures).toEqual([]);

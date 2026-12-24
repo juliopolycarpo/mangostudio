@@ -1,27 +1,27 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { collectFrontendBundle } from './bundle';
 
-const tempDirs: string[] = [];
 let priorFrontendDist: string | undefined;
 
-afterEach(async () => {
+afterEach(() => {
   if (priorFrontendDist === undefined) {
     delete process.env.QA_FRONTEND_DIST;
   } else {
     process.env.QA_FRONTEND_DIST = priorFrontendDist;
   }
   priorFrontendDist = undefined;
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
+
+const makeDir = useScratchDirs();
 
 /** A dist directory shaped like a real build: a shell plus at least one script. */
 const withDistFixture = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-qa-bundle-'));
-  tempDirs.push(dir);
+  const dir = makeDir('mango-qa-bundle-');
   await writeFile(join(dir, 'app.js'), 'console.log("hi");\n', 'utf8');
   await writeFile(join(dir, 'index.html'), '<!doctype html><title>x</title>\n', 'utf8');
   return dir;
@@ -60,8 +60,7 @@ describe('collectFrontendBundle', () => {
   });
 
   test('throws when QA_FRONTEND_DIST is set but the directory is empty', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-qa-bundle-empty-'));
-    tempDirs.push(dir);
+    const dir = makeDir('mango-qa-bundle-empty-');
     priorFrontendDist = process.env.QA_FRONTEND_DIST;
     process.env.QA_FRONTEND_DIST = dir;
 
@@ -98,8 +97,7 @@ describe('collectFrontendBundle', () => {
     ['holds no shell to go with its scripts', ['app.js']],
     ['holds no script to go with its shell', ['index.html']],
   ])('throws when the dist %s', async (_label, names) => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-qa-bundle-partial-'));
-    tempDirs.push(dir);
+    const dir = makeDir('mango-qa-bundle-partial-');
     for (const name of names) await writeFile(join(dir, name), 'x\n', 'utf8');
     priorFrontendDist = process.env.QA_FRONTEND_DIST;
     process.env.QA_FRONTEND_DIST = dir;

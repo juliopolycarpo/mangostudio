@@ -1,11 +1,9 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   realpathSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -16,18 +14,13 @@ import { fileURLToPath } from 'node:url';
 import { ROOT_DIR } from '../lib/config';
 import { bundleBinarySmoke } from '../release/bundle-binary-smoke';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const FAKE_SERVER_SPECIFIER = '@mangostudio/api/test-support/chatgpt/fake-server';
 const FAKE_SERVER_EXPORT = './test-support/chatgpt/fake-server';
 const FAKE_SERVER_TARGET = './tests/support/chatgpt/fake-server.ts';
-const fixtureRoots: string[] = [];
-
-afterEach(() => {
-  for (const fixtureRoot of fixtureRoots.splice(0)) {
-    rmSync(fixtureRoot, { recursive: true, force: true });
-  }
-});
-
 describe('root tooling workspace exports', () => {
   test('declares the API workspace that owns the build-smoke fixture', () => {
     const manifest = JSON.parse(readText('package.json')) as {
@@ -102,13 +95,11 @@ describe('root tooling workspace exports', () => {
     'runs the bundled build-smoke with no packages or source tree and resolves the checkout root (alias=%s)',
     async (alias) => {
       const bundle = await bundleBinarySmoke();
-      const physicalRoot = mkdtempSync(join(tmpdir(), 'ci-native-hub-producers-bundle-'));
-      fixtureRoots.push(physicalRoot);
-      const fixtureRoot = alias ? `${physicalRoot}-alias` : physicalRoot;
-      if (alias) {
-        symlinkSync(physicalRoot, fixtureRoot);
-        fixtureRoots.unshift(fixtureRoot);
-      }
+      const physicalRoot = makeDir('ci-native-hub-producers-bundle-');
+      const fixtureRoot = alias
+        ? join(makeDir('ci-native-hub-producers-alias-'), 'checkout')
+        : physicalRoot;
+      if (alias) symlinkSync(physicalRoot, fixtureRoot);
       const fixtureBundle = join(fixtureRoot, '.mango', 'smoke', 'test-build.mjs');
       mkdirSync(dirname(fixtureBundle), { recursive: true });
       copyFileSync(bundle, fixtureBundle);

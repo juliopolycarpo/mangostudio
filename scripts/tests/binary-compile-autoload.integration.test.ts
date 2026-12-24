@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { type BinaryCompilerMode, hubBuildConfig } from '../lib/build';
 import { hostReleasePlatform } from '../lib/host-release-platform';
 import { ALL_BINARY_TARGETS } from '../lib/release-targets';
-import { removeTreeWithRetry } from '../lib/remove-tree';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeSuiteDir = useScratchDirs('all');
 
 const PROBE_VARIABLE = 'COMPILED_AUTOLOAD_PROBE';
 const DOTENV_VALUE = 'read-from-working-directory-dotenv';
@@ -76,7 +77,7 @@ function runInConfiguredDirectory(binary: string): { stdout: string; stderr: str
 }
 
 beforeAll(() => {
-  scratch = mkdtempSync(join(tmpdir(), 'compiled-autoload-'));
+  scratch = makeSuiteDir('compiled-autoload-');
   startDirectory = join(scratch, 'start-here');
   mkdirSync(startDirectory);
   writeFileSync(join(startDirectory, '.env'), `${PROBE_VARIABLE}=${DOTENV_VALUE}\n`);
@@ -84,11 +85,6 @@ beforeAll(() => {
   writeFileSync(join(startDirectory, 'bunfig.toml'), 'preload = ["./preload.js"]\n');
   entry = join(scratch, 'entry.ts');
   writeFileSync(entry, `console.log('probe=' + String(process.env.${PROBE_VARIABLE}));\n`);
-});
-
-afterAll(() => {
-  // The directory holds executables that just ran; Windows keeps them locked for a moment.
-  removeTreeWithRetry(scratch);
 });
 
 // The compiled hub's configuration has one parser, apps/api/src/lib/config.ts.

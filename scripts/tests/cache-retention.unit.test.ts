@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseScopedCacheKey } from '../ci/cache-families';
@@ -21,7 +20,10 @@ import {
 import type { RustCacheEntry } from '../ci/rust-cache/selection';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
+
+const makeDir = useScratchDirs();
 
 const REPOSITORY = 'juliopolycarpo/mangostudio';
 const NOW = Date.parse('2026-11-28T06:00:00Z');
@@ -490,29 +492,25 @@ describe('fixture clock', () => {
   });
 
   test('the fixture mode of the script prints the plan for the pinned clock', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mango-retention-fixture-'));
-    try {
-      const path = join(dir, 'listing.json');
-      writeFileSync(path, JSON.stringify({ actions_caches: turboRuns(5) }));
-      const result = Bun.spawnSync({
-        cmd: [
-          'bun',
-          'scripts/ci/rust-cache-cleanup.ts',
-          '--fixture',
-          path,
-          '--now',
-          '2026-11-28T06:00:00Z',
-        ],
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      expect(result.stderr.toString()).toBe('');
-      expect(result.exitCode).toBe(0);
-      const plan = JSON.parse(result.stdout.toString()) as Array<{ entry: RustCacheEntry }>;
-      expect(plan).toHaveLength(2);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = makeDir('mango-retention-fixture-');
+    const path = join(dir, 'listing.json');
+    writeFileSync(path, JSON.stringify({ actions_caches: turboRuns(5) }));
+    const result = Bun.spawnSync({
+      cmd: [
+        'bun',
+        'scripts/ci/rust-cache-cleanup.ts',
+        '--fixture',
+        path,
+        '--now',
+        '2026-11-28T06:00:00Z',
+      ],
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    expect(result.stderr.toString()).toBe('');
+    expect(result.exitCode).toBe(0);
+    const plan = JSON.parse(result.stdout.toString()) as Array<{ entry: RustCacheEntry }>;
+    expect(plan).toHaveLength(2);
   });
 });
 

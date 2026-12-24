@@ -1,17 +1,9 @@
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
 import { SLOW_MARKER, TYPE_ERROR_MARKER } from './fake-typecheck';
+import { createScratchDirs } from './scratch-dirs';
 import { readWorkspaceManifests, type WorkspaceManifest } from './typecheck-closure';
 
 // Forward slashes: the path sits inside a double-quoted `bun run` script line.
@@ -55,7 +47,8 @@ export interface TypecheckFixture {
  */
 export function createTypecheckFixture(): TypecheckFixture {
   const workspaces = readWorkspaceManifests().filter((workspace) => workspace.hasTypecheckScript);
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mango-typecheck-graph-')));
+  const scratch = createScratchDirs();
+  const root = realpathSync(scratch.make('mango-typecheck-graph-'));
   const byName = new Map(workspaces.map((workspace) => [workspace.packageName, workspace]));
 
   writeFileSync(
@@ -115,7 +108,7 @@ export function createTypecheckFixture(): TypecheckFixture {
     breakSource: (packageName) => writeSource(packageName, `// ${TYPE_ERROR_MARKER}\n`),
     breakPrivateSlowly: (packageName) =>
       writePrivate(packageName, `// ${TYPE_ERROR_MARKER}\n// ${SLOW_MARKER}\n`),
-    dispose: () => rmSync(root, { recursive: true, force: true }),
+    dispose: () => scratch.removeAll(),
   };
 }
 

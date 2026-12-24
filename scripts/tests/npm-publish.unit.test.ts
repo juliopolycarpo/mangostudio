@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -21,6 +20,9 @@ import {
   publishPackages,
   resolveNpmPublishAuth,
 } from '../lib/npm-publish';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const PLATFORM_PACKAGE: NpmPublishPackage = {
   dir: '/dist/linux-x64',
@@ -581,23 +583,19 @@ describe('publishPackages', () => {
   });
 
   test('writes auth and provenance to GITHUB_OUTPUT', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'npm-publish-out-'));
+    const dir = makeDir('npm-publish-out-');
     const outputPath = join(dir, 'github_output');
-    try {
-      appendNpmPublishGithubOutputs(
-        {
-          published: 1,
-          skipped: 0,
-          dryRun: 0,
-          auth: 'oidc',
-          provenance: { status: 'explicit' },
-        },
-        outputPath
-      );
-      expect(readFileSync(outputPath, 'utf8')).toBe('auth=oidc\nprovenance=explicit\n');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    appendNpmPublishGithubOutputs(
+      {
+        published: 1,
+        skipped: 0,
+        dryRun: 0,
+        auth: 'oidc',
+        provenance: { status: 'explicit' },
+      },
+      outputPath
+    );
+    expect(readFileSync(outputPath, 'utf8')).toBe('auth=oidc\nprovenance=explicit\n');
   });
 });
 

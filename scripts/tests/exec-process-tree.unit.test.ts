@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 import { runCommand, runParallel } from '../lib/exec';
@@ -27,6 +26,7 @@ import {
   waitFor,
   WORKERS_LOG,
 } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
 import { signalPid, signalPidGroup } from './support/signal-pid';
 
 // A cancelled runner has to take everything it started with it. These tests run
@@ -76,7 +76,7 @@ const spawned: RunnerProcess[] = [];
 const guardians: number[] = [];
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'mango-process-tree-'));
+  dir = makeDir('mango-process-tree-');
 });
 
 afterEach(() => {
@@ -95,8 +95,9 @@ afterEach(() => {
   const grandchild = readGrandchildPid(dir);
   if (grandchild) forceKill(grandchild);
   for (const worker of readWorkerPids(dir)) forceKill(worker);
-  rmSync(dir, { recursive: true, force: true });
 });
+
+const makeDir = useScratchDirs();
 
 /**
  * Starts the fake root runner. `leader` makes it a process-group leader, which

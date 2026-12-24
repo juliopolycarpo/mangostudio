@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 import { sha256OfFile } from '../lib/script-guards';
 import { runCompositeStep } from './support/cache-scoped-steps';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const MANIFEST = '.github/actions/setup-zigbuild/action.yml';
 const VERSION = '9.9.9';
@@ -37,7 +39,7 @@ describe.skipIf(process.platform !== 'linux')('setup-zigbuild downloads zig', ()
   let fixture = '';
 
   beforeEach(() => {
-    fixture = mkdtempSync(join(tmpdir(), 'setup-zigbuild-'));
+    fixture = makeDir('setup-zigbuild-');
     const root = `zig-x86_64-linux-${VERSION}`;
     mkdirSync(join(fixture, root));
     writeFileSync(join(fixture, root, 'zig'), 'the zig binary');
@@ -48,8 +50,6 @@ describe.skipIf(process.platform !== 'linux')('setup-zigbuild downloads zig', ()
     chmodSync(join(fixture, 'bin', 'curl'), 0o755);
     mkdirSync(join(fixture, 'runner'));
   });
-
-  afterEach(() => rmSync(fixture, { recursive: true, force: true }));
 
   async function installZig(answers: readonly string[]) {
     writeFileSync(join(fixture, 'answers'), answers.join('\n'));

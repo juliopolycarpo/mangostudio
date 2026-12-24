@@ -1,15 +1,13 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
+import { afterEach, beforeAll, expect, test } from 'bun:test';
 import {
   cpSync,
   linkSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { createProtocolCheckCommand } from '../lib/check';
@@ -21,7 +19,7 @@ const commands = new FixtureCommands();
 let tools = '';
 
 beforeAll(async () => {
-  tools = mkdtempSync(join(tmpdir(), 'protocol-check-tools-'));
+  tools = makeSuiteDir('protocol-check-tools-');
   const extension = process.platform === 'win32' ? '.exe' : '';
   const turbo = join(tools, `turbo${extension}`);
   const build = await Bun.build({
@@ -51,10 +49,7 @@ afterEach(async () => {
 
 // After the hook that settles the commands: hooks of one scope run in registration order.
 const makeScratchDir = useScratchDirs();
-
-afterAll(() => {
-  if (tools) rmSync(tools, { recursive: true, force: true });
-});
+const makeSuiteDir = useScratchDirs('all');
 
 async function runProtocolCli(entrypoint: string, args: string[] = []) {
   const root = makeScratchDir('protocol-check-cli-');

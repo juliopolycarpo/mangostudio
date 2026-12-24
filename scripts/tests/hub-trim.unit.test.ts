@@ -1,6 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -8,7 +7,9 @@ import {
   findTrimmedFeatureUses,
   trimmedHubFeatures,
 } from '../lib/hub-trim';
-import { removeTreeWithRetry } from '../lib/remove-tree';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeSuiteDir = useScratchDirs('all');
 
 describe('trimmedHubFeatures', () => {
   test('keeps native calls on Windows only, where the hub reads process times through kernel32', () => {
@@ -130,7 +131,7 @@ describe('assertTrimmedFeaturesUnused', () => {
   let entry: string;
 
   beforeAll(() => {
-    work = mkdtempSync(join(tmpdir(), 'hub-trim-'));
+    work = makeSuiteDir('hub-trim-');
     entry = join(work, 'entry.ts');
     writeFileSync(
       entry,
@@ -142,8 +143,6 @@ describe('assertTrimmedFeaturesUnused', () => {
       ].join('\n')
     );
   });
-
-  afterAll(() => removeTreeWithRetry(work));
 
   const config = (
     remove: Bun.Build.TrimFeature[],

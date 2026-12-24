@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import {
@@ -23,6 +22,7 @@ import {
   RUNTIME_MANIFEST,
   WORKSPACE_CARGO_LOCKFILE,
 } from '../lib/release-version';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // Named fake repo: writes package.json fixtures into an isolated temp dir so the
 // filesystem-backed resolver is tested without touching the real workspace.
@@ -30,7 +30,7 @@ class TempRepo {
   readonly dir: string;
 
   constructor() {
-    this.dir = mkdtempSync(join(tmpdir(), 'mango-version-'));
+    this.dir = makeDir('mango-version-');
   }
 
   writePackage(relativePath: string, version: string | null): void {
@@ -107,10 +107,6 @@ class TempRepo {
       APP_VERSIONED_CRATES.map((crate) => ({ crateName: crate.crateName, version }))
     );
   }
-
-  cleanup(): void {
-    rmSync(this.dir, { recursive: true, force: true });
-  }
 }
 
 let repo: TempRepo;
@@ -119,9 +115,7 @@ beforeEach(() => {
   repo = new TempRepo();
 });
 
-afterEach(() => {
-  repo.cleanup();
-});
+const makeDir = useScratchDirs();
 
 describe('normalizeVersion', () => {
   test('strips a single leading v and surrounding whitespace', () => {

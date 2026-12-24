@@ -1,22 +1,19 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { importClosure } from './support/import-closure';
+import { createScratchDirs } from './support/scratch-dirs';
 
-const directories: string[] = [];
-afterEach(() => {
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
-});
+const ARTIFACTS_DIR = join(ROOT_DIR, '.mango', 'artifacts');
+const scratch = createScratchDirs(() => ARTIFACTS_DIR);
+afterEach(() => scratch.removeAll());
 
 /** Writes named import sources without evaluating them, as Turbo's source census does. */
 function sources(files: Record<string, string>) {
-  const parent = join(ROOT_DIR, '.mango', 'artifacts');
-  mkdirSync(parent, { recursive: true });
-  const directory = mkdtempSync(join(parent, 'import-closure-'));
-  directories.push(directory);
+  mkdirSync(ARTIFACTS_DIR, { recursive: true });
+  const directory = scratch.make('import-closure-');
   for (const [file, source] of Object.entries(files)) {
     const path = join(directory, file);
     mkdirSync(dirname(path), { recursive: true });

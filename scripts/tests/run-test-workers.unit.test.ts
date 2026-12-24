@@ -3,9 +3,8 @@
  * does not, and what an interrupt does. The workers are named fakes; the lane is
  * a real one, so the file census is the real `apps/api/tests` tree.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -19,6 +18,7 @@ import {
   WORKERS_ENV,
 } from '../lib/test-workers';
 import { main, type RunnerDeps, systemDeps } from '../run-test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   crashingWorker,
   diskWorker,
@@ -30,6 +30,8 @@ import {
   withLeftovers,
   withWorker,
 } from './support/test-worker-fakes';
+
+const makeDir = useScratchDirs();
 
 // The lane split across processes, and the one Bun's own workers run.
 const LANE_COMMAND = ['bun', 'test', '--timeout', '15000', 'tests/integration'];
@@ -46,20 +48,14 @@ const UNIT_FILES: FakeTestFile[] = discoverTestFiles(
   'tests/unit'
 ).map((path) => ({ path, cases: ['one'] }));
 
-const scratch: string[] = [];
 const RUNTIME_HOME_PROBE = [
   'bun',
   '-e',
   'process.exit(process.env.MANGO_HOME === undefined ? 0 : 27)',
 ];
-afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
 /** Deps whose workers are `start`, with the merged report in a throwaway directory. */
 function harness(start: StartWorker, env: RunnerDeps['env'] = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-runner-'));
-  scratch.push(dir);
+  const dir = makeDir('mangostudio-runner-');
   const started: number[] = [];
   const serial: (readonly string[])[] = [];
   const lines: string[] = [];
@@ -122,8 +118,7 @@ describe('run-test-workers', () => {
 
   it('puts the merged report in the worker directory and leaves the coverage evidence alone', async () => {
     const run = harness(diskWorker(REAL_FILES), { [WORKERS_ENV]: '2' });
-    const root = mkdtempSync(join(tmpdir(), 'mangostudio-runner-root-'));
-    scratch.push(root);
+    const root = makeDir('mangostudio-runner-root-');
     const lane = laneById('api-integration');
     const coveragePath = join(root, lane.junitPath);
     mkdirSync(join(coveragePath, '..'), { recursive: true });
@@ -246,8 +241,7 @@ describe('run-test-workers', () => {
     });
 
     it('orders by a timings file of its own, and drops one a killed run cut off', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'mangostudio-runner-timings-'));
-      scratch.push(dir);
+      const dir = makeDir('mangostudio-runner-timings-');
       const timings = join(dir, workerTimingsPath(laneById('api-unit')));
       mkdirSync(join(timings, '..'), { recursive: true });
       writeFileSync(timings, '{"version":1,"files":{"tests/un');

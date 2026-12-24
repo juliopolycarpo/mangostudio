@@ -1,11 +1,12 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import { loadMetrics } from './load-metrics';
 import { type ExpectedEnvelope, QA_METRICS_SCHEMA_VERSION } from './metrics-envelope';
 import { makeMetrics } from './testing/metrics-fixture';
+
+const makeDir = useScratchDirs();
 
 const SHA = `${'a'.repeat(39)}1`;
 const FOUND = { found: true, reason: null };
@@ -44,14 +45,8 @@ const v3Envelope = {
   },
 };
 
-const dirs: string[] = [];
-afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
 const writeArtifact = async (contents: unknown): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'load-metrics-'));
-  dirs.push(dir);
+  const dir = makeDir('load-metrics-');
   const path = join(dir, 'metrics.json');
   await Bun.write(path, JSON.stringify(contents));
   return path;

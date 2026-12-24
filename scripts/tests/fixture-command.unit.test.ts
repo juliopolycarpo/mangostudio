@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fixtureChildEnvironment } from './support/child-supervision';
@@ -14,6 +13,9 @@ import {
   FixtureSettlementError,
 } from './support/fixture-command';
 import type { FixtureJob } from './support/fixture-windows-job';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 class FailedWindowsCensusJob implements FixtureJob {
   readonly name = 'failed-census';
@@ -189,7 +191,7 @@ test('a settled fixture command cancels its deadline and preserves captured outp
 test(
   'the real command deadline stops descendants before fixture storage is removed',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'mango-command-settlement-'));
+    const root = makeDir('mango-command-settlement-');
     const commands = new FixtureCommands(undefined, 2_000);
     try {
       await expect(
@@ -208,7 +210,6 @@ test(
       expect(existsSync(root)).toBe(false);
     } finally {
       await commands.settle();
-      rmSync(root, { recursive: true, force: true });
     }
   },
   FIXTURE_COMMAND_TIMEOUT_MS + 5_000 + 5_000
@@ -217,7 +218,7 @@ test(
 test(
   'a root that exits with a closed-stdio descendant fails after that descendant settles',
   async () => {
-    const root = mkdtempSync(join(tmpdir(), 'mango-command-orphan-'));
+    const root = makeDir('mango-command-orphan-');
     const commands = new FixtureCommands();
     try {
       const result = await commands.run(
@@ -232,7 +233,6 @@ test(
       expect(existsSync(root)).toBe(false);
     } finally {
       await commands.settle();
-      rmSync(root, { recursive: true, force: true });
     }
   },
   FIXTURE_COMMAND_TIMEOUT_MS + 5_000 + 5_000

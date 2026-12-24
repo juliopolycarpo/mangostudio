@@ -1,8 +1,7 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../tests/support/scratch-dirs';
 import {
   findLcovProblem,
   formatLcov,
@@ -12,6 +11,8 @@ import {
   parseLcovRecords,
 } from './merge-lcov-shards';
 import { parseLcovSummary } from './parse-lcov';
+
+const makeDir = useScratchDirs();
 
 const record = (
   sourcePath: string,
@@ -416,16 +417,7 @@ describe('findLcovProblem', () => {
 });
 
 describe('mergeLcovFiles', () => {
-  const dirs: string[] = [];
-  afterEach(async () => {
-    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-  });
-
-  const workspace = async (): Promise<string> => {
-    const dir = await mkdtemp(join(tmpdir(), 'mango-lcov-merge-'));
-    dirs.push(dir);
-    return dir;
-  };
+  const workspace = (): string => makeDir('mango-lcov-merge-');
 
   const report = async (dir: string, name: string, text: string) => {
     const path = join(dir, name, 'lcov.info');
@@ -447,7 +439,7 @@ describe('mergeLcovFiles', () => {
   };
 
   it('fails on a missing shard report naming the shard, and writes nothing', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const out = join(dir, 'out.lcov');
     const present = await report(dir, 'test-shard-1', complete(1));
 
@@ -461,7 +453,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('removes a previous output so a failed merge cannot leave last run coverage behind', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const out = join(dir, 'out.lcov');
     await Bun.write(out, complete(1));
 
@@ -471,7 +463,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('fails on a truncated shard report naming the shard', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const good = await report(dir, 'test-shard-1', complete(1));
     const cut = await report(dir, 'test-shard-2', complete(1).replace('end_of_record\n', ''));
 
@@ -486,7 +478,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('fails on an empty shard report rather than merging it as zero coverage', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const good = await report(dir, 'test-shard-1', complete(1));
     const empty = await report(dir, 'test-shard-2', '');
 
@@ -496,7 +488,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('names every unusable shard, not only the first', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const empty = await report(dir, 'test-shard-1', '');
     const missing = { shard: 'test-shard-2', path: join(dir, 'gone.lcov') };
 
@@ -509,7 +501,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('writes byte-identical output for every shard order', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     const first = await report(dir, 'test-shard-1', complete(0));
     const second = await report(dir, 'test-shard-2', complete(3));
     const third = await report(dir, 'test-shard-3', complete(1));
@@ -527,7 +519,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('accepts plain paths and reports them as the shard name', async () => {
-    const dir = await workspace();
+    const dir = workspace();
 
     const error = await failure(mergeLcovFiles(join(dir, 'out.lcov'), [join(dir, 'nope.lcov')]));
 
@@ -535,7 +527,7 @@ describe('mergeLcovFiles', () => {
   });
 
   it('refuses an empty input set', async () => {
-    const dir = await workspace();
+    const dir = workspace();
     await expect(mergeLcovFiles(join(dir, 'out.lcov'), [])).rejects.toThrow(
       /No shard LCOV inputs were given/
     );

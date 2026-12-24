@@ -14,20 +14,13 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { removeSmokeHome, SMOKE_HOME_ENV } from '../../tests/browser-smoke/support/smoke-home';
 import { canonicalPath as canonical } from './support/canonical-path';
+import { useScratchDirs } from './support/scratch-dirs';
 
 /** Env keys that place hub state; each must resolve inside the temporary home. */
 const HOME_KEYS = [
@@ -65,6 +58,8 @@ afterAll(() => {
   if (created) removeSmokeHome(created);
   delete process.env[SMOKE_HOME_ENV];
 });
+
+const makeDir = useScratchDirs();
 
 type WebServer = Exclude<NonNullable<typeof config.webServer>, readonly unknown[]>;
 
@@ -129,21 +124,17 @@ describe('browser smoke lane hermeticity', () => {
   });
 
   test('canonicalizes future storage paths through a temp directory alias', () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'smoke-storage-alias-'));
-    try {
-      const physical = join(sandbox, 'physical');
-      const alias = join(sandbox, 'alias');
-      mkdirSync(physical);
-      symlinkSync(physical, alias, 'junction');
-      const future = join(alias, 'mangostudio-smoke-fresh', '.mango', 'uploads');
-      expect(canonical(future)).toBe(
-        join(realpathSync(physical), 'mangostudio-smoke-fresh', '.mango', 'uploads')
-      );
-      expect(isInside(canonical(physical), canonical(future))).toBe(true);
-      expect(isInside(canonical(future), canonical(physical))).toBe(false);
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
+    const sandbox = makeDir('smoke-storage-alias-');
+    const physical = join(sandbox, 'physical');
+    const alias = join(sandbox, 'alias');
+    mkdirSync(physical);
+    symlinkSync(physical, alias, 'junction');
+    const future = join(alias, 'mangostudio-smoke-fresh', '.mango', 'uploads');
+    expect(canonical(future)).toBe(
+      join(realpathSync(physical), 'mangostudio-smoke-fresh', '.mango', 'uploads')
+    );
+    expect(isInside(canonical(physical), canonical(future))).toBe(true);
+    expect(isInside(canonical(future), canonical(physical))).toBe(false);
   });
 
   for (const key of HOME_KEYS) {

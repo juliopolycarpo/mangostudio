@@ -1,13 +1,16 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { TEST_LANES } from '../lib/test-lanes';
 import { verifyReleaseTag } from '../release/verify-release-tag';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { extractJobBlock, extractStepBlocks, runScriptLines } from './support/workflow-blocks';
+
+const makeSuiteDir = useScratchDirs('all');
+const makeDir = useScratchDirs();
 
 let directory: string;
 let trustedKey: string;
@@ -26,7 +29,7 @@ function fixtureCommand(args: string[]): string {
 }
 
 beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'trusted-release-tag-'));
+  directory = makeSuiteDir('trusted-release-tag-');
   trustedKey = join(directory, 'trusted');
   otherKey = join(directory, 'other');
   signers = join(directory, 'allowed-signers');
@@ -100,10 +103,6 @@ beforeAll(async () => {
   fixtureCommand(['git', 'update-ref', 'refs/tags/v1.0.4', 'refs/tags/v1.0.0']);
 });
 
-afterAll(async () => {
-  if (directory) await rm(directory, { recursive: true, force: true });
-});
-
 describe('trusted release tag verification', () => {
   const options = () => ({ cwd: directory, allowedSignersFile: signers });
 
@@ -159,7 +158,7 @@ describe('trusted release tag verification', () => {
   });
 
   test('the workflow rejects a candidate verifier, signer policy and Bun preload bypass', async () => {
-    const archive = await mkdtemp(join(tmpdir(), 'release-policy-archive-'));
+    const archive = makeDir('release-policy-archive-');
     try {
       await writeFile(
         join(directory, '.github/release-allowed-signers'),
@@ -222,7 +221,6 @@ describe('trusted release tag verification', () => {
       }
     } finally {
       fixtureCommand(['git', 'reset', '--hard', 'refs/remotes/origin/main']);
-      await rm(archive, { recursive: true, force: true });
     }
   });
 
@@ -285,7 +283,7 @@ describe('release signature gates', () => {
   });
 
   test('loads both protected-main archives when a streamed producer reports SIGPIPE', async () => {
-    const fixture = await mkdtemp(join(tmpdir(), 'release-archive-producer-'));
+    const fixture = makeDir('release-archive-producer-');
     const archive = process.platform === 'win32' ? fixture : join(directory, 'C:/release-archive');
     try {
       await mkdir(archive, { recursive: true });
@@ -336,7 +334,6 @@ describe('release signature gates', () => {
         ).toBe(committedSigner.stdout.toString('hex'));
       }
     } finally {
-      await rm(fixture, { recursive: true, force: true });
       if (process.platform !== 'win32')
         await rm(join(directory, 'C:'), { recursive: true, force: true });
     }

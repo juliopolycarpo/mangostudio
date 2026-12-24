@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import {
@@ -8,6 +7,9 @@ import {
   publishFixtureJson,
   publishFormatterHeartbeat,
 } from './support/atomic-fixture-json';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 /** Keeps exact documents and exposes interruption before publication. */
 class InterruptedFixtureFiles implements FixtureJsonFiles {
@@ -77,17 +79,13 @@ describe('atomic fixture JSON publication', () => {
   });
 
   it('publishes a first document and replaces it through real sibling-file renames', () => {
-    const directory = mkdtempSync(join(tmpdir(), "fixture-json-O'Brien-雪-"));
+    const directory = makeDir("fixture-json-O'Brien-雪-");
     const path = join(directory, 'formatter.beat');
-    try {
-      publishFixtureJson(path, previous);
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(previous);
-      publishFixtureJson(path, current);
-      expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(current);
-      expect(readdirSync(directory)).toEqual(['formatter.beat']);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    publishFixtureJson(path, previous);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(previous);
+    publishFixtureJson(path, current);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(current);
+    expect(readdirSync(directory)).toEqual(['formatter.beat']);
   });
 });
 

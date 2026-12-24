@@ -3,19 +3,17 @@ import {
   chmodSync,
   copyFileSync,
   mkdirSync,
-  mkdtempSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { removeTreeWithRetry } from '../lib/remove-tree';
 import { standaloneRunnerScripts } from '../lib/standalone-runners';
-// Every scratch root here held an executable a child just ran; Windows can keep it locked for
-// a moment after exit, so a single rm fails with EBUSY. This helper retries.
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 function writeFakeUnixExecutable(directory: string, name = 'mangostudio'): void {
   mkdirSync(directory, { recursive: true });
@@ -42,7 +40,7 @@ describe('standalone runner scripts', () => {
   ])(
     'launches the Unix bundle from $callerDirectory with relativeInvocation=$relativeInvocation without dot in PATH',
     ({ callerDirectory, relativeInvocation, alias }) => {
-      const root = mkdtempSync(join(tmpdir(), 'standalone runners '));
+      const root = makeDir('standalone runners ');
       const aliasPath = `${root}-alias`;
       if (alias) symlinkSync(root, aliasPath);
       const fixtureRoot = alias ? aliasPath : root;
@@ -65,7 +63,6 @@ describe('standalone runner scripts', () => {
         expect(child.exitCode, 'expected the runner to propagate executable exit 37').toBe(37);
       } finally {
         rmSync(aliasPath, { force: true });
-        removeTreeWithRetry(root);
       }
     }
   );
@@ -77,25 +74,21 @@ describe('standalone runner scripts', () => {
   ])(
     'launches the Windows bundle with $args and returns its status',
     ({ args, platform, port }) => {
-      const root = mkdtempSync(join(tmpdir(), 'standalone runners '));
+      const root = makeDir('standalone runners ');
       const bundle = join(root, 'bundle with spaces');
       const caller = join(root, 'unrelated caller');
       const platformDir = join(bundle, platform);
       mkdirSync(caller, { recursive: true });
       writeFakeWindowsExecutable(platformDir);
       writeFileSync(join(bundle, 'run.bat'), standaloneRunnerScripts().batch);
-      try {
-        const child = Bun.spawnSync(
-          ['cmd.exe', '/d', '/s', '/c', `""${join(bundle, 'run.bat')}" ${args}"`],
-          { cwd: caller, windowsVerbatimArguments: true }
-        );
-        expect(child.stdout.toString(), child.stderr.toString()).toContain(
-          `FAKE:${platformDir}:serve:${port}`
-        );
-        expect(child.exitCode, 'expected the runner to propagate executable exit 37').toBe(37);
-      } finally {
-        removeTreeWithRetry(root);
-      }
+      const child = Bun.spawnSync(
+        ['cmd.exe', '/d', '/s', '/c', `""${join(bundle, 'run.bat')}" ${args}"`],
+        { cwd: caller, windowsVerbatimArguments: true }
+      );
+      expect(child.stdout.toString(), child.stderr.toString()).toContain(
+        `FAKE:${platformDir}:serve:${port}`
+      );
+      expect(child.exitCode, 'expected the runner to propagate executable exit 37').toBe(37);
     }
   );
 
@@ -139,7 +132,7 @@ describe('standalone runner scripts', () => {
   ])(
     'selects $expected from $platforms with architecture=$architecture nativeArchitecture=$nativeArchitecture',
     ({ architecture, nativeArchitecture, platforms, expected }) => {
-      const root = mkdtempSync(join(tmpdir(), 'standalone runners '));
+      const root = makeDir('standalone runners ');
       const bundle = join(root, 'bundle with spaces');
       const caller = join(root, 'unrelated caller');
       mkdirSync(caller, { recursive: true });
@@ -151,28 +144,24 @@ describe('standalone runner scripts', () => {
         host,
         `@echo off\nset "PROCESSOR_ARCHITECTURE=${architecture}"\nset "PROCESSOR_ARCHITEW6432=${nativeArchitecture}"\ncall "${join(bundle, 'run.bat')}"\nexit /b %errorlevel%\n`
       );
-      try {
-        const child = Bun.spawnSync(['cmd.exe', '/d', '/s', '/c', `""${host}""`], {
-          cwd: caller,
-          windowsVerbatimArguments: true,
-        });
-        expect(child.stdout.toString(), child.stderr.toString()).toContain(
-          `FAKE:${join(bundle, expected)}:serve:3001`
-        );
-        expect(child.exitCode, 'expected the selected runner to propagate executable exit 37').toBe(
-          37
-        );
-        expect(child.stderr.toString()).toBe('');
-      } finally {
-        removeTreeWithRetry(root);
-      }
+      const child = Bun.spawnSync(['cmd.exe', '/d', '/s', '/c', `""${host}""`], {
+        cwd: caller,
+        windowsVerbatimArguments: true,
+      });
+      expect(child.stdout.toString(), child.stderr.toString()).toContain(
+        `FAKE:${join(bundle, expected)}:serve:3001`
+      );
+      expect(child.exitCode, 'expected the selected runner to propagate executable exit 37').toBe(
+        37
+      );
+      expect(child.stderr.toString()).toBe('');
     }
   );
 
   test.skipIf(process.platform !== 'win32').each([true, false])(
     'lists Windows platform directories or the empty fallback with hasPlatform=%s',
     (hasPlatform) => {
-      const root = mkdtempSync(join(tmpdir(), 'standalone runners '));
+      const root = makeDir('standalone runners ');
       const bundle = join(root, 'bundle with spaces');
       const caller = join(root, 'unrelated caller');
       mkdirSync(bundle, { recursive: true });
@@ -180,26 +169,22 @@ describe('standalone runner scripts', () => {
       if (hasPlatform) mkdirSync(join(bundle, 'windows-x64'));
       const batch = join(bundle, 'run.bat');
       writeFileSync(batch, standaloneRunnerScripts().batch);
-      try {
-        const child = Bun.spawnSync(
-          ['cmd.exe', '/d', '/s', '/c', `""${batch}" "4123" "windows-arm64""`],
-          { cwd: caller, windowsVerbatimArguments: true }
-        );
-        expect(child.exitCode).toBe(1);
-        expect(child.stderr.toString()).toBe('');
-        const lines = child.stdout
-          .toString()
-          .trim()
-          .split(/\r?\n/)
-          .map((line) => line.trim());
-        expect(lines).toEqual([
-          `Platform directory not found: "${join(bundle, 'windows-arm64')}"`,
-          'Available platforms:',
-          hasPlatform ? 'windows-x64' : 'none built yet',
-        ]);
-      } finally {
-        removeTreeWithRetry(root);
-      }
+      const child = Bun.spawnSync(
+        ['cmd.exe', '/d', '/s', '/c', `""${batch}" "4123" "windows-arm64""`],
+        { cwd: caller, windowsVerbatimArguments: true }
+      );
+      expect(child.exitCode).toBe(1);
+      expect(child.stderr.toString()).toBe('');
+      const lines = child.stdout
+        .toString()
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim());
+      expect(lines).toEqual([
+        `Platform directory not found: "${join(bundle, 'windows-arm64')}"`,
+        'Available platforms:',
+        hasPlatform ? 'windows-x64' : 'none built yet',
+      ]);
     }
   );
 });

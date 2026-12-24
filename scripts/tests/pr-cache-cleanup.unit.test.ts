@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ActionsCacheEntry } from '../ci/actions-api/client';
@@ -27,6 +26,7 @@ import {
   UnstableListing,
 } from '../lib/github-retry';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { RecordedRetryEnvironment, ScriptedGitHubHttp } from './support/scripted-github-http';
 import {
   extractJobBlock,
@@ -35,6 +35,8 @@ import {
   extractStepBlocks,
   runScriptLines,
 } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 const REPOSITORY = 'owner/repo';
 const WORKFLOW = '.github/workflows/pr-cache-cleanup.yml';
@@ -801,48 +803,44 @@ echo "$1" >> "$SLEEP_LOG"
     /** Refs the fake `gh cache list` reports; defaults to the one it was asked for. */
     listedRefs?: string;
   }): CloseRun {
-    const dir = mkdtempSync(join(tmpdir(), 'pr-cache-close-'));
-    try {
-      const binDir = join(dir, 'bin');
-      mkdirSync(binDir);
-      writeFileSync(join(binDir, 'gh'), FAKE_GH, { mode: 0o755 });
-      writeFileSync(join(binDir, 'sleep'), FAKE_SLEEP, { mode: 0o755 });
-      for (const [key, count] of Object.entries(options.fails ?? {}))
-        writeFileSync(join(dir, `fails-${key}`), String(count));
-      const argvLog = join(dir, 'argv.log');
-      const sleepLog = join(dir, 'sleep.log');
-      const summaryPath = join(dir, 'summary.md');
-      const proc = Bun.spawnSync({
-        // `bash -e {0}` is what an Actions `run:` without `shell:` gets on Linux.
-        cmd: ['bash', '--noprofile', '--norc', '-e', '-c', closeStepScript()],
-        cwd: dir,
-        env: {
-          PATH: `${binDir}:${process.env.PATH ?? ''}`,
-          ARGV_LOG: argvLog,
-          SLEEP_LOG: sleepLog,
-          FAKE_DIR: dir,
-          FAKE_PR_STATE: options.state ?? 'closed',
-          ...(options.listedRefs ? { FAKE_LIST_REF: options.listedRefs } : {}),
-          GH_REPO: REPOSITORY,
-          GH_TOKEN: 'fake-token',
-          GITHUB_STEP_SUMMARY: summaryPath,
-          PR_NUMBER: options.prNumber,
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const lines = (path: string): string[] =>
-        existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
-      return {
-        exitCode: proc.exitCode,
-        output: proc.stdout.toString() + proc.stderr.toString(),
-        argv: lines(argvLog),
-        sleeps: lines(sleepLog),
-        summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '',
-      };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = makeDir('pr-cache-close-');
+    const binDir = join(dir, 'bin');
+    mkdirSync(binDir);
+    writeFileSync(join(binDir, 'gh'), FAKE_GH, { mode: 0o755 });
+    writeFileSync(join(binDir, 'sleep'), FAKE_SLEEP, { mode: 0o755 });
+    for (const [key, count] of Object.entries(options.fails ?? {}))
+      writeFileSync(join(dir, `fails-${key}`), String(count));
+    const argvLog = join(dir, 'argv.log');
+    const sleepLog = join(dir, 'sleep.log');
+    const summaryPath = join(dir, 'summary.md');
+    const proc = Bun.spawnSync({
+      // `bash -e {0}` is what an Actions `run:` without `shell:` gets on Linux.
+      cmd: ['bash', '--noprofile', '--norc', '-e', '-c', closeStepScript()],
+      cwd: dir,
+      env: {
+        PATH: `${binDir}:${process.env.PATH ?? ''}`,
+        ARGV_LOG: argvLog,
+        SLEEP_LOG: sleepLog,
+        FAKE_DIR: dir,
+        FAKE_PR_STATE: options.state ?? 'closed',
+        ...(options.listedRefs ? { FAKE_LIST_REF: options.listedRefs } : {}),
+        GH_REPO: REPOSITORY,
+        GH_TOKEN: 'fake-token',
+        GITHUB_STEP_SUMMARY: summaryPath,
+        PR_NUMBER: options.prNumber,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const lines = (path: string): string[] =>
+      existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : [];
+    return {
+      exitCode: proc.exitCode,
+      output: proc.stdout.toString() + proc.stderr.toString(),
+      argv: lines(argvLog),
+      sleeps: lines(sleepLog),
+      summary: existsSync(summaryPath) ? readFileSync(summaryPath, 'utf8') : '',
+    };
   }
 
   const deleteCalls = (run: CloseRun): string[] =>

@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { FakeHealthEndpoint } from './support/fake-health-endpoint';
 import { FixtureCommands } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const helper = join(import.meta.dir, '../release/wait-for-health.sh');
 const delayedShellStartup = join(import.meta.dir, 'support/delay-health-shell-startup.bash');
@@ -25,6 +24,8 @@ const firstPollAliveCheck =
 afterEach(async () => {
   await Promise.all([commands.settle(), delayedStartupCommands.settle()]);
 });
+
+const makeDir = useScratchDirs();
 
 describe('scripts/release/wait-for-health.sh', () => {
   shellTest.each(['no-headers', 'streaming-json-ready'] as const)(
@@ -76,32 +77,27 @@ describe('scripts/release/wait-for-health.sh', () => {
   shellTest(
     'rejects a complete healthy response received after the integer deadline',
     async () => {
-      const fixture = await mkdtemp(join(tmpdir(), 'mango-health-response-'));
+      const fixture = makeDir('mango-health-response-');
+      const endpoint = new FakeHealthEndpoint('eventually-ready');
+      const url = await endpoint.listen();
+      const responseMarker = join(fixture, 'response-complete');
       try {
-        const endpoint = new FakeHealthEndpoint('eventually-ready');
-        const url = await endpoint.listen();
-        const responseMarker = join(fixture, 'response-complete');
-        try {
-          const observed = await runHealth(url, ':', '3', {
-            bashEnvironment: lateResponseClock,
-            responseMarker,
-          });
-          expect(endpoint.requests, 'expected a 503 request and a later ready request').toBe(2);
-          expect(endpoint.responses, 'expected both response bodies to finish').toBe(2);
-          expect(
-            existsSync(responseMarker),
-            'expected curl to receive the complete ready body'
-          ).toBe(true);
-          expect(
-            observed.exitCode,
-            `expected late healthy response rejected with exit1 | received: ${JSON.stringify(observed)}`
-          ).toBe(1);
-          await endpoint.waitForNoSockets();
-        } finally {
-          await endpoint.stop();
-        }
+        const observed = await runHealth(url, ':', '3', {
+          bashEnvironment: lateResponseClock,
+          responseMarker,
+        });
+        expect(endpoint.requests, 'expected a 503 request and a later ready request').toBe(2);
+        expect(endpoint.responses, 'expected both response bodies to finish').toBe(2);
+        expect(existsSync(responseMarker), 'expected curl to receive the complete ready body').toBe(
+          true
+        );
+        expect(
+          observed.exitCode,
+          `expected late healthy response rejected with exit1 | received: ${JSON.stringify(observed)}`
+        ).toBe(1);
+        await endpoint.waitForNoSockets();
       } finally {
-        await rm(fixture, { recursive: true, force: true });
+        await endpoint.stop();
       }
     },
     9_000
@@ -270,39 +266,35 @@ async function withAlignedHealthFixture(
     readonly commandOwner?: FixtureCommands;
   } = {}
 ): Promise<void> {
-  const fixture = await mkdtemp(join(tmpdir(), 'mango-health-clock-'));
+  const fixture = makeDir('mango-health-clock-');
   const alignedClockMarker = join(fixture, 'clock-aligned');
+  const url = await endpoint.listen();
+  const pending = runHealth(url, ':', retries, {
+    alignClock: true,
+    bashEnvironment,
+    commandOwner,
+    alignedClockMarker,
+  });
   try {
-    const url = await endpoint.listen();
-    const pending = runHealth(url, ':', retries, {
-      alignClock: true,
-      bashEnvironment,
-      commandOwner,
-      alignedClockMarker,
-    });
-    try {
-      // Bound clock setup separately from the first request and transport.
-      const alignmentDeadline = performance.now() + alignmentBudgetMs;
-      while (!existsSync(alignedClockMarker) && performance.now() < alignmentDeadline) {
-        await Bun.sleep(5);
-      }
-      expect(
-        existsSync(alignedClockMarker),
-        `expected the shell clock to align within ${alignmentBudgetMs}ms`
-      ).toBe(true);
-      const startDeadline = performance.now() + 2_000;
-      while (endpoint.requests === 0 && performance.now() < startDeadline) await Bun.sleep(5);
-      expect(endpoint.requests, 'expected the first health request within 2000ms').toBe(1);
-      await verify(pending);
-    } finally {
-      try {
-        await endpoint.stop();
-      } finally {
-        await pending;
-      }
+    // Bound clock setup separately from the first request and transport.
+    const alignmentDeadline = performance.now() + alignmentBudgetMs;
+    while (!existsSync(alignedClockMarker) && performance.now() < alignmentDeadline) {
+      await Bun.sleep(5);
     }
+    expect(
+      existsSync(alignedClockMarker),
+      `expected the shell clock to align within ${alignmentBudgetMs}ms`
+    ).toBe(true);
+    const startDeadline = performance.now() + 2_000;
+    while (endpoint.requests === 0 && performance.now() < startDeadline) await Bun.sleep(5);
+    expect(endpoint.requests, 'expected the first health request within 2000ms').toBe(1);
+    await verify(pending);
   } finally {
-    await rm(fixture, { recursive: true, force: true });
+    try {
+      await endpoint.stop();
+    } finally {
+      await pending;
+    }
   }
 }
 

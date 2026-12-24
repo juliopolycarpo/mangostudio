@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { dryRunTargetArtifacts } from '../ci/dry-run-artifacts';
@@ -8,6 +7,7 @@ import { evaluateGate } from '../ci/evaluate-gate';
 import { ROOT_DIR } from '../lib/config';
 import { distributionArtifactName } from '../lib/distribution-manifest';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   extractJobBlock,
   extractJobBlocks,
@@ -15,6 +15,8 @@ import {
   parseNeedsList,
   runScriptLines,
 } from './support/workflow-blocks';
+
+const makeDir = useScratchDirs();
 
 const EXPR = '$' + '{{';
 const WORKFLOW = readText('.github/workflows/release-dry-run.yml');
@@ -461,30 +463,26 @@ describe('same-run release dry-run runtime reuse', () => {
         `runtime-profile: ${EXPR} github.event_name == 'pull_request' && 'light' || 'shipping' }}`
       );
       expect(block.indexOf(name)).toBeLessThan(block.indexOf('Stage verified standalone README'));
-      const cwd = await mkdtemp(join(tmpdir(), 'dry-run-pair-stage-'));
-      try {
-        const fixtures = [
-          ['mangostudio', 'hub bytes'],
-          ['mangostudio-runtime', 'runtime bytes'],
-          ['README.md', 'standalone instructions'],
-        ];
-        for (const [file, content] of fixtures)
-          await Bun.write(join(cwd, '.mango/out', target, file), content);
-        const step = stepNamed(job, 'Stage verified standalone README');
-        const script = step.split('        run: ')[1].trim();
-        expect((await runScript(script, cwd)).exitCode).toBe(0);
-        expect(await Bun.file(join(cwd, '.mango/out/README.md')).text()).toBe(
-          'standalone instructions'
-        );
-        for (const [file, content] of fixtures)
-          expect(await Bun.file(join(cwd, '.mango/out', target, file)).text()).toBe(content);
-        await rm(join(cwd, '.mango/out', target, 'README.md'));
-        const missing = await runScript(script, cwd);
-        expect(missing.exitCode).not.toBe(0);
-        expect(missing.stderr).toContain(`${target}/README.md`);
-      } finally {
-        await rm(cwd, { recursive: true, force: true });
-      }
+      const cwd = makeDir('dry-run-pair-stage-');
+      const fixtures = [
+        ['mangostudio', 'hub bytes'],
+        ['mangostudio-runtime', 'runtime bytes'],
+        ['README.md', 'standalone instructions'],
+      ];
+      for (const [file, content] of fixtures)
+        await Bun.write(join(cwd, '.mango/out', target, file), content);
+      const step = stepNamed(job, 'Stage verified standalone README');
+      const script = step.split('        run: ')[1].trim();
+      expect((await runScript(script, cwd)).exitCode).toBe(0);
+      expect(await Bun.file(join(cwd, '.mango/out/README.md')).text()).toBe(
+        'standalone instructions'
+      );
+      for (const [file, content] of fixtures)
+        expect(await Bun.file(join(cwd, '.mango/out', target, file)).text()).toBe(content);
+      await rm(join(cwd, '.mango/out', target, 'README.md'));
+      const missing = await runScript(script, cwd);
+      expect(missing.exitCode).not.toBe(0);
+      expect(missing.stderr).toContain(`${target}/README.md`);
     }
   });
 });

@@ -5,9 +5,8 @@
  * tested in test-workers.unit.test.ts; here the lane is the real `root` one,
  * so the file census is the real `scripts/` tree and the workers are named fakes.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // Bun parses JSONC natively, so the import tolerates turbo.jsonc's comments.
@@ -25,6 +24,7 @@ import {
 } from '../lib/test-workers';
 import { main, type RunnerDeps } from '../run-test-workers';
 import { importClosure } from './support/import-closure';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   crashingWorker,
   diskWorker,
@@ -33,6 +33,8 @@ import {
   silentWorker,
 } from './support/test-worker-fakes';
 import { hermeticTurboEnv } from './support/turbo-run';
+
+const makeDir = useScratchDirs();
 
 const WORKERS_SCRIPT = 'test:scripts:workers';
 const WORKERS_TASK = `//#${WORKERS_SCRIPT}`;
@@ -65,15 +67,9 @@ const laneFiles = (): string[] =>
   [...discoverTestFiles(ROOT_DIR, 'scripts'), ...(laneById('root').workers?.alsoRuns ?? [])].sort();
 const REAL_FILES: FakeTestFile[] = laneFiles().map((path) => ({ path, cases: ['one', 'two'] }));
 
-const scratch: string[] = [];
-afterEach(() => {
-  for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
 /** Deps whose workers are `start`, with the merged report in a throwaway directory. */
 function harness(start: StartWorker, env: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-root-lane-'));
-  scratch.push(dir);
+  const dir = makeDir('mangostudio-root-lane-');
   const started: number[] = [];
   const serial: (readonly string[])[] = [];
   const lines: string[] = [];

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { countTsErrors } from './typescript';
+
+const makeDir = useScratchDirs();
 
 /** Named fake of Bun check: what it prints and exits with. */
 const makeFakeChecker = (result: { stdout?: string; stderr?: string; exitCode: number }) => {
@@ -35,18 +37,14 @@ describe('countTsErrors', () => {
   });
 
   it('counts all real diagnostics even when the project has a check script', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'chore-bun-typecheck-qa-'));
-    try {
-      writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { check: 'exit 99' } }));
-      writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ include: ['source.ts'] }));
-      writeFileSync(
-        join(root, 'source.ts'),
-        Array.from({ length: 60 }, (_, i) => `const value${i}: number = 'bad';`).join('\n')
-      );
-      expect(await countTsErrors(root)).toBe(60);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = makeDir('chore-bun-typecheck-qa-');
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { check: 'exit 99' } }));
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ include: ['source.ts'] }));
+    writeFileSync(
+      join(root, 'source.ts'),
+      Array.from({ length: 60 }, (_, i) => `const value${i}: number = 'bad';`).join('\n')
+    );
+    expect(await countTsErrors(root)).toBe(60);
   });
 
   it('reports a clean type-check as a real zero', async () => {

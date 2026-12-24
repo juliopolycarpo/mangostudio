@@ -1,15 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -42,12 +32,10 @@ import {
 import { laneById } from '../lib/test-lanes';
 import { readText } from './support/read-text';
 import { walkRuntimeImports } from './support/runtime-imports';
+import { useScratchDirs } from './support/scratch-dirs';
 import { extractJobBlock } from './support/workflow-blocks';
 
-const temporary: string[] = [];
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeDir = useScratchDirs();
 
 async function file(path: string, content: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -84,8 +72,7 @@ const PROTOCOL_TASKS = [
 async function checkout(
   options: { bunVersion?: string; packageManager?: unknown } = {}
 ): Promise<{ root: string; out: string; sha: string }> {
-  const base = await mkdtemp(join(tmpdir(), 'native-qualification-'));
-  temporary.push(base);
+  const base = makeDir('native-qualification-');
   const root = join(base, 'source');
   await mkdir(root);
   await file(

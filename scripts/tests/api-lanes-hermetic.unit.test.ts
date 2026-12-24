@@ -14,7 +14,6 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -35,7 +34,10 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
+import { createScratchDirs, useScratchDirs } from './support/scratch-dirs';
 import { runTurbo } from './support/turbo-run';
+
+const makeDir = useScratchDirs();
 
 const ROOT = join(import.meta.dir, '..', '..');
 const API_DIR = join(ROOT, 'apps', 'api');
@@ -183,21 +185,17 @@ describe('API lane scripts start bun test through the temporary-home launcher', 
 
 describe('what an API lane process sees as its home', () => {
   test('canonicalizes a removed test home through a temp directory alias', () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'api-home-alias-'));
-    try {
-      const physical = join(sandbox, 'physical');
-      const alias = join(sandbox, 'alias');
-      mkdirSync(physical);
-      symlinkSync(physical, alias, 'junction');
-      const home = mkdtempSync(join(alias, TEST_HOME_PREFIX));
-      const expected = realpathSync(home);
-      rmSync(home, { recursive: true });
-      expect(canonical(home)).toBe(expected);
-      expect(dirname(canonical(home))).toBe(canonical(physical));
-      expect(isInside(canonical(home), canonical(realHome))).toBe(false);
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true });
-    }
+    const sandbox = makeDir('api-home-alias-');
+    const physical = join(sandbox, 'physical');
+    const alias = join(sandbox, 'alias');
+    mkdirSync(physical);
+    symlinkSync(physical, alias, 'junction');
+    const home = createScratchDirs(() => alias).make(TEST_HOME_PREFIX);
+    const expected = realpathSync(home);
+    rmSync(home, { recursive: true });
+    expect(canonical(home)).toBe(expected);
+    expect(dirname(canonical(home))).toBe(canonical(physical));
+    expect(isInside(canonical(home), canonical(realHome))).toBe(false);
   });
 
   for (const name of LANE_SCRIPTS) {
@@ -327,7 +325,7 @@ describe('Turbo task definitions of the API lanes', () => {
   afterEach(() => commands.settle(), COMMAND_BUDGET_MS + 5_000);
 
   async function dryRun(extraEnv: Record<string, string> = {}): Promise<Map<string, DryRunTask>> {
-    const configDir = realpathSync(mkdtempSync(join(tmpdir(), 'mango-api-turbo-config-')));
+    const configDir = realpathSync(makeDir('mango-api-turbo-config-'));
     try {
       const { stdout, stderr, exitCode } = await runTurbo(
         ROOT,
@@ -343,7 +341,6 @@ describe('Turbo task definitions of the API lanes', () => {
       return new Map(tasks.map((task) => [task.taskId.replace('@mangostudio/api#', ''), task]));
     } finally {
       await commands.settle();
-      rmSync(configDir, { recursive: true, force: true });
     }
   }
 
@@ -395,7 +392,7 @@ describe('Turbo task definitions of the API lanes', () => {
   test(
     'the lane probe uses private global configuration instead of an inherited Turbo path',
     async () => {
-      const inheritedConfig = realpathSync(mkdtempSync(join(tmpdir(), 'mango-turbo-host-')));
+      const inheritedConfig = realpathSync(makeDir('mango-turbo-host-'));
       mkdirSync(join(inheritedConfig, 'turborepo'));
       writeFileSync(join(inheritedConfig, 'turborepo', 'config.json'), 'not-json\n');
       try {
@@ -403,7 +400,6 @@ describe('Turbo task definitions of the API lanes', () => {
         for (const lane of TURBO_LANES) expect(tasks.has(lane)).toBe(true);
       } finally {
         await commands.settle();
-        rmSync(inheritedConfig, { recursive: true, force: true });
       }
     },
     COMMAND_BUDGET_MS + 5_000

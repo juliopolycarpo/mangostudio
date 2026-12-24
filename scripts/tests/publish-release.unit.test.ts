@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
+import { useScratchDirs } from './support/scratch-dirs';
+
+const makeDir = useScratchDirs();
 
 const SCRIPT = join(ROOT_DIR, 'scripts/release/publish-release.sh');
 
@@ -92,78 +94,74 @@ function runPublishRelease(options: {
    */
   callInCondition?: boolean;
 }): RunResult {
-  const dir = mkdtempSync(join(tmpdir(), 'publish-release-'));
-  try {
-    const binDir = join(dir, 'bin');
-    mkdirSync(binDir);
-    const ghPath = join(binDir, 'gh');
-    writeFileSync(ghPath, FAKE_GH);
-    chmodSync(ghPath, 0o755);
-    const sleepPath = join(binDir, 'sleep');
-    writeFileSync(sleepPath, FAKE_SLEEP);
-    chmodSync(sleepPath, 0o755);
+  const dir = makeDir('publish-release-');
+  const binDir = join(dir, 'bin');
+  mkdirSync(binDir);
+  const ghPath = join(binDir, 'gh');
+  writeFileSync(ghPath, FAKE_GH);
+  chmodSync(ghPath, 0o755);
+  const sleepPath = join(binDir, 'sleep');
+  writeFileSync(sleepPath, FAKE_SLEEP);
+  chmodSync(sleepPath, 0o755);
 
-    const logPath = join(dir, 'gh.log');
-    writeFileSync(logPath, '');
-    const argvLogPath = join(dir, 'gh-argv.log');
-    writeFileSync(argvLogPath, '');
-    const sleepLogPath = join(dir, 'sleep.log');
-    writeFileSync(sleepLogPath, '');
-    const statePath = join(dir, 'state');
-    writeFileSync(statePath, options.state ?? 'missing');
-    const assetsPath = join(dir, 'assets.list');
-    writeFileSync(assetsPath, `${(options.publishedAssets ?? []).join('\n')}\n`);
-    const createCountFile = join(dir, 'create.count');
-    writeFileSync(createCountFile, '0');
+  const logPath = join(dir, 'gh.log');
+  writeFileSync(logPath, '');
+  const argvLogPath = join(dir, 'gh-argv.log');
+  writeFileSync(argvLogPath, '');
+  const sleepLogPath = join(dir, 'sleep.log');
+  writeFileSync(sleepLogPath, '');
+  const statePath = join(dir, 'state');
+  writeFileSync(statePath, options.state ?? 'missing');
+  const assetsPath = join(dir, 'assets.list');
+  writeFileSync(assetsPath, `${(options.publishedAssets ?? []).join('\n')}\n`);
+  const createCountFile = join(dir, 'create.count');
+  writeFileSync(createCountFile, '0');
 
-    const assetDir = join(dir, 'assets');
-    mkdirSync(assetDir);
-    const assetA = join(assetDir, 'a.tar.gz');
-    const assetB = join(assetDir, 'b.zip');
-    writeFileSync(assetA, 'a');
-    writeFileSync(assetB, 'b');
+  const assetDir = join(dir, 'assets');
+  mkdirSync(assetDir);
+  const assetA = join(assetDir, 'a.tar.gz');
+  const assetB = join(assetDir, 'b.zip');
+  writeFileSync(assetA, 'a');
+  writeFileSync(assetB, 'b');
 
-    const resolvedArgs = options.args.map((arg) => {
-      if (arg === 'ASSET_A') return assetA;
-      if (arg === 'ASSET_B') return assetB;
-      return arg;
-    });
-    const quotedArgs = resolvedArgs.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(' ');
-    const call = `publish_release ${quotedArgs}`;
-    const script = options.callInCondition
-      ? `source "$1" && if ${call}; then exit 0; else exit 9; fi`
-      : `source "$1" && ${call}`;
+  const resolvedArgs = options.args.map((arg) => {
+    if (arg === 'ASSET_A') return assetA;
+    if (arg === 'ASSET_B') return assetB;
+    return arg;
+  });
+  const quotedArgs = resolvedArgs.map((arg) => `'${arg.replaceAll("'", "'\\''")}'`).join(' ');
+  const call = `publish_release ${quotedArgs}`;
+  const script = options.callInCondition
+    ? `source "$1" && if ${call}; then exit 0; else exit 9; fi`
+    : `source "$1" && ${call}`;
 
-    const proc = Bun.spawnSync({
-      cmd: ['bash', '-euo', 'pipefail', '-c', script, 'bash', SCRIPT],
-      cwd: ROOT_DIR,
-      env: {
-        ...process.env,
-        PATH: `${binDir}:${process.env.PATH}`,
-        GH_LOG: logPath,
-        ARGV_LOG: argvLogPath,
-        SLEEP_LOG: sleepLogPath,
-        STATE_FILE: statePath,
-        ASSETS_FILE: assetsPath,
-        CREATE_COUNT_FILE: createCountFile,
-        GITHUB_REPOSITORY: 'juliopolycarpo/mangostudio',
-        ...options.env,
-      },
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const readLines = (path: string) => readFileSync(path, 'utf8').split('\n').filter(Boolean);
-    return {
-      exitCode: proc.exitCode,
-      log: readLines(logPath),
-      argvLog: readLines(argvLogPath),
-      sleepLog: readLines(sleepLogPath),
-      stdout: proc.stdout.toString(),
-      stderr: proc.stderr.toString(),
-    };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const proc = Bun.spawnSync({
+    cmd: ['bash', '-euo', 'pipefail', '-c', script, 'bash', SCRIPT],
+    cwd: ROOT_DIR,
+    env: {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH}`,
+      GH_LOG: logPath,
+      ARGV_LOG: argvLogPath,
+      SLEEP_LOG: sleepLogPath,
+      STATE_FILE: statePath,
+      ASSETS_FILE: assetsPath,
+      CREATE_COUNT_FILE: createCountFile,
+      GITHUB_REPOSITORY: 'juliopolycarpo/mangostudio',
+      ...options.env,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const readLines = (path: string) => readFileSync(path, 'utf8').split('\n').filter(Boolean);
+  return {
+    exitCode: proc.exitCode,
+    log: readLines(logPath),
+    argvLog: readLines(argvLogPath),
+    sleepLog: readLines(sleepLogPath),
+    stdout: proc.stdout.toString(),
+    stderr: proc.stderr.toString(),
+  };
 }
 
 const STANDARD_ARGS = [

@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { parseJunitXml } from '../lib/junit-report';
@@ -36,6 +27,7 @@ import {
   type WorkerLaneSpec,
   WORKERS_ENV,
 } from '../lib/test-workers';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   assignedTo,
   crashingWorker,
@@ -56,6 +48,8 @@ import {
   withWorker,
   writingWorker,
 } from './support/test-worker-fakes';
+
+const makeDir = useScratchDirs();
 
 const TEST_DIR = 'tests/unit';
 const noKill = (): void => undefined;
@@ -458,7 +452,7 @@ describe('withBunWorkers', () => {
 
 describe('discardUnreadableTimings', () => {
   const timingsWith = (content: string): string => {
-    const path = join(mkdtempSync(join(tmpdir(), 'mangostudio-timings-')), 'root-timings.json');
+    const path = join(makeDir('mangostudio-timings-'), 'root-timings.json');
     writeFileSync(path, content);
     return path;
   };
@@ -496,28 +490,24 @@ describe('a weighted lane run end to end with fake workers', () => {
   };
 
   it('passes when the workers run the files they were handed, each file once', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'mangostudio-weighted-lane-'));
+    const scratch = makeDir('mangostudio-weighted-lane-');
     mkdirSync(join(scratch, 'scripts'));
     for (const file of lane) writeFileSync(join(scratch, file.path), '');
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...WEIGHTED, cwd: scratch },
-        count: 3,
-        mergedPath: join(scratch, 'out', 'root.xml'),
-        scratchRoot: scratch,
-        start: (plan) => {
-          writeFileSync(plan.reportPath, reportOf(assignedTo(lane, plan)));
-          return { exited: Promise.resolve({ exitCode: 0, signal: null }), kill: noKill };
-        },
-      });
+    const { verdict } = await runWorkerLane({
+      spec: { ...WEIGHTED, cwd: scratch },
+      count: 3,
+      mergedPath: join(scratch, 'out', 'root.xml'),
+      scratchRoot: scratch,
+      start: (plan) => {
+        writeFileSync(plan.reportPath, reportOf(assignedTo(lane, plan)));
+        return { exited: Promise.resolve({ exitCode: 0, signal: null }), kill: noKill };
+      },
+    });
 
-      expect(verdict.failures).toEqual([]);
-      expect(verdict.totals.files).toBe(10);
-      expect(verdict.totals.cases).toBe(20);
-      expect(verdict.workers.map((worker) => worker.files)).toEqual([2, 2, 6]);
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.totals.files).toBe(10);
+    expect(verdict.totals.cases).toBe(20);
+    expect(verdict.workers.map((worker) => worker.files)).toEqual([2, 2, 6]);
   });
 
   it('fails the lane, naming the file, when a worker reports one it was not handed', async () => {
@@ -1064,35 +1054,31 @@ describe('formatLaneSummary', () => {
 
 describe('discoverTestFiles', () => {
   it('lists every file Bun would run, relative to the workspace and sorted', () => {
-    const cwd = mkdtempSync(join(tmpdir(), 'mangostudio-discover-'));
-    try {
-      const present = [
-        'tests/unit/b.test.ts',
-        'tests/unit/a.test.ts',
-        'tests/unit/deep/er/c.spec.tsx',
-        'tests/unit/deep/d_test.js',
-        'tests/unit/deep/e_spec.mts',
-      ];
-      const absent = [
-        'tests/unit/support/helper.ts',
-        'tests/unit/notes.md',
-        'tests/integration/x.test.ts',
-      ];
-      for (const file of [...present, ...absent]) {
-        mkdirSync(dirname(join(cwd, file)), { recursive: true });
-        writeFileSync(join(cwd, file), '');
-      }
-      expect(discoverTestFiles(cwd, TEST_DIR)).toEqual([...present].sort());
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+    const cwd = makeDir('mangostudio-discover-');
+    const present = [
+      'tests/unit/b.test.ts',
+      'tests/unit/a.test.ts',
+      'tests/unit/deep/er/c.spec.tsx',
+      'tests/unit/deep/d_test.js',
+      'tests/unit/deep/e_spec.mts',
+    ];
+    const absent = [
+      'tests/unit/support/helper.ts',
+      'tests/unit/notes.md',
+      'tests/integration/x.test.ts',
+    ];
+    for (const file of [...present, ...absent]) {
+      mkdirSync(dirname(join(cwd, file)), { recursive: true });
+      writeFileSync(join(cwd, file), '');
     }
+    expect(discoverTestFiles(cwd, TEST_DIR)).toEqual([...present].sort());
   });
 });
 
 describe('runWorkerLane', () => {
   /** A workspace on disk with `lane`'s files, and a fake that writes each shard's report for real. */
   function workspaceOf(lane: readonly FakeTestFile[]) {
-    const root = mkdtempSync(join(tmpdir(), 'mangostudio-lane-'));
+    const root = makeDir('mangostudio-lane-');
     for (const file of lane) {
       mkdirSync(dirname(join(root, file.path)), { recursive: true });
       writeFileSync(join(root, file.path), '');
@@ -1112,95 +1098,75 @@ describe('runWorkerLane', () => {
     const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
     const scratch = join(root, 'scratch');
     mkdirSync(scratch);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec,
-        count: 3,
-        start: writeShard(lane),
-        mergedPath,
-        scratchRoot: scratch,
-      });
-      expect(verdict.failures).toEqual([]);
-      expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(18);
-      expect(readdirSync(scratch)).toEqual([]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const { verdict } = await runWorkerLane({
+      spec,
+      count: 3,
+      start: writeShard(lane),
+      mergedPath,
+      scratchRoot: scratch,
+    });
+    expect(verdict.failures).toEqual([]);
+    expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(18);
+    expect(readdirSync(scratch)).toEqual([]);
   });
 
   it('removes the previous lane report before it runs and writes none for a failed lane', async () => {
     const lane = fakeLane(4, 1);
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
     mkdirSync(dirname(mergedPath), { recursive: true });
     writeFileSync(mergedPath, 'last run’s report');
-    try {
-      const failing = withWorker(2, killedWorker('SIGKILL'), writeShard(lane));
-      const { verdict } = await runWorkerLane({ spec, count: 2, start: failing, mergedPath });
-      expect(verdict.failures).toHaveLength(2);
-      const left = Bun.file(mergedPath);
-      expect(await left.exists(), `expected no report at ${mergedPath} after a failed lane`).toBe(
-        false
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const failing = withWorker(2, killedWorker('SIGKILL'), writeShard(lane));
+    const { verdict } = await runWorkerLane({ spec, count: 2, start: failing, mergedPath });
+    expect(verdict.failures).toHaveLength(2);
+    const left = Bun.file(mergedPath);
+    expect(await left.exists(), `expected no report at ${mergedPath} after a failed lane`).toBe(
+      false
+    );
   });
 
   it('counts only the files the lane owned when it started', async () => {
     const lane = fakeLane(4, 1);
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
-    try {
-      // The workers report a file the workspace does not have: a stale or foreign report.
-      const foreign = [...lane, { path: 'tests/unit/ghost.test.ts', cases: ['ghost'] }];
-      const { verdict } = await runWorkerLane({
-        spec,
-        count: 2,
-        start: writeShard(foreign),
-        mergedPath,
-      });
-      expect(verdict.failures.join('\n')).toContain('tests/unit/ghost.test.ts');
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
+    // The workers report a file the workspace does not have: a stale or foreign report.
+    const foreign = [...lane, { path: 'tests/unit/ghost.test.ts', cases: ['ghost'] }];
+    const { verdict } = await runWorkerLane({
+      spec,
+      count: 2,
+      start: writeShard(foreign),
+      mergedPath,
+    });
+    expect(verdict.failures.join('\n')).toContain('tests/unit/ghost.test.ts');
   });
 
   it('accepts files outside the directory when the lane also runs them', async () => {
     const outside: FakeTestFile = { path: 'other/also.test.ts', cases: ['outside'] };
     const lane = [...fakeLane(4, 1), outside];
-    const { root, spec, writeShard, mergedPath } = workspaceOf(lane);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...spec, alsoRuns: [outside.path] },
-        count: 2,
-        start: writeShard(lane),
-        mergedPath,
-      });
+    const { spec, writeShard, mergedPath } = workspaceOf(lane);
+    const { verdict } = await runWorkerLane({
+      spec: { ...spec, alsoRuns: [outside.path] },
+      count: 2,
+      start: writeShard(lane),
+      mergedPath,
+    });
 
-      expect(verdict.failures).toEqual([]);
-      expect(verdict.totals.files).toBe(lane.length);
-      expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(lane.length);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.totals.files).toBe(lane.length);
+    expect(parseJunitXml(readFileSync(mergedPath, 'utf8')).tests).toBe(lane.length);
   });
 
   it('requires every file the lane also runs, even outside the directory', async () => {
     const lane = fakeLane(4, 1);
     const outside: FakeTestFile = { path: 'other/also.test.ts', cases: ['outside'] };
-    const { root, spec, writeShard, mergedPath } = workspaceOf([...lane, outside]);
-    try {
-      const { verdict } = await runWorkerLane({
-        spec: { ...spec, alsoRuns: [outside.path] },
-        count: 2,
-        start: writeShard(lane),
-        mergedPath,
-      });
+    const { spec, writeShard, mergedPath } = workspaceOf([...lane, outside]);
+    const { verdict } = await runWorkerLane({
+      spec: { ...spec, alsoRuns: [outside.path] },
+      count: 2,
+      start: writeShard(lane),
+      mergedPath,
+    });
 
-      expect(verdict.failures).toEqual([
-        `no worker reported ${outside.path} | expected: all 5 files under ${TEST_DIR} | received: 1 unreported`,
-      ]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(verdict.failures).toEqual([
+      `no worker reported ${outside.path} | expected: all 5 files under ${TEST_DIR} | received: 1 unreported`,
+    ]);
   });
 });
