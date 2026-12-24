@@ -380,20 +380,19 @@ impl UpdateService {
         }
         let id = session_id().map_err(|error| io_error("create update session id", error))?;
         let slot_dir = slot_dir(self.slot, &self.mango_home);
-        let claim =
-            SlotUpdateLock::acquire(&slot_dir, id.clone(), SESSION_TIMEOUT).map_err(|error| {
-                if error.kind() == io::ErrorKind::WouldBlock {
-                    refusal(
-                        "slot_update_active",
-                        format!(
-                            "Runtime update slot {} is busy: {error}",
-                            slot_dir.display()
-                        ),
-                    )
-                } else {
-                    io_error("claim runtime update slot", error)
-                }
-            })?;
+        let claim = SlotUpdateLock::acquire(&slot_dir, id.clone()).map_err(|error| {
+            if error.kind() == io::ErrorKind::WouldBlock {
+                refusal(
+                    "slot_update_active",
+                    format!(
+                        "Runtime update slot {} is busy: {error}",
+                        slot_dir.display()
+                    ),
+                )
+            } else {
+                io_error("claim runtime update slot", error)
+            }
+        })?;
         sweep_abandoned_stages(&slot_dir)
             .map_err(|error| io_error("sweep abandoned update stages", error))?;
         let transfer = StagedTransfer::begin(&slot_dir, &id, begin)

@@ -61,11 +61,7 @@ fn install_source(
         ));
     }
     let digest = digest_file(source)?;
-    let _claim = SlotUpdateLock::acquire(
-        &root,
-        format!("install-{}", std::process::id()),
-        Duration::from_secs(120),
-    )?;
+    let _claim = SlotUpdateLock::acquire(&root, format!("install-{}", std::process::id()))?;
     let previous = read_slot_current(&root)?;
     let stored = read_runtime_slot_config(slot, home);
     if let Some(error) = stored.error.as_ref() {

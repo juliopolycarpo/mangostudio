@@ -730,7 +730,6 @@ mod windows {
                     std::process::id(),
                     std::thread::current().id()
                 ),
-                MANAGER_TIMEOUT,
             ) {
                 Ok(claim) => return Ok(claim),
                 Err(error) if settle_retries(&error) && Instant::now() < deadline => {
@@ -1147,7 +1146,6 @@ mod windows_tests {
         let claim = SlotUpdateLock::acquire(
             &crate::runtime_home::slot_dir(RuntimeSlot::Remote, &home),
             "slow-installer".into(),
-            Duration::from_secs(30),
         )
         .unwrap();
         let installer = std::thread::spawn(move || {

@@ -1,6 +1,8 @@
 //! Compiled `jsonschema` validators for every shape the contract declares:
 //! one per method's `params` and `result`, one per topic's payload, and one
-//! each for the manifest, health, install-output and runtime-home documents.
+//! each for the manifest and runtime-home documents. The health report and
+//! an install output frame are the `runtime.health` result and the
+//! `install.output` payload.
 //!
 //! This is the crate's only contact point with `jsonschema` — no `jsonschema`
 //! type appears in a `pub` signature here, mirroring
@@ -26,14 +28,6 @@ use crate::catalog::catalog;
 pub(crate) const MANIFEST_SCHEMA_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../apps/shared/src/runtime-contract/generated/manifest.schema.json"
-));
-const HEALTH_SCHEMA_JSON: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../apps/shared/src/runtime-contract/generated/health.schema.json"
-));
-const INSTALL_OUTPUT_SCHEMA_JSON: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../apps/shared/src/runtime-contract/generated/install-output.schema.json"
 ));
 const RUNTIME_HOME_SCHEMA_JSON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -262,37 +256,6 @@ pub fn validate_manifest(manifest: &Value) -> Result<(), Violation> {
     check(validator, "manifest", manifest)
 }
 
-/// Validates `report` against `health.schema.json` — what
-/// `mangostudio-runtime health --json` prints and `runtime.health` answers.
-///
-/// # Errors
-/// A [`Violation`] naming the failing schema keyword and path.
-pub fn validate_health(report: &Value) -> Result<(), Violation> {
-    static VALIDATOR: OnceLock<Validator> = OnceLock::new();
-    let validator = VALIDATOR.get_or_init(|| {
-        let schema: Value = serde_json::from_str(HEALTH_SCHEMA_JSON)
-            .expect("health.schema.json is well-formed JSON");
-        compile(&schema)
-    });
-    check(validator, "health", report)
-}
-
-/// Validates `frame` against `install-output.schema.json` — the same payload
-/// shape as the `install.output` topic, standalone for a caller that prints
-/// or stores a frame outside the event wire.
-///
-/// # Errors
-/// A [`Violation`] naming the failing schema keyword and path.
-pub fn validate_install_output(frame: &Value) -> Result<(), Violation> {
-    static VALIDATOR: OnceLock<Validator> = OnceLock::new();
-    let validator = VALIDATOR.get_or_init(|| {
-        let schema: Value = serde_json::from_str(INSTALL_OUTPUT_SCHEMA_JSON)
-            .expect("install-output.schema.json is well-formed JSON");
-        compile(&schema)
-    });
-    check(validator, "topic:install.output", frame)
-}
-
 /// Which `$defs` entry of `runtime-home.schema.json` a value is checked
 /// against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -381,8 +344,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        RuntimeHomeDocument, validate_event, validate_health, validate_install_output,
-        validate_manifest, validate_params, validate_result, validate_runtime_home,
+        RuntimeHomeDocument, validate_event, validate_manifest, validate_params, validate_result,
+        validate_runtime_home,
     };
 
     #[test]
@@ -440,17 +403,6 @@ mod tests {
     #[test]
     fn validate_manifest_checks_the_manifest_schema() {
         assert!(validate_manifest(&json!({})).is_err());
-    }
-
-    #[test]
-    fn validate_health_checks_the_health_schema() {
-        assert!(validate_health(&json!({})).is_err());
-    }
-
-    #[test]
-    fn validate_install_output_checks_the_install_output_schema() {
-        assert!(validate_install_output(&json!({ "stream": "stdout", "line": "" })).is_ok());
-        assert!(validate_install_output(&json!({})).is_err());
     }
 
     #[test]
