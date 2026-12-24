@@ -1,7 +1,7 @@
 //! A bounded pool for the blocking OS calls this crate's methods make.
 //!
-//! `apps/runtime`'s Rust rewrite is not allowed a synchronous filesystem,
-//! process, or PTY call sitting directly on a Tokio executor thread — one
+//! No synchronous filesystem, process, or PTY call in this host may sit
+//! directly on a Tokio executor thread — one
 //! slow `stat` or DNS lookup on that thread stalls every other task this
 //! process is mid-way through, including the heartbeat loop and any other
 //! request in flight on the same session. Tokio's own answer,

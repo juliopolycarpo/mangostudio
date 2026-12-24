@@ -1,10 +1,8 @@
-//! Where a library mutation may land, and the `node:path` string rules the
-//! TypeScript engines compare with — a port of `path-safety.ts`,
-//! `requireWritableLocation`/`resolveResourceDestination` in
-//! `resource-writer.ts`, and the `isPathPrefix`/`resolve` comparisons
-//! `apply-writes.ts`, `remove-writes.ts` and `undo-writes.ts` make.
+//! Where a library mutation may land, and the `node:path` string rules its
+//! paths are compared with.
 //!
-//! Manifests carry absolute path *strings* that both runtimes read, so every
+//! Manifests carry absolute path *strings* that an older install's
+//! TypeScript runtime also writes and reads, so every
 //! path that is recorded or compared here is a string spelled the way
 //! Node's `realpath` and `path.resolve` spell it: a Windows verbatim prefix
 //! (`\\?\C:\`) is simplified to its Win32 form before it reaches a manifest,

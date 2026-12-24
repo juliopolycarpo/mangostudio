@@ -529,12 +529,11 @@ fn acp_no_auto_review_key(target: TargetId) -> Option<&'static str> {
     }
 }
 
-/// The i18n key for one refused cell, or `None` when the TypeScript adapter
-/// had no key for this combination of facts.
+/// The i18n key for one refused cell, or `None` when no key describes this
+/// combination of facts.
 ///
-/// Derived cell by cell from `claude/permissions.ts` and
-/// `cursor/permissions.ts` against `mango_agent_claude::permissions::matrix`
-/// and `mango_agent_acp::profile::matrix`. Codex's SDK matrix refuses nothing
+/// The refusals are the ones `mango_agent_claude::permissions::matrix` and
+/// `mango_agent_acp::profile::matrix` make. Codex's SDK matrix refuses nothing
 /// per cell, so Codex has no row here; its only keys come from the gate.
 ///
 /// # Example
@@ -615,9 +614,9 @@ fn auth_facts(
     }
 }
 
-/// The plan and fingerprint a Codex probe reported, as `codex/adapter.ts`'s
-/// `mapAccount` shipped them: both optional, the fingerprint already the
-/// 32-hex-character keyed digest the TypeScript adapter stored.
+/// The plan and fingerprint a Codex probe reported: both optional, the
+/// fingerprint already the 32-hex-character keyed digest that continuations
+/// saved by older installs hold.
 fn with_codex_account(account: &mut wire::Account, facts: &CodexAccount) {
     account.plan_type = facts.plan_type.clone().filter(|plan| !plan.is_empty());
     account.fingerprint = facts
@@ -627,8 +626,6 @@ fn with_codex_account(account: &mut wire::Account, facts: &CodexAccount) {
 }
 
 /// The account label the owner recognises, never an email or organisation.
-/// The same strings `claude/auth.ts`, `codex/adapter.ts` and `cursor/adapter.ts`
-/// produced.
 fn account_label(target: TargetId, mode: &sdk::AuthMode) -> &'static str {
     match (target, mode) {
         (TargetId::Claude, sdk::AuthMode::Subscription) => "Claude account",
@@ -837,8 +834,8 @@ fn routing_to_wire(routing: sdk::ApprovalRouting) -> wire::ApprovalRouting {
 /// duration and reset time, the plan name, credits, spend control and reset
 /// credits. Times become epoch milliseconds, an absent fact stays absent, and
 /// empty vendor text is dropped rather than sent where the wire needs a
-/// non-empty value. Per-limit buckets and `reachedType`, which
-/// `codex/rate-limits.ts` also produced, have no SDK source and stay absent.
+/// non-empty value. The wire's per-limit buckets and `reachedType` have no SDK
+/// source and stay absent.
 ///
 /// # Example
 ///

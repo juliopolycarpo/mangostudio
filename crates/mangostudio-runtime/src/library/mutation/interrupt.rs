@@ -4,8 +4,8 @@
 //! (the blocking worker holding the backup root's lock) keeps running until
 //! the boundary between two operations, then turns the interruption into
 //! the same failure-and-compensation path an ordinary failure takes, so the
-//! disk ends up matching what the result reports. `cancellation.ts` does
-//! this for the hub's cancel; withdrawn consent is handled the same way,
+//! disk ends up matching what the result reports. The hub's cancel and
+//! withdrawn consent both stop a mutation this way; the second is noticed
 //! locally, without depending on a further RPC.
 
 /// Why the loop stopped.

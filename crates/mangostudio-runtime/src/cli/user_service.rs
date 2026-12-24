@@ -151,8 +151,7 @@ fn configured_mode(requested: Option<ServiceMode>, home: &Path) -> io::Result<Se
 
 /// The mode an installed systemd unit or launchd plist runs, read from
 /// its command line: `ExecStart=… connect|serve`, or the last
-/// `<string>connect|serve</string>` argument. Mirrors
-/// `runtime-service.ts`'s `modeFromUnitBody`.
+/// `<string>connect|serve</string>` argument.
 ///
 /// Usage: `mode_from_unit_body("ExecStart=/x/mangostudio-runtime serve\n")`
 /// is `Some(ServiceMode::Serve)`.
@@ -731,7 +730,6 @@ mod windows {
                     std::process::id(),
                     std::thread::current().id()
                 ),
-                MANAGER_TIMEOUT,
             ) {
                 Ok(claim) => return Ok(claim),
                 Err(error) if settle_retries(&error) && Instant::now() < deadline => {
@@ -1148,7 +1146,6 @@ mod windows_tests {
         let claim = SlotUpdateLock::acquire(
             &crate::runtime_home::slot_dir(RuntimeSlot::Remote, &home),
             "slow-installer".into(),
-            Duration::from_secs(30),
         )
         .unwrap();
         let installer = std::thread::spawn(move || {

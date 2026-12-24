@@ -241,8 +241,6 @@ mod tests {
         );
     }
 
-    /// `library-service.test.ts` "refuses oversize content when truncation
-    /// is not requested".
     #[test]
     fn oversize_content_is_refused_unless_truncation_is_requested() {
         let root = crate::test_support::scratch_dir("library-read-oversize");

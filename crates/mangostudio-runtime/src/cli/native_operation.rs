@@ -61,11 +61,7 @@ fn install_source(
         ));
     }
     let digest = digest_file(source)?;
-    let _claim = SlotUpdateLock::acquire(
-        &root,
-        format!("install-{}", std::process::id()),
-        Duration::from_secs(120),
-    )?;
+    let _claim = SlotUpdateLock::acquire(&root, format!("install-{}", std::process::id()))?;
     let previous = read_slot_current(&root)?;
     let stored = read_runtime_slot_config(slot, home);
     if let Some(error) = stored.error.as_ref() {
@@ -255,11 +251,10 @@ fn read_audit_error(slot: RuntimeSlot, home: &Path) -> Option<String> {
 }
 
 /// What `doctor` concludes from a `runtime.health` report plus the audit
-/// sink's last write failure. Mirrors the operator-actionable part of
-/// `health.ts`'s `diagnoseRuntimeHealth`: the config error, consent, a
+/// sink's last write failure: the config error, consent, a
 /// config that records another version than this binary, and an audit
-/// log that stopped landing. The version finding names no fix: unlike
-/// `setup.ts`, this crate's `setup` command does not rewrite `version`.
+/// log that stopped landing. The version finding names no fix, because
+/// the `setup` command does not rewrite `version`.
 /// Only the launch that records consent on a first answer does
 /// (`consent::invocation`), so no command an operator runs resyncs it.
 ///
@@ -287,8 +282,8 @@ fn health_findings(report: &Value, audit_error: Option<&str>) -> Vec<Value> {
     {
         findings.push(json!({"severity":"warn","title":"Version","detail":format!("the config records {recorded} but this binary is {running}; the install was replaced without updating the config")}));
     }
-    // Only while audit is on, as `health.ts` gates `readRuntimeAuditError`:
-    // a sidecar left from an earlier enabled period is not a current fault.
+    // Only while audit is on: a sidecar left from an earlier enabled period
+    // is not a current fault.
     if report["audit"]["enabled"] == true
         && let Some(error) = audit_error
     {

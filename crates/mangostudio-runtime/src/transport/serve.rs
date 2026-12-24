@@ -1,5 +1,5 @@
 //! The `serve` transport: the hub dials in over WebSocket, authenticated by
-//! a bearer token this process holds. Mirrors `serve.ts`.
+//! a bearer token this process holds.
 //!
 //! One hub connection at a time. A new upgrade supersedes the previous one —
 //! unless the previous one is live and bound to a different environment
@@ -372,8 +372,7 @@ impl ServeState {
 
     /// Claims the next generation for a hub announcing `binding`, unless
     /// shutdown has already started or a live generation is bound to a
-    /// different key. Mirrors `serve.ts`'s synchronous `active = entry` —
-    /// the slot is claimed by a placeholder immediately, before any session
+    /// different key. The slot is claimed by a placeholder immediately, before any session
     /// exists, so a *third* connection racing in behind this one already
     /// sees this generation as current rather than the one it is about to
     /// supersede.
@@ -560,8 +559,7 @@ async fn handle_connection(
             // A hub built before `mango.v1` was mandatory still gets
             // its socket: letting it through unlabelled is what lets
             // its session answer `hello` with a real close code
-            // instead of a bare HTTP refusal it has no vocabulary for
-            // — mirrors `serve.ts`'s own compatibility policy exactly.
+            // instead of a bare HTTP refusal it has no vocabulary for.
             WebSocketOptions::default(),
             |upgrade| match upgrade.bearer() {
                 Some(presented) if tokens_equal(presented.as_bytes(), token.as_bytes()) => Ok(()),
@@ -575,8 +573,7 @@ async fn handle_connection(
     let (port, binding_header) = match classified {
         // A health check was answered, or the peer sent no first byte within
         // `FIRST_BYTE_TIMEOUT`; nothing to upgrade either way. `permit`
-        // drops here — a health check never counted against
-        // `MAX_PENDING_HANDSHAKES` in `serve.ts` either.
+        // drops here.
         Ok(None) => return,
         Ok(Some(Ok(accepted))) => accepted,
         // The WebSocket acceptor may refuse an origin or credential, or the
@@ -691,9 +688,9 @@ async fn serve_upgraded<P: Port>(
         return;
     }
 
-    // `SessionOptions::new`'s defaults already match `serve.ts`'s own
-    // `HANDSHAKE_TIMEOUT_MS`/`LIVENESS_INTERVAL_MS` (15s/20s), so nothing is
-    // overridden here — see `mango_protocol::session::{DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_LIVENESS_INTERVAL}`.
+    // `SessionOptions::new`'s defaults (a 15s handshake, a 20s liveness
+    // interval) are the ones `serve` wants, so nothing is overridden here — see
+    // `mango_protocol::session::{DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_LIVENESS_INTERVAL}`.
     let options =
         SessionOptions::new(runtime_peer(&context.runtime_version)).with_capabilities(capabilities);
     debug_assert_eq!(options.handshake_timeout, DEFAULT_HANDSHAKE_TIMEOUT);
@@ -863,11 +860,10 @@ const HEALTH_CHECK_PREFIX: &[u8] = b"GET /health ";
 
 /// True when `stream`'s first bytes are a `GET /health` request line.
 ///
-/// `serve.ts` serves this over the same listener a hub upgrades on; the
-/// Rust accept loop had no equivalent, so a plain health check (or a
-/// Direct URL user opening the address in a browser) fell straight into
-/// the WebSocket acceptor, which has no vocabulary for anything but a
-/// WebSocket upgrade and would reject it as a failed handshake.
+/// Health checks share the listener a hub upgrades on, so they must be told
+/// apart before the WebSocket acceptor, which has no vocabulary for anything
+/// but an upgrade and would reject a plain health check (or a Direct URL
+/// user opening the address in a browser) as a failed handshake.
 async fn is_health_check(stream: &TcpStream) -> bool {
     let mut buffer = [0u8; HEALTH_CHECK_PREFIX.len()];
     matches!(
@@ -917,9 +913,8 @@ async fn drain_request_headers(stream: &mut TcpStream) {
     }
 }
 
-/// Answers a health check with the same shape `serve.ts` does
-/// (`Response.json({ status: 'ok', version })`), then closes the
-/// connection — this is a one-shot HTTP response, never a kept-alive
+/// Answers a health check with `{ "status": "ok", "version" }`, then closes
+/// the connection — this is a one-shot HTTP response, never a kept-alive
 /// socket, since nothing here speaks HTTP beyond this one reply.
 async fn respond_health(mut stream: TcpStream, runtime_version: &str) {
     drain_request_headers(&mut stream).await;

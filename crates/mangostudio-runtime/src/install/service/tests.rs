@@ -546,7 +546,7 @@ fn pairs(lines: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// TypeScript parity (apps/runtime/tests/unit/services/install.test.ts)
+// Cases carried over from the deleted TypeScript suite; `TS:` quotes the original title
 // ---------------------------------------------------------------------------------------------
 
 /// TS: "streams lines, writes a bounded raw log, and records success".

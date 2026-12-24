@@ -328,7 +328,7 @@ async fn audited_hub_after_a_hello_with(capabilities: serde_json::Value) -> Stri
 }
 
 /// The hub's `hello.capabilities.hub` names every audit line written after
-/// the handshake, as `session.ts` did through `setHub`.
+/// the handshake.
 #[tokio::test]
 async fn a_hub_hello_identity_names_the_next_audit_line() {
     let hub = audited_hub_after_a_hello_with(

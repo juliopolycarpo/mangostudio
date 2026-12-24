@@ -48,8 +48,8 @@ impl std::error::Error for WorkspacePathError {}
 
 /// Expands a leading `~` (bare, or followed by `/` or `\`) against this
 /// account's home directory; every other input passes through unchanged.
-/// Mirrors `expandHome` in `path.ts` exactly, including accepting either
-/// separator after the tilde.
+/// Mirrors `expandWorkspacePathHome` in `apps/shared/src/workspaces/path.ts`,
+/// including accepting either separator after the tilde.
 fn expand_home(path: &str) -> Result<PathBuf, WorkspacePathError> {
     if path == "~" {
         return home_dir().map_err(WorkspacePathError::Unavailable);

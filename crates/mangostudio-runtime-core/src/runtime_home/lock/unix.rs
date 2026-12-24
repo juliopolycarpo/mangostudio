@@ -10,9 +10,7 @@ use nix::unistd::{Pid, gethostname};
 
 /// Signal 0 tests for existence without sending anything: `Ok` means the
 /// pid is alive and this process may signal it, `ESRCH` means it is gone,
-/// and `EPERM` means it is alive but owned by another account — mirrors
-/// `process.kill(pid, 0)` in `runtime-home.ts` exactly, including treating
-/// `EPERM` as "alive".
+/// and `EPERM` means it is alive but owned by another account.
 pub(super) fn is_process_alive(pid: u32) -> bool {
     match kill(Pid::from_raw(pid as i32), None) {
         Ok(()) => true,

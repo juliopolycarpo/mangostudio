@@ -68,32 +68,24 @@
 //!
 //! # Runtime home
 //!
-//! This crate is the Rust rewrite of the TypeScript runtime host that lived
-//! in `apps/runtime`, which has since been deleted. Module docs that name an
-//! `apps/runtime/...` file name the TypeScript source a module was ported
-//! from; it is in git history. Its on-disk half — the pieces that had to
-//! agree byte-for-byte with what `apps/runtime` read and wrote, and still
-//! read homes it left behind — owns exactly four things, each mirroring one
-//! TypeScript module.
-//! (The crate as a whole is considerably larger: 22 modules spanning
-//! dispatch, consent, workspace, probing, subprocess handling and this
-//! on-disk layer — the four below are only the part that has a
-//! TypeScript-side byte format to match.)
+//! This host replaced a TypeScript runtime;
+//! `docs/architecture/typescript-runtime-retirement.md` records what moved
+//! where. Homes that runtime wrote are still on operators' machines, so this
+//! on-disk layer must keep reading them byte for byte:
 //!
-//! - [`config`] mirrors `apps/runtime/src/config.ts`: every environment
-//!   variable that configures this host, parsed in one place. Machine
-//!   probing reads the environment at the bounded detection site that owns
-//!   the observation instead.
-//! - [`runtime_home`] mirrors `apps/runtime/src/runtime-home.ts` and
-//!   `apps/shared/src/runtime-home/paths.ts`: the `~/.mango/runtime/<slot>`
-//!   layout, slot resolution, and reading `runtime.json`/`credentials.json`
-//!   as schema-checked bytes.
-//! - [`runtime_home::lock`] reimplements the pid-file lock protocol from
-//!   `runtime-home.ts` bit for bit — not an OS lock, which a Node process on
-//!   the same machine cannot see or honour. See that module's docs for why.
-//! - [`runtime_home::atomic`] and [`runtime_home::owner_only`] mirror the
-//!   temp-file-then-rename publication in `runtime-home.ts` and the
-//!   mode/ACL split in `apps/runtime/src/services/owner-only.ts`.
+//! - [`config`]: every environment variable that configures this host,
+//!   parsed in one place. Machine probing reads the environment at the
+//!   bounded detection site that owns the observation instead.
+//! - [`runtime_home`]: the `~/.mango/runtime/<slot>` layout, which
+//!   `apps/shared/src/runtime-home/paths.ts` also computes for the hub, slot
+//!   resolution, and reading `runtime.json`/`credentials.json` as
+//!   schema-checked bytes.
+//! - [`runtime_home::lock`]: a pid-file lock protocol, not an OS lock, which
+//!   the other writers of a home cannot see or honour. See that module's
+//!   docs for who they are.
+//! - [`runtime_home::atomic`] and [`runtime_home::owner_only`]:
+//!   temp-file-then-rename publication, and restricting a file to its owner
+//!   by mode or ACL.
 //!
 //! Every shape read from or written to disk is validated against
 //! `mangostudio_runtime_contract::schemas::validate_runtime_home` — this

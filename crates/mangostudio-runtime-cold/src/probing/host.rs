@@ -1,11 +1,9 @@
 //! The real, host-backed implementations of every trait
 //! `crate::probing::detection` and `crate::probing::locations` leave
-//! injected — the second and final wave for probing. Everything in
+//! injected. Everything in
 //! `detection`/`locations` is pure logic behind a trait; this module is
 //! the one place that binds those traits to the machine this process
-//! actually runs on, mirroring `apps/runtime/src/services/probing/host-env.ts`
-//! exactly (see each item's own doc comment for its TypeScript
-//! counterpart).
+//! actually runs on.
 //!
 //! # Every blocking or subprocess call here is bounded
 //!
@@ -15,10 +13,8 @@
 //!   the same rule `health`'s `git` probe and
 //!   `workspace_methods` already follow.
 //! - [`AuthSignalFs`] and [`LocationFsProbe`] are, by design,
-//!   *synchronous* traits (mirroring their TypeScript originals'
-//!   synchronous `statSync`/`accessSync`/`readdirSync` calls) — a real
-//!   implementation here is bare `std::fs`/`nix::unistd::access`, and it
-//!   is each *caller*'s job (in `crate::probing::methods`) to run the
+//!   *synchronous* traits — a real implementation here is bare
+//!   `std::fs`/`nix::unistd::access`, and it is each *caller*'s job (in `crate::probing::methods`) to run the
 //!   whole synchronous probe inside one [`mangostudio_runtime_core::blocking::run_blocking`]
 //!   closure, batching several sync checks per call the same way
 //!   `crate::health`'s own `detect_shells` batches its own three `stat`
@@ -66,14 +62,12 @@ use mangostudio_runtime_core::lossy_utf8::lossy_string_from_bytes;
 use mangostudio_runtime_core::probe_cache::ProbeCache;
 use mangostudio_runtime_core::subprocess::{ChildBudget, run_bounded_child};
 
-/// Builds a [`PathEnv`] for this host, mirroring
-/// `createRuntimePathEnv`/`withCanonicalPathKey` in `host-env.ts` exactly,
-/// including the Windows case-folding fix: `overrides` (the caller's
+/// Builds a [`PathEnv`] for this host. `overrides` (the caller's
 /// `pathEnv.env`, when the `probing.*` params carried one) is merged over
 /// this process's own environment *before* the canonical-`PATH`-key pass
 /// runs, so an override that spells the key `Path` still ends up readable
-/// under the exact-cased `PATH` key every detector in this crate's port
-/// reads through [`PathEnv::env_var`].
+/// under the exact-cased `PATH` key every detector in this crate reads
+/// through [`PathEnv::env_var`].
 ///
 /// Neither [`std::env::vars_os`] nor [`mangostudio_runtime_core::runtime_home::home_dir`] touch
 /// the filesystem — both only read this process's own in-memory
@@ -174,10 +168,9 @@ fn inheritable_environment_key(key: &str) -> bool {
     !key.is_empty() && !key.contains('=')
 }
 
-/// Restores a canonical `PATH` key after the override merge above, mirroring
-/// `host-env.ts`'s `withCanonicalPathKey` and the real bug its own doc
-/// comment describes: Windows names the variable `Path`; every detector in
-/// this crate's port reads the exact key `PATH`, so a caller-supplied
+/// Restores a canonical `PATH` key after the override merge above. Windows
+/// names the variable `Path`; every detector in this crate reads the exact
+/// key `PATH`, so a caller-supplied
 /// override (or this host's own [`std::env::vars_os`] on Windows) that only
 /// carries the differently-cased key must not leave `PATH` unset.
 fn with_canonical_path_key(mut env: HashMap<String, String>) -> HashMap<String, String> {
@@ -293,26 +286,19 @@ pub(crate) fn probe_version_test_lock() -> &'static tokio::sync::Mutex<()> {
 /// How much *longer* than the pure layer's own `timeout_ms` this module's
 /// own child-killing task is allowed to keep trying before it gives up.
 ///
-/// Mirrors `host-env.ts`'s `VERSION_PROBE_GRACE_MS` and the exact reasoning
-/// in its own doc comment. [`crate::probing::detection::binary_scan::probe_one_candidate`]
+/// [`crate::probing::detection::binary_scan::probe_one_candidate`]
 /// already races this trait's whole `probe_version` future against its own
 /// `tokio::time::timeout(timeout_duration, …)`, using the *same*
 /// `timeout_duration` it hands this function as `timeout_ms` — that outer
 /// race, not anything internal to this module, is what must be
 /// authoritative for *reporting* a timeout as `probe-timeout` rather than
-/// `not-executable`. An earlier draft of this function gave
-/// [`run_bounded_child`] a deadline *shorter* than `timeout_ms`
-/// specifically so it would win that race — which fixed which cleanup path
-/// ran, but broke reporting: a hanging `--version` that this module's own
-/// (shorter) deadline caught first resolved the *outer* race as `Ok(Err(ProbeError))`,
-/// not `Err(_elapsed)`, so the pure layer read it as "ran and produced
-/// nothing" and reported `not-executable` — precisely the misdiagnosis
-/// `VERSION_PROBE_GRACE_MS`'s own TypeScript comment exists to prevent
-/// (sending anyone who reads the finding to check file permissions on a
-/// binary that was merely slow).
+/// `not-executable`. With a deadline *shorter* than `timeout_ms`, a hanging
+/// `--version` would resolve the outer race as `Ok(Err(ProbeError))`, not
+/// `Err(_elapsed)`. The pure layer reads that as "ran and produced nothing"
+/// and reports `not-executable`, which sends anyone who reads the finding to
+/// check file permissions on a binary that was merely slow.
 ///
-/// The fix composes the two races the way TypeScript's own two independent
-/// timers do: [`probe_binary_version`] spawns [`run_bounded_child`] as its
+/// So the two races are independent: [`probe_binary_version`] spawns [`run_bounded_child`] as its
 /// own detached [`tokio::spawn`] task, with a deadline *longer* than what
 /// the outer race uses. The outer race is then always the one that fires
 /// first when the child is genuinely too slow, and reports the timeout
@@ -474,13 +460,11 @@ impl AuthSignalFs for RealAuthSignalFs {
         // from it.
         //
         // `O_NOFOLLOW` on the open itself (Unix), not an `lstat` check
-        // before a plain `open` — mirrors `host-env.ts`'s `readBoundedUtf8`
-        // exactly: a config path whose *final* component is a symlink must
-        // fail the open outright, never silently redirect this bounded
-        // read to wherever it points. `fstat`-ing the resulting descriptor
-        // (not the path a second time) is what keeps that check racy-swap
-        // free, the same reason the TypeScript original fstats the open
-        // `fd` rather than `stat`-ing the path again.
+        // before a plain `open`: a config path whose *final* component is a
+        // symlink must fail the open outright, never silently redirect this
+        // bounded read to wherever it points. `fstat`-ing the resulting
+        // descriptor (not the path a second time) is what keeps that check
+        // racy-swap free.
         #[cfg(unix)]
         let mut file = {
             use std::os::unix::fs::OpenOptionsExt;
@@ -586,9 +570,8 @@ impl LocationFsProbe for RealLocationFsProbe {
 /// Above the caller's own per-candidate probe budget on purpose: `winget
 /// list` is slow, this runs once per `probing.runtimes` call rather than
 /// once per candidate, and a cancelled or timed-out probe answers
-/// [`WingetOwnership::Unknown`] instead of failing the whole call. Mirrors
-/// `host-env.ts`'s `WINGET_OWNERSHIP_TIMEOUT_MS` exactly, including its
-/// own reasoning: `8_000` sits comfortably under the hub's much larger
+/// [`WingetOwnership::Unknown`] instead of failing the whole call.
+/// `8_000` sits comfortably under the hub's much larger
 /// overall deadline for a `probing.runtimes` request, so a slow `winget`
 /// degrades one signal on the response rather than delaying everything
 /// behind it.
@@ -1014,8 +997,7 @@ mod tests {
         assert_eq!(text.len(), 10);
     }
 
-    /// P2 regression test: mirrors `host-env.ts`'s own `readBoundedUtf8`,
-    /// which opens with `O_RDONLY | O_NOFOLLOW` specifically so a config
+    /// Regression test: the open carries `O_NOFOLLOW` so a config
     /// path whose *final* component is a symlink cannot redirect this
     /// bounded read to wherever it points. A plain `File::open` follows
     /// the symlink instead — no credential value ever escapes through

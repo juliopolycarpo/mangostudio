@@ -1,5 +1,5 @@
 //! Undo against sets on disk: restore, remove, the untrusted-manifest
-//! refusals from `apply-writes.test.ts`, and the skip reasons.
+//! refusals, and the skip reasons.
 
 use super::*;
 use crate::library::mutation::backup_store::{BackupManifest, SetOperation};

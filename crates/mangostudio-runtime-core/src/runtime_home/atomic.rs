@@ -1,7 +1,6 @@
 //! Publishing a file with a temp write and a rename, so a reader never sees
 //! half of one.
 //!
-//! Mirrors `writeFileAtomically` in `apps/runtime/src/runtime-home.ts`.
 //! `std::fs::rename` is the only primitive this needs — no crate — because
 //! its own documentation already spells out the two platform behaviours
 //! that make this safe: a Unix `rename(2)` and a Windows `MoveFileExW` with
@@ -82,10 +81,7 @@ impl Create for StdCreate {
 /// `is_transient_windows_sharing_violation` recognises, and how long to
 /// wait between attempts.
 ///
-/// Chosen for this crate, not mirrored from `runtime-home.ts`: Node's
-/// `rename()` can race the same Windows sharing violation, but nothing in
-/// scope here changes the TypeScript side, so its own retry behaviour (it
-/// has none) is not a constraint this has to match. Four retries at 20ms
+/// Not part of the on-disk protocol, so free to change. Four retries at 20ms
 /// (80ms total) is enough to ride out a transient antivirus scan or a
 /// concurrent writer's own temp-then-rename without turning a real,
 /// lasting conflict into a long hang — the slot lock around every caller of
@@ -198,9 +194,9 @@ pub fn write_new_file(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Resul
 /// `create_empty_temp_file`'s own doc comment), so writing first would leave
 /// the bytes readable under the directory's inherited ACL until `restrict`
 /// caught up. Restricting only the *published* path afterward — which every
-/// caller still does, belt-and-braces, matching `runtime-home.ts` — would
-/// leave the file world-readable under its real name for however long the
-/// gap between rename and that later call lasts.
+/// caller still does, belt-and-braces — would leave the file world-readable
+/// under its real name for however long the gap between rename and that
+/// later call lasts.
 pub fn write_new_file_with(
     rename: &impl Rename,
     create: &impl Create,
@@ -344,7 +340,7 @@ mod tests {
     fn a_stray_temp_file_from_an_interrupted_write_is_ignored_and_survives_untouched() {
         // What a SIGKILL, a lost machine, or a container torn down mid-write
         // leaves behind: a `.tmp` sibling nobody ever renamed into place.
-        // Neither this crate nor `runtime-home.ts` sweeps these — a reader
+        // Nothing sweeps these — a reader
         // must simply never be confused by one, and a later writer must
         // neither delete it (it is not this call's temp file) nor collide
         // with it (its own temp name is unique per call).

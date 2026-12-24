@@ -2,10 +2,9 @@
 //!
 //! Windows has no mode bits: `chmod` there sets the read-only attribute and
 //! reports success, so a caller trusting that return value would think a
-//! world-readable credentials file was protected. `apps/runtime/src/services/owner-only.ts`
-//! answers this by shelling out to `icacls <path> /inheritance:r /grant:r
-//! <user>:(M)`; this module does the same rewrite as roughly forty lines of
-//! `windows-sys` instead of spawning a process, using the SID from this
+//! world-readable credentials file was protected. This module rewrites the
+//! DACL the way `icacls <path> /inheritance:r /grant:r <user>:(M)` would,
+//! through `windows-sys` instead of spawning a process, using the SID from this
 //! process's own token rather than a name lookup (a name can round-trip to a
 //! domain controller; a SID from `OpenProcessToken` never does).
 //!

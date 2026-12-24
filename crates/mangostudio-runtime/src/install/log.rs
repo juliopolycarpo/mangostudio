@@ -8,9 +8,8 @@ use std::path::{Path, PathBuf};
 
 /// Resolves the hub-supplied `log_path` on this machine.
 ///
-/// Mirrors `resolveInstallLogPath` in `apps/runtime/src/services/install.ts`: an absolute path is
-/// used as is; `.mango/…` (the hub's remote default) lands under the user's home; anything else
-/// lands under the runtime home, so a remote never writes beside whatever cwd the process had.
+/// An absolute path is used as is; `.mango/…` (the hub's remote default) lands under the user's
+/// home; anything else lands under the runtime home, so a remote never writes beside whatever cwd the process had.
 ///
 /// # Example
 ///

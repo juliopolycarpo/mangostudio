@@ -2,26 +2,21 @@
 //!
 //! Wraps *outside* [`crate::ports::authorization::AuthorizationGuard`] and
 //! outside [`crate::registry::Registry::implement`]'s wrapped handler, so a
-//! consent denial and a handler's own outcome are both recorded — in the
-//! same order `apps/runtime/src/consent-gate.ts`'s `gateHandlers` records
-//! them: a denial before the handler ever runs, `ok`/`error` only after the
-//! handler (and, in this crate, the result check) has settled.
+//! consent denial and a handler's own outcome are both recorded: a denial
+//! before the handler ever runs, `ok`/`error` only after the handler and the
+//! result check have settled.
 //!
-//! One parity gap against the TypeScript runtime, stated rather than hidden:
-//! `gateHandlers` measures one duration per call, from before its own
-//! consent check to after the handler returns. This crate does not do that
-//! — [`crate::ports::authorization::AuthorizationGuard`] and
+//! No entry's duration covers the whole call.
+//! [`crate::ports::authorization::AuthorizationGuard`] and
 //! [`crate::registry::Registry::implement`]'s wrapper are two separate
 //! `mango_protocol` seams with no shared start time passed between them, so
 //! a `denied` entry's [`AuditEntry::duration`] measures only the
 //! authorization check, and an `ok`/`error` entry's measures only the
-//! handler (plus this crate's own result check). A shared seam is workable
-//! (a start-instant map keyed on `CallContext::id`, populated by the guard
-//! and consumed by the wrapper) but not built here. Concretely, this means
-//! an `ok`/`error` entry's duration *excludes* the authorization step, which
-//! in the TypeScript runtime is a disk read — comparing the two runtimes'
-//! audit logs side by side would otherwise read as a real speedup that is
-//! purely an artefact of where each one starts the clock.
+//! handler (plus this crate's own result check), without the consent read
+//! before it. Lines an older TypeScript runtime left in the same `audit.log`
+//! do include that read, so the two are not comparable. A shared seam is
+//! workable (a start-instant map keyed on `CallContext::id`, populated by
+//! the guard and consumed by the wrapper) but not built here.
 //!
 //! The default, [`NoopAudit`], records nothing. That is the fail-closed
 //! choice for an audit sink specifically: unlike authorization, where
@@ -64,8 +59,7 @@ pub struct AuditEntry {
     /// phase that is, depending on [`AuditEntry::outcome`].
     pub duration: Duration,
     /// The single capability a denial named, when [`AuditEntry::outcome`] is
-    /// [`Outcome::Denied`]. Mirrors `consent-gate.ts`'s `record` call, which
-    /// includes `capability` only when the error carries one.
+    /// [`Outcome::Denied`].
     pub capability: Option<String>,
     /// The wire `error.code` a failed call answered with, when
     /// [`AuditEntry::outcome`] is not [`Outcome::Ok`].

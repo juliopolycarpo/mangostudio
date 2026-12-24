@@ -570,8 +570,8 @@ fn gc_purges_named_sets_and_reports_what_retention_took() {
     );
 }
 
-/// `DEFAULT_RETENTION_COUNT` and `DEFAULT_RETENTION_BYTES` in
-/// `backup-store.ts`: ten sets, 512 MiB.
+/// Ten sets, 512 MiB: the budget older installs prune the same backup root
+/// with.
 #[test]
 fn retention_defaults_match_typescript() {
     assert_eq!(DEFAULT_RETENTION_COUNT, 10.0);

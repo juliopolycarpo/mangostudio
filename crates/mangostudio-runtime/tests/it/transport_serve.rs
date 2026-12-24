@@ -631,8 +631,8 @@ async fn a_peer_past_the_pending_handshake_bound_is_dropped_before_spawning() {
     server.await.unwrap().unwrap();
 }
 
-/// `GET /health` answers over the same listener a hub upgrades on, exactly
-/// like `serve.ts` does — a plain HTTP request, not a WebSocket upgrade
+/// `GET /health` answers over the same listener a hub upgrades on: a plain
+/// HTTP request, not a WebSocket upgrade
 /// attempt, must never fall into `accept_websocket` and come back as a
 /// failed handshake.
 #[tokio::test]
@@ -760,7 +760,7 @@ async fn audit_log_follows_the_slots_audit_setting() {
 }
 
 /// The hub's `hello.capabilities.hub` names every audit line written after
-/// the handshake, as `session.ts` did through `setHub`.
+/// the handshake.
 #[tokio::test]
 async fn a_hub_hello_identity_names_the_next_audit_line() {
     let home = scratch_home("hub-identity");

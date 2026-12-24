@@ -1,7 +1,7 @@
 //! Turning raw installer bytes into the lines `install.output` carries.
 //!
-//! Mirrors the `capture`/`readStream` pair in `apps/runtime/src/services/install.ts`: one byte
-//! limit shared by both pipes, and one streaming UTF-8 decoder per pipe that splits on `\n`.
+//! One byte limit is shared by both pipes, and each pipe has its own streaming UTF-8 decoder that
+//! splits on `\n`.
 
 /// The combined capture limit across stdout and stderr (`outputLimitBytes`).
 #[derive(Debug)]

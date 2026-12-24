@@ -1,8 +1,7 @@
 //! Argument parsing and dispatch for the `mangostudio-runtime` binary.
 //!
-//! Mirrors the commands in `apps/runtime/src/cli.ts`: setup, native
-//! installation, health, doctor, audit, user service management, and the
-//! three transports in [`crate::transport`].
+//! The commands are setup, native installation, health, doctor, audit, user
+//! service management, and the three transports in [`crate::transport`].
 //!
 //! Every synchronous, disk-touching decision (consent, token resolution,
 //! resolving and remembering a listen address or hub URL) happens here,
@@ -132,8 +131,7 @@ struct ConnectArgs {
     token_source: TokenSource,
 }
 
-/// Where `serve`/`connect` should read their credential from, mirroring
-/// `cli.ts`'s `RuntimeConnectArgs['tokenSource']`. Never a bare CLI flag
+/// Where `serve`/`connect` should read their credential from. Never a bare CLI flag
 /// value — see [`RuntimeConfig`]'s own doc comment for why argv is the one
 /// place a token must not appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -150,10 +148,8 @@ enum TokenSource {
 
 fn parse_token_source(value: &str) -> Option<TokenSource> {
     match value {
-        // `-` is what `cli.ts` actually accepts, and what the pairing card
-        // in `RuntimePairingPanel.tsx` prints (`--token -`) — `stdin` is
-        // this crate's own invention, kept as an accepted alias rather
-        // than dropped, since it is a clearer word for the same thing.
+        // `-` is what the pairing card in `RuntimePairingPanel.tsx` prints
+        // (`--token -`); `stdin` is an alias for the same thing.
         "-" | "stdin" => Some(TokenSource::Stdin),
         "env" => Some(TokenSource::Env),
         _ => None,
@@ -1055,14 +1051,12 @@ fn remote_invocation_consent(home: &std::path::Path, version: &str) -> bool {
 /// falls back to `credentials.json`'s `field` when the environment is
 /// empty. Never generates one itself — `run_serve` is the only caller that
 /// falls through to [`crate::runtime_home::bootstrap_serve_token`] on the
-/// default source, mirroring `resolveServeToken`'s own precedence in
-/// `cli.ts` (an explicit `stdin`/`env` source that came back empty is
+/// default source (an explicit `stdin`/`env` source that came back empty is
 /// refused, never silently upgraded to a freshly generated credential).
 ///
 /// `Err(CredentialsRefused)` means the stored `credentials.json` was
 /// refused and its reason and remedy already went to stderr, so the
-/// caller must not follow them with its own generic "no token" line —
-/// mirroring `resolveToken`'s `diagnosed` flag in `cli.ts`.
+/// caller must not follow them with its own generic "no token" line.
 fn resolve_token(
     source: TokenSource,
     field: &str,
@@ -1117,15 +1111,13 @@ fn resolve_token(
 #[derive(Debug)]
 struct CredentialsRefused;
 
-/// The one remedy for a refused `credentials.json`, mirroring
-/// `runtime-home.ts`'s `credentialsRemedy`: only an operator can judge the
+/// The one remedy for a refused `credentials.json`: only an operator can judge the
 /// file safe to discard, and the command that hit it writes a fresh one.
 const CREDENTIALS_REFUSED_REMEDY: &str =
     "Move it aside, then run this command; it will write a fresh credentials.json in its place.";
 
 /// Parses `--listen`: a bare port binds loopback, `host:port` resolves that
-/// host. Mirrors `serve.ts`'s `parseListenAddress`, resolved to a concrete
-/// [`SocketAddr`] via a synchronous DNS lookup — a one-shot startup cost,
+/// host to a concrete [`SocketAddr`] via a synchronous DNS lookup — a one-shot startup cost,
 /// run before the Tokio runtime exists, never inside it.
 fn parse_listen_address(value: &str) -> Option<SocketAddr> {
     let trimmed = value.trim();
@@ -1677,11 +1669,9 @@ mod tests {
         );
     }
 
-    /// `cli.ts`'s `writeRuntimeSlotConfig(...)` call has no catch, so a
-    /// failed remember aborts `runConnect` outright. This port's own
-    /// `write_runtime_slot_config` for `hubUrl` used to be `let _ = ...`:
-    /// the pairing token would still land on disk (a later, now-fatal
-    /// write) while the hub URL silently did not, and the next flagless
+    /// A failed write of `hubUrl` must abort `connect`. Ignored, the pairing
+    /// token would still land on disk while the hub URL silently did not,
+    /// and the next flagless
     /// `connect` would exit on "no hub URL" with nothing explaining why.
     ///
     /// Forces the failure through the schema rather than the filesystem:

@@ -37,8 +37,11 @@ The [Linux artifact receipt](../reference/measurements/runtime-catalog-embedding
 the measured size reduction.
 
 The crate parses the catalog into `mango_protocol::Catalog`, compiles a `jsonschema` validator
-for every method, event and standalone document, and gives the dispatcher typed access to the
-manifest, error vocabulary and runtime-home constants. It has no Tokio or OS dependency.
+for every method, every event, the manifest and the runtime-home documents, and gives the
+dispatcher typed access to the manifest, error vocabulary and runtime-home constants. It embeds
+neither `health.schema.json` nor `install-output.schema.json`: the catalog carries the same
+payloads as the `runtime.health` result and the `install.output` event. It has no Tokio or OS
+dependency.
 `crates/mangostudio-runtime` uses it to serve the contract over a real session.
 
 ## Why there is no Rust code generation

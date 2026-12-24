@@ -358,8 +358,7 @@ fn serve_prints_the_setup_pending_signature_on_a_slot_armed_pending() {
 /// `serve` with no token anywhere — no `--token`, no
 /// `MANGOSTUDIO_RUNTIME_SERVE_TOKEN`, nothing stored — generates one,
 /// prints it exactly once, and persists it through the owner-only
-/// credentials writer, mirroring `cli.ts`'s `resolveServeToken` falling
-/// through to `bootstrapServeToken`.
+/// credentials writer.
 #[test]
 fn serve_with_no_token_anywhere_generates_one_prints_it_once_and_persists_it() {
     use std::io::{BufRead as _, BufReader};
@@ -617,10 +616,8 @@ fn connect_with_a_token_persists_it_before_dialling() {
 
 /// A fresh slot's invocation-is-consent grant reports a command the
 /// operator can actually run: this crate's own `setup` takes no
-/// interactive input, so a bare `mangostudio-runtime setup` (what `cli.ts`
-/// can get away with, since it prompts) only ever answers "setup needs
-/// --profile full|readonly|none" — a dead end reintroduced here minutes
-/// after being removed from `setup_pending_message`.
+/// interactive input, so a bare `mangostudio-runtime setup` only ever
+/// answers "setup needs --profile full|readonly|none", a dead end.
 #[test]
 fn connect_on_a_fresh_slot_reports_a_setup_command_that_actually_works() {
     use std::io::{BufRead as _, BufReader};

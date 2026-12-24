@@ -1,9 +1,7 @@
 //! The acceptance-named behaviours of the five read methods, exercised
 //! through [`LibraryService`] with an injected path seam, clock and
-//! filesystem — the Rust counterparts of
-//! `apps/runtime/tests/unit/services/library/library-service.test.ts` plus
-//! the cases the Rust host adds (remote isolation, relocated home, bounded
-//! workers, capability truth).
+//! filesystem, including remote isolation, a relocated home, bounded workers
+//! and capability truth.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -499,8 +497,7 @@ fn read_params(path: &Path, location_id: &str) -> ReadParams {
     }
 }
 
-/// `library-service.test.ts` "library.read resolves its own root from the
-/// location": the single-file boundary is the agent home around it.
+/// The single-file boundary is the agent home around the location.
 #[cfg(unix)]
 #[tokio::test]
 async fn read_containment_follows_the_location_not_the_request() {
@@ -591,9 +588,7 @@ async fn read_argument_errors_are_tool_argument_errors() {
     );
 }
 
-/// A `LibraryFs` that cancels the call while a file read is in flight
-/// (`library-service.test.ts` "refuses after a file read that was cancelled
-/// while in flight").
+/// A `LibraryFs` that cancels the call while a file read is in flight.
 struct CancellingFs {
     cancel: CancellationToken,
 }
@@ -702,8 +697,7 @@ async fn every_method_refuses_a_call_cancelled_before_it_starts() {
 
 /// Consent is re-read inside every call: withdrawing `library` between
 /// calls refuses each method as a consent denial naming it, with no
-/// filesystem work done (`consent-gate.test.ts` "re-reads consent on every
-/// call so a mid-connection setup takes effect").
+/// filesystem work done.
 #[tokio::test]
 async fn withdrawn_library_consent_refuses_every_read() {
     let home = scratch_dir("library-consent-withdrawn");

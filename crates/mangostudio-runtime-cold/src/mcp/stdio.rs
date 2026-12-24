@@ -124,7 +124,7 @@ pub(crate) fn resolve_windows_program(
 
 /// Allowlisted inherited variables, then the row's env, then its secret env (later wins).
 ///
-/// Mirrors `apps/runtime/src/services/mcp/stdio-env.ts`: a stdio server inherits nothing but a
+/// A stdio server inherits nothing but a
 /// few basics, so the runtime's own credentials never reach it, and an exported shell function
 /// (`() { ... }`) is never forwarded.
 pub(crate) fn child_env(

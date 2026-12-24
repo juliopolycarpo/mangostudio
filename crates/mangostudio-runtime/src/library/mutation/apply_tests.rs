@@ -1,7 +1,6 @@
-//! Ports of `apps/shared/tests/unit/library/machine/apply-writes.test.ts`
-//! and `apps/api/tests/unit/modules/library/resource-writer.test.ts`, plus
-//! isolated fault fixtures: permission and path swaps between check and
-//! use, partial writes, and interruption at an operation boundary.
+//! `library.apply` against sets on disk, plus isolated fault fixtures:
+//! permission and path swaps between check and use, partial writes, and
+//! interruption at an operation boundary.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -138,9 +137,8 @@ fn refuses_a_write_whose_destination_is_not_the_one_the_preview_showed() {
     );
 }
 
-/// `apply-writes.test.ts` "stops and rolls back when the hub cancels
-/// mid-apply": the interruption lands at the boundary after the first
-/// destination was written.
+/// The interruption lands at the boundary after the first destination was
+/// written.
 #[test]
 fn an_interruption_between_operations_stops_and_rolls_back() {
     for interrupt in [Interrupt::Cancelled, Interrupt::ConsentWithdrawn] {

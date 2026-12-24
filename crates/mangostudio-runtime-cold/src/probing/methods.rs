@@ -1,9 +1,6 @@
 //! `probing.runtimes`, `probing.version-managers`, `probing.agent-clis`:
 //! the RPC layer over `crate::probing::detection`, `crate::probing::host`
-//! and `crate::probing::locations`, mirroring
-//! `apps/runtime/src/services/probing/service.ts`'s three functions
-//! (`probeRuntimes`/`probeVersionManagers`/`probeAgentClis`) exactly — see
-//! each handler's own doc comment for its algorithmic source of truth.
+//! and `crate::probing::locations`.
 //!
 //! Every handler below takes a plain [`CancellationToken`], never a
 //! [`CallContext`], mirroring the split `crate::health`'s own
@@ -181,14 +178,12 @@ fn build_binary_scan_options(budget: &Option<ProbeBudget>) -> BinaryScanOptions 
 
 // --- probing.runtimes -----------------------------------------------
 
-/// The five runtimes `probing.runtimes` can scan, in declaration order —
-/// this crate's mirror of `DEFAULT_ADAPTERS.runtimeDefinitions`. Note this
+/// The five runtimes `probing.runtimes` can scan, in declaration order. This
 /// is a strict subset of [`RuntimeId`]'s ten wire values: `nvm` and the
 /// four agent-CLI ids are valid `ids` per the catalog schema (they share
 /// one wire enum with `probing.agent-clis`) but name no [`RuntimeDefinition`]
-/// here, so requesting one of them is refused by [`select_runtime_definitions`]
-/// exactly the way `selectById` refuses it in `service.ts` — a request
-/// this method's own wire schema accepts but its actual definition table
+/// here, so [`select_runtime_definitions`] refuses a request for one of them:
+/// this method's own wire schema accepts it but its actual definition table
 /// cannot answer.
 fn runtime_definitions_table() -> [RuntimeDefinition; 5] {
     [
@@ -245,14 +240,12 @@ fn with_winget_ownership(
     mark_winget_owned_node_installations(&installations, program_files)
 }
 
-/// Builds the `probing.runtimes` result, mirroring `probeRuntimes` in
-/// `service.ts`: every requested (or all five) [`RuntimeDefinition`] is
-/// scanned concurrently, alongside the one winget-ownership probe the
-/// whole call shares when `needsWingetOwnership`'s own condition holds
-/// (win32, Node among the requested ids) — never one probe per
-/// definition. `cancel` is re-checked once every scan (and the winget
-/// probe) has settled, mirroring `throwIfAborted(signal)`'s own call
-/// right before the final result is built.
+/// Builds the `probing.runtimes` result: every requested (or all five)
+/// [`RuntimeDefinition`] is scanned concurrently, alongside the one
+/// winget-ownership probe the whole call shares when
+/// [`needs_winget_ownership`] holds — never one probe per definition.
+/// `cancel` is re-checked once every scan (and the winget probe) has
+/// settled, right before the final result is built.
 async fn handle_probe_runtimes(
     params: ProbeRuntimesParams,
     cancel: CancellationToken,
@@ -377,8 +370,7 @@ fn formatted_manager_version(
     (definition.parse_version)(raw).map(|parsed| parsed.to_string())
 }
 
-/// Builds the `probing.version-managers` result, mirroring
-/// `probeVersionManagers` in `service.ts`: a Node scan (to learn which
+/// Builds the `probing.version-managers` result: a Node scan (to learn which
 /// installed version, if any, each manager's own effective path is) and,
 /// only when fnm was requested, an fnm scan (for its own `--version`
 /// string) run concurrently; then `detect_nvm`/`detect_fnm` for every
@@ -925,8 +917,7 @@ async fn describe_external_agent(
     }
 }
 
-/// Builds the `probing.agent-clis` result, mirroring `probeAgentClis` in
-/// `service.ts`: every requested (or all four) [`AgentCliDefinition`] is
+/// Builds the `probing.agent-clis` result: every requested (or all four) [`AgentCliDefinition`] is
 /// described concurrently — `mangostudio` through [`describe_self_agent`],
 /// every vendor CLI through [`describe_external_agent`].
 async fn handle_probe_agent_clis(

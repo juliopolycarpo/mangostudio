@@ -1,8 +1,12 @@
 //! Cross-process ownership of a whole live-update transfer.
 //!
-//! This matches the TypeScript runtime's `runtime-update.lock` protocol, so
-//! both hosts refuse a concurrent writer to the same slot. A token prevents
-//! an old owner from deleting a newer owner's lock on release.
+//! The claim is a `runtime-update.lock` file in the slot holding
+//! `{ token, pid, host }`. An older install's TypeScript runtime takes the
+//! same file, so its name and body may not change while such a runtime can
+//! still share the home. That runtime also reclaims another machine's lock
+//! once its mtime is five minutes old, which is why a held claim renews the
+//! mtime. The token prevents an old owner from deleting a newer owner's lock
+//! on release.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -42,7 +46,7 @@ impl SlotUpdateLock {
     /// Claims `<slot>/runtime-update.lock`; refuses a live holder and reclaims
     /// a dead same-host holder. Foreign holders require explicit cleanup,
     /// because an age check cannot fence a paused process on another host.
-    pub fn acquire(slot_dir: &Path, token: String, _hold_timeout: Duration) -> io::Result<Self> {
+    pub fn acquire(slot_dir: &Path, token: String) -> io::Result<Self> {
         Self::acquire_pausing(slot_dir, token, &mut || thread::sleep(DELETE_PENDING_PAUSE))
     }
 
@@ -243,13 +247,13 @@ mod tests {
     #[test]
     fn live_claim_refuses_a_second_writer_and_drop_releases_it() {
         let dir = slot("live");
-        let claim = SlotUpdateLock::acquire(&dir, "one".into(), Duration::from_secs(120)).unwrap();
-        let error = SlotUpdateLock::acquire(&dir, "two".into(), Duration::from_secs(120))
+        let claim = SlotUpdateLock::acquire(&dir, "one".into()).unwrap();
+        let error = SlotUpdateLock::acquire(&dir, "two".into())
             .err()
             .expect("second writer must be refused");
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         drop(claim);
-        let next = SlotUpdateLock::acquire(&dir, "two".into(), Duration::from_secs(120)).unwrap();
+        let next = SlotUpdateLock::acquire(&dir, "two".into()).unwrap();
         drop(next);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -277,7 +281,7 @@ mod tests {
             host: current_hostname().unwrap(),
         };
         fs::write(&path, serde_json::to_vec(&dead).unwrap()).unwrap();
-        let claim = SlotUpdateLock::acquire(&dir, "new".into(), Duration::from_secs(120)).unwrap();
+        let claim = SlotUpdateLock::acquire(&dir, "new".into()).unwrap();
         assert_eq!(
             serde_json::from_slice::<Owner>(&fs::read(&path).unwrap())
                 .unwrap()
@@ -302,13 +306,13 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(31))
             .unwrap();
 
-        let error = SlotUpdateLock::acquire(&dir, "new".into(), Duration::from_secs(120))
+        let error = SlotUpdateLock::acquire(&dir, "new".into())
             .err()
             .expect("even an old marker must stay exclusive");
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert!(marker.exists());
         fs::remove_file(&marker).unwrap();
-        let claim = SlotUpdateLock::acquire(&dir, "new".into(), Duration::from_secs(120)).unwrap();
+        let claim = SlotUpdateLock::acquire(&dir, "new".into()).unwrap();
         drop(claim);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -334,7 +338,7 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(3600))
             .unwrap();
 
-        let error = SlotUpdateLock::acquire(&dir, "local".into(), Duration::from_secs(120))
+        let error = SlotUpdateLock::acquire(&dir, "local".into())
             .err()
             .expect("foreign ownership must remain exclusive regardless of age");
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
@@ -374,7 +378,7 @@ mod tests {
                 .set_modified(SystemTime::now() - Duration::from_secs(3600))
                 .unwrap();
 
-            let refused = SlotUpdateLock::acquire(&dir, "local".into(), Duration::from_secs(120));
+            let refused = SlotUpdateLock::acquire(&dir, "local".into());
             let kind = refused.as_ref().err().map(io::Error::kind);
             assert_eq!(
                 kind,

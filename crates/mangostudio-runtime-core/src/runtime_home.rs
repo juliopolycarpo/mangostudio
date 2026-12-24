@@ -1,13 +1,13 @@
 //! The runtime-home layout: `~/.mango/runtime/<slot>/…`.
 //!
-//! Mirrors `apps/runtime/src/runtime-home.ts` (the disk-touching half) and
-//! `apps/shared/src/runtime-home/paths.ts` (the pure path arithmetic).
-//! Every name below is taken from
+//! The hub computes the same paths in
+//! `apps/shared/src/runtime-home/paths.ts`, and homes an older TypeScript
+//! runtime wrote are still in use, so neither the layout nor the documents
+//! may change shape here alone. Names shared with the hub are taken from
 //! `mangostudio_runtime_contract::strings::runtime_home` — never hand-typed
 //! — and every shape read from or written to disk is checked against
-//! `mangostudio_runtime_contract::schemas::validate_runtime_home`, the same
-//! validator the dispatcher and the TypeScript side both build from
-//! `runtime-home.schema.json`.
+//! `mangostudio_runtime_contract::schemas::validate_runtime_home`, built
+//! from the `runtime-home.schema.json` the TypeScript schemas generate.
 //!
 //! # What this module does not do
 //!
@@ -31,12 +31,11 @@
 //! read at all, or one that names a `schemaVersion` newer than this build
 //! speaks — see [`WriteError::Refused`] — instead of replacing it the way
 //! [`write_runtime_slot_config`] replaces an unusable `runtime.json`.
-//! Mirrors `readRuntimeSlotCredentialsState`'s `refused` outcome in
-//! `runtime-home.ts`: a build that cannot see what a newer schema version
+//! A build that cannot see what a newer schema version
 //! carries must not silently downgrade the file to the one it understands.
 //! Every other unusable shape (missing, corrupt JSON, a wrong-typed token
-//! at the schema version this build knows) is still replaced, matching
-//! that same function's `replaceable` outcome. Judging whether a *value*
+//! at the schema version this build knows) is still replaced. Judging
+//! whether a *value*
 //! (a token's shape, its liveness) looks acceptable is still out of
 //! scope — this module only distinguishes "safe to overwrite" from
 //! "not for this build to decide" at the schema-version level.
@@ -60,21 +59,17 @@ pub mod owner_only;
 /// because a Windows hub provisioning a WSL distribution writes
 /// `runtime.json` from *outside* a runtime process and must take the same
 /// lock a runtime's own writers do, nothing outside a runtime process ever
-/// writes `credentials.json`. `runtime-home.ts` spells this as a local
-/// `const CREDENTIALS_LOCK_FILE = 'credentials.lock'` for the same reason;
-/// this mirrors that local literal rather than inventing a contract entry
-/// for a name only this crate and its TypeScript counterpart ever read.
+/// writes `credentials.json`. The name still may not change: an older
+/// TypeScript runtime sharing this home takes `credentials.lock` too.
 pub const CREDENTIALS_LOCK_FILE_NAME: &str = "credentials.lock";
 
-/// The mode `credentials.json` is created with on Unix, mirroring
-/// `runtime-home.ts`'s `OWNER_ONLY`. Applied at `open(2)` via
+/// The mode `credentials.json` is created with on Unix. Applied at `open(2)` via
 /// [`atomic::write_new_file`], never `chmod`ed on afterwards — see that
 /// function's doc comment for why a post-create `chmod` leaves a window
 /// this does not.
 const OWNER_ONLY_MODE: u32 = 0o600;
 
-/// The only `credentials.json` shape this build reads or writes, mirroring
-/// `runtime-home.ts`'s own `CREDENTIALS_SCHEMA_VERSION`. A stored
+/// The only `credentials.json` shape this build reads or writes. A stored
 /// `schemaVersion` other than this is a build this one does not understand
 /// — see [`credentials_write_gate`].
 const CREDENTIALS_SCHEMA_VERSION: u32 = 1;
@@ -356,10 +351,9 @@ pub fn resolve_runtime_slot_for_current_exe(mango_home: &Path) -> RuntimeSlot {
 }
 
 /// `"provisioned"` when `executable_path` sits under `mango_home`'s runtime
-/// tree, `"bundled"` otherwise — mirroring `runtime-home.ts`'s
-/// `resolveRuntimeSource`, minus its third case: `"source-checkout"` there
-/// means "this process is Bun itself, interpreting `cli.ts` directly",
-/// which a compiled binary has no equivalent of.
+/// tree, `"bundled"` otherwise. The schema's third value,
+/// `"source-checkout"`, meant a runtime interpreted from source by Bun; a
+/// compiled binary never answers it, but an older `runtime.json` may hold it.
 ///
 /// # Example
 /// ```
@@ -486,10 +480,8 @@ impl std::error::Error for SlotFileError {
 
 /// What was on disk at `path`, or why it could not be trusted.
 ///
-/// Mirrors the `{ stored, error }` half of `RuntimeSlotState` in
-/// `runtime-home.ts` (the `config` field — the fully-resolved,
-/// default-filled shape — is the consent-policy half this crate does not
-/// build; see the module docs).
+/// The fully-resolved, default-filled shape is not here: that is consent
+/// policy, built by [`crate::consent::config`].
 #[derive(Debug, Default)]
 pub struct SlotFileState {
     /// The file exactly as stored and schema-checked, or `None` when there
@@ -556,8 +548,7 @@ fn read_raw_document(path: &Path) -> RawDocument {
 /// else is: a permissions failure, a directory sitting where the file
 /// belongs, malformed JSON, or a value the schema refuses. Every one of
 /// those travels on [`SlotFileState::error`] rather than merging over a
-/// default or rewriting the file, matching `readRuntimeSlotState` in
-/// `runtime-home.ts`.
+/// default or rewriting the file.
 fn read_schema_checked(path: &Path, document: RuntimeHomeDocument) -> SlotFileState {
     schema_checked(path, document, read_raw_document(path))
 }
@@ -625,9 +616,8 @@ pub fn read_runtime_slot_credentials(slot: RuntimeSlot, mango_home: &Path) -> Sl
 /// judgement [`write_runtime_slot_credentials`] makes before it would
 /// replace the file. A reader that finds no token must tell this apart
 /// from a genuine absence: only an operator can decide the file is safe
-/// to discard. Mirrors the `refused` kind of `runtime-home.ts`'s
-/// `readRuntimeSlotCredentialsState`. The message names the path and the
-/// reason, never a stored value.
+/// to discard. The message names the path and the reason, never a stored
+/// value.
 ///
 /// # Example
 ///
@@ -660,10 +650,9 @@ pub enum WriteError {
     Io(std::io::Error),
     /// [`write_runtime_slot_credentials`] refused to touch the existing
     /// file: it could not be read at all, or it names a `schemaVersion`
-    /// this build does not speak. The file is untouched — mirrors
-    /// `RuntimeCredentialsRefusedError` in `runtime-home.ts`. Never
+    /// this build does not speak. The file is untouched. Never
     /// returned by [`write_runtime_slot_config`]: an unusable
-    /// `runtime.json` is still replaced, matching the TypeScript side.
+    /// `runtime.json` is still replaced.
     Refused {
         /// The file this write refused to replace.
         path: PathBuf,
@@ -706,12 +695,9 @@ impl std::error::Error for WriteError {
 pub struct WriteOutcome {
     /// Set when the previous file was present but unusable (not the schema,
     /// not JSON, not readable) and this write replaced it outright rather
-    /// than merging on top of it — the one case `runtime-home.ts`'s own
-    /// `readStoredRuntimeSlotConfig` handles the same way but never reports:
-    /// its comment says "a file this process cannot parse is one this write
-    /// replaces", and the caller never learns that happened. This field is
-    /// the difference: the replacement still happens (refusing to write
-    /// would leave the slot permanently stuck), but it is never silent.
+    /// than merging on top of it. Refusing to write would leave the slot
+    /// permanently stuck, so the replacement happens, and this field lets
+    /// the caller say so.
     ///
     /// For `credentials.json` this can now only ever be
     /// [`SlotFileError::Malformed`] or a [`SlotFileError::SchemaInvalid`]
@@ -722,8 +708,7 @@ pub struct WriteOutcome {
 }
 
 /// Reads `path` as an object (or starts a fresh one, when absent or
-/// unusable), applies `update` (a key set to `None` is removed — the merge
-/// equivalent of `runtime-home.ts`'s `stripUndefined`), stamps every pair
+/// unusable), applies `update` (a key set to `None` is removed), stamps every pair
 /// in `fixed`, validates the result, and publishes it atomically.
 ///
 /// `mode` is threaded straight through to [`atomic::write_new_file`] so a
@@ -798,27 +783,18 @@ fn merge_write_from_state(
 /// The file's `schemaVersion`, but only when it is a number this build does
 /// not speak. `None` for everything else — a document whose only problem is
 /// a wrong-shaped token, a document with no `schemaVersion` at all, and a
-/// document that is not an object — mirroring
-/// `unsupportedCredentialsSchemaVersion` in `runtime-home.ts` exactly: that
-/// function reads `typeof version === 'number'`, which JSON's single
-/// number type makes `as_f64` the faithful Rust equivalent of, rather than
-/// `as_u64`/`as_i64`, either of which would call a fractional or negative
-/// `schemaVersion` "not a number".
+/// document that is not an object. Read with `as_f64` because
+/// `as_u64`/`as_i64` would call a fractional `schemaVersion` "not a number"
+/// and let a write replace a file this build does not understand.
 fn unsupported_credentials_schema_version(parsed: &Value) -> Option<f64> {
     let version = parsed.as_object()?.get("schemaVersion")?.as_f64()?;
     (version != f64::from(CREDENTIALS_SCHEMA_VERSION)).then_some(version)
 }
 
-/// Inspects `path` before a credentials write touches it, mirroring the
-/// `refused` half of `readRuntimeSlotCredentialsState` in
-/// `runtime-home.ts`. The single read this and the eventual merge both
-/// need — `runtime-home.ts` reads `credentials.json` through two separate
-/// functions for a different reason (`readRuntimeSlotCredentialsState` and
-/// the merge inside `writeCredentials` answer genuinely separate
-/// questions there), but on the Rust side both questions are answered from
-/// this one read: a second, independent read here would let the file
-/// change underneath the decision this makes, between this call and the
-/// merge that trusts it.
+/// Inspects `path` before a credentials write touches it, and returns the
+/// state the eventual merge works from. Both use this one read: a second,
+/// independent read would let the file change between the decision this
+/// makes and the merge that trusts it.
 ///
 /// # Errors
 /// The message for [`WriteError::Refused`], when this process cannot see what
@@ -888,17 +864,14 @@ pub fn write_runtime_slot_credentials(
     write_runtime_slot_credentials_with(slot, mango_home, update, owner_only::restrict_to_owner)
 }
 
-/// Generates a fresh `serveToken` credential and stores it, mirroring
-/// `runtime-home.ts`'s `bootstrapServeToken`: 32 bytes from the operating
-/// system's CSPRNG, base64url-encoded (matching Node's
-/// `Buffer#toString('base64url')` — unpadded, `+`/`/` replaced by `-`/`_`),
+/// Generates a fresh `serveToken` credential and stores it: 32 bytes from
+/// the operating system's CSPRNG, base64url-encoded without padding,
 /// written through [`write_runtime_slot_credentials`] so it gets the exact
 /// same owner-only handling any other credential does.
 ///
 /// Called once, the moment `serve` finds no token anywhere else to use — see
 /// `crate::cli`'s token resolution — never regenerated on top of an existing
-/// one, the same way `resolveServeToken` only reaches this after every other
-/// source came back empty.
+/// one.
 ///
 /// # Errors
 /// See [`WriteError`].
@@ -955,9 +928,9 @@ fn write_runtime_slot_credentials_with(
         })?;
         // `Some(OWNER_ONLY_MODE)`, not `None`: opened owner-only at creation
         // (see `merge_write`'s doc comment), with `restrict` below as the
-        // belt-and-braces re-assertion `runtime-home.ts` also runs after
-        // every write — and the only mechanism at all on Windows, where a
-        // Unix file mode does nothing.
+        // belt-and-braces re-assertion after every write. A Unix file mode
+        // does nothing on Windows, where the ACL rewrite is the only
+        // mechanism.
         let outcome = merge_write_from_state(
             &path,
             RuntimeHomeDocument::Credentials,

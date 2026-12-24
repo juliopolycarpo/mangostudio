@@ -1,26 +1,25 @@
-//! The runtime-home lock protocol, reimplemented bit for bit from
-//! `apps/runtime/src/runtime-home.ts`'s `withSlotLock` — not an OS lock.
+//! The runtime-home lock protocol: a pid file, not an OS lock.
 //!
-//! A TypeScript runtime and a Rust runtime can run concurrently against the
-//! same `MANGO_HOME`, and neither an OS mandatory lock nor an OS advisory
-//! lock lets them serialise against each other:
+//! This process is not the only writer of a slot. The hub provisions a WSL
+//! distribution with a POSIX shell script that takes `runtime.lock`
+//! (`apps/api/src/modules/environments/domain/wsl-runtime-release.ts`), and
+//! an older install's TypeScript runtime can still run against the same
+//! `MANGO_HOME`. No OS lock serialises against either of them:
 //!
 //! - Windows' `LockFileEx` (what `std::fs::File::lock` calls) takes a
-//!   **mandatory** range lock. While this process held it, the TypeScript
-//!   side's `readFile()` of the lock body would fail with a sharing
-//!   violation — which breaks *its* reclaim path, since that path starts by
-//!   reading `{ pid, host }` back out of the file.
-//! - Unix `flock`/`fcntl` is advisory, and `runtime-home.ts` never calls it
-//!   (it opens the file with Node's `'wx'` flag instead). A Rust `flock`
-//!   would be invisible to it and would prevent nothing.
+//!   **mandatory** range lock. While this process held it, another waiter's
+//!   read of the lock body would fail with a sharing violation — which
+//!   breaks *its* reclaim path, since that path starts by reading
+//!   `{ pid, host }` back out of the file.
+//! - Unix `flock`/`fcntl` is advisory, and neither of them calls it. A
+//!   `flock` here would be invisible to them and would prevent nothing.
 //!
-//! So both sides speak the same on-disk protocol instead: create the lock
+//! So every writer speaks the same on-disk protocol instead: create the lock
 //! file with `O_EXCL`/`CREATE_NEW`, write a JSON body naming the holder,
-//! delete it when done, and poll/reclaim exactly as documented below. Every
-//! constant in [`LockPolicy::default`] and every reclaim rule in
-//! `reclaim_if_abandoned` is copied from `runtime-home.ts`, not chosen
-//! independently — a value picked separately here would make one side
-//! reclaim a lock the other still considers live.
+//! delete it when done, and poll/reclaim exactly as documented below. The
+//! constants in [`LockPolicy::default`] and the reclaim rules in
+//! `reclaim_if_abandoned` are the ones older installs use: changing one here
+//! would make one side reclaim a lock the other still considers live.
 //!
 //! The one OS lock here, `ReclaimGuard`, sits on a sidecar file: it only
 //! orders the waiters that reclaim, and no holder depends on it.
@@ -40,10 +39,8 @@ mod platform;
 
 /// Poll/timeout/stale tunables for [`with_slot_lock`].
 ///
-/// [`LockPolicy::default`] is the protocol every writer — Rust or
-/// TypeScript — must run with against a shared `MANGO_HOME`: 25ms poll,
-/// 5s timeout, 60s stale floor, taken verbatim from `runtime-home.ts`'s
-/// `SLOT_LOCK_POLL_MS`, `SLOT_LOCK_TIMEOUT_MS`, `SLOT_LOCK_STALE_MS`. A
+/// [`LockPolicy::default`] is the policy older installs run with against a
+/// shared `MANGO_HOME`: 25ms poll, 5s timeout, 60s stale floor. A
 /// caller may override it for a test; production code has no reason to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LockPolicy {
@@ -427,18 +424,15 @@ fn reclaim_guard_path(lock_path: &Path) -> Option<PathBuf> {
 /// foreign host: every holder does one small write, so a lock that has
 /// survived far longer than any of them could is a leftover.
 ///
-/// Age is **not** consulted once a lock is `owned_here`, matching
-/// `reclaimAbandonedLock` in `runtime-home.ts` exactly (`ownedHere ?
-/// !isProcessAlive(pid) : age > SLOT_LOCK_STALE_MS`, not both). A same-host
+/// Age is **not** consulted once a lock is `owned_here`. A same-host
 /// lock whose recorded pid is recycled by an unrelated long-lived process
-/// stays wedged past `stale_after` on both sides — a known, shared gap in
-/// this protocol, not one this crate can close alone.
+/// stays wedged past `stale_after` — a known gap in this protocol. Older
+/// installs follow the same rule, so this crate cannot close it alone.
 ///
-/// Hostnames are compared case-insensitively, unlike `runtime-home.ts`'s
-/// exact `===`: this crate's own `GetComputerNameExW`/`gethostname` call is
-/// not guaranteed to agree on casing with Node's `os.hostname()` for the
-/// same machine, and only *this* side needs the extra care — a Rust holder
-/// reading its own lock back always matches itself exactly.
+/// Hostnames are compared case-insensitively: another writer records what
+/// Node's `os.hostname()` or `uname -n` answers, which is not guaranteed to
+/// agree on casing with this crate's own `GetComputerNameExW`/`gethostname`
+/// call for the same machine.
 ///
 /// A waiter that finds the owner gone takes [`ReclaimGuard`], asks again, and
 /// keeps the guard through the unlink. Without it, waiter B can read the dead
@@ -468,8 +462,7 @@ fn reclaim_after(path: &Path, policy: &LockPolicy, before_unlink: impl FnOnce())
     // `true` here is what tells `with_slot_lock` to retry `create_lock_file`
     // immediately, with no deadline check and no sleep in between — correct
     // only when the path really is clear. `NotFound` means another waiter's
-    // own reclaim already won the race (mirroring `reclaimAbandonedLock`'s
-    // swallowed-`ENOENT` intent), so the file is gone either way and a
+    // own reclaim already won the race, so the file is gone either way and a
     // retry is exactly right. Any other error — a read-only directory, a
     // Windows handle still open on the file — means the stale file is
     // still sitting there: reporting `true` anyway would send the caller
@@ -604,9 +597,8 @@ mod tests {
 
     #[test]
     fn the_default_policy_matches_the_shared_protocol_constants() {
-        // The regression this test guards: a value changed here without
-        // changing `runtime-home.ts` (or vice versa) makes one side reclaim
-        // a lock the other still considers live.
+        // Older installs share the home with these exact values. A changed
+        // one makes one side reclaim a lock the other still considers live.
         let policy = LockPolicy::default();
         assert_eq!(policy.poll_interval, Duration::from_millis(25));
         assert_eq!(policy.timeout, Duration::from_secs(5));
@@ -970,8 +962,8 @@ mod tests {
         let dir = scratch_dir("empty-body");
         let lock = dir.join("runtime.lock");
         create_lock_file(&lock).unwrap();
-        // No body written yet — the window `runtime-home.ts` calls out
-        // between `open()` and the holder's first write.
+        // No body written yet — the window between a holder's create and
+        // its first write.
 
         let policy = LockPolicy {
             poll_interval: Duration::from_millis(5),

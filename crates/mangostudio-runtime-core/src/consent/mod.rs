@@ -1,8 +1,9 @@
 //! What `runtime.json` grants, and the real [`crate::ports::authorization::Authorization`]
 //! built on it.
 //!
-//! Mirrors `apps/runtime/src/consent-source.ts` and the consent half of
-//! `apps/shared/src/runtime-home/consent.ts`:
+//! The presets and defaults are the ones the hub resolves with
+//! (`apps/shared/src/runtime-home/consent.ts`), so both ends read one
+//! `runtime.json` the same way:
 //!
 //! - [`presets`] — the `full`/`readonly`/`none` capability sets, and reading
 //!   a stored `allow` back into a profile name.
@@ -14,8 +15,7 @@
 //!   from disk rather than from a named fake.
 //! - [`invocation`] — consent for `stdio`/`serve`/`connect`, the entry
 //!   points a person or a hub starts directly rather than answering ahead of
-//!   time with `setup`. Mirrors `runtime-home.ts`'s `consentByInvocation` and
-//!   `cli.ts`'s `stdioConsent`.
+//!   time with `setup`.
 //! - `read` — the bounded, tri-state consent read (granted, denied, or
 //!   unknown) the live-resource watchers and launch checks share.
 //! - `stop_only` — the methods that only end or detach something already running, which
