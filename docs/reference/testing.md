@@ -138,6 +138,9 @@ test asserts; otherwise take the floor.
 > `1.4.2`: a 6s test still times out at 5000ms under both, and passes under
 > `--timeout 20000`).
 
+The frontend setup also raises Testing Library's limit for `findBy*` and `waitFor`
+from 1s to 5s, for the same reason.
+
 Raising the floor is not a substitute for fixing a slow test. Prefer removing the
 cost — replay migrations against `:memory:` rather than a temp-dir SQLite file,
 and reach for a real filesystem only when the test is about the filesystem.
