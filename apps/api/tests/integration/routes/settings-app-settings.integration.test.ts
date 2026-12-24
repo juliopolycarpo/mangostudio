@@ -9,6 +9,7 @@ import {
 } from '@mangostudio/shared/app-settings';
 import { ApiErrorResponseSchema } from '@mangostudio/shared/errors';
 import { DEFAULT_ONBOARDING_STATE } from '@mangostudio/shared/onboarding';
+import { fixtures } from '@mangostudio/shared/test-utils';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
@@ -598,6 +599,64 @@ describe('settings app settings conflict response', () => {
   });
 });
 
+describe('settings app settings retired disclosures', () => {
+  it('saves from a tab that still sends them and removes them from the stored row', async () => {
+    const user = makeTestIdentity('retired-disclosures', 'Retired Disclosures');
+    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
+    restoreAuth = restore;
+    const disclosures = {
+      cursor: { version: 1, acceptedAt: 1, capabilitiesFingerprint: 'fingerprint' },
+    };
+    await getDb()
+      .insertInto('user_app_settings')
+      .values({
+        id: fixtures.uuid(),
+        userId: user.id,
+        settingsJson: JSON.stringify({
+          externalAgentSettings: {
+            disclosures,
+            workspaceTrust: [],
+            defaults: { codex: { model: 'gpt-5-codex' } },
+          },
+        }),
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .execute();
+
+    const read = await app.handle(new Request('http://localhost/settings/app'));
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as AppSettings).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { codex: { model: 'gpt-5-codex' } },
+    });
+
+    const saved = await app.handle(
+      new Request('http://localhost/settings/app', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          externalAgentSettings: {
+            disclosures,
+            workspaceTrust: [],
+            defaults: { cursor: { model: 'auto' } },
+          },
+        }),
+      })
+    );
+    expect(saved.status).toBe(200);
+    const row = await getDb()
+      .selectFrom('user_app_settings')
+      .select('settingsJson')
+      .where('userId', '=', user.id)
+      .executeTakeFirstOrThrow();
+    expect((JSON.parse(row.settingsJson) as AppSettings).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { cursor: { model: 'auto' } },
+    });
+  });
+});
+
 describe('settings app settings server-owned workspace trust', () => {
   const putBody = (app: { handle: (request: Request) => Promise<Response> }, body: unknown) =>
     app.handle(
@@ -657,7 +716,7 @@ describe('settings app settings server-owned workspace trust', () => {
     restoreAuth = restore;
 
     await putBody(app, {
-      externalAgentSettings: { disclosures: {}, workspaceTrust: [] },
+      externalAgentSettings: { workspaceTrust: [] },
     });
 
     expect(await grantedPaths(user.id)).toEqual(['/work/kept']);
@@ -670,7 +729,6 @@ describe('settings app settings server-owned workspace trust', () => {
 
     const withoutField = await putBody(app, {
       externalAgentSettings: {
-        disclosures: {},
         defaults: { cursor: { model: 'auto' } },
       },
     });
@@ -693,7 +751,6 @@ describe('settings app settings server-owned workspace trust', () => {
 
     await putBody(app, {
       externalAgentSettings: {
-        disclosures: {},
         workspaceTrust: [
           {
             targetId: 'cursor',

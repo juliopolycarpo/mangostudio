@@ -201,11 +201,11 @@ describe('preserveServerOwnedSettings', () => {
     acceptedAt: 5,
   };
   const forgedGrant = { ...storedGrant, workspacePath: '/etc/forged', version: 999 };
-  const stored = { externalAgentSettings: { disclosures: {}, workspaceTrust: [storedGrant] } };
+  const stored = { externalAgentSettings: { workspaceTrust: [storedGrant] } };
 
   it('replaces a client-supplied workspaceTrust with the stored one', () => {
     const safe = preserveServerOwnedSettings(stored, {
-      externalAgentSettings: { disclosures: {}, workspaceTrust: [forgedGrant] },
+      externalAgentSettings: { workspaceTrust: [forgedGrant] },
     } as AppSettingsPutBody);
 
     expect(safe.externalAgentSettings?.workspaceTrust).toEqual([storedGrant]);
@@ -213,7 +213,7 @@ describe('preserveServerOwnedSettings', () => {
 
   it('keeps the grants when the client sends an empty list', () => {
     const safe = preserveServerOwnedSettings(stored, {
-      externalAgentSettings: { disclosures: {}, workspaceTrust: [] },
+      externalAgentSettings: { workspaceTrust: [] },
     } as AppSettingsPutBody);
 
     expect(safe.externalAgentSettings?.workspaceTrust).toEqual([storedGrant]);
@@ -221,7 +221,7 @@ describe('preserveServerOwnedSettings', () => {
 
   it('fills the stored grants in when the client omits the field', () => {
     const safe = preserveServerOwnedSettings(stored, {
-      externalAgentSettings: { disclosures: {} },
+      externalAgentSettings: {},
     } as AppSettingsPutBody);
 
     expect(safe.externalAgentSettings?.workspaceTrust).toEqual([storedGrant]);
@@ -229,7 +229,7 @@ describe('preserveServerOwnedSettings', () => {
 
   it('leaves the rest of the subtree to the client', () => {
     const safe = preserveServerOwnedSettings(stored, {
-      externalAgentSettings: { disclosures: {}, defaults: { cursor: { model: 'auto' } } },
+      externalAgentSettings: { defaults: { cursor: { model: 'auto' } } },
     } as AppSettingsPutBody);
 
     expect(safe.externalAgentSettings?.defaults).toEqual({ cursor: { model: 'auto' } });
@@ -245,7 +245,7 @@ describe('preserveServerOwnedSettings', () => {
     const merged = mergeAppSettingsPatch(
       undefined,
       preserveServerOwnedSettings(undefined, {
-        externalAgentSettings: { disclosures: {}, workspaceTrust: [forgedGrant] },
+        externalAgentSettings: { workspaceTrust: [forgedGrant] },
       } as AppSettingsPutBody)
     );
 
