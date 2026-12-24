@@ -66,28 +66,17 @@ const loadPreparedRuntime = createOpenAIClientRuntimeLoader(
 
 const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
-    await secretService.syncConfigFileConnectors(userId);
-    const rows = await secretService.listMeta('openai-compatible', userId);
-
-    const seenBaseUrls = new Map<string, string>();
-
-    for (const row of rows) {
-      if (!row.configured) continue;
-      if (!row.baseUrl) continue;
-      const baseUrl = row.baseUrl;
-      if (seenBaseUrls.has(baseUrl)) continue;
-
-      const apiKey = await secretService.resolveSecretValue(row);
-      if (apiKey) {
-        seenBaseUrls.set(baseUrl, apiKey);
-      }
-    }
-
+    const endpoints = (await secretService.listUsableConnectors(userId)).flatMap(
+      ({ name, apiKey, baseUrl }) => (baseUrl ? [{ name, apiKey, baseUrl }] : [])
+    );
     return listModelsFromSources(
-      Array.from(seenBaseUrls),
-      ([baseUrl, apiKey]) => listEndpointModels(baseUrl, apiKey),
-      ([baseUrl], err) => {
-        console.warn(`[openai-compatible] Failed to list models for ${baseUrl}:`, err);
+      endpoints,
+      ({ baseUrl, apiKey }) => listEndpointModels(baseUrl, apiKey),
+      ({ name, baseUrl }, err) => {
+        console.warn(
+          `[openai-compatible] Failed to list models of connector "${name}" (${baseUrl}):`,
+          err
+        );
         return [];
       }
     );

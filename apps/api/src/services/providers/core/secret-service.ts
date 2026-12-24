@@ -170,9 +170,19 @@ export function isPlaceholderConfigSecretValue(value: string): boolean {
   );
 }
 
+/** A connector together with the key it resolves to. */
+export type UsableConnector = SecretMetadataRow & { apiKey: string };
+
 /** Return type for createProviderSecretService. */
 export interface ProviderSecretServiceInstance {
   resolveApiKey(userId: string, requestedModel?: string): Promise<string>;
+  /**
+   * Every configured connector that has a key, for work that covers all of them
+   * such as listing models. Connectors that would send the same request (same key,
+   * endpoint and account) are returned once. Rejects with
+   * {@link ProviderApiKeyMissingError} when there is none.
+   */
+  listUsableConnectors(userId: string): Promise<UsableConnector[]>;
   syncConfigFileConnectors(userId: string): Promise<void>;
   listMeta: (provider: string, userId: string) => Promise<SecretMetadataRow[]>;
   resolveSecretValue: (connector: SecretMetadataRow) => Promise<string | null>;
@@ -354,6 +364,20 @@ export function createProviderSecretService(
       }
 
       throw new ProviderApiKeyMissingError(config.provider);
+    },
+
+    async listUsableConnectors(userId: string): Promise<UsableConnector[]> {
+      await syncConfigFileConnectors(userId);
+      const rows = (await listMeta(config.provider, userId)).filter((row) => row.configured);
+      const connectors = new Map<string, UsableConnector>();
+      for (const row of rows) {
+        const apiKey = await resolveSecretValue(row);
+        if (!apiKey) continue;
+        const request = JSON.stringify([apiKey, row.baseUrl, row.organizationId, row.projectId]);
+        if (!connectors.has(request)) connectors.set(request, { ...row, apiKey });
+      }
+      if (connectors.size === 0) throw new ProviderApiKeyMissingError(config.provider);
+      return [...connectors.values()];
     },
 
     syncConfigFileConnectors,

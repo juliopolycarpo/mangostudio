@@ -433,44 +433,7 @@ describe('openai-compatible chat-completions-stream token accounting', () => {
   });
 });
 
-describe('openai-compatible listModels filtering', () => {
-  it('skips connectors without baseUrl', () => {
-    // Verify the filtering logic that listModelsWithCache uses
-    const rows: SecretMetadataRow[] = [
-      makeCompatRow({ id: 'no-url-list', baseUrl: null }),
-      makeCompatRow({ id: 'has-url-list', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'empty-url-list', baseUrl: '' }),
-    ];
-
-    const validRows = rows.filter((r) => r.configured && r.baseUrl);
-    expect(validRows).toHaveLength(1);
-    expect(validRows[0].id).toBe('has-url-list');
-  });
-
-  it('deduplicates by baseUrl (single API call per unique endpoint)', () => {
-    // Two connectors pointing to the same baseUrl should result in one entry
-    const rows: SecretMetadataRow[] = [
-      makeCompatRow({ id: 'dup-1', name: 'key-1', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'dup-2', name: 'key-2', baseUrl: OPENROUTER_BASE_URL }),
-      makeCompatRow({ id: 'unique', name: 'key-3', baseUrl: DEEPSEEK_BASE_URL }),
-    ];
-
-    // Replicate the deduplication logic from listModelsWithCache
-    const seenBaseUrls = new Map<string, string>();
-    for (const row of rows) {
-      if (!row.configured) continue;
-      if (!row.baseUrl) continue;
-      if (seenBaseUrls.has(row.baseUrl)) continue;
-      seenBaseUrls.set(row.baseUrl, row.id);
-    }
-
-    expect(seenBaseUrls.size).toBe(2);
-    expect(seenBaseUrls.has(OPENROUTER_BASE_URL)).toBe(true);
-    expect(seenBaseUrls.has(DEEPSEEK_BASE_URL)).toBe(true);
-    // The first row for OPENROUTER_BASE_URL wins
-    expect(seenBaseUrls.get(OPENROUTER_BASE_URL)).toBe('dup-1');
-  });
-
+describe('resolveCompatibleClientConfig', () => {
   it('does not resolve an unconfigured connector', async () => {
     await (expect(
       resolveCompatibleClientConfig([makeCompatRow({ configured: 0 })], () =>

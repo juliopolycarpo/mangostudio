@@ -76,6 +76,7 @@ const geminiSecretService = createProviderSecretService({
 });
 
 export const syncGeminiConfigFileConnectors = geminiSecretService.syncConfigFileConnectors;
+export const listUsableGeminiConnectors = geminiSecretService.listUsableConnectors;
 
 export async function getResolvedGeminiApiKey(
   userId: string,
