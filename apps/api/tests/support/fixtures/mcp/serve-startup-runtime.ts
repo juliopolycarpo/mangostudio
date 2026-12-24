@@ -1,13 +1,20 @@
 /** Native test executable: either exits before health or accepts a health request without answering. */
-import { writeFileSync } from 'node:fs';
+import { renameSync, writeFileSync } from 'node:fs';
 
 const { mode, journal } = JSON.parse(process.env.MANGOSTUDIO_RUNTIME_SERVE_TOKEN ?? '{}') as {
   mode: 'exit' | 'pending-health';
   journal: string;
 };
 const receipt = { pid: process.pid, mangoHome: process.env.MANGO_HOME, home: process.env.HOME };
+
+/** The test reads the journal, and ends this process, as soon as the name exists. */
+function publishReceipt(): void {
+  writeFileSync(`${journal}.partial`, JSON.stringify(receipt));
+  renameSync(`${journal}.partial`, journal);
+}
+
 if (mode === 'exit') {
-  writeFileSync(journal, JSON.stringify(receipt));
+  publishReceipt();
   console.error('NAMED_SERVE_STARTUP_EXIT');
   process.exit(17);
 }
@@ -19,7 +26,7 @@ Bun.serve({
   fetch(request) {
     if (new URL(request.url).pathname !== '/health')
       throw new Error(`Unexpected fixture URL: ${request.url}`);
-    writeFileSync(journal, JSON.stringify(receipt));
+    publishReceipt();
     return new Promise<Response>(() => {
       /* Deliberately accepts health without responding. */
     });

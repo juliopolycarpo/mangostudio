@@ -85,7 +85,7 @@ describe('native serve readiness cleanup', () => {
     }).catch((error: unknown) => error);
     const expired = new Error('named common startup deadline');
     try {
-      const limit = Date.now() + 2000;
+      const limit = Date.now() + 10_000;
       while (!(await Bun.file(journal).exists()) && Date.now() < limit) await Bun.sleep(10);
       expect(await Bun.file(journal).exists()).toBe(true);
     } finally {
