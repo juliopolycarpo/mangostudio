@@ -1852,7 +1852,7 @@ mod tests {
         let _guard = process_test_guard().await;
         let slots = hold_every_shell_slot().await;
         let deadline = Duration::from_secs(3);
-        let mut shell = request(PathBuf::from("/bin/true"))
+        let mut shell = ProcessRequest::new("/bin/sh", ["-c".to_string(), "exit 0".to_string()])
             .with_budget(ProcessBudget::new(deadline, 1_024, 1_024));
         shell.pool = ProcessPool::Shell;
         let start = tokio::spawn(DefaultProcessSpawner.start(
