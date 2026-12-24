@@ -24,6 +24,7 @@ import {
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
@@ -57,13 +58,7 @@ function getState(app: TestApp, chatId: string) {
 }
 
 function postJson(app: TestApp, path: string, body: unknown) {
-  return app.handle(
-    new Request(`http://localhost${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-  );
+  return app.handle(jsonRequest(path, 'POST', body));
 }
 
 async function repoKeyOf(app: TestApp, chatId: string): Promise<string> {
