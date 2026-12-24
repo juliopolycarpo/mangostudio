@@ -131,6 +131,20 @@ export const TerminalNoticeSchema = Type.Object(
 export type TerminalNotice = Static<typeof TerminalNoticeSchema>;
 
 /**
+ * Announces that the next `bytes` of `data` are scrollback an earlier viewer already rendered.
+ *
+ * Programs ask the terminal questions (cursor position, colours, device attributes) inside their
+ * output. The earlier viewer answered these, so a browser must not send the answers again: the
+ * shell would read them as typed text. A browser that predates this frame ignores it, and a hub
+ * that predates it never sends one.
+ */
+export const TerminalReplaySchema = Type.Object(
+  { bytes: Type.Integer({ minimum: 1 }) },
+  { additionalProperties: false }
+);
+export type TerminalReplay = Static<typeof TerminalReplaySchema>;
+
+/**
  * Why the runtime refused a `data` frame the browser sent, so the keystrokes
  * that went nowhere are not silent. `retryable` says whether typing again can
  * work: `consent_unconfirmed` is a slow consent read the hub already retried

@@ -39,8 +39,17 @@ nunca o recebe.
 
 O navegador conversa com `/api/terminal/:id`, uma rota WebSocket própria. `/api/ws` continua
 apenas para invalidações. Os frames são binários com um byte de tipo como prefixo: cliente
-`data`, `resize`, `ack`, `ping`; servidor `data`, `exit`, `notice`, `pong`, `error`. O codec vive em
+`data`, `resize`, `ack`, `ping`; servidor `data`, `exit`, `notice`, `pong`, `error`, `replay`. O codec vive em
 `@mangostudio/shared/terminal`.
+
+Um frame `replay` vem antes do scrollback que um visualizador anterior já desenhou e diz quantos
+bytes de `data` ele cobre. A saída pode conter perguntas ao terminal (posição do cursor, cores,
+atributos do dispositivo, aviso de foco), e o xterm.js responde a cada uma como entrada. Para os
+bytes repetidos o navegador descarta essas respostas, porque o shell as leria como texto digitado;
+as teclas sempre passam, e a saída depois do replay é respondida como de costume. Gravações na área
+de transferência também são ignoradas no replay. O primeiro visualizador de uma sessão não recebe
+esse frame, já que um shell pode estar esperando a resposta ao que perguntou antes de alguém se
+conectar. Uma pergunta feita sem nenhum visualizador conectado não é respondida depois.
 
 Um frame `error` informa um frame `data` que o runtime recusou: um `code` e se é `retryable`. O hub
 tenta de novo uma vez uma recusa transitória (leitura de consentimento que estourou o prazo),

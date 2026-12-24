@@ -56,6 +56,8 @@ export type TerminalSocketStatus =
 
 interface TerminalSocketCallbacks {
   readonly onData: (bytes: Uint8Array) => void;
+  /** The next `bytes` handed to `onData` were already rendered by an earlier viewer. */
+  readonly onReplay: (bytes: number) => void;
   readonly onExit: (exit: TerminalExit) => void;
   readonly onNotice: (notice: TerminalNotice) => void;
   /** The runtime refused input the user typed; the hub says whether typing again can work. */
@@ -103,7 +105,7 @@ function defaultResolveUrl(sessionId: string): string {
  *
  * @example
  * const socket = createTerminalSocket({
- *   sessionId, onData, onExit, onNotice, onConnected, onStatusChange,
+ *   sessionId, onData, onReplay, onExit, onNotice, onConnected, onStatusChange,
  * });
  * socket.send(new TextEncoder().encode('ls\n'));
  */
@@ -250,6 +252,9 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
       case 'data':
         options.onData(message.data);
         return;
+      case 'replay':
+        options.onReplay(message.replay.bytes);
+        return;
       case 'exit':
         options.onExit(message.exit);
         return;
@@ -354,7 +359,7 @@ export interface UseTerminalSocketResult {
  *
  * @example
  * const socket = useTerminalSocket({
- *   sessionId, onData, onExit, onNotice, onConnected,
+ *   sessionId, onData, onReplay, onExit, onNotice, onConnected,
  * });
  * socket.send(new TextEncoder().encode(keystroke));
  */
@@ -378,6 +383,7 @@ export function useTerminalSocket(options: UseTerminalSocketOptions): UseTermina
       onUnauthorized: callbacksRef.current.onUnauthorized,
       onStatusChange: setStatus,
       onData: (bytes) => callbacksRef.current.onData(bytes),
+      onReplay: (bytes) => callbacksRef.current.onReplay(bytes),
       onExit: (exit) => callbacksRef.current.onExit(exit),
       onNotice: (notice) => callbacksRef.current.onNotice(notice),
       onWriteError: (error) => callbacksRef.current.onWriteError(error),

@@ -17,6 +17,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatMessage } from '@/lib/i18n-format';
 
 import { createAckAccounting } from './ack-accounting';
+import { createReplayAnswers, type ReplayAnswers } from './replay-answers';
 import { clampTerminalSize } from './terminal-fit';
 import { buildTerminalTheme, fontSizePx } from './terminal-theme';
 import { attachWebglRenderer } from './terminal-webgl';
@@ -57,6 +58,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const replayAnswersRef = useRef<ReplayAnswers | null>(null);
 
   // Read through refs so the mount effect — which creates one `Terminal` for
   // this component's whole lifetime — never depends on props that change
@@ -74,6 +76,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       // The server replays scrollback on every attach; without this a
       // reconnect would show it appended after whatever was on screen.
       termRef.current?.reset();
+      replayAnswersRef.current?.expectReplay(0);
       // The mount-time fits ran while this socket was still `connecting`, and
       // a frame sent then is dropped rather than queued. This is the first
       // moment the PTY can be told the size the renderer is actually using —
@@ -85,10 +88,9 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       if (term && fitAddon) fitAndResize(term, fitAddon, socketRef.current);
     },
     onData: (bytes) => {
-      const term = termRef.current;
-      if (!term) return;
-      term.write(bytes, () => ackAccountingRef.current?.add(bytes.byteLength));
+      replayAnswersRef.current?.write(bytes, () => ackAccountingRef.current?.add(bytes.byteLength));
     },
+    onReplay: (bytes) => replayAnswersRef.current?.expectReplay(bytes),
     onExit: (exit) => {
       exitRenderedRef.current = true;
       const term = termRef.current;
@@ -107,6 +109,8 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     onNotice: (notice: TerminalNotice) => {
       const term = termRef.current;
       if (!term) return;
+      // The hub discarded queued frames, so how much of a replay is still to come is unknown.
+      if (notice.kind === 'queue_overflow') replayAnswersRef.current?.expectReplay(0);
       writeDimLine(term, noticeMessage(tRef.current, notice));
     },
     onWriteError: (error: TerminalWriteError) => {
@@ -170,6 +174,8 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
     term.loadAddon(new ClipboardAddon());
+    // After the addons: xterm asks the latest handler of a sequence first.
+    const replayAnswers = createReplayAnswers(term);
 
     term.open(container);
 
@@ -181,8 +187,12 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
 
     termRef.current = term;
     fitAddonRef.current = fitAddon;
+    replayAnswersRef.current = replayAnswers;
 
-    term.onData((data) => socketRef.current.send(keystrokeEncoder.encode(data)));
+    term.onData((data) => {
+      if (replayAnswers.isAnswering()) return;
+      socketRef.current.send(keystrokeEncoder.encode(data));
+    });
 
     fitAndResize(term, fitAddon, socketRef.current);
     // JetBrains Mono is self-hosted; a mount before it finishes loading
@@ -207,6 +217,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       term.dispose();
       termRef.current = null;
       fitAddonRef.current = null;
+      replayAnswersRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Theme and font size update in the effects below without remounting.
   }, []);
