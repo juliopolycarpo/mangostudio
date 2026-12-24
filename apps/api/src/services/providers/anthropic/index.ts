@@ -9,7 +9,7 @@ import { isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
 import { appendAttachmentFallbackNotes } from '../core/attachment-content';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { withAbortTimeout } from '../core/probe-timeout';
 import { createProviderLifecycle } from '../core/provider-lifecycle';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
@@ -100,56 +100,58 @@ function buildMessages(req: TextGenerationRequest): Anthropic.MessageCreateParam
 
 const listModelsWithCache = withModelCache(
   async (userId: string): Promise<ModelInfo[]> => {
-    const apiKey = await secretService.resolveApiKey(userId);
-    const client = createAnthropicClient(apiKey);
-
-    try {
-      const models: ModelInfo[] = [];
-
-      const modelPage = await withAbortTimeout(
-        (signal) => client.models.list({ limit: 100 }, { signal }),
-        'Anthropic model listing timed out.',
-        undefined,
-        () =>
-          recordProviderProbeTimeout({
-            provider: 'anthropic',
-            operation: 'model-list',
-            message: 'Anthropic model listing timed out.',
-          })
-      );
-
-      for await (const model of modelPage) {
-        recordReportedContextLimit(model.id, model.max_input_tokens);
-        models.push({
-          modelId: model.id,
-          displayName: model.display_name || model.id,
-          provider: 'anthropic',
-          inputTokenLimit: getAnthropicContextLimit(model.id),
-          capabilities: {
-            text: true,
-            image: false,
-            streaming: true,
-            reasoning: isReasoningModel(model.id),
-            tools: true,
-            statefulContinuation: false,
-            promptCaching: true,
-            parallelToolCalls: false,
-            reasoningWithTools: isReasoningModel(model.id),
-            structuredOutput: false,
-          },
-        });
+    const models = await listModelsFromSources(
+      await secretService.listUsableConnectors(userId),
+      ({ apiKey }) => listKeyModels(apiKey),
+      ({ name }, err) => {
+        console.warn(`[anthropic] Failed to list models of connector "${name}":`, err);
+        return [];
       }
-
-      return models.length > 0
-        ? models.sort((a, b) => a.displayName.localeCompare(b.displayName))
-        : FALLBACK_MODELS;
-    } catch (err) {
-      console.warn('[anthropic] Failed to list models dynamically:', err);
-      throw err;
-    }
+    );
+    return models.length > 0 ? models : FALLBACK_MODELS;
   },
   { ttl: 3_600_000, fallback: FALLBACK_MODELS }
 );
+
+async function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
+  const client = createAnthropicClient(apiKey);
+  const models: ModelInfo[] = [];
+
+  const modelPage = await withAbortTimeout(
+    (signal) => client.models.list({ limit: 100 }, { signal }),
+    'Anthropic model listing timed out.',
+    undefined,
+    () =>
+      recordProviderProbeTimeout({
+        provider: 'anthropic',
+        operation: 'model-list',
+        message: 'Anthropic model listing timed out.',
+      })
+  );
+
+  for await (const model of modelPage) {
+    recordReportedContextLimit(model.id, model.max_input_tokens);
+    models.push({
+      modelId: model.id,
+      displayName: model.display_name || model.id,
+      provider: 'anthropic',
+      inputTokenLimit: getAnthropicContextLimit(model.id),
+      capabilities: {
+        text: true,
+        image: false,
+        streaming: true,
+        reasoning: isReasoningModel(model.id),
+        tools: true,
+        statefulContinuation: false,
+        promptCaching: true,
+        parallelToolCalls: false,
+        reasoningWithTools: isReasoningModel(model.id),
+        structuredOutput: false,
+      },
+    });
+  }
+  return models;
+}
 
 interface PreparedAnthropicRuntime {
   readonly apiKey: string;

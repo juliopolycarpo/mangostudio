@@ -58,7 +58,7 @@ export async function listModelsFromSources<S>(
 export interface ModelCacheOptions<T> {
   /** Time-to-live in milliseconds before the cache is considered stale. */
   ttl: number;
-  /** Value returned when fetchFn throws and no prior cache entry exists. */
+  /** Value returned when fetchFn throws and neither it nor an earlier listing has a model. */
   fallback: T[];
   /** Injected clock (useful in tests). */
   now?: () => number;
@@ -127,11 +127,12 @@ export function withModelCache<T extends { modelId: string }>(
         if (error instanceof ProviderApiKeyMissingError) {
           return store(stale ?? opts.fallback, 0, false);
         }
-        const models =
+        const partial =
           error instanceof IncompleteModelListError
-            ? mergeModels((error as IncompleteModelListError<T>).models, stale ?? [])
-            : (stale ?? opts.fallback);
-        return store(models, MODEL_LIST_RETRY_MS, true);
+            ? (error as IncompleteModelListError<T>).models
+            : [];
+        const models = mergeModels(partial, stale ?? []);
+        return store(models.length > 0 ? models : opts.fallback, MODEL_LIST_RETRY_MS, true);
       }
     };
 

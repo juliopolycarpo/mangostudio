@@ -5,12 +5,12 @@
 import type { Model } from '@google/genai/web';
 import { isImageModelId, isReasoningModel } from '@mangostudio/shared/utils/model-detection';
 
-import { withModelCache } from '../core/model-cache';
+import { listModelsFromSources, withModelCache } from '../core/model-cache';
 import { withPromiseTimeout } from '../core/probe-timeout';
 import { recordProviderProbeTimeout } from '../core/provider-observability';
 import type { ModelInfo } from '../types';
 import { createGeminiClient } from './client';
-import { getResolvedGeminiApiKey } from './secret';
+import { listUsableGeminiConnectors } from './secret';
 
 /** Maps a listed Gemini model. // Usage: const info = toGeminiModelInfo(model); */
 export function toGeminiModelInfo(model: Model): ModelInfo {
@@ -46,26 +46,35 @@ export function toGeminiModelInfo(model: Model): ModelInfo {
 }
 
 export const listModelsWithCache = withModelCache(
-  async (userId: string): Promise<ModelInfo[]> => {
-    const client = createGeminiClient(await getResolvedGeminiApiKey(userId));
-    const models = await withPromiseTimeout(
-      async () => {
-        const listed: ModelInfo[] = [];
-        for await (const model of await client.models.list()) {
-          listed.push(toGeminiModelInfo(model));
-        }
-        return listed;
-      },
-      'Gemini model listing timed out.',
-      undefined,
-      () =>
-        recordProviderProbeTimeout({
-          provider: 'gemini',
-          operation: 'model-list',
-          message: 'Gemini model listing timed out.',
-        })
-    );
-    return models.sort((a, b) => a.displayName.localeCompare(b.displayName));
-  },
+  async (userId: string): Promise<ModelInfo[]> =>
+    listModelsFromSources(
+      await listUsableGeminiConnectors(userId),
+      ({ apiKey }) => listKeyModels(apiKey),
+      ({ name }, err) => {
+        console.warn(`[gemini] Failed to list models of connector "${name}":`, err);
+        return [];
+      }
+    ),
   { ttl: 3_600_000, fallback: [] }
 );
+
+function listKeyModels(apiKey: string): Promise<ModelInfo[]> {
+  const client = createGeminiClient(apiKey);
+  return withPromiseTimeout(
+    async () => {
+      const listed: ModelInfo[] = [];
+      for await (const model of await client.models.list()) {
+        listed.push(toGeminiModelInfo(model));
+      }
+      return listed;
+    },
+    'Gemini model listing timed out.',
+    undefined,
+    () =>
+      recordProviderProbeTimeout({
+        provider: 'gemini',
+        operation: 'model-list',
+        message: 'Gemini model listing timed out.',
+      })
+  );
+}
