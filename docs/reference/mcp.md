@@ -94,6 +94,10 @@ fresh review.
 Legacy public env credentials are exported as unresolved secret names, and URL userinfo is
 converted to an unresolved `Authorization` header. Credential-shaped URL query parameters
 cannot be represented safely and must be moved to write-only headers before export/import.
+Export also refuses a stdio server with a credential in its arguments (`--api-key=…`,
+`--token …`, `--header "Authorization: …"`, a URL with a credential) and names the server and
+the argument; move the value to `secretEnv`. A secret that is a bare positional argument or part
+of a JSON argument is not recognized.
 
 The portability endpoints are `POST /mcp/servers/portability/export`,
 `POST /mcp/servers/portability/import/preview`, and

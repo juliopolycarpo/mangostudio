@@ -39,7 +39,11 @@ import {
   insertMcpServerRow,
   listMcpServerRows,
 } from '../infrastructure/mcp-server-repository';
-import { analyzeMcpHttpUrl, looksCredentialShaped } from './mcp-credential-policy';
+import {
+  analyzeMcpHttpUrl,
+  findCredentialArguments,
+  looksCredentialShaped,
+} from './mcp-credential-policy';
 import { type ParsedImportEntry, parseMcpImportSource } from './mcp-import-parser';
 import { loadMcpImportSource } from './mcp-import-service';
 import {
@@ -106,6 +110,7 @@ export async function exportMcpServers(
   const rows = await listMcpServerRows(db, userId);
   const selected = selectExportRows(rows, body);
   assertExportableUrls(selected);
+  assertExportableArguments(selected);
   const normalized = await Promise.all(selected.map((row) => normalizeExistingServer(row)));
   normalized.sort((left, right) => compareText(left.slug, right.slug));
 
@@ -671,6 +676,24 @@ function assertExportableUrls(rows: McpServerSelect[]): void {
     if (credentialQueryNames.length === 0) continue;
     validationError(
       `MCP server "${row.slug}" has credential query parameters. Move them to write-only headers before export.`
+    );
+  }
+}
+
+/**
+ * The portable format has no reference for part of an argument, so a credential
+ * there is refused, like one in a URL query. The message never has the value.
+ */
+function assertExportableArguments(rows: McpServerSelect[]): void {
+  for (const row of rows) {
+    if (row.transport !== 'stdio') continue;
+    const found = findCredentialArguments(parseJsonStringArray(row.argsJson));
+    if (found.length === 0) continue;
+    const places = found.map(({ position, name }) =>
+      name === undefined ? `argument ${position}` : `argument ${position} (${name})`
+    );
+    validationError(
+      `MCP server "${row.slug}" has a credential in ${places.join(', ')}. Move it to a write-only secret environment variable before export.`
     );
   }
 }

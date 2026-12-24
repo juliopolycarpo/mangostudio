@@ -307,6 +307,29 @@ describe('mcp portability routes', () => {
     expect(rejectedText).not.toContain('query-value-sentinel');
   });
 
+  it('refuses to export a credential in an argument and names it without its value', async () => {
+    const app = authedApp();
+    const secret = 'argument-secret-sentinel';
+    const server = await addServer(app, {
+      name: 'Args',
+      slug: 'args',
+      transport: 'stdio',
+      command: 'bunx',
+      args: ['server', `--api-key=${secret}`, '--header', `Authorization: Bearer ${secret}`],
+    });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { serverIds: [server.id] })
+    );
+
+    const text = await response.text();
+    expect(text).not.toContain(secret);
+    expect(response.status).toBe(422);
+    expect((JSON.parse(text) as ApiErrorResponse).error).toBe(
+      'MCP server "args" has a credential in argument 2 (--api-key), argument 4 (Authorization). Move it to a write-only secret environment variable before export.'
+    );
+  });
+
   it('previews exact matches and supports deterministic copy and replace decisions', async () => {
     const app = authedApp();
     const original = await addServer(app, {
