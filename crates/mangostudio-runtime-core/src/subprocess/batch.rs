@@ -84,6 +84,9 @@ impl BatchLaunch {
                  without '\"' that does not end in '\\'"
             )));
         }
+        // cmd.exe cannot run a verbatim path, which is how a canonicalized program arrives.
+        let win32 = crate::verbatim_path::simplify_verbatim(script);
+        let script = win32.as_deref().unwrap_or(script);
         let mut command_line = format!("cmd.exe /e:ON /v:OFF /d /c \"\"{script}\"");
         for (index, argument) in request.args.iter().enumerate() {
             let argument = unicode(argument, &format!("argument {index}"))?;
@@ -230,6 +233,24 @@ mod tests {
             "expected the runtime's Windows directory | received: {:?}",
             launch.interpreter
         );
+    }
+
+    /// Regression: the launch receives the canonical path, which on Windows is verbatim
+    /// (`\\?\C:\...`), and `cmd.exe` answers that spelling with "cannot find the path".
+    #[test]
+    fn a_verbatim_script_path_is_run_in_its_win32_spelling() {
+        for (verbatim, win32) in [
+            (r"\\?\C:\n\codex.cmd", r"C:\n\codex.cmd"),
+            (r"\\?\UNC\srv\share\codex.cmd", r"\\srv\share\codex.cmd"),
+        ] {
+            let launch = BatchLaunch::new(&request(verbatim, &["--version"]), None)
+                .expect("a valid batch launch");
+            let expected = format!(r#"cmd.exe /e:ON /v:OFF /d /c ""{win32}" "--version"""#);
+            assert_eq!(
+                launch.command_line, expected,
+                "expected {verbatim} to run as {win32} | received the left command line"
+            );
+        }
     }
 
     #[test]
