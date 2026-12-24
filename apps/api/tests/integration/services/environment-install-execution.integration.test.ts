@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 
 import type {
   InstallGuard,
@@ -8,17 +8,22 @@ import type {
   RuntimeStatus,
 } from '@mangostudio/shared/environments';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { INSTALL_SCRIPT_MAX_BYTES } from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../../src/db/database';
 import { createInstallService } from '../../../src/modules/environments/application/install-service';
 import type { EnvironmentProbingService } from '../../../src/modules/environments/application/probing-service';
-import type { InstallRecipe } from '../../../src/modules/environments/domain/install-recipes';
+import {
+  getInstallRecipe,
+  type InstallRecipe,
+} from '../../../src/modules/environments/domain/install-recipes';
 import { createInstallRunRepository } from '../../../src/modules/environments/infrastructure/install-run-repository';
 import {
   createInstallRunner,
   type InstallRunner,
   installRunner,
 } from '../../../src/modules/environments/infrastructure/install-runner';
+import { createInstallerDownloader } from '../../../src/modules/environments/infrastructure/installer-download';
 import { insertTestUser } from '../../support/factories';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 import { resolveRustRuntimeBinary, skipWithoutRustBinary } from '../../support/rust-runtime-binary';
@@ -85,15 +90,28 @@ function detectionServices() {
   return { probingService };
 }
 
-async function execute(argv: readonly string[], runner: InstallRunner = installRunner) {
+function execute(argv: readonly string[], runner: InstallRunner = installRunner) {
+  return executeRecipe(directRecipe(argv), runner);
+}
+
+/** Prepares and starts `recipe` through the real service; a download serves `vendorScript`. */
+async function executeRecipe(
+  recipe: InstallRecipe,
+  runner: InstallRunner,
+  options: { readonly vendorScript?: string; readonly platform?: string } = {}
+) {
   const user = await insertTestUser();
   userIds.push(user.id);
   const logDir = makeFixtureDir();
   const repository = createInstallRunRepository();
   let nextId = 0;
   const service = createInstallService({
-    recipes: [directRecipe(argv)],
+    recipes: [recipe],
     ...detectionServices(),
+    downloader: createInstallerDownloader({
+      fetch: (() => Promise.resolve(new Response(options.vendorScript))) as unknown as typeof fetch,
+      resolveHostname: () => Promise.resolve([{ address: '93.184.216.34', family: 4 }]),
+    }),
     repository,
     runner,
     resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
@@ -102,13 +120,16 @@ async function execute(argv: readonly string[], runner: InstallRunner = installR
       return `execution-${nextId}`;
     },
     now: Date.now,
-    platform: 'linux',
+    platform: options.platform ?? 'linux',
     getLogPath: (runId) => join(logDir, `${runId}.log`),
     readLog: (path) => readFile(path, 'utf8'),
   });
+  const body = { recipeId: recipe.id, input: { kind: 'none' } } as const;
+  const context = { userId: user.id, clientIp: '127.0.0.1' };
+  const { preparationId } = await service.prepare(body, context);
   const started = await service.start(
-    { recipeId: 'bun.update', input: { kind: 'none' } },
-    { userId: user.id, clientIp: '127.0.0.1' }
+    { ...body, ...(preparationId && { preparationId }) },
+    context
   );
   const source = await service.getRunStream(started.runId, user.id);
   if (!source) throw new Error('Expected an install event stream.');
@@ -180,5 +201,45 @@ describe('environment install execution over a real Rust runtime', () => {
       );
     },
     30_000
+  );
+
+  // The hub and this runtime share a disk, so a hub path would still run here. The script
+  // prints its own path instead: it has to be in the runtime's temp directory, which on a
+  // real remote machine is the only one that exists.
+  it.skipIf(skipWithoutRustBinary(binary, 'environment-install-execution'))(
+    "runs a downloaded script from the runtime's own temp directory and leaves nothing there",
+    async () => {
+      const runtimeTempDir = makeFixtureDir();
+      runtime = await spawnRustStdioRuntime(binary.path, {
+        label: 'environment-install-script',
+        tempDir: runtimeTempDir,
+      });
+      const client = runtime.client;
+      const runner = createInstallRunner({ resolveClient: () => Promise.resolve(client) });
+      const head =
+        process.platform === 'win32'
+          ? '#Requires -Version 5.1\nWrite-Host "script=$PSCommandPath"\n'
+          : '#!/usr/bin/env bash\necho "script=$0"\n';
+      // The largest script the contract allows, over the real transport.
+      const vendorScript = head + '#'.repeat(INSTALL_SCRIPT_MAX_BYTES - head.length);
+
+      const result = await executeRecipe(getInstallRecipe('bun.install.official'), runner, {
+        vendorScript,
+        platform: process.platform,
+      });
+
+      const lines = result.events.flatMap((event) => (event.type === 'log' ? [event.line] : []));
+      const scriptPath = lines.find((line) => line.startsWith('script='))?.slice('script='.length);
+      // By name: Windows may spell the directories above it in their short 8.3 form.
+      const [parent, scriptDir] = scriptPath?.split(/[\\/]/).slice(-3) ?? [];
+      expect(
+        parent === basename(runtimeTempDir) && scriptDir?.startsWith('mangostudio-installer-'),
+        `expected the script under ${runtimeTempDir} | received ${scriptPath}; lines ${JSON.stringify(lines)}`
+      ).toBe(true);
+      expect(terminalStatus(result.events)).toBe('succeeded');
+      expect(await readdir(runtimeTempDir), 'files left in the runtime temp directory').toEqual([]);
+    },
+    // A hosted Windows runner took 31 s, most likely for its first PowerShell; a desktop takes 1 s.
+    120_000
   );
 });

@@ -214,6 +214,29 @@ describe('InstallAction', () => {
     expect(installRequests()).toHaveLength(0);
   });
 
+  it('refuses a chain whose step the runtime is too old to run, showing that step', async () => {
+    const outdated = {
+      ...NVM_RECIPE,
+      runnable: false,
+      unrunnableReason: 'runtime-outdated',
+    } as const;
+
+    render(
+      <InstallAction
+        recipe={NODE_RECIPE}
+        catalog={[outdated, NODE_RECIPE]}
+        input={{ kind: 'node-version', version: 'lts' }}
+        label="Install LTS"
+      />
+    );
+    await userEvent.click(screen.getByRole('button', { name: CHAIN_LABEL }));
+
+    const block = screen.getByTestId('copy-command-block');
+    expect(block.textContent).toContain(en.environments.install.unrunnable['runtime-outdated']);
+    expect(block.textContent).toContain(NVM_RECIPE.copyCommand);
+    expect(installRequests()).toHaveLength(0);
+  });
+
   it('states the requirement instead of offering a button nothing here can satisfy', () => {
     // The catalog has no nvm recipe, so no chain reaches Node on this machine.
     render(

@@ -18,6 +18,7 @@ import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
   RUNTIME_INSTALL_OUTPUT_TOPIC,
   type RuntimeInstallOutputEvent,
+  type RuntimeInstallScript,
 } from '@mangostudio/shared/runtime-contract';
 
 import {
@@ -60,6 +61,13 @@ interface RunInstallCommand {
   readonly acceptedExitCodes?: readonly number[];
   /** Absent: the runtime's own PATH. The service resolves this per environment. */
   readonly toolchain?: ToolchainSelection;
+  /** Set for a recipe that runs a downloaded script. */
+  readonly download?: {
+    /** The runtime writes it to its own disk and adds its path to `argv`. */
+    readonly script: RuntimeInstallScript;
+    /** What the user can run by hand when the runtime cannot receive `script`. */
+    readonly copyCommand: string;
+  };
 }
 
 interface RunInstallOptions {
@@ -109,6 +117,15 @@ const defaultDeps: InstallRunnerDeps = {
   now: Date.now,
   unorderedOutputGraceMs: UNORDERED_OUTPUT_GRACE_MS,
 };
+
+/**
+ * Why a runtime from before `manifest.installScript` gets no downloaded script,
+ * and what to do instead.
+ * // Usage: outdatedRuntimeText('curl -fsSL https://bun.com/install | bash')
+ */
+export function outdatedRuntimeText(copyCommand: string): string {
+  return `This environment's runtime is from an older release and cannot receive installer scripts. Update the runtime, or run this command there yourself: ${copyCommand}`;
+}
 
 /**
  * Resolves after `ms` when the peer negotiated a minor below
@@ -162,6 +179,17 @@ export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}):
         return failure('spawn-failed');
       }
 
+      // The preview refuses this earlier when it can. Only this client is certain
+      // to be the one that runs the install, and an older runtime would ignore the
+      // script, start the bare interpreter and report success.
+      if (command.download && client.manifest.installScript !== true) {
+        options.onLog?.({
+          stream: 'system',
+          line: outdatedRuntimeText(command.download.copyCommand),
+        });
+        return failure('spawn-failed');
+      }
+
       // Subscribed before the request goes out: a fast installer can produce
       // output before `run` resolves, and a listener attached afterwards would
       // miss exactly the first lines someone is watching for.
@@ -192,6 +220,7 @@ export function createInstallRunner(overrides: Partial<InstallRunnerDeps> = {}):
             logPath: deps.logPathFor(command.runId, command.environmentId),
             ...toolchainParams(client.manifest, command.toolchain),
             ...(command.acceptedExitCodes && { acceptedExitCodes: command.acceptedExitCodes }),
+            ...(command.download && { script: command.download.script }),
           },
           // Above the recipe's own timeout: the runtime kills the child on
           // time, and this deadline only catches a link that stopped answering.

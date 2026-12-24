@@ -43,8 +43,8 @@ function invokesWinget(recipe: (typeof INSTALL_RECIPES)[number]): boolean {
     );
     return argv[0] === 'winget';
   } catch {
-    // Not every recipe can build against a bare `winget` context (a
-    // downloaded script needs an `installerPath`); those never invoke winget.
+    // Not every recipe can build against a bare `winget` context (some need
+    // another tool's path); those never invoke winget.
     return false;
   }
 }
@@ -95,35 +95,25 @@ describe('install recipes', () => {
     }
   });
 
-  it('builds downloaded installers from a prepared local file only', () => {
+  it("ends a downloaded installer's argv where the runtime adds the script path", () => {
     const recipe = getInstallRecipe('bun.install.official');
-    const posixContext = { platform: 'linux' as const, binaryPaths: {} };
 
-    expect(() => recipe.argv?.({ kind: 'none' }, posixContext)).toThrow(
-      'Downloaded installer path is required.'
-    );
-    expect(
-      recipe.argv?.({ kind: 'none' }, { ...posixContext, installerPath: '/tmp/installer.sh' })
-    ).toEqual(['bash', '/tmp/installer.sh']);
+    expect(recipe.argv?.({ kind: 'none' }, { platform: 'linux', binaryPaths: {} })).toEqual([
+      'bash',
+    ]);
     expect(recipe.download?.linux?.url).toBe('https://bun.com/install');
   });
 
   it('runs a win32 downloaded installer through a locked-down powershell -File', () => {
     const recipe = getInstallRecipe('claude.install');
 
-    expect(
-      recipe.argv?.(
-        { kind: 'none' },
-        { platform: 'win32', binaryPaths: {}, installerPath: 'C:\\temp\\installer.ps1' }
-      )
-    ).toEqual([
+    expect(recipe.argv?.({ kind: 'none' }, { platform: 'win32', binaryPaths: {} })).toEqual([
       'powershell',
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
       '-File',
-      'C:\\temp\\installer.ps1',
     ]);
   });
 
@@ -179,15 +169,15 @@ describe('install recipes', () => {
 
   it('runs the fnm installer from the prepared file with --skip-shell and an explicit dir', () => {
     const recipe = getInstallRecipe('fnm.install.official');
-    const context = { platform: 'linux' as const, binaryPaths: {}, installerPath: '/tmp/i.sh' };
+    const context = { platform: 'linux' as const, binaryPaths: {} };
 
     const argv = recipe.argv?.({ kind: 'none' }, context) ?? [];
 
     expect(argv.slice(0, 2)).toEqual(['bash', '-c']);
-    // The installer path is a positional parameter, never spliced into the script text.
-    expect(argv.slice(3)).toEqual(['mangostudio-install', '/tmp/i.sh']);
+    // The runtime adds the installer path after $0, so the script reads it as "$1".
+    expect(argv.slice(3)).toEqual(['mangostudio-install']);
     const script = argv[2] ?? '';
-    expect(script).not.toContain('/tmp/i.sh');
+    expect(script).toContain('exec bash "$1"');
     expect(script).toContain('--skip-shell');
     expect(script).toContain('--install-dir "$dir"');
     expect(script).toContain('--release v1.39.0');
@@ -197,15 +187,6 @@ describe('install recipes', () => {
     expect(script).toContain('"$HOME/.local/share/fnm"');
     expect(script).toContain('"$HOME/Library/Application Support/fnm"');
     expect(script).not.toContain('XDG_DATA_HOME');
-  });
-
-  it('refuses to build the fnm installer argv without a prepared installer path', () => {
-    expect(() =>
-      getInstallRecipe('fnm.install.official').argv?.(
-        { kind: 'none' },
-        { platform: 'linux', binaryPaths: {} }
-      )
-    ).toThrow('Downloaded installer path is required.');
   });
 
   it('copies the fnm install as a tagged, shell-untouching command', () => {
@@ -491,31 +472,15 @@ describe('install recipes', () => {
 
     it('runs the prepared installer with no flag the vendor docs do not show for it', () => {
       const recipe = getInstallRecipe('antigravity.install');
-      expect(
-        recipe.argv?.(NONE, {
-          platform: 'linux',
-          binaryPaths: {},
-          installerPath: '/tmp/agy-install.sh',
-        })
-      ).toEqual(['bash', '/tmp/agy-install.sh']);
-      expect(
-        recipe.argv?.(NONE, {
-          platform: 'win32',
-          binaryPaths: {},
-          installerPath: 'C:\\temp\\agy-install.ps1',
-        })
-      ).toEqual([
+      expect(recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toEqual(['bash']);
+      expect(recipe.argv?.(NONE, { platform: 'win32', binaryPaths: {} })).toEqual([
         'powershell',
         '-NoProfile',
         '-NonInteractive',
         '-ExecutionPolicy',
         'Bypass',
         '-File',
-        'C:\\temp\\agy-install.ps1',
       ]);
-      expect(() => recipe.argv?.(NONE, { platform: 'linux', binaryPaths: {} })).toThrow(
-        'Downloaded installer path is required.'
-      );
     });
 
     it('copies the documented one-liner for each platform', () => {

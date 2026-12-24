@@ -273,6 +273,9 @@ pub(crate) async fn build_capability_manifest(
         .all(|method| registry.classify(method) == crate::registry::Classification::Implemented);
     manifest.terminal_close_after_revocation = terminal_implementation.then_some(true);
     manifest.terminal_login_argv = terminal_implementation.then_some(true);
+    manifest.install_script = (registry.classify("install.run")
+        == crate::registry::Classification::Implemented)
+        .then_some(true);
     manifest.terminal = Some(allow.shell && !manifest.shells.is_empty() && terminal_implementation);
     manifest.gh = Some(gh_probe.unwrap_or_else(|_| unavailable_git()));
     manifest.profile = Some(resolved.profile);
@@ -1608,6 +1611,10 @@ mod tests {
         assert_eq!(
             wire["terminalCloseAfterRevocation"], true,
             "terminal support must attest close remains usable after revocation"
+        );
+        assert_eq!(
+            wire["installScript"], true,
+            "a hub sends an installer script only to a runtime that announces installScript"
         );
     }
 

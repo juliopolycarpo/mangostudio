@@ -90,15 +90,11 @@ export function InstallAction({
 
   const runtimeName = (id: InstallRecipePreview['runtimeId']) => resolve('runtime', id).name;
 
-  // No vendor-documented unattended shape exists: the copyable command is the
-  // whole offer, and a "Run" button that could never fire would only invite a
-  // click that goes nowhere.
+  // The copyable command, with its reason, is the whole offer: a "Run" button
+  // that could never fire would only invite a click that goes nowhere.
   if (!recipe.runnable) {
     return (
-      <div className="space-y-2" data-testid="install-unrunnable">
-        <p className="text-sm text-fg-muted">
-          {s.unrunnable[recipe.unrunnableReason ?? 'vendor-undocumented']}
-        </p>
+      <div data-testid="install-unrunnable">
         <CopyCommandBlock recipe={recipe} environmentId={environmentId} />
       </div>
     );

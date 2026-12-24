@@ -432,6 +432,9 @@ pub struct RuntimeCapabilityManifest {
     /// Literal login argv and bounded ephemeral first-viewer output.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub terminal_login_argv: Option<bool>,
+    /// Whether `install.run` accepts a `script`. Absent means `false`.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub install_script: Option<bool>,
     /// Whether this runtime re-checks the paths a hub names against the
     /// path filter a call carried. Absent means `false`.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -547,6 +550,7 @@ impl RuntimeCapabilityManifest {
             terminal: None,
             terminal_close_after_revocation: None,
             terminal_login_argv: None,
+            install_script: None,
             enforces_path_policy: None,
             publishes_windows_slot: None,
             directory_hash_domain: None,

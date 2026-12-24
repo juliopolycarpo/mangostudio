@@ -27,11 +27,13 @@ export const messages: FeatureMessages<'environments'> = {
       // outside a directory MangoStudio may delete (a package-manager Bun).
       uninstallRefused:
         'MangoStudio will not remove {path}: it is not inside a .bun directory, so its folder may hold other tools. Remove it with the package manager that installed it.',
-      // Shown instead of a run button when a recipe has no vendor-documented
-      // unattended shape — the copyable command is the whole offer.
+      // Shown instead of a run button when MangoStudio cannot run a recipe on
+      // this machine — the copyable command is the whole offer.
       unrunnable: {
         'vendor-undocumented':
           'The vendor does not document this step, so MangoStudio only shows the command.',
+        'runtime-outdated':
+          "This environment's runtime is from an older release and cannot receive installer scripts. Update the runtime, or run the command yourself.",
       },
       commandLabel: 'Command',
       willWrite: 'Writes to',

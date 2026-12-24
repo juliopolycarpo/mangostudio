@@ -855,11 +855,15 @@ export const InstallPlatformSchema = Type.Union([
 ]);
 
 /**
- * Why a recipe is listed but never run. A recipe MangoStudio executes must have
- * a vendor-documented shape; one that does not is offered as a copyable
- * command with this reason beside it.
+ * Why a recipe is listed but not run; it is offered as a copyable command with
+ * this reason beside it. `vendor-undocumented`: the vendor documents no
+ * unattended shape. `runtime-outdated`: the recipe runs a downloaded script, and
+ * the machine's runtime is from a release that cannot receive one.
  */
-export const InstallUnrunnableReasonSchema = Type.Union([Type.Literal('vendor-undocumented')]);
+export const InstallUnrunnableReasonSchema = Type.Union([
+  Type.Literal('vendor-undocumented'),
+  Type.Literal('runtime-outdated'),
+]);
 
 export const NodeVersionSpecSchema = Type.String({
   minLength: 1,
@@ -961,9 +965,8 @@ export const InstallRecipePreviewSchema = Type.Object({
   missingRequirements: Type.Array(RuntimeIdSchema),
   guard: InstallGuardSchema,
   /**
-   * Whether MangoStudio will execute this recipe at all. False is a property
-   * of the recipe, not of the machine: `argv` is empty, `copyCommand` is the
-   * whole offer, and `unrunnableReason` says why.
+   * Whether MangoStudio will execute this recipe on this machine. When false,
+   * `copyCommand` is the whole offer and `unrunnableReason` says why.
    */
   runnable: Type.Boolean(),
   unrunnableReason: Type.Optional(InstallUnrunnableReasonSchema),

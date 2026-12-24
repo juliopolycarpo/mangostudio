@@ -497,7 +497,7 @@ fn create_fresh_dir(parent: &Path) -> std::io::Result<PathBuf> {
 /// Creates one directory only this account can enter: mode `0700` from the
 /// creating call on Unix, an owner-only DACL on Windows (removed again when it
 /// cannot be applied).
-fn create_private_dir(path: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -561,10 +561,10 @@ fn not_restricted(path: &Path) -> std::io::Error {
     )
 }
 
-/// Creates a staged file that must not exist yet, readable by this account
+/// Creates a file that must not exist yet, readable by this account
 /// only. `create_new` refuses an existing name, including a symlink planted
 /// there.
-fn open_new_private(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_new_private(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

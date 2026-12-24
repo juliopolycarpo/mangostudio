@@ -224,6 +224,9 @@
     "terminalLoginArgv": {
       "type": "boolean"
     },
+    "installScript": {
+      "type": "boolean"
+    },
     "enforcesPathPolicy": {
       "type": "boolean"
     },

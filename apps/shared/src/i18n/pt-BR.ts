@@ -3927,12 +3927,13 @@ export const messages = {
       // fica fora de um diretório que o MangoStudio pode apagar (Bun de gerenciador de pacotes).
       uninstallRefused:
         'O MangoStudio não vai remover {path}: ele não está dentro de um diretório .bun, então a pasta pode conter outras ferramentas. Remova com o gerenciador de pacotes que o instalou.',
-      // Mostrado no lugar do botão de executar quando a receita não tem uma
-      // forma documentada pelo fabricante para rodar sem interação — o comando
-      // copiável é a única oferta.
+      // Mostrado no lugar do botão de executar quando o MangoStudio não pode
+      // executar a receita nesta máquina — o comando copiável é a única oferta.
       unrunnable: {
         'vendor-undocumented':
           'O fabricante não documenta esta etapa, então o MangoStudio só mostra o comando.',
+        'runtime-outdated':
+          'O runtime deste ambiente é de uma versão mais antiga e não consegue receber scripts de instalação. Atualize o runtime ou execute o comando você mesmo.',
       },
       commandLabel: 'Comando',
       willWrite: 'Vai escrever em',

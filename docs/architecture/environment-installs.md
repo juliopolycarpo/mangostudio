@@ -155,14 +155,33 @@ Official script installers have a prepare step before execution:
    whose SHA-256 differs, naming both digests.
 4. Reject empty or implausibly small responses, oversized responses, HTML, and content without a
    shell shebang — or, for a PowerShell installer, without any PowerShell token.
-5. Store the bytes in a temporary file named by interpreter (`installer.sh` / `installer.ps1`) and
-   return the resolved origin URL, byte size, and SHA-256 digest for confirmation.
-6. Bind that temporary artifact to the authenticated user, recipe, and validated input for ten
-   minutes. Starting a different request cannot reuse it.
-7. Execute the local file as `bash <file>`, `sh <file>` or `powershell … -File <file>` and remove
-   it when the run finishes.
+5. Keep the bytes in the hub's memory and return the resolved origin URL, byte size, and SHA-256
+   digest for confirmation.
+6. Bind the script to the authenticated user, environment, platform, recipe, and validated input
+   for ten minutes. Starting a different request cannot reuse it.
+7. Send the script to the target's runtime in the `script` field of `install.run`, with its
+   extension (`sh` or `ps1`). Local takes the same path as every other environment.
+8. The runtime writes it to `mangostudio-installer-<random>/installer.<extension>` in its own temp
+   directory, readable only by its account, and adds that path to the argv as the last argument:
+   `bash <file>`, `sh <file>` or `powershell … -File <file>`. It removes the directory when the run
+   ends, whether by success, failure, cancellation or timeout. A runtime killed mid-run can leave
+   one behind.
+
+A script is at most 2 MiB (`INSTALL_SCRIPT_MAX_BYTES`): the hub stops the download there and the
+runtime refuses a bigger one, so the request stays far below the protocol's 16 MiB frame limit.
+
+The preview and the audit row show `<downloaded-installer>` where the path goes, because only the
+runtime knows it.
 
 MangoStudio never pipes a live network response into a shell.
+
+### Runtimes from before `installScript`
+
+A runtime that accepts `script` announces `installScript: true` in its manifest. An older one
+ignores the field and would start the interpreter with no script, so the hub never sends it. Every
+recipe with a download is then previewed with `runnable: false` and
+`unrunnableReason: 'runtime-outdated'`, `prepare` and `start` answer 409 with the command to copy,
+and the install relay checks the manifest once more before it sends the request.
 
 ## Where Execution Happens
 
@@ -201,7 +220,7 @@ Each run has:
 - one active recipe per runtime per machine: while `bun.update` runs, `bun.uninstall` is refused with
   `409 INSTALL_RUNTIME_BUSY` and `details.{runtimeId,runningRecipeId,runningRunId}`, whichever tab asks;
 - raw line-by-line SSE output, followed by refreshed runtime, version-manager, or agent status;
-- a user-scoped audit record containing the exact argv, timestamps, terminal status, exit code,
+- a user-scoped audit record containing the argv the hub built, timestamps, terminal status, exit code,
   and truncation state.
 
 Audit metadata is stored in `environment_install_runs` on the hub. Bounded logs are written by the

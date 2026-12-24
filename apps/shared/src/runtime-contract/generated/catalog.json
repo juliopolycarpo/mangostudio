@@ -7773,6 +7773,32 @@
               }
             },
             "additionalProperties": false
+          },
+          "script": {
+            "type": "object",
+            "required": [
+              "contentBase64",
+              "extension"
+            ],
+            "properties": {
+              "contentBase64": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2796204
+              },
+              "extension": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "sh"
+                  },
+                  {
+                    "type": "string",
+                    "const": "ps1"
+                  }
+                ]
+              }
+            }
           }
         }
       },
@@ -12588,6 +12614,9 @@
         "type": "boolean"
       },
       "terminalLoginArgv": {
+        "type": "boolean"
+      },
+      "installScript": {
         "type": "boolean"
       },
       "enforcesPathPolicy": {

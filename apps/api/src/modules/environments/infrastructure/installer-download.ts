@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+
+import type { RuntimeInstallScript } from '@mangostudio/shared/runtime-contract';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { safeFetchBytes, type SafeFetchDeps, SafeFetchError } from '../../../lib/safe-fetch';
@@ -36,12 +35,12 @@ const INSPECTION_WINDOW_BYTES = 4096;
 /** Same shape a recipe declares per platform — the request is a `DownloadedInstaller` as-is. */
 type InstallerDownloadRequest = DownloadedInstaller;
 
+/** A verified script, held in memory: only the machine that runs it writes it to disk. */
 export interface InstallerArtifact {
-  readonly path: string;
+  readonly script: RuntimeInstallScript;
   readonly url: string;
   readonly sizeBytes: number;
   readonly sha256: string;
-  cleanup(): Promise<void>;
 }
 
 export interface InstallerDownloader {
@@ -60,17 +59,11 @@ export class InstallerDownloadError extends Error {
 
 interface InstallerDownloadDeps extends SafeFetchDeps {
   readonly downloadTimeoutMs: number;
-  readonly createTempDir: () => Promise<string>;
-  readonly writeFile: (path: string, data: Uint8Array) => Promise<void>;
-  readonly removeDir: (path: string) => Promise<void>;
 }
 
 const defaultDeps: InstallerDownloadDeps = {
   fetch,
   downloadTimeoutMs: INSTALLER_DOWNLOAD_TIMEOUT_MS,
-  createTempDir: () => mkdtemp(join(tmpdir(), 'mangostudio-installer-')),
-  writeFile: (path, data) => writeFile(path, data),
-  removeDir: (path) => rm(path, { recursive: true, force: true }),
 };
 
 function assertSizeBounds(request: InstallerDownloadRequest): void {
@@ -217,11 +210,6 @@ function assertPowerShellScript(bytes: Uint8Array, minBytes: number): void {
   }
 }
 
-/** `powershell -File` refuses to run a script whose extension is not `.ps1`. */
-function installerFileName(interpreter: DownloadedInstaller['interpreter']): string {
-  return interpreter === 'powershell' ? 'installer.ps1' : 'installer.sh';
-}
-
 export function createInstallerDownloader(
   overrides: Partial<InstallerDownloadDeps> = {}
 ): InstallerDownloader {
@@ -238,21 +226,14 @@ export function createInstallerDownloader(
         assertShellScript(bytes, request.minBytes);
       }
 
-      const tempDir = await deps.createTempDir();
-      const path = join(tempDir, installerFileName(request.interpreter));
-      try {
-        await deps.writeFile(path, bytes);
-      } catch (error) {
-        await deps.removeDir(tempDir);
-        throw error;
-      }
-
       return {
-        path,
+        script: {
+          contentBase64: Buffer.from(bytes).toString('base64'),
+          extension: request.interpreter === 'powershell' ? 'ps1' : 'sh',
+        },
         url,
         sizeBytes: bytes.byteLength,
         sha256: createHash('sha256').update(bytes).digest('hex'),
-        cleanup: () => deps.removeDir(tempDir),
       };
     },
   };

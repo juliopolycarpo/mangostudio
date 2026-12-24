@@ -17,6 +17,7 @@ use super::log::{FileInstallLog, InstallLog, resolve_log_path};
 use super::outcome::{RunOutcome, RunStatus, launched_status};
 use super::output::{LineDecoder, OutputLimit};
 use super::runs::{AlreadyActive, InstallRuns, RunControl, RunLease, StopReason};
+use super::script::{InstallScript, ScriptParams};
 use crate::abandoned_call::AbandonAudit;
 use crate::blocking::run_blocking;
 use crate::commands::toolchain::{self, NativeToolchainFs, ToolchainFs};
@@ -107,6 +108,8 @@ pub(crate) struct Ports {
     pub runs: Arc<InstallRuns>,
     /// `<mango_home>/runtime`, where a relative log path lands.
     pub runtime_home: PathBuf,
+    /// Where a script the hub sent gets its private directory.
+    pub script_parent: PathBuf,
 }
 
 /// Registers `install.run` and `install.cancel` against the process-wide run table.
@@ -125,6 +128,7 @@ pub(crate) fn register(registry: Registry, consent: ConsentSource, mango_home: &
             }),
             runs: InstallRuns::process(),
             runtime_home: mango_home.join("runtime"),
+            script_parent: std::env::temp_dir(),
         },
         consent_read_timeout: CONSENT_READ_TIMEOUT,
     });
@@ -192,6 +196,7 @@ struct RunParams {
     output_limit_bytes: Option<f64>,
     accepted_exit_codes: Option<Vec<f64>>,
     toolchain: Option<toolchain::Selection>,
+    script: Option<ScriptParams>,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +216,8 @@ struct RunPlan {
     limit_label: String,
     accepted: Vec<f64>,
     toolchain: Option<toolchain::Selection>,
+    /// Written to disk just before the launch; its path becomes the last argument.
+    script: Option<Arc<InstallScript>>,
 }
 
 impl RunPlan {
@@ -239,6 +246,12 @@ impl RunPlan {
                 ));
             }
         };
+        let script = params
+            .script
+            .as_ref()
+            .map(InstallScript::decode)
+            .transpose()?
+            .map(Arc::new);
         Ok(Self {
             run_id: params.run_id,
             argv: params.argv,
@@ -249,6 +262,7 @@ impl RunPlan {
             limit_label,
             accepted: params.accepted_exit_codes.unwrap_or_default(),
             toolchain: params.toolchain,
+            script,
         })
     }
 }
@@ -388,17 +402,35 @@ impl Service {
             })
             .await
         };
+        let script_file = if let Some(script) = &plan.script {
+            let script = Arc::clone(script);
+            let parent = self.ports.script_parent.clone();
+            match run_blocking(move || script.write_private(&parent)).await {
+                Ok(file) => Some(file),
+                Err(error) => {
+                    stream.report_failure(&format!(
+                        "The installer script could not be written on this machine: {error}"
+                    ));
+                    return RunOutcome::not_launched(RunStatus::SpawnFailed);
+                }
+            }
+        } else {
+            None
+        };
         let (tap, chunks) = ProcessOutputTap::channel(OUTPUT_TAP_CHUNKS);
         let mut request = ProcessRequest::new(&plan.argv[0], plan.argv[1..].iter().cloned())
             .with_budget(ProcessBudget::new(plan.timeout, 0, 0))
             .with_output_tap(tap);
+        if let Some(file) = &script_file {
+            request.args.push(file.path().into());
+        }
         request.env = Some(
             env.into_iter()
                 .map(|(key, value)| (key.into(), value.into()))
                 .collect(),
         );
         let check: Arc<dyn LaunchCheck> = Arc::new(LaunchConsent(Arc::clone(&self.ports.consent)));
-        match self
+        let outcome = match self
             .ports
             .spawner
             .start(request, check, control.launch_token().clone())
@@ -409,7 +441,12 @@ impl Service {
                     .await
             }
             Err(error) => not_launched(error, control, stream),
+        };
+        // The step is over however it ended, so the script goes before the answer does.
+        if let Some(file) = script_file {
+            run_blocking(move || drop(file)).await;
         }
+        outcome
     }
 
     /// Streams a launched step's output until the supervisor publishes its terminal record.
