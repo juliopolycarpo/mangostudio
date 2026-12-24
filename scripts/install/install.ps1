@@ -531,6 +531,18 @@ function Test-InstalledVersion([string]$Dir) {
   return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
 }
 
+# Whether the record names this directory as one an earlier prune could not
+# remove. That prune may have deleted the hub before it stopped at another
+# file, which leaves nothing in the directory for Test-InstalledVersion to know
+# it by.
+function Test-PrunePending([string]$Dir) {
+  $name = Split-Path $Dir -Leaf
+  if ($name -notmatch '^\d+\.\d+\.\d+') { return $false }
+  $record = Read-OriginRecord (Join-Path (Split-Path $Dir -Parent) 'install-origin.json')
+  if (@(Get-Prop $record 'prunePending') -notcontains $name) { return $false }
+  return -not (Test-ReparsePoint (Get-Item -LiteralPath $Dir -Force))
+}
+
 function Test-ReparsePoint($Item) {
   return ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
 }
@@ -1129,7 +1141,7 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   # and never reach $remaining below.
   $remaining = @(Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
       $name = $_.Name
-      if ($name -notmatch '^\d+\.\d+\.\d+') { return }
+      if (-not ((Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName))) { return }
       if ($name -eq $current) { return }
       if ($previous -and $name -eq $previous) { return }
 
@@ -1158,7 +1170,7 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   # never match the version-directory pattern above, so a plain prune leaves
   # them to accumulate forever; sweep them explicitly.
   Get-ChildItem -Path $InstallRoot -Directory -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^\.(install|staging|rollback)-' } |
+    Where-Object { $_.Name -match '^\.(install|staging|rollback)-\d+\.\d+\.\d+' } |
     ForEach-Object {
       try {
         Remove-Item -Path $_.FullName -Recurse -Force -ErrorAction Stop
@@ -1211,7 +1223,7 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
   $originFile = Join-Path $InstallRoot 'install-origin.json'
   $recorded = Get-Prop (Read-OriginRecord $originFile) 'version'
   $entries = @(Get-ChildItem -LiteralPath $InstallRoot -Force -ErrorAction SilentlyContinue)
-  $versions = @($entries | Where-Object { Test-InstalledVersion $_.FullName })
+  $versions = @($entries | Where-Object { (Test-InstalledVersion $_.FullName) -or (Test-PrunePending $_.FullName) })
   if ($versions.Count -eq 0 -and -not $recorded) {
     Write-Host "No MangoStudio install found in $InstallRoot; nothing in it was removed."
     return

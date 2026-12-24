@@ -340,6 +340,12 @@ function originRecord(root: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(root, 'install-origin.json'), 'utf8'));
 }
 
+/** A version directory the installer would take for its own. */
+function addVersion(root: string, version: string): void {
+  mkdirSync(join(root, version), { recursive: true });
+  writeFileSync(join(root, version, 'mangostudio'), 'not a real binary');
+}
+
 describe('install.sh layout', () => {
   test('current is a symlink to <version>, and the bin link points through it', () => {
     const { workDir, root, bin, env } = layout();
@@ -577,7 +583,7 @@ describe('install.sh layout', () => {
     const second = buildReleaseArchive(workDir, `mangostudio-0.2.0-${PLATFORM}.tar.gz`, '0.2.0');
     run(['--local', first], env);
     run(['--local', second], env);
-    mkdirSync(join(root, '0.0.9'));
+    addVersion(root, '0.0.9');
     mkdirSync(join(root, 'not-a-version'));
     writeFileSync(join(root, 'random-file.txt'), 'keep-me');
 
@@ -590,6 +596,58 @@ describe('install.sh layout', () => {
     expect(existsSync(join(root, 'not-a-version'))).toBe(true);
     expect(existsSync(join(root, 'random-file.txt'))).toBe(true);
   });
+
+  test('--prune in a shared root keeps the version directories of other programs', () => {
+    const { workDir, root, env } = layout();
+    const foreign = addForeignEntries(root);
+    const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+    expect(run(['--local', archive], env).exitCode).toBe(0);
+    addVersion(root, '0.0.9');
+
+    const result = run(['--prune'], env);
+
+    expect(result.exitCode, JSON.stringify(result)).toBe(0);
+    expect(
+      readdirSync(root)
+        .filter((name) => !name.startsWith('.launcher-'))
+        .sort()
+    ).toEqual(['0.1.0', 'current', 'install-origin.json', ...foreign].sort());
+    expect(readFileSync(join(root, '1.2.3', 'other-program'), 'utf8')).toBe('keep-me');
+  });
+
+  for (const action of ['--prune', '--uninstall']) {
+    test(`${action} removes a version an earlier prune left without its hub`, () => {
+      const { workDir, root, env } = layout();
+      const archive = buildReleaseArchive(workDir, `mangostudio-0.1.0-${PLATFORM}.tar.gz`, '0.1.0');
+      expect(run(['--local', archive], env).exitCode).toBe(0);
+      const foreign = addForeignEntries(root);
+      for (const version of ['0.0.8', '0.0.9']) {
+        mkdirSync(join(root, version));
+        writeFileSync(join(root, version, 'mangostudio-runtime'), 'left over');
+      }
+      const record = JSON.parse(readFileSync(join(root, 'install-origin.json'), 'utf8')) as object;
+      // 4.5.6 is a symlink to another program and other-app is not a version:
+      // a record that names them is still no reason to remove them.
+      writeFileSync(
+        join(root, 'install-origin.json'),
+        `${JSON.stringify(record, null, 2).replace(
+          /\n\}$/,
+          ',\n  "prunePending": ["0.0.8", "0.0.9", "4.5.6", "other-app"]\n}'
+        )}\n`
+      );
+
+      const result = run([action], env);
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(readdirSync(root)).not.toContain('0.0.8');
+      expect(readdirSync(root)).not.toContain('0.0.9');
+      expect(readdirSync(root)).toEqual(expect.arrayContaining(foreign));
+      expect(existsSync(join(root, 'other-app', 'mangostudio'))).toBe(true);
+      if (action === '--prune') {
+        expect(originRecord(root)).not.toHaveProperty('prunePending');
+      }
+    });
+  }
 
   test('--prune sweeps leftover .install-*/.staging-*/.rollback-* scratch directories', () => {
     // Left behind by an install/upgrade that failed before the swap
@@ -1184,7 +1242,7 @@ describe.skipIf(!PERL)('install.sh version lock', () => {
     const { workDir, root, env } = installedWithMarker();
     const second = buildReleaseArchive(workDir, `mangostudio-0.2.0-${PLATFORM}.tar.gz`, '0.2.0');
     expect(run(['--local', second], env).exitCode).toBe(0);
-    mkdirSync(join(root, '0.0.9'));
+    addVersion(root, '0.0.9');
     const lock = await holdLauncherLock(root, '0.0.9');
     try {
       const held = run(['--prune'], {

@@ -595,6 +595,9 @@ the scripts, the hub and the Cargo launcher. The root goes only when nothing els
 left in it, and a root without an install is not touched. `install.ps1` also keeps the
 user PATH entry of a bin directory that still has other files in it. A new kind of
 entry in the root has to be added to `do_uninstall` and `Invoke-Uninstall`.
+`--prune` follows the same rule for version directories. A failed prune can leave one
+without its hub binary, so both actions also remove the directories the record lists
+under `prunePending`.
 
 ### How the binary upgrades itself
 

@@ -308,6 +308,7 @@ jobs:
           fi
 
           mkdir -p "${MANGOSTUDIO_INSTALL_DIR}/0.0.0-old"
+          touch "${MANGOSTUDIO_INSTALL_DIR}/0.0.0-old/mangostudio"
           bash scripts/install/install.sh --prune
           if [ -d "${MANGOSTUDIO_INSTALL_DIR}/0.0.0-old" ]; then
             echo "--prune left a stale version directory behind"
@@ -546,6 +547,7 @@ jobs:
           & scripts\install\install.ps1 -Use $env:DRY_RUN_VERSION
 
           New-Item -ItemType Directory -Force "$env:MANGOSTUDIO_INSTALL_DIR\0.0.0-old" | Out-Null
+          New-Item -ItemType File "$env:MANGOSTUDIO_INSTALL_DIR\0.0.0-old\mangostudio.exe" | Out-Null
           & scripts\install\install.ps1 -Prune
           if (Test-Path "$env:MANGOSTUDIO_INSTALL_DIR\0.0.0-old") {
             Write-Error "-Prune left a stale version directory behind"
