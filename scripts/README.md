@@ -636,8 +636,8 @@ home. Resource errors, missing terminal evidence or remaining resource identitie
 removal when the separate native scope is empty. Missing pre-readiness samples alone remain a cost
 failure when successful terminal evidence proves no identities remain. These observations do not
 prove containment of previously unseen descendants that detach into
-another session. Untimed runtime version identification uses observation barriers and bounded
-cancellation; failed setup is retained separately from measured samples. Resource initialization,
+another session. The runtime's version is read before the samples, with a time limit; a failure there
+is recorded separately from measured samples. Resource initialization,
 readiness observations and output settlement also have explicit bounds. Existing readiness events
 and measurement deadlines remain unchanged.
 

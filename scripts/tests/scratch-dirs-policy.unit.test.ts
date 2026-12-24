@@ -14,7 +14,6 @@ const ALLOWED_FILES: Readonly<Record<string, string>> = {
   'scripts/tests/binary-runtime-smoke.unit.test.ts':
     'changes TMPDIR, and asserts that its own cleanup removes the alias',
   'scripts/tests/benchmark-child-scope.unit.test.ts': 'keeps the directory of a live child',
-  'scripts/tests/benchmark-runtime-version.unit.test.ts': 'keeps the directory of a live child',
   'scripts/tests/runtime-handshake-benchmark.unit.test.ts':
     'also removes the directories that the benchmark keeps on failure',
   'scripts/tests/startup-benchmark.unit.test.ts':
