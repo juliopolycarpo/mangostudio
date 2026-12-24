@@ -3460,16 +3460,19 @@ describe('external turn controller', () => {
       expect(part.status).toBe('rejected');
     });
 
-    it('finalizes without waiting out a hung steer acknowledgement', async () => {
-      const hung = new Promise<ExternalAgentSteerResult>(() => {
-        // Never settles — a runtime acknowledgement the turn's terminal path
-        // must not block on indefinitely.
-      });
+    it('finalizes without waiting out a hung steer acknowledgement, and records it as unknown', async () => {
+      const hung = Promise.withResolvers<ExternalAgentSteerResult>();
       const { runtime, controller } = harness({
-        steerResult: () => hung,
+        steerResult: () => hung.promise,
         steerTerminationGraceMs: 20,
       });
-      const running = startTurn(controller);
+      const log: string[] = [];
+      const running = startTurn(controller, {
+        observer: {
+          onEvent: (event) => void log.push(event.type),
+          onSteer: (steer) => void log.push(`steer:${(steer as { status: string }).status}`),
+        },
+      });
       await waitForTurnStart(runtime);
 
       const steering = controller.steer({
@@ -3485,15 +3488,23 @@ describe('external turn controller', () => {
       const isTurnSettled = trackSettled(running);
       runtime.emit({ type: 'completed' });
       // Bounded by the grace period, not by the runtime call that never answers: the turn is
-      // still held one tick short of it and ends at it. `steering` itself is left permanently
-      // unsettled by this test.
+      // still held one tick short of it and ends at it.
       await advanceClock(19);
       expect(isTurnSettled()).toBe(false);
       await advanceClock(1);
       const result = await settleTurn(running, 'a completed result once the 20 ms grace elapsed');
 
       expect(result.reason).toBe('completed');
-      void steering;
+      expect(steerPartOf((await readAssistantRow()).parts, 'steer-1').status).toBe(
+        'delivery-unknown'
+      );
+      // The stored steer precedes the completion it held back, so the live one does too.
+      expect(log).toEqual(['steer:delivery-unknown', 'completed']);
+
+      // An answer after the end changes neither the record nor what the caller hears.
+      hung.resolve({ accepted: true });
+      expect(await steering).toEqual({ accepted: false, deliveryUnknown: true });
+      expect(log).toEqual(['steer:delivery-unknown', 'completed']);
     });
   });
 });

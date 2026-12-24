@@ -1,6 +1,7 @@
+import { externalActivityStatusForTerminal } from '@mangostudio/shared/external-agents';
 import { ASK_USER_QUESTION_TOOL_NAME } from '@mangostudio/shared/questions';
 import { TODO_WRITE_TOOL_NAME } from '@mangostudio/shared/todos';
-import type { MessagePart } from '@mangostudio/shared/types';
+import type { ExternalActivityPart, MessagePart } from '@mangostudio/shared/types';
 import { useMemo } from 'react';
 
 import type { ToolIdentityResolver } from '@/features/environments/identity/use-tool-identities';
@@ -76,6 +77,20 @@ interface MessagePartsProps {
   latestFileChangeId?: string | null;
 }
 
+/**
+ * An activity stored as running under a turn that ended takes the turn's outcome.
+ * Hubs before this one settled the turn after a restart but not its activities,
+ * and those rows would read "Running" for good.
+ */
+function settledActivity(
+  part: ExternalActivityPart,
+  turn: MessagePart | undefined
+): ExternalActivityPart {
+  if (part.status !== 'running' || turn?.type !== 'external_turn') return part;
+  if (turn.status !== 'terminal' || turn.terminalReason === undefined) return part;
+  return { ...part, status: externalActivityStatusForTerminal(turn.terminalReason) };
+}
+
 export function MessageParts({
   parts,
   messageId,
@@ -120,7 +135,7 @@ export function MessageParts({
               return (
                 <ExternalActivityBlock
                   key={`${part.callId}-activity`}
-                  part={part}
+                  part={settledActivity(part, externalTurn)}
                   toolIdentities={toolIdentities}
                 />
               );

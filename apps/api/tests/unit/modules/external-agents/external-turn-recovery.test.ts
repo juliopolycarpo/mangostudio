@@ -139,7 +139,7 @@ const storedDeltas = (messageId: string) =>
 
 describe('external turn recovery', () => {
   it.each(['hub-restarted', 'cancelled-by-user'] as const)(
-    'keeps the whole transcript of a turn that crashed mid-way (%s)',
+    'stores a turn that crashed mid-way as if it had ended while the hub ran (%s)',
     async (reason) => {
       const { messageId, transcript } = await crashMidTurn();
       // The crash left the row at its first checkpoint; the rest is only in the deltas.
@@ -151,12 +151,18 @@ describe('external turn recovery', () => {
       expect(await reconcileStaleTurns({ chatId, reasonCode: 'server_restart' }, getDb())).toBe(0);
 
       const stored = await storedMessage(messageId);
-      const [turnPart, ...content] = transcript.parts;
+      transcript.finalize(reason, 9_000);
       expect(stored.isGenerating).toBe(0);
       expect(stored.text).toBe(transcript.text);
-      expect(JSON.parse(stored.parts ?? '[]')).toEqual([
-        { ...turnPart, status: 'terminal', terminalReason: reason, updatedAt: 9_000 },
-        ...content,
+      const parts = JSON.parse(stored.parts ?? '[]') as MessagePart[];
+      expect(parts).toEqual(transcript.parts);
+      expect(
+        parts.flatMap((part) => (part.type === 'external_activity' ? [part.status] : []))
+      ).toEqual([
+        'completed',
+        'completed',
+        'completed',
+        reason === 'cancelled-by-user' ? 'cancelled' : 'failed',
       ]);
       expect(await storedDeltas(messageId)).toEqual([]);
     }
@@ -191,7 +197,22 @@ describe('external turn recovery', () => {
       terminalReason: 'hub-restarted',
     });
     // The partial transcript survives: it is what the vendor actually said.
-    expect(stored.parts[1]).toEqual({ type: 'text', text: 'partial answer' });
+    expect(stored.parts[1]).toEqual({ type: 'text', text: 'partial answer', incomplete: true });
+  });
+
+  it('leaves no wait and no blank reasoning on a turn that died in them', async () => {
+    const messageId = await insertGeneratingMessage([
+      { ...ACTIVE_TURN_PART, waiting: 'runtime-unreachable' },
+      { type: 'text', text: 'a finished paragraph' },
+      { type: 'thinking', text: '' },
+    ]);
+
+    await reconcileExternalTurns({ reason: 'hub-restarted', chatId }, getDb());
+
+    const [turnPart, ...content] = (await readParts(messageId)).parts;
+    expect(turnPart).not.toHaveProperty('waiting');
+    // It stopped in the reasoning, so the paragraph before it is not cut off.
+    expect(content).toEqual([{ type: 'text', text: 'a finished paragraph' }]);
   });
 
   it('seals an approval nobody will ever answer', async () => {

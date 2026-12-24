@@ -110,7 +110,6 @@ describe('external activity row', () => {
   // transcript reads as a different product from the chat it is sitting in.
   it('sits on the timeline with a node toned by the vendor status', () => {
     const { container } = renderParts([
-      turnPart(),
       activityPart({ callId: 'a', status: 'completed' }),
       activityPart({ callId: 'b', status: 'running' }),
       activityPart({ callId: 'c', status: 'failed', isError: true }),
@@ -121,6 +120,18 @@ describe('external activity row', () => {
     expect(container.querySelectorAll('.chat-timeline-item--active')).toHaveLength(1);
     expect(container.querySelectorAll('.chat-timeline-item--error')).toHaveLength(1);
     expect(container.querySelectorAll('.chat-timeline-item--muted')).toHaveLength(1);
+  });
+
+  it('shows no activity as running under a turn that a hub restart ended', () => {
+    const { container } = renderParts([
+      turnPart({ terminalReason: 'hub-restarted' }),
+      activityPart({ status: 'running' }),
+    ]);
+
+    expect(container.querySelectorAll('.chat-timeline-item--active')).toHaveLength(0);
+    expect(container.querySelector('.chat-timeline-item--error')).toHaveTextContent(
+      en.externalAgents.activity.statusFailed
+    );
   });
 
   it('colours the vendor tool name by the same outcome', () => {

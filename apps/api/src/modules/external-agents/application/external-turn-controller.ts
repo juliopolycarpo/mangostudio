@@ -548,6 +548,12 @@ interface LiveExternalTurn {
    * saw the vendor event first would render an order a reload disagrees with.
    */
   readonly pendingSteerIds: Set<string>;
+  /**
+   * Steers sent to the runtime and not answered yet, by `clientMessageId`, with
+   * their text. The terminal path takes what is left when its grace ends, and
+   * whoever takes an entry out decides that steer's outcome.
+   */
+  readonly unansweredSteers: Map<string, string>;
   /** `onEvent` notifications held back by a non-empty {@link pendingSteerIds}, in arrival order. */
   readonly deferredEvents: Array<() => void>;
   /** Terminal delivery has begun; no new steering attempt may be recorded. */
@@ -762,6 +768,7 @@ export function createExternalTurnController(
       review: input.review !== undefined,
       steerAttempts: new Map(),
       pendingSteerIds: new Set(),
+      unansweredSteers: new Map(),
       deferredEvents: [],
       terminating: false,
       terminate,
@@ -795,6 +802,12 @@ export function createExternalTurnController(
       const grace = delay(steerTerminationGraceMs);
       void Promise.race([Promise.allSettled(attempts), grace.promise]).then(() => {
         grace.cancel();
+        // Recorded `accepted` before it was sent, and nobody confirmed it.
+        for (const [clientMessageId, text] of live?.unansweredSteers ?? []) {
+          transcript.resolveSteerDeliveryUnknown(clientMessageId);
+          live?.observer?.onSteer?.({ clientMessageId, text, status: 'delivery-unknown' });
+        }
+        live?.unansweredSteers.clear();
         // Whatever the race waited for, no vendor event the durable transcript
         // already holds may stay unreported — including one a steer that
         // never got the chance to resolve was holding back.
@@ -1640,7 +1653,13 @@ export function createExternalTurnController(
             return { accepted: false, reasonCode: 'turn-already-completed' };
           }
 
+          live.unansweredSteers.set(input.clientMessageId, input.text);
           const outcome = await resolveSteerOutcome(live, input);
+          // The turn ended first and recorded this steer as unknown. A late answer
+          // must not tell the caller something else than the transcript says.
+          if (!live.unansweredSteers.delete(input.clientMessageId)) {
+            return { accepted: false, deliveryUnknown: true };
+          }
           if ('deliveryUnknown' in outcome) {
             live.transcript.resolveSteerDeliveryUnknown(input.clientMessageId);
             // Best effort, unlike the rejection below: the answer is already
