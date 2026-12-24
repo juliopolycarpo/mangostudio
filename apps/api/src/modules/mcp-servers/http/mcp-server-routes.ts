@@ -44,8 +44,7 @@ function handleMcpServerError(error: unknown) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
-  console.error('[mcp-servers] Unexpected error:', error);
-  return status(500, { error: 'Unexpected MCP server error.', code: 'INTERNAL' });
+  throw error;
 }
 
 const idParams = t.Object({ id: t.String() });

@@ -263,9 +263,6 @@ export async function mockToolsModule(tools: RegisteredTool[]): Promise<void> {
     getToolDescriptors: (
       settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
     ) => getToolDescriptorsForTools(getAllTools(), settingsByToolName),
-    getToolDefinitionsForSettings: (
-      settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-    ) => getToolDefinitionsForTools(getAllTools(), settingsByToolName),
     executeTool: (
       name: string,
       args: Record<string, unknown>,

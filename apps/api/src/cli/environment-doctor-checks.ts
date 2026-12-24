@@ -8,6 +8,7 @@ import type {
   RuntimeStatus,
   VersionManagerStatus,
 } from '@mangostudio/shared/environments';
+import { findingSeverity } from '@mangostudio/shared/environments';
 
 import {
   resolveWslExecutable,
@@ -19,7 +20,6 @@ import { keyedCheck } from './doctor-checks';
 import {
   displayName,
   findingParams,
-  findingSeverity,
   renderFinding,
   runtimeHealthToCheckStatus,
 } from './finding-renderer';

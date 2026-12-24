@@ -643,6 +643,8 @@ export interface Database {
   environment_toolchains: EnvironmentToolchainsTable;
 }
 
+export type MessageSelect = Selectable<MessagesTable>;
+
 export type GeneratedImageSelect = Selectable<GeneratedImagesTable>;
 
 export type ChatAttachmentSelect = Selectable<ChatAttachmentsTable>;

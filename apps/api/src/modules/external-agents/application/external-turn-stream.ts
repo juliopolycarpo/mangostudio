@@ -43,6 +43,7 @@ import {
 } from '../../../lib/environment-unavailable';
 import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from '../../../lib/hub-connection-limits';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { SSE_RESPONSE_HEADERS, sseEvent } from '../../../lib/sse-stream';
 import type {
   ExternalAgentAttachmentRefusal,
   ExternalAgentAttachmentResolution,
@@ -71,10 +72,6 @@ import { requiresWorkspaceTrust } from './external-workspace-trust';
 
 const logger = createDiagnosticLogger('external-turn-stream');
 
-function sseEvent(data: object): Uint8Array {
-  return new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`);
-}
-
 export interface StreamExternalTurnInput {
   readonly userId: string;
   readonly chat: OwnedChatRecord;
@@ -100,7 +97,6 @@ export interface ExternalTurnStreamDependencies {
    * that makes a review of "uncommitted changes" mean anything.
    */
   readonly resolveRepoRoot?: typeof getRepoRoot;
-  readonly loadChat?: typeof getOwnedChat;
 }
 
 /**
@@ -182,7 +178,6 @@ export function createExternalTurnStream(dependencies: ExternalTurnStreamDepende
   const resolveConfiguration =
     dependencies.resolveConfiguration ?? resolveExternalTurnConfiguration;
   const resolveRepoRoot = dependencies.resolveRepoRoot ?? getRepoRoot;
-  const loadChat = dependencies.loadChat ?? getOwnedChat;
 
   return async function streamExternalTurn(
     input: StreamExternalTurnInput,
@@ -374,7 +369,7 @@ export function createExternalTurnStream(dependencies: ExternalTurnStreamDepende
       }
     }
 
-    const current = await loadChat(input.chatId, input.userId, db);
+    const current = await getOwnedChat(input.chatId, input.userId, db);
     if (!current || chatBindingChanged(input.chat, current)) {
       // Configuration and the Git preflight both await. Another tab can move
       // this chat's workdir or environment in that window; the controller would
@@ -656,13 +651,7 @@ function openStream(
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
-  });
+  return new Response(stream, { headers: SSE_RESPONSE_HEADERS });
 }
 
 export const streamExternalTurn = createExternalTurnStream();

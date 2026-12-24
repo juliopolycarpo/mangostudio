@@ -39,6 +39,7 @@ import {
   PLATFORM_PROBE_SCRIPT,
   resolveRuntimePlatformId,
 } from '@mangostudio/shared/runtime-home';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { throwIfAborted } from '../domain/cancellation';
@@ -382,14 +383,9 @@ export function createContainerEngineService(
         );
       }
 
-      // Oldest-first eviction: the map preserves insertion order and a hit
-      // re-inserts above, so the entry this drops is the one least recently
-      // launched.
-      if (probeCache.size >= PROBE_CACHE_MAX_ENTRIES) {
-        const oldest = probeCache.keys().next();
-        if (!oldest.done) probeCache.delete(oldest.value);
-      }
-      probeCache.set(cacheKey, platformId);
+      // A hit re-inserts above, so the entry this evicts is the one least
+      // recently launched.
+      setBounded(probeCache, cacheKey, platformId, PROBE_CACHE_MAX_ENTRIES);
       logger.info('image_probed', { engine, image: config.image, platformId });
       return platformId;
     },

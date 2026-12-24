@@ -6,7 +6,6 @@ import {
   getAllToolDefinitions,
   getAllTools,
   getTool,
-  getToolDefinitionsForSettings,
   getToolDescriptors,
   registerTool,
 } from '../../../src/services/tools/registry';
@@ -128,7 +127,7 @@ describe('getAllTools / getAllToolDefinitions', () => {
     registerTool(makeTool('enabled_tool'));
     registerTool(makeTool('disabled_tool'));
 
-    const defs = getToolDefinitionsForSettings(
+    const defs = getAllToolDefinitions(
       new Map([['disabled_tool', { enabled: false, parameters: {} }]])
     );
 
@@ -164,7 +163,7 @@ describe('getAllTools / getAllToolDefinitions', () => {
       }),
     });
 
-    const defs = getToolDefinitionsForSettings(
+    const defs = getAllToolDefinitions(
       new Map([['dynamic_schema_tool', { enabled: true, parameters: { maxItems: 2 } }]])
     );
 

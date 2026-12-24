@@ -22,6 +22,7 @@ import {
   getAgentProfile,
 } from '../../../src/modules/agents/application/agent-settings-service';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
+import { errorHandler } from '../../../src/plugins/error-handler';
 import { settingsRoutes } from '../../../src/routes/settings';
 import { makeTestIdentity, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
@@ -73,7 +74,7 @@ afterEach(() => {
 
 describe('settings agents routes', () => {
   it('logs an unexpected failure behind the generic 500', async () => {
-    const { app, restore } = createAuthenticatedApiTestApp(testUser, settingsRoutes);
+    const { app, restore } = createAuthenticatedApiTestApp(testUser, errorHandler, settingsRoutes);
     restoreAuth = restore;
     const db = getDb();
     const errorLog = spyOn(console, 'error').mockImplementation(() => undefined);
@@ -103,11 +104,11 @@ describe('settings agents routes', () => {
 
       expect(response.status).toBe(500);
       expect(await response.json()).toEqual({
-        error: 'Unexpected agent settings error.',
+        error: 'An internal error occurred',
         code: 'INTERNAL',
       });
       expect(errorLog.mock.calls.map((call) => call.map(String).join(' '))).toEqual([
-        expect.stringContaining('[agents] Unexpected error: SQLiteError: agent settings refused'),
+        expect.stringContaining('[error-handler][SQLiteError] SQLiteError: agent settings refused'),
       ]);
     } finally {
       await sql`DROP TRIGGER IF EXISTS refuse_agent_settings`.execute(db);

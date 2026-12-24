@@ -158,7 +158,8 @@ async function listAttachableRows(
   return query.execute();
 }
 
-function uniqueAttachmentIds(attachmentIds: string[]): string[] {
+/** The ids without blanks and repeats, in the caller's order. */
+export function uniqueAttachmentIds(attachmentIds: string[]): string[] {
   return Array.from(new Set(attachmentIds.filter((id) => id.trim().length > 0)));
 }
 

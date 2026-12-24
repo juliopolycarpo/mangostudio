@@ -9,6 +9,7 @@
 
 import { createKeyedLock } from '../../../lib/keyed-lock';
 import { getRuntimeClient } from '../../../services/runtime-client';
+import type { TargetPaths } from '../../../services/runtime-client/target-paths';
 import { resolveGitCommonDir } from '../domain/git-common-dir';
 import { type GitRuntimeSelection, runGit as runGitDefault } from '../infrastructure/git-cli';
 
@@ -130,7 +131,8 @@ export function createRepoMutationLock(options: RepoMutationLockOptions = {}) {
 }
 
 /** How the machine that owns the repository writes and compares its own paths. */
-async function readRuntimePaths(selection: GitRuntimeSelection): Promise<RepoLockPathSemantics> {
+/** How the machine that owns the repository writes and compares its own paths. */
+export async function readRuntimePaths(selection: GitRuntimeSelection): Promise<TargetPaths> {
   const runtime = await getRuntimeClient(selection.userId, selection.environmentId);
   return runtime.paths;
 }

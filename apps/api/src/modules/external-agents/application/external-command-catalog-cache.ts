@@ -23,8 +23,7 @@ import type {
   ExternalAgentCommand,
   ExternalAgentTargetId,
 } from '@mangostudio/shared/external-agents';
-
-import { setBounded } from '../../../lib/bounded-map';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 
 export interface ExternalCommandCatalogKey {
   readonly userId: string;

@@ -12,6 +12,7 @@ import {
   normalizeAppSettings,
   preserveServerOwnedSettings,
 } from '@mangostudio/shared/app-settings';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 import type { Kysely } from 'kysely';
 
 import type { Database, UserAppSettingsSelect } from '../../../db/types';
@@ -182,8 +183,4 @@ function parseAppSettingsRow(
 ): AppSettings {
   const parsed = safeJsonParse(row?.settingsJson);
   return normalizeAppSettings(parsed ?? undefined, libraryLocationDefaults);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

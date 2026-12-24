@@ -4,8 +4,6 @@
  * preview response shapes.
  */
 
-import { createHash, timingSafeEqual } from 'node:crypto';
-
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
@@ -29,9 +27,11 @@ import { MCP_SERVER_NAME_MAX_LENGTH, MCP_SERVER_SLUG_MAX_LENGTH } from '@mangost
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerInsert, McpServerSelect } from '../../../db/types';
+import { compareText } from '../../../lib/compare-text';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import { parseJsonStringArray, parseJsonStringRecord } from '../../../services/mcp/runtime-config';
+import { computeHash, constantTimeEquals, hashJson } from '../../../utils/hash';
 import { generateId } from '../../../utils/id';
 import { McpServerError } from '../domain/mcp-server';
 import {
@@ -154,7 +154,7 @@ export async function applyMcpPortabilityImport(
 ): Promise<McpPortabilityApplyResponse> {
   const source = loadMcpImportSource(body);
   const plan = await buildPortabilityPlan(db, userId, source);
-  if (!tokensEqual(plan.previewToken, body.previewToken)) {
+  if (!constantTimeEquals(plan.previewToken, body.previewToken)) {
     throw stalePreviewError();
   }
 
@@ -262,7 +262,7 @@ async function buildPortabilityPlan(
 
   const stateHash = hashStateRows(rows);
   const previewToken = hashJson({
-    sourceHash: hashText(source),
+    sourceHash: computeHash(source),
     stateHash,
     entries: entries.map((entry) => entry.preview),
   });
@@ -719,27 +719,6 @@ function hashStateRows(rows: McpServerSelect[]): string {
       }))
       .sort((left, right) => compareText(left.id, right.id))
   );
-}
-
-/** Locale-independent ordering keeps serialized output stable across installations. */
-function compareText(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
-function hashText(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-function hashJson(value: unknown): string {
-  return hashText(JSON.stringify(value));
-}
-
-function tokensEqual(left: string, right: string): boolean {
-  const leftBytes = Buffer.from(left, 'utf8');
-  const rightBytes = Buffer.from(right, 'utf8');
-  return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
 }
 
 function stalePreviewError(): McpServerError {

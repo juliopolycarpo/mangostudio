@@ -37,6 +37,8 @@ import {
 import { findStagedRemovalsForLocations } from '@mangostudio/shared/library/machine';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
+import { compareText } from '../../../lib/compare-text';
+import { hashJson } from '../../../utils/hash';
 import { createLibraryPathEnv } from '../infrastructure/location-probe';
 import {
   enabledHomeLocationIds,
@@ -46,7 +48,7 @@ import {
   requireActiveProfileId,
   stateSlicesFor,
 } from './preview-request';
-import { compareText, hashJson, hashLibraryState, placementKey } from './preview-state';
+import { hashLibraryState, placementKey } from './preview-state';
 import {
   assertResourcesObserved,
   type EnvironmentSnapshot,

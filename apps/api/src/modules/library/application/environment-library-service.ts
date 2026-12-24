@@ -20,10 +20,10 @@ import type {
 } from '@mangostudio/shared/library';
 import { libraryContentPath, MAX_LIBRARY_CONTENT_BYTES } from '@mangostudio/shared/library/machine';
 import type { RuntimeLibraryScanEntry } from '@mangostudio/shared/runtime-contract';
+import { setBounded } from '@mangostudio/shared/utils/bounded-map';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import { setBounded } from '../../../lib/bounded-map';
 import type { RuntimeClient } from '../../../services/runtime-client/runtime-client';
 import { getRuntimeClient } from '../../../services/runtime-client/runtime-connection-manager';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';

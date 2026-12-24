@@ -11,7 +11,10 @@ import type { ChatAttachmentSelect, Database } from '../../../db/types';
 import { getConfig } from '../../../lib/config';
 import { attachmentToBase64 } from '../../../services/providers/core/attachment-content';
 import type { ProviderRuntimeAttachment } from '../../../services/providers/types';
-import { assertChatAttachmentIdsAvailable } from '../infrastructure/attachment-repository';
+import {
+  assertChatAttachmentIdsAvailable,
+  uniqueAttachmentIds,
+} from '../infrastructure/attachment-repository';
 
 export class ChatAttachmentFileUnavailableError extends Error {
   constructor() {
@@ -107,10 +110,6 @@ function mapRuntimeAttachment(
     kind: attachment.kind,
     bytes,
   };
-}
-
-function uniqueAttachmentIds(attachmentIds: string[]): string[] {
-  return Array.from(new Set(attachmentIds.filter((id) => id.trim().length > 0)));
 }
 
 /**

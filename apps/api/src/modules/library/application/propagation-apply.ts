@@ -41,6 +41,7 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import type { PathEnv } from '@mangostudio/shared/runtime-env';
 
+import { compareText } from '../../../lib/compare-text';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { constantTimeEquals } from '../../../utils/hash';
 import { recordActivities } from '../../activity/application/record-activity';
@@ -62,7 +63,7 @@ import {
   settleLibraryWrite,
 } from './machine-batches';
 import { requireActiveProfileId } from './preview-request';
-import { compareText, placementKey } from './preview-state';
+import { placementKey } from './preview-state';
 import { previewLibraryPropagation } from './propagation-preview';
 import { unconfirmedBatchFailures } from './unconfirmed-batch';
 

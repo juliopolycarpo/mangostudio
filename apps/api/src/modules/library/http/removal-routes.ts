@@ -38,8 +38,6 @@ const defaultRemovalRouteService: RemovalRouteService = {
   apply: (userId, request) => applyLibraryRemoval(userId, request),
 };
 
-const UNEXPECTED_ERROR_MESSAGE = 'Unexpected library removal error.';
-
 export function createRemovalRoutes(service: RemovalRouteService = defaultRemovalRouteService) {
   return new Elysia()
     .use(requireAuth)
@@ -58,11 +56,11 @@ export function createRemovalRoutes(service: RemovalRouteService = defaultRemova
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.preview(user?.id ?? '', body);
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     )
@@ -86,11 +84,11 @@ export function createRemovalRoutes(service: RemovalRouteService = defaultRemova
           503: ApiErrorResponseSchema,
         },
       },
-      async ({ body, set, user }) => {
+      async ({ body, user }) => {
         try {
           return await service.apply(user?.id ?? '', body);
         } catch (error) {
-          return handleLibraryRequestError(error, set, UNEXPECTED_ERROR_MESSAGE);
+          return handleLibraryRequestError(error);
         }
       }
     );

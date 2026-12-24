@@ -5,17 +5,13 @@ import { ListDirectoryQuerySchema, ValidatePathBodySchema } from '@mangostudio/s
 import { Elysia, status } from 'elysia';
 
 import { getDb } from '../../../db/database';
-import { environmentUnavailableResponse } from '../../../lib/environment-unavailable';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { getOwnedChat } from '../../chats/infrastructure/chat-repository';
 import { environmentRepository } from '../../environments/infrastructure/environment-repository';
 import { DirectoryBrowserError, listDirectory } from '../application/directory-browser';
 import { type RuntimeSelection, validateWorkdir } from '../application/workdir-validation';
 
-function handleDirectoryBrowserError(
-  error: unknown,
-  set: { headers?: Record<string, string | number | string[]> }
-) {
+function handleDirectoryBrowserError(error: unknown) {
   if (error instanceof DirectoryBrowserError) {
     if (error.code === 'VALIDATION') {
       return status(400, { error: error.message, code: ERROR_CODES.VALIDATION });
@@ -33,11 +29,7 @@ function handleDirectoryBrowserError(
     }
   }
 
-  const unavailable = environmentUnavailableResponse(error, set);
-  if (unavailable) return unavailable;
-
-  console.error('[workspace] Unexpected directory browsing error:', error);
-  return status(500, { error: 'Unexpected directory browsing error.', code: ERROR_CODES.INTERNAL });
+  throw error;
 }
 
 /** Raised when a request names a chat and an environment at once. */
@@ -102,7 +94,7 @@ export const workspaceRoutes = new Elysia().use(requireAuth).group('/workspace/f
       {
         query: ListDirectoryQuerySchema,
       },
-      async ({ query, set, user }) => {
+      async ({ query, user }) => {
         try {
           const scope = await resolveRuntimeSelection(user?.id ?? '', query);
           if (scope.kind === 'missing') {
@@ -116,7 +108,7 @@ export const workspaceRoutes = new Elysia().use(requireAuth).group('/workspace/f
           if (error instanceof ConflictingScopeError) {
             return status(400, { error: error.message, code: ERROR_CODES.VALIDATION });
           }
-          return handleDirectoryBrowserError(error, set);
+          return handleDirectoryBrowserError(error);
         }
       }
     )

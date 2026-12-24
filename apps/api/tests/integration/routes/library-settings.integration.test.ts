@@ -12,6 +12,7 @@ import {
   createSettingsRoutes,
   type SettingsRouteService,
 } from '../../../src/modules/library/http/settings-routes';
+import { errorHandler } from '../../../src/plugins/error-handler';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 
 const TEST_USER = {
@@ -129,6 +130,7 @@ describe('library settings routes', () => {
   it('answers 503 when the environment cannot be reached', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(
       TEST_USER,
+      errorHandler,
       createSettingsRoutes({
         ...service,
         compare: () =>

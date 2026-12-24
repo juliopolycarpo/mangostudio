@@ -1,6 +1,6 @@
 import type { ToolSettingsListResponse } from '@mangostudio/shared/tool-settings';
 import { UpdateToolSettingsBodySchema } from '@mangostudio/shared/tool-settings';
-import { Elysia, status, t } from 'elysia';
+import { Elysia, t } from 'elysia';
 
 import { getDb } from '../../../db/database';
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -16,8 +16,7 @@ function handleToolSettingsError(error: unknown) {
     return apiErrorStatus(error.status, { error: error.message, code: error.code });
   }
 
-  console.error('[tool-settings] Unexpected error:', error);
-  return status(500, { error: 'Unexpected tool settings error.', code: 'INTERNAL' });
+  throw error;
 }
 
 export const toolSettingsRoutes = new Elysia()

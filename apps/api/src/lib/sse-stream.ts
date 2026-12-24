@@ -19,7 +19,15 @@ import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_INTERVAL_MS } from './hub-connection
 
 const ENCODER = new TextEncoder();
 
-function sseEvent(data: object): Uint8Array {
+/** Response headers of an event stream. */
+export const SSE_RESPONSE_HEADERS = {
+  'Content-Type': 'text/event-stream',
+  'Cache-Control': 'no-cache',
+  Connection: 'keep-alive',
+} as const;
+
+/** One event as the `data:` frame the frontend's stream reader parses. */
+export function sseEvent(data: object): Uint8Array {
   return ENCODER.encode(`data: ${JSON.stringify(data)}\n\n`);
 }
 
@@ -80,11 +88,5 @@ export function sseResponse<T extends object>(
     },
   });
 
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    },
-  });
+  return new Response(stream, { headers: SSE_RESPONSE_HEADERS });
 }

@@ -18,6 +18,7 @@ import {
   MCP_SERVER_SLUG_MAX_LENGTH,
   McpPortableDocumentSchema,
 } from '@mangostudio/shared/mcp';
+import { isRecord } from '@mangostudio/shared/utils/is-record';
 import Value from 'typebox/value';
 
 import { isHttpUrl, isValidMcpServerSlug, McpServerError } from '../domain/mcp-server';
@@ -76,7 +77,7 @@ function extractServerDocument(source: string): {
   } catch {
     throw new McpServerError('Import source is not valid JSON.', 422, ERROR_CODES.VALIDATION);
   }
-  if (!isPlainObject(parsed)) {
+  if (!isRecord(parsed)) {
     throw new McpServerError('Import source must be a JSON object.', 422, ERROR_CODES.VALIDATION);
   }
   if (parsed.version !== undefined) {
@@ -102,7 +103,7 @@ function extractServerDocument(source: string): {
   for (const wrapper of ['mcpServers', 'servers']) {
     const inner = parsed[wrapper];
     if (inner !== undefined) {
-      if (!isPlainObject(inner)) {
+      if (!isRecord(inner)) {
         throw new McpServerError(
           `"${wrapper}" must be an object mapping names to server configs.`,
           422,
@@ -140,7 +141,7 @@ function mapServerEntry(
     action: 'create',
   };
 
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     return invalid(base, 'invalid-entry', 'entry is not an object');
   }
   if (!isValidMcpServerSlug(slug) || base.name.length === 0) {
@@ -320,12 +321,12 @@ function mapHttpEntry(
 }
 
 function readPortableMetadataMap(extension: unknown): Record<string, unknown> {
-  if (!isPlainObject(extension) || !isPlainObject(extension.servers)) return {};
+  if (!isRecord(extension) || !isRecord(extension.servers)) return {};
   return extension.servers;
 }
 
 function readPortableMetadata(value: unknown): PortableMetadataInput {
-  if (!isPlainObject(value)) return { secretEnvNames: [], headerNames: [] };
+  if (!isRecord(value)) return { secretEnvNames: [], headerNames: [] };
   return {
     ...(typeof value.name === 'string' && value.name.length > 0 && { name: value.name }),
     ...(typeof value.enabled === 'boolean' && { enabled: value.enabled }),
@@ -371,17 +372,13 @@ function readStringArray(value: unknown): string[] | null {
 
 function readStringRecord(value: unknown): Record<string, string> | null {
   if (value === undefined) return {};
-  if (!isPlainObject(value)) return null;
+  if (!isRecord(value)) return null;
   const record: Record<string, string> = {};
   for (const [name, item] of Object.entries(value)) {
     if (typeof item !== 'string') return null;
     record[name] = item;
   }
   return record;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function emptySecrets(): ParsedImportEntry['secrets'] {
