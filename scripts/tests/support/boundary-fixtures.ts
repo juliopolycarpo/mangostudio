@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../../lib/config';
+import { nestedBunTestEnvironment } from './child-supervision';
 import { createScratchDirs } from './scratch-dirs';
 
 const sourceTrees = createScratchDirs();
@@ -83,6 +84,8 @@ export function lintSource(
   writeFileSync(join(root, 'eslint.config.mjs'), `export default ${JSON.stringify(blocks)};\n`);
   const result = Bun.spawnSync([process.execPath, 'lint', '--no-script', path], {
     cwd: root,
+    // `bun lint` has a report format of its own for coding agents.
+    env: { ...nestedBunTestEnvironment(), NO_COLOR: '1', FORCE_COLOR: undefined },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -100,6 +103,8 @@ export function lintConfiguredSource(
   writeFileSync(join(root, 'bunfig.toml'), readFileSync(join(ROOT_DIR, 'bunfig.toml')));
   const result = Bun.spawnSync([process.execPath, 'lint', '--no-script', path], {
     cwd: root,
+    // `bun lint` has a report format of its own for coding agents.
+    env: { ...nestedBunTestEnvironment(), NO_COLOR: '1', FORCE_COLOR: undefined },
     stdout: 'pipe',
     stderr: 'pipe',
   });

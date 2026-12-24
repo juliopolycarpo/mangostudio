@@ -408,6 +408,7 @@ describe('library divergence acknowledgements', () => {
     );
 
     const blockedDirectory = join(home, '.claude', 'skills');
+    // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
     rmSync(blockedDirectory, { recursive: true });
     writeFileSync(blockedDirectory, 'not a directory');
     const partial = entry.sourceGroups

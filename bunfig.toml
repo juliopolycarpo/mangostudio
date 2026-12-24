@@ -157,6 +157,36 @@ files = [
 ]
 "no-restricted-imports" = "off"
 
+# API tests remove fixture trees and fake modules through one helper each. A line
+# that may do it directly carries a disable comment with the reason. After the i18n
+# block, whose selectors this one repeats: an override replaces a rule's options.
+[[lint.overrides]]
+files = ["apps/api/tests/**/*.{ts,tsx}"]
+[lint.overrides.rules]
+"no-restricted-syntax" = [
+  "error",
+  { selector = "ForInStatement", message = "Use an explicit iterable instead of for-in." },
+  { selector = "ImportExpression[source.value=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "ImportExpression[source.quasis.0.value.cooked=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/][source.expressions.length=0]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "CallExpression[callee.name='require'][arguments.0.value=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "CallExpression[callee.name='require'][arguments.0.quasis.0.value.cooked=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/][arguments.0.expressions.length=0]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "CallExpression[callee.object.name='module']:is([callee.property.name='require'], [callee.property.value='require'], [callee.property.quasis.0.value.cooked='require'][callee.property.expressions.length=0])[arguments.0.value=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "CallExpression[callee.object.name='module']:is([callee.property.name='require'], [callee.property.value='require'], [callee.property.quasis.0.value.cooked='require'][callee.property.expressions.length=0])[arguments.0.quasis.0.value.cooked=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/][arguments.0.expressions.length=0]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "TSImportType[argument.literal.value=/^@mangostudio\\/shared\\/i18n(?:\\/(?:en|en-settings|en-onboarding|en-environments|en-library|en-git|en-github|pt-BR))?$/]", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "ImportDeclaration[source.value='@mangostudio/shared/i18n']:not(:has(ImportSpecifier))", message = "Locale dictionaries are i18n plumbing. Render layers must localize via useI18n(); data layers must throw ApiError for failed requests." },
+  { selector = "CallExpression:matches([callee.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/], [callee.property.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/]):matches(:has(ObjectExpression > Property[key.name='recursive']), :has(ObjectExpression > Property[key.value='recursive']), :has(ObjectExpression > SpreadElement), [arguments.1]:not([arguments.1.type='ObjectExpression']))", message = "Remove a fixture tree with removeFixtureDir or removeFixtureDirSync (tests/support/remove-fixture-dir.ts), which retry the Windows busy errors. If the removal is a step of the scenario, disable this line with a reason." },
+  { selector = "TaggedTemplateExpression:matches([tag.name='$'], [tag.property.name='$']) TemplateElement[value.raw=/\\brm\\s+-\\w*[rR]/]", message = "Remove a fixture tree with removeFixtureDir or removeFixtureDirSync (tests/support/remove-fixture-dir.ts), which retry the Windows busy errors. If the removal is a step of the scenario, disable this line with a reason." },
+  { selector = "ArrayExpression[elements.0.value='rm'][elements.1.value=/^-\\w*[rR]/]", message = "Remove a fixture tree with removeFixtureDir or removeFixtureDirSync (tests/support/remove-fixture-dir.ts), which retry the Windows busy errors. If the removal is a step of the scenario, disable this line with a reason." },
+  { selector = "ImportSpecifier[imported.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/]:not([local.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/])", message = "Keep the name of a removal function, or the recursive-removal restriction cannot see its calls." },
+  { selector = "ObjectPattern > Property[key.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/]:not([value.name=/^(?:rm|rmSync|rmdir|rmdirSync|rimraf)$/])", message = "Keep the name of a removal function, or the recursive-removal restriction cannot see its calls." },
+]
+"no-restricted-properties" = [
+  "error",
+  { object = "mock", property = "module", message = "Use moduleMockerFor(import.meta.dir) from tests/support/mocks/module-mocks.ts: it snapshots the real module and restores it after each test." },
+  { object = "jest", property = "mock", message = "Use moduleMockerFor(import.meta.dir) from tests/support/mocks/module-mocks.ts: it snapshots the real module and restores it after each test." },
+  { object = "vi", property = "mock", message = "Use moduleMockerFor(import.meta.dir) from tests/support/mocks/module-mocks.ts: it snapshots the real module and restores it after each test." },
+]
+
 [[lint.overrides]]
 files = ["scripts/**/*.{ts,mjs}"]
 rules = { "no-console" = "off" }

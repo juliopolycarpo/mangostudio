@@ -154,6 +154,7 @@ describe('skills routes', () => {
   it.skipIf(process.platform === 'win32')(
     'reports an observed fallback without claiming it is shadowed',
     async () => {
+      // eslint-disable-next-line no-restricted-syntax -- a step of the scenario, not teardown: it must throw if the path is already gone.
       rmSync(skillsDir, { recursive: true });
       symlinkSync(join(agentsDir, 'missing'), skillsDir, 'dir');
       const fallback = join(agentsDir, 'fallback');

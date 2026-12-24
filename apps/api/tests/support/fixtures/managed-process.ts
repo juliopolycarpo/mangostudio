@@ -261,6 +261,7 @@ export async function createManagedProcessFixture(options: {
           } else {
             // Bun's fs.rm can resolve early when a child disappears during its
             // walk (oven-sh/bun#35800). The shell builtin continues that walk.
+            // eslint-disable-next-line no-restricted-syntax -- the shell removal the comment above needs.
             await $`rm -rf ${tempDir}`.quiet();
           }
           await assertResourcesReleased();
