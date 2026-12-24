@@ -799,14 +799,12 @@ bun run contracts:emit    # regenerate
 bun run contracts:check   # diff instead of writing (what `bun run check` runs)
 ```
 
-| Artifact                     | What it describes                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `catalog.json`               | Every method, its params/result schemas, capabilities, events and manifest   |
-| `runtime-home.schema.json`   | `runtime.json`, `credentials.json`, one line of `audit.log`                  |
-| `manifest.schema.json`       | `hello.capabilities`, plus the hub identity announced back                   |
-| `health.schema.json`         | `health --json` and the `runtime.health` result                              |
-| `install-output.schema.json` | One frame of an install run's output stream                                  |
-| `strings.json`               | What nothing derives: stderr signature, exit code, token prefix, slot layout |
+| Artifact                   | What it describes                                                            |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `catalog.json`             | Every method, its params/result schemas, capabilities, events and manifest   |
+| `runtime-home.schema.json` | `runtime.json`, `credentials.json`, one line of `audit.log`                  |
+| `manifest.schema.json`     | `hello.capabilities`, plus the hub identity announced back                   |
+| `strings.json`             | What nothing derives: stderr signature, exit code, token prefix, slot layout |
 
 It needs no third-party binary and no network, so it runs
 inside `bun run check` rather than in a workflow of its own — including on a scoped `--staged` run,
