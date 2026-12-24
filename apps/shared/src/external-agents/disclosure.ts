@@ -34,28 +34,6 @@ import type { ExternalAgentCapabilities, ExternalAgentTargetId } from './schemas
 export const EXTERNAL_DISCLOSURE_VERSION = 1;
 
 /**
- * The fingerprint's upper bound, shared so the schema and the settings
- * normalizer cannot drift apart.
- *
- * The current material list produces about 104 characters, and a normalizer
- * that admitted a longer one would hand `AppSettingsPutBodySchema` a value it
- * rejects on the next save.
- */
-export const EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH = 256;
-
-export const ExternalAgentDisclosureSchema = Type.Object({
-  version: Type.Integer({ minimum: 1 }),
-  acceptedAt: Type.Integer({ minimum: 0 }),
-  /** What the adapter declared when this was accepted. */
-  capabilitiesFingerprint: Type.String({
-    minLength: 1,
-    maxLength: EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
-  }),
-});
-
-export type ExternalAgentDisclosure = Static<typeof ExternalAgentDisclosureSchema>;
-
-/**
  * Bump when the workspace-trust text changes materially.
  *
  * Independent of {@link EXTERNAL_DISCLOSURE_VERSION} because the two say
@@ -177,22 +155,19 @@ export const ExternalAgentTargetDefaultsSchema = Type.Object(
 export type ExternalAgentTargetDefaults = Static<typeof ExternalAgentTargetDefaultsSchema>;
 
 /**
- * One acknowledgement per vendor, the workspaces they may load configuration
- * from, and what each should run by default.
+ * The workspaces vendors may load configuration from, and what each vendor
+ * should run by default.
  *
- * Absent means the user has not been asked — which is why every disclosure key
- * is optional and why the trust list starts empty. A missing entry can never
- * read as consent.
+ * The trust list starts empty: a missing entry can never read as consent. The
+ * vendor disclosure is not here. The hub records and enforces it in its own
+ * table, `external_agent_disclosures`. Settings stored before that copy was
+ * removed still carry a `disclosures` key, and so do saves from an older tab:
+ * both are accepted, and the normalizer drops the key.
  *
  * `defaults` is optional so that every settings blob written before it existed
  * still validates.
  */
 export const ExternalAgentSettingsSchema = Type.Object({
-  disclosures: Type.Partial(
-    Type.Record(ExternalAgentTargetIdSchema, ExternalAgentDisclosureSchema, {
-      additionalProperties: false,
-    })
-  ),
   workspaceTrust: ReadonlyArraySchema(ExternalWorkspaceTrustSchema, {
     maxItems: EXTERNAL_WORKSPACE_TRUST_MAX_ENTRIES,
   }),
@@ -208,7 +183,6 @@ export const ExternalAgentSettingsSchema = Type.Object({
 export type ExternalAgentSettings = Static<typeof ExternalAgentSettingsSchema>;
 
 export const DEFAULT_EXTERNAL_AGENT_SETTINGS: ExternalAgentSettings = {
-  disclosures: {},
   workspaceTrust: [],
   defaults: {},
 };

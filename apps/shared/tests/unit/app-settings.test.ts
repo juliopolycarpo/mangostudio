@@ -37,12 +37,7 @@ import {
   SUBAGENT_MAX_TURNS_MAX,
   SUBAGENT_MAX_TURNS_MIN,
 } from '../../src/app-settings';
-import {
-  DEFAULT_EXTERNAL_AGENT_SETTINGS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
-  externalCapabilitiesFingerprint,
-  NO_EXTERNAL_AGENT_CAPABILITIES,
-} from '../../src/external-agents';
+import { DEFAULT_EXTERNAL_AGENT_SETTINGS } from '../../src/external-agents';
 import { DEFAULT_ONBOARDING_STATE } from '../../src/onboarding';
 import { DEFAULT_PROFILE_ID } from '../../src/profiles';
 import { withLibraryLocations, withOnboarding } from '../../src/test-utils';
@@ -543,47 +538,32 @@ describe('normalizeAppSettings', () => {
     );
   });
 
-  it('keeps a well-formed disclosure and drops every shape the schema rejects', () => {
-    const wellFormed = {
-      version: 1,
-      acceptedAt: 0,
-      capabilitiesFingerprint: externalCapabilitiesFingerprint(NO_EXTERNAL_AGENT_CAPABILITIES),
+  // Settings stored before the hub kept acknowledgements in their own table
+  // carry a `disclosures` key, and a tab opened back then still sends it.
+  it.each([
+    [
+      'an acknowledgement',
+      { codex: { version: 1, acceptedAt: 1, capabilitiesFingerprint: 'fingerprint' } },
+    ],
+    ['an empty record', {}],
+    ['a malformed value', 7],
+  ])('accepts and drops retired disclosures holding %s', (_label, disclosures) => {
+    const older = {
+      externalAgentSettings: { disclosures, defaults: { codex: { model: 'gpt-5-codex' } } },
     };
 
-    // Each of these is a value the old `typeof === 'number'` check let through
-    // and `AppSettingsPutBodySchema` then refused on the next save.
-    const rejected: Record<string, unknown> = {
-      zeroVersion: { ...wellFormed, version: 0 },
-      fractionalVersion: { ...wellFormed, version: 1.5 },
-      notANumberVersion: { ...wellFormed, version: Number.NaN },
-      negativeAcceptedAt: { ...wellFormed, acceptedAt: -1 },
-      fractionalAcceptedAt: { ...wellFormed, acceptedAt: 1.5 },
-      emptyFingerprint: { ...wellFormed, capabilitiesFingerprint: '' },
-      overLongFingerprint: {
-        ...wellFormed,
-        capabilitiesFingerprint: 'x'.repeat(EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH + 1),
-      },
-    };
-
-    for (const [label, disclosure] of Object.entries(rejected)) {
-      const normalized = normalizeAppSettings({
-        externalAgentSettings: { disclosures: { codex: disclosure, cursor: wellFormed } },
-      });
-      expect(normalized.externalAgentSettings.disclosures.codex, label).toBeUndefined();
-      // The malformed neighbour must not take the valid one down with it.
-      expect(normalized.externalAgentSettings.disclosures.cursor, label).toEqual(wellFormed);
-      expect(Value.Check(AppSettingsPutBodySchema, normalized), label).toBe(true);
-    }
+    expect(Value.Check(AppSettingsPutBodySchema, older)).toBe(true);
+    expect(normalizeAppSettings(older).externalAgentSettings).toEqual({
+      workspaceTrust: [],
+      defaults: { codex: { model: 'gpt-5-codex' } },
+    });
   });
 
-  it('normalizes malformed external agent settings to no acknowledgement at all', () => {
+  it('normalizes malformed external agent settings to the defaults', () => {
     expect(normalizeAppSettings({}).externalAgentSettings).toEqual(DEFAULT_EXTERNAL_AGENT_SETTINGS);
     expect(normalizeAppSettings({ externalAgentSettings: 'nope' }).externalAgentSettings).toEqual(
       DEFAULT_EXTERNAL_AGENT_SETTINGS
     );
-    expect(
-      normalizeAppSettings({ externalAgentSettings: { disclosures: 7 } }).externalAgentSettings
-    ).toEqual(DEFAULT_EXTERNAL_AGENT_SETTINGS);
   });
 
   it('keeps a per-target model default', () => {
@@ -599,17 +579,15 @@ describe('normalizeAppSettings', () => {
   });
 
   /**
-   * The three fields answer three unrelated questions, so one being unreadable
-   * is never a reason to forget the others. Before the defaults existed the
-   * normaliser could return early on a malformed `disclosures`; doing that now
-   * would silently discard a model the user chose.
+   * The fields answer unrelated questions, so one being unreadable is never a
+   * reason to forget the other: that would discard a model the user chose.
    */
   it('keeps the defaults when a neighbouring field is malformed', () => {
     const normalized = normalizeAppSettings({
-      externalAgentSettings: { disclosures: 7, defaults: { codex: { model: 'gpt-5-codex' } } },
+      externalAgentSettings: { workspaceTrust: 7, defaults: { codex: { model: 'gpt-5-codex' } } },
     });
 
-    expect(normalized.externalAgentSettings.disclosures).toEqual({});
+    expect(normalized.externalAgentSettings.workspaceTrust).toEqual([]);
     expect(normalized.externalAgentSettings.defaults?.codex).toEqual({ model: 'gpt-5-codex' });
   });
 

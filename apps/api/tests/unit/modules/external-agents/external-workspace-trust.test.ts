@@ -113,7 +113,6 @@ describe('listing and revoking workspace trust', () => {
     await grantWorkspaceTrust(scope, getDb());
     await updateAppSettings(getDb(), scope.userId, {
       externalAgentSettings: {
-        disclosures: {},
         workspaceTrust: (await getAppSettings(getDb(), scope.userId)).externalAgentSettings
           .workspaceTrust,
         defaults: { cursor: { model: 'auto' } },
@@ -164,7 +163,6 @@ describe('listing and revoking workspace trust', () => {
     const scope = await newScope();
     await updateAppSettings(getDb(), scope.userId, {
       externalAgentSettings: {
-        disclosures: {},
         workspaceTrust: [
           {
             targetId: scope.targetId,

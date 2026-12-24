@@ -10,13 +10,10 @@ export {
 } from './account-limits';
 export {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
   EXTERNAL_DISCLOSURE_VERSION,
   EXTERNAL_WORKSPACE_TRUST_MAX_ENTRIES,
   EXTERNAL_WORKSPACE_TRUST_TARGETS,
   EXTERNAL_WORKSPACE_TRUST_VERSION,
-  type ExternalAgentDisclosure,
-  ExternalAgentDisclosureSchema,
   type ExternalAgentSettings,
   ExternalAgentSettingsSchema,
   type ExternalAgentTargetDefaults,

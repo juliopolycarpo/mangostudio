@@ -14,7 +14,6 @@ import { CHAT_TITLE_PROMPT_LENGTH_DEFAULT, clampChatTitlePromptLength } from '..
 import {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
   EXTERNAL_AGENT_TARGET_IDS,
-  EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH,
   EXTERNAL_WORKSPACE_TRUST_MAX_ENTRIES,
   type ExternalAgentSettings,
   type ExternalWorkspaceTrust,
@@ -656,68 +655,25 @@ export function normalizeExternalApiSettings(value: unknown): ExternalApiSetting
   };
 }
 
-/**
- * Keeps only well-formed acknowledgements.
- *
- * A malformed row reads as "never asked" rather than as consent: the failure to
- * prefer is showing the disclosure once more, not running a third-party agent on
- * the strength of a record nothing can parse.
- *
- * "Well-formed" is exactly what `ExternalAgentDisclosureSchema` says, not a
- * looser approximation of it. A row this function passes through is one the
- * settings PUT body has to accept — `externalAgentSettings` is part of that
- * schema — so anything admitted here that the schema rejects turns a malformed
- * row into a settings save that fails for reasons no control on screen explains.
- */
+/** Keeps the fields the schema declares, each normalized on its own; anything else is dropped. */
 function normalizeExternalAgentSettings(value: unknown): ExternalAgentSettings {
   if (!isRecord(value)) return DEFAULT_EXTERNAL_AGENT_SETTINGS;
 
-  // The three fields are independent records of three unrelated questions —
-  // what the user was told, which workspaces they trusted, what each vendor
-  // should run — so one being unreadable is never a reason to forget the
-  // others. Each is normalized on its own; there is deliberately no early
-  // return, which is how a malformed `disclosures` used to discard everything
-  // beside it.
+  // Which workspaces the user trusted and what each vendor should run are
+  // unrelated, so one being unreadable is never a reason to forget the other.
   return {
-    disclosures: normalizeDisclosures(value.disclosures),
     workspaceTrust: normalizeWorkspaceTrust(value.workspaceTrust),
     defaults: normalizeExternalAgentDefaults(value.defaults),
   };
 }
 
-function normalizeDisclosures(value: unknown): ExternalAgentSettings['disclosures'] {
-  if (!isRecord(value)) return {};
-  const disclosures: ExternalAgentSettings['disclosures'] = {};
-  for (const targetId of EXTERNAL_AGENT_TARGET_IDS) {
-    const entry = value[targetId];
-    if (!isRecord(entry)) continue;
-    const { version, acceptedAt, capabilitiesFingerprint } = entry;
-    if (!Number.isInteger(version) || (version as number) < 1) continue;
-    if (!Number.isInteger(acceptedAt) || (acceptedAt as number) < 0) continue;
-    if (typeof capabilitiesFingerprint !== 'string') continue;
-    if (
-      capabilitiesFingerprint.length === 0 ||
-      capabilitiesFingerprint.length > EXTERNAL_DISCLOSURE_FINGERPRINT_MAX_LENGTH
-    ) {
-      continue;
-    }
-    disclosures[targetId] = {
-      version: version as number,
-      acceptedAt: acceptedAt as number,
-      capabilitiesFingerprint,
-    };
-  }
-  return disclosures;
-}
-
 /**
  * Keeps only per-target defaults that are usable vendor ids.
  *
- * Same rule as the disclosures above and for the same reason — a value the
- * settings PUT would reject must not survive a read, or the next save fails for
- * a reason no control on screen explains. What differs is what "unusable"
- * costs: a dropped default falls through to the vendor's own, which is a
- * working turn, so there is no restrictive substitute to reach for.
+ * A value the settings PUT would reject must not survive a read, or the next
+ * save fails for a reason no control on screen explains. A dropped default falls
+ * through to the vendor's own, which is a working turn, so there is no
+ * restrictive substitute to reach for.
  *
  * An entry with neither field is omitted rather than stored empty, so "no
  * default for this vendor" has one representation instead of two.
@@ -738,8 +694,7 @@ function normalizeExternalAgentDefaults(value: unknown): ExternalAgentSettings['
 /**
  * Keeps only well-formed workspace-trust rows.
  *
- * Same rule as the disclosures above, and the same reason: a row nothing can
- * parse reads as "never agreed", which re-prompts. The alternative — admitting a
+ * A row nothing can parse reads as "never agreed", which re-prompts. The alternative — admitting a
  * malformed row — would let a vendor load a workspace's third-party
  * configuration on the strength of a record that says nothing.
  *
