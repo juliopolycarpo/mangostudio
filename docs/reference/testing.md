@@ -2444,9 +2444,8 @@ and unit lanes, while unchanged patches retain the same keys.
 family uses `exact-restore: true` to require a version-exact match for its
 checksum-pinned tools, and saves only on a push to `main`: other runs restore
 that entry with `mode: restore`. Only `mode: restore` uses `actions/cache/restore` and
-reports a trusted-`main` match. `restore-save` reports primary-key hits. A call
-site can gate an install on `cache-restored` when it sets both exact restore
-and `mode: restore`.
+reports the key it matched, as `matched-key`. `restore-save` reports primary-key
+hits in the step summary alone.
 
 ### Turbo snapshot rotation
 
@@ -2455,8 +2454,7 @@ the contents of the first run that saved it: a later run that restores it
 exactly computes whatever the snapshot lacked, skips its save because the key
 exists, and throws those outputs away. The check and build lanes therefore pass
 `rotate: "true"` to a `restore` before the work and a `save` after it
-(`rotate` is rejected for `restore-save` and `restore-exact`, whose entry cannot
-be conditional):
+(`rotate` is rejected for `restore-save`, whose entry cannot be conditional):
 
 - **Key.** The save key is the write-scope key plus `-<run id>-<attempt>`, so it
   never collides and never leaves its scope: `pr-<number>` for a pull request,

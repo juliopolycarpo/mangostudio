@@ -309,7 +309,7 @@ describe('CI cache policy', () => {
     const manifest = readText('.github/actions/cache-scoped/action.yml');
     const cacheUses =
       manifest.match(/uses: actions\/cache(?:\/(?:restore|save))?@[a-f0-9]{40} # v[^\n]+/g) ?? [];
-    expect(cacheUses).toHaveLength(4);
+    expect(cacheUses).toHaveLength(3);
     for (const use of cacheUses) {
       expect(use).toContain(`@${CACHE_ACTION_SHA} # v6.1.0`);
     }
@@ -326,10 +326,10 @@ describe('CI cache policy', () => {
     expect(keys).toContain("github.ref == 'refs/heads/main'");
     expect(keys).toContain('-main-');
     expect(manifest).not.toContain('github.sha');
-    const outputs = extractTopLevelBlock(manifest, 'outputs');
-    for (const output of ['cache-hit', 'cache-restored', 'primary-key', 'restored-prefix']) {
-      expect(outputs, `outputs: ${output}`).toMatch(new RegExp(`^ {2}${output}:$`, 'm'));
-    }
+    expect(sectionKeys(extractTopLevelBlock(manifest, 'outputs')), 'cache-scoped outputs').toEqual([
+      'validity',
+      'matched-key',
+    ]);
     expect(extractStepBlock(manifest, 'Summarize scoped cache', 4)).toContain(
       '$GITHUB_STEP_SUMMARY'
     );
@@ -446,26 +446,22 @@ describe('CI cache policy', () => {
     );
   });
 
-  // Only `mode: restore` runs actions/cache/restore, the one path that can see
-  // a trusted-main match; `restore-save` reports the primary-key hit alone.
-  // Gating an install on anything else silently reinstalls on every PR run.
-  test('only exact restore-mode call sites expose cache-restored to workflows', () => {
-    const gatingIds = new Map<string, Set<string>>();
+  // GitHub resolves an undeclared output to an empty string and only warns about an
+  // undeclared input, so a stale name would pass CI while doing nothing.
+  test('call sites pass declared cache-scoped inputs and read declared outputs', () => {
+    const manifest = readText('.github/actions/cache-scoped/action.yml');
+    const inputs = sectionKeys(extractTopLevelBlock(manifest, 'inputs'));
+    const outputs = sectionKeys(extractTopLevelBlock(manifest, 'outputs'));
     for (const site of cacheScopedCallSites()) {
+      const label = `${site.file}:${site.inputs.family}`;
+      expect(inputs, `${label} inputs`).toEqual(expect.arrayContaining(Object.keys(site.inputs)));
       if (site.id === null) continue;
-      if (site.inputs['exact-restore'] !== 'true' || site.inputs.mode !== 'restore') continue;
-      const ids = gatingIds.get(site.file) ?? new Set<string>();
-      ids.add(site.id);
-      gatingIds.set(site.file, ids);
-    }
-
-    for (const file of workflowFiles()) {
-      const text = readText(file);
-      for (const match of text.matchAll(/steps\.([\w-]+)\.outputs\.cache-restored/g)) {
-        expect(gatingIds.get(file)?.has(match[1]) ?? false, `${file} references ${match[1]}`).toBe(
-          true
-        );
-      }
+      const reads = readText(site.file).matchAll(
+        new RegExp(`steps\\.${site.id}\\.outputs\\.([\\w-]+)`, 'g')
+      );
+      expect(outputs, `${label} outputs read from steps.${site.id}`).toEqual(
+        expect.arrayContaining([...reads].map((match) => match[1]))
+      );
     }
   });
 
@@ -678,7 +674,6 @@ const MAIN_PUSH_EVENT = {
 function keysEnv(overrides: Record<string, string> = {}): Record<string, string> {
   return {
     CACHE_EPOCH: 'v1',
-    EXACT_KEY: '',
     EXACT_RESTORE: 'false',
     FAMILY: 'turbo',
     MODE: 'restore',
@@ -1136,6 +1131,43 @@ while (existsSync(archive)) {
         expect(invalid.stdout).toContain(
           "cache-scoped rotate must be 'true' or 'false' (got 'yes')"
         );
+      });
+    });
+  });
+
+  describe.skipIf(process.platform !== 'linux')('the restore outcome', () => {
+    const outcomeEnv = (overrides: Record<string, string>): Record<string, string> => ({
+      CACHE_HIT: '',
+      FAMILY: 'turbo',
+      MODE: 'restore',
+      PRIMARY_KEY: 'primary',
+      RESTORE_HIT: 'false',
+      RESTORE_MATCHED: '',
+      RESTORE_PREFIX: 'prefix',
+      ...overrides,
+    });
+    const line = 'key=`primary`, restore-prefix=`prefix`';
+
+    test.each([
+      [
+        'a loose restore',
+        { RESTORE_MATCHED: 'older' },
+        'older',
+        `hit=\`false\`, ${line}, matched=\`older\``,
+      ],
+      ['a missed restore', {}, '', `hit=\`false\`, ${line}`],
+      [
+        'a restore-save hit',
+        { MODE: 'restore-save', CACHE_HIT: 'true' },
+        '',
+        `hit=\`true\`, ${line}`,
+      ],
+    ])('reports %s', async (_name, overrides, matchedKey, summary) => {
+      await withTempDir(async (dir) => {
+        const result = await runCompositeStep('outcome', outcomeEnv(overrides), dir);
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(result.outputs).toEqual({ 'matched-key': matchedKey });
+        expect(result.summary).toBe(`- turbo: ${summary}\n`);
       });
     });
   });

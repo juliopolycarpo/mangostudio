@@ -30,7 +30,7 @@ inputs:
     required: false
     default: "false"
   mode:
-    description: restore-save (default), restore, restore-exact, or save.
+    description: restore-save (default), restore, or save.
     required: false
     default: restore-save
   rotate:
@@ -44,20 +44,10 @@ inputs:
       newest entry under that stable prefix, and saves only when the run wrote
       files the restored snapshot did not hold. Pair `mode: restore` before the
       work with `mode: save` after it; the restore records the baseline the
-      save compares against. Not available for restore-save or restore-exact,
-      whose entry cannot be conditional.
+      save compares against. Not available for restore-save, whose entry
+      cannot be conditional.
     required: false
     default: "false"
-  exact-key:
-    description: >
-      Required when `mode: restore-exact`: the literal cache key to restore,
-      with no restore-keys fallback. For pinning several jobs to the exact
-      bytes a single earlier `mode: restore` resolved, rather than each job
-      resolving "most recent matching prefix" independently and risking a
-      save from a concurrent run landing mid-fan-out and changing what
-      "most recent" means between them.
-    required: false
-    default: ""
   payload-glob:
     description: >
       `rotate: true` with `mode: save` only: the `find -name` pattern of the files
@@ -67,56 +57,20 @@ inputs:
       `*.tar.zst`; counting the manifests would save after a run that only hit.
     required: false
     default: "*"
-  lookup-only:
-    description: >
-      When 'true' with `mode: restore`, check whether a cache exists without
-      downloading it. For resolving which exact key a later, separate restore
-      should ask for — a set of fan-out jobs that all restore independently by
-      prefix can each match a different "most recent" entry if a save lands
-      mid-fan-out; resolving the key once up front and having every job
-      restore that literal key removes the ambiguity.
-    required: false
-    default: "false"
   cache-epoch:
     description: Repository-wide cache epoch used for emergency invalidation.
     required: true
 outputs:
-  cache-hit:
-    description: "'true' when the primary cache key matched"
-    value: ${{ steps.outcome.outputs.cache-hit }}
-  cache-restored:
-    description: >
-      'true' when a usable cache was restored. Only `mode: restore` can observe
-      a trusted-main match, so only that mode reports 'true' for a version-exact
-      trusted-main restore; `restore-save` tracks the primary-key hit alone and
-      must not be used to gate an install step.
-    value: ${{ steps.outcome.outputs.cache-restored }}
-  primary-key:
-    description: Primary cache key used by this run.
-    value: ${{ steps.keys.outputs.primary-key }}
   validity:
     description: >
       The validity string this call keyed on, so a later `mode: save` step can
       reuse exactly the value the restore resolved instead of restating it.
     value: ${{ steps.keys.outputs.validity }}
-  new-files:
-    description: >
-      `mode: save` with `rotate: true` only: how many files under the cache
-      paths the run wrote after the restore. '0' means the save was skipped.
-    value: ${{ steps.delta.outputs.new-files }}
-  restored-prefix:
-    description: >
-      Trusted main-cache key considered during restore: the loose main prefix
-      for normal families, or the version-exact main key for exact-restore
-      families (which never consider the loose prefix).
-    value: ${{ steps.keys.outputs.restore-prefix }}
   matched-key:
     description: >
-      The literal key that satisfied a `mode: restore` restore (primary, exact
-      main, or whichever loose-prefix entry was most recent) or a `mode:
-      restore-exact` hit (the given exact-key) — empty on a miss, and empty
-      for restore-save/save. Feed this back into a later exact-key restore to
-      pin every reader of it to the same bytes.
+      The literal key a `mode: restore` restore matched: primary, exact main,
+      or whichever loose-prefix entry was most recent. Empty on a miss, and for
+      restore-save and save.
     value: ${{ steps.outcome.outputs.matched-key }}
 runs:
   using: composite
@@ -126,7 +80,6 @@ runs:
       shell: bash
       env:
         CACHE_EPOCH: ${{ inputs.cache-epoch }}
-        EXACT_KEY: ${{ inputs.exact-key }}
         EXACT_RESTORE: ${{ inputs.exact-restore }}
         FAMILY: ${{ inputs.family }}
         MODE: ${{ inputs.mode }}
@@ -146,14 +99,8 @@ runs:
 
         case "${MODE}" in
           restore-save|restore|save) ;;
-          restore-exact)
-            if [ -z "${EXACT_KEY}" ]; then
-              echo "::error::cache-scoped mode restore-exact requires a non-empty exact-key"
-              exit 1
-            fi
-            ;;
           *)
-            echo "::error::cache-scoped mode must be restore-save, restore, restore-exact, or save (got '${MODE}')"
+            echo "::error::cache-scoped mode must be restore-save, restore, or save (got '${MODE}')"
             exit 1
             ;;
         esac
@@ -254,22 +201,13 @@ runs:
         # hit as restored would skip the install that populates the right
         # binary (Playwright browsers, checksum-pinned lint tools).
         restore-keys: ${{ steps.keys.outputs.restore-keys }}
-        lookup-only: ${{ inputs.lookup-only }}
-
-    - id: restore-exact
-      name: Restore exact-key cache
-      if: inputs.mode == 'restore-exact'
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: ${{ inputs.path }}
-        key: ${{ inputs.exact-key }}
 
     # Taken right after the restore and before any work, so every file the
     # restore wrote is older than this marker and every file the job writes
     # afterwards is newer. tar keeps the mtimes it archived.
     - id: baseline
       name: Record restored cache baseline
-      if: inputs.mode == 'restore' && inputs.rotate == 'true' && inputs.lookup-only != 'true'
+      if: inputs.mode == 'restore' && inputs.rotate == 'true'
       shell: bash
       env:
         FAMILY: ${{ inputs.family }}
@@ -354,50 +292,26 @@ runs:
       shell: bash
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-        EXACT_KEY: ${{ inputs.exact-key }}
-        EXACT_RESTORE: ${{ inputs.exact-restore }}
         FAMILY: ${{ inputs.family }}
-        LOOKUP_ONLY: ${{ inputs.lookup-only }}
         MODE: ${{ inputs.mode }}
         PRIMARY_KEY: ${{ steps.keys.outputs.primary-key }}
-        RESTORE_EXACT_HIT: ${{ steps.restore-exact.outputs.cache-hit }}
         RESTORE_HIT: ${{ steps.restore.outputs.cache-hit }}
         RESTORE_MATCHED: ${{ steps.restore.outputs.cache-matched-key }}
         RESTORE_PREFIX: ${{ steps.keys.outputs.restore-prefix }}
       run: |
         set -euo pipefail
 
-        # A lookup-only restore never downloads the cache, so a hit here must
-        # not report as restored — only as a key to feed a later exact restore.
-        downloaded=true
         if [ "${MODE}" = "restore" ]; then
           hit="${RESTORE_HIT:-false}"
           matched="${RESTORE_MATCHED:-}"
-          [ "${LOOKUP_ONLY}" = "true" ] && downloaded=false
-        elif [ "${MODE}" = "restore-exact" ]; then
-          hit="${RESTORE_EXACT_HIT:-false}"
-          matched=""
-          [ "${hit}" = "true" ] && matched="${EXACT_KEY}"
         else
           hit="${CACHE_HIT:-false}"
           matched=""
         fi
 
-        restored=false
-        if [ "${downloaded}" = "true" ] \
-          && { [ "${hit}" = "true" ] || { [ "${EXACT_RESTORE}" = "true" ] && [ -n "${matched}" ]; }; }; then
-          restored=true
-        fi
+        echo "matched-key=${matched}" >> "$GITHUB_OUTPUT"
 
-        {
-          echo "cache-hit=${hit}"
-          echo "cache-restored=${restored}"
-          echo "matched-key=${matched}"
-        } >> "$GITHUB_OUTPUT"
-
-        summary_key="${PRIMARY_KEY}"
-        [ "${MODE}" = "restore-exact" ] && summary_key="${EXACT_KEY}"
-        line="- ${FAMILY}: hit=\`${hit}\`, key=\`${summary_key}\`, restore-prefix=\`${RESTORE_PREFIX}\`"
+        line="- ${FAMILY}: hit=\`${hit}\`, key=\`${PRIMARY_KEY}\`, restore-prefix=\`${RESTORE_PREFIX}\`"
         # A rotated key never hits exactly; the newest entry under the prefix is
         # what it restored, and `hit=false` alone would read as a cold start.
         [ "${MODE}" = "restore" ] && [ -n "${matched}" ] && line="${line}, matched=\`${matched}\`"
