@@ -582,7 +582,9 @@ function openStream(
                 // shows what the stream showed.
                 const chunk = externalAgentEventToStreamChunk(
                   event,
-                  { vendorAccountFingerprint: resolution.vendorAccountFingerprint },
+                  {
+                    vendorAccountFingerprint: resolution.descriptor.account?.fingerprint ?? null,
+                  },
                   event.type === 'error'
                     ? (refusal?.remedy ??
                         turnErrorRemedyFor(resolution.descriptor.targetId, event.error))

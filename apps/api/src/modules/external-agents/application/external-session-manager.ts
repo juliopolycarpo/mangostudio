@@ -76,6 +76,7 @@ import {
   deleteContinuation,
   readContinuation,
   setContinuationUnresumable,
+  UNVERIFIED_VENDOR_ACCOUNT,
   writeContinuation,
 } from '../infrastructure/external-session-continuation-repository';
 
@@ -203,7 +204,7 @@ interface ExternalSessionBinding {
   readonly environmentId: string;
   readonly targetId: ExternalAgentTargetId;
   readonly canonicalWorkspacePath: string;
-  /** Absent when the adapter reported no account identity to compare. */
+  /** Null without an identity to compare; `UNVERIFIED_VENDOR_ACCOUNT` when the check failed. */
   readonly vendorAccountFingerprint: string | null;
   /**
    * The attested credential home behind this environment's vendor logins.
@@ -790,7 +791,7 @@ export function createExternalSessionManager(
 
   /**
    * What an open says about the earlier conversation: `nonresumable` when the hub chose a new
-   * one, `unavailable` when it asked the agent to resume and the agent declined by name.
+   * one, also because the chat's account, machine or folder is no longer the one it belongs to, `unavailable` when it asked the agent to resume and the agent declined by name.
    */
   function conversationResetOf(
     startedFresh: boolean,
@@ -821,14 +822,11 @@ export function createExternalSessionManager(
     const withdrawalGeneration = withdrawalGenerations.get(input.chatId) ?? 0;
     const withdrawn = () => (withdrawalGenerations.get(input.chatId) ?? 0) !== withdrawalGeneration;
     const stored = await readContinuation(input.chatId, db);
-    // A stale binding is dropped before the open, not after: resuming against
-    // another environment's session id would hand one binding's conversation to
-    // a different one.
+    // A conversation of another binding is never offered to the vendor: resuming it would hand one
+    // binding's conversation to a different one. Its row stays until this open has a replacement to
+    // write, so an open that fails costs nothing if the binding comes back.
     const matching = stored && continuationMatches(stored, binding) ? stored : undefined;
-    if (stored && !matching) {
-      await deleteContinuation(input.chatId, db);
-      await releaseAdoptionLease(input.chatId, db);
-    }
+    const replacesOtherBinding = stored !== undefined && matching === undefined;
     // A conversation marked unsafe to resume is not offered to the vendor: resuming it could
     // carry on a turn the user stopped. The open starts a new one and the turn says so.
     const unsafeToResume =
@@ -906,7 +904,11 @@ export function createExternalSessionManager(
         ...(opened.fallbackReason ? { fallbackReason: opened.fallbackReason } : {}),
         // A resume the agent declined on open, by name: only then did a conversation the chat had
         // fail to continue. An unconfirmed lazy resume says nothing yet.
-        ...conversationResetOf(startsFresh, resumable !== undefined, opened),
+        ...conversationResetOf(
+          startsFresh || replacesOtherBinding,
+          resumable !== undefined,
+          opened
+        ),
         effectiveConfiguration: opened.effectiveConfiguration,
         capabilities: opened.capabilities,
       },
@@ -933,6 +935,11 @@ export function createExternalSessionManager(
       await writeContinuation(
         {
           ...binding,
+          // The last account that was verified stays on record through a failed check, so a later
+          // answer that names a different one is still recognised as a change.
+          ...(binding.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT && resumable
+            ? { vendorAccountFingerprint: resumable.vendorAccountFingerprint }
+            : {}),
           chatId: input.chatId,
           runtimeSessionId: sessionId,
           nativeSessionId: opened.nativeSessionId,
@@ -945,6 +952,8 @@ export function createExternalSessionManager(
         },
         db
       );
+      // The lease protected the conversation this open just replaced.
+      if (replacesOtherBinding) await releaseAdoptionLease(input.chatId, db);
       // A chat that is still opening sessions is still using the conversation it
       // adopted, so the claim is renewed by use rather than by a timer. Scoped to
       // this chat, so a lease that expired and was taken over cannot be reclaimed
@@ -988,8 +997,9 @@ export function createExternalSessionManager(
       if (continuationMatches(live.binding, input)) return handleFor(live);
       // The live session belongs to a binding this chat no longer has. Closing
       // it here is what keeps a vendor process from outliving the environment,
-      // workspace or account that justified it.
-      await reap(input.chatId, 'session-lost', false);
+      // workspace or account that justified it. The stored row is the open's to replace, and what
+      // tells it that a conversation was left behind.
+      await reap(input.chatId, 'session-lost', true);
     }
     return openSession(input);
   }

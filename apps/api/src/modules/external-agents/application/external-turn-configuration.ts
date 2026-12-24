@@ -50,6 +50,7 @@ import { getDb } from '../../../db/database';
 import { getRuntimeClient } from '../../../services/runtime-client';
 import { getSavedAppSettings } from '../../app-settings/infrastructure/app-settings-repository';
 import type { OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
+import { UNVERIFIED_VENDOR_ACCOUNT } from '../infrastructure/external-session-continuation-repository';
 import {
   type ExternalAgentDiscoveryService,
   externalAgentDiscoveryService,
@@ -64,6 +65,7 @@ export type ExternalTurnConfigurationResolution =
       readonly ok: true;
       readonly configuration: ExternalAgentConfiguration;
       readonly canonicalWorkspacePath: string;
+      /** `UNVERIFIED_VENDOR_ACCOUNT` when the agent could not say who is signed in. */
       readonly vendorAccountFingerprint: string | null;
       /** The attested credential home. Never null on an `ok` resolution. */
       readonly credentialHomeFingerprint: string;
@@ -260,11 +262,28 @@ export function createExternalTurnConfigurationResolver(
         workspaceRoots: [canonicalWorkspacePath],
       },
       canonicalWorkspacePath,
-      vendorAccountFingerprint: descriptor.account?.fingerprint ?? null,
+      vendorAccountFingerprint: vendorAccountFingerprintOf(descriptor),
       credentialHomeFingerprint: isolation.credentialHomeFingerprint,
       descriptor,
     };
   };
+}
+
+/**
+ * The account a conversation opened now belongs to.
+ *
+ * `authState: 'unknown'` covers a CLI whose account check failed as well as one that has no
+ * account to report, such as Codex on a provider of its own. Neither names another account.
+ *
+ * @example
+ * vendorAccountFingerprintOf({ authState: 'unknown' }); // UNVERIFIED_VENDOR_ACCOUNT
+ */
+export function vendorAccountFingerprintOf(
+  descriptor: Pick<ExternalAgentDescriptor, 'account' | 'authState'>
+): string | null {
+  const fingerprint = descriptor.account?.fingerprint;
+  if (fingerprint) return fingerprint;
+  return descriptor.authState === 'unknown' ? UNVERIFIED_VENDOR_ACCOUNT : null;
 }
 
 function isSupportedPair(

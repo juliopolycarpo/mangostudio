@@ -76,6 +76,7 @@ import {
   externalIdentityIsolationRegistry,
 } from './external-identity-isolation';
 import { type ExternalSessionManager, externalSessionManager } from './external-session-manager';
+import { vendorAccountFingerprintOf } from './external-turn-configuration';
 
 /** How long one listing call may take, including a cold vendor start. */
 const LIST_TIMEOUT_MS = 30_000;
@@ -275,7 +276,7 @@ export function createExternalNativeSessionService(
     return {
       ok: true,
       client,
-      vendorAccountFingerprint: descriptor.account?.fingerprint ?? null,
+      vendorAccountFingerprint: vendorAccountFingerprintOf(descriptor),
       credentialHomeFingerprint: isolation.credentialHomeFingerprint,
     };
   }

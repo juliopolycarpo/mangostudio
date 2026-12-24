@@ -22,6 +22,7 @@ import {
 import {
   readContinuation,
   setContinuationUnresumable,
+  UNVERIFIED_VENDOR_ACCOUNT,
   writeContinuation,
 } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
 import { RuntimeRequestNoReplyError } from '../../../../src/services/runtime-client/request-not-sent';
@@ -660,8 +661,112 @@ describe('external session manager', () => {
       baseInput(change as Partial<EnsureExternalSessionInput>)
     );
 
-    expect(second.calls.open[0]?.resumeRef).toBeUndefined();
-    expect(handle.resumed).toBe(false);
+    expect({
+      resumeRef: second.calls.open[0]?.resumeRef,
+      resumed: handle.resumed,
+      reset: handle.takeConversationReset(),
+    }).toEqual({ resumeRef: undefined, resumed: false, reset: 'nonresumable' });
+  });
+
+  it.each([
+    ['codex', 'account-a'],
+    ['claude', null],
+    ['cursor', null],
+    ['antigravity', null],
+  ] as const)(
+    'keeps the %s conversation through a failed account check',
+    async (targetId, account) => {
+      const send = async (vendorAccountFingerprint: string | null) => {
+        const runtime = createFakeExternalRuntime();
+        const handle = await managerFor(runtime).ensureSession(
+          baseInput({ targetId, vendorAccountFingerprint })
+        );
+        const { resumeRef } = runtime.calls.open[0] ?? {};
+        return { resumeRef, reset: handle.takeConversationReset() };
+      };
+      await send(account);
+
+      const during = await send(UNVERIFIED_VENDOR_ACCOUNT);
+      const stored = await readContinuation(chatId, getDb());
+      const after = await send(account);
+
+      const kept = { resumeRef: 'native-session-1', reset: undefined };
+      expect(
+        { during, after, account: stored?.vendorAccountFingerprint },
+        'expected native-session-1 to be resumed during and after the failed check'
+      ).toEqual({ during: kept, after: kept, account });
+    }
+  );
+
+  it('keeps a conversation that began while the account check failed', async () => {
+    await managerFor(createFakeExternalRuntime()).ensureSession(
+      baseInput({ vendorAccountFingerprint: UNVERIFIED_VENDOR_ACCOUNT })
+    );
+
+    const verified = createFakeExternalRuntime();
+    await managerFor(verified).ensureSession(baseInput());
+    const switched = createFakeExternalRuntime();
+    await managerFor(switched).ensureSession(baseInput({ vendorAccountFingerprint: 'account-b' }));
+
+    expect({
+      verified: verified.calls.open[0]?.resumeRef,
+      switched: switched.calls.open[0]?.resumeRef,
+    }).toEqual({ verified: 'native-session-1', switched: undefined });
+  });
+
+  it('keeps a live session through a failed account check', async () => {
+    const runtime = createFakeExternalRuntime();
+    const manager = managerFor(runtime);
+    await manager.ensureSession(baseInput());
+
+    await manager.ensureSession(baseInput({ vendorAccountFingerprint: UNVERIFIED_VENDOR_ACCOUNT }));
+
+    expect({ opens: runtime.calls.open.length, closes: runtime.calls.close.length }).toEqual({
+      opens: 1,
+      closes: 0,
+    });
+  });
+
+  it.each([
+    ['stored', false],
+    ['live', true],
+  ])('keeps the %s conversation when its replacement does not open', async (_label, live) => {
+    let refusing = false;
+    const runtime = createFakeExternalRuntime({
+      openFailure: () => (refusing ? new Error('codex app-server exited') : undefined),
+    });
+    const manager = managerFor(runtime);
+    await manager.ensureSession(baseInput());
+    const next = live ? manager : managerFor(runtime);
+    refusing = true;
+
+    await expect(
+      next.ensureSession(baseInput({ vendorAccountFingerprint: 'account-b' }))
+    ).rejects.toThrow('codex app-server exited');
+
+    await expect(readContinuation(chatId, getDb())).resolves.toMatchObject({
+      nativeSessionId: 'native-session-1',
+      vendorAccountFingerprint: 'account-a',
+    });
+  });
+
+  it('releases the adoption lease of the conversation it replaces', async () => {
+    const key = {
+      environmentId: 'local',
+      targetId: 'codex',
+      nativeSessionId: 'native-session-1',
+    } as const;
+    await managerFor(createFakeExternalRuntime()).ensureSession(baseInput());
+    await acquireAdoptionLease(
+      { ...key, userId, chatId, acquiredAt: 1, expiresAt: 10_000_000 },
+      getDb()
+    );
+
+    await managerFor(createFakeExternalRuntime()).ensureSession(
+      baseInput({ vendorAccountFingerprint: 'account-b' })
+    );
+
+    await expect(readAdoptionLease(key, getDb())).resolves.toBeUndefined();
   });
 
   it.each([
@@ -687,8 +792,9 @@ describe('external session manager', () => {
     const consumer = recordingConsumer();
     handle.subscribe(consumer);
 
-    await manager.ensureSession(baseInput({ canonicalWorkspacePath: '/work/other' }));
+    const next = await manager.ensureSession(baseInput({ canonicalWorkspacePath: '/work/other' }));
 
+    expect(next.takeConversationReset()).toBe('nonresumable');
     expect(consumer.teardowns).toEqual(['session-lost']);
     expect(runtime.calls.close).toEqual([{ sessionId: 'session-a' }]);
   });
