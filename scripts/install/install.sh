@@ -44,7 +44,7 @@ Flags:
   --prune            Remove installed versions other than current and previous
   --uninstall        Remove the installed versions, the installer's own files and the linked
                      binary; the install root goes only if nothing else is in it
-  --help            Show this help message
+  --help             Show this help message
 
 Environment:
   MANGOSTUDIO_VERSION         Install a specific version instead of latest (the --version flag wins)
