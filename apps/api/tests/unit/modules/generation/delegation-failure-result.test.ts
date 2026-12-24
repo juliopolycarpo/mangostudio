@@ -27,7 +27,7 @@ function delegationInput(overrides: Partial<SubagentRuntimeInput> = {}): Subagen
     parentModelName: 'parent-chat-model',
     settings: {
       enabled: true,
-      traceVisibility: 'full',
+      traceVisibility: 'on',
       maxDepth: 2,
       maxSubagentCalls: 5,
       timeoutMs: 15_000,

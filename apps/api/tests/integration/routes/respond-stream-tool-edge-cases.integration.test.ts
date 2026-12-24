@@ -311,7 +311,7 @@ describe('POST /respond/stream — tool execution edge cases', () => {
         Promise.resolve({
           multiAgentSettings: {
             enabled: true,
-            traceVisibility: 'full',
+            traceVisibility: 'on',
             maxDepth: 2,
             maxSubagentCalls: 5,
             timeoutMs: 5000,

@@ -61,7 +61,6 @@ import type { TurnCheckpointWriter } from './turn-checkpoint';
 interface ToolResultSink {
   allParts: MessagePart[];
   nextToolResults: NonNullable<AgentTurnRequest['toolResults']>;
-  includeSubagentTrace: boolean;
   /** Images to list in the gallery once the message is final. */
   generatedImageArtifacts?: PersistedGeneratedImageInput[];
 }
@@ -109,7 +108,7 @@ export function* collectToolExecutionResult(
     content: execution.resultStr,
     isError: execution.isError,
   });
-  if (execution.subagentTrace && sink.includeSubagentTrace) {
+  if (execution.subagentTrace) {
     sink.allParts.push(execution.subagentTrace);
   }
   for (const mediaPart of execution.mcpMedia ?? []) {

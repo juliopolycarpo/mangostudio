@@ -296,19 +296,12 @@ export function GeneralSettings({
           checked={multiAgentSettings.enabled}
           onChange={setMultiAgentEnabled}
         />
-        <SettingsRow label={s.traceVisibilityLabel} layout="field">
-          <Select
-            value={multiAgentSettings.traceVisibility}
-            onChange={(value) => setTraceVisibility(value as MultiAgentSettings['traceVisibility'])}
-            disabled={!multiAgentSettings.enabled}
-            ariaLabel={s.traceVisibilityLabel}
-            options={[
-              { value: 'compact', label: s.traceVisibilityCompact },
-              { value: 'full', label: s.traceVisibilityFull },
-              { value: 'off', label: s.traceVisibilityOff },
-            ]}
-          />
-        </SettingsRow>
+        <SettingToggle
+          label={s.traceVisibilityLabel}
+          description={s.traceVisibilityDescription}
+          checked={multiAgentSettings.traceVisibility === 'on'}
+          onChange={(shown) => setTraceVisibility(shown ? 'on' : 'off')}
+        />
         <NumberSetting
           id="multi-agent-max-depth"
           label={s.maxDepthLabel}

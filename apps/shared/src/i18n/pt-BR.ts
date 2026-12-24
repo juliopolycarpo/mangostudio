@@ -810,10 +810,9 @@ export const messages = {
       multiAgentDescription:
         'Permita que agentes deleguem trabalho delimitado a subagentes configurados durante um turno.',
       multiAgentEnabledLabel: 'Ativar delegação',
-      traceVisibilityLabel: 'Visibilidade do trace',
-      traceVisibilityCompact: 'Compacto',
-      traceVisibilityFull: 'Completo',
-      traceVisibilityOff: 'Desativado',
+      traceVisibilityLabel: 'Mostrar cartões de subagentes',
+      traceVisibilityDescription:
+        'Mostre no chat um cartão para cada execução de subagente. Desativar esta opção apenas oculta os cartões.',
       maxDepthLabel: 'Profundidade máxima de delegação',
       maxSubagentCallsLabel: 'Máx. chamadas de subagentes',
       timeoutLabel: 'Timeout do subagente',

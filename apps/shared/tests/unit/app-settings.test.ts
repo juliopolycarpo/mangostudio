@@ -350,7 +350,7 @@ describe('normalizeMultiAgentSettings', () => {
     expect(
       normalizeMultiAgentSettings({
         enabled: false,
-        traceVisibility: 'full',
+        traceVisibility: 'off',
         maxDepth: 9,
         maxSubagentCalls: -1,
         timeoutMs: 99_999_999,
@@ -358,12 +358,22 @@ describe('normalizeMultiAgentSettings', () => {
       })
     ).toEqual({
       enabled: false,
-      traceVisibility: 'full',
+      traceVisibility: 'off',
       maxDepth: 3,
       maxSubagentCalls: MAX_SUBAGENT_CALLS_MIN,
       timeoutMs: 3_600_000,
       defaultMaxTurns: SUBAGENT_MAX_TURNS_MIN,
     });
+  });
+
+  it.each([
+    ['compact', 'on'],
+    ['full', 'on'],
+    ['off', 'off'],
+    ['on', 'on'],
+    [undefined, 'on'],
+  ] as const)('reads a stored trace visibility of %p as %p', (stored, expected) => {
+    expect(normalizeMultiAgentSettings({ traceVisibility: stored }).traceVisibility).toBe(expected);
   });
 
   it('supports high multi-agent exploration limits', () => {

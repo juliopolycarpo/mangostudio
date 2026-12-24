@@ -121,7 +121,7 @@ export const DEFAULT_CHAT_TITLE_SETTINGS: ChatTitleSettings = {
 
 export const DEFAULT_MULTI_AGENT_SETTINGS: MultiAgentSettings = {
   enabled: true,
-  traceVisibility: 'compact',
+  traceVisibility: 'on',
   maxDepth: 1,
   maxSubagentCalls: MAX_SUBAGENT_CALLS_DEFAULT,
   timeoutMs: 15 * 60 * 1000,
@@ -212,10 +212,6 @@ function isImageQuality(value: unknown): value is ImageQuality {
 
 function isChatTitleStrategy(value: unknown): value is ChatTitleSettings['strategy'] {
   return value === 'prompt_prefix' || value === 'model';
-}
-
-function isTraceVisibility(value: unknown): value is MultiAgentSettings['traceVisibility'] {
-  return value === 'compact' || value === 'full' || value === 'off';
 }
 
 function clampThreshold(value: number, fallback: number): number {
@@ -338,9 +334,8 @@ export function normalizeMultiAgentSettings(value: unknown): MultiAgentSettings 
   return {
     enabled:
       typeof value.enabled === 'boolean' ? value.enabled : DEFAULT_MULTI_AGENT_SETTINGS.enabled,
-    traceVisibility: isTraceVisibility(value.traceVisibility)
-      ? value.traceVisibility
-      : DEFAULT_MULTI_AGENT_SETTINGS.traceVisibility,
+    // Earlier versions stored `compact` or `full`, which both showed the cards.
+    traceVisibility: value.traceVisibility === 'off' ? 'off' : 'on',
     maxDepth: clampInteger(value.maxDepth, DEFAULT_MULTI_AGENT_SETTINGS.maxDepth, 0, 3),
     maxSubagentCalls: clampInteger(
       value.maxSubagentCalls,

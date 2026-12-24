@@ -250,6 +250,25 @@ describe('app settings pages integration', () => {
     });
   });
 
+  it('turns the sub-agent cards off from general settings', async () => {
+    fetchScenario.respondWithJson('GET', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    fetchScenario.respondWithJson('PUT', '/api/settings/app', { body: DEFAULT_APP_SETTINGS });
+    render(<GeneralSettingsHarness />);
+
+    const cardsToggle = await screen.findByLabelText('Show sub-agent cards');
+    expect(cardsToggle).toBeChecked();
+    fireEvent.click(cardsToggle);
+
+    await waitFor(() => {
+      const body = getLatestRequestBody(
+        fetchScenario.fetchMock.mock.calls,
+        '/api/settings/app',
+        'PUT'
+      );
+      expect(body.multiAgentSettings.traceVisibility).toBe('off');
+    });
+  });
+
   it('persists model title source decisions from general settings', async () => {
     const initialSettings: AppSettings = {
       ...DEFAULT_APP_SETTINGS,

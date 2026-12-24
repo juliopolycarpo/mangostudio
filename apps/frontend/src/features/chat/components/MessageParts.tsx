@@ -2,9 +2,10 @@ import { externalActivityStatusForTerminal } from '@mangostudio/shared/external-
 import { ASK_USER_QUESTION_TOOL_NAME } from '@mangostudio/shared/questions';
 import { TODO_WRITE_TOOL_NAME } from '@mangostudio/shared/todos';
 import type { ExternalActivityPart, MessagePart } from '@mangostudio/shared/types';
-import { useMemo } from 'react';
+import { type ComponentProps, useMemo } from 'react';
 
 import type { ToolIdentityResolver } from '@/features/environments/identity/use-tool-identities';
+import { useSubagentCardsVisible } from '@/hooks/use-chat-display-settings';
 
 import type { TurnStatus } from '../lib/turn-status';
 import { ContinuationEventMarker } from './ContinuationEventMarker';
@@ -89,6 +90,16 @@ function settledActivity(
   if (part.status !== 'running' || turn?.type !== 'external_turn') return part;
   if (turn.status !== 'terminal' || turn.terminalReason === undefined) return part;
   return { ...part, status: externalActivityStatusForTerminal(turn.terminalReason) };
+}
+
+/** Reads the setting here, so a message without sub-agents does not wait on it. */
+function SubagentTraceItem({ part }: ComponentProps<typeof SubagentTracePart>) {
+  if (!useSubagentCardsVisible()) return null;
+  return (
+    <TimelineItem variant="block">
+      <SubagentTracePart part={part} />
+    </TimelineItem>
+  );
 }
 
 export function MessageParts({
@@ -238,13 +249,11 @@ export function MessageParts({
               return null;
             case 'subagent_trace':
               return (
-                <TimelineItem
+                <SubagentTraceItem
                   // eslint-disable-next-line react/no-array-index-key -- message parts do not expose stable ids
                   key={`${messageId}-subagent-${idx}`}
-                  variant="block"
-                >
-                  <SubagentTracePart part={part} />
-                </TimelineItem>
+                  part={part}
+                />
               );
             case 'text':
               return (

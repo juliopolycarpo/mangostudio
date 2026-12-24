@@ -37,7 +37,7 @@ const REJECTION_STATUSES = [401, 403] as const;
 
 const SETTINGS: MultiAgentSettings = {
   enabled: true,
-  traceVisibility: 'full',
+  traceVisibility: 'on',
   maxDepth: 2,
   maxSubagentCalls: 5,
   timeoutMs: 15_000,

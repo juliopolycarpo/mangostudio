@@ -14,9 +14,18 @@ import { appSettingsQueryOptions } from '@/features/settings/app/queries';
  * // Usage: const { diffPreviewsEnabled, diffPreviewMode } = useChatDisplaySettings();
  */
 export function useChatDisplaySettings(): ChatDisplaySettings {
-  const { data } = useQuery({
-    ...appSettingsQueryOptions(),
-    placeholderData: DEFAULT_APP_SETTINGS,
-  });
-  return data?.chatDisplaySettings ?? DEFAULT_CHAT_DISPLAY_SETTINGS;
+  return useDisplayedAppSettings()?.chatDisplaySettings ?? DEFAULT_CHAT_DISPLAY_SETTINGS;
+}
+
+/**
+ * Whether the chat shows the cards of sub-agent runs.
+ *
+ * // Usage: if (!useSubagentCardsVisible()) return null;
+ */
+export function useSubagentCardsVisible(): boolean {
+  return useDisplayedAppSettings()?.multiAgentSettings.traceVisibility !== 'off';
+}
+
+function useDisplayedAppSettings() {
+  return useQuery({ ...appSettingsQueryOptions(), placeholderData: DEFAULT_APP_SETTINGS }).data;
 }
