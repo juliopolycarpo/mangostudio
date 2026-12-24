@@ -60,7 +60,11 @@ export interface McpClientHandle {
     args: Record<string, string> | undefined,
     options?: McpRequestOptions
   ): Promise<RuntimeMcpPromptResult>;
-  close(): Promise<void>;
+  /**
+   * Ends the session. A disconnect names only the server id, so `sessionReplaced`
+   * stops listening without one when a later connect already took the session's place.
+   */
+  close(options?: { readonly sessionReplaced?: boolean }): Promise<void>;
 }
 
 /** Raised when a server cannot be reached or rejects the MCP handshake. */

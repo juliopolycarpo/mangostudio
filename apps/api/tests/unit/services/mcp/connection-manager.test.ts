@@ -37,6 +37,51 @@ function makeHandle(onClose?: () => void): McpClientHandle {
   });
 }
 
+/**
+ * Holds MCP sessions the way each environment's runtime does: one per server id,
+ * where a later connect replaces the session and a disconnect names only the id.
+ */
+class FakeSessionRuntime {
+  readonly #connects: Array<ReturnType<typeof Promise.withResolvers<void>>> = [];
+  readonly #sessions = new Map<string, number>();
+
+  readonly connect = async (config: McpServerRuntimeConfig): Promise<McpClientHandle> => {
+    const attempt = this.#connects.length;
+    const settled = Promise.withResolvers<void>();
+    this.#connects.push(settled);
+    await settled.promise;
+    const session = `${config.environmentId}/${config.id}`;
+    this.#sessions.set(session, attempt);
+    return makeFakeMcpHandle({
+      close: (options) => {
+        if (!options?.sessionReplaced) this.#sessions.delete(session);
+        return Promise.resolve();
+      },
+    });
+  };
+
+  finishConnect(attempt: number): void {
+    this.#connects[attempt]?.resolve();
+  }
+
+  refuseConnect(attempt: number): void {
+    this.#connects[attempt]?.reject(new Error('refused'));
+  }
+
+  /** Every open session as `environment/server#attempt`. */
+  openSessions(): string[] {
+    return [...this.#sessions].map(([session, attempt]) => `${session}#${attempt}`);
+  }
+}
+
+function expectOpenSessions(runtime: FakeSessionRuntime, expected: string[]): void {
+  const received = runtime.openSessions();
+  expect(
+    received,
+    `(MCP sessions): expected open: ${expected.join(', ') || 'none'} | received: ${received.join(', ') || 'none'}`
+  ).toEqual(expected);
+}
+
 afterEach(async () => {
   setMcpClientConnectorForTest(null);
   await closeAllMcpClients();
@@ -148,6 +193,59 @@ describe('mcp connection manager', () => {
     await Bun.sleep(0);
 
     expect(closed).toBe(1);
+  });
+
+  describe('a connect that lands after the server was edited', () => {
+    it('leaves the session that replaced it open', async () => {
+      const runtime = new FakeSessionRuntime();
+      setMcpClientConnectorForTest(runtime.connect);
+      const stale = getMcpClient('user-1', makeConfig('server-1'));
+      await disposeMcpServer('user-1', 'server-1');
+      const current = getMcpClient('user-1', makeConfig('server-1'));
+
+      // Both sessions are up before the hub acts on the first answer.
+      runtime.finishConnect(0);
+      runtime.finishConnect(1);
+      await Promise.all([stale, current]);
+      await Bun.sleep(0);
+
+      expectOpenSessions(runtime, ['local/server-1#1']);
+    });
+
+    it('is closed when the replacement failed to connect', async () => {
+      const runtime = new FakeSessionRuntime();
+      setMcpClientConnectorForTest(runtime.connect);
+      const stale = getMcpClient('user-1', makeConfig('server-1'));
+      await disposeMcpServer('user-1', 'server-1');
+      const current = getMcpClient('user-1', makeConfig('server-1')).catch(() => 'refused');
+
+      runtime.finishConnect(0);
+      await stale;
+      runtime.refuseConnect(1);
+      expect(await current).toBe('refused');
+      await Bun.sleep(0);
+
+      expectOpenSessions(runtime, []);
+    });
+
+    it('is closed on its own machine when the server moved to another environment', async () => {
+      const runtime = new FakeSessionRuntime();
+      setMcpClientConnectorForTest(runtime.connect);
+      const stale = getMcpClient('user-1', makeConfig('server-1'));
+      await disposeMcpServer('user-1', 'server-1');
+      const current = getMcpClient('user-1', {
+        ...makeConfig('server-1'),
+        environmentId: 'devbox',
+      });
+
+      runtime.finishConnect(1);
+      await current;
+      runtime.finishConnect(0);
+      await stale;
+      await Bun.sleep(0);
+
+      expectOpenSessions(runtime, ['devbox/server-1#1']);
+    });
   });
 
   it('a dropped session flips status to disconnected and reconnects on use', async () => {

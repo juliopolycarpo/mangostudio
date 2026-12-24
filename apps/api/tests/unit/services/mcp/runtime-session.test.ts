@@ -10,10 +10,21 @@ import {
   RUNTIME_MCP_CALL_GRACE_MS,
 } from '../../../../src/services/mcp/runtime-session';
 import type { McpServerRuntimeConfig } from '../../../../src/services/mcp/types';
+import type { RuntimeClient } from '../../../../src/services/runtime-client/runtime-client';
 import {
   RuntimeConnectionManager,
   setRuntimeConnectionManagerForTests,
 } from '../../../../src/services/runtime-client/runtime-connection-manager';
+
+const resolveLocalEnvironment = (userId: string) =>
+  Promise.resolve({
+    id: LOCAL_ENVIRONMENT_ID,
+    userId,
+    name: 'Local',
+    transportKind: 'in-process' as const,
+    config: {},
+    enabled: true,
+  });
 
 describe('MCP request deadlines compose across the runtime boundary', () => {
   it('always gives the hub more time than the runtime applies to the same call', () => {
@@ -36,20 +47,72 @@ describe('MCP request deadlines compose across the runtime boundary', () => {
   });
 });
 
+describe('closing an MCP session', () => {
+  afterEach(() => setRuntimeConnectionManagerForTests(undefined));
+
+  it.each([
+    { options: undefined, disconnects: ['docs-id'] },
+    // The id now names the session that took its place.
+    { options: { sessionReplaced: true }, disconnects: [] },
+  ])('sends the runtime $disconnects for close($options)', async ({ options, disconnects }) => {
+    const sent: string[] = [];
+    let listeners = 0;
+    const listen = () => {
+      listeners += 1;
+      return () => {
+        listeners -= 1;
+      };
+    };
+    const client = {
+      manifest: { features: {} },
+      mcp: {
+        connect: () => Promise.resolve({ capabilities: { tools: true } }),
+        disconnect: ({ serverId }: { serverId: string }) => {
+          sent.push(serverId);
+          return Promise.resolve({ ok: true });
+        },
+      },
+      onEvent: listen,
+      onClose: listen,
+    } as unknown as RuntimeClient;
+    setRuntimeConnectionManagerForTests(
+      new RuntimeConnectionManager({
+        resolveEnvironment: resolveLocalEnvironment,
+        connectors: {
+          'in-process': () => Promise.resolve({ client, close: () => undefined }),
+        },
+      })
+    );
+    const config: McpServerRuntimeConfig = {
+      id: 'docs-id',
+      slug: 'docs',
+      transport: 'stdio',
+      command: 'docs-server',
+      args: [],
+      env: {},
+      url: null,
+      timeoutMs: null,
+      environmentId: LOCAL_ENVIRONMENT_ID,
+    };
+    const handle = await connectMcpClient(config, {
+      userId: 'mcp-user',
+      resolveSecretEnv: () => Promise.resolve({}),
+    });
+    expect(listeners, 'expected the open session to listen to the runtime').toBe(2);
+
+    await handle.close(options);
+
+    expect(sent).toEqual([...disconnects]);
+    expect(listeners, `expected listeners after close: 0 | received: ${listeners}`).toBe(0);
+  });
+});
+
 describe('MCP status text when the environment cannot be reached', () => {
   afterEach(() => setRuntimeConnectionManagerForTests(undefined));
 
   it('serves the fixed text, not the connect diagnostic', async () => {
     const manager = new RuntimeConnectionManager({
-      resolveEnvironment: (userId) =>
-        Promise.resolve({
-          id: LOCAL_ENVIRONMENT_ID,
-          userId,
-          name: 'Local',
-          transportKind: 'in-process' as const,
-          config: {},
-          enabled: true,
-        }),
+      resolveEnvironment: resolveLocalEnvironment,
       connectors: {
         'in-process': () =>
           Promise.reject(

@@ -22,6 +22,8 @@ export interface McpRuntimeStatus {
 }
 
 interface ManagedConnection {
+  /** Whose runtime holds the session. */
+  readonly environmentId: string;
   handle: McpClientHandle | null;
   connectPromise: Promise<McpClientHandle> | null;
   status: McpServerStatus;
@@ -66,6 +68,7 @@ export function getMcpClient(
   if (existing?.connectPromise) return existing.connectPromise;
 
   const entry: ManagedConnection = {
+    environmentId: config.environmentId,
     handle: null,
     connectPromise: null,
     status: 'connecting',
@@ -141,8 +144,30 @@ export async function disposeMcpServer(userId: string, serverId: string): Promis
   } else if (entry.connectPromise) {
     // A connect is in flight; close its client once it lands so the stale
     // config's session never lingers. A rejected connect needs no cleanup.
-    entry.connectPromise.then(closeQuietly).catch(() => undefined);
+    entry.connectPromise
+      .then((handle) => closeStaleSession(key, entry.environmentId, handle))
+      .catch(() => undefined);
   }
+}
+
+/**
+ * Closes the session of a connect that landed after its server was disposed. A
+ * runtime holds one session per server id and closes it by that id, so once a
+ * newer connect to the same runtime has replaced it there is nothing to close.
+ */
+async function closeStaleSession(
+  key: string,
+  environmentId: string,
+  handle: McpClientHandle
+): Promise<void> {
+  const newer = connections.get(key);
+  if (newer?.environmentId !== environmentId) return await closeQuietly(handle);
+  // A newer connect still in flight decides it: if it fails, the old session may remain.
+  await newer.connectPromise?.catch(() => undefined);
+  if (newer.handle) return await closeQuietly(handle, { sessionReplaced: true });
+  // The failed one may have been retried already.
+  if (connections.get(key) !== newer) return await closeStaleSession(key, environmentId, handle);
+  await closeQuietly(handle);
 }
 
 /** Closes every held connection; wired into server shutdown. */
@@ -152,9 +177,12 @@ export async function closeAllMcpClients(): Promise<void> {
   await Promise.all(entries.map((entry) => (entry.handle ? closeQuietly(entry.handle) : null)));
 }
 
-async function closeQuietly(handle: McpClientHandle): Promise<void> {
+async function closeQuietly(
+  handle: McpClientHandle,
+  options?: { readonly sessionReplaced: boolean }
+): Promise<void> {
   try {
-    await handle.close();
+    await handle.close(options);
   } catch {
     // Session already torn down — closing is best-effort.
   }

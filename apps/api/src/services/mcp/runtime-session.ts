@@ -364,9 +364,10 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
         .catch(noteFailure);
     },
 
-    async close() {
+    async close(options) {
       closedByUs = true;
       forgetSession();
+      if (options?.sessionReplaced) return;
       try {
         await runtime.mcp.disconnect({ serverId }, { timeoutMs: RUNTIME_MCP_CALL_GRACE_MS });
       } catch {
