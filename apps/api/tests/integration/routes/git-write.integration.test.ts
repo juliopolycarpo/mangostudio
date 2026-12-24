@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -35,10 +34,9 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
 const EXPECTED_WRITE_SCOPES = {
@@ -64,8 +62,7 @@ const EXPECTED_WRITE_SCOPES = {
 } as const satisfies Record<GitWriteOperation, readonly GitScope[]>;
 
 async function createTempRepo(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-write-routes-')));
-  tempDirs.push(path);
+  const path = await realpath(makeFixtureDir());
   await initFixtureRepository(path);
   return path;
 }
@@ -135,8 +132,7 @@ async function createWriteScopeRepo({ withRemote }: { withRemote: boolean }): Pr
   await runFixtureGit(workdir, ['branch', '-M', 'main']);
   if (!withRemote) return workdir;
 
-  const remote = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-realtime-remote-')));
-  tempDirs.push(remote);
+  const remote = await realpath(makeFixtureDir('mango-git-realtime-remote-'));
   await runFixtureGit(remote, ['init', '--bare', '--initial-branch=main']);
   await runFixtureGit(workdir, ['remote', 'add', 'origin', remote]);
   await runFixtureGit(workdir, ['push', '-u', 'origin', 'main']);
@@ -181,14 +177,13 @@ async function createWriteScopeObserver(workdir: string) {
   return { app, chatId, expectInvalidation };
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-write', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-write');
 
 describe('Git write routes', () => {
   it('keeps every write operation on the canonical Git scope vocabulary', () => {
@@ -895,8 +890,7 @@ describe('Git write routes', () => {
   });
 
   it.skipIf(!hasGit)('lists remote branches and creates a local tracking branch', async () => {
-    const bare = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-bare-')));
-    tempDirs.push(bare);
+    const bare = await realpath(makeFixtureDir('mango-git-bare-'));
     await runFixtureGit(bare, ['init', '--bare']);
 
     const workdir = await createTempRepo();
@@ -966,8 +960,7 @@ describe('Git write routes — activity emission', () => {
   });
 
   it.skipIf(!hasGit)('a push writes a branch_pushed row naming the branch and remote', async () => {
-    const remote = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-activity-remote-')));
-    tempDirs.push(remote);
+    const remote = await realpath(makeFixtureDir('mango-git-activity-remote-'));
     await runFixtureGit(remote, ['init', '--bare', '--initial-branch=main']);
 
     const workdir = await createTempRepo();

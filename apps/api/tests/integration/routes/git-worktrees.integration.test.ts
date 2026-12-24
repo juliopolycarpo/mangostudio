@@ -23,7 +23,7 @@ import { insertTestChat, insertTestUser } from '../../support/factories';
 import { asGitPath } from '../../support/git-path';
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
 // This suite runs real `git` against the actual filesystem rather than a
@@ -36,7 +36,6 @@ const hostPaths = createTargetPaths({
 // A junction needs no privilege on Windows, where a directory symlink does; the
 // type argument is ignored everywhere else.
 const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
-const tempDirs: string[] = [];
 
 /** True when the temp volume treats `a` and `A` as one name, as APFS does by default. */
 async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
@@ -59,8 +58,7 @@ type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
 /** A repository with one commit — `worktree add` needs a resolvable HEAD. */
 async function createTempRepo(): Promise<{ root: string; parent: string }> {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-worktrees-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const root = join(parent, 'main');
   await initFixtureRepository(root, { files: { 'tracked.txt': 'initial\n' } });
   return { root, parent };
@@ -96,14 +94,13 @@ function listWorktrees(app: TestApp, chatId: string) {
   return app.handle(new Request(url.toString()));
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-worktrees', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-worktrees');
 
 describe('Git worktree routes', () => {
   it.skipIf(!hasGit)('lists the main worktree first, then the linked ones', async () => {

@@ -1,4 +1,7 @@
-import { rmSync } from 'node:fs';
+import { afterAll, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { type RemovalRetryDependencies, removeDirectoryWithRetry } from './github-fixture-cleanup';
 
@@ -121,4 +124,30 @@ export async function removeTrackedFixtureDirs(
   );
   if (failures.length)
     throw new AggregateError(failures, failures.map((failure) => failure.message).join('; '));
+}
+
+/**
+ * Returns a function that makes a temp directory which is removed after each test, or after the
+ * file with `'all'`. Call it below the hook that stops the children using the directory: hooks of
+ * one scope run in the order they are registered.
+ *
+ * The path is not canonical. A test that compares it with a path the code under test resolved
+ * takes its `realpath`, because the macOS temp directory is a symlink.
+ *
+ * @example
+ * const makeFixtureDir = useFixtureDirs('git-state');
+ * it('reads a repository', () => { const workdir = makeFixtureDir(); });
+ */
+export function useFixtureDirs(
+  role: string,
+  scope: 'each' | 'all' = 'each'
+): (prefix?: string) => string {
+  const directories: FixtureDirectory[] = [];
+  const registerRemoval = scope === 'each' ? afterEach : afterAll;
+  registerRemoval(() => removeTrackedFixtureDirs(directories));
+  return (prefix = `${role}-`) => {
+    const path = mkdtempSync(join(tmpdir(), prefix));
+    directories.push({ role, path });
+    return path;
+  };
 }

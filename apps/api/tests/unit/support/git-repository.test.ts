@@ -1,26 +1,19 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
-import { type FixtureDirectory, removeTrackedFixtureDirs } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const directories: FixtureDirectory[] = [];
 const globalConfigBefore = process.env.GIT_CONFIG_GLOBAL;
 
-afterEach(async () => {
+afterEach(() => {
   if (globalConfigBefore === undefined) delete process.env.GIT_CONFIG_GLOBAL;
   else process.env.GIT_CONFIG_GLOBAL = globalConfigBefore;
-  await removeTrackedFixtureDirs(directories);
 });
 
-function scratch(): string {
-  const path = mkdtempSync(join(tmpdir(), 'git-repository-'));
-  directories.push({ role: 'git-repository', path });
-  return path;
-}
+const scratch = useFixtureDirs('git-repository');
 
 /** Points git at a global config that signs, rewrites line endings and refuses every commit. */
 function installHostileGlobalConfig(directory: string): void {

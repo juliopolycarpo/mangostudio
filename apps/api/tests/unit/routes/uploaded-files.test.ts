@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import {
@@ -8,21 +7,9 @@ import {
   resolveUploadedFile,
   UPLOADED_FILE_CACHE_CONTROL,
 } from '../../../src/routes/uploaded-files';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
-const temporaryDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of temporaryDirs.splice(0))
-    removeFixtureDirSync({ role: 'uploaded-files', path: dir });
-});
-
-/** A fresh directory under the OS temp root, removed after the test. */
-function tempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  temporaryDirs.push(dir);
-  return dir;
-}
+const tempDir = useFixtureDirs('uploaded-files');
 
 /**
  * Routes over a fresh uploads directory (plus a sibling directory outside it

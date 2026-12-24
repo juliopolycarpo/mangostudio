@@ -10,11 +10,10 @@
  * covered by its own script-layout tests, not this engine-level one.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { UpgradeStreamEvent } from '@mangostudio/shared/updates';
@@ -32,24 +31,13 @@ import {
 } from '../../../../src/modules/updates/domain/resolve-target';
 import { downloadVerified } from '../../../../src/modules/updates/infrastructure/release-download';
 import { runScript } from '../../../../src/modules/updates/infrastructure/run-script';
-import { removeFixtureDir } from '../../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 import { FakeReleaseHost } from '../../../unit/modules/updates/support/fake-release-host';
 
 const hasPosixShell = process.platform !== 'win32';
 const PLATFORM_ID = resolveBuildPlatformId();
 
-const cleanupPaths: string[] = [];
-
-afterEach(async () => {
-  for (const path of cleanupPaths.splice(0))
-    await removeFixtureDir({ role: 'upgrade-service', path: path });
-});
-
-async function tempDir(prefix: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), prefix));
-  cleanupPaths.push(dir);
-  return dir;
-}
+const tempDir = useFixtureDirs('upgrade-service');
 
 function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -60,7 +48,7 @@ async function buildVersionArchive(
   destinationDir: string,
   version: string
 ): Promise<{ assetName: string; bytes: Uint8Array }> {
-  const workDir = await tempDir('mango-fixture-');
+  const workDir = tempDir('mango-fixture-');
   await writeFile(join(workDir, 'mangostudio'), `#!/usr/bin/env bash\necho '${version}'\n`, {
     mode: 0o755,
   });
@@ -148,10 +136,10 @@ async function stagingEntries(distRoot: string): Promise<string[]> {
 
 describe.skipIf(!hasPosixShell)('upgrade-service against the real install.sh', () => {
   it('upgrades a legacy install, reports already-current on the next check, and rolls back', async () => {
-    const home = await tempDir('mango-upgrade-e2e-home-');
+    const home = tempDir('mango-upgrade-e2e-home-');
     const { distRoot } = await seedLegacyInstall(home, '0.1.0');
 
-    const releaseDir = await tempDir('mango-upgrade-e2e-release-');
+    const releaseDir = tempDir('mango-upgrade-e2e-release-');
     const { assetName, bytes } = await buildVersionArchive(releaseDir, '0.1.1');
     const checksum = sha256Hex(bytes);
     const host = new FakeReleaseHost({
@@ -200,10 +188,10 @@ describe.skipIf(!hasPosixShell)('upgrade-service against the real install.sh', (
   });
 
   it('reports failed with exit 2 and never runs the script when the checksum does not match', async () => {
-    const home = await tempDir('mango-upgrade-e2e-home-');
+    const home = tempDir('mango-upgrade-e2e-home-');
     const { distRoot } = await seedLegacyInstall(home, '0.1.0');
 
-    const releaseDir = await tempDir('mango-upgrade-e2e-release-');
+    const releaseDir = tempDir('mango-upgrade-e2e-release-');
     const { assetName, bytes } = await buildVersionArchive(releaseDir, '0.1.2');
     const wrongDigest = '0'.repeat(64);
     const host = new FakeReleaseHost({

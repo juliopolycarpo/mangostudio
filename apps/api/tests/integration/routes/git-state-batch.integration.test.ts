@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -17,18 +16,15 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
-async function createTempDir(): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), 'mango-git-batch-'));
-  tempDirs.push(path);
+function createTempDir(): Promise<string> {
   // `git rev-parse --show-toplevel` resolves symlinks, and the system temp dir
   // is one on macOS, so compare against the real path the routes will report.
-  return realpath(path);
+  return realpath(makeFixtureDir());
 }
 
 async function createFixtureRepo(): Promise<string> {
@@ -54,13 +50,12 @@ function postBatch(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-state-batch', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-state-batch');
 
 describe('POST /git/state/batch', () => {
   it.skipIf(!hasGit)(

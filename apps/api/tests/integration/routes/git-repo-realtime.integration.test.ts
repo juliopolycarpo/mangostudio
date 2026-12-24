@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -25,10 +24,9 @@ import {
 import { insertTestChat, insertTestUser } from '../../support/factories';
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
@@ -96,19 +94,17 @@ async function waitForEvent(
   }
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-repo-realtime', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-repo-realtime');
 
 /** One owner with chats in several checkouts of one repository, plus an unrelated repository. */
 async function createFixture() {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-repo-realtime-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const root = await createRepoWithRemote(parent, 'repo');
   const other = await createRepoWithRemote(parent, 'other');
   const linked = join(parent, 'repo-linked');

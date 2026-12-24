@@ -1,7 +1,5 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS, libraryLocationsFor } from '@mangostudio/shared/app-settings';
@@ -9,16 +7,10 @@ import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { readCliAppSettings } from '../../../src/cli/read-cli-app-settings';
 import { makeMangoConfig } from '../../support/mango-config-fixture';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 describe('readCliAppSettings', () => {
-  const dirs: string[] = [];
-
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) {
-      removeFixtureDirSync({ role: 'read-cli-app-settings', path: dir });
-    }
-  });
+  const makeFixtureDir = useFixtureDirs('read-cli-app-settings');
 
   it('falls back to defaults when the database is missing', () => {
     const settings = readCliAppSettings(
@@ -28,8 +20,7 @@ describe('readCliAppSettings', () => {
   });
 
   it('reads persisted libraryLocations from SQLite', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cli-app-settings-'));
-    dirs.push(dir);
+    const dir = makeFixtureDir();
     const dbPath = join(dir, 'db.sqlite');
     const persisted = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', {
       home: { 'mango-skills': true, 'agents-skills': true, 'claude-skills': true },
@@ -59,8 +50,7 @@ describe('readCliAppSettings', () => {
   });
 
   it('selects the most recently updated settings row', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cli-app-settings-'));
-    dirs.push(dir);
+    const dir = makeFixtureDir();
     const dbPath = join(dir, 'db.sqlite');
     const older = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', {
       home: { 'mango-skills': true, 'agents-skills': false },

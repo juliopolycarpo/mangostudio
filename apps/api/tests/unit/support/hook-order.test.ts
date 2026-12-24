@@ -4,15 +4,14 @@
  * preload's config reset goes after a file's own teardown. This runs real Bun
  * over a throwaway file, so a Bun release that changes the order fails here.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { type FixtureDirectory, removeTrackedFixtureDirs } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const PRELOAD = `
-import { afterAll, afterEach } from 'bun:test';
+import { afterAll } from 'bun:test';
 import { appendFileSync } from 'node:fs';
 globalThis.ran = (name) => appendFileSync('order.txt', name + '\\n');
 afterEach(() => ran('preload afterEach'));
@@ -20,7 +19,7 @@ afterAll(() => ran('preload afterAll'));
 `;
 
 const SUITE = `
-import { afterAll, afterEach, describe, test } from 'bun:test';
+import { afterAll, describe, test } from 'bun:test';
 afterEach(() => ran('file afterEach 1'));
 afterEach(() => ran('file afterEach 2'));
 afterAll(() => ran('file afterAll 1'));
@@ -32,14 +31,11 @@ describe('scope', () => {
 });
 `;
 
-const directories: FixtureDirectory[] = [];
-
-afterEach(() => removeTrackedFixtureDirs(directories));
+const makeFixtureDir = useFixtureDirs('hook-order');
 
 /** The hooks of {@link SUITE} and {@link PRELOAD}, in the order this Bun ran them. */
 async function recordHookOrder(): Promise<string[]> {
-  const path = mkdtempSync(join(tmpdir(), 'hook-order-'));
-  directories.push({ role: 'hook-order', path });
+  const path = makeFixtureDir();
   writeFileSync(join(path, 'preload.js'), PRELOAD);
   writeFileSync(join(path, 'order.test.js'), SUITE);
   const run = Bun.spawn(

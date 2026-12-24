@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -32,7 +31,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
 /**
@@ -41,7 +40,6 @@ const hasGit = Bun.which('git') !== null;
  * surfaces as the route's own timeout error instead of an opaque "test timed out".
  */
 const GIT_NAVIGATION_TIMEOUT_MS = 30_000;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
 /** Narrows an optional fixture value so call sites do not need an unchecked cast. */
@@ -50,10 +48,8 @@ function required<T>(value: T | undefined | null, label: string): T {
   return value;
 }
 
-async function tempDirectory(prefix: string): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), prefix)));
-  tempDirs.push(path);
-  return path;
+function tempDirectory(prefix: string): Promise<string> {
+  return realpath(makeFixtureDir(prefix));
 }
 
 async function createTempRepo(): Promise<string> {
@@ -88,13 +84,12 @@ function getRoute(app: TestApp, path: string, query: Record<string, string>) {
   return app.handle(new Request(url.toString()));
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-navigation', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-navigation');
 
 describe('Git navigation routes', () => {
   it.skipIf(!hasGit)(

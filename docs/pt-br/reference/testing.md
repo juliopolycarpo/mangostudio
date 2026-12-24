@@ -305,6 +305,8 @@ O suporte da API vive em `apps/api/tests/support/`:
 - `harness/json-request.ts` — `jsonRequest(path, method, body?, headers?)` monta a requisição para `app.handle()`
 - `providers/fake-agent-provider.ts` — `FakeAgentProvider` executa turnos de agente roteirizados, e
   `useProviderOverride()` registra um fake para um teste e devolve o provider real
+- `remove-fixture-dir.ts` — `useFixtureDirs(role)` cria diretórios temporários e os remove depois
+  de cada teste, ou do arquivo com `'all'`; chame-o abaixo do hook que encerra os processos filhos
 - `mocks/` — colaboradores fake, como secret stores
 
 ### Frontend

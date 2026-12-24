@@ -1,7 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { realpath } from 'node:fs/promises';
 
 import { cancelActiveTurn } from '../../../src/modules/generation/application/active-turn-registry';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
@@ -10,7 +8,7 @@ import { insertTestUser, type UserFixture } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { SseRecorder } from '../../support/harness/sse-recorder';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../support/shell-availability';
 import { waitUntil } from '../../support/wait-until';
 import {
@@ -38,21 +36,19 @@ beforeAll(async () => {
 });
 
 let restoreAuth: (() => void) | null = null;
-const tempDirs: string[] = [];
 
 // The shell on Windows is Git Bash, whose `pwd` prints the POSIX form of the
 // directory (`/c/Users/...`). `cygpath -w` prints the same directory the way
 // the host names it, which is the form the chat workdir is stored in.
 const PRINT_WORKING_DIRECTORY = process.platform === 'win32' ? 'cygpath -w "$PWD"' : 'pwd';
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   resetStreamTestState();
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'respond-stream-tools', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('respond-stream-tools');
 
 describe('POST /respond/stream — tools', () => {
   it('streams generated image lifecycle events and persists completed artifacts', async () => {
@@ -426,8 +422,7 @@ describe('POST /respond/stream — tools', () => {
   it.skipIf(!isShellAvailable('bash'))(
     'runs shell calls without cwd from the chat workdir',
     async () => {
-      const workdir = await realpath(await mkdtemp(join(tmpdir(), 'mango-stream-workdir-')));
-      tempDirs.push(workdir);
+      const workdir = await realpath(makeFixtureDir());
       let iteration = 0;
       let capturedToolResults: AgentTurnRequest['toolResults'];
       let capturedSystemPrompt: string | undefined;

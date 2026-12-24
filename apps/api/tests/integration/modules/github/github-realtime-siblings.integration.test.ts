@@ -11,12 +11,11 @@ import {
   setRealtimeBusForTests,
 } from '../../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
-import { removeFixtureDir } from '../../../support/remove-fixture-dir';
+import { removeFixtureDir, useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 // A junction needs no privilege on Windows, where a directory symlink does; the
 // type argument is ignored everywhere else.
 const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
-const tempDirs: string[] = [];
 
 /** True when the temp volume treats `a` and `A` as one name, as APFS does by default. */
 async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
@@ -34,14 +33,11 @@ async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
 
 const caseInsensitiveTmpdir = await detectCaseInsensitiveTmpdir();
 
-afterEach(async () => {
+afterEach(() => {
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((path) => removeFixtureDir({ role: 'github-realtime-siblings', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('github-realtime-siblings');
 
 async function bindChat(userId: string, workdir: string): Promise<string> {
   const chat = await insertTestChat(userId, { workdir });
@@ -54,8 +50,7 @@ async function bindChat(userId: string, workdir: string): Promise<string> {
  * Nothing about Git is needed: the sibling lookup only asks where a directory is.
  */
 async function createFixture() {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-sibling-fanout-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const checkout = join(parent, 'checkout');
   await mkdir(join(checkout, 'packages', 'ui'), { recursive: true });
   const alias = join(parent, 'alias');

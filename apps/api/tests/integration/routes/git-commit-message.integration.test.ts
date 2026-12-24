@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -20,18 +19,16 @@ import { insertTestChat, insertTestConnector, insertTestUser } from '../../suppo
 import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { useProviderOverride } from '../../support/providers/fake-agent-provider';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 const capturedRequests: TextGenerationRequest[] = [];
 let restoreAuth: (() => void) | null = null;
 const installProvider = useProviderOverride();
 let providerOutput = '';
 
 async function createTempRepo(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-commit-message-routes-')));
-  tempDirs.push(path);
+  const path = await realpath(makeFixtureDir());
   await initFixtureRepository(path);
   return path;
 }
@@ -76,15 +73,14 @@ function generateMessage(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   providerOutput = '';
   capturedRequests.length = 0;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-commit-message', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-commit-message');
 
 describe('Git commit-message generation route', () => {
   it.skipIf(!hasGit)('uses only the staged diff and reports a clipped context', async () => {

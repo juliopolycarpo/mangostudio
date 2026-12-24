@@ -1366,7 +1366,7 @@ override.
 `afterEach` and `afterAll` hooks that share a scope run in registration order. A
 hook that removes a directory must therefore be registered after the hook that
 stops the children using it, and a helper that registers a removal
-(`useSocketTestHome`, `useScratchDirs`) is called below that hook.
+(`useSocketTestHome`, `useScratchDirs`, `useFixtureDirs`) is called below that hook.
 `apps/api/tests/unit/support/hook-order.test.ts` runs real Bun and fails when a
 Bun release changes any of these orders.
 
@@ -1609,8 +1609,10 @@ What the launcher sets, besides the home:
   pin identity, signing, hooks and line endings in the repository, for the Git the routes run.
 - API tests remove recursive temp directories with `removeFixtureDir` / `removeFixtureDirSync`
   (`tests/support/remove-fixture-dir.ts`), which retry Windows `EBUSY`/`EPERM`/`ENOTEMPTY` with a
-  bound and name the role, path and errno. `fixture-teardown-policy.test.ts` fails on any other
-  recursive `rm`/`rmSync` in `apps/api/tests`.
+  bound and name the role, path and errno. `useFixtureDirs(role)` in the same file makes the
+  directories and removes them that way after each test, or after the file with `'all'`.
+  `fixture-teardown-policy.test.ts` fails on any other recursive `rm`/`rmSync` in
+  `apps/api/tests`.
 - `MANGOSTUDIO_REAL_HOME` carries the launcher's original home. The API preload aborts the lane
   with the received and expected values when `homedir()` still equals it, which is how a
   launcher whose `HOME` did not take effect is caught before the first test. A run without the
@@ -1652,9 +1654,9 @@ the root-scripts lane too, because the worker runner starts every root and API w
 the launcher. Nothing in `/tmp` outlives a lane, and a test that forgets its cleanup fails its
 lane instead of filling the machine over days.
 
-In a test, make temporary directories through `useScratchDirs()` from
-`scripts/tests/support/scratch-dirs.ts`: it removes them after each test, or after the file
-with `useScratchDirs('all')`. Build a file-wide fixture in `beforeAll`, not while the file is
+In a scripts test, make temporary directories through `useScratchDirs()` from
+`scripts/tests/support/scratch-dirs.ts` (API tests have `useFixtureDirs`, above): it
+removes them after each test, or after the file with `useScratchDirs('all')`. Build a file-wide fixture in `beforeAll`, not while the file is
 collected. `afterAll` does not run for a file whose tests are all filtered out
 (`--test-name-pattern`), which is how the nested runner in
 `scripts/tests/supervision-fixtures.unit.test.ts` leaked a fixture per file per run. A process a
