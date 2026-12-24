@@ -150,7 +150,9 @@ describe('Git write contracts', () => {
 
   it('allows a leased force push and rejects any other forced form', () => {
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1' })).toBe(true);
-    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'with-lease' })).toBe(true);
+    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'a'.repeat(40) })).toBe(true);
+    // Without the commit, a fetch in the background would renew the lease.
+    expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'with-lease' })).toBe(false);
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: true })).toBe(false);
     expect(Value.Check(GitPushBodySchema, { chatId: 'chat-1', force: 'force' })).toBe(false);
   });

@@ -746,10 +746,12 @@ export const messages: CoreMessages = {
         'This branch cannot fast-forward. Resolve the divergence in a terminal, then refresh.',
       historyDiverged:
         'Remote history diverged. Fetch and resolve it in a terminal before pushing again.',
+      remoteChanged:
+        'Nothing was pushed: the remote branch is not at the commit you agreed to replace. Fetch and look at it before pushing again.',
       forcePush: 'Force push (with lease)',
       forcePushConfirmTitle: 'Force pushing rewrites the remote',
       forcePushConfirmHint:
-        'The push uses --force-with-lease: it is refused if someone published commits you have not fetched. Only continue when this branch is yours.',
+        'The remote commit below is replaced by your branch. The push is refused if the remote has moved since. Only continue when this branch is yours.',
       forcePushConfirm: 'Force push',
       forcePushCancel: 'Cancel',
       forcePushed: 'Branch pushed with force-with-lease.',

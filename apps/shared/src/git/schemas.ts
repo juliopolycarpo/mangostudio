@@ -324,13 +324,13 @@ export const GitRemoteBodySchema = Type.Object({
 });
 
 /**
- * `force` is a literal rather than a boolean so a plain `--force` is not
- * expressible on the wire: the only forced push this API can build is a leased
- * one, which still refuses to overwrite refs the client has not seen.
+ * `force` is the remote commit the push may replace, as the `HISTORY_DIVERGED`
+ * refusal reports it in `details.tip`. A plain `--force` is not expressible on
+ * the wire: the push is refused when the remote is at any other commit.
  */
 export const GitPushBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
-  force: Type.Optional(Type.Literal('with-lease')),
+  force: Type.Optional(GitFullHashSchema),
 });
 
 export const GitHeadMessageResponseSchema = Type.Object({

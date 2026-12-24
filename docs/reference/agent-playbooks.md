@@ -672,8 +672,9 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
 - A write that discards something names what the user was shown: a stash or amend its commit, a
   forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
   the listed `head`. A mismatch is a 409, never a silent overwrite.
-- `/push` takes `GitPushBodySchema`, whose `force` is the literal `'with-lease'`. A plain
-  `--force` is not expressible on the wire and is never constructed.
+- `/push` takes `GitPushBodySchema`, whose `force` is the remote commit the user agreed to
+  replace, reported by the refused push. It becomes `--force-with-lease=<ref>:<commit>`; a
+  plain `--force` is not expressible on the wire and is never constructed.
 
 ### Frontend panel
 

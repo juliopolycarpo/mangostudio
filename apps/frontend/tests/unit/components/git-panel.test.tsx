@@ -18,6 +18,7 @@ beforeEach(resetGitPanelHooks);
 
 const STASH_HASH = 'a'.repeat(40);
 const UNMERGED_TIP = 'c'.repeat(40);
+const REMOTE_TIP = 'd'.repeat(40);
 
 describe('GitPanel', () => {
   it('shows branch divergence and merges unstaged work into one changes group', () => {
@@ -1386,7 +1387,11 @@ describe('GitPanel', () => {
     const user = userEvent.setup();
     hooks.gitPush
       .mockRejectedValueOnce(
-        new ApiError({ error: 'The remote history has diverged.', code: 'HISTORY_DIVERGED' })
+        new ApiError({
+          error: 'The remote history has diverged.',
+          code: 'HISTORY_DIVERGED',
+          details: { tip: REMOTE_TIP },
+        })
       )
       .mockResolvedValueOnce(undefined);
     hooks.data = repoState({
@@ -1410,9 +1415,52 @@ describe('GitPanel', () => {
     const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
     await user.click(force);
     expect(screen.getByRole('dialog', { name: 'Force pushing rewrites the remote' })).toBeVisible();
+    expect(screen.getByText('ddddddd')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: 'Force push' }));
-    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: 'with-lease' });
+    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: REMOTE_TIP });
+  });
+
+  it('takes the force push away when the remote has moved', async () => {
+    const user = userEvent.setup();
+    hooks.gitPush
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'The remote history has diverged.',
+          code: 'HISTORY_DIVERGED',
+          details: { tip: REMOTE_TIP },
+        })
+      )
+      .mockRejectedValueOnce(new ApiError({ error: 'It moved.', code: 'REMOTE_CHANGED' }));
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', upstream: 'origin/main', ahead: 1, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: true,
+      },
+    });
+
+    render(<Panel />);
+    expect(
+      screen.queryByRole('button', { name: 'Force push (with lease)' })
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Push 1 commits' }));
+
+    const force = await screen.findByRole('button', { name: 'Force push (with lease)' });
+    await user.click(force);
+    expect(screen.getByRole('dialog', { name: 'Force pushing rewrites the remote' })).toBeVisible();
+    expect(screen.getByText('ddddddd')).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Force push' }));
+    expect(hooks.gitPush).toHaveBeenLastCalledWith({ force: REMOTE_TIP });
+
+    expect(await screen.findByText(en.git.remote.remoteChanged)).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Force push (with lease)' })).toBeNull();
   });
 
   it('checks out a remote-tracking branch from the branch menu', async () => {

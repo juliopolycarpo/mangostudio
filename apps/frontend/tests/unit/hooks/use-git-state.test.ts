@@ -425,9 +425,9 @@ describe('Git write hooks', () => {
     expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1' });
 
     await act(async () => {
-      await result.current.mutateAsync({ force: 'with-lease' });
+      await result.current.mutateAsync({ force: FULL_HASH });
     });
-    expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1', force: 'with-lease' });
+    expect(mockPush).toHaveBeenLastCalledWith({ chatId: 'chat-1', force: FULL_HASH });
   });
 
   it('reads the HEAD commit message only while amend mode is active', async () => {

@@ -55,7 +55,10 @@ export const ERROR_CODES = {
   WORKTREE_CHANGED: 'WORKTREE_CHANGED',
   AUTH_REQUIRED: 'AUTH_REQUIRED',
   NON_FAST_FORWARD: 'NON_FAST_FORWARD',
+  /** On a refused push, `details.tip` is the remote commit a forced push has to name. */
   HISTORY_DIVERGED: 'HISTORY_DIVERGED',
+  /** A forced push names a commit the remote branch is no longer at. */
+  REMOTE_CHANGED: 'REMOTE_CHANGED',
   GIT_LOCKED: 'GIT_LOCKED',
   GIT_COMMAND_FAILED: 'GIT_COMMAND_FAILED',
   /**

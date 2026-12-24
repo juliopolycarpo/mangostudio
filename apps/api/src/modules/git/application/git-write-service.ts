@@ -818,7 +818,7 @@ export function deleteBranch(
       }
       // Read before Git looks at the branch, so the tip a refusal reports is
       // never newer than the one Git refused to delete.
-      const tip = await readBranchTip(repo, input.name);
+      const tip = await readRefHash(repo, `refs/heads/${input.name}`);
       try {
         // Also on a forced delete: it refuses a branch that another worktree has
         // checked out, or is rebasing or bisecting, which `update-ref` would not.
@@ -840,9 +840,9 @@ export function deleteBranch(
   );
 }
 
-/** The commit a local branch points at; undefined when there is no such branch. */
-async function readBranchTip(repo: LockedRepo, name: string): Promise<string | undefined> {
-  const result = await repo.git(['rev-parse', '--verify', '--quiet', `refs/heads/${name}`], {
+/** The object a full ref name points at; undefined when there is no such ref. */
+async function readRefHash(repo: LockedRepo, ref: string): Promise<string | undefined> {
+  const result = await repo.git(['rev-parse', '--verify', '--quiet', ref], {
     acceptedExitCodes: [1],
   });
   return result.exitCode === 0 ? result.stdout.trim() : undefined;
@@ -857,7 +857,7 @@ async function deleteBranchAt(repo: LockedRepo, name: string, expectedTip: strin
   try {
     await repo.git(['update-ref', '--no-deref', '-d', `refs/heads/${name}`, expectedTip]);
   } catch (error) {
-    const tip = await readBranchTip(repo, name);
+    const tip = await readRefHash(repo, `refs/heads/${name}`);
     if (tip === expectedTip) throw error;
     throw new GitWriteError(
       `Branch ${name} is at ${tip ?? 'no commit'}, expected ${expectedTip}.`,
@@ -950,9 +950,7 @@ export function pushBranch(
           ERROR_CODES.CONFLICT
         );
       }
-      // A lease is a claim that the remote ref still points where this clone last
-      // saw it. Without an upstream there is nothing to lease against, and Git
-      // would fall back to an unconditional overwrite.
+      // A lease names a remote branch, and without an upstream there is none yet.
       if (input.force && !status.branch.upstream) {
         throw new GitWriteError(
           'Publish the branch before forcing a push.',
@@ -965,10 +963,30 @@ export function pushBranch(
       const remote = status.branch.upstream
         ? upstreamRemote(status.branch.upstream)
         : await defaultPushRemote(repo);
+      // Read before the push, so a fetch that lands while it runs cannot make the
+      // refusal report a commit the user has not seen.
+      const target = status.branch.upstream
+        ? await readPushTarget(repo, status.branch.name)
+        : undefined;
+      if (input.force && !target) {
+        throw new GitWriteError(
+          'Git has no push destination for this branch. Check its upstream and push.default.',
+          422,
+          ERROR_CODES.VALIDATION
+        );
+      }
+      const lease = input.force && target && `--force-with-lease=${target.ref}:${input.force}`;
       const args = status.branch.upstream
-        ? ['push', ...(input.force === 'with-lease' ? ['--force-with-lease'] : [])]
+        ? ['push', ...(lease ? [lease] : [])]
         : ['push', '--set-upstream', remote, `refs/heads/${status.branch.name}`];
-      await repo.git(args, { timeoutMs: REMOTE_TIMEOUT_MS });
+      try {
+        await repo.git(args, { timeoutMs: REMOTE_TIMEOUT_MS });
+      } catch (error) {
+        if (target?.tip && isDivergedRefusal(error)) {
+          throw historyDiverged({ tip: target.tip });
+        }
+        throw error;
+      }
 
       void recordActivity({
         userId: invalidationTarget.userId,
@@ -981,6 +999,29 @@ export function pushBranch(
       return await repo.state();
     }
   );
+}
+
+/**
+ * Where a plain `git push` sends the branch: the ref on the remote, and the
+ * commit this clone last saw there. Undefined when Git's push settings give the
+ * branch no destination.
+ */
+async function readPushTarget(
+  repo: LockedRepo,
+  name: string
+): Promise<{ ref: string; tip: string | undefined } | undefined> {
+  const branchRef = `refs/heads/${name}`;
+  const fields = ['push', 'push:remoteref', 'upstream', 'upstream:remoteref'];
+  const format = fields.map((field) => `%(${field})`).join('%1f');
+  const result = await repo.git(['for-each-ref', `--format=${format}`, branchRef]);
+  const [push, pushRef, upstream, upstreamRef] = result.stdout.trimEnd().split('\x1f');
+  if (!push) return undefined;
+  return {
+    // Git fills `push:remoteref` only from a `remote.<name>.push` refspec. Without
+    // one, a push goes to the upstream or to the branch of the same name.
+    ref: pushRef || (push === upstream && upstreamRef) || branchRef,
+    tip: await readRefHash(repo, push),
+  };
 }
 
 /** `origin/feat/x` names the remote `origin`; a remote name cannot contain a slash. */
@@ -1033,6 +1074,22 @@ function isNotMergedRefusal(error: unknown): boolean {
   return error instanceof GitCliError && /not fully merged/i.test(combinedCommandOutput(error));
 }
 
+function isDivergedRefusal(error: unknown): boolean {
+  return (
+    error instanceof GitCliError &&
+    /non-fast-forward|fetch first|updates were rejected/i.test(combinedCommandOutput(error))
+  );
+}
+
+function historyDiverged(detail?: GitWriteError['detail']): GitWriteError {
+  return new GitWriteError(
+    'The remote history has diverged. Fetch and resolve it before pushing again.',
+    409,
+    ERROR_CODES.HISTORY_DIVERGED,
+    detail
+  );
+}
+
 function mapRemoteFailure(error: unknown, operation: string): never {
   if (error instanceof GitWriteError) throw error;
   if (error instanceof GitCliError) {
@@ -1055,13 +1112,14 @@ function mapRemoteFailure(error: unknown, operation: string): never {
         ERROR_CODES.NON_FAST_FORWARD
       );
     }
-    if (/non-fast-forward|fetch first|updates were rejected|stale info/i.test(output)) {
+    if (/stale info/i.test(output)) {
       throw new GitWriteError(
-        'The remote history has diverged. Fetch and resolve it before pushing again.',
+        'The remote branch is not at the commit this push may replace.',
         409,
-        ERROR_CODES.HISTORY_DIVERGED
+        ERROR_CODES.REMOTE_CHANGED
       );
     }
+    if (isDivergedRefusal(error)) throw historyDiverged();
   }
   return mapWriteFailure(error, operation);
 }
