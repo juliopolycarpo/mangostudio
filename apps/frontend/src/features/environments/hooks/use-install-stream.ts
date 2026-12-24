@@ -104,10 +104,10 @@ export function useInstallStream({
   const frameTooLongMessage = useEffectEvent(() => t.environments.install.streamFrameTooLong);
 
   useEffect(() => {
-    if (!runId) {
-      setState(IDLE_STATE);
-      return;
-    }
+    // Every run starts from nothing: the exit of the step before it would end
+    // this one, and hide that its log could not be opened.
+    setState(IDLE_STATE);
+    if (!runId) return;
 
     const controller = new AbortController();
     let disposed = false;
