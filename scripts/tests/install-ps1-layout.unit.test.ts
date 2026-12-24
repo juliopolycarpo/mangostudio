@@ -339,6 +339,12 @@ function craftInstalledState(
   );
 }
 
+/** A version directory the installer would take for its own. */
+function addVersion(l: Layout, version: string): void {
+  mkdirSync(join(l.rootLinux, version), { recursive: true });
+  writeFileSync(join(l.rootLinux, version, 'mangostudio.exe'), 'not a real binary');
+}
+
 describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
   test.skipIf(!POWERSHELL)(
     '--prune keeps current and previous, removes others, leaves the rest alone',
@@ -346,7 +352,7 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       mkdirSync(join(l.rootLinux, 'not-a-version'), { recursive: true });
       writeFileSync(join(l.rootLinux, 'random-file.txt'), 'keep-me');
 
@@ -533,6 +539,54 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
   }
 
   for (const powershell of POWERSHELLS) {
+    test(`-Prune in a shared root removes only versions with a hub or recorded as pending (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', {
+        previousVersion: '0.1.0',
+        extra: { prunePending: ['0.0.8', '4.5.6', 'notes.txt'] },
+      });
+      addVersion(l, '0.1.0');
+      addVersion(l, '0.0.9');
+      mkdirSync(join(l.rootLinux, '0.0.8'));
+      writeFileSync(join(l.rootLinux, '0.0.8', 'mangostudio-runtime.exe'), 'left over');
+      const foreign = addForeignEntries(l.rootLinux);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${junction(l, '4.5.6', '1.2.3')}; Invoke-Prune ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(
+        readdirSync(l.rootLinux)
+          .filter((name) => !name.startsWith('.launcher-'))
+          .sort()
+      ).toEqual(['0.1.0', '0.2.0', '4.5.6', 'install-origin.json', ...foreign].sort());
+      expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
+      const record = JSON.parse(
+        readFileSync(join(l.rootLinux, 'install-origin.json'), 'utf8')
+      ) as object;
+      expect(record).not.toHaveProperty('prunePending');
+    }, 30000);
+
+    test(`-Uninstall removes a version an earlier prune left without its hub (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', { extra: { prunePending: ['0.0.8'] } });
+      mkdirSync(join(l.rootLinux, '0.0.8'));
+      writeFileSync(join(l.rootLinux, '0.0.8', 'mangostudio-runtime.exe'), 'left over');
+      const foreign = addForeignEntries(l.rootLinux);
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${FAKE_REMOVE_USER_PATH}; Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      expect(readdirSync(l.rootLinux).sort()).toEqual(foreign);
+    }, 30000);
+
     test(`-Uninstall in a shared root removes only what the installer put there (${powershell})`, () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
@@ -2096,7 +2150,7 @@ describe('install.ps1 version lock', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       const lock = await holdLauncherLock(l.root, '0.0.9', 120);
       try {
         const held = run(l.scriptPath, ['-Prune'], {
@@ -2125,7 +2179,7 @@ describe('install.ps1 version lock', () => {
       const l = layout();
       craftInstalledState(l, '0.2.0', { previousVersion: '0.1.0' });
       mkdirSync(join(l.rootLinux, '0.1.0'), { recursive: true });
-      mkdirSync(join(l.rootLinux, '0.0.9'), { recursive: true });
+      addVersion(l, '0.0.9');
       const lock = await holdLauncherLock(l.root, '0.0.9', 3);
       try {
         const result = run(l.scriptPath, ['-Prune'], l.env);

@@ -581,6 +581,21 @@ is_installed_version() {
   esac
 }
 
+# Whether the record names <dir> as one an earlier prune could not remove. That
+# prune may have deleted the hub before it stopped at another file, which leaves
+# nothing in the directory for is_installed_version to know it by.
+is_prune_pending() {
+  case "${1##*/}" in
+    [0-9]*.[0-9]*.[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  # Not grep -q: it stops reading at the match, and pipefail would report the
+  # broken pipe of the command before it.
+  origin_array_field "${1%/*}/install-origin.json" prunePending \
+    | grep -Fx -- "${1##*/}" >/dev/null
+}
+
 resolve_current_version_or_legacy() {
   local root="$1" version
   if version="$(current_version "$root")" && [ -n "$version" ]; then
@@ -1124,13 +1139,9 @@ do_prune() {
 
   local -a remaining=()
   local dir name
-  for dir in "$INSTALL_ROOT"/*/; do
-    [ -d "$dir" ] || continue
+  for dir in "$INSTALL_ROOT"/*; do
+    is_installed_version "$dir" || is_prune_pending "$dir" || continue
     name="$(basename "$dir")"
-    case "$name" in
-      [0-9]*.[0-9]*.[0-9]*) : ;;
-      *) continue ;;
-    esac
     [ "$name" = "$current" ] && continue
     [ -n "$previous" ] && [ "$name" = "$previous" ] && continue
 
@@ -1155,7 +1166,9 @@ do_prune() {
   # the swap (extract_archive) or was interrupted mid-flight. They never
   # match the version glob above, so a plain prune leaves them to accumulate
   # forever; sweep them explicitly.
-  for dir in "$INSTALL_ROOT"/.install-*/ "$INSTALL_ROOT"/.staging-*/ "$INSTALL_ROOT"/.rollback-*/; do
+  for dir in "$INSTALL_ROOT"/.install-[0-9]*.[0-9]*.[0-9]*/ \
+    "$INSTALL_ROOT"/.staging-[0-9]*.[0-9]*.[0-9]*/ \
+    "$INSTALL_ROOT"/.rollback-[0-9]*.[0-9]*.[0-9]*/; do
     [ -d "$dir" ] || continue
     name="$(basename "$dir")"
     if rm -rf "$dir" 2>/dev/null; then
@@ -1185,7 +1198,7 @@ do_uninstall() {
   fi
 
   for entry in "$root"/*; do
-    if is_installed_version "$entry"; then versions+=("$entry"); fi
+    if is_installed_version "$entry" || is_prune_pending "$entry"; then versions+=("$entry"); fi
   done
   recorded="$(origin_field "$record" version)"
   if [ "${#versions[@]}" -eq 0 ] && [ -z "$recorded" ]; then
