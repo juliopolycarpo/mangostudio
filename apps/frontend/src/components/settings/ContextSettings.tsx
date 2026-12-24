@@ -42,12 +42,6 @@ export function ContextSettings({
   const { t } = useI18n('settings');
   const s = t.settings.context;
 
-  const missingModelOption =
-    settings.preferredSummaryModel !== 'current_model' &&
-    !availableModels.some((model) => model.modelId === settings.preferredSummaryModel)
-      ? [{ modelId: settings.preferredSummaryModel, displayName: settings.preferredSummaryModel }]
-      : [];
-
   return (
     <SettingsPage title={s.title} description={s.description}>
       {/* A note about a card is that card's `notice`, so it sits with it. */}
@@ -72,7 +66,7 @@ export function ContextSettings({
             ariaLabel={s.summaryModelLabel}
             options={modelSelectOptions(
               { value: 'current_model', label: s.summaryModelCurrent },
-              missingModelOption,
+              settings.preferredSummaryModel,
               availableModels
             )}
           />
