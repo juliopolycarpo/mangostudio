@@ -10,7 +10,7 @@
  * | `apps/runtime/src/services/snapshot.ts` capture and hash | exact UTF-8 and binary bytes, SHA-256 hashes, in-root symlink or junction traversal, directories, and absent paths agree over the real wire |
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` snapshot size refusal | a capture past the requested or default limit reports a typed refusal naming its size and the limit, and leaves the file intact; the retired fixed 8 MiB ceiling is now that configurable limit, with files past the inline size moving as staged chunks |
  * | `apps/runtime/src/services/snapshot.ts` reverse replay | create removal, byte restoration, ordinary moves, and available Linux cross-device moves leave matching isolated trees |
- * | `apps/runtime/src/services/snapshot.ts` base64 decoding | unpadded, non-alphabet, and malformed base64 strings decode to the same restored bytes |
+ * | `apps/runtime/src/services/snapshot.ts` base64 decoding | unpadded, non-alphabet, and malformed base64 strings are refused and leave the file intact (the retired runtime restored whatever they decoded to) |
  * | `apps/runtime/src/services/snapshot.ts` `alreadyReverted` | completed retries converge, a repeated path replay lands at its earliest bytes, contents that no step of the undo leaves refuse untouched, and a revert that stopped partway resumes (the retired runtime refused that) |
  * | `apps/runtime/tests/unit/services/snapshot.test.ts` containment | a symlink on Unix or junction on Windows cannot make `snapshot.revert` escape its root |
  * | `apps/runtime/src/services/snapshot.ts` `restoreBytes` | a restored file is immediately fresh for a same-chat overwrite |
@@ -591,7 +591,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
     expect(await rust.snapshot.capture({ path })).toEqual({ exists: false });
   });
 
-  it('restores the same bytes from unpadded and malformed base64 strings, including a missing parent', async () => {
+  it('refuses unpadded and malformed base64 strings, and restores into a missing parent', async () => {
     const afterBytes = Buffer.from('after\n');
 
     async function assertBase64Restore(client: RuntimeClient, root: string): Promise<void> {
@@ -605,22 +605,18 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
         'T\u013dQ==',
       ].entries()) {
         const path = join(root, `base64-${index}.bin`);
-        const decoded = Buffer.from(contentBase64, 'base64');
         await writeFile(path, afterBytes);
-        expect(
-          await client.snapshot.revert({
+        const refusal = await rejectionOf(
+          client.snapshot.revert({
             chatId: 'snapshot-base64',
-            expected: [
-              {
-                path,
-                afterHash: hashOf(afterBytes),
-                revertedHash: hashOf(decoded),
-              },
-            ],
+            expected: [{ path, afterHash: hashOf(afterBytes) }],
             operations: [{ type: 'restore', path, contentBase64 }],
           })
-        ).toEqual({ revertedFiles: 1 });
-        await assertBytes(path, decoded);
+        );
+        expect(refusal).toMatchObject({
+          message: expect.stringContaining('expected standard base64'),
+        });
+        await assertBytes(path, afterBytes);
       }
 
       const missingParentPath = join(root, 'missing', 'parent', 'restored.bin');
