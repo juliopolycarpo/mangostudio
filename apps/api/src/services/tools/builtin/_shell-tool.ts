@@ -157,7 +157,9 @@ function buildDefinition(kind: ShellKind, description: string) {
     name: kind,
     description:
       `Runs a command with the ${description} shell and returns its stdout, stderr, and exit ` +
-      'code. Use this when the user asks to run a command, script, or terminal operation.',
+      'code. Use this when the user asks to run a command, script, or terminal operation. ' +
+      'Processes left running in the background are ended when the command returns, also with ' +
+      'nohup; the result then has endedBackgroundProcesses set to true.',
     parameters: {
       type: 'object',
       properties: {

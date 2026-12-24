@@ -61,6 +61,7 @@ fn terminal(code: i32) -> ProcessTerminal {
             truncated: false,
             incomplete: false,
         },
+        ended_leftovers: false,
     }
 }
 
@@ -404,6 +405,28 @@ fn shell_acceptance_matches_the_advertised_shell_rule_per_platform() {
             "expected powershell accepted only on win32 | received: accepted={accepted} on {platform}"
         );
     }
+}
+
+#[test]
+fn a_shell_result_names_ended_background_processes_only_when_there_were_some() {
+    let prepared = Prepared {
+        request: ProcessRequest::new("bash", ["-c", "server &"]),
+        shell: Some(("bash".into(), "server &".into())),
+        args: Vec::new(),
+        accepted: Vec::new(),
+    };
+    let mut observed = terminal(0);
+    let quiet = map_terminal("shell.run", &prepared, observed.clone()).unwrap();
+    observed.ended_leftovers = true;
+    let ended = map_terminal("shell.run", &prepared, observed).unwrap();
+    assert_eq!(
+        (
+            quiet.get("endedBackgroundProcesses"),
+            ended.get("endedBackgroundProcesses")
+        ),
+        (None, Some(&json!(true))),
+        "(nothing ended, some ended)"
+    );
 }
 
 /// A shell kind with no executable on `PATH` fails as a shell execution error that names the

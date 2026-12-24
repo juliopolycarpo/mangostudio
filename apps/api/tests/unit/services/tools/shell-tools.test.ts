@@ -42,6 +42,8 @@ describe('buildShellTool', () => {
 
     expect(tool.definition.name).toBe(kind);
     expect(tool.settings.category).toBe('system');
+    // The model plans before it sees a result, so the limit has to be stated up front too.
+    expect(tool.definition.description).toContain('ended when the command returns');
     expect(tool.settings.enabledByDefault).toBe(false);
     expect(tool.settings.canDisable).toBe(true);
     expect(tool.definition.parameters).toMatchObject({

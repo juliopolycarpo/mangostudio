@@ -264,6 +264,33 @@ async fn timeout_reaps_the_target_and_descendant_before_terminal() {
     assert_process_is_gone(&descendant).await;
 }
 
+/// A caller that only sees exit code 0 would believe a background process still runs. The console
+/// host of a windowless child is in the Job as well and must not count.
+#[tokio::test(flavor = "current_thread")]
+async fn a_clean_exit_says_whether_it_ended_processes_left_running() {
+    for (left_running, command, expected) in [
+        (
+            "a process",
+            "start /B ping.exe -n 30 127.0.0.1 >NUL 2>&1 <NUL",
+            true,
+        ),
+        ("nothing", "echo done", false),
+        ("one that had ended", "ping.exe -n 1 127.0.0.1 >NUL", false),
+    ] {
+        for attempt in 1..=5 {
+            let mut request = ProcessRequest::new(command_processor(), ["/D", "/C", command]);
+            request.budget = ProcessBudget::new(Duration::from_secs(20), 4_096, 4_096)
+                .with_post_exit_drain(Duration::from_millis(100));
+            let terminal = start(request).await.wait().await;
+            assert_eq!(
+                (terminal.cause, terminal.ended_leftovers),
+                (ProcessTerminalCause::Exited, expected),
+                "(cause, ended_leftovers) of a command that left {left_running}, attempt {attempt}"
+            );
+        }
+    }
+}
+
 /// Concurrent closes share one worker and observe the same terminal cleanup record.
 #[tokio::test(flavor = "current_thread")]
 async fn concurrent_close_has_one_job_cleanup_owner() {
