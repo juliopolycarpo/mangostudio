@@ -706,6 +706,80 @@ fn timed_out_cli_errors_preserve_buns_numeric_signal_exit() {
     );
 }
 
+/// Accepts one connection and returns the first line of what the client asks for.
+#[cfg(unix)]
+struct FakeProxy {
+    url: String,
+    request_line: std::thread::JoinHandle<Option<String>>,
+}
+
+#[cfg(unix)]
+impl FakeProxy {
+    fn start() -> Self {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let request_line = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while std::time::Instant::now() < deadline {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let _ = stream.write_all(b"HTTP/1.1 502 Fake\r\nContent-Length: 0\r\n\r\n");
+                return Some(line.trim_end().to_owned());
+            }
+            None
+        });
+        Self { url, request_line }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_reaches_its_server_through_the_hosts_proxy() {
+    let home = scratch_dir("git-proxy");
+    let proxy = FakeProxy::start();
+    let mut host = PathEnv::default();
+    for (name, value) in [
+        ("PATH", "/usr/local/bin:/usr/bin:/bin".to_owned()),
+        ("HOME", home.display().to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
+        ("https_proxy", proxy.url.clone()),
+    ] {
+        host.env.insert(name.to_owned(), value);
+    }
+    let prepared = prepare(
+        "git.exec",
+        json!({"args": ["ls-remote", "https://git.invalid/team/repo"], "cwd": home.path()}),
+        &host,
+        100_000,
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(&prepared.request.program)
+        .args(&prepared.args)
+        .current_dir(home.path())
+        .env_clear()
+        .envs(prepared.request.env.unwrap())
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        proxy.request_line.join().unwrap().as_deref(),
+        Some("CONNECT git.invalid:443 HTTP/1.1"),
+        "what git asked the proxy for; git said: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn silent_cli_failures_keep_the_tools_named_error_message() {
     for (method, args, message) in [
