@@ -286,9 +286,8 @@ pub fn slot_version_binary_path(slot: RuntimeSlot, version: &str, mango_home: &P
     slot_version_dir(slot, version, mango_home).join(binary_name())
 }
 
-/// Lowercases `path` on Windows only, mirroring `runtimeSlotForPath`'s own
-/// platform split: Windows paths are case-insensitive, POSIX paths are not
-/// (and there, `\` is an ordinary filename character, never a separator —
+/// Lowercases `path` on Windows only: Windows paths are case-insensitive,
+/// POSIX paths are not (and there, `\` is an ordinary filename character, never a separator —
 /// which `Path`'s own component parsing on a non-Windows target already
 /// gets right without this crate re-deriving it).
 fn normalize_for_comparison(path: &Path) -> PathBuf {
@@ -1073,6 +1072,36 @@ mod tests {
         let home = Path::new("/home/ada/.mango");
         let sibling = home.join("runtime").join("remotely").join("file");
         assert_eq!(slot_for_path(&sibling, home), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn slot_for_path_keeps_a_backslash_and_case_distinct_on_posix() {
+        // `\` is an ordinary filename character here. Reading it as a separator
+        // would put a file beside the slots inside `host`, the slot whose
+        // default is full consent. Two spellings are also two files.
+        let home = Path::new("/home/ada/.mango");
+        for outside in ["host\\x", "remote\\x", "HOST/x"] {
+            let path = home.join("runtime").join(outside);
+            assert_eq!(slot_for_path(&path, home), None, "path {path:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn slot_for_path_accepts_either_separator_and_any_case_on_windows() {
+        // `current_exe` and the home directory can disagree about case.
+        let home = Path::new("C:\\Users\\ada\\.mango");
+        for inside in [
+            "C:/Users/ada/.mango/runtime/host/current/mangostudio-runtime.exe",
+            "C:\\USERS\\ADA\\.mango\\Runtime\\Host\\current\\x.exe",
+        ] {
+            assert_eq!(
+                slot_for_path(Path::new(inside), home),
+                Some(RuntimeSlot::Host),
+                "path {inside}"
+            );
+        }
     }
 
     #[test]

@@ -1662,12 +1662,10 @@ export const messages = {
       menu: 'Mudar branch',
       itemMenu: 'Mais ações para {branch}',
       tracking: 'Acompanha {upstream}',
-      current: 'Atual',
       switchTo: 'Mudar para {branch}',
       checkoutRemote: 'Obter {branch}',
       create: 'Criar branch',
       createPlaceholder: 'feat/nome-da-branch',
-      creating: 'Criando…',
       created: 'Branch {branch} criada e selecionada.',
       switched: 'Branch alterada para {branch}.',
       actionError: 'Não foi possível mudar a branch.',
@@ -1700,12 +1698,9 @@ export const messages = {
     },
     remote: {
       fetch: 'Buscar',
-      fetching: 'Buscando…',
       pull: 'Baixar {count} commits',
-      pulling: 'Baixando…',
       push: 'Enviar {count} commits',
       publish: 'Publicar branch',
-      pushing: 'Enviando…',
       fetched: 'Referências remotas atualizadas.',
       pulled: 'Branch avançada com fast-forward.',
       pushed: 'Branch enviada.',
@@ -1799,7 +1794,6 @@ export const messages = {
       hint: 'Resolva os marcadores de conflito na árvore de trabalho e prepare os arquivos corrigidos. Merge e rebase continuam no terminal por enquanto.',
     },
     commit: {
-      title: 'Commit',
       titleLabel: 'Resumo',
       titlePlaceholder: 'ex. Corrige o redirecionamento após o login',
       titleCount: '{count}/72',
@@ -1896,7 +1890,6 @@ export const messages = {
       cancel: 'Cancelar',
       added: 'Worktree criada em {path}.',
       open: 'Worktree em {path}',
-      remove: 'Remover',
       removeLabel: 'Remover a worktree em {path}',
       removeTitle: 'Remover esta worktree?',
       removeHint:
@@ -2228,12 +2221,6 @@ export const messages = {
       instruction: 'instrução',
       setting: 'configuração',
       hook: 'hook',
-    },
-    // Estado bruto do contrato, usado na lista de cobertura do detalhe.
-    coverage: {
-      present: 'Presente',
-      absent: 'Ausente',
-      shadowed: 'Duplicado',
     },
     divergence: {
       single: 'Uma cópia',
@@ -3290,7 +3277,6 @@ export const messages = {
       resetFailed: 'Não foi possível voltar a identidade ao padrão.',
     },
     loadError: 'Não foi possível carregar o estado do ambiente.',
-    checkedAt: 'Verificado às {time}',
     overview: {
       description: 'Com o que esta máquina roda agentes e o que precisa de atenção.',
       // Cada seção resume uma aba, então o link diz qual delas abre. Uma frase
@@ -4739,7 +4725,6 @@ export const messages = {
         'O chat desta configuração não está mais disponível. Você pode iniciar outro chat.',
       retryRecovery: 'Salvar o chat novamente',
       newRequest: 'Iniciar novo pedido',
-      waiting: 'Esperando a resposta…',
       failed: 'A resposta não chegou. Abra o chat e tente de novo por lá.',
       openChat: 'Abrir o chat',
       resume: 'Esta configuração já começou um chat. Enviar de novo continua nele.',

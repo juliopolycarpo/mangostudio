@@ -36,11 +36,6 @@ import type {
   PropagationPreviewRequest,
   RemovalPreviewRequest,
 } from '@mangostudio/shared/library';
-import {
-  createBackupStoreDeps,
-  listBackupSets,
-  readBackupManifest,
-} from '@mangostudio/shared/library/machine';
 
 import { getDb } from '../../../src/db/database';
 import { setLibraryLocationDefaultsForTest } from '../../../src/modules/app-settings/application/app-settings-service';
@@ -65,6 +60,7 @@ import {
 } from '../../../src/services/runtime-client/runtime-connection-manager';
 import { setRuntimeTokenStoreForTests } from '../../../src/services/runtime-client/runtime-token-secrets';
 import { insertTestUser } from '../../support/factories';
+import { listBackupSets, readBackupManifest } from '../../support/library-backup-reader';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
 import {
   cleanupMangoHome,
@@ -267,9 +263,9 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       expect(readSkill(box, '.agents')).toContain('winner');
       expect(readSkill(box, '.cursor')).toContain('winner');
 
-      // Rust-written set, read by the TypeScript engine.
-      const tsStore = createBackupStoreDeps({ backupRoot: box.backupRoot });
-      const manifest = await readBackupManifest(applySet, tsStore);
+      // Rust-written set, read by the tests' own reader.
+      const backupStore = { backupRoot: box.backupRoot };
+      const manifest = await readBackupManifest(applySet, backupStore);
       expect(manifest).toMatchObject({
         version: 3,
         operation: 'propagation',
@@ -281,7 +277,7 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       ]);
 
       // The Hub's inventory lists what the runtime reports, and it is the
-      // same row the TypeScript store reports for the same bytes.
+      // same row the independent reader reports for the same bytes.
       const usage = await describeBackupUsage(TEST_USER.id);
       const row = usage.sets.find(
         (set) => set.environmentId === ENVIRONMENT_ID && set.backupId === applySet
@@ -296,7 +292,7 @@ describe('Real Rust runtime library qualification through the Hub', () => {
       };
       expect(availability).toBe('available');
       expect(listed).toEqual(
-        (await listBackupSets(tsStore)).find((set) => set.backupId === applySet) ?? {}
+        (await listBackupSets(backupStore)).find((set) => set.backupId === applySet) ?? {}
       );
 
       const undone = await undoLibraryPropagation(

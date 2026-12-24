@@ -26,13 +26,7 @@ use serde::{Deserialize, Serialize};
 
 /// A parsed `major.minor.patch` version, always fully specified. Distinct
 /// from [`MinimumRuntimeVersion`], whose `patch` may be omitted to floor a
-/// whole minor line.
-///
-/// TypeScript carries two structurally identical copies of this shape
-/// (`binary-scan.ts`'s exported `SemVer` and `lts-policy.ts`'s private
-/// one) because they belong to modules that do not import from each other.
-/// Rust has no equivalent reason to duplicate it, so this is the one
-/// `SemVer` every module in this crate's port uses.
+/// whole minor line. The one `SemVer` every module here uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SemVer {
     /// The major version component.

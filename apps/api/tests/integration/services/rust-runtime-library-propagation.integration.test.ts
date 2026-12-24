@@ -43,7 +43,6 @@ import type {
   PropagationPreviewEntry,
   PropagationPreviewRequest,
 } from '@mangostudio/shared/library';
-import { createBackupStoreDeps, readBackupManifest } from '@mangostudio/shared/library/machine';
 
 import { getDb } from '../../../src/db/database';
 import { listDivergenceAcks } from '../../../src/modules/library/application/conflict-resolution';
@@ -53,6 +52,7 @@ import {
   undoLibraryPropagation,
 } from '../../../src/modules/library/application/propagation-apply';
 import { previewLibraryPropagation } from '../../../src/modules/library/application/propagation-preview';
+import { readBackupManifest } from '../../support/library-backup-reader';
 import {
   type LibraryBox,
   type LibraryFleet,
@@ -337,10 +337,9 @@ describe('Rust runtime propagation — writing and verifying', () => {
         adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills')),
       ]);
 
-      const manifest = await readBackupManifest(
-        result.backupId ?? '',
-        createBackupStoreDeps({ backupRoot: box.backupRoot })
-      );
+      const manifest = await readBackupManifest(result.backupId ?? '', {
+        backupRoot: box.backupRoot,
+      });
       expect(manifest?.operation).toBe('propagation');
       expect(manifest?.entries.length).toBeGreaterThan(0);
       expect(manifest?.entries.map((backed) => backed.resourceKey)).toEqual(
@@ -364,10 +363,9 @@ describe('Rust runtime propagation — writing and verifying', () => {
         adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills')),
       ]);
 
-      const manifest = await readBackupManifest(
-        result.backupId ?? '',
-        createBackupStoreDeps({ backupRoot: box.backupRoot })
-      );
+      const manifest = await readBackupManifest(result.backupId ?? '', {
+        backupRoot: box.backupRoot,
+      });
       expect(result.applied.map((item) => item.operation)).toEqual([
         'overwrite',
         'overwrite',

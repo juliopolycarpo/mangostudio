@@ -26,7 +26,6 @@ import { join } from 'node:path';
 
 import type { MultiAgentSettings } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import { isShellAvailable } from '@mangostudio/shared/process/host';
 import { fixtures } from '@mangostudio/shared/test-utils';
 
 import { getDb } from '../../../../src/db/database';
@@ -53,6 +52,7 @@ import {
 } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../../support/shell-availability';
 
 const hasBash = isShellAvailable('bash');
 const MODEL_ID = 'delegated-checkpoints-model';

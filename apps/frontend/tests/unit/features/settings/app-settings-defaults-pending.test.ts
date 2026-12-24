@@ -11,9 +11,9 @@ import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
   libraryLocationsFor,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import { QueryClient } from '@tanstack/react-query';
 
 import {

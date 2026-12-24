@@ -99,5 +99,3 @@ export class LibraryCache {
     this.scans.clear();
   }
 }
-
-export const libraryCache = new LibraryCache();

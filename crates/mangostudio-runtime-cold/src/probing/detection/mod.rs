@@ -1,14 +1,12 @@
-//! Runtime, version-manager and agent-CLI detection: a pure port of
-//! `apps/shared/src/environments/detection/`, one submodule per source
-//! file over there (`agent_cli_definitions` mirrors
-//! `agent-cli-definitions.ts`, and so on).
+//! Runtime, version-manager and agent-CLI detection. This is the only
+//! implementation: "the TypeScript original" in these modules is the scanner
+//! they were ported from, since removed.
 //!
 //! # Why traits, not direct filesystem/subprocess calls
 //!
-//! Every detector over there takes its filesystem and subprocess access as
-//! injected parameters specifically so the algorithm itself can be tested
-//! without touching a real disk — this crate keeps that shape, as a Rust
-//! trait per TypeScript "deps" interface: [`binary_scan::BinaryScanDeps`],
+//! Every detector takes its filesystem and subprocess access as an injected
+//! trait so the algorithm itself can be tested without touching a real
+//! disk: [`binary_scan::BinaryScanDeps`],
 //! [`version_manager_support::ManagedVersionFileSystem`],
 //! [`nvm::NvmFileSystem`], [`auth_signal::AuthSignalFs`]. Each module's own
 //! tests still exercise these traits against named fakes; the real,

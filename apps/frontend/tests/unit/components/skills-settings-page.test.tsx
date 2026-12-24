@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_LIBRARY_LOCATION_SETTINGS,
-  withLibraryLocations,
 } from '@mangostudio/shared/app-settings';
 import { DEFAULT_PROFILE_ID } from '@mangostudio/shared/profiles';
+import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 import userEvent from '@testing-library/user-event';
 
 import { SkillsSettingsPage } from '../../../src/features/settings/skills/components/SkillsSettingsPage';

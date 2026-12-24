@@ -32,7 +32,7 @@ Open these first:
 
 - `apps/api/src/app.ts`
 - the target file under `apps/api/src/modules/*/http/`
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - the matching frontend hook, service, or route
 - the relevant API and frontend tests
 
@@ -99,7 +99,7 @@ Open these first:
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`
 - `apps/frontend/src/features/chat/hooks/use-chat-stream.ts`
 - `apps/frontend/src/services/generation-service.ts`
-- `apps/shared/src/contracts/index.ts`
+- `apps/shared/src/chat/schemas.ts`
 
 ## Connectors, Providers, And Secret Storage
 
@@ -394,11 +394,11 @@ resolver.
 
 Open these first:
 
-- `apps/shared/src/environments/detection/` (the pure domain: PATH scan, duplicate
-  analysis, runtime and agent definitions, auth signals, nvm, the Node release policy)
-- `crates/mangostudio-runtime-cold/src/probing/` (the same domain bound to a real host —
-  `methods.rs` is the three `probing.*` methods, `host.rs` the environment snapshot,
-  `detection/` the ported domain)
+- `crates/mangostudio-runtime-cold/src/probing/` (`detection/` is the pure domain: PATH scan,
+  duplicate analysis, runtime and agent definitions, auth signals, nvm, fnm, the Node release
+  policy; `methods.rs` is the three `probing.*` methods, `host.rs` the environment snapshot)
+- `apps/shared/src/environments/detection/` (the hub's half: agent CLI ids with their auth kind,
+  and Node release version parsing)
 - `apps/api/src/modules/environments/application/probing-service.ts` (per-environment
   cache, force/dedupe, and the policy the hub sends down)
 - `apps/api/src/modules/environments/application/install-service.ts` (guards, prepare, run)
@@ -555,7 +555,8 @@ Open these first:
   "Review my changes", kept away from the permissions dropdown's differently-scoped "Auto-review")
 - `apps/frontend/src/features/external-agents/command-catalog.ts` (the per-chat slash-command
   catalog the stream files; live-only, with no route behind the key)
-- `apps/shared/src/environments/detection/agent-cli-definitions.ts` (what the scanner looks for)
+- `crates/mangostudio-runtime-cold/src/probing/detection/agent_cli_definitions.rs` (what the
+  scanner looks for)
 - `apps/api/tests/unit/modules/external-agents/`, `apps/shared/tests/unit/external-agents.test.ts`
 
 Adding another ACP target (the Antigravity CLI is the worked example) touches one row in each of
@@ -564,8 +565,8 @@ these, and a missing row fails a typecheck or a parity test rather than a user's
 - Runtime: `TargetId` in `external_agents/wire.rs`, `acp_profile` and `harness_for` in
   `adapter/map.rs` (the SDK profile id, and the per-target refusal keys), `ExternalAgentTarget` in
   `crates/mangostudio-runtime-contract/src/manifest.rs`, then `bun run contracts:emit`.
-- Detection, twice: `probing/detection/agent_cli_definitions.rs` and
-  `apps/shared/src/environments/detection/agent-cli-definitions.ts`. A CLI whose sign-in cannot be
+- Detection: the scan definition in `probing/detection/agent_cli_definitions.rs`, and the id with
+  its auth kind in `apps/shared/src/environments/detection/agent-cli-definitions.ts`. A CLI whose sign-in cannot be
   read declares `NotProbed` / `auth.kind: 'not-probed'`. The config home lives in
   `probing/locations.rs` and `apps/shared/src/library/registry.ts`.
 - Shared: `external-agents/{choices,vendors,disclosure,login}`, `library/choices.ts`, the i18n
@@ -914,7 +915,7 @@ for the test harness. Read both before editing anything here.
 
 Open these first:
 
-- `apps/shared/src/contracts/index.ts`
+- the module's `apps/shared/src/<module>/schemas.ts`
 - `apps/shared/src/errors/contracts.ts`
 - `apps/shared/src/types/index.ts`
 - `apps/shared/src/i18n/pt-BR.ts`

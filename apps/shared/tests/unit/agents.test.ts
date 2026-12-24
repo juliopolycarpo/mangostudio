@@ -8,7 +8,8 @@ import {
   AgentProfileSchema,
   AgentProfileUpsertBodySchema,
   AgentProfileValidationError,
-  BUILT_IN_AGENT_PROFILES,
+  BUILT_IN_DEFAULT_AGENT,
+  BUILT_IN_EXPLORE_AGENT,
   DeleteAgentProfileResponseSchema,
   parseAgentMarkdown,
   serializeAgentMarkdown,
@@ -16,7 +17,8 @@ import {
 
 describe('agent contracts', () => {
   it('normalizes the built-in default and explore profiles', () => {
-    expect(BUILT_IN_AGENT_PROFILES).toEqual([
+    const builtInProfiles = [BUILT_IN_DEFAULT_AGENT, BUILT_IN_EXPLORE_AGENT];
+    expect(builtInProfiles).toEqual([
       expect.objectContaining({
         id: 'default',
         name: 'Default',
@@ -34,7 +36,7 @@ describe('agent contracts', () => {
       }),
     ]);
 
-    for (const profile of BUILT_IN_AGENT_PROFILES) {
+    for (const profile of builtInProfiles) {
       expect(Value.Check(AgentProfileSchema, profile)).toBe(true);
     }
   });

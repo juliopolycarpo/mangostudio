@@ -17,12 +17,6 @@ export const messages: FeatureMessages<'library'> = {
       settings: 'Settings',
       locations: 'Locations',
     },
-    // The raw contract state, used by the detail view's coverage list.
-    coverage: {
-      present: 'Present',
-      absent: 'Absent',
-      shadowed: 'Shadowed',
-    },
     divergence: {
       single: 'One copy',
       uniform: 'Copies identical',

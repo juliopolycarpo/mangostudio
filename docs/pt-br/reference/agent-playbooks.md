@@ -57,7 +57,7 @@ Abra estes arquivos primeiro:
 
 - `apps/api/src/app.ts`
 - o arquivo-alvo em `apps/api/src/modules/*/http/`
-- `apps/shared/src/contracts/index.ts`
+- o `apps/shared/src/<module>/schemas.ts` do módulo
 - o hook, serviço ou rota correspondente no frontend
 - os testes relevantes da API e do frontend
 
@@ -110,7 +110,7 @@ Abra estes arquivos primeiro:
 - `apps/frontend/src/features/generation/hooks/use-text-generation.ts`
 - `apps/frontend/src/features/chat/hooks/use-chat-stream.ts`
 - `apps/frontend/src/services/generation-service.ts`
-- `apps/shared/src/contracts/index.ts`
+- `apps/shared/src/chat/schemas.ts`
 
 ## Connectors, Provedores E Secret Storage
 
@@ -286,7 +286,7 @@ Abra estes arquivos primeiro:
 
 Abra estes arquivos primeiro:
 
-- `apps/shared/src/contracts/index.ts`
+- o `apps/shared/src/<module>/schemas.ts` do módulo
 - `apps/shared/src/errors/contracts.ts`
 - `apps/shared/src/types/index.ts`
 - `apps/shared/src/i18n/pt-BR.ts`

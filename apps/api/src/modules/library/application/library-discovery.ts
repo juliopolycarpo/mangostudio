@@ -65,9 +65,11 @@ export function discoverLibraryResourcesFromSettings(
     kinds: options.kinds,
     locationPathOverrides: options.locationPathOverrides,
   });
-  // The runtime scan builds the same target list under a `flat:` prefix. The
-  // prefixes are what keep the two apart when they share one cache instance:
-  // this memo holds grouped `LibraryResource[]`, that one holds flat entries.
+  // Scope joins the key alongside the resolved path, which is what carries the
+  // root: the same location under two workspace roots is two absolute paths and
+  // therefore two entries. Scope is redundant with that today and is in the key
+  // anyway, so a location that ever resolves to the same path at two scopes
+  // cannot silently share one memo entry.
   const signature = `grouped:\n${targets
     .map((target) => `${target.scope}\0${target.locationId}\0${target.path}`)
     .sort()
@@ -82,11 +84,9 @@ export function discoverLibraryResourcesFromSettings(
         locationSettings,
         pathEnv,
         force,
-        now: options.now,
         cache,
         kinds: options.kinds,
         locationPathOverrides: options.locationPathOverrides,
-        cacheScan: false,
       });
       const locationDiagnostics = scanned.locationDiagnostics ?? [];
       // A file where a directory was expected cannot hide a preferred copy.

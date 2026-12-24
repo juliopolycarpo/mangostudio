@@ -39,8 +39,6 @@ import {
   onboardingFor,
   SUBAGENT_MAX_TURNS_MAX,
   SUBAGENT_MAX_TURNS_MIN,
-  withLibraryLocations,
-  withOnboarding,
 } from '../../src/app-settings';
 import {
   DEFAULT_EXTERNAL_AGENT_SETTINGS,
@@ -50,6 +48,7 @@ import {
 } from '../../src/external-agents';
 import { DEFAULT_ONBOARDING_STATE } from '../../src/onboarding';
 import { DEFAULT_PROFILE_ID } from '../../src/profiles';
+import { withLibraryLocations, withOnboarding } from '../../src/test-utils';
 import { CHAT_SIDEBAR_WIDTH_MAX, WORKSPACE_PANEL_WIDTH_MAX } from '../../src/workspaces';
 
 describe('normalizeGitSettings', () => {

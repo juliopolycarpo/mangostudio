@@ -1,5 +1,4 @@
-//! Ports of `apps/api/tests/unit/modules/library/backup-store.test.ts` and
-//! `apps/shared/tests/unit/library/machine/backup-store.test.ts`, plus the
+//! The backup-store cases of the deleted TypeScript engine, plus the
 //! manifest-less retention rule this store adds (see the module docs).
 
 use std::path::Path;

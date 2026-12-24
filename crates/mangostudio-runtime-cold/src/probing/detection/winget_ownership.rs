@@ -1,5 +1,4 @@
-//! The pure half of `apps/shared/src/environments/detection/winget-ownership.ts`:
-//! parsing a captured `winget list` run into an ownership verdict, and
+//! The pure half of winget ownership: parsing a captured `winget list` run into an ownership verdict, and
 //! marking scanned Node installations winget owns. The `winget list`
 //! subprocess call itself is a host adapter's job, not this port's — see
 //! this crate's own probing module docs.

@@ -46,27 +46,6 @@ export class PathAccessError extends RuntimeServiceError {
   }
 }
 
-/**
- * The target of a write exists and is not a regular file.
- *
- * A `path_access` refusal on the wire; the subclass lets a caller on the same
- * machine offer a better remediation without matching on message text.
- */
-export class RegularFileWriteError extends RuntimeServiceError {
-  constructor(message: string) {
-    super('path_access', message);
-    this.name = 'RegularFileWriteError';
-  }
-}
-
-/** A tool argument was missing, malformed, or out of range. */
-export class RuntimeToolArgumentError extends RuntimeServiceError {
-  constructor(message: string) {
-    super('tool_argument', message);
-    this.name = 'RuntimeToolArgumentError';
-  }
-}
-
 /** The grep pattern is not a regular expression this engine can compile. */
 export class GrepPatternError extends RuntimeServiceError {
   constructor(message: string) {

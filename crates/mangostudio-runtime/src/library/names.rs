@@ -83,7 +83,16 @@ mod tests {
         for valid in ["a", "My_Skill", "a.b", "0-9"] {
             assert!(is_valid_resource_slug(valid), "expected {valid:?} valid");
         }
-        for invalid in ["", ".a", "a.", "a..b", "a b", "a/b", &"x".repeat(129)] {
+        for invalid in [
+            "",
+            ".a",
+            "a.",
+            "a..b",
+            "a b",
+            "a/b",
+            "stream:name",
+            &"x".repeat(129),
+        ] {
             assert!(
                 !is_valid_resource_slug(invalid),
                 "expected {invalid:?} invalid"

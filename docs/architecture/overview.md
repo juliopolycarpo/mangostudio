@@ -299,7 +299,6 @@ The shared package is framework-agnostic and importable by both API and frontend
 
 ```
 shared/src/
-  contracts/           → Barrel export of all contract types
   <module>/            → Per-module contracts + TypeBox schemas
   realtime/            → WebSocket invalidation messages, topics, and close codes
   runtime-contract/    → Hub/runtime methods, capabilities, events, manifest, errors

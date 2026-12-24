@@ -299,16 +299,6 @@ export function externalCapabilitiesFingerprint(capabilities: ExternalAgentCapab
   return material.map((flag) => `${flag}:${capabilities[flag] ? '1' : '0'}`).join('|');
 }
 
-/** True when this vendor still needs the disclosure before it may run a turn. */
-export function needsExternalDisclosure(
-  accepted: ExternalAgentDisclosure | undefined,
-  capabilities: ExternalAgentCapabilities
-): boolean {
-  if (!accepted) return true;
-  if (accepted.version !== EXTERNAL_DISCLOSURE_VERSION) return true;
-  return accepted.capabilitiesFingerprint !== externalCapabilitiesFingerprint(capabilities);
-}
-
 /**
  * Everything a re-prompt should depend on, in one value.
  *

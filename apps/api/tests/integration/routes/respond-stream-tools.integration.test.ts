@@ -3,8 +3,6 @@ import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { isShellAvailable } from '@mangostudio/shared/process/host';
-
 import { cancelActiveTurn } from '../../../src/modules/generation/application/active-turn-registry';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import type { AgentTurnRequest } from '../../../src/services/providers/types';
@@ -13,6 +11,7 @@ import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-
 import { SseRecorder } from '../../support/harness/sse-recorder';
 import { moduleMockerFor } from '../../support/mocks/module-mocks';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { isShellAvailable } from '../../support/shell-availability';
 import {
   buildRespondStreamRequest,
   createTestStreamDb,

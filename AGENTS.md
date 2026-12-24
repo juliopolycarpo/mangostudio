@@ -37,7 +37,7 @@ Useful docs:
 - Any frontend file that contains JSX must use the `.tsx` extension.
 - All user-visible frontend strings must come from `@mangostudio/shared/i18n`.
 - Public API shape changes must update the API code, shared contract, frontend consumer, and relevant tests in the same task.
-- Shared contracts are schema-first: the TypeBox schema in `apps/shared/src/<module>/schemas.ts` is the single source of truth, and public types are derived with `Static<>`. Never hand-write a duplicate interface for a shape that already has a schema. `apps/shared/src/contracts/index.ts` is a compatibility barrel only — import from the bounded-context entrypoint (e.g. `@mangostudio/shared/agents`).
+- Shared contracts are schema-first: the TypeBox schema in `apps/shared/src/<module>/schemas.ts` is the single source of truth, and public types are derived with `Static<>`. Never hand-write a duplicate interface for a shape that already has a schema. Import from the bounded-context entrypoint (e.g. `@mangostudio/shared/agents`); there is no barrel over all of them.
 - API error responses must use `ApiErrorResponse` from `@mangostudio/shared/errors` or `SSEErrorEvent` from `@mangostudio/shared/streaming`. `ProblemDetails` (RFC 9457) is a third wire shape, but not a third thing to build: it is rendered from an `ApiErrorResponse` by the negotiation boundary in `apps/api/src/plugins/error-negotiation.ts` when the caller asks for `application/problem+json`. Never construct or return one from a route.
 - The Mango Protocol (`spec/`, `packages/protocol/`, `crates/mango-protocol/`, `docs/protocol/`, `scripts/protocol/`) is one wire contract on its own `protocol-v*` release line. Any change under those paths follows `packages/protocol/AGENTS.md` and runs `bun run protocol:check && bun run protocol:test` — the repository gate runs only its TypeScript half.
 - One parsing point per host for _configuration_ — the environment variables that select a mode,
@@ -60,7 +60,7 @@ Useful docs:
   host configuration). `crates/mangostudio-runtime/tests/config_boundary.rs` pins every such call
   outside `config.rs` by exact text and count; a new read fails the test, not a review comment.
 - Shared code must remain framework-agnostic. Shared code that reaches a Node builtin gets its
-  own export subpath (`@mangostudio/shared/library/host`, `/process/host`) so the browser bundle
+  own export subpath (`@mangostudio/shared/library/host`, `/workspaces/host`) so the browser bundle
   never resolves it.
 - `apps/api` never imports a runtime in-process; `runtime-module-allow-list.test.ts` enforces it,
   and everything the two ends share is a contract in `@mangostudio/shared`. Local is the

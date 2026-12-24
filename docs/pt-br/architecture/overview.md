@@ -257,7 +257,6 @@ O pacote shared é agnóstico a framework e pode ser importado tanto pela API qu
 
 ```
 shared/src/
-  contracts/           → barrel export de todos os tipos de contrato
   <module>/            → contratos por módulo + schemas TypeBox
   realtime/            → mensagens de invalidação WebSocket, tópicos e códigos de fechamento
   runtime-contract/    → métodos, capabilities, eventos, manifest e erros do hub/runtime

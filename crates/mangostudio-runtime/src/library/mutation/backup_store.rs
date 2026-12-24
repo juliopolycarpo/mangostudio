@@ -1,6 +1,5 @@
 //! The backup store: recoverable copies of everything an apply replaced or a
-//! removal took, plus the manifest that makes the change reversible — a port
-//! of `apps/shared/src/library/machine/backup-store.ts`.
+//! removal took, plus the manifest that makes the change reversible.
 //!
 //! # On-disk format (shared with the TypeScript runtime)
 //!

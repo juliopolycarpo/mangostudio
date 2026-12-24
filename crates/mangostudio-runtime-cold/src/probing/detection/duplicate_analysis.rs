@@ -1,5 +1,4 @@
-//! `analyze_runtime_scan`, mirroring
-//! `apps/shared/src/environments/detection/duplicate-analysis.ts`: turns a
+//! `analyze_runtime_scan`: turns a
 //! raw [`super::binary_scan::RuntimeScanResult`] into the published
 //! [`super::types::RuntimeStatus`] — health, and every finding
 //! (not-found, installed-but-not-on-path, multiple-versions,
@@ -77,8 +76,7 @@ fn health_for(
     }
 }
 
-/// Builds the published [`RuntimeStatus`] for `definition` from `scan`,
-/// mirroring `duplicate-analysis.ts`'s `analyzeRuntimeScan` exactly.
+/// Builds the published [`RuntimeStatus`] for `definition` from `scan`.
 #[must_use]
 pub fn analyze_runtime_scan(
     definition: &RuntimeDefinition,
@@ -630,5 +628,24 @@ mod tests {
     fn format_version_floor_omits_patch_when_unset() {
         assert_eq!(format_version_floor(20, 0, None), "20.0");
         assert_eq!(format_version_floor(20, 0, Some(3)), "20.0.3");
+    }
+
+    #[test]
+    fn an_alias_of_the_effective_installation_is_not_a_duplicate() {
+        let mut alias = installation("/a/node", Some("22.13.0"), Some(1), false);
+        alias.raw_path = "/b/node".to_string();
+        alias.alias_of = Some("/a/node".to_string());
+        let scan = RuntimeScanResult {
+            installations: vec![
+                installation("/a/node", Some("22.13.0"), Some(0), true),
+                alias,
+            ],
+            failures: Vec::new(),
+        };
+        let status = analyze_runtime_scan(&definition(), &scan, &base_options());
+
+        assert_eq!(status.health, RuntimeHealth::Ok);
+        assert_eq!(status.installations.len(), 2);
+        assert_eq!(status.findings, []);
     }
 }

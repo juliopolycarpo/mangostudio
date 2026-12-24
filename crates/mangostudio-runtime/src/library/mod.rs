@@ -6,7 +6,7 @@
 //! `instance-reader.ts`, `read.ts`, `settings-sources.ts`, `cache.ts`, and
 //! the write engines listed in [`mutation`]), `apps/shared/src/library/hash.ts`,
 //! and `apps/runtime/src/services/library/service.ts`. Those TypeScript
-//! modules are the parity baseline: `ts_compat_tests` and
+//! modules, most of them deleted since, are the parity baseline: `ts_compat_tests` and
 //! `mutation::ts_backup_compat_tests` replay a corpus the real TypeScript
 //! code produced (`apps/runtime/scripts/generate-library-fixtures.ts`, since
 //! deleted; the corpus is frozen).

@@ -4,7 +4,6 @@ import Value from 'typebox/value';
 
 import { ChatRunnerConfigurationSchema } from '../../src/chat';
 import {
-  boundVendorText,
   EXTERNAL_AGENT_TARGET_IDS,
   EXTERNAL_AGENT_UNAVAILABLE_REASONS,
   EXTERNAL_AGENT_VENDORS,
@@ -726,75 +725,8 @@ describe('the neutral event contract', () => {
   });
 });
 
-describe('bounded vendor text', () => {
-  it('truncates on a code-point boundary and never splits a surrogate pair', () => {
-    const limit = EXTERNAL_TEXT_LIMITS.activityName;
-    const emoji = '👩‍🚀'.repeat(200);
-
-    const { text, truncated } = boundVendorText(emoji, 'activityName');
-
-    expect(truncated).toBe(true);
-    expect([...text]).toHaveLength(limit);
-    // A lone surrogate survives `String.length` but not a UTF-8 round trip.
-    expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text);
-    expect(text).not.toMatch(/[\uD800-\uDFFF]$/);
-  });
-
-  it('keeps text that fits, untouched and unmarked', () => {
-    expect(boundVendorText('apply_patch', 'activityName')).toEqual({
-      text: 'apply_patch',
-      truncated: false,
-    });
-  });
-
-  it('strips a lone surrogate the vendor sent, rather than letting UTF-8 rewrite it', () => {
-    // Short enough that truncation cannot be what removed it, and paired with a
-    // well-formed astral character to prove only the unpaired half goes.
-    const raw = `sess-${String.fromCharCode(0xd800)}42🙂`;
-
-    const { text, truncated } = boundVendorText(raw, 'vendorId');
-
-    expect(text).toBe('sess-42🙂');
-    expect(truncated).toBe(true);
-    // The guarantee the caps exist for: what we persist is what comes back.
-    expect(Buffer.from(text, 'utf8').toString('utf8')).toBe(text);
-  });
-
-  it('strips an unpaired low surrogate too', () => {
-    const { text, truncated } = boundVendorText(`call-${String.fromCharCode(0xdfff)}1`, 'vendorId');
-
-    expect(text).toBe('call-1');
-    expect(truncated).toBe(true);
-  });
-
-  it('strips control characters while keeping tab and newline', () => {
-    // Built from code points rather than typed literally: a raw ESC in a test
-    // file is invisible in review, which is the opposite of the point.
-    const bell = String.fromCodePoint(0x07);
-    const escapeChar = String.fromCodePoint(0x1b);
-    const c1 = String.fromCodePoint(0x9b);
-    const raw = `first\tcolumn\nsecond${bell}${escapeChar}[31mred${c1}\r`;
-
-    const { text, truncated } = boundVendorText(raw, 'title');
-
-    expect(text).toBe('first\tcolumn\nsecond[31mred');
-    expect(truncated).toBe(true);
-  });
-
-  it('strips bidirectional overrides, which make a label read as its reverse', () => {
-    const rightToLeftOverride = String.fromCodePoint(0x202e);
-    const popDirectionalFormatting = String.fromCodePoint(0x202c);
-    const firstStrongIsolate = String.fromCodePoint(0x2068);
-    const popDirectionalIsolate = String.fromCodePoint(0x2069);
-    const raw = `${rightToLeftOverride}hctap-suoregnad${popDirectionalFormatting} run${firstStrongIsolate} me${popDirectionalIsolate}`;
-
-    const { text, truncated } = boundVendorText(raw, 'title');
-
-    expect(text).toBe('hctap-suoregnad run me');
-    expect(truncated).toBe(true);
-  });
-
-  it('applies each field its own documented bound', () => {
+describe('vendor text limits', () => {
+  it('gives each field its own documented bound', () => {
     expect(EXTERNAL_TEXT_LIMITS).toMatchObject({
       activityName: 128,
       title: 256,
@@ -803,19 +735,12 @@ describe('bounded vendor text', () => {
       sessionTitle: 256,
       errorMessage: 2048,
     });
-
-    for (const limit of Object.keys(
-      EXTERNAL_TEXT_LIMITS
-    ) as (keyof typeof EXTERNAL_TEXT_LIMITS)[]) {
-      const { text } = boundVendorText('x'.repeat(10_000), limit);
-      expect(text).toHaveLength(EXTERNAL_TEXT_LIMITS[limit]);
-    }
   });
 
   it('accepts a fully bounded astral string through the schema that carries it', () => {
     // The schema counts UTF-16 units and the bound counts code points, so a
     // name of 128 two-unit code points must still validate.
-    const name = boundVendorText('🙂'.repeat(400), 'activityName').text;
+    const name = '🙂'.repeat(EXTERNAL_TEXT_LIMITS.activityName);
 
     expect(
       Value.Check(ExternalAgentEventSchema, {
@@ -827,11 +752,8 @@ describe('bounded vendor text', () => {
   });
 
   it('accepts astral vendor text on account-limits fields via VendorText', () => {
-    const balance = boundVendorText(
-      '🙂'.repeat(EXTERNAL_TEXT_LIMITS.accountLabel),
-      'accountLabel'
-    ).text;
-    const planType = boundVendorText('プラン🙂', 'accountLabel').text;
+    const balance = '🙂'.repeat(EXTERNAL_TEXT_LIMITS.accountLabel);
+    const planType = 'プラン🙂';
 
     expect(
       Value.Check(ExternalAccountLimitsSchema, {

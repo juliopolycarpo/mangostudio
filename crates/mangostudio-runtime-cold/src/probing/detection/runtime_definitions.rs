@@ -1,6 +1,5 @@
 //! The five [`RuntimeDefinition`] constants and their version parsers and
-//! well-known-directory functions, mirroring
-//! `apps/shared/src/environments/detection/runtime-definitions.ts`.
+//! well-known-directory functions.
 
 use std::sync::LazyLock;
 

@@ -78,7 +78,7 @@ export {
 /**
  * Vendor-supplied text, bounded.
  *
- * The exact bound is applied at the runtime boundary by `boundVendorText`,
+ * The exact bound is applied at the runtime boundary, by the Rust host,
  * which counts code points. JSON Schema's `maxLength` is evaluated by TypeBox
  * against `String.prototype.length`, i.e. UTF-16 units, so the schema bound is
  * the code-point limit doubled: a correctly bounded string can never be
@@ -331,9 +331,6 @@ export const ExternalActivityKindSchema = Type.Union([
 ]);
 
 export type ExternalActivityKind = Static<typeof ExternalActivityKindSchema>;
-
-export const EXTERNAL_ACTIVITY_KINDS: readonly ExternalActivityKind[] =
-  ExternalActivityKindSchema.anyOf.map((literal) => literal.const);
 
 /**
  * What the vendor is doing, as something to render.

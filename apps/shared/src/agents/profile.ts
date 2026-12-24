@@ -64,11 +64,6 @@ export const BUILT_IN_EXPLORE_AGENT: AgentProfile = Object.freeze({
   metadata: {},
 });
 
-export const BUILT_IN_AGENT_PROFILES: ReadonlyArray<AgentProfile> = Object.freeze([
-  BUILT_IN_DEFAULT_AGENT,
-  BUILT_IN_EXPLORE_AGENT,
-]);
-
 export function isAgentId(value: unknown): value is AgentId {
   return typeof value === 'string' && isValidAgentId(value);
 }
