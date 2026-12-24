@@ -4,6 +4,7 @@
  */
 
 import { displayHost, getConfig } from '../../lib/config';
+import { isLoopback } from '../../lib/ip-address';
 import { isStateLeftBehind, readState, removeState } from '../../lib/server-state';
 import { createHubServiceManager } from '../../modules/machine/application/hub-service';
 import { HUB_SERVICE_UNIT_ENV } from '../../modules/machine/domain/hub-service-identity';
@@ -28,6 +29,8 @@ export interface ServeDeps {
   waitForPredecessor: typeof waitForPredecessor;
   /** Removes a launchd retarget helper left behind by an earlier restart. */
   removeRetargetHelper: () => Promise<void>;
+  /** What to say about a hub others can reach that nobody owns yet, or null. */
+  unclaimedHubWarning: (host: string) => Promise<string | null>;
 }
 
 /** Start the server foreground, or in the background when detached. // Usage: await runServe({ detached: true }) */
@@ -102,6 +105,25 @@ async function startDetached(args: ServeArgs, deps: Partial<ServeDeps>): Promise
   const result = await spawn(port, host);
   log(`MangoStudio started (PID ${result.pid}, ${displayHost(host)}:${result.port}).`);
   log(`Logs: ${result.logFile}`);
+  // The hub logs this too, but its log is a file nobody has open.
+  const warning = await (deps.unclaimedHubWarning ?? readUnclaimedHubWarning)(host);
+  if (warning) log(`WARNING: ${warning}`);
+}
+
+/** Reads the database the started hub just migrated. A failed read is no reason to fail `serve`. */
+async function readUnclaimedHubWarning(host: string): Promise<string | null> {
+  if (isLoopback(host)) return null;
+  const [{ closeDb, getDb }, { unclaimedHubWarning }] = await Promise.all([
+    import('../../db/database'),
+    import('../../lib/unclaimed-hub'),
+  ]);
+  try {
+    return await unclaimedHubWarning(host, getDb());
+  } catch {
+    return null;
+  } finally {
+    await closeDb().catch(() => undefined);
+  }
 }
 
 /**

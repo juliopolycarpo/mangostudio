@@ -95,6 +95,8 @@ function installBaseTestConfig(): void {
       publicUrl: '',
       allowedOrigins: [SPLIT_DEPLOYMENT_TEST_ORIGIN],
     },
+    // Files share one in-memory database, and many sign up an account of their own.
+    security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: true },
     database: { path: ':memory:' },
     configFilePath: TEST_MANAGED_CONFIG_PATH,
   });

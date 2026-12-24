@@ -101,6 +101,11 @@ Dois passos dependem de _onde o navegador está_, não da conta:
 
 ## Uma segunda pessoa no mesmo hub
 
+Por padrão, o hub aceita uma conta. Para aceitar outra pessoa, defina `ALLOW_SIGN_UP=true` em
+`~/.mango/.env`, reinicie o hub, deixe a pessoa se cadastrar e remova a opção. A conta dela pode
+rodar comandos na máquina do hub como o seu usuário de sistema. Veja
+[Contas](../operations/deployment.md#contas).
+
 Os logins de CLIs de agente na máquina Local pertencem à conta de sistema
 operacional em que o hub roda. Assim que existe uma segunda conta MangoStudio no
 mesmo hub, esses logins deixam de ser oferecidos — eles não são da segunda

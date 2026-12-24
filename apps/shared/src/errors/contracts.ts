@@ -67,6 +67,12 @@ export const ERROR_CODES = {
    * validation failure because the fix is the user's, not the client's.
    */
   LAST_COPY_UNACKNOWLEDGED: 'LAST_COPY_UNACKNOWLEDGED',
+  /**
+   * The hub already has an account and its configuration does not open sign-up.
+   * Its own code, apart from `PERMISSION_DENIED`, because the remedy is a change
+   * to the hub's configuration, not something the person signing up can do.
+   */
+  SIGN_UP_CLOSED: 'SIGN_UP_CLOSED',
   /** The request carried a valid API key, but the owner has not enabled the external API. */
   EXTERNAL_API_DISABLED: 'EXTERNAL_API_DISABLED',
   /** An API key attempted an operation its scope or credential policy forbids. */

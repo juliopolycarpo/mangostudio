@@ -123,8 +123,8 @@ export function prepareSmokeHome(
  * The environment that confines a hub to `root`.
  *
  * `HOME`/`USERPROFILE` move the whole home; `API_HOST` keeps the hub on
- * loopback; the explicit storage keys and
- * `MANGO_HOME` stop an exported variable from overriding it; the file
+ * loopback; `ALLOW_SIGN_UP` admits more than one account; the explicit storage
+ * keys and `MANGO_HOME` stop an exported variable from overriding it; the file
  * secret-store keeps connector tokens out of the OS keychain. `CARGO_HOME` and
  * `RUSTUP_HOME` keep the dev server's `cargo build` on the developer's real
  * toolchain, which a moved `HOME` would otherwise hide.
@@ -156,6 +156,8 @@ export function smokeHubEnv(
     // config.toml to narrow it. Open signup plus the first-owner Local runtime
     // must never be reachable from the network during a run.
     API_HOST: SMOKE_HUB_HOST,
+    // The specs sign up accounts of their own next to the suite's shared one.
+    ALLOW_SIGN_UP: 'true',
     ...toolchainEnv(ambient, host),
   };
 }

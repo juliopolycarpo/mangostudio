@@ -1,10 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 
 import { render, screen, waitFor } from '../../support/harness/render';
+import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 import { restoreRouter, routerWithLinkStub } from '../../support/mocks/router';
 import { setTestSession, setTestSignIn, setTestSignUp } from '../../support/setup/auth-client-stub';
 
@@ -43,7 +45,14 @@ const SignupPage = (SignupRoute as unknown as { options: { component: ComponentT
 afterAll(restoreRouter);
 
 describe('auth routes', () => {
+  const hub = installFetchScenario();
+
+  function answerSignUpStatus(open: boolean) {
+    hub.respondWithJson('GET', '/api/auth/sign-up-status', { body: { open } });
+  }
+
   beforeEach(() => {
+    answerSignUpStatus(true);
     mockHistoryPush.mockReset();
     mockNavigate.mockReset();
     mockSignInEmail.mockReset();
@@ -96,11 +105,11 @@ describe('auth routes', () => {
     expect(screen.queryByText('Bad credentials')).not.toBeInTheDocument();
   });
 
-  it('names the sign-in page for what it does, under the logo that names the product', () => {
+  it('names the sign-in page for what it does, under the logo that names the product', async () => {
     render(<LoginPage />);
 
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in');
-    expect(screen.getByRole('link', { name: en.auth.signupLink })).toHaveClass('underline');
+    expect(await screen.findByRole('link', { name: en.auth.signupLink })).toHaveClass('underline');
     // A first-time visitor reads the product's name here, as on onboarding:
     // the mark is decorative beside the word, so it is not announced twice.
     const lockup = screen.getByTestId('brand-lockup');
@@ -221,6 +230,55 @@ describe('auth routes', () => {
       );
     });
     expect(screen.getByRole('button', { name: submit })).toBeEnabled();
+  });
+
+  it('says that sign-up is closed instead of linking to it', async () => {
+    answerSignUpStatus(false);
+
+    render(<LoginPage />);
+
+    // Not even while the hub has yet to answer: a link that vanishes gets clicked.
+    expect(screen.queryByRole('link', { name: en.auth.signupLink })).not.toBeInTheDocument();
+    expect(await screen.findByText(en.auth.signupClosed)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: en.auth.signupLink })).not.toBeInTheDocument();
+  });
+
+  it('keeps the sign-up link when the hub could not say whether it is open', async () => {
+    hub.failWithNetworkError('GET', '/api/auth/sign-up-status');
+
+    render(<LoginPage />);
+
+    expect(await screen.findByRole('link', { name: en.auth.signupLink })).toBeInTheDocument();
+  });
+
+  it('explains a closed sign-up page in place of a form that would be refused', async () => {
+    answerSignUpStatus(false);
+
+    render(<SignupPage />);
+
+    expect(await screen.findByText(en.auth.signupClosed)).toBeInTheDocument();
+    expect(screen.getByText(en.auth.signupClosedHint)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: en.auth.signupButton })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: en.auth.loginLink })).toBeInTheDocument();
+  });
+
+  it('explains the refusal when sign-up closed while the form was open', async () => {
+    const user = userEvent.setup();
+    mockSignUpEmail.mockImplementation(
+      (_payload: unknown, options?: { onError?: (ctx: { error: { code: string } }) => void }) => {
+        options?.onError?.({ error: { code: ERROR_CODES.SIGN_UP_CLOSED } });
+        return Promise.resolve(undefined);
+      }
+    );
+
+    render(<SignupPage />);
+    await user.type(screen.getByLabelText(/^name$/i), 'Ada Lovelace');
+    await user.type(screen.getByLabelText(/^email$/i), 'ada@example.com');
+    await user.type(screen.getByLabelText(/password/i), 'hunter2-pass');
+    await user.click(screen.getByRole('button', { name: en.auth.signupButton }));
+
+    expect(await screen.findByText(en.auth.signupClosed)).toBeInTheDocument();
+    expect(screen.queryByText(en.auth.signupError)).not.toBeInTheDocument();
   });
 
   it('states the password requirement as a hint under the field, not in its label', () => {

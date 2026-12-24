@@ -25,7 +25,7 @@ export function makeMangoConfig(overrides: Partial<MangoConfig> = {}): MangoConf
     },
     checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
     auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
+    security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: false },
     updates: { check: true, channel: null },
     environments: {
       ltsRefresh: false,

@@ -34,12 +34,16 @@ Para automação fora do navegador, use chaves de API com escopo (`x-api-key`). 
 
 ### Endpoints De Auth
 
-| Método | Path                      | Finalidade         |
-| ------ | ------------------------- | ------------------ |
-| `POST` | `/api/auth/sign-up/email` | Criar conta        |
-| `POST` | `/api/auth/sign-in/email` | Fazer login        |
-| `GET`  | `/api/auth/get-session`   | Obter sessão atual |
-| `POST` | `/api/auth/sign-out`      | Fazer logout       |
+| Método | Path                       | Finalidade                                         |
+| ------ | -------------------------- | -------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`  | Criar conta                                        |
+| `POST` | `/api/auth/sign-in/email`  | Fazer login                                        |
+| `GET`  | `/api/auth/get-session`    | Obter sessão atual                                 |
+| `POST` | `/api/auth/sign-out`       | Fazer logout                                       |
+| `GET`  | `/api/auth/sign-up-status` | Se um cadastro seria aceito: `{ "open": boolean }` |
+
+O cadastro cria a primeira conta do hub. Depois dela, responde 403 `SIGN_UP_CLOSED`, a menos que o
+hub esteja configurado com `ALLOW_SIGN_UP=true` ([Contas](../operations/deployment.md#contas)).
 
 ## Endpoints De Chat
 
@@ -360,6 +364,7 @@ resposta de erro que participa, e publica o schema como
 | Código                         | HTTP Status | Significado                                                                                                                                                     |
 | ------------------------------ | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `UNAUTHORIZED`                 | 401         | Sessão ausente ou inválida                                                                                                                                      |
+| `SIGN_UP_CLOSED`               | 403         | O hub já tem conta e a configuração não abre o cadastro                                                                                                         |
 | `OWNERSHIP`                    | 403         | Recurso não pertence ao usuário                                                                                                                                 |
 | `NOT_FOUND`                    | 404         | Recurso não existe                                                                                                                                              |
 | `VALIDATION`                   | 422         | Body de request ou semântica inválida                                                                                                                           |

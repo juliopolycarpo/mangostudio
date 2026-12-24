@@ -16,7 +16,9 @@ docker run -p 3001:3001 \
 ```
 
 A imagem define `HOME=/data`, então os arquivos de runtime padrão ficam no volume
-montado (`/data/.mango/…`). Após o primeiro push no GHCR, pode ser necessário
+montado (`/data/.mango/…`). O container escuta em todas as interfaces, e a primeira
+conta é de quem abrir o hub primeiro: abra-o e crie a sua logo após o `docker run`.
+Para aceitar mais contas, use `-e ALLOW_SIGN_UP=true` (veja [Contas](#contas)). Após o primeiro push no GHCR, pode ser necessário
 alterar a visibilidade do pacote para **public** nas configurações do GitHub.
 
 ## Deploy manual de binário
@@ -122,6 +124,28 @@ como cada alvo é construído e verificado.
 
 ## Configuração
 
+### Contas
+
+Uma conta pode rodar comandos na máquina do hub como o usuário de sistema do hub, então um hub
+não aceita contas novas de qualquer um que o alcance. A primeira conta sempre pode ser criada.
+Depois dela, o cadastro fica fechado: a página de login diz isso e a API responde 403 com o código
+`SIGN_UP_CLOSED`. As contas que já existem não são afetadas.
+
+**Mudança de padrão incompatível:** versões anteriores aceitavam qualquer pessoa. Para permitir
+mais contas, abra o cadastro com `ALLOW_SIGN_UP=true` (ambiente ou `.env`) ou no config.toml, e
+reinicie o hub:
+
+```toml
+[security]
+allowSignUp = true
+```
+
+Desligue de novo depois que elas se cadastrarem.
+
+Um hub que escuta além do loopback e não tem nenhuma conta mostra um aviso ao iniciar, porque quem
+o abrir primeiro fica com a primeira conta. Crie a sua antes de expor o hub: inicie-o uma vez em
+`localhost`, cadastre-se e reinicie-o com o host público.
+
 ### Aviso de atualização do bind padrão
 
 **Mudança de padrão incompatível:** um hub sem host configurado agora escuta em
@@ -181,6 +205,7 @@ url = "https://your-domain.com"
 - Defina `auth.secret` como uma string aleatória forte com 32 ou mais caracteres.
 - Defina `auth.url` com a URL pública da aplicação.
 - Use um reverse proxy para terminação TLS.
+- Crie a sua conta antes que outros alcancem o hub ([Contas](#contas)).
 
 ### Deploy dividido
 

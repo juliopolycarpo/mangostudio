@@ -38,7 +38,7 @@ export function removeIsolatedHubHome(home: string): void {
 /**
  * The variables an isolated hub may take from the caller: where programs are found, the locale and
  * time zone, the temp directory, and the few a process needs to start on Windows. Everything else
- * is dropped. The hub is a server with open sign-up and a fixed auth secret, started by a build
+ * is dropped. The hub is a server whose first account anyone can create and a fixed auth secret, started by a build
  * that holds release credentials, so it must not see `GITHUB_TOKEN`, provider API keys, proxy
  * settings, a runtime override (`MANGOSTUDIO_RUNTIME_BINARY`), another URL or origin
  * (`PUBLIC_URL`, `ALLOWED_ORIGINS`) or the session bus (`DBUS_SESSION_BUS_ADDRESS`).

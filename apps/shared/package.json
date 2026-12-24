@@ -20,6 +20,7 @@
   "exports": {
     "./frontend-build/host": "./src/frontend-build/host.ts",
     "./activity": "./src/activity/index.ts",
+    "./auth": "./src/auth/index.ts",
     "./chat": "./src/chat/index.ts",
     "./operations": "./src/operations/index.ts",
     "./generation": "./src/generation/index.ts",

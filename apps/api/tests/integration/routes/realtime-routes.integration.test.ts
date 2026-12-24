@@ -348,6 +348,7 @@ describe('realtime WebSocket origins and liveness', () => {
         publicUrl: '',
         allowedOrigins: ['https://split.example.com'],
       },
+      security: { trustProxy: false, allowDirectLoopback: true, allowSignUp: true },
     });
 
     const { httpUrl, wsUrl } = await startServer();
