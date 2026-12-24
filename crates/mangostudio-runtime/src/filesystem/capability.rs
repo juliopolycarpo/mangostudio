@@ -5,6 +5,7 @@
 //! requested path, opens it once, then checks the opened object's final host
 //! path before giving that object to an operation.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -245,7 +246,7 @@ pub(super) fn verified_parent_if_present(
     path: &Path,
 ) -> Result<Option<VerifiedParent>, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
     let opened = Dir::open_ambient_dir(&ancestor, ambient_authority())
         .map_err(|error| open_error(&ancestor, error))?;
@@ -285,7 +286,7 @@ fn verified_parent_with_hook(
     after_resolution: impl FnOnce(),
 ) -> Result<VerifiedParent, RemoteError> {
     policy.check(path)?;
-    let target = absolute_normalized(path)?;
+    let target = absolute_normalized(&with_host_name_rules(policy, path)?)?;
     let (ancestor, missing, leaf) = existing_parent_and_missing(&target)?;
     after_resolution();
 
@@ -511,6 +512,36 @@ fn directory_final_path(dir: &Dir) -> Result<PathBuf, RemoteError> {
     final_path_from_handle(dir).map_err(handle_error)
 }
 
+/// Renames a direct child of `dir` over another name in it.
+///
+/// On Windows cap-std builds both paths from the directory handle, as this
+/// does, but cuts `\\?\UNC\server\share` down to the relative `UNC\server\share`
+/// and so fails on every network drive.
+#[cfg(not(windows))]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    dir.rename(from, dir, to)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    let parent = final_path_from_handle(dir)?;
+    fs::rename(parent.join(from), parent.join(to))
+}
+
+/// Removes a file that is a direct child of `dir`, with the Windows path
+/// handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    dir.remove_file(name)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    fs::remove_file(final_path_from_handle(dir)?.join(name))
+}
+
 fn check_file_handle(
     policy: &CompiledPolicy,
     requested: &Path,
@@ -535,12 +566,10 @@ pub(super) fn verify_opened_file(
 fn existing_parent_and_missing(
     target: &Path,
 ) -> Result<(PathBuf, Vec<OsString>, OsString), RemoteError> {
-    let leaf = target.file_name().map(OsString::from).ok_or_else(|| {
-        path_error(format!(
-            "Cannot use \"{}\" as a filesystem target: it has no filename.",
-            target.display()
-        ))
-    })?;
+    let leaf = target
+        .file_name()
+        .map(OsString::from)
+        .ok_or_else(|| missing_filename_error(target))?;
     let parent = target.parent().ok_or_else(|| {
         path_error(format!(
             "Cannot use \"{}\" as a filesystem target: it has no parent directory.",
@@ -586,6 +615,13 @@ fn existing_parent_and_missing(
     }
 }
 
+pub(super) fn missing_filename_error(target: &Path) -> RemoteError {
+    path_error(format!(
+        "Cannot use \"{}\" as a filesystem target: it has no filename.",
+        target.display()
+    ))
+}
+
 fn open_or_create_child(
     dir: Dir,
     component: &OsString,
@@ -626,6 +662,21 @@ fn open_or_create_child_with_hook(
         }
         Err(error) => Err(open_error(requested, error)),
     }
+}
+
+/// Applies the rules `std::fs` has for names to a path without a policy.
+///
+/// On Windows it drops the dots and spaces that end a name. Names used below an
+/// open directory skip that, so "notes." would become a file that no normal
+/// path reaches. A policy sees the path as it was asked for.
+pub(super) fn with_host_name_rules<'a>(
+    policy: &CompiledPolicy,
+    path: &'a Path,
+) -> Result<Cow<'a, Path>, RemoteError> {
+    if cfg!(windows) && policy.is_unrestricted() {
+        return std::path::absolute(path).map(Cow::Owned).map_err(io_error);
+    }
+    Ok(Cow::Borrowed(path))
 }
 
 fn absolute_normalized(path: &Path) -> Result<PathBuf, RemoteError> {
