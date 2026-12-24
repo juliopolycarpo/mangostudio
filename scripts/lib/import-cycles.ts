@@ -216,8 +216,14 @@ const TRANSPILERS = {
   tsx: new Bun.Transpiler({ loader: 'tsx' }),
 };
 
-/** `from`, `import` or `require`, then only spaces, comments, parentheses or type arguments, then a quote. */
-const IMPORT_SITE = /\b(?:from|import|require)\b(?:\s|\/\*[^]*?\*\/|\/\/.*|\(|<[^'"`;]*>)*['"`]/g;
+/** A space, or a whole comment. Each has one way to match, so the pattern below cannot backtrack for long. */
+const TRIVIA = String.raw`\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*\n`;
+
+/** `from`, `import` or `require`, then only spaces, comments, type arguments and parentheses, then a quote. */
+const IMPORT_SITE = new RegExp(
+  String.raw`\b(?:from|import|require)\b(?:(?:${TRIVIA})*<[^'"\`;]*>)?(?:${TRIVIA}|\()*['"\`]`,
+  'g'
+);
 
 /**
  * Reads the imports without a syntax tree, about four times faster. The

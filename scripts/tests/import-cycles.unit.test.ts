@@ -1243,6 +1243,18 @@ describe('import cycle checks', () => {
     ).toEqual([['apps/api/src/a.tsx', 'apps/api/src/b.ts', 'apps/api/src/a.tsx']]);
   });
 
+  test.each([
+    ['block comments', `import${'/**/'.repeat(20_000)}'./b';\n`],
+    ['line comments', `import${'//\n'.repeat(20_000)}'./b';\n`],
+    ['angle brackets', `import './b';\n// import<${'><'.repeat(20_000)}\n`],
+  ])('reads a file with many %s after "import" in linear time', (_name, source) => {
+    const root = createFixture();
+    injectCycle(root, 'apps/api/src', { 'a.ts': source, 'b.ts': 'export const b = 1;\n' });
+    const started = performance.now();
+    expect(scanImportCycles(['apps/api'], root)).toEqual([]);
+    expect(performance.now() - started, 'expected under 1000 ms').toBeLessThan(1000);
+  });
+
   test('cycle scanner ignores import-like text inside a regular expression', async () => {
     const root = createFixture();
     injectCycle(root, 'apps/api/src', {
