@@ -344,6 +344,9 @@ describe('ChatGPT connector lifecycle E2E', () => {
     expect(relisted.usage).toMatchObject({
       source: 'headers',
       primary: { usedPercent: 77, windowMinutes: 300 },
+      // Headers never carry these; the fetch before the turn did.
+      planType: 'plus',
+      resetCredits: { availableCount: 2 },
     });
   });
 
