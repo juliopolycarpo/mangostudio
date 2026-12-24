@@ -50,9 +50,9 @@ Write reasoning in the same language as the user message.
 
 ## Prompt Caching
 
-DeepSeek supports automatic prompt caching. Cache behavior:
+DeepSeek [caches every request by itself](https://api-docs.deepseek.com/guides/kv_cache) and takes no option to change that. Cache behavior:
 
-- **All models** report `promptCaching: true` in the catalog.
+- **All models** report `promptCaching: true` in the catalog, and the provider settings report `promptCachingSupported: true` with no `promptCachePreferences`.
 - **Stable prefix** strategy: system prompt + tool definitions (sorted) + persisted history maintain a consistent prefix to maximize cache hit rates.
 
 ## Tool Calling
@@ -95,7 +95,7 @@ Before any API call, the base URL is validated against private/loopback addresse
 | ---------------- | ------------------------- | --------------------------- |
 | Provider type    | First-class `deepseek`    | Generic `openai-compatible` |
 | Reasoning tokens | `reasoning_content` field | Depends on endpoint         |
-| Prompt caching   | Native, metrics captured  | Depends on endpoint         |
+| Prompt caching   | Native, automatic         | Depends on endpoint         |
 | Continuation     | Turn-local                | Turn-local                  |
 | Model catalog    | DeepSeek API              | Per-endpoint                |
 | Tool support     | v4 models only            | Depends on endpoint         |

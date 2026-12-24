@@ -158,7 +158,7 @@ As flags descrevem suporte configurável no MangoStudio, não todo o comportamen
 | OpenAI                 | Sim                | Sim            | Sim   | Sim               |
 | OpenAI-compatible      | Não                | Não            | Sim   | Sim               |
 | Anthropic              | Sim                | Sim            | Sim   | Não               |
-| DeepSeek               | Sim                | Não            | Sim   | Não               |
+| DeepSeek               | Sim                | Sim            | Sim   | Não               |
 | Cursor (descontinuado) | Sim                | Não            | Sim   | Não               |
 | ChatGPT                | Sim                | Não            | Sim   | Não               |
 

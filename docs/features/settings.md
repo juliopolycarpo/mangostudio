@@ -160,7 +160,7 @@ These flags describe MangoStudio configuration support, not all vendor-side beha
 | OpenAI              | Yes             | Yes            | Yes   | Yes               |
 | OpenAI-compatible   | No              | No             | Yes   | Yes               |
 | Anthropic           | Yes             | Yes            | Yes   | No                |
-| DeepSeek            | Yes             | No             | Yes   | No                |
+| DeepSeek            | Yes             | Yes            | Yes   | No                |
 | Cursor (deprecated) | Yes             | No             | Yes   | No                |
 | ChatGPT             | Yes             | No             | Yes   | No                |
 

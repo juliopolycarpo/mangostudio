@@ -11,6 +11,7 @@ import {
   mergeProviderRuntimeSettings,
   normalizeProviderRuntimeSettings,
 } from '../../../../src/services/providers/core/provider-settings-policy';
+import { toDeepSeekModelInfo } from '../../../../src/services/providers/deepseek/model-catalog';
 
 describe('provider settings policy', () => {
   it('maps DeepSeek compatible efforts to supported values', () => {
@@ -63,6 +64,14 @@ describe('provider settings policy', () => {
     expect(
       providers.filter((provider) => normalizeProviderRuntimeSettings(provider, {}).thinkingEnabled)
     ).toEqual([]);
+  });
+
+  it('reports DeepSeek caching as its model catalog does, with nothing to choose', () => {
+    const descriptor = buildProviderSettingsDescriptor('deepseek');
+
+    expect(toDeepSeekModelInfo('deepseek-v4-pro').capabilities.promptCaching).toBe(true);
+    expect(descriptor.promptCachingSupported).toBe(true);
+    expect(descriptor.promptCachePreferences).toEqual([]);
   });
 
   it('lets request settings override saved defaults', () => {
