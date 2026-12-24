@@ -111,6 +111,8 @@ export type ExternalNativeSessionRefusalCode =
   | 'resolve-failed'
   /** The target is not installed, signed out, or otherwise unavailable there. */
   | 'unavailable'
+  /** The adapter has not reported what it can do yet, so asking again may work. */
+  | 'not-ready'
   /** The adapter has no session listing at all. */
   | 'unsupported'
   /** The machine has not proved it keeps vendor logins separate per user. */
@@ -159,8 +161,7 @@ export interface AdoptExternalNativeSessionInput {
 }
 
 export interface ExternalNativeSessionDependencies {
-  /** Descriptors only: this service reads capabilities, never their provenance. */
-  readonly discovery?: Pick<ExternalAgentDiscoveryService, 'listExternalAgents'>;
+  readonly discovery?: Pick<ExternalAgentDiscoveryService, 'describeExternalAgents'>;
   readonly resolveRuntimeClient?: typeof getRuntimeClient;
   readonly isolationRegistry?: ExternalIdentityIsolationRegistry;
   /** Asked whether a chat has the session open, which a lease that lapsed cannot say. */
@@ -242,13 +243,25 @@ export function createExternalNativeSessionService(
       };
     }
 
-    const agents = await discovery.listExternalAgents({ userId, environmentId });
-    const descriptor = agents.find((agent) => agent.targetId === targetId);
+    const agents = await discovery.describeExternalAgents(
+      { userId, environmentId },
+      { waitForAdapter: true }
+    );
+    const found = agents.find((agent) => agent.descriptor.targetId === targetId);
+    const descriptor = found?.descriptor;
     if (!descriptor || descriptor.unavailableReason) {
       return {
         ok: false,
         code: 'unavailable',
         message: 'This agent cannot run on that machine right now.',
+      };
+    }
+    // Its capabilities are then placeholders, which name no session listing.
+    if (!found.adapterAnswered) {
+      return {
+        ok: false,
+        code: 'not-ready',
+        message: 'This agent has not finished reporting what it can do here yet. Try again.',
       };
     }
     if (!descriptor.capabilities.sessionListing) {

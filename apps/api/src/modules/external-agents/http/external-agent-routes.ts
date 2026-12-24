@@ -197,9 +197,9 @@ export function createExternalAgentRoutes(dependencies: ExternalAgentRouteDepend
       async ({ params, query, userId }) => {
         if (!isExternalAgentTargetId(params.targetId)) return status(404, UNKNOWN_AGENT);
         const environmentId = query.environmentId ?? LOCAL_ENVIRONMENT_ID;
-        // The one discovery call that waits for the adapter. Everywhere else a
-        // cold cache degrades to the cheap pass and the worst case is a selector
-        // rendering a stale capability for a few seconds; here it would be
+        // Waits for the adapter. For a selector, a cold cache degrades to the
+        // cheap pass and the worst case is a stale capability rendered for a few
+        // seconds; here it would be
         // written into a consent record that outlives the session, and the
         // placeholder it stored would never match a real answer again.
         const agents = await discovery.describeExternalAgents(

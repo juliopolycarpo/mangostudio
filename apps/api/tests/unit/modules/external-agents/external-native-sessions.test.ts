@@ -63,16 +63,32 @@ function descriptor(overrides: Partial<ExternalAgentDescriptor> = {}): ExternalA
   };
 }
 
+/** The adapter's answer, or before it the placeholder a cold cache serves. */
 function discoveryOf(
-  ...agents: readonly ExternalAgentDescriptor[]
-): Pick<ExternalAgentDiscoveryService, 'listExternalAgents'> {
-  return { listExternalAgents: () => Promise.resolve(agents) };
+  agents: readonly ExternalAgentDescriptor[],
+  adapter: 'answered' | 'slow' | 'silent'
+): Pick<ExternalAgentDiscoveryService, 'describeExternalAgents'> {
+  return {
+    describeExternalAgents: (_scope, options) => {
+      const adapterAnswered =
+        adapter === 'answered' || (adapter === 'slow' && options?.waitForAdapter === true);
+      return Promise.resolve(
+        agents.map((agent) => ({
+          descriptor: adapterAnswered
+            ? agent
+            : { ...agent, capabilities: NO_EXTERNAL_AGENT_CAPABILITIES },
+          adapterAnswered,
+        }))
+      );
+    },
+  };
 }
 
 function serviceFor(
   options: {
     readonly runtime?: FakeExternalRuntimeOptions;
     readonly agents?: readonly ExternalAgentDescriptor[];
+    readonly adapter?: 'answered' | 'slow' | 'silent';
     readonly attested?: boolean;
     /** What `resolveRuntimeClient` rejects with, when set. */
     readonly unreachable?: Error;
@@ -88,7 +104,7 @@ function serviceFor(
     ...(options.now ? { now: options.now } : {}),
   });
   const service = createExternalNativeSessionService({
-    discovery: discoveryOf(...(options.agents ?? [descriptor()])),
+    discovery: discoveryOf(options.agents ?? [descriptor()], options.adapter ?? 'answered'),
     resolveRuntimeClient: () =>
       options.unreachable
         ? Promise.reject(options.unreachable)
@@ -186,6 +202,36 @@ describe('external native session listing', () => {
     const listing = await service.list({ userId, environmentId: 'local', targetId: 'claude' });
 
     expect(listing).toMatchObject({ ok: false, code: 'unsupported' });
+    expect(runtime.calls.listSessions).toHaveLength(0);
+  });
+
+  it('waits for an adapter nobody has asked yet', async () => {
+    const row = session();
+    const { service } = serviceFor({
+      adapter: 'slow',
+      runtime: { listSessions: () => ({ sessions: [row] }) },
+    });
+
+    expect(await service.list({ userId, environmentId: 'local', targetId: 'codex' })).toEqual({
+      ok: true,
+      sessions: [row],
+    });
+  });
+
+  it('asks to try again when the adapter does not answer, for listing and adoption', async () => {
+    const { service, runtime } = serviceFor({ adapter: 'silent' });
+    const refusal = {
+      ok: false as const,
+      code: 'not-ready' as const,
+      message: 'This agent has not finished reporting what it can do here yet. Try again.',
+    };
+
+    expect(await service.list({ userId, environmentId: 'local', targetId: 'codex' })).toEqual(
+      refusal
+    );
+    expect(await service.adopt({ userId, environmentId: 'local', session: session() })).toEqual(
+      refusal
+    );
     expect(runtime.calls.listSessions).toHaveLength(0);
   });
 
