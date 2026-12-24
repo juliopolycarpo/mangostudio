@@ -169,6 +169,34 @@ describe('reportScheduledResult', () => {
     expect(api.issues[0].body).not.toContain('macos-latest');
   });
 
+  // Runs 50814635263 and 51336750963: GitHub cancelled macOS jobs it found no runner for.
+  test('a run that only lacked runners leaves the issue alone and says so', async () => {
+    const api = failingApi();
+    await report(api);
+    api.jobs = [
+      { name: 'npm linux-x64', conclusion: 'success' },
+      { name: 'npm darwin-arm64', conclusion: 'cancelled', unassigned: true },
+      { name: 'Report scheduled result', conclusion: null },
+    ];
+    const lines = await report(api, { results: ['success', 'cancelled'], runUrl: `${RUN_URL}1` });
+    expect(api.calls).toHaveLength(1);
+    expect(lines).toEqual([
+      '::warning::no job failed, but GitHub assigned no runner to: npm darwin-arm64. The tracking issue is left as it is',
+    ]);
+  });
+
+  test('a failure beside a job without a runner is reported, naming both', async () => {
+    const api = new FakeNativeWatchApi();
+    api.jobs = [
+      { name: 'npm linux-x64', conclusion: 'failure' },
+      { name: 'npm darwin-arm64', conclusion: 'cancelled', unassigned: true },
+    ];
+    await report(api, { results: ['failure'] });
+    expect(api.issues[0].body).toContain(
+      '- npm linux-x64: failure\n- npm darwin-arm64: cancelled, GitHub assigned no runner'
+    );
+  });
+
   test('a result GitHub does not document (abandoned) opens an issue that names it', async () => {
     const api = new FakeNativeWatchApi();
     api.jobs = [
@@ -478,6 +506,32 @@ describe('GithubNativeWatchApi', () => {
       await expect(api.listIssueCommentBodies(7)).rejects.toThrow(
         'Invalid GET /issues/7/comments page 1; expected a JSON array | received {"message":"Not Found"}'
       );
+    });
+
+    test('a cancelled job counts as unassigned only when no runner and no step ran', async () => {
+      const job = (name: string, conclusion: string, runner_id: number, steps: object[]) => ({
+        name,
+        conclusion,
+        runner_id,
+        steps,
+      });
+      const { api } = fixture([
+        {
+          status: 200,
+          body: {
+            jobs: [
+              job('never started', 'cancelled', 0, []),
+              job('timed out', 'cancelled', 12, [{ name: 'Set up job' }]),
+              job('skipped', 'skipped', 0, []),
+            ],
+          },
+        },
+      ]);
+      expect(await api.listJobs(7)).toEqual([
+        { name: 'never started', conclusion: 'cancelled', unassigned: true },
+        { name: 'timed out', conclusion: 'cancelled', unassigned: false },
+        { name: 'skipped', conclusion: 'skipped', unassigned: false },
+      ]);
     });
 
     test('a job listing without a jobs array is an error on the page that was read', async () => {

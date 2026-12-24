@@ -555,7 +555,9 @@ jobs and the run URL, or comments on the open one rather than opening a second, 
 with a comment on the next green run. A job that reaches its timeout is reported by Actions as
 `cancelled`, so every result except `success` and `skipped` counts as a failure and is listed
 as GitHub wrote it; a run cancelled by a person skips the report step and leaves the issue
-alone.
+alone. GitHub also cancels a job it found no runner for, which happens to macOS jobs. When those
+are the only failing jobs, the run stays red but the report only logs a warning, because no
+check failed and none passed.
 
 Only scheduled runs and native rehearsals write an issue; any other manual dispatch reports
 nothing, so a branch never leaves an issue behind. The native qualification's `workflow_dispatch`

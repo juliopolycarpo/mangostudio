@@ -21,6 +21,8 @@ export interface WorkflowJobResult {
   readonly name: string;
   /** GitHub's conclusion; null while the job is still running (the reporting job itself). */
   readonly conclusion: string | null;
+  /** GitHub cancelled the job because no runner picked it up, so it tested nothing. */
+  readonly unassigned?: boolean;
 }
 
 export interface NativeWatchApi {
@@ -156,6 +158,12 @@ export class GithubNativeWatchApi implements NativeWatchApi {
       return {
         name: entry.name,
         conclusion: typeof entry.conclusion === 'string' ? entry.conclusion : null,
+        // A job cancelled by its timeout has a runner and steps.
+        unassigned:
+          entry.conclusion === 'cancelled' &&
+          entry.runner_id === 0 &&
+          Array.isArray(entry.steps) &&
+          entry.steps.length === 0,
       };
     });
   }

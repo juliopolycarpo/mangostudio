@@ -2,7 +2,7 @@
 // the issue once the run has a verdict and, for the native platform run, whether
 // `main` moved since the last green one. Network access goes through `NativeWatchApi`.
 
-import type { NativeWatchApi, TrackingIssue } from './api';
+import type { NativeWatchApi, TrackingIssue, WorkflowJobResult } from './api';
 
 const NATIVE_WORKFLOW_FILE = 'native-bun-qualification.yml';
 const BOT_LOGIN = 'github-actions[bot]';
@@ -125,12 +125,17 @@ function namesRun(text: string, runUrl: string): boolean {
   return text.split(/\r?\n/).some((line) => line.trim() === `Run: ${runUrl}`);
 }
 
-async function failingJobLines(options: ReportOptions): Promise<string[]> {
-  if (options.rehearsal === 'failure') return ['- rehearsal: no native job ran'];
+async function failingJobs(options: ReportOptions): Promise<WorkflowJobResult[]> {
   const jobs = await options.api.listJobs(options.runId);
-  return jobs
-    .filter((job) => job.conclusion !== null && isFailing(job.conclusion))
-    .map((job) => `- ${job.name}: ${job.conclusion}`);
+  return jobs.filter((job) => job.conclusion !== null && isFailing(job.conclusion));
+}
+
+function failingJobLines(options: ReportOptions, failed: readonly WorkflowJobResult[]): string[] {
+  if (options.rehearsal === 'failure') return ['- rehearsal: no native job ran'];
+  return failed.map(
+    ({ name, conclusion, unassigned }) =>
+      `- ${name}: ${conclusion}${unassigned ? ', GitHub assigned no runner' : ''}`
+  );
 }
 
 function issueBody(options: ReportOptions, failing: readonly string[]): string {
@@ -150,7 +155,8 @@ function issueBody(options: ReportOptions, failing: readonly string[]): string {
 /**
  * Apply a run's verdict to the tracking issue: open it (or comment on the open
  * one) after a failure or a timed-out job, comment and close it after a pass,
- * leave it alone when the run was skipped. A manual dispatch reports nothing
+ * leave it alone when the run was skipped or its only failing jobs never got a
+ * runner, which says nothing about the code. A manual dispatch reports nothing
  * (its branch and its issue would outlive each other), and a rehearsal on main
  * must be a dry run so it cannot touch the real issue.
  * @example await reportScheduledResult({ api, watch: 'native', ref: 'refs/heads/main', sha, runId, runUrl, results: ['failure'], event: 'schedule', dryRun: false });
@@ -194,7 +200,15 @@ export async function reportScheduledResult(options: ReportOptions): Promise<voi
     return;
   }
 
-  const failing = await failingJobLines(options);
+  const failed = options.rehearsal === undefined ? await failingJobs(options) : [];
+  if (failed.length > 0 && failed.every((job) => job.unassigned)) {
+    const names = failed.map((job) => job.name).join(', ');
+    log(
+      `::warning::no job failed, but GitHub assigned no runner to: ${names}. The tracking issue is left as it is`
+    );
+    return;
+  }
+  const failing = failingJobLines(options, failed);
   const [existing] = open;
   if (existing === undefined) {
     const title = `ci: ${WATCHES[options.watch].title} failing on ${branchName(options.ref)}`;
