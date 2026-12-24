@@ -95,7 +95,7 @@ export function ExternalApiSettingsPage({
           <Button
             variant="secondary"
             size="sm"
-            disabled={atCap || isLoading || Boolean(error)}
+            disabled={atCap || isLoading || (Boolean(error) && keys.length === 0)}
             title={atCap ? atCapMessage : undefined}
             onClick={() => setCreateOpen(true)}
           >
@@ -104,11 +104,10 @@ export function ExternalApiSettingsPage({
           </Button>
         }
       >
+        {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
         {isLoading ? (
           <SettingsLoading count={2} />
-        ) : error ? (
-          <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-        ) : keys.length === 0 ? (
+        ) : error && keys.length === 0 ? null : keys.length === 0 ? (
           <EmptyState icon={<KeyRound size={ICON_LG} />} title={s.empty} />
         ) : (
           <div className="overflow-x-auto">

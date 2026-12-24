@@ -187,18 +187,34 @@ export function GitPanel({ chatId }: GitPanelProps) {
         announcing it would interrupt the user. The panel is a labelled region
         that screen-reader users navigate to when they want it.
       */}
-      <div className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="app-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        {/* Beside the content, never instead of it: a refetch that fails would
+            otherwise unmount the commit form and lose the typed message. */}
+        {stateQuery.error ? (
+          <Callout
+            tone="danger"
+            title={labels.loadError}
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void stateQuery.refetch()}
+              >
+                {t.common.retry}
+              </Button>
+            }
+          />
+        ) : null}
         <GitPanelContent
           chatId={chatId}
           state={stateQuery.data}
           loading={stateQuery.isLoading}
-          error={stateQuery.error}
           githubContext={githubQuery.data}
           amend={amend}
           initPending={initMutation.isPending}
           initError={initMutation.error}
           onInitialize={() => initMutation.mutate()}
-          onRetry={() => void stateQuery.refetch()}
         />
       </div>
 
@@ -214,46 +230,28 @@ interface GitPanelContentProps {
   readonly chatId: string;
   readonly state: GitRepoState | undefined;
   readonly loading: boolean;
-  readonly error: Error | null;
   readonly githubContext: GithubContext | undefined;
   readonly amend: AmendMode;
   readonly initPending: boolean;
   readonly initError: Error | null;
   readonly onInitialize: () => void;
-  readonly onRetry: () => void;
 }
 
 function GitPanelContent({
   chatId,
   state,
   loading,
-  error,
   githubContext,
   amend,
   initPending,
   initError,
   onInitialize,
-  onRetry,
 }: GitPanelContentProps) {
   const { t } = useI18n(gitMessages);
   const labels = t.git;
 
-  if (error) {
-    return (
-      <Callout
-        tone="danger"
-        title={labels.loadError}
-        action={
-          <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-            {t.common.retry}
-          </Button>
-        }
-      />
-    );
-  }
-  if (loading || !state) {
-    return <EmptyState icon={<Spinner />} title={labels.loading} />;
-  }
+  if (loading) return <EmptyState icon={<Spinner />} title={labels.loading} />;
+  if (!state) return null;
 
   switch (state.state) {
     case 'git-unavailable':

@@ -132,15 +132,15 @@ function DetailBody({
   if (query.isPending) {
     return <EmptyState icon={<Spinner />} title={t.github.loading} className="min-h-24 py-4" />;
   }
-  if (query.isError || !query.data) {
-    return <Callout tone="danger" title={t.github.errors.prs} />;
-  }
+  const loadError = query.isError ? <Callout tone="danger" title={t.github.errors.prs} /> : null;
+  if (!query.data) return loadError;
   if (query.data.state !== 'ok') return <GithubNotConnected state={query.data.state} />;
 
   const { pr } = query.data;
 
   return (
     <div className="space-y-3">
+      {loadError}
       <div className="space-y-1">
         <a
           href={pr.url}
@@ -282,19 +282,20 @@ function ChecksBlock({
   // can rate-limit, lose authorization, or fail in a way this build does not
   // recognize while the detail around it renders fine — and staying silent
   // there is indistinguishable from a pull request that runs no checks.
-  if (query.isError) {
-    return <DetailQueryError label={t.github.errors.checks} onRetry={query.refetch} />;
-  }
+  const loadError = query.isError ? (
+    <DetailQueryError label={t.github.errors.checks} onRetry={query.refetch} />
+  ) : null;
   // Silent while loading and on every not-ok state: the detail view above has
   // already explained a lost connection, and a second copy of that explanation
   // in a 360px rail is noise.
-  if (query.data?.state !== 'ok') return null;
+  if (query.data?.state !== 'ok') return loadError;
   if (query.data.checks.length === 0) {
-    return <p className="text-xs text-fg-muted">{t.github.empty.checks}</p>;
+    return loadError ?? <p className="text-xs text-fg-muted">{t.github.empty.checks}</p>;
   }
 
   return (
     <div className="space-y-1">
+      {loadError}
       <MicroLabel as="h4">{t.github.panel.checks}</MicroLabel>
       <ul className="space-y-0.5">
         {/* Indexed keys because none of gh's own fields identify a row: `name`
@@ -356,10 +357,10 @@ function ReviewThreadsAction({
   // Same reasoning as `ChecksBlock`: this GraphQL read fails independently of
   // the detail above it, and the action this panel exists for silently missing
   // reads as "nothing to address" rather than as a failure.
-  if (query.isError) {
-    return <DetailQueryError label={t.github.errors.threads} onRetry={query.refetch} />;
-  }
-  if (query.data?.state !== 'ok') return null;
+  const loadError = query.isError ? (
+    <DetailQueryError label={t.github.errors.threads} onRetry={query.refetch} />
+  ) : null;
+  if (query.data?.state !== 'ok') return loadError;
 
   const task = reviewThreadsToTask(
     query.data.threads,
@@ -372,7 +373,7 @@ function ReviewThreadsAction({
   // sentence from "this pull request was never reviewed" but reads the same to
   // somebody looking for work to do.
   if (!task) {
-    return <p className="text-xs text-fg-muted">{t.github.empty.threads}</p>;
+    return loadError ?? <p className="text-xs text-fg-muted">{t.github.empty.threads}</p>;
   }
 
   const send = () => {
@@ -384,10 +385,13 @@ function ReviewThreadsAction({
   };
 
   return (
-    <Button type="button" variant="secondary" size="sm" onClick={send} className="w-full">
-      <MessageSquareQuote size={ICON_SM} />
-      {t.github.actions.reviewCommentsToComposer}
-    </Button>
+    <>
+      {loadError}
+      <Button type="button" variant="secondary" size="sm" onClick={send} className="w-full">
+        <MessageSquareQuote size={ICON_SM} />
+        {t.github.actions.reviewCommentsToComposer}
+      </Button>
+    </>
   );
 }
 

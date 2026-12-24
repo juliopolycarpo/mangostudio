@@ -99,13 +99,14 @@ export function DiffViewer({
   // `LazyDiffViewer` before this chunk loads; this is only what goes inside it.
   return (
     <>
-      {query.isLoading ? (
-        <EmptyState icon={<Spinner />} title={t.git.diff.loading} className="min-h-32" />
-      ) : query.error ? (
+      {query.error ? (
         <div className="p-3">
           <Callout tone="danger" title={t.git.diff.loadError} />
         </div>
-      ) : query.data?.binary ? (
+      ) : null}
+      {query.isLoading ? (
+        <EmptyState icon={<Spinner />} title={t.git.diff.loading} className="min-h-32" />
+      ) : !query.data ? null : query.data.binary ? (
         <EmptyState
           icon={<FileDiff size={ICON_LG} />}
           title={t.git.diff.binary}

@@ -52,7 +52,7 @@ export function MachinesCard() {
   // a socket, not on every render of the dashboard around it.
   const ordered = useMemo(() => sortByAttention(environments), [environments]);
 
-  if (isError) return null;
+  if (isError && !data) return null;
 
   return (
     <SectionCard

@@ -125,18 +125,20 @@ export function AgentSettingsPage() {
     );
   }
 
-  if (agentsQuery.error || toolsQuery.error) {
-    return (
-      <SettingsPage {...page}>
-        <SettingsLoadError
-          message={labels.loadError}
-          onRetry={() => {
-            void agentsQuery.refetch();
-            void toolsQuery.refetch();
-          }}
-        />
-      </SettingsPage>
-    );
+  const loadError =
+    agentsQuery.error || toolsQuery.error ? (
+      <SettingsLoadError
+        message={labels.loadError}
+        onRetry={() => {
+          void agentsQuery.refetch();
+          void toolsQuery.refetch();
+        }}
+      />
+    ) : null;
+
+  // Only without data: a refetch that fails must not unmount the open editor.
+  if (!agentsQuery.data || !toolsQuery.data) {
+    return <SettingsPage {...page}>{loadError}</SettingsPage>;
   }
 
   const createAction = (
@@ -151,6 +153,7 @@ export function AgentSettingsPage() {
       // The empty state's own action is the way in, so the header does not
       // draw a second "Create agent" beside it (patterns.md, Empty).
       <SettingsPage {...page}>
+        {loadError}
         <Card padded={false}>
           <EmptyState
             icon={<Bot size={ICON_LG} />}
@@ -165,6 +168,7 @@ export function AgentSettingsPage() {
 
   return (
     <SettingsPage {...page} actions={createAction}>
+      {loadError}
       <AgentList
         agents={newAgent ? [newAgent, ...agents] : agents}
         selectedAgentId={selectedAgent?.id ?? null}

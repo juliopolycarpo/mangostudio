@@ -39,11 +39,10 @@ export function ToolSettingsPage() {
 
   return (
     <SettingsPage title={s.title} description={s.description}>
+      {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
       {isLoading ? (
         <SettingsLoading />
-      ) : error ? (
-        <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-      ) : (
+      ) : error && descriptors.length === 0 ? null : (
         <>
           {descriptors.length === 0 ? (
             <Card padded={false}>

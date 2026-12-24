@@ -27,11 +27,10 @@ export function ProviderSettingsMenu() {
 
   return (
     <SettingsPage title={s.title} description={s.perProviderSettings}>
+      {error && <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />}
       {isLoading ? (
         <SettingsLoading />
-      ) : error ? (
-        <SettingsLoadError message={s.loadError} onRetry={() => void refetch()} />
-      ) : providers.length === 0 ? (
+      ) : error && providers.length === 0 ? null : providers.length === 0 ? (
         <Card padded={false}>
           <EmptyState icon={<SlidersHorizontal size={ICON_LG} />} title={s.noProviders} />
         </Card>

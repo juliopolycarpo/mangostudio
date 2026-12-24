@@ -96,9 +96,10 @@ export function BackupList() {
   const restore = useBackupUndo();
 
   if (query.isPending) return <LibraryPageState variant="loading" />;
-  if (query.error) {
-    return <LibraryPageState variant="error" onRetry={() => void query.refetch()} />;
-  }
+  const loadError = query.error ? (
+    <LibraryPageState variant="error" onRetry={() => void query.refetch()} />
+  ) : null;
+  if (!query.data) return loadError;
 
   const usage = query.data;
   const pinnedCount = usage.sets.filter((set) => set.pinned).length;
@@ -120,6 +121,7 @@ export function BackupList() {
         <h2 className="font-semibold text-base text-fg">{l.backups.title}</h2>
         <p className="text-fg-muted text-sm">{l.backups.description}</p>
       </div>
+      {loadError}
 
       {/* What the sets cost and the rule that trims them is a note in its own
           right: stacked under the description at 4px it read as a fourth line of

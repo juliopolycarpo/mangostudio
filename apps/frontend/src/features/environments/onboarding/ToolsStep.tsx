@@ -54,6 +54,11 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
     <div className="space-y-4" data-testid="onboarding-tools-step">
       <p className="text-sm text-fg-muted">{labels.toolsIntro}</p>
 
+      {connected && (runtimes.isError || agents.isError) ? (
+        <Callout tone="danger" role="alert">
+          {labels.toolsError}
+        </Callout>
+      ) : null}
       {!connected ? (
         <Callout tone="info">{labels.toolsDisconnected}</Callout>
       ) : runtimes.isPending || agents.isPending ? (
@@ -61,11 +66,7 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
           <Spinner size="sm" />
           {labels.toolsProbing}
         </div>
-      ) : runtimes.isError || agents.isError ? (
-        <Callout tone="danger" role="alert">
-          {labels.toolsError}
-        </Callout>
-      ) : found.length === 0 ? (
+      ) : !runtimes.data || !agents.data ? null : found.length === 0 ? (
         <p className="text-sm text-fg-muted">{labels.toolsNone}</p>
       ) : (
         <ul className="flex list-none flex-wrap gap-2" aria-label={labels.toolsIntro}>

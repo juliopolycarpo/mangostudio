@@ -47,21 +47,22 @@ export function ToolchainStep({ environmentId }: { readonly environmentId: strin
 
   return (
     <StepFrame title={s.title} lead={s.lead} hint={s.hint}>
+      {runtimes.isError ? (
+        <Callout tone="warning" data-testid="onboarding-toolchain-failed">
+          {s.probeFailed}
+        </Callout>
+      ) : null}
       {runtimes.isPending ? (
         <div className="flex justify-center py-6">
           <Spinner size="md" label={t.common.loading} />
         </div>
-      ) : runtimes.isError ? (
-        // A refused probe answers `[]`, exactly like a machine with neither
-        // runtime on it. Drawing the list from that tells somebody who has Node
-        // installed to install Node, and offers a button that would do it.
-        <Callout tone="warning" data-testid="onboarding-toolchain-failed">
-          {s.probeFailed}
-        </Callout>
-      ) : (
+      ) : !runtimes.data ? null : (
+        // Never drawn without an answer: a machine nobody could probe would read
+        // as one with neither runtime, and offer to install what it has. An
+        // earlier answer stays, with any install that is running in its row.
         <ul className="divide-y divide-stroke border-y border-stroke">
           {PROJECT_RUNTIME_IDS.map((id) => {
-            const runtime = (runtimes.data ?? []).find((candidate) => candidate.id === id);
+            const runtime = runtimes.data.find((candidate) => candidate.id === id);
             const ready = isRuntimeReady(runtime);
             const name = resolve('runtime', id).name;
             return (

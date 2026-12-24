@@ -39,7 +39,7 @@ export function ToolchainHealthCard() {
   const agents = useAgentCliStatuses();
 
   const hasData = runtimes.data !== undefined && agents.data !== undefined;
-  if (runtimes.isError || agents.isError) return null;
+  if ((runtimes.isError || agents.isError) && !hasData) return null;
 
   const counts = healthRollup([runtimes.data ?? [], agents.data ?? []]);
   const total = HEALTH_ORDER.reduce((sum, health) => sum + counts[health], 0);

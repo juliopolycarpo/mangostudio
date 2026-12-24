@@ -115,9 +115,11 @@ export function ResourceDetail({
   }
 
   if (resourceQuery.isPending) return <LibraryPageState variant="loading" />;
-  if (resourceQuery.error || !resource) {
-    const notFound =
-      resourceQuery.error instanceof ApiError && resourceQuery.error.code === ERROR_CODES.NOT_FOUND;
+  const notFound =
+    resourceQuery.error instanceof ApiError && resourceQuery.error.code === ERROR_CODES.NOT_FOUND;
+  // A failed refetch keeps the page, and the wizard open on it. Only the hub
+  // saying the resource is gone takes a loaded one away.
+  if (notFound || !resource) {
     return scope.environment && !scope.isConnected ? (
       <EnvironmentScopeNotice
         environment={scope.environment}
@@ -147,6 +149,13 @@ export function ResourceDetail({
 
   return (
     <div className="space-y-6" data-testid="resource-detail" data-resource-key={resource.key}>
+      {resourceQuery.error && (
+        <LibraryPageState
+          variant="error"
+          title={l.detail.loadError}
+          onRetry={() => void resourceQuery.refetch()}
+        />
+      )}
       {/* The way back sits on its own line above the header, so the actions
           stay beside the name they act on — or wrap under it on a phone —
           rather than sharing a line with a 12px link. */}
