@@ -23,6 +23,12 @@ pub(crate) enum Mode {
         cross_origin: bool,
         large_error: bool,
     },
+    /// Streamable HTTP whose requests after the handshake answer this status and JSON-RPC error
+    /// id (`None` for a plain-text body), like a server that restarted.
+    RefusesRequests {
+        status: u16,
+        error_id: Option<&'static str>,
+    },
     /// Every POST answers this status; nothing else is served.
     Status(u16),
 }
@@ -123,8 +129,32 @@ async fn serve(
         });
     let mut socket = reader.into_inner();
     let message: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if let Mode::RefusesRequests { status, error_id } = mode
+        && message.get("id").is_some()
+        && message["method"] != "initialize"
+    {
+        return match error_id {
+            None => respond(&mut socket, status, "text/plain", "", "refused").await,
+            Some(id) => {
+                let id = serde_json::from_str::<Value>(id).expect("a JSON error id");
+                let body = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32000, "message": "No valid session" },
+                });
+                respond(
+                    &mut socket,
+                    status,
+                    "application/json",
+                    "",
+                    &body.to_string(),
+                )
+                .await
+            }
+        };
+    }
     match (mode, method.as_str(), path.as_str()) {
-        (Mode::Streamable, "POST", _) => match reply(&message) {
+        (Mode::Streamable | Mode::RefusesRequests { .. }, "POST", _) => match reply(&message) {
             Some(response) => {
                 let session = if message["method"] == "initialize" {
                     "mcp-session-id: fake-session\r\n"
@@ -142,8 +172,12 @@ async fn serve(
             }
             None => respond(&mut socket, 202, "text/plain", "", "").await,
         },
-        (Mode::Streamable, "DELETE", _) => respond(&mut socket, 200, "text/plain", "", "").await,
-        (Mode::Streamable, _, _) => respond(&mut socket, 405, "text/plain", "", "").await,
+        (Mode::Streamable | Mode::RefusesRequests { .. }, "DELETE", _) => {
+            respond(&mut socket, 200, "text/plain", "", "").await
+        }
+        (Mode::Streamable | Mode::RefusesRequests { .. }, _, _) => {
+            respond(&mut socket, 405, "text/plain", "", "").await
+        }
         (Mode::Status(status), _, _) => {
             respond(&mut socket, status, "text/plain", "", "nope").await
         }
