@@ -27,6 +27,8 @@
 
 import { type KeyboardEvent, type RefObject, useEffect, useRef } from 'react';
 
+import { isComposingKey } from '@/lib/keyboard';
+
 interface Dismissable<Container extends HTMLElement> {
   /** The element wrapping the trigger and its panel: a press outside it dismisses. */
   readonly containerRef: RefObject<Container | null>;
@@ -57,7 +59,7 @@ export function useDismissable<Container extends HTMLElement = HTMLDivElement>(
   }, [open]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (!open || event.key !== 'Escape') return;
+    if (!open || event.key !== 'Escape' || isComposingKey(event.nativeEvent)) return;
     event.stopPropagation();
     event.preventDefault();
     closeRef.current();

@@ -30,6 +30,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { isComposingKey } from '@/lib/keyboard';
+
 /** Tabbable, not merely focusable: `tabindex="-1"` is script focus, not a stop. */
 const TABBABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -134,6 +136,8 @@ export function useFocusTrap(onEscape: () => void) {
       // above and this guard is the only thing that catches it: without it, one
       // press dismisses both the thing on top and the dialog it was covering.
       if (event.defaultPrevented) return;
+      // Escape while an IME composes takes the suggestion back, not the dialog.
+      if (isComposingKey(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onEscape();
