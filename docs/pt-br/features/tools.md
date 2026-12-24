@@ -201,7 +201,7 @@ Encontra caminhos do filesystem que correspondem a um padrão glob no runtime se
 - **Categoria:** `system`
 - **Parâmetros:** `pattern` (obrigatório, suporta `*`, `**`, `?`, `[]`, `{a,b}`, `!`), `cwd` (diretório base opcional; absoluto, começando com `~`, ou relativo ao diretório de trabalho do chat; padrão é o diretório de trabalho do chat; exige um `cwd` absoluto quando não há diretório vinculado)
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5.000; padrão 200), `includeDotfiles` (padrão `false`), `absolute` (padrão `false`)
-- **Execução:** [`glob.ts`](../../../apps/api/src/services/tools/builtin/glob.ts) resolve o `cwd` de destino e chama `runtime.fs.glob()` com o limite de resultados e a política de caminhos. O runtime encontra arquivos e diretórios correspondentes e sinaliza `truncated` ao atingir o limite.
+- **Execução:** [`glob.ts`](../../../apps/api/src/services/tools/builtin/glob.ts) resolve o `cwd` de destino e chama `runtime.fs.glob()` com o limite de resultados e a política de caminhos. O runtime encontra arquivos e diretórios correspondentes e sinaliza `truncated` ao atingir o limite ou quando precisa deixar de fora um diretório que não pode ler.
 - **Caminhos do resultado:** reancorados do `cwd` para o diretório de trabalho do chat, para que um
   match possa ser passado direto para o `read_file`. `absolute: true` faz opt-out e devolve caminhos
   absolutos.
@@ -215,7 +215,7 @@ Pesquisa nos arquivos por linhas que correspondam a uma expressão regular.
 - **Parâmetros:** `pattern` (regex obrigatória), `path` (arquivo ou diretório opcional; absoluto, começando com `~`, ou relativo ao diretório de trabalho do chat; padrão é o diretório vinculado e, sem ele, exige um caminho absoluto), `glob` (filtro opcional para buscas em diretório), `caseInsensitive`
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5.000; padrão 100), `maxMatchesPerFile` (padrão 20), `maxFileSizeBytes` (padrão 1 MB), `includeDotfiles`
 - **Segurança:** Arquivos com byte nulo nos primeiros 8 KiB são tratados como binários e ignorados; arquivos acima de `maxFileSizeBytes` também são pulados. A janela de detecção é compartilhada com o `read_file`, então um arquivo que o grep pesquisa é um arquivo que o `read_file` abre. O runtime valida a expressão regular JavaScript e reporta padrões inválidos como `GrepPatternError`.
-- **Execução:** [`grep.ts`](../../../apps/api/src/services/tools/builtin/grep.ts) resolve o caminho de destino e chama `runtime.fs.grep()` com o padrão, filtro glob opcional, limites e política de caminhos. O runtime pesquisa o arquivo ou diretório e retorna matches `{ file, line, text }`.
+- **Execução:** [`grep.ts`](../../../apps/api/src/services/tools/builtin/grep.ts) resolve o caminho de destino e chama `runtime.fs.grep()` com o padrão, filtro glob opcional, limites e política de caminhos. O runtime pesquisa o arquivo ou diretório e retorna matches `{ file, line, text }`. `truncated` também indica um diretório que ele não pode ler ou um arquivo que não conseguiu terminar.
 - **Caminhos do resultado:** `matches[].file` é reancorado da raiz da busca para o diretório de
   trabalho do chat, tanto em buscas por diretório quanto por arquivo único, para que um match possa
   ser passado direto para o `read_file`.
