@@ -14,6 +14,7 @@ import { hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
 import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
+import { SessionConnections } from './plugins/session-connections';
 
 /** Where Better Auth serves its endpoints; the route mounts the handler under it. */
 export const AUTH_BASE_PATH = '/api/auth';
@@ -54,10 +55,16 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     // path until the process restarts.
     trustedOrigins: () => getConfig().corsOrigins,
 
-    session: {
-      cookieCache: {
-        enabled: true,
-        maxAge: 60 * 5,
+    // No `session.cookieCache`: a session cached in the cookie is accepted without
+    // looking at the database, so a revoked one kept working until the copy expired.
+    databaseHooks: {
+      session: {
+        delete: {
+          after: (session) => {
+            sessionConnections.end(session.id);
+            return Promise.resolve();
+          },
+        },
       },
     },
 
@@ -126,6 +133,18 @@ export function getAuth(): AuthInstance {
   }
   return authInstance;
 }
+
+async function readSessionExpiry(sessionId: string): Promise<Date | null> {
+  const { adapter } = await getAuth().$context;
+  const session = await adapter.findOne<{ expiresAt: Date }>({
+    model: 'session',
+    where: [{ field: 'id', value: sessionId }],
+  });
+  return session?.expiresAt ?? null;
+}
+
+/** The open sockets and event streams of every browser session of this hub. */
+export const sessionConnections = new SessionConnections(readSessionExpiry);
 
 /**
  * Resets the auth singleton (for tests).

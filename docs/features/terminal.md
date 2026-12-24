@@ -46,6 +46,10 @@ later input behind it, before reporting `consent_unconfirmed`. `consent_revoked`
 so the socket closes after the frame. The runtime keeps a shell grant confirmed in the last 30
 seconds for input when a later consent read is slow; a denial still revokes the session at once.
 
+The socket closes with `4401` when the browser session that opened it is revoked or expires,
+and input still queued on it is dropped. The shell keeps running for its owner, who can attach
+again after signing in, until its idle timeout.
+
 ## Flow control
 
 The socket options every hub WebSocket route shares close a connection at 64 KiB of

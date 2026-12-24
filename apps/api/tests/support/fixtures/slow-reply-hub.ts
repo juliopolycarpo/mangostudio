@@ -11,6 +11,7 @@ import { getAuth } from '../../../src/auth';
 import { registerProvider } from '../../../src/services/providers/core/provider-registry';
 import type { AgentEvent } from '../../../src/services/providers/types';
 import { RuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
+import { fixtureBrowserSession } from '../browser-session-fixture';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../factories';
 import { FakeAgentProvider } from '../providers/fake-agent-provider';
 
@@ -37,7 +38,7 @@ fixtureApp.post('/__seed', async ({ request }: { request: Request }) => {
   await insertTestConnector(user.id, { enabledModels: [SLOW_REPLY_MODEL] });
   const chat = await insertTestChat(user.id);
   registerProvider(new FakeAgentProvider((turn) => slowReply(words, turn.signal)));
-  const session = { user, session: { id: 'fixture-session', userId: user.id } };
+  const session = { user, session: fixtureBrowserSession(user.id) };
   Object.assign(getAuth().api, { getSession: () => Promise.resolve(session) });
   return { chatId: chat.id };
 });

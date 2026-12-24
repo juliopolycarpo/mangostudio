@@ -26,8 +26,10 @@ import {
 import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { rateLimit } from '../../../src/plugins/rate-limit';
+import type { BrowserSession } from '../../../src/plugins/session-connections';
 import { authRoutes } from '../../../src/routes/auth';
 import { createRealtimeBus, type RealtimeBus } from '../../../src/services/realtime/realtime-bus';
+import { fixtureBrowserSession } from '../../support/browser-session-fixture';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 
@@ -85,8 +87,8 @@ async function startServer(
   };
 }
 
-function resolveRateLimitFixtureUser(): Promise<string> {
-  return Promise.resolve('rate-limit-fixture-user');
+function resolveRateLimitFixtureSession(): Promise<BrowserSession> {
+  return Promise.resolve(fixtureBrowserSession('rate-limit-fixture-user'));
 }
 
 async function signUp(httpUrl: string): Promise<TestUser> {
@@ -187,7 +189,7 @@ describe('realtime WebSocket authentication', () => {
   it('does not resolve realtime sessions for neighboring HTTP routes', async () => {
     let sessionResolutions = 0;
     const { httpUrl } = await startServer({
-      resolveUserId: () => {
+      resolveSession: () => {
         sessionResolutions += 1;
         return Promise.resolve(null);
       },
@@ -438,7 +440,7 @@ describe('realtime WebSocket subscriptions', () => {
   it('charges the HTTP limit for upgrades, not for realtime messages', async () => {
     const limiter = rateLimit({ max: 1, windowMs: 60_000 });
     const { httpUrl, wsUrl } = await startServer(
-      { resolveUserId: resolveRateLimitFixtureUser, now: () => 10_000 },
+      { resolveSession: resolveRateLimitFixtureSession, now: () => 10_000 },
       { limiter }
     );
     const client = connect(wsUrl);

@@ -23,8 +23,12 @@ import {
   type TerminalSocketRelayDeps,
 } from '../../../src/modules/terminals/application/terminal-socket-relay';
 import type { TerminalRuntimeClient } from '../../../src/modules/terminals/domain/terminal-runtime-client';
-import { createTerminalSocketRoutes } from '../../../src/modules/terminals/http/terminal-socket-routes';
+import {
+  createTerminalSocketRoutes,
+  type TerminalSocketRouteDependencies,
+} from '../../../src/modules/terminals/http/terminal-socket-routes';
 import { RuntimeRequestNoReplyError } from '../../../src/services/runtime-client/request-not-sent';
+import { fixtureBrowserSession } from '../../support/browser-session-fixture';
 import { insertTestUser } from '../../support/factories';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 import {
@@ -55,7 +59,7 @@ afterEach(() => {
 interface StartHubOptions {
   readonly service?: TerminalSessionService;
   readonly createRelay?: typeof createTerminalSocketRelay;
-  readonly resolveUserId?: (headers: Headers) => Promise<string | null>;
+  readonly resolveSession?: TerminalSocketRouteDependencies['resolveSession'];
   readonly allowedOrigins?: readonly string[];
   readonly writeRetryDelayMs?: number;
 }
@@ -67,7 +71,7 @@ async function startHub(options: StartHubOptions = {}) {
       createTerminalSocketRoutes({
         service,
         ...(options.createRelay ? { createRelay: options.createRelay } : {}),
-        ...(options.resolveUserId ? { resolveUserId: options.resolveUserId } : {}),
+        ...(options.resolveSession ? { resolveSession: options.resolveSession } : {}),
         ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
         // Short by default so a retry test does not wait out the production pause.
         writeRetryDelayMs: options.writeRetryDelayMs ?? 5,
@@ -352,7 +356,9 @@ describe('terminal socket handshake', () => {
 
   it('never reveals whether an unknown session exists', async () => {
     const user = await insertTestUser();
-    const hub = await startHub({ resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
 
     const client = connect(`${hub.url}/no-such-session`);
 
@@ -373,7 +379,10 @@ describe('terminal socket handshake', () => {
       isIdentityAttested: () => true,
     });
     const session = await service.open(owner.id, { environmentId: ENVIRONMENT_ID });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(stranger.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(stranger.id)),
+    });
 
     const client = connect(`${hub.url}/${session.id}`);
 
@@ -383,7 +392,10 @@ describe('terminal socket handshake', () => {
 
 describe('terminal socket relay', () => {
   async function openViewer(service: TerminalSessionService, userId: string, sessionId: string) {
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(userId) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(userId)),
+    });
     const client = connect(`${hub.url}/${sessionId}`);
     await waitForOpen(client.socket);
     return client;
@@ -828,7 +840,10 @@ describe('terminal socket relay', () => {
     const runtime = new DelayedTerminalRuntime();
     const service = relayService(runtime);
     const session = await service.open(user.id, { environmentId: ENVIRONMENT_ID });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const viewer = connect(`${hub.url}/${session.id}`, {}, 5_000);
     await waitForOpen(viewer.socket);
     const delivered = runtime.deliverAfter(session.id, 'delayed hi', 2_200);
@@ -1177,7 +1192,10 @@ describe('terminal socket relay', () => {
       environmentId: ENVIRONMENT_ID,
       loginTarget: 'codex',
     });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const url = `${hub.url}/${session.id}`;
     const firstAttach = runtime.waitForCall('attach');
     const first = connect(url);
@@ -1241,7 +1259,10 @@ describe('terminal socket relay', () => {
       environmentId: ENVIRONMENT_ID,
       loginTarget: 'codex',
     });
-    const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+    const hub = await startHub({
+      service,
+      resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+    });
     const url = `${hub.url}/${session.id}`;
     const attached = runtime.waitForCall('attach');
     const first = connect(url);
@@ -1289,7 +1310,7 @@ describe('terminal socket relay', () => {
       });
       const hub = await startHub({
         service,
-        resolveUserId: () => Promise.resolve(user.id),
+        resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
         ...(droppedSend ? { createRelay: createRelayWithDroppedSend } : {}),
       });
       const firstAttach = runtime.waitForCall('attach');
@@ -1338,7 +1359,10 @@ describe('terminal socket relay', () => {
         environmentId: ENVIRONMENT_ID,
         loginTarget: 'codex',
       });
-      const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+      const hub = await startHub({
+        service,
+        resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+      });
       const url = `${hub.url}/${session.id}`;
       const firstAttach = runtime.waitForCall('attach');
       const first = connect(url);
@@ -1492,7 +1516,10 @@ describe('terminal socket over a real Rust runtime', () => {
           cwd: fixtureHome,
         });
         expect(session.cwd).toBe(fixtureHome);
-        const hub = await startHub({ service, resolveUserId: () => Promise.resolve(user.id) });
+        const hub = await startHub({
+          service,
+          resolveSession: () => Promise.resolve(fixtureBrowserSession(user.id)),
+        });
         // Native PTY startup can exceed the fake runtime's two-second budget.
         // This observation remains bounded inside the case's 30-second budget.
         const viewer = connect(`${hub.url}/${session.id}`, {}, 5_000);
