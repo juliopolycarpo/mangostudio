@@ -85,6 +85,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   AUTH_REQUIRED: 'Authentication required',
   NON_FAST_FORWARD: 'Non-fast-forward update',
   HISTORY_DIVERGED: 'History diverged',
+  REMOTE_CHANGED: 'Remote changed',
   GIT_LOCKED: 'Repository locked',
   GIT_COMMAND_FAILED: 'Git command failed',
   LAST_COPY_UNACKNOWLEDGED: 'Last copy not acknowledged',

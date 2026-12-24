@@ -385,9 +385,13 @@ describe('Git navigation routes', () => {
       await runFixtureGit(workdir, ['commit', '--amend', '-m', 'base, reworded']);
       const rejected = await postJson(app, '/git/push', { chatId });
       expect(rejected.status).toBe(409);
-      expect(await rejected.json()).toMatchObject({ code: 'HISTORY_DIVERGED' });
+      const seen = await runFixtureGit(remote, ['rev-parse', 'main']);
+      expect(await rejected.json()).toMatchObject({
+        code: 'HISTORY_DIVERGED',
+        details: { tip: seen },
+      });
 
-      const leased = await postJson(app, '/git/push', { chatId, force: 'with-lease' });
+      const leased = await postJson(app, '/git/push', { chatId, force: seen });
       expect(leased.status).toBe(200);
       expect(Value.Check(GitRepoStateSchema, await leased.json())).toBe(true);
       expect(await runFixtureGit(remote, ['log', '-1', '--format=%s', 'main'])).toBe(
@@ -406,10 +410,49 @@ describe('Git navigation routes', () => {
       await runFixtureGit(peer, ['push']);
       await runFixtureGit(workdir, ['commit', '--amend', '-m', 'base, reworded twice']);
 
-      const staleLease = await postJson(app, '/git/push', { chatId, force: 'with-lease' });
-      expect(staleLease.status).toBe(409);
-      expect(await staleLease.json()).toMatchObject({ code: 'HISTORY_DIVERGED' });
+      const refused = await postJson(app, '/git/push', { chatId });
+      const { details } = (await refused.json()) as { details: { tip: string } };
+      // An editor or an agent fetches while the dialog is open. The tracking ref now
+      // matches the remote, which is all an unnamed lease compares.
+      await runFixtureGit(workdir, ['fetch']);
+
+      const staleLease = await postJson(app, '/git/push', { chatId, force: details.tip });
       expect(await runFixtureGit(remote, ['log', '-1', '--format=%s', 'main'])).toBe('peer ahead');
+      expect(staleLease.status).toBe(409);
+      expect(await staleLease.json()).toMatchObject({ code: 'REMOTE_CHANGED' });
+    },
+    GIT_NAVIGATION_TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit).each([
+    ['the upstream, under another name', { 'push.default': 'upstream' }, 'main'],
+    ['the branch of the same name', { 'push.default': 'current' }, 'work'],
+    ['a push refspec', { 'remote.origin.push': 'refs/heads/*:refs/heads/mine/*' }, 'mine/work'],
+  ])(
+    'force pushes to %s',
+    async (_destination, config, remoteBranch) => {
+      const remote = await tempDirectory('mango-git-lease-ref-');
+      await runFixtureGit(remote, ['init', '--bare', '-b', 'main']);
+      const workdir = await createTempRepo();
+      await runFixtureGit(workdir, ['commit', '--allow-empty', '-m', 'base']);
+      await runFixtureGit(workdir, ['remote', 'add', 'origin', remote]);
+      await runFixtureGit(workdir, ['push', 'origin', 'HEAD:refs/heads/main']);
+      await runFixtureGit(workdir, ['push', 'origin', `HEAD:refs/heads/${remoteBranch}`]);
+      await runFixtureGit(workdir, ['checkout', '-b', 'work', '--track', 'origin/main']);
+      for (const [key, value] of Object.entries(config)) {
+        await runFixtureGit(workdir, ['config', key, value]);
+      }
+      const { app, chatId } = await createRouteFixture(workdir);
+      await runFixtureGit(workdir, ['commit', '--amend', '--allow-empty', '-m', 'reworded']);
+      const refused = await postJson(app, '/git/push', { chatId });
+      const { details } = (await refused.json()) as { details: { tip: string } };
+
+      const forced = await postJson(app, '/git/push', { chatId, force: details.tip });
+
+      expect(forced.status).toBe(200);
+      expect(await runFixtureGit(remote, ['log', '-1', '--format=%s', remoteBranch])).toBe(
+        'reworded'
+      );
     },
     GIT_NAVIGATION_TIMEOUT_MS
   );
@@ -423,7 +466,7 @@ describe('Git navigation routes', () => {
       await runFixtureGit(workdir, ['commit', '-m', 'base']);
       const { app, chatId } = await createRouteFixture(workdir);
 
-      const response = await postJson(app, '/git/push', { chatId, force: 'with-lease' });
+      const response = await postJson(app, '/git/push', { chatId, force: 'a'.repeat(40) });
 
       expect(response.status).toBe(422);
       expect(await response.json()).toMatchObject({ code: 'VALIDATION' });

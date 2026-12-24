@@ -85,6 +85,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Non-fast-forward update',
   ],
   ['HISTORY_DIVERGED', 'https://mangostudio.dev/problems/history-diverged', 'History diverged'],
+  ['REMOTE_CHANGED', 'https://mangostudio.dev/problems/remote-changed', 'Remote changed'],
   ['GIT_LOCKED', 'https://mangostudio.dev/problems/git-locked', 'Repository locked'],
   [
     'GIT_COMMAND_FAILED',

@@ -1726,10 +1726,12 @@ export const messages = {
         'Esta branch não pode avançar com fast-forward. Resolva a divergência no terminal e atualize.',
       historyDiverged:
         'O histórico remoto divergiu. Busque e resolva no terminal antes de enviar de novo.',
+      remoteChanged:
+        'Nada foi enviado: a branch remota não está no commit que você aceitou substituir. Busque e confira antes de enviar de novo.',
       forcePush: 'Forçar push (com lease)',
       forcePushConfirmTitle: 'Forçar o push reescreve o remoto',
       forcePushConfirmHint:
-        'O envio usa --force-with-lease: ele é recusado se alguém publicou commits que você ainda não buscou. Continue somente se esta branch for sua.',
+        'O commit remoto abaixo é substituído pela sua branch. O envio é recusado se o remoto mudou desde então. Continue somente se esta branch for sua.',
       forcePushConfirm: 'Forçar push',
       forcePushCancel: 'Cancelar',
       forcePushed: 'Branch enviada com force-with-lease.',
