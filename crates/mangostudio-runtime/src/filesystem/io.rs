@@ -771,7 +771,9 @@ fn remove_holding(
     let name = temporary_name()?;
     let private = Path::new(&name);
     capability::rename_child(dir, leaf, private).map_err(delete_error)?;
-    let refusal = if named_version(dir, private).is_ok_and(|named| named == version) {
+    let unchanged = named_version(dir, private).is_ok_and(|named| named == version)
+        || holds_content(dir, private, sha256);
+    let refusal = if unchanged {
         match capability::remove_child(dir, private) {
             Ok(()) => return Ok(()),
             Err(error) => delete_error(error),
@@ -1027,26 +1029,69 @@ fn temporary_name() -> Result<OsString, RemoteError> {
     Ok(OsString::from(format!(".mango-{suffix}.tmp")))
 }
 
-/// The calls that can give a finished temporary a new name without replacing
-/// what holds it. A file system may support neither.
+/// The calls that can give a file a new name without replacing what holds it. A
+/// file system may support neither.
 #[derive(Clone, Copy)]
 struct NoReplacePublication {
-    rename: fn(&Dir, &Path, &Path, &File) -> std::io::Result<()>,
-    link: fn(&Dir, &Path, &Path) -> std::io::Result<()>,
+    rename: fn(&Dir, &Path, &Dir, &Path, &File) -> std::io::Result<()>,
+    link: fn(&Dir, &Path, &Dir, &Path) -> std::io::Result<()>,
     warn: fn(&str),
 }
 
 const NATIVE_NO_REPLACE: NoReplacePublication = NoReplacePublication {
-    rename: |dir, temp, leaf, file| atomic_rename_no_replace(dir, temp, dir, leaf, file),
+    rename: atomic_rename_no_replace,
     link: capability::link_child,
     warn: |message| eprintln!("[runtime] {message}"),
 };
 
+enum Renamed {
+    Finished,
+    /// The file has the new name and still the old one.
+    Linked,
+}
+
+/// A move linked the new name and could not remove the old one.
+#[derive(Debug)]
+struct OldNameStays;
+
+impl std::fmt::Display for OldNameStays {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the file has its new name, but the old one could not be removed")
+    }
+}
+
+impl std::error::Error for OldNameStays {}
+
 impl NoReplacePublication {
-    /// Gives `file`, which is at `from`, the name `to`, and returns whether the
-    /// file system supports a call that does so without replacing a file. A
-    /// taken name is an `AlreadyExists` error. A link leaves both names for a
-    /// moment; `from_stays` runs when the old one could not be removed.
+    /// Gives `file`, which is at `from`, the name `to`. A file system that has
+    /// no rename that refuses a taken name gets a hard link, which refuses one.
+    /// The error is `AlreadyExists` for a taken name.
+    fn rename_or_link(
+        &self,
+        (from_dir, from): (&Dir, &Path),
+        (to_dir, to): (&Dir, &Path),
+        file: &File,
+    ) -> std::io::Result<Renamed> {
+        let Err(refusal) = (self.rename)(from_dir, from, to_dir, to, file) else {
+            return Ok(Renamed::Finished);
+        };
+        if !matches!(
+            refusal.kind(),
+            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+        ) {
+            return Err(refusal);
+        }
+        match (self.link)(from_dir, from, to_dir, to) {
+            Ok(()) => Ok(Renamed::Linked),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+            Err(_) => Err(refusal),
+        }
+    }
+
+    /// Renames for a caller that has another way to publish: returns whether
+    /// `file` has the name `to`, and an error only for a taken name.
+    /// `from_stays` runs when a link was needed and the old name could not be
+    /// removed.
     fn publish(
         &self,
         dir: &Dir,
@@ -1055,25 +1100,35 @@ impl NoReplacePublication {
         file: &File,
         from_stays: impl FnOnce(),
     ) -> std::io::Result<bool> {
-        let refused = |error: std::io::Error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => Err(already_exists()),
-            // Neither call replaces a file, so the next one may try.
-            _ => Ok(false),
-        };
-        if (self.rename)(dir, from, to, file).map_or_else(refused, |()| Ok(true))? {
-            return Ok(true);
+        match self.rename_or_link((dir, from), (dir, to), file) {
+            Ok(Renamed::Finished) => Ok(true),
+            Ok(Renamed::Linked) => {
+                if !remove_if_same_object(dir, from, file) {
+                    from_stays();
+                }
+                Ok(true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(already_exists())
+            }
+            Err(_) => Ok(false),
         }
-        let linked = (self.link)(dir, from, to).map_or_else(refused, |()| Ok(true))?;
-        if linked && !remove_if_same_object(dir, from, file) {
-            from_stays();
+    }
+
+    /// Moves `file` for a caller that needs the old name to go. If a link was
+    /// needed and the old name stays, the file has both, and the error says so.
+    fn rename(&self, from: (&Dir, &Path), to: (&Dir, &Path), file: &File) -> std::io::Result<()> {
+        match self.rename_or_link(from, to, file)? {
+            Renamed::Linked if !remove_if_same_object(from.0, from.1, file) => {
+                Err(std::io::Error::other(OldNameStays))
+            }
+            _ => Ok(()),
         }
-        Ok(linked)
     }
 }
 
 /// Publishes the finished temporary at `leaf` if nothing is there, and returns
-/// the modification time and identity of the published file when it is not the
-/// temporary itself.
+/// the modification time when the published file is not the temporary itself.
 ///
 /// A file system without a no-replace rename (NFS, or a Windows drive in WSL)
 /// gets a hard link, and one without links either (such a drive with exFAT) an
@@ -1087,7 +1142,7 @@ fn publish_absent(
     (temp, file): (&Path, &File),
     bytes: &mut Payload<'_>,
     publication: &NoReplacePublication,
-) -> Result<Option<(f64, ObjectIdentity)>, RemoteError> {
+) -> Result<Option<f64>, RemoteError> {
     // The file is published by then, so a temporary that stays is no failure.
     let temporary_stays = || {
         (publication.warn)(&format!(
@@ -1121,17 +1176,13 @@ fn write_exclusive_in(
     path: &Path,
     to_error: fn(std::io::Error) -> RemoteError,
     write_content: impl FnOnce(&mut File) -> std::io::Result<()>,
-) -> Result<(f64, ObjectIdentity), RemoteError> {
+) -> Result<f64, RemoteError> {
     let mut file = dir
         .open_with(leaf, CapOpenOptions::new().write(true).create_new(true))
         .map_err(to_error)?
         .into_std();
-    let written = write_content(&mut file).and_then(|()| {
-        let metadata = file.metadata()?;
-        Ok((mtime(&metadata), object_identity(&file, &metadata)?))
-    });
-    match written {
-        Ok(created) => Ok(created),
+    match write_content(&mut file).and_then(|()| file.metadata()) {
+        Ok(metadata) => Ok(mtime(&metadata)),
         Err(cause) if remove_if_same_object(dir, leaf, &file) => Err(to_error(cause)),
         Err(cause) => Err(exclusive_create_uncertain_error(path, cause)),
     }
@@ -1399,25 +1450,25 @@ fn write_replacement_in_with_hook(
     }
     let mut file = dir.open_with(temp, &options).map_err(io_error)?.into_std();
     let temp_path = Path::new(temp);
-    let prepared = (|| {
-        hook(ReplacementHookPhase::BeforeWrite, temp_path);
-        bytes.write_to(&mut file)?;
-        if let Some(mode) = mode {
-            file.set_permissions(mode)?;
-        }
-        let metadata = file.metadata()?;
-        Ok((mtime(&metadata), object_identity(&file, &metadata)?))
-    })();
+    let identity = file_identity(&file).map_err(io_error)?;
     // Nothing is published yet, so a temporary name that still holds the file
     // this call created can go. Otherwise it is another writer's and stays.
     let discard = |refusal: RemoteError| {
-        if remove_if_same_object(dir, temp_path, &file) {
+        if remove_if_named(dir, temp_path, identity) {
             refusal
         } else {
             temporary_write_uncertain_error(path, temp_path, &refusal.message)
         }
     };
-    let (mtime, identity) = prepared.map_err(|cause: std::io::Error| discard(io_error(cause)))?;
+    let mtime = (|| {
+        hook(ReplacementHookPhase::BeforeWrite, temp_path);
+        bytes.write_to(&mut file)?;
+        if let Some(mode) = mode {
+            file.set_permissions(mode)?;
+        }
+        Ok(mtime(&file.metadata()?))
+    })()
+    .map_err(|cause: std::io::Error| discard(io_error(cause)))?;
     let expected_hash = (reread == Reread::Content).then(|| bytes.sha256());
     hook(ReplacementHookPhase::Prepared, temp_path);
     let unchanged = match &expected_hash {
@@ -1444,20 +1495,22 @@ fn write_replacement_in_with_hook(
             publish_absent(dir, leaf, path, temporary, &mut bytes, publication).map_err(discard)?
         }
         Destination::Holding(_) => {
+            // On a Windows drive in WSL nobody can open the new name while a
+            // handle from before the rename is open.
+            drop(file);
             capability::rename_child(dir, temp_path, leaf)
                 .map_err(|cause| discard(io_error(cause)))?;
             None
         }
     };
-    let (mtime, identity) = copied.unwrap_or((mtime, identity));
     hook(ReplacementHookPhase::Published, leaf);
-    if expected_hash.is_some_and(|hash| !temporary_matches(dir, leaf, identity, &hash)) {
+    if expected_hash.is_some_and(|hash| !holds_content(dir, leaf, &hash)) {
         return Err(published_write_uncertain_error(
             path,
             std::io::Error::from(std::io::ErrorKind::AlreadyExists),
         ));
     }
-    Ok(mtime)
+    Ok(copied.unwrap_or(mtime))
 }
 
 /// The version of the regular file at `name` if it has this content.
@@ -1481,6 +1534,14 @@ fn version_holding(
     }
     after_hash();
     Ok((named_version(dir, name)? == version).then_some(version))
+}
+
+/// Whether `name` has this content, whichever file that is.
+///
+/// The identity of a file is no proof across a rename: exFAT numbers a file by
+/// the place of its name in the directory, and a rename can move that.
+fn holds_content(dir: &Dir, name: &Path, sha256: &str) -> bool {
+    matches!(version_holding(dir, name, sha256, || {}), Ok(Some(_)))
 }
 
 fn named_version(dir: &Dir, name: &Path) -> std::io::Result<FileVersion> {
@@ -1511,8 +1572,12 @@ fn destination_changed_error(path: &Path) -> RemoteError {
 /// file, so a writer that takes the name over between the check and the removal
 /// still loses its file.
 fn remove_if_same_object(dir: &Dir, name: &Path, owned: &File) -> bool {
-    file_identity(owned).is_ok_and(|identity| names_same_object(dir, name, identity))
-        && capability::remove_child(dir, name).is_ok()
+    file_identity(owned).is_ok_and(|identity| remove_if_named(dir, name, identity))
+}
+
+/// [`remove_if_same_object`] for a file whose handle is closed.
+fn remove_if_named(dir: &Dir, name: &Path, identity: ObjectIdentity) -> bool {
+    names_same_object(dir, name, identity) && capability::remove_child(dir, name).is_ok()
 }
 
 fn file_identity(file: &File) -> std::io::Result<ObjectIdentity> {
@@ -1603,7 +1668,7 @@ pub(super) fn move_no_overwrite(
     from: &Path,
     to: &Path,
 ) -> Result<String, RemoteError> {
-    move_no_overwrite_bound_with_hooks(policy, from, to, None, || {}, || {})
+    move_no_overwrite_bound_with_hooks(policy, from, to, None, &NATIVE_NO_REPLACE, || {}, || {})
 }
 
 /// [`move_no_overwrite`], refused when `from` does not have
@@ -1615,7 +1680,15 @@ pub(super) fn move_current(
     to: &Path,
     sha256: &str,
 ) -> Result<String, RemoteError> {
-    move_no_overwrite_bound_with_hooks(policy, from, to, Some(sha256), || {}, || {})
+    move_no_overwrite_bound_with_hooks(
+        policy,
+        from,
+        to,
+        Some(sha256),
+        &NATIVE_NO_REPLACE,
+        || {},
+        || {},
+    )
 }
 
 fn move_no_overwrite_bound_with_hooks(
@@ -1623,6 +1696,7 @@ fn move_no_overwrite_bound_with_hooks(
     from: &Path,
     to: &Path,
     expected: Option<&str>,
+    publication: &NoReplacePublication,
     before_commit: impl FnOnce(),
     after_commit: impl FnOnce(),
 ) -> Result<String, RemoteError> {
@@ -1633,7 +1707,7 @@ fn move_no_overwrite_bound_with_hooks(
         return Err(destination_changed_error(from));
     }
     before_commit();
-    match rename_no_replace(&from_parent, &to_parent, &source.file) {
+    match rename_no_replace(&from_parent, &to_parent, &source.file, publication) {
         Ok(()) => {
             after_commit();
             // The renamed object is the retained source itself, so verifying the
@@ -1664,7 +1738,16 @@ fn move_no_overwrite_bound_with_hooks(
         {
             Err(destination_exists_error(to))
         }
-        Err(capability::ParentOperationError::Io(error)) => Err(move_atomic_error(from, to, error)),
+        Err(capability::ParentOperationError::Io(error)) => {
+            let both_names = error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<OldNameStays>());
+            Err(if both_names {
+                move_both_names_error(from, to)
+            } else {
+                move_atomic_error(from, to, error)
+            })
+        }
         Err(capability::ParentOperationError::Access(error)) => Err(error),
     }
 }
@@ -1853,7 +1936,12 @@ fn copy_move_no_overwrite(
     };
     let tombstone_path = from.with_file_name(&tombstone);
     if let Err(cause) = copied.from_parent.with_parent(|dir, leaf| {
-        atomic_rename_no_replace(dir, leaf, dir, Path::new(&tombstone), &copied.source.file)
+        NATIVE_NO_REPLACE
+            .rename(
+                (dir, leaf),
+                (dir, Path::new(&tombstone)),
+                &copied.source.file,
+            )
             .map_err(io_error)
     }) {
         return Err(abort_unpublished_copy_before_source_stage(
@@ -2050,13 +2138,8 @@ fn publish_temporary_no_replace(
 ) -> std::io::Result<()> {
     parent
         .with_parent(|dir, leaf| {
-            Ok(atomic_rename_no_replace(
-                dir,
-                Path::new(&prepared.temporary),
-                dir,
-                leaf,
-                &prepared.file,
-            ))
+            let temporary = (dir, Path::new(&prepared.temporary));
+            Ok(NATIVE_NO_REPLACE.rename(temporary, (dir, leaf), &prepared.file))
         })
         .map_err(|error| std::io::Error::other(error.message))?
 }
@@ -2333,7 +2416,10 @@ fn restore_staged_source_no_replace(
             if !temporary_matches(dir, Path::new(tombstone), source.identity, &source.hash) {
                 return Ok(SourceRestoreOutcome::NotCommitted);
             }
-            if atomic_rename_no_replace(dir, Path::new(tombstone), dir, leaf, &source.file).is_err()
+            let staged = (dir, Path::new(tombstone));
+            if NATIVE_NO_REPLACE
+                .rename(staged, (dir, leaf), &source.file)
+                .is_err()
             {
                 return Ok(SourceRestoreOutcome::NotCommitted);
             }
@@ -2609,7 +2695,7 @@ fn rollback_verified_move(
         move_partial_error(from, to)
     }
     #[cfg(windows)]
-    match rename_no_replace(destination, source, moved) {
+    match rename_no_replace(destination, source, moved, &NATIVE_NO_REPLACE) {
         Ok(()) => path_error(format!(
             "Move from \"{}\" to \"{}\" changed during verification; the verified destination was moved back. Inspect the source before retrying.",
             from.display(),
@@ -2629,6 +2715,15 @@ fn move_partial_error(from: &Path, to: &Path) -> RemoteError {
     .with_detail("pathsMayHaveChanged", true)
 }
 
+fn move_both_names_error(from: &Path, to: &Path) -> RemoteError {
+    path_error(format!(
+        "Moved \"{}\" to \"{}\", but the old name could not be removed. Inspect both paths and remove the one you do not need.",
+        from.display(),
+        to.display()
+    ))
+    .with_detail("pathsMayHaveChanged", true)
+}
+
 fn move_atomic_error(from: &Path, to: &Path, cause: std::io::Error) -> RemoteError {
     path_error(format!(
         "Could not atomically move \"{}\" to \"{}\" without replacing an existing destination. Both paths were left unchanged. Cause: {cause}",
@@ -2642,9 +2737,10 @@ fn rename_no_replace(
     from: &VerifiedParent,
     to: &VerifiedParent,
     source: &File,
+    publication: &NoReplacePublication,
 ) -> Result<(), capability::ParentOperationError> {
     capability::with_parents(from, to, |from_dir, from_leaf, to_dir, to_leaf| {
-        atomic_rename_no_replace(from_dir, from_leaf, to_dir, to_leaf, source)
+        publication.rename((from_dir, from_leaf), (to_dir, to_leaf), source)
     })
 }
 
@@ -4596,6 +4692,7 @@ mod tests {
             &source,
             &destination,
             None,
+            &NATIVE_NO_REPLACE,
             || std::fs::write(&source, b"after").unwrap(),
             || {},
         )
@@ -4631,6 +4728,7 @@ mod tests {
             &source,
             &destination,
             None,
+            &NATIVE_NO_REPLACE,
             || {
                 std::fs::remove_file(&source).unwrap();
                 std::fs::write(&source, b"external replacement").unwrap();
@@ -4677,6 +4775,7 @@ mod tests {
             &source,
             &destination,
             None,
+            &NATIVE_NO_REPLACE,
             || {},
             || {
                 std::fs::remove_file(&destination).unwrap();
@@ -4711,6 +4810,7 @@ mod tests {
             &source,
             &destination,
             None,
+            &NATIVE_NO_REPLACE,
             || {},
             || {
                 std::fs::write(&destination, b"changed owned inode").unwrap();
@@ -5181,10 +5281,10 @@ mod tests {
     /// that another writer took after the content was written.
     #[test]
     fn every_create_publication_leaves_one_file_and_never_overwrites() {
-        fn no_rename(_: &Dir, _: &Path, _: &Path, _: &File) -> std::io::Result<()> {
+        fn no_rename(_: &Dir, _: &Path, _: &Dir, _: &Path, _: &File) -> std::io::Result<()> {
             Err(std::io::Error::from(std::io::ErrorKind::InvalidInput))
         }
-        fn no_link(_: &Dir, _: &Path, _: &Path) -> std::io::Result<()> {
+        fn no_link(_: &Dir, _: &Path, _: &Dir, _: &Path) -> std::io::Result<()> {
             Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
         }
         let by_link = NoReplacePublication {
@@ -5253,7 +5353,7 @@ mod tests {
     #[test]
     fn a_temporary_that_stays_after_a_create_is_reported() {
         let by_exclusive_create = NoReplacePublication {
-            link: |dir, temp, _| {
+            link: |dir, temp, _, _| {
                 dir.remove_file(temp)?;
                 dir.write(temp, b"another writer")?;
                 unsupported()
@@ -5448,6 +5548,63 @@ mod tests {
         }
     }
 
+    /// exFAT gives a file a new identity with a new name. Its content still
+    /// shows that it is the one to delete.
+    #[test]
+    fn delete_accepts_the_same_content_under_another_identity() {
+        let root = scratch_dir("fs-delete-identity");
+        let path = root.join("created");
+        for (label, policy) in write_policies(&root) {
+            fs::write(&path, b"created").unwrap();
+            delete_current_with_hook(
+                &policy,
+                &path,
+                &sha256_hex(b"created"),
+                &NATIVE_NO_REPLACE,
+                |phase| {
+                    if phase == RemovalHookPhase::Checked {
+                        fs::write(root.join("copy"), b"created").unwrap();
+                        fs::rename(root.join("copy"), &path).unwrap();
+                    }
+                },
+            )
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert!(entry_names(&root).is_empty(), "{label}");
+        }
+    }
+
+    /// The same for a replacement: what counts is the content at its name.
+    #[test]
+    fn replacement_accepts_its_content_under_another_identity() {
+        let root = scratch_dir("fs-replacement-identity");
+        let destination = root.join("destination");
+        for (label, policy) in write_policies(&root) {
+            fs::write(&destination, b"before").unwrap();
+            with_write_parent(&policy, &destination, |dir, leaf| {
+                write_replacement_in_with_hook(
+                    dir,
+                    leaf,
+                    &destination,
+                    &temporary_name()?,
+                    Replacement {
+                        bytes: Payload::Bytes(b"after"),
+                        mode: None,
+                        destination: Destination::Holding(&sha256_hex(b"before")),
+                        reread: Reread::for_policy(&policy),
+                    },
+                    |phase, _| {
+                        if phase == ReplacementHookPhase::Published {
+                            fs::copy(&destination, root.join("copy")).unwrap();
+                            fs::rename(root.join("copy"), &destination).unwrap();
+                        }
+                    },
+                )
+            })
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!(fs::read(&destination).unwrap(), b"after", "{label}");
+        }
+    }
+
     #[test]
     fn delete_leaves_other_content_and_accepts_a_missing_file() {
         let root = scratch_dir("fs-delete-current");
@@ -5484,14 +5641,14 @@ mod tests {
     };
 
     const RECORDED_BY_LINK: NoReplacePublication = NoReplacePublication {
-        rename: |_, _, _, _| unsupported(),
+        rename: |_, _, _, _, _| unsupported(),
         ..RECORDED
     };
 
     /// Links, and then has another writer take the old name.
     const RECORDED_BY_LINK_THAT_STAYS: NoReplacePublication = NoReplacePublication {
-        link: |dir, from, to| {
-            capability::link_child(dir, from, to)?;
+        link: |dir, from, to_dir, to| {
+            capability::link_child(dir, from, to_dir, to)?;
             dir.remove_file(from)?;
             dir.write(from, b"another writer")
         },
@@ -5499,7 +5656,7 @@ mod tests {
     };
 
     const RECORDED_WITHOUT_NO_REPLACE: NoReplacePublication = NoReplacePublication {
-        link: |_, _, _| unsupported(),
+        link: |_, _, _, _| unsupported(),
         ..RECORDED_BY_LINK
     };
 
@@ -5572,7 +5729,7 @@ mod tests {
     #[test]
     fn a_file_that_cannot_go_back_is_logged_with_both_names() {
         const TAKEN_BEFORE_IT_GOES_BACK: NoReplacePublication = NoReplacePublication {
-            rename: |dir, _, to, _| {
+            rename: |_, _, dir, to, _| {
                 dir.write(to, b"newer still")?;
                 Err(std::io::ErrorKind::AlreadyExists.into())
             },
@@ -5610,6 +5767,120 @@ mod tests {
         assert_eq!(detail_flag(&error, "pathsMayHaveChanged"), Some(true));
     }
 
+    /// Where no rename refuses a taken name, a move links the new name and then
+    /// removes the old one.
+    #[test]
+    fn a_move_without_a_no_replace_rename_goes_through_a_link() {
+        let root = scratch_dir("fs-move-by-link");
+        let [from, to] = ["from", "to"].map(|name| root.join("nested").join(name));
+        fs::create_dir(root.join("nested")).unwrap();
+        for (label, policy) in write_policies(&root) {
+            let to = to.with_file_name(format!("to-{label}"));
+            let move_by_link = || {
+                move_no_overwrite_bound_with_hooks(
+                    &policy,
+                    &from,
+                    &to,
+                    None,
+                    &RECORDED_BY_LINK,
+                    || {},
+                    || {},
+                )
+            };
+            fs::write(&from, b"content").unwrap();
+            let hash = move_by_link().unwrap_or_else(|error| panic!("{label}: {error:?}"));
+            assert_eq!(hash, sha256_hex(b"content"), "{label}");
+            assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+            assert!(!from.exists(), "{label}");
+
+            fs::write(&from, b"second").unwrap();
+            let error = move_by_link().expect_err("a taken name is never replaced");
+            assert_eq!(detail_flag(&error, "alreadyExists"), Some(true), "{label}");
+            assert_eq!(fs::read(&from).unwrap(), b"second", "{label}");
+            assert_eq!(fs::read(&to).unwrap(), b"content", "{label}");
+        }
+    }
+
+    /// Another writer's file has the old name by then, and must stay.
+    #[test]
+    fn a_move_that_cannot_remove_the_old_name_says_so() {
+        let save_before_the_link: fn(&Path) = |from| {
+            fs::remove_file(from).unwrap();
+            fs::write(from, b"another writer").unwrap();
+        };
+        for (label, publication, before_commit, moved) in [
+            (
+                "after the link",
+                RECORDED_BY_LINK_THAT_STAYS,
+                (|_| {}) as fn(&Path),
+                b"content".as_slice(),
+            ),
+            (
+                "before the link",
+                RECORDED_BY_LINK,
+                save_before_the_link,
+                b"another writer",
+            ),
+        ] {
+            let root = scratch_dir("fs-move-both-names");
+            let [from, to] = ["from", "to"].map(|name| root.join(name));
+            fs::write(&from, b"content").unwrap();
+
+            let error = move_no_overwrite_bound_with_hooks(
+                &unrestricted(),
+                &from,
+                &to,
+                None,
+                &publication,
+                || before_commit(&from),
+                || {},
+            )
+            .unwrap_err();
+
+            let expected = move_both_names_error(&from, &to);
+            assert_eq!(error.message, expected.message, "{label}");
+            assert_eq!(detail_flag(&error, "pathsMayHaveChanged"), Some(true));
+            assert_eq!(fs::read(&to).unwrap(), moved, "{label}");
+            assert_eq!(fs::read(&from).unwrap(), b"another writer", "{label}");
+        }
+    }
+
+    /// On a Windows drive in WSL the new name cannot be opened while a handle
+    /// from before the rename is open, and the check that follows would fail.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replacement_closes_its_temporary_before_the_rename() {
+        let root = scratch_dir("fs-replacement-closed");
+        let destination = root.join("destination");
+        for (label, policy) in write_policies(&root) {
+            fs::write(&destination, b"before").unwrap();
+            with_write_parent(&policy, &destination, |dir, leaf| {
+                write_replacement_in_with_hook(
+                    dir,
+                    leaf,
+                    &destination,
+                    &temporary_name()?,
+                    Replacement {
+                        bytes: Payload::Bytes(b"after"),
+                        mode: None,
+                        destination: Destination::Holding(&sha256_hex(b"before")),
+                        reread: Reread::for_policy(&policy),
+                    },
+                    |phase, _| {
+                        if phase == ReplacementHookPhase::Published {
+                            let open = fs::read_dir("/proc/self/fd").unwrap().any(|fd| {
+                                fs::read_link(fd.unwrap().path())
+                                    .is_ok_and(|target| target == *destination)
+                            });
+                            assert!(!open, "{label} policy: the renamed file is still open");
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        }
+    }
+
     fn put_back_in(root: &Path, publication: &NoReplacePublication) -> std::io::Result<()> {
         let path = root.join("file");
         with_write_parent(&unrestricted(), &path, |dir, leaf| {
@@ -5632,11 +5903,11 @@ mod tests {
         let path = root.join("file");
         let policy = copy_fallback_policy(&root);
         let by_link = NoReplacePublication {
-            rename: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            rename: |_, _, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
             ..NATIVE_NO_REPLACE
         };
         let by_exclusive_create = NoReplacePublication {
-            link: |_, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            link: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
             ..by_link
         };
         for (label, publication) in [
@@ -5699,7 +5970,6 @@ mod tests {
                 with_write_parent(&policy, &path, |dir, leaf| {
                     write_exclusive_in(dir, leaf, &path, create_error, write_content)
                 })
-                .map(|_| ())
                 .expect_err("the content write fails")
             };
 
