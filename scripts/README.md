@@ -641,23 +641,10 @@ readiness observations and output settlement also have explicit bounds. Existing
 and measurement deadlines remain unchanged.
 
 Both startup scripts accept `--warmups`, `--output` and Linux `--resources`. Receipts retain
-warmups and failures, binary hashes and checkout identity. `--output` enables synced per-attempt JSONL events and atomic checkpoints; `--journal` selects a separate event path. The study driver enables both so an outer timeout preserves earlier samples. Resource observations distinguish sampled
+warmups and failures, binary hashes and checkout identity. `--output` enables synced per-attempt JSONL events and atomic checkpoints; `--journal` selects a separate event path. An outer timeout then leaves the earlier samples in place. Resource observations distinguish sampled
 process-tree RSS/CPU from single-process peak RSS and preserve unavailable data as null. HTTP startup
 also matches the isolated child state before accepting readiness. Run under a process supervisor when
 qualifying cleanup for a complete study.
-
-`rust-costs.ts` prints a fixed baseline schedule by default. `--execute --out <fresh-directory>` runs
-three empty-target releases per Rust artifact, ten no-op runtime builds and ten version-restamp builds,
-with eight jobs and the unchanged shipping profile. `--attribution` qualifies symbol attribution by
-matching code-section hashes. `--startup-hub <compiled-hub>` adds the three startup modes using two
-warmups and twenty measured attempts each. The driver retains raw failed attempts and checks allocated
-disk use between attempts. Run on an idle host after building and qualifying the harness; see
-[`runtime-metrics.md`](../docs/reference/runtime-metrics.md#requalifying-the-current-baseline) for
-cache, disk, resource and artifact-source limits. These are repeated baseline workloads; the driver
-selects no optimization candidate. Executable batches reject inherited compiler/profile/cache/output
-selectors and seal ancestor/Cargo-home configuration slots. `RUSTC_BOOTSTRAP` and `RUSTC_STAGE` must be
-unset; empty values are also rejected. Unsupported includes and external build
-configuration are refused; receipts contain paths and hashes rather than configuration values.
 
 `grep.ts` drives `fs.grep` on the real runtime binary, one fresh child (and `MANGO_HOME`) per
 sample so peak RSS (`VmHWM`, Linux) belongs to that scenario alone. Each sample times only the

@@ -617,56 +617,11 @@ frontend values, not aggregate workspace coverage.
 - Hub startup: `bun run scripts/bench/startup.ts .mango/out/linux-x64/mangostudio --runs 15`
   (add `--warm` for a restart) against binaries built with and without the flags.
 
-## Requalifying the current baseline
+## Measuring readiness again
 
 The figures above describe their recorded revisions. They do not qualify a later dependency graph,
-compiler or artifact. Keep the shipping profile unchanged when measuring a new baseline; there is no
-optimization candidate in the following schedule.
-
-```bash
-# Read-only schedule: no compilation or startup trial.
-bun scripts/bench/rust-costs.ts
-# Run only on an otherwise idle host, from a clean committed checkout.
-bun scripts/bench/rust-costs.ts --execute --out /tmp/rust-cost-receipts \
-  --attribution --startup-hub /path/to/current/compiled/mangostudio
-```
-
-The fixed build workload is three empty-target releases for each of the runtime and launcher,
-followed by ten runtime no-op builds and ten version-restamp builds. No-op and restamp are separate
-workloads, not an optimization comparison. Builds use eight jobs, the locked default-feature graph
-and the explicit `x86_64-unknown-linux-gnu` target. Targets stay inside this worktree on ext4. Registry,
-toolchain and OS page caches remain populated. A fresh receipt directory prevents overwriting failed
-attempts. Disk allocation is checked between attempts against a 40 GiB target/artifact budget, with
-a three-hour batch deadline; keep additional disk headroom for an individual build.
-
-Executable batches reject Cargo build/cache/profile environment selectors, target linker/rustflags
-selectors and direct compiler/output/incremental overrides.
-`RUSTC_BOOTSTRAP` and `RUSTC_STAGE` must be unset. Empty values are also rejected because build scripts
-use their presence when selecting feature probes. The input seal covers both Cargo config
-filename slots in every ancestor directory and Cargo home, including absent and shadowed files.
-Extensionless `config` takes precedence over `config.toml`. Active external configs may contain only
-registry/network/credential settings; includes and compiler/profile/output overrides are refused.
-Receipts retain paths and hashes, not config values. These rules apply to new batches; preserved
-studies keep their original source identities and admission rules.
-
-Receipts include the source head and Rust/Cargo input seal, toolchain, all-target dependency tree,
-stable default/all-feature metadata and the excluded fuzz graph. Every accepted build must exit
-successfully with a settled process tree and unchanged inputs. No-op builds require no new compiler
-artifact and an unchanged executable hash. Restamps require no rebuilt compiler unit, an unchanged unstamped binary, the expected
-version on the stamped copy, a changed stamped-executable hash and unchanged library hashes. Only the runtime has a restamp workload: the harness writes the version into a copy of cargo's output with `scripts/lib/runtime-stamp.ts`, because the release version is no longer a compile input. The launcher uses Cargo package metadata and has no restamp workload. The downloader launcher is never executed for identity: its version comes from the sealed Cargo package metadata, so inspection cannot install a hub or read the user’s runtime state. All attempts and raw logs remain available if a later attempt
-fails. GNU-time elapsed seconds (10 ms print resolution), final user/system CPU and maximum individual-process RSS are separate from the
-sampled process-tree RSS/CPU observations.
-
-`--attribution` builds a separate unstripped host artifact for `cargo bloat`. Symbol attribution is
-qualified only when its `.text` SHA-256 equals the measured stripped artifact's `.text` SHA-256. A
-mismatch stays explicitly unqualified. The host GNU baseline does not attribute a different Zig-built
-distribution binary, even if both came from the same source. Artifact receipts retain file bytes,
-section bytes, ELF metadata and both file/code hashes.
-
-With `--startup-hub`, the driver also runs the existing protocol and HTTP startup scripts under its
-process supervisor: two labeled warmups and twenty measured attempts for runtime hello plus first
-health response, hub with a fresh database, and hub with a retained migrated database. The hub binary
-must have its own current-source build receipt. Standalone commands are also available:
+compiler or artifact. The driver of the controlled study below, `scripts/bench/rust-costs.ts`, was
+removed after the study; commit `6204eefd9` still has it. The startup scripts it used are maintained:
 
 ```bash
 bun scripts/bench/runtime-handshake.ts /path/to/runtime --runs 20 --warmups 2 \
@@ -677,7 +632,7 @@ bun scripts/bench/startup.ts /path/to/hub --runs 20 --warmups 2 --warm \
   --resources --json --output hub-migrated-readiness.json
 ```
 
-Startup scripts retain warmups, successes and failures and stop the batch on failure. With `--output`, they sync a start/finish JSONL journal (override with `--journal`) and atomically checkpoint completed attempts, so an outer timeout preserves earlier samples and identifies the interrupted attempt. The driver always enables these paths. Without an output/journal path, standalone JSON appears only on normal completion. They isolate
+Startup scripts retain warmups, successes and failures and stop the batch on failure. With `--output`, they sync a start/finish JSONL journal (override with `--journal`) and atomically checkpoint completed attempts, so an outer timeout preserves earlier samples and identifies the interrupted attempt. Without an output/journal path, standalone JSON appears only on normal completion. They isolate
 `HOME`, `USERPROFILE` and application state; HTTP readiness also requires this child's persisted pid,
 port and fresh start time. `--resources` uses Linux procfs, records the sampling interval, CPU ticks,
 page units and cleanup census, and leaves missing observations unavailable. Resource frames are bounded by the actual readiness timestamp, not the later census completion; a sample with no pre-readiness observations stays unqualified with null metrics. RSS is the largest
@@ -690,22 +645,6 @@ Resource errors, missing terminal observations or remaining identities leave cle
 retain the private home, even when the separate native child scope is empty. A sample with no
 pre-readiness observations remains a cost failure; successful empty terminal evidence still permits
 normal cleanup.
-
-The build driver handles SIGINT/SIGTERM by canceling the active supervised command, settling its
-verified process scope, journaling the interrupted attempt and stopping the batch. External hard
-timeouts still need an outer process supervisor: SIGKILL cannot run cleanup inside the killed process.
-Overlapping abort and deadline stops share the admitted cleanup operation, and terminal reporting
-waits for it while retaining both stop causes.
-
-The locked metadata commands use an explicit machine-stdout limit of 8 MiB per UTF-8 line, with a
-16 MiB hard ceiling. This preserves complete compact Cargo JSON without changing the default text
-reporter or stderr bounds. Exceeding the selected bound remains a command error; raw stdout is retained.
-
-The first admission attempt at `5e267450` produced valid Cargo metadata with 329 packages and
-1,691,503 raw bytes, but the generic 1 MiB text-reporting guard rejected that line after Cargo exited
-successfully. The batch stopped before any build, warmup or readiness attempt. No timing or resource
-sample was accepted, and all later workloads remained unperformed. The failed admission is retained;
-a subsequent study uses a new label and must pass its own source, correctness and cleanup gates.
 
 ## Controlled Rust baseline, 2026-10-23
 

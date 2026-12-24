@@ -19,8 +19,6 @@ const ALLOWED_FILES: Readonly<Record<string, string>> = {
     'also removes the directories that the benchmark keeps on failure',
   'scripts/tests/startup-benchmark.unit.test.ts':
     'also removes the directories that the benchmark keeps on failure',
-  'scripts/tests/rust-cost-driver-cancellation.unit.test.ts':
-    'removes a directory only after the process family in it has settled',
 };
 
 const CREATES_DIRECTORY = /\bmkdtemp(?:Sync)?\(/;
