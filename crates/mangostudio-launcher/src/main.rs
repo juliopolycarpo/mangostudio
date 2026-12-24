@@ -1145,11 +1145,32 @@ fn run_binary(binary: &Path) -> Result<(), String> {
 
 #[cfg(windows)]
 fn run_binary(binary: &Path) -> Result<(), String> {
+    leave_interrupts_to_the_binary();
     let status = launcher_command(binary)
         .args(env::args_os().skip(1))
         .status()
         .map_err(|error| format!("cannot run {}: {error}", binary.display()))?;
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Keeps this process alive through Ctrl+C and Ctrl+Break, which the console sends to the binary
+/// as well: the binary decides how to stop, and its exit code is still forwarded.
+///
+/// A handler function, not the `NULL` handler: children inherit that one, and the binary would
+/// then ignore Ctrl+C too. Closing the console still ends this process.
+#[cfg(windows)]
+#[allow(unsafe_code)] // One documented FFI call: std has no way to register a console handler.
+fn leave_interrupts_to_the_binary() {
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
+
+    unsafe extern "system" fn claim_interrupt(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT)
+    }
+    // SAFETY: the handler is a plain function that lives as long as the process and touches no
+    // state. A refused registration leaves the default handling, so the result is not needed.
+    unsafe { SetConsoleCtrlHandler(Some(claim_interrupt), 1) };
 }
 
 // Fakes shared with the process-level tests in `tests/`. Declared here rather
