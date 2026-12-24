@@ -60,6 +60,30 @@ describe('AppearanceSettings', () => {
     expect(compactBtn.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('keeps the themes chosen for Auto when another one is chosen under Manual', () => {
+    render(<AppearanceSettings />);
+    // A tile's accessible name starts with its code sample, so it is found by its end.
+    const button = (label: string) => screen.getByRole('button', { name: new RegExp(`${label}$`) });
+    const press = (label: string) => fireEvent.click(button(label));
+    const pressed = (label: string) => button(label).getAttribute('aria-pressed');
+
+    press('GitHub Dark Dimmed');
+    press('Manual');
+    // Manual starts from the dark theme until it has a choice of its own.
+    expect(pressed('GitHub Dark Dimmed')).toBe('true');
+    press('GitHub Light');
+    expect(pressed('GitHub Light')).toBe('true');
+
+    press('match app theme\\)');
+    expect(
+      pressed('GitHub Dark Dimmed'),
+      '(dark theme under Auto): expected the earlier choice still selected'
+    ).toBe('true');
+
+    press('Manual');
+    expect(pressed('GitHub Light')).toBe('true');
+  });
+
   it('all three theme options are enabled', () => {
     render(<AppearanceSettings />);
     const darkBtn = screen.getByRole('button', { name: /^dark$/i });
@@ -122,7 +146,21 @@ describe('useTheme hook', () => {
     expect(result.current.resolvedCodeTheme).toBe('github-light');
   });
 
-  it('manual mode uses darkTheme regardless of app theme', () => {
+  it('manual mode uses manualTheme, and leaves the dark theme to auto mode', () => {
+    const { result } = renderHook(() => useTheme());
+    const codeTheme = {
+      darkTheme: 'one-dark-pro',
+      lightTheme: 'one-light',
+      manualTheme: 'github-light',
+    } as const;
+    act(() => result.current.setConfig({ codeTheme: { ...codeTheme, mode: 'manual' } }));
+    expect(result.current.resolvedCodeTheme).toBe('github-light');
+
+    act(() => result.current.setConfig({ codeTheme: { ...codeTheme, mode: 'auto' } }));
+    expect(result.current.resolvedCodeTheme).toBe('one-dark-pro');
+  });
+
+  it('manual mode uses darkTheme for a config stored before manualTheme existed', () => {
     const { result } = renderHook(() => useTheme());
     act(() => {
       result.current.setConfig({

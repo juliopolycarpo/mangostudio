@@ -16,10 +16,20 @@ const SYSTEM_DARK_QUERY = '(prefers-color-scheme: dark)';
 
 export interface CodeThemeConfig {
   mode: 'manual' | 'auto';
-  /** Theme used in manual mode, or dark preference in auto mode. */
+  /** Dark preference in auto mode. */
   darkTheme: CodeThemeId;
   /** Light preference in auto mode. */
   lightTheme: CodeThemeId;
+  /**
+   * Theme used in manual mode. Absent until one is chosen there, and in configs
+   * stored when manual mode wrote `darkTheme`, which is then the answer.
+   */
+  manualTheme?: CodeThemeId;
+}
+
+/** The theme manual mode uses. */
+export function manualCodeTheme(config: CodeThemeConfig): CodeThemeId {
+  return config.manualTheme ?? config.darkTheme;
 }
 
 export interface ThemeConfig {
@@ -99,7 +109,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 
   const resolvedCodeTheme = useMemo<CodeThemeId>(() => {
-    if (config.codeTheme.mode === 'manual') return config.codeTheme.darkTheme;
+    if (config.codeTheme.mode === 'manual') return manualCodeTheme(config.codeTheme);
     return resolvedTheme === 'dark' ? config.codeTheme.darkTheme : config.codeTheme.lightTheme;
   }, [config.codeTheme, resolvedTheme]);
 
