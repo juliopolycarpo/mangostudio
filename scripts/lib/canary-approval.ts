@@ -78,6 +78,14 @@ interface Candidate {
   readonly size: number;
 }
 const LIMIT = 64 * 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long before a commit's first CI run a canary run that approved it can have been created.
+ * GitHub lets a run be re-run for 30 days, and a re-run whose source job never succeeded selects
+ * the newest source, so a run may approve a commit up to 30 days younger than itself. The other
+ * 5 days cover the time that re-run spends queued and building before its approval job.
+ */
+export const CANARY_RERUN_WINDOW_DAYS = 35;
 
 /**
  * Recover the original version approval before considering the current CI bytes.
@@ -239,6 +247,33 @@ async function recoverRelease(
   return { ...recovered, origin: 'release', approvalPayload: payload };
 }
 
+/**
+ * The oldest creation time of a canary run that can hold an approval of `source`. It starts at the
+ * commit's first main push CI run and not at the selected one, which can be a later run of the
+ * same commit, and it does not depend on today's date, so recovering an old source still finds it.
+ */
+async function approvalRunsSince(
+  source: CanarySource,
+  deps: CanaryApprovalDependencies
+): Promise<string> {
+  const runs = (
+    await deps.github.list(
+      `repos/${source.repository}/actions/workflows/${source.workflowId}/runs?branch=main&event=push&head_sha=${source.sourceSha}&per_page=100`,
+      'workflow_runs'
+    )
+  ).map((run) => requireJsonRecord(run, 'source CI run'));
+  if (!runs.some((run) => run.id === source.runId))
+    throw new Error(
+      `Invalid source CI runs: expected run ${source.runId} for ${source.sourceSha}; received ${JSON.stringify(runs.map((run) => run.id))}`
+    );
+  const first = Math.min(
+    ...runs.map((run) => parseGitHubTimestamp(run.created_at, 'source CI run created_at'))
+  );
+  return new Date(first - CANARY_RERUN_WINDOW_DAYS * DAY_MS)
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
 async function recoverActions(
   source: CanarySource,
   version: string,
@@ -256,8 +291,10 @@ async function recoverActions(
   const workflowId = requirePositiveSafeInteger(workflow.id, 'canary workflow ID');
   if (workflow.path !== '.github/workflows/canary.yml' || workflow.state !== 'active')
     throw new Error('Invalid approval workflow: expected active canary.yml');
+  // Each listed run costs a jobs request, so the listing stops where no approval can exist.
+  const since = await approvalRunsSince(source, deps);
   const runs = await deps.github.list(
-    `${base}/actions/workflows/${workflowId}/runs?branch=main&per_page=100`,
+    `${base}/actions/workflows/${workflowId}/runs?branch=main&per_page=100&created=>=${since}`,
     'workflow_runs'
   );
   const candidates: Candidate[] = [];
