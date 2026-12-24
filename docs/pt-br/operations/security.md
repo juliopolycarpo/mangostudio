@@ -20,7 +20,7 @@ Apenas o commit mais recente da branch `main` recebe correções de segurança. 
 - Autenticação baseada em sessão com cookies HTTP-only.
 - Sessões são lidas do banco em toda request protegida da API por `requireAuth`, então uma sessão revogada é recusada na request seguinte.
 - Quando uma sessão é revogada ou expira, o hub fecha os sockets e event streams que ela abriu. Uma troca de senha com `revokeOtherSessions` encerra todas as sessões, inclusive a de quem trocou, que recebe uma nova na resposta.
-- Senhas dos usuários usam o hash scrypt padrão do Better Auth. A versão 1.7.10 fixada no lockfile delega ao `@better-auth/utils` 0.5.0; `apps/api/src/auth.ts` não configura overrides de hash ou verificação de senha.
+- Senhas dos usuários usam o hash scrypt padrão do Better Auth. `apps/api/src/auth.ts` não configura overrides de hash ou verificação de senha.
 
 ### Quem Pode Criar Uma Conta
 
