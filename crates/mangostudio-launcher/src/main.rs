@@ -763,12 +763,15 @@ fn tidy_leftovers(version: &str, platform: Option<&str>, install_root: &Path, in
 /// working install away just to ask would put the only good copy at risk on
 /// every repair attempt.
 ///
-/// On Windows a running hub holds its files open without delete sharing, and a
-/// directory with such a file inside cannot be renamed; opening each binary
-/// with no sharing at all fails the same way. The check is partial: it opens
-/// only the two binaries, while a directory rename is also blocked by any
-/// other open handle in the tree and by a process whose working directory is
-/// inside it. Then the check passes, the archive downloads and the swap fails.
+/// Windows refuses to rename a directory while a process has a file in it open,
+/// however the file is shared, and opening the file with no sharing at all fails
+/// in the same case. A running hub is not one: Windows closes its handle on an
+/// executable once the image is mapped, so both the open and the rename succeed
+/// and the repair goes ahead. What the check finds is a scanner, a copy or an
+/// upload reading a binary. It is partial: it opens only the two binaries, while
+/// an open handle on anything else in the tree, or a process whose working
+/// directory is inside it, also blocks the rename.
+/// Then the check passes, the archive downloads and the swap fails.
 /// Nothing is lost that way: the verified staging tree is kept and the next
 /// start adopts it. On Unix a rename is not blocked by a running executable,
 /// so there is nothing to ask and the swap itself reports any refusal.
@@ -974,10 +977,12 @@ fn sync_directory(_directory: &Path) {}
 /// Put the verified `staging` tree at `install_dir`. The tree being replaced,
 /// if any, is one this launcher judged unfit to leave in place, so it is moved
 /// to a trash directory and deleted after the new one is in, rather than
-/// deleted first: on Windows the move fails cleanly while a hub holds its
-/// files, where a recursive delete would half-empty the directory the hub runs
-/// from, and a crash between the two renames leaves a verified staging tree
-/// for the next start to adopt.
+/// deleted first: on Windows the move works while a hub runs from the
+/// directory, and fails cleanly while a process has a file in it open, where a
+/// recursive delete would half-empty the directory the hub runs from. A crash
+/// between the two renames leaves a verified staging tree for the next start to
+/// adopt. The executable of a running hub cannot be deleted on Windows, so its
+/// trash directory stays until a start after that hub has exited.
 fn replace_install(
     release: &Release<'_>,
     install_root: &Path,
@@ -2527,8 +2532,8 @@ mod tests {
     // --- replacing a tree ---
 
     /// Puts the install in a state where moving its directory aside fails.
-    /// On Windows that is what a running hub does, simulated with an exclusive
-    /// handle on the binary: renaming a directory with an open file inside
+    /// On Windows that is what a process reading the binary does, simulated with
+    /// an open handle on it: renaming a directory with an open file inside
     /// fails there, and Windows renames a directory over a plain file happily,
     /// so a file in the way would not block anything. Elsewhere a regular
     /// file at the move-aside path blocks it (a directory cannot replace a
@@ -2970,6 +2975,70 @@ mod tests {
             mode & 0o111,
             0o111,
             "expected the new binary to be executable"
+        );
+    }
+
+    /// The Windows counterpart, with a real executable: only one that Windows
+    /// has mapped shows how a running image behaves.
+    #[cfg(windows)]
+    #[test]
+    fn a_reinstall_leaves_a_running_hub_process_alive() {
+        let fixture = InstallFixture::new();
+        fixture.publish("second build");
+        fixture.lay_down_complete_install("replaced by a real executable");
+        let system_root = env::var_os("SystemRoot").expect("expected SystemRoot to be set");
+        let ping = Path::new(&system_root).join("System32").join("PING.EXE");
+        fs::copy(&ping, fixture.binary_path()).expect("expected a copy of ping.exe");
+        let record =
+            record_text(&fixture.install_dir(), TEST_PLATFORM).expect("expected a new record");
+        fs::write(fixture.install_dir().join(INSTALL_RECORD), record)
+            .expect("expected the record file");
+        let mut running_hub = Command::new(fixture.binary_path())
+            .args(["-n", "120", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("expected the installed binary to start");
+        fixture.damage_sibling();
+        assert_eq!(
+            inspect_install(&fixture.install_dir(), Some(TEST_PLATFORM)),
+            InstallState::Startable
+        );
+
+        let outcome = fixture.start();
+        let leftovers = fixture.leftover_scratch();
+        let still_running = running_hub
+            .try_wait()
+            .expect("expected to poll the running hub")
+            .is_none();
+        let _ = running_hub.kill();
+        let _ = running_hub.wait();
+
+        assert_eq!(outcome, Ok(InstallStart::Installed));
+        assert!(
+            still_running,
+            "expected the hub started from the old tree to survive the reinstall | received an exit"
+        );
+        assert_eq!(fixture.installed_binary_body(), "second build");
+        assert!(
+            matches!(leftovers.as_slice(), [name] if name.starts_with(&scratch_prefix("trash", fixture.version))),
+            "expected the running executable to keep one trash directory | received {leftovers:?}"
+        );
+
+        // Windows can release the image a moment after the process is gone.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !fixture.leftover_scratch().is_empty() && Instant::now() < deadline {
+            tidy_leftovers(
+                fixture.version,
+                Some(TEST_PLATFORM),
+                &fixture.root.0,
+                &fixture.install_dir(),
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            fixture.leftover_scratch(),
+            Vec::<String>::new(),
+            "expected a start after the hub exited to remove the trash directory"
         );
     }
 
