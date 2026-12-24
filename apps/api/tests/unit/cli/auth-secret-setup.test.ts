@@ -6,7 +6,11 @@ import {
   type AuthSecretStorageTarget,
   ensureServeAuthSecret,
 } from '../../../src/cli/auth-secret-setup';
-import { loadConfigForTest, resetConfig } from '../../../src/lib/config';
+import {
+  loadConfigForTest,
+  PUBLISHED_EXAMPLE_AUTH_SECRET,
+  resetConfig,
+} from '../../../src/lib/config';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TMP_DIR = join('/tmp', `mango-auth-secret-setup-test-${process.pid}`);
@@ -67,6 +71,20 @@ describe('ensureServeAuthSecret', () => {
 
     expect(asked).toBe(false);
     expect(existsSync(ENV_PATH)).toBe(false);
+  });
+
+  it('refuses the published example secret, says how to replace it, and leaves the file alone', async () => {
+    const example = `[auth]\nsecret = " ${PUBLISHED_EXAMPLE_AUTH_SECRET} "\n`;
+    writeFileSync(CONFIG_PATH, example);
+    loadConfigForTest({
+      auth: { secret: ` ${PUBLISHED_EXAMPLE_AUTH_SECRET} `, url: '' },
+      configFilePath: CONFIG_PATH,
+    });
+
+    const result = ensureServeAuthSecret(makeDeps('toml'));
+
+    await expect(result).rejects.toThrow(/openssl rand -base64 32.*config\.toml/s);
+    expect(readFileSync(CONFIG_PATH, 'utf8')).toBe(example);
   });
 
   it('rejects a configured secret that is too short', async () => {

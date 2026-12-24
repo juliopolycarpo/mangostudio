@@ -225,6 +225,13 @@ const DEFAULT_CONFIG: Omit<MangoConfig, 'corsOrigins' | 'configFilePath'> = {
 export const AUTH_SECRET_MIN_LENGTH = 32;
 
 /**
+ * The auth secret `.mango/config.toml.example` and `.mango/.env.example` carried
+ * until it was removed. It is long enough to pass the length check, and hubs set
+ * up by copying those files still have it.
+ */
+export const PUBLISHED_EXAMPLE_AUTH_SECRET = 'your-secret-key-here-min-32-chars';
+
+/**
  * Parses a boolean-ish env/TOML string. Accepts `1`, `true`, `yes`, `on`
  * (case-insensitive) as true; everything else is false.
  * // Usage: parseBooleanFlag('true') // → true
@@ -501,6 +508,13 @@ export function getAuthSecretValidationMessage(secret: string): string | null {
   const trimmed = secret.trim();
   if (!trimmed) {
     return `BETTER_AUTH_SECRET is required and must be at least ${AUTH_SECRET_MIN_LENGTH} characters.`;
+  }
+  if (trimmed === PUBLISHED_EXAMPLE_AUTH_SECRET) {
+    return (
+      'BETTER_AUTH_SECRET is the placeholder from the MangoStudio example config, which everyone can read. ' +
+      'Replace it with a random value of your own, such as the output of `openssl rand -base64 32`, ' +
+      'or delete it and run mangostudio serve in a terminal to generate one. Everyone then has to sign in again.'
+    );
   }
   if (trimmed.length < AUTH_SECRET_MIN_LENGTH) {
     return `BETTER_AUTH_SECRET must be at least ${AUTH_SECRET_MIN_LENGTH} characters.`;

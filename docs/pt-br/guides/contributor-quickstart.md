@@ -21,9 +21,25 @@ Configuração local opcional:
 
 ```bash
 mkdir -p ~/.mango
-cp .mango/config.toml.example ~/.mango/config.toml
-cp .mango/.env.example ~/.mango/.env
+# -n preserva uma configuração que você já tenha
+cp -n .mango/config.toml.example ~/.mango/config.toml
+cp -n .mango/.env.example ~/.mango/.env
 ```
+
+No PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.mango" | Out-Null
+if (-not (Test-Path "$HOME\.mango\config.toml")) {
+  Copy-Item .mango\config.toml.example "$HOME\.mango\config.toml"
+}
+if (-not (Test-Path "$HOME\.mango\.env")) {
+  Copy-Item .mango\.env.example "$HOME\.mango\.env"
+}
+```
+
+O exemplo não traz um auth secret. `bun run dev` gera um na primeira vez que você o executa em um
+terminal e pergunta onde guardá-lo.
 
 ## 2. Rodar A Aplicação
 

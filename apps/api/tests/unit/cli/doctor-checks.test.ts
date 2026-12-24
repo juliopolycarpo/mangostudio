@@ -13,6 +13,7 @@ import {
   checkSshClient,
   type FsProbe,
 } from '../../../src/cli/doctor-checks';
+import { AUTH_SECRET_MIN_LENGTH, PUBLISHED_EXAMPLE_AUTH_SECRET } from '../../../src/lib/config';
 import type { ServerState } from '../../../src/lib/server-state';
 import { makeMangoConfig } from '../../support/mango-config-fixture';
 
@@ -122,6 +123,15 @@ describe('checkAuthSecret', () => {
 
     expect(result.status).toBe('fail');
     expect(result.detail).toContain('at least 32 characters');
+  });
+
+  it('fails for the published example secret, long enough as it is', () => {
+    const secret = PUBLISHED_EXAMPLE_AUTH_SECRET;
+    const result = checkAuthSecret(makeMangoConfig({ auth: { secret, url: '' } }));
+
+    expect(secret.length).toBeGreaterThanOrEqual(AUTH_SECRET_MIN_LENGTH);
+    expect(result.status).toBe('fail');
+    expect(result.detail).toContain('the placeholder from the MangoStudio example config');
   });
 
   it('passes for a sufficiently long secret', () => {

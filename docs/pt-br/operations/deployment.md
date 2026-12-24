@@ -196,7 +196,8 @@ dir = "/var/lib/mangostudio/images"
 dir = "/var/lib/mangostudio/agents"
 
 [auth]
-secret = "your-64-char-random-secret"
+# A saída de: openssl rand -base64 32
+secret = "<segredo aleatório>"
 url = "https://your-domain.com"
 ```
 

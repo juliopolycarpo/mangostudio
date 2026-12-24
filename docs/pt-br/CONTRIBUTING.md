@@ -27,10 +27,13 @@ bun install
 
 # Copie e configure
 mkdir -p ~/.mango
-cp .mango/config.toml.example ~/.mango/config.toml
-cp .mango/.env.example ~/.mango/.env
+# -n preserva uma configuração que você já tenha
+cp -n .mango/config.toml.example ~/.mango/config.toml
+cp -n .mango/.env.example ~/.mango/.env
 # Edite ~/.mango/.env e adicione suas chaves de API
 ```
+
+O [quickstart de contribuição](./guides/contributor-quickstart.md) traz os mesmos passos para PowerShell.
 
 ## Fluxo de Desenvolvimento
 
