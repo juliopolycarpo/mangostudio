@@ -896,30 +896,58 @@ function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailur
 
 # --- Actions -------------------------------------------------------------
 
+# Move the checked scratch copy to "<install root>\<version>", as the Cargo
+# launcher's replace_install does: the tree in the way is renamed aside and
+# deleted only once the new one is in. Deleting it first took
+# mangostudio-runtime.exe from a running hub and then stopped at the locked
+# mangostudio.exe. NTFS renames a directory with a running exe in it (checked
+# on Windows 11), but refuses while a process has it as its working directory
+# or holds another file in it open; that fails here with nothing changed.
+#
+# The smoke check ran on the scratch copy, so the version lock is held only for
+# this swap. The finally block also covers Ctrl-C, which skips a catch: during
+# the lock wait (up to an hour) or between the two renames.
+function Install-VersionTree([string]$InstallRoot, [string]$Version, [string]$TempInstall) {
+  $installDir = Join-Path $InstallRoot $Version
+  # A .rollback- name, so that -Prune sweeps a copy that could not be deleted.
+  $replacedName = ".rollback-$Version-$PID"
+  $replacedDir = Join-Path $InstallRoot $replacedName
+  $versionLock = $null
+  $installed = $false
+  try {
+    $versionLock = Enter-VersionLock $InstallRoot $Version
+    try {
+      if (Test-Path -LiteralPath $installDir) {
+        Rename-Item -LiteralPath $installDir -NewName $replacedName -ErrorAction Stop
+      }
+      Rename-Item -LiteralPath $TempInstall -NewName $Version -ErrorAction Stop
+    } catch {
+      Fail "cannot replace ${installDir}: $($_.Exception.Message) Stop MangoStudio, close whatever uses that directory and run the installer again."
+    }
+    $installed = $true
+  } finally {
+    if (-not $installed) {
+      if ((Test-Path -LiteralPath $replacedDir) -and -not (Test-Path -LiteralPath $installDir)) {
+        Rename-Item -LiteralPath $replacedDir -NewName $Version -ErrorAction Continue
+      }
+      Remove-Item -LiteralPath $TempInstall -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Exit-VersionLock $versionLock
+  }
+
+  if (Test-Path -LiteralPath $replacedDir) {
+    Remove-Item -LiteralPath $replacedDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $replacedDir) {
+      Write-Host "The replaced copy is still in use and stays in $replacedDir; -Prune removes it after MangoStudio restarts."
+    }
+  }
+}
+
 function Complete-Install([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, [string]$ArchivePath, [string]$InstallVersion, [string]$SourceKind, [string]$SourceSha) {
   $installDir = Join-Path $InstallRoot $InstallVersion
   $tempInstall = Expand-InstallArchive $ArchivePath $InstallVersion $InstallRoot
   Test-SmokeOrFail $tempInstall $InstallVersion $true
-
-  # The smoke check ran on the scratch copy, so the lock is held only for the
-  # swap itself: no launcher or second installer can move a tree in between
-  # the Remove-Item and the Move-Item. The scratch copy is removed by the
-  # finally block when the swap never started: a holder that outlasts the
-  # timeout, or Ctrl-C during the wait (which can last an hour), leaves the
-  # installed tree alone and takes the scratch copy with it.
-  $versionLock = $null
-  $swapStarted = $false
-  try {
-    $versionLock = Enter-VersionLock $InstallRoot $InstallVersion
-    $swapStarted = $true
-    if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
-    Move-Item $tempInstall $installDir
-  } finally {
-    Exit-VersionLock $versionLock
-    if (-not $swapStarted) {
-      Remove-Item $tempInstall -Recurse -Force -ErrorAction SilentlyContinue
-    }
-  }
+  Install-VersionTree $InstallRoot $InstallVersion $tempInstall
 
   $oldVersion = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
 

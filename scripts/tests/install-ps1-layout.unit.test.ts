@@ -41,6 +41,8 @@ import { FIXTURE_DIR_PREFIX, sweepFixtureUserPath } from './support/windows-user
 
 const INSTALL_PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const POWERSHELL = Bun.which('powershell.exe');
+/** Every PowerShell of this host, for the cases where Windows PowerShell 5.1 and PowerShell 7 differ. */
+const POWERSHELLS = ['powershell.exe', 'pwsh.exe'].filter((name) => Bun.which(name) !== null);
 const WINDOWS_BINARY = process.env.MANGOSTUDIO_TEST_WINDOWS_BINARY;
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -179,7 +181,12 @@ function psArg(value: string): string {
   return /^-[A-Za-z]/.test(value) ? value : psQuote(value);
 }
 
-function run(scriptPath: string, args: string[], env: Record<string, string>): RunResult {
+function run(
+  scriptPath: string,
+  args: string[],
+  env: Record<string, string>,
+  powershell: string | null = POWERSHELL
+): RunResult {
   const assignments = Object.entries(env)
     .map(([key, value]) => `$env:${key} = ${psQuote(value)}`)
     .join('; ');
@@ -187,7 +194,7 @@ function run(scriptPath: string, args: string[], env: Record<string, string>): R
   const command =
     `${assignments ? `${assignments}; ` : ''}& ${psQuote(scriptPath)} ${argString}`.trim();
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -498,9 +505,13 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
  * functions without the side effects of a full install (the script guards
  * `Invoke-Main` on `$MyInvocation.InvocationName`).
  */
-function runDotSourced(scriptPath: string, script: string): RunResult {
+function runDotSourced(
+  scriptPath: string,
+  script: string,
+  powershell: string | null = POWERSHELL
+): RunResult {
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -1605,6 +1616,106 @@ describe('install.ps1 npm tarball extraction', () => {
     },
     90000
   );
+});
+
+describe('install.ps1 reinstall over an installed version', () => {
+  // The smoke check needs a real hub and Add-UserPath writes the registry: named fakes for both.
+  const FAKE_SMOKE_CHECK =
+    'function Test-SmokeOrFail([string]$Dir, [string]$Expected, [bool]$RemoveOnFailure) { }';
+  const FAKE_ADD_USER_PATH = 'function Add-UserPath([string]$BinDir) { return $false }';
+  // Fails the rename that moves the checked scratch copy in, and only that one.
+  const FAKE_RENAME_ITEM_REFUSING_THE_NEW_COPY = `function Rename-Item {
+    [CmdletBinding()] param([string]$LiteralPath, [string]$NewName)
+    if ((Split-Path $LiteralPath -Leaf).StartsWith('.install-')) { throw 'fake Rename-Item refused the new copy' }
+    Microsoft.PowerShell.Management\\Rename-Item -LiteralPath $LiteralPath -NewName $NewName
+  }`;
+
+  /**
+   * An installed 0.1.0 and the PowerShell that installs it again from a zip. The installed hub is a
+   * copy of ping.exe, so a case can keep it running; the new one is a text file.
+   */
+  function reinstall() {
+    const l = layout();
+    craftInstalledState(l, '0.1.0');
+    const installed = join(l.rootLinux, '0.1.0');
+    copyFileSync(systemExecutable('ping.exe'), join(installed, 'mangostudio.exe'));
+    writeFileSync(join(installed, 'mangostudio-runtime.exe'), 'old runtime');
+    const stage = join(l.linuxDir, 'stage');
+    mkdirSync(stage);
+    writeFileSync(join(stage, 'mangostudio.exe'), 'new hub');
+    const archive = buildZipMember(
+      join(stage, 'mangostudio.exe'),
+      join(l.linuxDir, 'mangostudio-0.1.0-windows-x64.zip')
+    );
+    const script = [
+      FAKE_SMOKE_CHECK,
+      FAKE_ADD_USER_PATH,
+      // The message goes to stdout: PowerShell 7 wraps an uncaught one at the console width.
+      `try { Complete-Install ${psQuote(l.root)} ${psQuote(l.bin)} 'installer' ${psQuote(archive)} '0.1.0' 'local-archive' '' } catch { Write-Host "install failed: $($_.Exception.Message)" }`,
+    ].join('; ');
+    return { ...l, installed, script };
+  }
+
+  /** `script` while the installed hub runs with `workingDirectory`; reports whether it survived. */
+  function withRunningHub(l: Layout, workingDirectory: string, script: string): string {
+    return [
+      `$hub = Start-Process ${psQuote(`${l.root}\\0.1.0\\mangostudio.exe`)} -ArgumentList '-n', '120', '127.0.0.1' -WorkingDirectory ${psQuote(workingDirectory)} -WindowStyle Hidden -PassThru`,
+      `try { Start-Sleep -Milliseconds 500; ${script} } finally { Write-Host "hub running=$(-not $hub.HasExited)"; Stop-Process -Id $hub.Id -Force; $hub.WaitForExit() }`,
+    ].join('; ');
+  }
+
+  function expectOldInstallIntact(l: Layout, installed: string): void {
+    const files = existsSync(installed) ? readdirSync(installed).sort() : [];
+    expect(files).toEqual(['mangostudio-runtime.exe', 'mangostudio.exe']);
+    const scratch = readdirSync(l.rootLinux).filter((name) => /^\.(install|rollback)-/.test(name));
+    expect(scratch, 'expected no scratch copy left in the root').toEqual([]);
+  }
+
+  for (const powershell of POWERSHELLS) {
+    test(`replaces the version of a running hub and keeps the locked copy aside (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(l.scriptPath, withRunningHub(l, l.root, script), powershell);
+
+      expect(result.stdout, result.stderr).not.toContain('install failed');
+      expect(result.stdout).toContain('hub running=True');
+      expect(readFileSync(join(installed, 'mangostudio.exe'), 'utf8')).toBe('new hub');
+      expect(result.stdout).toContain('The replaced copy is still in use');
+
+      const pruned = run(l.scriptPath, ['-Prune'], l.env, powershell);
+
+      expect(pruned.exitCode, JSON.stringify(pruned)).toBe(0);
+      expect(readdirSync(l.rootLinux).filter((name) => name.startsWith('.rollback-'))).toEqual([]);
+    }, 90000);
+
+    test(`leaves the install as it was when Windows refuses to move it (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      // A process whose working directory is the version directory pins that directory.
+      const result = runDotSourced(
+        l.scriptPath,
+        withRunningHub(l, `${l.root}\\0.1.0`, script),
+        powershell
+      );
+
+      expect(result.stdout).toContain('hub running=True');
+      expectOldInstallIntact(l, installed);
+      expect(result.stdout, result.stderr).toContain('install failed: cannot replace');
+    }, 90000);
+
+    test(`puts the old version back when the new one cannot move in (${powershell})`, () => {
+      const { installed, script, ...l } = reinstall();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        `${FAKE_RENAME_ITEM_REFUSING_THE_NEW_COPY}; ${script}`,
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain('refused the new copy');
+      expectOldInstallIntact(l, installed);
+    }, 90000);
+  }
 });
 
 // The Cargo launcher serializes installs of one version on an exclusive lock on
