@@ -41,6 +41,8 @@ import { FIXTURE_DIR_PREFIX, sweepFixtureUserPath } from './support/windows-user
 
 const INSTALL_PS1 = join(import.meta.dir, '..', 'install', 'install.ps1');
 const POWERSHELL = Bun.which('powershell.exe');
+/** Every PowerShell of this host, for the cases where Windows PowerShell 5.1 and PowerShell 7 differ. */
+const POWERSHELLS = ['powershell.exe', 'pwsh.exe'].filter((name) => Bun.which(name) !== null);
 const WINDOWS_BINARY = process.env.MANGOSTUDIO_TEST_WINDOWS_BINARY;
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -179,7 +181,12 @@ function psArg(value: string): string {
   return /^-[A-Za-z]/.test(value) ? value : psQuote(value);
 }
 
-function run(scriptPath: string, args: string[], env: Record<string, string>): RunResult {
+function run(
+  scriptPath: string,
+  args: string[],
+  env: Record<string, string>,
+  powershell: string | null = POWERSHELL
+): RunResult {
   const assignments = Object.entries(env)
     .map(([key, value]) => `$env:${key} = ${psQuote(value)}`)
     .join('; ');
@@ -187,7 +194,7 @@ function run(scriptPath: string, args: string[], env: Record<string, string>): R
   const command =
     `${assignments ? `${assignments}; ` : ''}& ${psQuote(scriptPath)} ${argString}`.trim();
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
@@ -372,6 +379,52 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     }
   );
 
+  for (const powershell of POWERSHELLS) {
+    test(`a prune changes nothing in install-origin.json but prunePending (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', {
+        previousVersion: '0.1.0',
+        extra: {
+          binDir: 'C:\\Users\\Jos\u00e9\\bin',
+          futureField: { label: '\u674e', at: '2026-02-03T04:05:06Z' },
+        },
+      });
+      const before = originRecord(l.rootLinux);
+      const save = (remaining: string) =>
+        runDotSourced(l.scriptPath, `Save-PruneRecord ${psQuote(l.root)} ${remaining}`, powershell);
+
+      const withLeftover = save("@('0.0.9')");
+
+      expect(withLeftover.exitCode, JSON.stringify(withLeftover)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual({ ...before, prunePending: ['0.0.9'] });
+
+      const clean = save('@()');
+
+      expect(clean.exitCode, JSON.stringify(clean)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual(before);
+    }, 30000);
+
+    test(`an install records an ISO 8601 date whatever the user's calendar is (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+
+      // Thai uses the Buddhist calendar: 2026 is 2569 there.
+      const result = runDotSourced(
+        l.scriptPath,
+        `[System.Threading.Thread]::CurrentThread.CurrentCulture = 'th-TH'; Save-OriginRecord -InstallRoot ${psQuote(l.root)} -OriginKind 'installer' -NewVersion '0.3.0' -OldVersion '0.2.0' -SourceKind '' -SourceSha '' -BinDir ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const installedAt = String(originRecord(l.rootLinux).installedAt);
+      const ageMinutes = (Date.now() - Date.parse(installedAt)) / 60_000;
+      expect(
+        Math.abs(ageMinutes),
+        `expected installedAt within minutes of now | received: ${installedAt}`
+      ).toBeLessThan(10);
+    }, 30000);
+  }
+
   test.skipIf(!POWERSHELL)('-Rollback fails clearly when there is no previous version', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
@@ -498,9 +551,13 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
  * functions without the side effects of a full install (the script guards
  * `Invoke-Main` on `$MyInvocation.InvocationName`).
  */
-function runDotSourced(scriptPath: string, script: string): RunResult {
+function runDotSourced(
+  scriptPath: string,
+  script: string,
+  powershell: string | null = POWERSHELL
+): RunResult {
   return sh([
-    POWERSHELL as string,
+    powershell as string,
     '-NoProfile',
     '-ExecutionPolicy',
     'Bypass',
