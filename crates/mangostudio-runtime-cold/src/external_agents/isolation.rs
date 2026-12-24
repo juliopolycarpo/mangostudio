@@ -336,14 +336,11 @@ fn stat_identity(path: &Path) -> Option<(u64, u64)> {
 /// reuse; Unix, where the attestation matters most, has no such gap.
 fn realpath(path: &Path) -> Option<String> {
     let resolved = std::fs::canonicalize(path).ok()?;
-    Some(strip_verbatim_prefix(&resolved.to_string_lossy()))
-}
-
-fn strip_verbatim_prefix(path: &str) -> String {
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{share}");
-    }
-    path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    let resolved = resolved.to_string_lossy();
+    Some(
+        mangostudio_runtime_core::verbatim_path::simplify_verbatim(&resolved)
+            .unwrap_or_else(|| resolved.into_owned()),
+    )
 }
 
 /// Vendor directories (defaults under `home`, then relocations) and their sign-in entries, each
@@ -729,16 +726,6 @@ mod tests {
             "key must not equal the published fingerprint"
         );
         assert_eq!(host_local_digest_key(&absent_home(), &host_secret()), None);
-    }
-
-    #[test]
-    fn strips_the_windows_verbatim_prefix() {
-        assert_eq!(strip_verbatim_prefix(r"\\?\C:\Users\ada"), r"C:\Users\ada");
-        assert_eq!(
-            strip_verbatim_prefix(r"\\?\UNC\server\share"),
-            r"\\server\share"
-        );
-        assert_eq!(strip_verbatim_prefix("/home/ada"), "/home/ada");
     }
 
     #[test]
