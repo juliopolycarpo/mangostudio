@@ -6,6 +6,10 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde::Deserialize;
 
+/// What Git and GitHub CLI both need to run and to reach a server.
+///
+/// Nothing here may name a command or another repository: `GIT_SSH_COMMAND`, `GIT_ASKPASS`,
+/// `GIT_PROXY_COMMAND`, `GIT_CONFIG_COUNT`, `GIT_DIR` and `GIT_WORK_TREE` stay out.
 const COMMON: &[&str] = &[
     "PATH",
     "HOME",
@@ -19,6 +23,16 @@ const COMMON: &[&str] = &[
     "TEMP",
     "XDG_CONFIG_HOME",
     "SSH_AUTH_SOCK",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
 ];
 const GIT: &[&str] = &[
     "GIT_CONFIG_GLOBAL",
@@ -26,20 +40,16 @@ const GIT: &[&str] = &[
     "PROGRAMDATA",
     "GNUPGHOME",
     "GPG_TTY",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_PROXY_SSL_CAINFO",
+    // Credential helpers: the libsecret ones find the session bus at `$XDG_RUNTIME_DIR/bus`, and
+    // `git credential-cache` keeps its socket under `XDG_CACHE_HOME`. `DBUS_SESSION_BUS_ADDRESS`
+    // stays out: libdbus runs the program that a `unixexec:` address names.
+    "XDG_RUNTIME_DIR",
+    "XDG_CACHE_HOME",
 ];
-const GH: &[&str] = &[
-    "APPDATA",
-    "GH_CONFIG_DIR",
-    "GH_HOST",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-];
+const GH: &[&str] = &["APPDATA", "GH_CONFIG_DIR", "GH_HOST"];
 
 /// Exact-name shell overrides. An explicit deny always wins.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -286,6 +296,80 @@ mod tests {
         assert_eq!(git_env["GIT_CONFIG_GLOBAL"], "/home/.gitconfig");
         assert_eq!(git_env["GIT_CONFIG_NOSYSTEM"], "1");
         assert!(!gh(&source).contains_key("GIT_CONFIG_NOSYSTEM"));
+    }
+
+    #[test]
+    fn git_and_gh_get_the_same_proxy_and_certificates() {
+        let network = [
+            "ALL_PROXY",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "NO_PROXY",
+            "SSL_CERT_DIR",
+            "SSL_CERT_FILE",
+            "all_proxy",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+        ];
+        let source: BTreeMap<String, String> = network
+            .into_iter()
+            .map(|name| (name.to_owned(), format!("value of {name}")))
+            .collect();
+        for (program, env) in [("git", git(&source)), ("gh", gh(&source))] {
+            let received: Vec<_> = env
+                .iter()
+                .filter(|(name, value)| source.get(*name) == Some(value))
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert_eq!(received, network, "network variables {program} receives");
+        }
+    }
+
+    #[test]
+    fn git_gets_credential_helper_locations_but_nothing_that_runs_a_command_or_moves_the_repository()
+     {
+        let kept = [
+            "GIT_PROXY_SSL_CAINFO",
+            "GIT_SSL_CAINFO",
+            "GIT_SSL_CAPATH",
+            "XDG_CACHE_HOME",
+            "XDG_RUNTIME_DIR",
+        ];
+        let withheld = [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_ASKPASS",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_EDITOR",
+            "GIT_EXEC_PATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_INDEX_FILE",
+            "GIT_NAMESPACE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PAGER",
+            "GIT_PROXY_COMMAND",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_SSL_NO_VERIFY",
+            "GIT_WORK_TREE",
+            "SSH_ASKPASS",
+        ];
+        let source: BTreeMap<String, String> = kept
+            .into_iter()
+            .chain(withheld)
+            .map(|name| (name.to_owned(), "host value".to_owned()))
+            .collect();
+        let git_env = git(&source);
+        let received: Vec<_> = git_env
+            .iter()
+            .filter(|(_, value)| *value == "host value")
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(received, kept, "host variables git receives");
     }
 
     #[test]
