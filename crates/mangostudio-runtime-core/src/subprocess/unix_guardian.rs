@@ -1452,7 +1452,11 @@ unsafe fn target_main(fds: GuardianFds, spec: &ExecSpec) -> ! {
         {
             exec_failed_and_exit(fds.exec_error_write, unsafe { errno_raw() });
         }
-    } else if unsafe { libc::setpgid(0, 0) } != 0 {
+    } else if unsafe { libc::setsid() } < 0 {
+        // A session of its own rather than only a process group: `mangostudio serve` in a terminal
+        // hands that terminal down to the runtime, and a child still in its session can open
+        // `/dev/tty`, ask a question nobody sees there, and stop until its time limit. The target
+        // leads a process group either way, so every signal to `-target_pgid` reaches it as before.
         exec_failed_and_exit(fds.exec_error_write, unsafe { errno_raw() });
     }
     if !unsafe { write_status_raw(fds.target_ready_write, libc::getpid()) } {

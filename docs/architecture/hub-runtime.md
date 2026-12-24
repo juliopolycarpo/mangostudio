@@ -742,7 +742,8 @@ Lifecycle:
 
 Known gap: Windows has no POSIX signals, so killing a runtime there terminates the runtime
 itself but not shell children it already spawned. The runtime's own termination path reaps
-those in the normal case — a shell command runs in a process group of its own and the group is
+those in the normal case — on POSIX every child leads a session of its own, without the terminal
+the hub was started from, so a prompt on `/dev/tty` fails at once; its process group is
 killed on timeout or abort, `taskkill /T` doing the same job on Windows (bounded, then the
 direct child) — and stops reading the pipes either way, so a descendant that survives the kill
 cannot hold the call open. On Linux, descendants that left the group (`setsid` / `setpgid`)
