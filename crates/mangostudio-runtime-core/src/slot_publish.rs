@@ -364,7 +364,9 @@ pub fn restore_slot_current(slot_dir: &Path, previous: Option<&str>) -> io::Resu
 /// Keeps the active and previous immutable versions, removing older versions and abandoned stages.
 ///
 /// Call while holding the slot update lock, after the pointer and config both commit. Individual
-/// deletion failures are harmless: the next publication tries again.
+/// deletion failures are harmless: the next publication tries again. Only a directory that holds
+/// a runtime binary counts as a version: a serving runtime keeps others in the slot, such as
+/// `external-agents`, whose name would pass [`validate_slot_version`].
 ///
 /// ```no_run
 /// use std::path::Path;
@@ -396,7 +398,7 @@ pub fn prune_slot_versions(
         if meta.file_type().is_dir()
             && name != current
             && Some(name) != previous
-            && validate_slot_version(name).is_ok()
+            && fs::symlink_metadata(path.join(binary_name())).is_ok()
         {
             let _ = fs::remove_dir_all(path);
         }
@@ -684,6 +686,33 @@ mod prune_tests {
             !stale.exists(),
             "expected the version two releases back pruned | received: {} present",
             stale.display()
+        );
+    }
+
+    /// Regression: `external-agents`, where a runtime starts its agent probes, reads as a version
+    /// name, so an update deleted it under a runtime that was still serving from the slot.
+    #[test]
+    fn pruning_keeps_a_directory_that_holds_no_runtime_binary() {
+        let dir = scratch_dir("slot-prune-foreign");
+        let source = dir.join("source");
+        fs::write(&source, b"runtime").unwrap();
+        for version in ["0.9.0", "1.0.0"] {
+            publish_slot_binary(&dir, version, &source).unwrap();
+        }
+        fs::create_dir_all(dir.join("external-agents/probe")).unwrap();
+
+        prune_slot_versions(&dir, "1.0.0", None).unwrap();
+
+        let left =
+            ["external-agents/probe", "1.0.0", "0.9.0"].map(|name| (name, dir.join(name).exists()));
+        assert_eq!(
+            left,
+            [
+                ("external-agents/probe", true),
+                ("1.0.0", true),
+                ("0.9.0", false)
+            ],
+            "expected only the unused version pruned | received the left (directory, present) list"
         );
     }
 }
