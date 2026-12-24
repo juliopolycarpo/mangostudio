@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use super::paths::{ResourceKind, node_basename, node_dirname, resolve_through_existing_ancestor};
 use crate::hex::hex;
 use crate::lossy_utf8::lossy_string_from_bytes;
+use crate::runtime_home::atomic::{RenameRetryPolicy, StdRename, rename_with_retry};
 
 /// Why a copy is being made. Only a fault fixture reads it: the TypeScript
 /// writer's `copyTree` takes the same tag so a test can fail staging without
@@ -90,7 +91,7 @@ impl MutationFs for NativeMutationFs {
     }
 
     fn rename(&self, source: &Path, destination: &Path) -> io::Result<()> {
-        fs::rename(source, destination)
+        rename_past_hold(source, destination)
     }
 
     fn remove_all(&self, path: &Path) -> io::Result<()> {
@@ -272,6 +273,17 @@ pub(crate) fn random_suffix() -> String {
     hex(&bytes)
 }
 
+/// `rename` that waits out a file held open on Windows: a skill directory moves right after its
+/// files were written, which is when a virus scanner reads them.
+fn rename_past_hold(source: &Path, destination: &Path) -> io::Result<()> {
+    rename_with_retry(
+        &StdRename,
+        source,
+        destination,
+        &RenameRetryPolicy::default(),
+    )
+}
+
 /// `writeLibraryFileAtomic`. Library file resources are often symlinked
 /// into a dotfiles repository, so the write resolves the link and replaces
 /// its *target*; the general `fs.write-file` writer refuses symlinks for
@@ -287,7 +299,7 @@ pub(crate) fn write_library_file_atomic(path: &str, contents: &[u8]) -> io::Resu
     ));
     let outcome = write_temp_file(&temp, contents, mode).and_then(|()| {
         restore_mode(&temp, mode)?;
-        fs::rename(&temp, &target)
+        rename_past_hold(&temp, Path::new(&target))
     });
     if outcome.is_err() {
         let _ = fs::remove_file(&temp);
@@ -465,6 +477,48 @@ mod tests {
                 & 0o777,
             0o444
         );
+    }
+
+    /// The hold never ends here, so the time until the refusal shows the retries, whatever the
+    /// load of the machine.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_waits_for_a_file_held_open_before_it_gives_up() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use std::time::Instant;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+
+        let scratch = crate::test_support::scratch_dir("library-held-file");
+        let staged = scratch.join("staged");
+        fs::create_dir_all(&staged).unwrap();
+        let held = staged.join("SKILL.md");
+        fs::write(&held, "old").unwrap();
+        let _reader = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(&held)
+            .unwrap();
+        let policy = RenameRetryPolicy::default();
+        let shortest_wait = policy.backoff * (policy.attempts - 1);
+
+        let started = Instant::now();
+        let moved = NativeMutationFs.rename(&staged, &scratch.join("installed"));
+        let move_took = started.elapsed();
+        let started = Instant::now();
+        let written = NativeMutationFs.write_file_atomic(held.to_str().unwrap(), b"new");
+        let write_took = started.elapsed();
+
+        for (operation, outcome, took) in [
+            ("move of the directory", moved, move_took),
+            ("write over the file", written, write_took),
+        ] {
+            assert!(
+                outcome.is_err() && took >= shortest_wait,
+                "expected the {operation} to retry for {shortest_wait:?} and then fail | \
+                 received: {outcome:?} after {took:?}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&held).unwrap(), "old");
     }
 
     #[test]
