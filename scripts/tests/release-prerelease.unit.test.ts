@@ -280,27 +280,52 @@ type SimulatedResult = 'success' | 'failure' | 'skipped';
 interface ChannelJob {
   needs?: string | string[];
   if?: string;
-  steps?: Array<{ env?: Record<string, string>; with?: Record<string, string> }>;
+  steps?: Array<{
+    id?: string;
+    if?: string;
+    run?: string;
+    env?: Record<string, string>;
+    with?: Record<string, string>;
+  }>;
 }
 
 // A deliberately bounded Actions simulation: dependencies and the three actual
 // channel expressions come from YAML. Builds/publish actions are receipts only;
-// the classification gate runs its real shell script with no network commands.
+// the classification gate and npm's newer-release check run their real shell scripts
+// with no network commands. `published` is the repository's stable releases while
+// 0.2.0 is released.
 function simulateReleaseChannels(
   prepare: SimulatedResult,
-  prerelease?: string
+  prerelease?: string,
+  published: readonly string[] = []
 ): { validation: SimulatedResult; publications: string[] } {
   const workflow = Bun.YAML.parse(releaseWorkflow) as { jobs: Record<string, ChannelJob> };
   const results = new Map<string, SimulatedResult>([['prepare', prepare]]);
   const publications: string[] = [];
   const output = prerelease ?? '';
+  // A step that was skipped or did not run leaves its outputs empty.
+  let newer = '';
   const compare = (expression: string): boolean => {
-    const match = /^needs\.prepare\.outputs\.prerelease (==|!=) '([^']*)'$/.exec(expression);
+    const match =
+      /^(needs\.prepare\.outputs\.prerelease|steps\.current\.outputs\.newer) (==|!=) '([^']*)'$/.exec(
+        expression
+      );
     if (!match) throw new Error(`Unsupported channel condition: ${expression}`);
     // GitHub string equality ignores case. The real shell validation must
     // reject TRUE/False before this comparison can select a publishing job.
-    const equal = output.toLowerCase() === match[2].toLowerCase();
-    return match[1] === '==' ? equal : !equal;
+    const value = match[1].startsWith('needs.') ? output : newer;
+    const equal = value.toLowerCase() === match[3].toLowerCase();
+    return match[2] === '==' ? equal : !equal;
+  };
+  // `a && 'x' || b && 'y' || 'z'`: the value of the first condition that holds, else the last.
+  const choose = (expression: string): string => {
+    const body = /^\$\{\{ (.*) \}\}$/.exec(expression)?.[1] ?? '';
+    for (const term of body.split(' || ')) {
+      const choice = /^(?:(.+) && )?'([^']*)'$/.exec(term);
+      if (!choice) throw new Error(`Unsupported npm dist-tag expression: ${expression}`);
+      if (choice[1] === undefined || compare(choice[1])) return choice[2];
+    }
+    throw new Error(`npm dist-tag expression without a default: ${expression}`);
   };
   const run = (id: string): SimulatedResult => {
     const previous = results.get(id);
@@ -327,10 +352,19 @@ function simulateReleaseChannels(
         });
         result = gate.exitCode === 0 ? 'success' : 'failure';
       } else if (id === 'npm-publish') {
+        const check = job.steps?.find((step) => step.id === 'current');
+        if (check?.run && (!check.if || compare(check.if))) {
+          const dir = makeDir('release-npm-');
+          const step = runStepScript(check.run, {
+            dir,
+            env: { VERSION: '0.2.0', GH_TOKEN: 'fake' },
+            bin: { gh: fakeReleasesGh(published) },
+          });
+          expect(step.exitCode, step.output).toBe(0);
+          newer = /^newer=(.*)$/m.exec(readFileSync(join(dir, 'github-output'), 'utf8'))?.[1] ?? '';
+        }
         const expression = job.steps?.find((step) => step.with?.['dist-tag'])?.with?.['dist-tag'];
-        const choice = /^\$\{\{ (.*?) && '([^']*)' \|\| '([^']*)' \}\}$/.exec(expression ?? '');
-        if (!choice) throw new Error(`Unsupported npm dist-tag expression: ${expression}`);
-        publications.push(`npm:${(compare(choice[1]) ? choice[2] : choice[3]) || 'latest'}`);
+        publications.push(`npm:${choose(expression ?? '') || 'latest'}`);
       } else if (['github-release', 'docker', 'homebrew', 'scoop'].includes(id)) {
         publications.push(id);
       }
@@ -357,6 +391,17 @@ describe('all publishing channel decisions share the validated output boundary',
       validation: 'success',
       publications: [...expected],
     });
+  });
+
+  test('npm publishes 0.2.0 as superseded once 0.2.1 is out, and as latest until then', () => {
+    const npmTag = (prerelease: string, published: readonly string[]) =>
+      simulateReleaseChannels('success', prerelease, published).publications.find((publication) =>
+        publication.startsWith('npm:')
+      );
+
+    expect(npmTag('false', ['v0.2.0', 'v0.2.1'])).toBe('npm:superseded');
+    expect(npmTag('false', ['v0.1.1', 'v0.2.0'])).toBe('npm:latest');
+    expect(npmTag('true', ['v0.2.0', 'v0.2.1'])).toBe('npm:next');
   });
 
   test.each([

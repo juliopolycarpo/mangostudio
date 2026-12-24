@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Guard for the names that mean "the current stable version": GitHub's Latest
-# marker, the floating GHCR tags, the Homebrew formula and the Scoop manifest.
+# marker, npm's `latest`, the floating GHCR tags, the Homebrew formula and the
+# Scoop manifest.
 # Re-running a failed job of an old release must not move them back.
 # Source this file, then call
 #   newer="$(newer_stable_release <version>)"

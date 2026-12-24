@@ -568,6 +568,17 @@ jobs:
           runtime-profile: shipping
           verify-attestation: "true"
 
+      - id: current
+        name: Check that no newer stable release is out
+        if: needs.prepare.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          source scripts/release/newer-stable-release.sh
+          newer="$(newer_stable_release "$VERSION")"
+          echo "newer=${newer}" >> "$GITHUB_OUTPUT"
+
       - id: publish
         name: Publish to npm
         uses: $/.github/actions/publish-npm-distribution
@@ -575,8 +586,10 @@ jobs:
           # A stable release publishes as `latest` (the empty default), which is
           # the tag `npm install -g mangostudio` reads. A pre-release publishes
           # under `next` instead, so it is installable by name without moving
-          # `latest` off the last stable version.
-          dist-tag: ${{ needs.prepare.outputs.prerelease == 'true' && 'next' || '' }}
+          # `latest` off the last stable version. So does a stable release that
+          # a newer one has overtaken, under `superseded`: npm refuses to
+          # publish it without an explicit tag.
+          dist-tag: ${{ needs.prepare.outputs.prerelease == 'true' && 'next' || steps.current.outputs.newer != '' && 'superseded' || '' }}
           allow-legacy-token: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_legacy_npm_token }}
           node-auth-token: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_legacy_npm_token && secrets.NPM_TOKEN || '' }}
           node-version: "22.23.4"

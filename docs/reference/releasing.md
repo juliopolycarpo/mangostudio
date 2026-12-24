@@ -120,7 +120,10 @@ A stable tag moves Latest, the floating GHCR tags, the formula and the manifest 
 while no newer stable release is out. Each job asks GitHub right before it publishes
 (`scripts/release/newer-stable-release.sh`). A backport, or a re-run of a failed
 `v0.2.0` job after `v0.2.1` shipped, leaves them where they are and logs a notice, and
-`verify-homebrew` is skipped. The npm `latest` dist-tag has no such check.
+`verify-homebrew` is skipped. npm needs a dist-tag for every publish and refuses an
+implicit `latest` below the highest published version, so `npm-publish` publishes such
+a release under `superseded`. `latest` does not move, and `verify-release` still finds
+the release because it installs the exact version.
 
 A stable release that is the newest sends no `make_latest` at all, and the REST API
 defaults that to `true` for a newly published release. `gh`'s own `--latest` help

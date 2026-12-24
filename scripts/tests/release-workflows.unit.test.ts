@@ -162,13 +162,16 @@ describe('release workflow binary gate', () => {
     expect(release).toContain('allow_legacy_npm_token');
     expect(release).not.toMatch(/^ {10}node-auth-token: \$\{\{ secrets\.NPM_TOKEN \}\}/m);
     // A stable release must publish as `latest` — the tag every installer reads
-    // — so the release job's dist-tag is allowed exactly one value besides the
-    // empty default, and only for a pre-release. Asserted as the whole
+    // — so the release job's dist-tag is allowed two values besides the empty
+    // default: one for a pre-release, one for a stable release that a newer one
+    // has overtaken. Asserted as the whole
     // expression rather than as "no dist-tag at all": the empty branch is what
     // keeps `latest` on the stable version, and a condition that silently
     // inverted would divert every stable release to `next`.
     const prereleaseOutput = '$' + '{{ needs.prepare.outputs.prerelease';
-    expect(release).toContain(`dist-tag: ${prereleaseOutput} == 'true' && 'next' || '' }}`);
+    expect(release).toContain(
+      `dist-tag: ${prereleaseOutput} == 'true' && 'next' || steps.current.outputs.newer != '' && 'superseded' || '' }}`
+    );
     // The count is what the replaced `not.toMatch(/^ {10}dist-tag:/m)` used to
     // carry: asserting only that the conditional expression is present would let
     // a second, unconditional `dist-tag:` be added elsewhere in the workflow.
