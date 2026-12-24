@@ -261,9 +261,14 @@ O que o launcher define, além do home:
   reais (um valor exportado vence), então mover o home não esconde o toolchain nem faz o Bun
   baixar o cache de novo. `MANGOSTUDIO_RUNTIME_BINARY` e toda outra variável herdada passam
   intactas.
-- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que não existe, então a política
-  de assinatura, a identidade e o `core.hooksPath` de quem desenvolve nunca chegam aos
-  repositórios de fixture que os testes montam. Uma fixture que monta o próprio `env` para o
+- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que o launcher escreve dentro do
+  home. Ela contém apenas `gc.auto=0`, `maintenance.auto=false` e `core.fsmonitor=false`, então o
+  Git nunca deixa um processo destacado segurando um repositório de fixture depois de uma
+  requisição, e a política de assinatura, a identidade e o `core.hooksPath` de quem desenvolve
+  nunca chegam aos repositórios de fixture que os testes montam. O launcher mantém a configuração
+  de sistema ligada (sem `GIT_CONFIG_NOSYSTEM`): o Git do runtime não recebe essa variável, e os
+  testes de paridade precisam que o Git iniciado pelo teste e o iniciado pelo runtime leiam a
+  mesma configuração. Uma fixture que monta o próprio `env` para o
   `git` deve repassá-la (`tests/support/git-fixture-env.ts`); do contrário o Git volta ao
   `~/.gitconfig` real. `initFixtureRepository` e `runFixtureGit` (`tests/support/git-repository.ts`)
   já fazem isso e também fixam no repositório a identidade, a assinatura, os hooks e o fim de
