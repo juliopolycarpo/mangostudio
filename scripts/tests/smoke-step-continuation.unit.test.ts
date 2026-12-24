@@ -1,19 +1,17 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import {
   parseSmokeWorkflow,
   type SmokeJob,
@@ -39,10 +37,7 @@ const WORKFLOW_RUN_TIMEOUT_MS = 120_000;
 /** Stands in for the home the launcher records, which marks the pairing script's second pass. */
 const FIXTURE_REAL_HOME = '/home/fixture';
 
-const scratchRoots: string[] = [];
-afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 interface CommandEvent {
   readonly command: string;
@@ -55,14 +50,12 @@ interface CommandEvent {
 }
 
 function stageWorkflowRun(seededOutputPlatforms: readonly string[] = []) {
-  const root = mkdtempSync(join(tmpdir(), 'mango-smoke-workflow-'));
-  scratchRoots.push(root);
+  const root = makeScratchDir('mango-smoke-workflow-');
   const fakeBin = join(root, 'fake-bin');
   const stateDir = join(root, 'containers');
   mkdirSync(fakeBin);
   mkdirSync(stateDir);
-  const runnerTemp = mkdtempSync(join(tmpdir(), 'mango-smoke-runner-'));
-  scratchRoots.push(runnerTemp);
+  const runnerTemp = makeScratchDir('mango-smoke-runner-');
   writeFileSync(join(root, '.bun-version'), 'canary\n');
   mkdirSync(join(root, 'apps', 'api'), { recursive: true });
   mkdirSync(join(root, 'scripts'));

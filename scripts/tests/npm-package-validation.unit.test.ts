@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { buildMainManifest, buildPlatformManifest, type NpmPlatform } from '../lib/npm-pack';
@@ -9,6 +8,7 @@ import {
   assertPlatformBuildAssets,
   assertPlatformPackageAssets,
 } from '../lib/npm-package-validation';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const LINUX_X64: NpmPlatform = {
   arch: 'linux-x64',
@@ -26,13 +26,8 @@ const WINDOWS_ARM64: NpmPlatform = {
   runtimeBinary: 'mangostudio-runtime.exe',
 };
 
-let tempDirs: string[] = [];
-
-const makeTempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-npm-pack-'));
-  tempDirs.push(dir);
-  return dir;
-};
+const makeScratchDir = useScratchDirs();
+const makeTempDir = (): string => makeScratchDir('mangostudio-npm-pack-');
 
 const writeJson = (filePath: string, value: Record<string, unknown>): void => {
   writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`);
@@ -53,14 +48,6 @@ const writeMainPackage = (packageDir: string): void => {
     buildMainManifest({ name: 'mangostudio' }, '1.2.3', [LINUX_X64])
   );
 };
-
-afterEach(() => {
-  for (const dir of tempDirs) {
-    rmSync(dir, { force: true, recursive: true });
-  }
-
-  tempDirs = [];
-});
 
 describe('assertPlatformBuildAssets', () => {
   test('rejects build output with a missing platform binary', () => {

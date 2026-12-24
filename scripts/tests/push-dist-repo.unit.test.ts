@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -15,19 +14,13 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const tempDirs: string[] = [];
 const commands = new FixtureCommands();
 const PUBLISH_TEST_TIMEOUT_MS = 3 * (FIXTURE_COMMAND_TIMEOUT_MS + FIXTURE_STOP_TIMEOUT_MS) + 5_000;
 const hostGitConfig = {
   global: process.env.GIT_CONFIG_GLOBAL,
   system: process.env.GIT_CONFIG_SYSTEM,
-};
-
-const makeTempDir = (): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-dist-repo-test-'));
-  tempDirs.push(dir);
-  return dir;
 };
 
 beforeEach(() => {
@@ -44,9 +37,11 @@ afterEach(async () => {
   else process.env.GIT_CONFIG_GLOBAL = hostGitConfig.global;
   if (hostGitConfig.system === undefined) delete process.env.GIT_CONFIG_SYSTEM;
   else process.env.GIT_CONFIG_SYSTEM = hostGitConfig.system;
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs.length = 0;
 });
+
+// After the hook that settles the commands: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
+const makeTempDir = (): string => makeScratchDir('mangostudio-dist-repo-test-');
 
 // Isolated git runner for fixture setup/assertions: no host or user config so
 // the test never inherits signing or hook policies from the machine.

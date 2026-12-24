@@ -1,16 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { assessDoctorReport } from '../ci/verify-distribution-doctor.mjs';
 import { ROOT_DIR } from '../lib/config';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const tempDirs: string[] = [];
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 const coreLabels = [
   'Home directory',
@@ -40,8 +37,7 @@ function report(failures: string[]) {
 }
 
 function runLane(failures: string[], overrides: Record<string, string> = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'nightly-npm-doctor-'));
-  tempDirs.push(dir);
+  const dir = makeScratchDir('nightly-npm-doctor-');
   const tools = join(dir, 'tools');
   mkdirSync(tools);
   writeFileSync(join(dir, 'report.json'), JSON.stringify(report(failures)));

@@ -1,15 +1,13 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
 import { runNativeCommand } from '../lib/native-bun-qualification-process';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratch: string[] = [];
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+
 class DiscardedMachineOutput extends Writable {
   override _write(_chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
     done();
@@ -29,8 +27,7 @@ class FakeMachineCommand {
 }
 describe('native command machine stdout', () => {
   it('rejects an invalid explicit limit before creating command logs or launching', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'native-machine-invalid-'));
-    scratch.push(root);
+    const root = makeScratchDir('native-machine-invalid-');
     const fixture = new FakeMachineCommand(1);
     await expect(
       runNativeCommand({
@@ -48,8 +45,7 @@ describe('native command machine stdout', () => {
   });
 
   it('keeps stderr under the default text bound when machine stdout is selected', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'native-machine-stderr-'));
-    scratch.push(root);
+    const root = makeScratchDir('native-machine-stderr-');
     const fixture = new FakeMachineCommand(2 * 2 ** 20, 'stderr');
     const result = await runNativeCommand({
       label: 'stderr-default',
@@ -72,8 +68,7 @@ describe('native command machine stdout', () => {
   });
 
   it('keeps default text rejection for oversized single-line output', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'native-default-output-'));
-    scratch.push(root);
+    const root = makeScratchDir('native-default-output-');
     const fixture = new FakeMachineCommand(2 * 2 ** 20);
     const result = await runNativeCommand({
       label: 'text-default',
@@ -94,8 +89,7 @@ describe('native command machine stdout', () => {
     ]);
   });
   it('captures complete oversized metadata only with an explicit bounded machine stdout limit', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'native-machine-output-'));
-    scratch.push(root);
+    const root = makeScratchDir('native-machine-output-');
     const fixture = new FakeMachineCommand(2 * 2 ** 20);
     const result = await runNativeCommand({
       label: 'metadata-bounded',
@@ -118,8 +112,7 @@ describe('native command machine stdout', () => {
     expect(parsed.workspace_members).toEqual(['fixture']);
   });
   it('retains a command error when machine stdout exceeds its explicit limit, even in one chunk', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'native-machine-limit-'));
-    scratch.push(root);
+    const root = makeScratchDir('native-machine-limit-');
     const fixture = new FakeMachineCommand(128);
     const result = await runNativeCommand({
       label: 'metadata-too-large',

@@ -10,7 +10,8 @@ import {
   resolveCanaryPromotionSource,
 } from '../lib/canary-promotion-source';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 import { ghFailure, ghServing, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 
@@ -395,7 +396,7 @@ test.each([
       expect(result.stderr.toString()).toContain(message);
     }
   } finally {
-    removeFakeCliDirectory(directory);
+    removeTreeWithRetry(directory);
   }
 });
 

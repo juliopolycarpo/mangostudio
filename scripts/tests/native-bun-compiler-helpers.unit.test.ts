@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -11,11 +10,9 @@ import {
   unattributedNativeCompilerHelpers,
   withoutUnownedCommandLines,
 } from '../lib/native-bun-qualification-process';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const temporary: string[] = [];
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
 
 class DiscardOutput extends Writable {
   override _write(_chunk: Buffer, _encoding: BufferEncoding, done: () => void): void {
@@ -79,8 +76,7 @@ class NewCompilerHelperCensus {
 }
 
 test('new unattributed compiler helper blocks a falsely empty command scope', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'native-compiler-guard-'));
-  temporary.push(dir);
+  const dir = makeScratchDir('native-compiler-guard-');
   const pidPath = join(dir, 'child.pid');
   const releasePath = join(dir, 'release');
   const census = new NewCompilerHelperCensus(pidPath, releasePath);

@@ -3,13 +3,11 @@ import {
   copyFileSync,
   cpSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { createTurboCheckCommand, createWorkspaceCycleCommand } from '../lib/check';
@@ -21,6 +19,7 @@ import {
   FIXTURE_STOP_TIMEOUT_MS,
   FixtureCommands,
 } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 import { hermeticTurboEnv, runTurbo, turboDryRun } from './support/turbo-run';
 import { createTypecheckFixture, type TypecheckFixture } from './support/typecheck-fixture';
 
@@ -327,18 +326,15 @@ describe('lint cache and required cycle scans', () => {
 });
 
 describe('source scan pass stamps', () => {
+  const makeScratchDir = useScratchDirs();
+
   // `CI` unset so the stamps are on whatever runs this file. Turbo's cache lives
   // outside the fixture: a cache written under it during a scan is an untracked
   // JSON file the scan's key sees, and the pass is then correctly not recorded.
-  const turboCaches: string[] = [];
   const localEnv = () => {
-    const cache = mkdtempSync(join(tmpdir(), 'mango-check-stamp-turbo-'));
-    turboCaches.push(cache);
+    const cache = makeScratchDir('mango-check-stamp-turbo-');
     return { env: { CI: '', TURBO_CACHE_DIR: cache } };
   };
-  afterEach(() => {
-    for (const cache of turboCaches.splice(0)) rmSync(cache, { recursive: true, force: true });
-  });
   const replayed = (output: string, label: string): boolean =>
     new RegExp(`${label} \\(replayed [0-9a-f]{12}\\)`).test(output);
 

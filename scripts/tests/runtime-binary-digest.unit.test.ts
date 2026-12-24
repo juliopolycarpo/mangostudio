@@ -10,9 +10,8 @@
  * not path or mtime), the resolution it follows, and the Turbo key that carries it.
  */
 
-import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { chmod, mkdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { getRuntimeBinaryOverride } from '../../apps/api/src/lib/config';
@@ -30,6 +29,7 @@ import {
   sha256OfFile,
 } from '../lib/runtime-binary-digest';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { hermeticTurboEnv } from './support/turbo-run';
 
 const BINARY_NAME =
@@ -45,16 +45,10 @@ const FAKE_RUNTIME_BYTES = 'runtime-build-B: bans stdio!!';
 
 const EPOCH_S = 1_700_000_000;
 
-const scratchDirs: string[] = [];
+const makeScratchDir = useScratchDirs();
 
-afterEach(async () => {
-  await Promise.all(scratchDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
-async function scratchRoot(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-runtime-digest-'));
-  scratchDirs.push(dir);
-  return dir;
+function scratchRoot(): string {
+  return makeScratchDir('mango-runtime-digest-');
 }
 
 /**
@@ -112,7 +106,7 @@ async function digestOrUndefined(
 
 describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY', () => {
   test('exports a different digest when the bytes at the same path change', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const binary = join(root, 'runtime-under-test');
     const env = { MANGOSTUDIO_RUNTIME_BINARY: binary };
 
@@ -126,7 +120,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
   });
 
   test('exports one digest for the same bytes at another path and mtime', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const first = await fakeRuntimeBinary(
       join(root, 'one', 'runtime'),
       REAL_RUNTIME_BYTES,
@@ -148,7 +142,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
   });
 
   test('exports the SHA-256 of the file, not of its path or a mix of both', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const binary = await fakeRuntimeBinary(join(root, 'runtime'), 'abc', EPOCH_S);
 
     const digest = await exportedDigest({ MANGOSTUDIO_RUNTIME_BINARY: binary }, root, binary);
@@ -157,7 +151,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
   });
 
   test('prefers the override over a build at the default target path', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     await fakeRuntimeBinary(
       cargoBuildPath(join(root, 'target'), 'debug'),
       FAKE_RUNTIME_BYTES,
@@ -171,7 +165,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
   });
 
   test('resolves a relative override from apps/api, where the tests run', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     await fakeRuntimeBinary(join(root, 'apps', 'api', 'bin', 'runtime'), 'abc', EPOCH_S);
 
     const digest = await exportedDigest(
@@ -187,7 +181,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
   });
 
   test('treats a blank override as unset', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     await fakeRuntimeBinary(cargoBuildPath(join(root, 'target'), 'debug'), 'abc', EPOCH_S);
 
     const digest = await exportedDigest(
@@ -202,7 +196,7 @@ describe('runtimeBinaryDigestEnv: a binary named by MANGOSTUDIO_RUNTIME_BINARY',
 
 describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
   test('exports a different digest when the build at target/debug is replaced', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const targetDir = join(root, 'target');
     const binary = cargoBuildPath(targetDir, 'debug');
 
@@ -215,7 +209,7 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
   });
 
   test('follows CARGO_TARGET_DIR, absolute or relative to the repository root', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const absolute = join(root, 'elsewhere');
     await fakeRuntimeBinary(cargoBuildPath(absolute, 'debug'), 'abc', EPOCH_S);
     await fakeRuntimeBinary(
@@ -237,7 +231,7 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
   });
 
   test('digests the newest of target/debug and target/release, debug on a tie', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const targetDir = join(root, 'target');
     const debug = cargoBuildPath(targetDir, 'debug');
     const release = cargoBuildPath(targetDir, 'release');
@@ -269,7 +263,7 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
 
 describe('missingRuntimeBinaryNotice', () => {
   test('says nothing when a build resolves', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     await mkdir(join(root, 'target', 'debug'), { recursive: true });
     await writeFile(join(root, 'target', 'debug', 'mangostudio-runtime'), 'built');
 
@@ -278,8 +272,8 @@ describe('missingRuntimeBinaryNotice', () => {
     expect(notice, `expected no notice beside a debug build | received: ${notice}`).toBeNull();
   });
 
-  test('names both profile paths and the build command when nothing is built', async () => {
-    const root = await scratchRoot();
+  test('names both profile paths and the build command when nothing is built', () => {
+    const root = scratchRoot();
 
     const notice = missingRuntimeBinaryNotice({}, root, 'linux');
 
@@ -290,8 +284,8 @@ describe('missingRuntimeBinaryNotice', () => {
     );
   });
 
-  test('names only the override when the variable points at a missing file', async () => {
-    const root = await scratchRoot();
+  test('names only the override when the variable points at a missing file', () => {
+    const root = scratchRoot();
     const missing = join(root, 'never-built');
 
     const notice = missingRuntimeBinaryNotice(
@@ -306,8 +300,8 @@ describe('missingRuntimeBinaryNotice', () => {
     );
   });
 
-  test('looks for the .exe name on Windows', async () => {
-    const root = await scratchRoot();
+  test('looks for the .exe name on Windows', () => {
+    const root = scratchRoot();
 
     const candidates = laneRuntimeBinaryCandidates({}, root, 'win32');
 
@@ -320,7 +314,7 @@ describe('missingRuntimeBinaryNotice', () => {
 
 describe('runtimeBinaryDigestEnv: no binary', () => {
   test('exports nothing when there is no build, so the lane keeps its own error', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
 
     const exported = await runtimeBinaryDigestEnv({}, root);
 
@@ -331,7 +325,7 @@ describe('runtimeBinaryDigestEnv: no binary', () => {
   });
 
   test('exports nothing when the override names a file that does not exist', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const missing = join(root, 'never-built');
     await fakeRuntimeBinary(cargoBuildPath(join(root, 'target'), 'debug'), 'abc', EPOCH_S);
 
@@ -346,7 +340,7 @@ describe('runtimeBinaryDigestEnv: no binary', () => {
   });
 
   test('exports nothing when the override names a directory', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
 
     const exported = await runtimeBinaryDigestEnv({ MANGOSTUDIO_RUNTIME_BINARY: root }, root);
 
@@ -363,7 +357,7 @@ describe('runtimeBinaryDigestEnv: a binary the lane cannot read', () => {
   const canDenyReads = process.platform !== 'win32' && process.getuid?.() !== 0;
 
   test.skipIf(!canDenyReads)('rejects naming the path instead of exporting nothing', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const binary = await fakeRuntimeBinary(join(root, 'execute-only'), 'abc', EPOCH_S);
     await chmod(binary, 0o111);
 
@@ -381,7 +375,7 @@ describe('runtimeBinaryDigestEnv: a binary the lane cannot read', () => {
 
 describe('sha256OfFile', () => {
   test('digests a file larger than one read chunk', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const path = join(root, 'large');
     const bytes = new Uint8Array(5 * 1024 * 1024 + 3).fill(0x61);
     await writeFile(path, bytes);
@@ -396,7 +390,7 @@ describe('sha256OfFile', () => {
   });
 
   test('names the path and the expected shape when the file cannot be read', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const missing = join(root, 'missing-runtime');
 
     const failure = await sha256OfFile(missing).then(
@@ -477,7 +471,7 @@ describe('resolveLaneRuntimeBinary matches the resolver the tests and the hub us
 
   for (const scenario of SCENARIOS) {
     test(scenario.name, async () => {
-      const root = await scratchRoot();
+      const root = scratchRoot();
       for (const build of scenario.builds) {
         await fakeRuntimeBinary(
           cargoBuildPath(join(root, scenario.targetDir), build.profile),
@@ -498,7 +492,7 @@ describe('resolveLaneRuntimeBinary matches the resolver the tests and the hub us
   }
 
   test('an override', async () => {
-    const root = await scratchRoot();
+    const root = scratchRoot();
     const binary = await fakeRuntimeBinary(join(root, 'named-runtime'), 'abc', EPOCH_S);
     const env = { MANGOSTUDIO_RUNTIME_BINARY: `  ${binary}  ` };
 

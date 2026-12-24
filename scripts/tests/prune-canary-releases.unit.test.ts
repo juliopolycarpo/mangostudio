@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -10,7 +9,8 @@ import {
   type ReleaseListEntry,
   selectCanaryReleasesToPrune,
 } from '../release/prune-canary-releases';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
+import { useScratchDirs } from './support/scratch-dirs';
 
 // Lists one stale canary and records every call, so a deletion is visible.
 const FAKE_GH = `import { appendFileSync } from 'node:fs';
@@ -147,14 +147,10 @@ describe('selectCanaryReleasesToPrune', () => {
 });
 
 describe('prune-canary-releases.ts command line', () => {
-  const directories: string[] = [];
-  afterEach(() => {
-    for (const directory of directories.splice(0)) removeFakeCliDirectory(directory);
-  });
+  const makeScratchDir = useScratchDirs();
 
   function prune(args: readonly string[]) {
-    const directory = mkdtempSync(join(tmpdir(), 'mango-prune-canary-'));
-    directories.push(directory);
+    const directory = makeScratchDir('mango-prune-canary-');
     installFakeCli(directory, 'gh', FAKE_GH);
     const log = join(directory, 'gh.log');
     const result = Bun.spawnSync(

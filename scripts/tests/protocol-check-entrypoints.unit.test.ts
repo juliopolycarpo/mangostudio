@@ -15,9 +15,9 @@ import { delimiter, join } from 'node:path';
 import { createProtocolCheckCommand } from '../lib/check';
 import { ROOT_DIR } from '../lib/config';
 import { FixtureCommands } from './support/fixture-command';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const commands = new FixtureCommands();
-const directories: string[] = [];
 let tools = '';
 
 beforeAll(async () => {
@@ -47,17 +47,17 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await commands.settle();
-  for (const directory of directories.splice(0))
-    rmSync(directory, { recursive: true, force: true });
 });
+
+// After the hook that settles the commands: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 afterAll(() => {
   if (tools) rmSync(tools, { recursive: true, force: true });
 });
 
 async function runProtocolCli(entrypoint: string, args: string[] = []) {
-  const root = mkdtempSync(join(tmpdir(), 'protocol-check-cli-'));
-  directories.push(root);
+  const root = makeScratchDir('protocol-check-cli-');
   mkdirSync(join(root, 'scripts'));
   cpSync(join(ROOT_DIR, 'scripts/lib'), join(root, 'scripts/lib'), { recursive: true });
   cpSync(join(ROOT_DIR, 'scripts/protocol'), join(root, 'scripts/protocol'), { recursive: true });

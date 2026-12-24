@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -9,6 +8,7 @@ import {
   frontendBuildEnvironment,
   verifyFrontendArtifact,
 } from '../lib/frontend-artifact';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const identity: FrontendArtifactIdentity = {
   sourceSha: 'a'.repeat(40),
@@ -16,14 +16,10 @@ const identity: FrontendArtifactIdentity = {
   lockfileSha256: 'c'.repeat(64),
   environment: { MANGO_API_URL: '', VITE_API_URL: '' },
 };
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 function fixture(): string {
-  const root = mkdtempSync(join(tmpdir(), 'frontend-artifact-'));
-  roots.push(root);
+  const root = makeScratchDir('frontend-artifact-');
   mkdirSync(join(root, 'apps/frontend/dist/assets'), { recursive: true });
   writeFileSync(
     join(root, 'apps/frontend/dist/index.html'),

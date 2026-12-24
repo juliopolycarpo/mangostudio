@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,6 +16,7 @@ import { type RustCacheEntry, selectRustCacheDeletions } from '../ci/rust-cache/
 import { ROOT_DIR } from '../lib/config';
 import { GitHubRetry, STANDARD_RETRY_POLICY } from '../lib/github-retry';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 import { RecordedRetryEnvironment, ScriptedGitHubHttp } from './support/scripted-github-http';
 
 const listing = JSON.parse(readText('scripts/tests/fixtures/rust-cache-listing.json')) as {
@@ -1079,13 +1080,9 @@ describe('cleanup execution context', () => {
 
 describe('--fixture listing', () => {
   const FIXTURE = 'scripts/tests/fixtures/rust-cache-listing.json';
-  const temps: string[] = [];
-  afterEach(() => {
-    for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
-  });
+  const makeScratchDir = useScratchDirs();
   const fixtureWith = (contents: string): string => {
-    const dir = mkdtempSync(join(tmpdir(), 'mango-rust-cache-fixture-'));
-    temps.push(dir);
+    const dir = makeScratchDir('mango-rust-cache-fixture-');
     const path = join(dir, 'listing.json');
     writeFileSync(path, contents);
     return path;

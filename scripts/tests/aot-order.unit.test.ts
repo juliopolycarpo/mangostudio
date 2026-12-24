@@ -34,6 +34,7 @@ import type { AotOrderCompileOptions } from '../lib/build';
 import { ROOT_DIR } from '../lib/config';
 import { captureCommand } from '../lib/exec';
 import { removeTreeWithRetry } from '../lib/remove-tree';
+import { isAlive } from './support/process-liveness';
 
 const FAKE_HUB = join(import.meta.dir, 'support', 'fake-recording-hub.ts');
 const FAKE_RUNTIME_SOURCE = '#!/usr/bin/env bun\nsetInterval(() => undefined, 1000);\n';
@@ -225,15 +226,6 @@ describe('aotOrderWarning', () => {
   });
 });
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Polls until `path` exists; names the path if it never does. */
 async function waitForFile(path: string, timeoutMs = 30_000): Promise<void> {
   const until = Date.now() + timeoutMs;
@@ -245,7 +237,7 @@ async function waitForFile(path: string, timeoutMs = 30_000): Promise<void> {
   }
 }
 
-/** Polls until the process is gone (a zombie still answers signal 0 until it is reaped). */
+/** Polls until the process is gone; a zombie nobody has reaped yet counts as gone. */
 async function waitUntilDead(pid: number, timeoutMs = 10_000): Promise<void> {
   const until = Date.now() + timeoutMs;
   while (isAlive(pid)) {

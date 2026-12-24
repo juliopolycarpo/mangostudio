@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { ChildProcess } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -16,12 +15,11 @@ import {
   snapshotNativeProcesses,
   WINDOWS_CENSUS_TIMEOUT_MS,
 } from '../lib/native-bun-qualification-process';
+import { isAlive } from './support/process-liveness';
+import { useScratchDirs } from './support/scratch-dirs';
 import { signalPid } from './support/signal-pid';
 
-const temporary: string[] = [];
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
 
 class CapturedOutput extends Writable {
   text = '';
@@ -348,16 +346,6 @@ function briefFixtureCommand(pidFile: string): readonly string[] {
   ];
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
-    throw error;
-  }
-}
-
 async function aliveAfterGrace(pid: number): Promise<boolean> {
   const deadline = Date.now() + 2_000;
   while (isAlive(pid) && Date.now() < deadline) await Bun.sleep(10);
@@ -375,15 +363,13 @@ function hangingFamilyCommand(pidFile: string, workerFile: string): readonly str
   ];
 }
 
-async function temporaryDirectory(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'native-process-receipt-'));
-  temporary.push(dir);
-  return dir;
+function temporaryDirectory(): string {
+  return makeScratchDir('native-process-receipt-');
 }
 
 describe('native command cancellation', () => {
   test('an already-aborted command never launches its executable', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const marker = join(dir, 'unexpected-launch');
     const controller = new AbortController();
     controller.abort(new Error('intended pre-launch cancellation'));
@@ -404,7 +390,7 @@ describe('native command cancellation', () => {
   test.skipIf(process.platform === 'win32')(
     'deadline preserves and drains cleanup already admitted by abort',
     async () => {
-      const dir = await temporaryDirectory();
+      const dir = temporaryDirectory();
       const pidFile = join(dir, 'pid');
       const exitFile = join(dir, 'exit');
       const controller = new AbortController();
@@ -479,7 +465,7 @@ describe('native command cancellation', () => {
   test.skipIf(process.platform === 'win32')(
     'active abort terminates the verified command family and proves empty scope',
     async () => {
-      const dir = await temporaryDirectory();
+      const dir = temporaryDirectory();
       const pidFile = join(dir, 'pid');
       const workerFile = join(dir, 'worker');
       const controller = new AbortController();
@@ -669,7 +655,7 @@ describe('native process census', () => {
   test.skipIf(process.platform === 'win32')(
     'settles a command whose root was reaped between ps and its stat read',
     async () => {
-      const dir = await temporaryDirectory();
+      const dir = temporaryDirectory();
       const host = new ReapedRootCensusHost(join(dir, 'pid'), join(dir, 'exit'));
       const result = await runNativeCommand({
         label: 'reaped-root',
@@ -802,7 +788,7 @@ describe('native process census', () => {
 
 describe('single command receipt', () => {
   test('lets a settled command supervisor exit with long wait budgets', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const moduleUrl = new URL('../lib/native-bun-qualification-process.ts', import.meta.url);
     const supervisor = Bun.spawn(
       [
@@ -842,7 +828,7 @@ describe('single command receipt', () => {
   }, 15_000);
 
   test('waits for a nonempty fixture PID publication before reporting readiness', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const path = join(dir, 'pid');
     await writeFile(path, '');
     const publication = Bun.sleep(20).then(() => writeFile(path, String(process.pid)));
@@ -851,7 +837,7 @@ describe('single command receipt', () => {
     expect(pid).toBe(process.pid);
   });
   test('retains an owned child when the original root exits during the first snapshot', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const pidFile = join(dir, 'pid');
     const exitFile = join(dir, 'exit');
     const observer = new ExitDuringSnapshot(pidFile, exitFile);
@@ -879,7 +865,7 @@ describe('single command receipt', () => {
   });
 
   test('refuses a first root row with an unrelated parent or process group', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const pidFile = join(dir, 'pid');
     const exitFile = join(dir, 'exit');
     const observer = new ExitDuringSnapshot(pidFile, exitFile, true);
@@ -902,7 +888,7 @@ describe('single command receipt', () => {
   });
 
   test('records an unobserved fast metadata root without certifying its ancestry', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const result = await runNativeCommand({
       label: 'metadata',
       command: [process.execPath, '-e', 'process.exit(0)'],
@@ -923,7 +909,7 @@ describe('single command receipt', () => {
     });
   });
   test('streams and retains both outputs and observes terminal settlement', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const stream = new CapturedOutput();
     const delayMs = process.platform === 'win32' ? 2_000 : 400;
     const result = await runNativeCommand({
@@ -954,7 +940,7 @@ describe('single command receipt', () => {
   });
 
   test('snapshot failure never certifies an empty census despite exit zero', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const result = await runNativeCommand({
       label: 'unavailable',
       command: [process.execPath, '-e', 'setTimeout(() => {}, 50)'],
@@ -979,7 +965,7 @@ describe('single command receipt', () => {
       (_call: number, rows: readonly NativeProcess[]) => rows.length === 0,
     ],
   ])('one failed census does not fail a settled command: %s', async (_name, trigger) => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const pidFile = join(dir, 'pid');
     const census = new FailingOnceCensus(new FixtureProcessCensus(pidFile), trigger);
     const result = await runNativeCommand({
@@ -1007,7 +993,7 @@ describe('single command receipt', () => {
   });
 
   test('bounds a hung owned command without retrying', async () => {
-    const dir = await temporaryDirectory();
+    const dir = temporaryDirectory();
     const pidFile = join(dir, 'pid');
     const census = new FixtureProcessCensus(pidFile);
     const result = await runNativeCommand({
@@ -1040,7 +1026,7 @@ describe('single command receipt', () => {
   ])(
     'a timeout terminates the whole command process group despite %s',
     async (_name, unavailable) => {
-      const dir = await temporaryDirectory();
+      const dir = temporaryDirectory();
       const pidFile = join(dir, 'pid');
       const workerFile = join(dir, 'worker');
       const census = new FixtureProcessCensus(pidFile);

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -14,15 +14,12 @@ import {
   sha256OfFile,
   toPosixPath,
 } from '../lib/script-guards';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const ABC_SHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
-const tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const directory of tempDirs.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 function messageOf(action: () => unknown): string {
   try {
@@ -204,8 +201,7 @@ describe('sha256OfBytes', () => {
 
 describe('sha256OfFile', () => {
   test('hashes file contents with SHA-256', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'mangostudio-script-guards-'));
-    tempDirs.push(directory);
+    const directory = makeScratchDir('mangostudio-script-guards-');
     const filePath = join(directory, 'asset.tar.gz');
     writeFileSync(filePath, 'release asset');
 
@@ -215,8 +211,7 @@ describe('sha256OfFile', () => {
   });
 
   test('matches the bytes digest of the same content', () => {
-    const directory = mkdtempSync(join(tmpdir(), 'mangostudio-script-guards-'));
-    tempDirs.push(directory);
+    const directory = makeScratchDir('mangostudio-script-guards-');
     const filePath = join(directory, 'abc.txt');
     writeFileSync(filePath, 'abc');
 

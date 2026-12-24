@@ -1,10 +1,4 @@
-import type {
-  Chat,
-  GalleryItem,
-  GeneratedImageArtifact,
-  Message,
-  SecretMetadataRow,
-} from '../types';
+import type { Chat, Message, SecretMetadataRow } from '../types';
 import { fixtures } from './fixtures';
 
 /** The user a session reports, as the auth client returns it. */
@@ -33,11 +27,6 @@ export const MOCK_MODELS = {
     description: 'Specialized for high-quality image generation.',
   },
 };
-
-/** Restarts the shared fixture sequence for compatibility. Example: seedFaker(42). */
-export function seedFaker(seed: number): void {
-  fixtures.seed(seed);
-}
 
 /** Creates a user fixture. Example: createMockUser({ name: 'Test User' }). */
 export function createMockUser(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -84,35 +73,6 @@ export function createMockMessage(overrides: Partial<Message> = {}): Message {
   };
 }
 
-/**
- * Converts internal models to API-compatible JSON structures.
- * Timestamps are already epoch ms numbers — no conversion needed.
- */
-export const toApiResponse = {
-  chat: (chat: Chat) => ({ ...chat }),
-  message: (msg: Message) => ({ ...msg }),
-};
-
-/** Creates an image fixture. Example: createMockGeneratedImageArtifact({ messageId: message.id }). */
-export function createMockGeneratedImageArtifact(
-  overrides: Partial<GeneratedImageArtifact> = {}
-): GeneratedImageArtifact {
-  return {
-    id: fixtures.uuid(),
-    chatId: fixtures.uuid(),
-    messageId: fixtures.uuid(),
-    prompt: fixtures.sentence(),
-    imageUrl: `/images/${fixtures.fileName()}.png`,
-    createdAt: Date.now(),
-    ...overrides,
-  };
-}
-
-/** Creates a gallery fixture. Example: createMockGalleryItem({ prompt: 'Mangoes' }). */
-export function createMockGalleryItem(overrides: Partial<GalleryItem> = {}): GalleryItem {
-  return createMockGeneratedImageArtifact(overrides);
-}
-
 /** Creates connector metadata. Example: createMockSecretMetadataRow({ provider: 'gemini' }). */
 export function createMockSecretMetadataRow(
   overrides: Partial<SecretMetadataRow> = {}
@@ -138,27 +98,4 @@ export function createMockSecretMetadataRow(
 export const mockChats: Chat[] = [
   createMockChat({ id: 'chat-1', title: 'First Chat' }),
   createMockChat({ id: 'chat-2', title: 'Second Chat' }),
-];
-
-export const mockMessages: Message[] = [
-  createMockMessage({
-    id: 'msg-1',
-    chatId: 'chat-1',
-    role: 'user',
-    text: 'Hello, how are you?',
-    interactionMode: 'chat',
-  }),
-  createMockMessage({
-    id: 'msg-2',
-    chatId: 'chat-1',
-    role: 'ai',
-    text: 'I am doing well, thank you!',
-    interactionMode: 'chat',
-    modelName: MOCK_MODELS.text.id,
-  }),
-];
-
-export const mockGalleryItems: GalleryItem[] = [
-  createMockGalleryItem({ id: 'gallery-1', prompt: 'A sunset over mountains' }),
-  createMockGalleryItem({ id: 'gallery-2', prompt: 'A futuristic city' }),
 ];

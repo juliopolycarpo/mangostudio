@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
@@ -14,6 +13,7 @@ import { BUN_ORPHAN_POLICY_ENV, fixtureChildEnvironment } from './support/child-
 import { FakeProcessGroupPort } from './support/fake-process-group-port';
 import { readWatchdogStrayPid } from './support/fake-watchdog-crash';
 import { forceKill } from './support/process-tree';
+import { useScratchDirs } from './support/scratch-dirs';
 
 /**
  * A sink that accepts every chunk but never synchronously. `highWaterMark: 1`
@@ -70,17 +70,8 @@ class CaptureSink extends Writable {
   }
 }
 
-const temps: string[] = [];
-
-const makeTemp = async (): Promise<string> => {
-  const dir = await mkdtemp(join(tmpdir(), 'mango-watchdog-'));
-  temps.push(dir);
-  return dir;
-};
-
-afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+const makeTemp = (): string => makeScratchDir('mango-watchdog-');
 
 // `runTestsWithWatchdog` appends to `$GITHUB_OUTPUT` when `retryOnCrash` is
 // on, and this suite runs inside real CI steps where that variable is
@@ -146,7 +137,7 @@ const optionsIn = (dir: string, overrides: Partial<WatchdogOptions>): WatchdogOp
 
 describe('runTestsWithWatchdog', () => {
   it('passes an explicit environment only to the attempt child', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const parentPolicy = process.env[BUN_ORPHAN_POLICY_ENV];
 
     const result = await runTestsWithWatchdog(
@@ -163,7 +154,7 @@ describe('runTestsWithWatchdog', () => {
   });
 
   it('passes a green run through with its output logged and meta recorded', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const result = await runTestsWithWatchdog(optionsIn(dir, {}));
 
     expect(result).toMatchObject({ exitCode: 0, attempts: 1 });
@@ -179,7 +170,7 @@ describe('runTestsWithWatchdog', () => {
   // A real failure must surface as-is: retrying it would give flaky tests a
   // second roll of the dice and double the wall clock of every red run.
   it('does not retry an ordinary failure', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const result = await runTestsWithWatchdog(
       optionsIn(dir, { command: ['bun', '-e', 'process.exit(3)'] })
     );
@@ -190,7 +181,7 @@ describe('runTestsWithWatchdog', () => {
 
   // The hang this tool exists for: a process that never exits (oven-sh/bun#39709).
   it('kills a hung command and retries once', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
         command: ['bun', '-e', HANG_UNTIL_KILLED],
@@ -209,7 +200,7 @@ describe('runTestsWithWatchdog', () => {
   // The gate is what lets hung fixtures use a sub-second bound: the clock must
   // not start before the child says it is ready, or a slow start is killed mid-setup.
   it('starts the timeout clock only after timeoutStartsWhen resolves', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const gateOpened = Promise.withResolvers<void>();
     const startedAt = Date.now();
     let openedAt = 0;
@@ -241,7 +232,7 @@ describe('runTestsWithWatchdog', () => {
   // deadlock here — the child would never exit, the watchdog would kill it at
   // the bound and report a hang that was really the forwarder's fault.
   it('applies backpressure without losing or reordering output', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const sink = new SlowSink();
     const lines = Array.from({ length: 200 }, (_, index) => `line-${index}`);
     const result = await runTestsWithWatchdog(
@@ -263,7 +254,7 @@ describe('runTestsWithWatchdog', () => {
   // the failure artifact) a truncated tail. The sink here is slower than the child, so the child is
   // long gone before the last chunk is written.
   it('delivers the whole output of a child that exits before its sink has taken it', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const sink = new DelayedSink(2);
     const lines = Array.from({ length: 300 }, (_, index) => `line-${index}`);
     const result = await runTestsWithWatchdog(
@@ -291,7 +282,7 @@ describe('runTestsWithWatchdog', () => {
   // attempts would burn their full timeouts waiting for a process that does
   // not exist. Both must degrade to an ordinary, un-retried failure.
   it('fails fast when the command cannot be spawned', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
         command: [join(dir, 'no-such-executable'), 'arg'],
@@ -305,7 +296,7 @@ describe('runTestsWithWatchdog', () => {
 
   // The hung fixtures print HANG_READY_LINE after their setup; the timeout clock starts then.
   it('retries a hung first attempt and keeps a green retry green despite mirrored failures', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     // First run leaves a marker and hangs; the second sees the marker and exits 0.
     const marker = join(dir, 'first-attempt-ran');
     const script = `
@@ -335,7 +326,7 @@ describe('runTestsWithWatchdog', () => {
     ['unhandled-error heading', '@mangostudio/api:test: # Unhandled error between tests'],
     ['unhandled-error count', '@mangostudio/api:test:  1 error'],
   ])('retains findings from a hung attempt without crash retry: %s', async (_signal, line) => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
@@ -373,7 +364,7 @@ describe('runTestsWithWatchdog', () => {
   // shard's own partial slice while the other shards round-robin, which is a
   // different partition — the failure the restore exists to prevent.
   it('clears a timings directory the first attempt created when there was no baseline', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const timingsFile = join(dir, 'timings', 'api-unit.json');
     const marker = join(dir, 'first-attempt-ran');
     const script = `
@@ -399,7 +390,7 @@ describe('runTestsWithWatchdog', () => {
   // so the retry must re-read the exact baseline the first attempt started
   // from.
   it('restores the timings baseline before the retry', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const timingsDir = join(dir, 'timings');
     await mkdir(timingsDir, { recursive: true });
     const baseline = '{"version":1,"files":{"tests/unit/a.test.ts":10}}';
@@ -431,7 +422,7 @@ describe('runTestsWithWatchdog', () => {
   // That must warn and fall through to the retry, not reject and skip the
   // retry, the meta-file write, and the GitHub output entirely.
   it('does not let a preserved-log rename failure cancel the retry', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const logFile = join(dir, 'run.log');
     const marker = join(dir, 'first-attempt-ran');
     const sink = new CaptureSink();
@@ -497,7 +488,7 @@ const crashOnceThenScript = (marker: string, onRetry: string): string => `
 
 describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   it('retries a crash once and reports the clean retry green, with attempt 1 preserved', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const sink = new CaptureSink();
     const result = await runTestsWithWatchdog(
@@ -521,7 +512,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // findings-free crash-then-retry into a phantom non-zero exit. Same trap
   // for a `0 error` line if one ever appears.
   it('does not mistake a clean run\'s "0 fail" summary line for a finding', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
@@ -543,7 +534,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // Findings outrank the clean retry: the crash only proves the isolate
   // runner recovered, not that the failures attempt 1 reported didn't happen.
   it('reports a non-zero exit when an earlier attempt logged failures before crashing', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -568,7 +559,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // but it already printed the `(fail)` lines for the tests that did run. A
   // clean retry must not report green over them.
   it('reports a non-zero exit when a crash cut the run off before the summary', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -594,7 +585,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // scripts/qa-gate/unhandled-errors.ts exists for this) and then crashed.
   // A clean retry must not hide that signal.
   it('reports a non-zero exit when a crash cut off an unhandled-error heading', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -616,7 +607,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   it('reports a non-zero exit when a crash follows a Bun unhandled-error count', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -645,7 +636,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
     ['inline failures', '@mangostudio/api:test: (fail) stale database [1.20ms]'],
     ['failure summaries', '@mangostudio/api:test:  2 fail'],
   ])('finds %s behind a turbo stream prefix', async (_signal, line) => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -673,7 +664,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   it.each([undefined, true])(
     'does not turn a single green attempt into a failure over mirrored output with retryOnCrash=%s',
     async (retryOnCrash) => {
-      const dir = await makeTemp();
+      const dir = makeTemp();
       const script = `
       console.log("(fail) some suite > quoted by a fixture [1.00ms]");
       console.log("2 fail");
@@ -692,7 +683,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // merely quotes `(fail)` is data, by the same "Bun cannot exit 0 with a
   // failing test" argument. Scanning it anyway turned a clean night red.
   it('does not turn a clean retry into a failure over its own mirrored output', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const result = await runTestsWithWatchdog(
       optionsIn(dir, {
@@ -716,7 +707,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // resolution shape — cannot be mistaken for the ` N error` summary and flip
   // a findings-free crash retry to red.
   it('does not mistake a count-prefixed log line for a failure summary', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       const fs = require("node:fs");
@@ -735,7 +726,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   it('reports a non-zero exit when the retry crashes again', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const script = `
       console.log("panic(main thread): abort()");
       process.exit(134);
@@ -753,7 +744,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // carrying the scripts lane would retry itself and report `crashed=true` on
   // a run that passed.
   it('does not treat a green run that quotes the crash markers as a crash', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
     process.env.GITHUB_OUTPUT = githubOutput;
@@ -773,7 +764,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // The no-retry-on-real-failure contract must survive crash mode: a plain
   // red run is not a crash and must not get a second roll of the dice.
   it('does not retry a plain failure even with retryOnCrash on', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const script = `
       console.log("1 fail");
       process.exit(1);
@@ -788,7 +779,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // Merge-gate callers pass no new flags; a crash must surface exactly as it
   // did before this feature existed.
   it('does not retry a crash when retryOnCrash is unset', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const script = `
       console.log("panic(main thread): abort()");
       process.exit(134);
@@ -805,7 +796,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // would leave the marker in the log anyway and defeat the point of this
   // case.
   it('classifies a bare SIGABRT exit as a crash with no log marker present', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const script = `
       if [ -f ${JSON.stringify(marker)} ]; then exit 0; fi
@@ -840,7 +831,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   it('writes crashed=true to $GITHUB_OUTPUT when a crash was retried', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
@@ -857,7 +848,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   it('writes crashed=false to $GITHUB_OUTPUT for a clean run in crash mode', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
     process.env.GITHUB_OUTPUT = githubOutput;
@@ -872,7 +863,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // needs its own signal for that case, or the only evidence of the hang is
   // silently dropped from a green step.
   it('writes log-preserved=true to $GITHUB_OUTPUT after a hung attempt retries clean', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
@@ -900,7 +891,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   });
 
   it('writes log-preserved=false to $GITHUB_OUTPUT for a clean run with no retry', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
     process.env.GITHUB_OUTPUT = githubOutput;
@@ -914,7 +905,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // dump used to fall outside the tail slice the scan used to inspect,
   // silently dropping a real finding once the retry came back clean.
   it('finds a failure summary trailed by a panic dump past the old 200-line tail window', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const marker = join(dir, 'first-attempt-ran');
     const paddingLines = Array.from(
       { length: 250 },
@@ -942,7 +933,7 @@ describe('runTestsWithWatchdog crash retry (retryOnCrash)', () => {
   // A crashed main thread's isolate worker can outlive the attempt. The
   // retry checks the first attempt's stray before it performs any other work.
   it("reaps a crashed attempt's process group before retrying", async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const sink = new CaptureSink();
     try {
       // Inherited --no-orphans would stop the stray before the watchdog acts.
@@ -977,7 +968,7 @@ describe('crash reap against a fake process-group port', () => {
     text: string;
     ms: number;
   }> => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const sink = new CaptureSink();
     const startedAt = performance.now();
     const result = await runTestsWithWatchdog(
@@ -1088,7 +1079,7 @@ describe('attempt log preservation without retryOnCrash', () => {
   `;
 
   it('keeps the hung first attempt at <logFile>.attempt-1 and the retry at <logFile>', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
     process.env.GITHUB_OUTPUT = githubOutput;
@@ -1116,7 +1107,7 @@ describe('attempt log preservation without retryOnCrash', () => {
   });
 
   it('leaves no .attempt-1 log when the first attempt is the only one', async () => {
-    const dir = await makeTemp();
+    const dir = makeTemp();
     const githubOutput = join(dir, 'github-output');
     await writeFile(githubOutput, '');
     process.env.GITHUB_OUTPUT = githubOutput;

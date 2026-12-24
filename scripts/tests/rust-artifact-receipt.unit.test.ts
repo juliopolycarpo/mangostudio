@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import {
@@ -12,11 +10,10 @@ import {
   type RustArtifactReceipt,
   rustLibraryHashes,
 } from '../lib/rust-artifact-receipt';
+import { useScratchDirs } from './support/scratch-dirs';
 
-const scratch: string[] = [];
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
+
 class FakeArtifactInspector implements ArtifactInspector {
   readonly commands: string[][] = [];
   readonly hashValues: string[] = ['a'.repeat(64), 'b'.repeat(64), 'a'.repeat(64)];
@@ -29,8 +26,7 @@ class FakeArtifactInspector implements ArtifactInspector {
   }
 }
 async function fixture(): Promise<{ root: string; binary: string }> {
-  const root = await mkdtemp(join(tmpdir(), 'rust-artifact-test-'));
-  scratch.push(root);
+  const root = makeScratchDir('rust-artifact-test-');
   const binary = join(root, 'binary');
   await Bun.write(binary, 'test');
   return { root, binary };

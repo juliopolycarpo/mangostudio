@@ -1,29 +1,16 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { openTarArchive, openZipArchive } from '../lib/archive';
 import { archiveMembers, writeArchive } from '../lib/archive-creation';
+import { useScratchDirs } from './support/scratch-dirs';
 import { readZipMembers } from './support/zip-reader';
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 function stageSources(): { root: string; source: string } {
-  const root = mkdtempSync(join(tmpdir(), "mango-create-archive-'"));
-  roots.push(root);
+  const root = makeScratchDir("mango-create-archive-'");
   const source = join(root, 'source input');
   mkdirSync(join(source, 'nested', '.hidden'), { recursive: true });
   writeFileSync(join(source, 'mangostudio'), 'binary', { mode: 0o755 });

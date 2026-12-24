@@ -1,10 +1,9 @@
-import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -12,8 +11,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+import { useScratchDirs } from './support/scratch-dirs';
 
 const INSTALL_SH = join(import.meta.dir, '..', 'install', 'install.sh');
 const IS_WINDOWS = process.platform === 'win32';
@@ -129,19 +129,12 @@ function shellPath(path: string): string {
     .replace(/^([A-Za-z]):\//, (_, drive: string) => `/${drive.toLowerCase()}/`);
 }
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 function tempDir(prefix: string): string {
   // The long form: under an 8.3 short temp path the Windows shell reads a link back as
   // /tmp/..., which no longer matches the install root the script was given.
-  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
-  tempDirs.push(dir);
-  return dir;
+  return realpathSync.native(makeScratchDir(prefix));
 }
 
 interface RunResult {

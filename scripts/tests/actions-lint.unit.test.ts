@@ -1,8 +1,6 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import {
@@ -30,14 +28,12 @@ import {
 } from '../lib/actions-lint/run';
 import { handBuiltZip } from './support/hand-built-zip';
 import { readText } from './support/read-text';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const FAKE_ARCHIVE = new TextEncoder().encode('fake-archive-bytes');
 const FAKE_SHA256 = createHash('sha256').update(FAKE_ARCHIVE).digest('hex');
-const cacheDirs: string[] = [];
 
-afterEach(async () => {
-  for (const dir of cacheDirs.splice(0)) await rm(dir, { recursive: true, force: true });
-});
+const makeScratchDir = useScratchDirs();
 
 function fakeEntry(overrides?: Partial<ToolManifestEntry>): ToolManifestEntry {
   const asset = { assetName: 'fake-tool-1.0.0.tar.gz', sha256: FAKE_SHA256 };
@@ -90,10 +86,8 @@ class FakeBootstrapIo implements BootstrapIo {
   }
 }
 
-async function tempCacheDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), 'actions-lint-test-'));
-  cacheDirs.push(dir);
-  return dir;
+function tempCacheDir(): string {
+  return makeScratchDir('actions-lint-test-');
 }
 
 /** A Windows asset served from `bytes`: the real ZIP reader over an entry that pins them. */
@@ -144,7 +138,7 @@ describe('actions-lint manifest', () => {
 
 describe('actions-lint bootstrap', () => {
   test('installs a checksum-verified binary into the cache', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const io = new FakeBootstrapIo();
 
     const binary = await installTool(fakeEntry(), 'linux-x64', cacheDir, io);
@@ -158,7 +152,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('installs the Windows ZIP executable using the asset member override', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const { entry, io } = zipDownload(
       handBuiltZip([{ name: 'fake-tool.exe', content: 'Windows binary', method: 8 }])
     );
@@ -170,7 +164,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('keeps same-version binaries from different platforms in separate caches', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const linux = new FakeBootstrapIo();
     linux.binaryContent = 'Linux binary';
     const darwin = new FakeBootstrapIo();
@@ -186,7 +180,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('does not share an in-flight bootstrap between Windows and Linux', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const entry = TOOL_MANIFEST.actionlint;
     const linuxBinary = join(cacheDir, 'actionlint', entry.version, 'linux-x64', 'actionlint');
     const windowsBinary = join(
@@ -213,7 +207,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('returns the cached binary offline without downloading', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const cached = join(cacheDir, 'actionlint', '1.0.0', 'linux-x64', 'fake-tool');
     mkdirSync(dirname(cached), { recursive: true });
     writeFileSync(cached, '#!/bin/sh\n');
@@ -224,7 +218,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('rejects a checksum mismatch and installs nothing', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const entry = fakeEntry();
     const io = new FakeBootstrapIo();
     io.bytes = new TextEncoder().encode('tampered-bytes');
@@ -239,7 +233,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('reads gzipped tars through the default archive I/O', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const archivePath = join(cacheDir, 'fixture.tar.gz');
     await Bun.Archive.write(archivePath, { 'fake-tool': 'tar binary' }, { compress: 'gzip' });
     const destination = join(cacheDir, 'extracted');
@@ -268,7 +262,7 @@ describe('actions-lint bootstrap', () => {
       );
     }
 
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const io = new FakeBootstrapIo();
     io.entries = ['../outside-cache'];
     await expect(installTool(fakeEntry(), 'linux-x64', cacheDir, io)).rejects.toThrow(
@@ -278,7 +272,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('rejects unsafe ZIP members before extraction', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const { entry, io } = zipDownload(
       handBuiltZip([{ name: 'nested\\..\\outside-cache', content: 'x', method: 0 }])
     );
@@ -290,7 +284,7 @@ describe('actions-lint bootstrap', () => {
   });
 
   test('reports the expected Windows member when an archive omits its executable', async () => {
-    const cacheDir = await tempCacheDir();
+    const cacheDir = tempCacheDir();
     const io = new FakeBootstrapIo();
 
     await expect(installTool(fakeEntry(), 'win32-x64', cacheDir, io)).rejects.toThrow(

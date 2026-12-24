@@ -4,14 +4,13 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
+import { isAlive } from './support/process-liveness';
+import { useScratchDirs } from './support/scratch-dirs';
 import { assertSignalablePid, signalPid } from './support/signal-pid';
 
 // scripts/release/smoke-binary.sh is a bash helper that boots a POSIX
@@ -37,31 +36,17 @@ type ServerEvent = {
 };
 type ServerState = 'running' | 'exited' | 'killed';
 
-const scratchRoots: string[] = [];
 const spawnedServers = new Set<number>();
 
 afterEach(() => {
-  for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
   const pids = [...spawnedServers];
   spawnedServers.clear();
-  // signalPid refuses pid 0 (this test's own group) and 1: `isAlive(0)` is true.
+  // signalPid refuses pid 0 (this test's own group) and 1.
   for (const pid of pids) if (isAlive(pid)) signalPid(pid, 'SIGKILL');
 });
 
-/**
- * Whether a process with this pid exists.
- *
- * @example
- * isAlive(process.pid); // true
- */
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
+// After the hook that kills the servers: hooks of one scope run in registration order.
+const makeScratchDir = useScratchDirs();
 
 /**
  * Read the occurrences the fake server recorded so far.
@@ -150,8 +135,7 @@ type SmokeRoot = { root: string; binary: string; helper: string; eventsPath: str
  * const { helper, binary, eventsPath } = stageSmokeRoot();
  */
 function stageSmokeRoot(): SmokeRoot {
-  const root = mkdtempSync(join(tmpdir(), 'mango-smoke-cleanup-'));
-  scratchRoots.push(root);
+  const root = makeScratchDir('mango-smoke-cleanup-');
   const releaseDir = join(root, 'scripts', 'release');
   mkdirSync(releaseDir, { recursive: true });
   for (const name of ['smoke-binary.sh', 'wait-for-health.sh']) {

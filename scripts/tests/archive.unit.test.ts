@@ -1,15 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -20,18 +10,12 @@ import {
 } from '../lib/archive';
 import { archiveMembers, writeArchive } from '../lib/archive-creation';
 import { handBuiltZip } from './support/hand-built-zip';
+import { useScratchDirs } from './support/scratch-dirs';
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mango-archive-'));
-  tempDirs.push(dir);
-  return dir;
+  return makeScratchDir('mango-archive-');
 }
 
 async function stageArchive(rootDir: string, format: 'tar' | 'tar.gz' | 'zip'): Promise<string> {

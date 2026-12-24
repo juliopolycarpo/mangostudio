@@ -1,16 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
 import { openTarArchive } from '../lib/archive';
@@ -19,18 +16,12 @@ import { captureCommand } from '../lib/exec';
 import { createBundle } from '../release/bundle-distribution';
 import { assertMaterializedMembers, extractTargetArchive } from '../release/extract-target';
 import { handBuiltZip } from './support/hand-built-zip';
+import { useScratchDirs } from './support/scratch-dirs';
 
-let tempDirs: string[] = [];
-
-afterEach(() => {
-  for (const dir of tempDirs) rmSync(dir, { force: true, recursive: true });
-  tempDirs = [];
-});
+const makeScratchDir = useScratchDirs();
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mango-target-extraction-'));
-  tempDirs.push(dir);
-  return dir;
+  return makeScratchDir('mango-target-extraction-');
 }
 
 function stageTarget(sourceDir: string, binary: string): void {

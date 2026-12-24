@@ -12,10 +12,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { removeTreeWithRetry } from '../lib/remove-tree';
 import { standaloneRunnerScripts } from '../lib/standalone-runners';
 // Every scratch root here held an executable a child just ran; Windows can keep it locked for
 // a moment after exit, so a single rm fails with EBUSY. This helper retries.
-import { removeFakeCliDirectory } from './support/fake-cli';
 
 function writeFakeUnixExecutable(directory: string, name = 'mangostudio'): void {
   mkdirSync(directory, { recursive: true });
@@ -65,7 +65,7 @@ describe('standalone runner scripts', () => {
         expect(child.exitCode, 'expected the runner to propagate executable exit 37').toBe(37);
       } finally {
         rmSync(aliasPath, { force: true });
-        removeFakeCliDirectory(root);
+        removeTreeWithRetry(root);
       }
     }
   );
@@ -94,7 +94,7 @@ describe('standalone runner scripts', () => {
         );
         expect(child.exitCode, 'expected the runner to propagate executable exit 37').toBe(37);
       } finally {
-        removeFakeCliDirectory(root);
+        removeTreeWithRetry(root);
       }
     }
   );
@@ -164,7 +164,7 @@ describe('standalone runner scripts', () => {
         );
         expect(child.stderr.toString()).toBe('');
       } finally {
-        removeFakeCliDirectory(root);
+        removeTreeWithRetry(root);
       }
     }
   );
@@ -198,7 +198,7 @@ describe('standalone runner scripts', () => {
           hasPlatform ? 'windows-x64' : 'none built yet',
         ]);
       } finally {
-        removeFakeCliDirectory(root);
+        removeTreeWithRetry(root);
       }
     }
   );

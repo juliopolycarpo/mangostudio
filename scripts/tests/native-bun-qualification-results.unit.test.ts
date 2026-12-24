@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { ROOT_DIR } from '../lib/config';
@@ -12,6 +11,7 @@ import {
   type NativeTestLane,
   parseNativeTestLog,
 } from '../lib/native-bun-qualification-results';
+import { useScratchDirs } from './support/scratch-dirs';
 
 const inventory: NativeTestLane[] = [
   {
@@ -219,10 +219,7 @@ describe('default suite raw evidence', () => {
   });
 });
 
-const temporary: string[] = [];
-afterEach(async () => {
-  await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })));
-});
+const makeScratchDir = useScratchDirs();
 
 const overlap = 'apps/api/tests/unit/modules/environments/runtime-slot-scripts.test.ts';
 const integrationOverlap =
@@ -272,8 +269,7 @@ async function fixtureFile(root: string, path: string, content: string): Promise
 }
 
 async function producerFixture(workers: boolean): Promise<{ root: string; files: string[] }> {
-  const root = await mkdtemp(join(tmpdir(), 'native-worker-producer-'));
-  temporary.push(root);
+  const root = makeScratchDir('native-worker-producer-');
   const manifests = [
     'package.json',
     'apps/api/package.json',

@@ -13,7 +13,8 @@ import {
   distributionBundleMember,
   validateArtifactEvidence,
 } from '../lib/distribution-artifact';
-import { fakeCliEnvironment, installFakeCli, removeFakeCliDirectory } from './support/fake-cli';
+import { removeTreeWithRetry } from '../lib/remove-tree';
+import { fakeCliEnvironment, installFakeCli } from './support/fake-cli';
 import { ghFailure, ghHttp, ghPages, ScriptedGhRunner } from './support/scripted-gh-runner';
 import { RecordedRetryEnvironment } from './support/scripted-github-http';
 
@@ -383,7 +384,7 @@ describe('cross-run artifact download CLI', () => {
       expect(await new Response(corrupt.stderr).text()).toContain(`ZIP digest: expected ${digest}`);
       expect(await Bun.file(join(directory, 'invalid/npm.tar.gz')).exists()).toBe(false);
     } finally {
-      removeFakeCliDirectory(directory);
+      removeTreeWithRetry(directory);
     }
   });
 });
