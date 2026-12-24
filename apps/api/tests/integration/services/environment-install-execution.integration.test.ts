@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import type {
   InstallGuard,
@@ -230,13 +230,16 @@ describe('environment install execution over a real Rust runtime', () => {
 
       const lines = result.events.flatMap((event) => (event.type === 'log' ? [event.line] : []));
       const scriptPath = lines.find((line) => line.startsWith('script='))?.slice('script='.length);
+      // By name: Windows may spell the directories above it in their short 8.3 form.
+      const [parent, scriptDir] = scriptPath?.split(/[\\/]/).slice(-3) ?? [];
       expect(
-        scriptPath?.startsWith(join(runtimeTempDir, 'mangostudio-installer-')),
+        parent === basename(runtimeTempDir) && scriptDir?.startsWith('mangostudio-installer-'),
         `expected the script under ${runtimeTempDir} | received ${scriptPath}; lines ${JSON.stringify(lines)}`
       ).toBe(true);
       expect(terminalStatus(result.events)).toBe('succeeded');
       expect(await readdir(runtimeTempDir), 'files left in the runtime temp directory').toEqual([]);
     },
-    60_000
+    // A hosted Windows runner took 31 s, most likely for its first PowerShell; a desktop takes 1 s.
+    120_000
   );
 });
