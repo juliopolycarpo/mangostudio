@@ -47,6 +47,20 @@ export function runExclusiveConfigFileWork<T>(
   return configFileWork.runExclusive(provider, work);
 }
 
+type ConfigFileConnectorsListener = (provider: ProviderType) => void;
+const configFileListeners = new Set<ConfigFileConnectorsListener>();
+
+/**
+ * Calls `listener` after a sync found a key added, replaced or removed in
+ * `config.toml`. Returns a function that stops it.
+ *
+ * @example onConfigFileConnectorsChanged((provider) => dropCachesOf(provider));
+ */
+export function onConfigFileConnectorsChanged(listener: ConfigFileConnectorsListener): () => void {
+  configFileListeners.add(listener);
+  return () => configFileListeners.delete(listener);
+}
+
 /**
  * Sets the config-file sync debounce used by provider secret services.
  * Passing null restores the production debounce.
@@ -216,6 +230,7 @@ export function createProviderSecretService(
 
   /** Never rejects: a config file that cannot be read must not fail the caller's request. */
   const runConfigFileSync = async (userId: string): Promise<void> => {
+    let changed = false;
     try {
       // The sync ahead in the queue may have been this user's.
       if (isRecentlySynced(userId)) return;
@@ -241,9 +256,9 @@ export function createProviderSecretService(
 
         if (!existing) {
           if (knownNames.has(name)) continue;
-          const { randomUUID } = await import('node:crypto');
+          changed = true;
           await upsertMeta({
-            id: randomUUID(),
+            id: crypto.randomUUID(),
             name,
             provider: config.provider,
             configured: true,
@@ -256,6 +271,7 @@ export function createProviderSecretService(
         } else {
           const currentSuffix = maskSecret(key);
           if (existing.maskedSuffix !== currentSuffix) {
+            changed = true;
             await upsertMeta({
               ...existing,
               source: 'config-file',
@@ -274,6 +290,7 @@ export function createProviderSecretService(
 
       for (const connector of configConnectors) {
         if (!syncableEntries.has(connector.name)) {
+          changed = true;
           await deleteMeta(connector.id, userId);
         }
       }
@@ -282,6 +299,8 @@ export function createProviderSecretService(
     } catch (err) {
       console.warn(`[${config.provider}] Failed to sync config.toml:`, err);
     }
+    // Also after a sync that failed halfway: some rows may already differ.
+    if (changed) for (const listener of configFileListeners) listener(config.provider);
   };
 
   return {

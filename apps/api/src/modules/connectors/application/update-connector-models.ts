@@ -10,7 +10,6 @@ import {
   getSecretMetadataById,
   upsertSecretMetadata,
 } from '../infrastructure/connector-repository';
-import { listConnectorUserIds } from '../infrastructure/connector-users';
 import { ConnectorNotFoundError } from './connector-errors';
 
 export async function updateConnectorModels(
@@ -38,7 +37,8 @@ export async function updateConnectorModels(
     projectId: meta.projectId ?? null,
   });
 
-  // Every user runs on a shared connector, so its change reaches all of them.
-  for (const affectedId of await listConnectorUserIds(meta)) recalculateUnifiedCatalog(affectedId);
-  invalidateProviderRuntimeCache(meta.provider as ProviderType, meta.userId ?? undefined);
+  // Every user runs on a shared connector (no owner), so its change reaches all of them.
+  const affectedUserId = meta.userId ?? undefined;
+  recalculateUnifiedCatalog(affectedUserId);
+  invalidateProviderRuntimeCache(meta.provider as ProviderType, affectedUserId);
 }
