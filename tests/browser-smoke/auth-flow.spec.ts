@@ -146,3 +146,16 @@ test('an expired session reaches the login page once, and the same user keeps th
   await expect(page).not.toHaveURL(/\/login/, { timeout: 10_000 });
   await expect(composer).toHaveValue('not sent yet', { timeout: 10_000 });
 });
+
+test('the login form keeps what was typed when the window gets focus back', async ({ page }) => {
+  await page.goto('/login');
+  await page.locator('#email').fill('typed@test.local');
+
+  // What the browser reports when the user returns from another tab, such as a
+  // password manager. The auth client then reads the session again.
+  const sessionRead = page.waitForResponse('**/api/auth/get-session');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await sessionRead;
+
+  await expect(page.locator('#email')).toHaveValue('typed@test.local');
+});
