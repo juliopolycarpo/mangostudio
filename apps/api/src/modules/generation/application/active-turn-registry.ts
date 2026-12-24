@@ -65,6 +65,20 @@ export function isActiveTurn(messageId: string): boolean {
   return activeTurns.has(messageId);
 }
 
+/** Every live turn of this hub, internal and external. // Usage: listActiveTurns() */
+export function listActiveTurns(): ActiveTurnSnapshot[] {
+  return [...activeTurns].map(([messageId, turn]) => snapshotOf(messageId, turn));
+}
+
+function snapshotOf(messageId: string, turn: ActiveTurn): ActiveTurnSnapshot {
+  return {
+    messageId,
+    userId: turn.userId,
+    chatId: turn.chatId,
+    ...(turn.external ? { external: turn.external } : {}),
+  };
+}
+
 /**
  * The chat's live turn, whoever runs it.
  *
@@ -74,13 +88,7 @@ export function isActiveTurn(messageId: string): boolean {
  */
 export function findActiveTurnByChat(chatId: string): ActiveTurnSnapshot | undefined {
   for (const [messageId, turn] of activeTurns) {
-    if (turn.chatId !== chatId) continue;
-    return {
-      messageId,
-      userId: turn.userId,
-      chatId: turn.chatId,
-      ...(turn.external ? { external: turn.external } : {}),
-    };
+    if (turn.chatId === chatId) return snapshotOf(messageId, turn);
   }
   return undefined;
 }

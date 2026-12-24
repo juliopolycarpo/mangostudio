@@ -209,6 +209,8 @@ export interface InstallService {
   cancel(runId: string, userId: string): Promise<InstallCancelResponse | null>;
   listRuns(userId: string): Promise<InstallRun[]>;
   getRunStream(runId: string, userId: string): Promise<AsyncIterable<InstallStreamEvent> | null>;
+  /** How many of the user's recipe runs are executing on the environment now. */
+  countActiveRuns(userId: string, environmentId: string): number;
 }
 
 /**
@@ -757,6 +759,12 @@ export function createInstallService(overrides: Partial<InstallServiceDeps> = {}
   };
 
   return {
+    countActiveRuns(userId, environmentId) {
+      return [...activeByRun.values()].filter(
+        (run) => run.userId === userId && run.environmentId === environmentId
+      ).length;
+    },
+
     async listRecipes(context) {
       // The guard does not vary per recipe, so it is resolved once instead of
       // re-reading config and probing the container marker for every preview.

@@ -293,6 +293,9 @@ describe('install service', () => {
 
     expect(started).toEqual({ runId: 'run-1', attached: false });
     expect(duplicate).toEqual({ runId: 'run-1', attached: true });
+    expect(service.countActiveRuns(REQUEST_CONTEXT.userId, 'local')).toBe(1);
+    expect(service.countActiveRuns(REQUEST_CONTEXT.userId, 'other-machine')).toBe(0);
+    expect(service.countActiveRuns('other-user', 'local')).toBe(0);
 
     controlled.finish();
     const events = await eventsPromise;

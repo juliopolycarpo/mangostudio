@@ -109,6 +109,7 @@ import {
   type RunLog,
 } from './run-event-stream';
 import { type RuntimePairingService, runtimePairingService } from './runtime-pairing-service';
+import { describeRuntimeWork, readRuntimeWork, type RuntimeWork } from './runtime-work';
 
 const logger = createDiagnosticLogger('runtime-lifecycle');
 
@@ -330,6 +331,8 @@ export interface RuntimeLifecycleServiceDeps {
   readonly publicUrl?: () => string;
   /** Builds the channel for every command sent over ssh; injected so tests never spawn ssh. */
   readonly commandRunner?: (config: SshEnvironmentConfig) => RuntimeCommandRunner;
+  /** What still runs on an environment before its connection is replaced. */
+  readonly readWork?: (userId: string, environmentId: string) => Promise<RuntimeWork>;
 }
 
 export function createRuntimeLifecycleService(
@@ -342,6 +345,7 @@ export function createRuntimeLifecycleService(
   const pairing = overrides.pairing ?? runtimePairingService;
   const publicUrl = overrides.publicUrl ?? (() => getConfig().server.publicUrl);
   const commandRunner = overrides.commandRunner ?? createSshCommandRunner;
+  const readWork = overrides.readWork ?? readRuntimeWork;
 
   const activeByEnvironment = new Map<string, ActiveRun>();
   const activeByRun = new Map<string, ActiveRun>();
@@ -713,10 +717,21 @@ export function createRuntimeLifecycleService(
         }
         signal.throwIfAborted();
         stream.log(`Runtime ${action} finished for "${targetLabel}".`);
-        await manager
-          .connect(userId, environmentId, { force: true })
-          .then(() => manager.refreshManifest(userId, environmentId))
-          .catch(() => undefined);
+        if (canUpdateLive) {
+          await manager
+            .connect(userId, environmentId, { force: true })
+            .then(() => manager.refreshManifest(userId, environmentId))
+            .catch(() => undefined);
+        } else {
+          await moveToInstalledRuntime({
+            userId,
+            environmentId,
+            label: targetLabel,
+            manager,
+            readWork,
+            stream,
+          });
+        }
         // A cancel from here on is too late: the runtime is installed.
         return 'succeeded';
       });
@@ -854,6 +869,56 @@ export function createRuntimeLifecycleService(
 }
 
 export const runtimeLifecycleService = createRuntimeLifecycleService();
+
+interface MoveToInstalledRuntimeInput {
+  readonly userId: string;
+  readonly environmentId: string;
+  readonly label: string;
+  readonly manager: RuntimeConnectionManager;
+  readonly readWork: (userId: string, environmentId: string) => Promise<RuntimeWork>;
+  readonly stream: RunLog;
+}
+
+/**
+ * Connects to the runtime an out-of-band push just wrote. The push does not touch
+ * the process a live connection talks to, so that connection is closed first:
+ * `connect` would otherwise return it, and the environment would stay on the old
+ * runtime.
+ *
+ * Closing it ends whatever runs over it. When something does, the connection stays
+ * and the log says what is in the way and what to do, since the new runtime is
+ * installed either way and the user can pick the moment. Nothing here fails the run.
+ */
+async function moveToInstalledRuntime(input: MoveToInstalledRuntimeInput): Promise<void> {
+  const { userId, environmentId, label, manager, stream } = input;
+  if (manager.getStatus(userId, environmentId).state === 'connected') {
+    const work = describeRuntimeWork(await input.readWork(userId, environmentId));
+    if (work) {
+      stream.log(
+        `"${label}" still uses the previous runtime because of work running on it: ${work}. The new runtime is installed. When the work is done, disconnect and connect the environment to use it.`,
+        'stderr'
+      );
+      return;
+    }
+    manager.disconnect(userId, environmentId);
+  }
+  try {
+    await manager.connect(userId, environmentId, { force: true });
+    await manager.refreshManifest(userId, environmentId);
+  } catch (error) {
+    logger.warn('reconnect_after_install_failed', {
+      environmentId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    stream.log(
+      `The runtime is installed, but the hub could not connect to "${label}". Connect the environment to see why.`,
+      'stderr'
+    );
+    return;
+  }
+  const { runtimeVersion } = manager.getStatus(userId, environmentId);
+  stream.log(`"${label}" is connected on runtime ${runtimeVersion ?? 'of an unknown version'}.`);
+}
 
 interface LiveUpdateInput {
   readonly userId: string;
