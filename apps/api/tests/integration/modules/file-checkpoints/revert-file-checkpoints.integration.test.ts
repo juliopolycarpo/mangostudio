@@ -188,6 +188,18 @@ describe('revertMessageFileCheckpoints', () => {
     expect(await readText(from)).toBe('export * from "./impl";\n');
   });
 
+  it('reverts an edit of a file moved to a path the same turn had deleted', async () => {
+    const target = await seedAndRead('target.txt', 'old target\n');
+    const source = await seedAndRead('source.txt', 'source\n');
+    await executeDeleteFile({ path: target }, turnContext());
+    await executeMoveFile({ from: source, to: target }, turnContext());
+    await executeWriteFile({ path: target, content: 'edited\n' }, turnContext());
+
+    expect(await revert()).toEqual({ revertedFiles: 2, uncheckpointedSources: [] });
+    expect(await readText(target)).toBe('old target\n');
+    expect(await readText(source)).toBe('source\n');
+  });
+
   it('reverts a chain of moves through the same intermediate path', async () => {
     const first = await seedAndRead('one.txt', 'chained\n');
     const second = join(tempDir, 'two.txt');
