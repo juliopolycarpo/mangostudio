@@ -1229,7 +1229,7 @@ the `-alpine` version suffix:
 ```bash
 docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.0
 docker run -p 3001:3001 -v mango-data:/data \
-  -e BETTER_AUTH_SECRET="change-me-to-32-plus-chars" \
+  -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
   ghcr.io/juliopolycarpo/mangostudio:0.1.0
 
 docker pull ghcr.io/juliopolycarpo/mangostudio:0.1.0-alpine

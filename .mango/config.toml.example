@@ -48,8 +48,10 @@ dir = ""
 dir = ""
 
 [auth]
-# Minimum 32 characters. If empty, `mangostudio serve` can generate and store one.
-secret = "your-secret-key-here-min-32-chars"
+# Signs the login sessions, so it must be random and yours alone. Leave it empty
+# and `mangostudio serve`, run in a terminal, generates and stores one. To set it
+# yourself, use at least 32 characters, for example from: openssl rand -base64 32
+secret = ""
 # Empty = derived from server host:port
 url = ""
 
