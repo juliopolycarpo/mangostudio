@@ -301,7 +301,7 @@ describe('Git navigation routes', () => {
         chatId,
         title: strippedPayload.title,
         body: strippedPayload.body,
-        amend: true,
+        amend: strippedPayload.hash,
       });
       expect(amended.status).toBe(200);
       expect(await runFixtureGit(workdir, ['log', '-1', '--format=%B'])).toBe(

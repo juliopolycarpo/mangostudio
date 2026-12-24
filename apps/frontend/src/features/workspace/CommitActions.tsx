@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { GitBranchInfo } from '@mangostudio/shared/git';
 import { Check, History, Sparkles } from 'lucide-react';
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useCommit, useGitPull, useGitPush, useStagePaths } from './hooks/use-git-state';
 import { shortHash } from './short-hash';
@@ -23,8 +24,11 @@ interface CommitActionsInput {
   readonly title: string;
   readonly body: string;
   readonly amend: boolean;
+  /** The commit whose message the form shows; undefined until it is read. */
+  readonly amendedHash: string | undefined;
   readonly onCommitted: () => void;
   readonly onEnterAmend: () => void;
+  readonly onExitAmend: () => void;
   /** Surfaces a failed push to the shared remote guidance banner. */
   readonly onRemoteFailure: (error: unknown) => void;
 }
@@ -44,8 +48,10 @@ export function useCommitActions({
   title,
   body,
   amend,
+  amendedHash,
   onCommitted,
   onEnterAmend,
+  onExitAmend,
   onRemoteFailure,
 }: CommitActionsInput): CommitActionsController {
   const { t } = useI18n(gitMessages);
@@ -57,6 +63,9 @@ export function useCommitActions({
   const pullMutation = useGitPull(chatId);
   const pushMutation = useGitPush(chatId);
 
+  // Without the hash there is nothing to name as the commit to replace.
+  const awaitingAmendTarget = amend && amendedHash === undefined;
+
   const run = async (action: CommitAction) => {
     if (action === 'amend') {
       onEnterAmend();
@@ -64,7 +73,7 @@ export function useCommitActions({
     }
 
     const trimmedTitle = title.trim();
-    if (!trimmedTitle) return;
+    if (!trimmedTitle || awaitingAmendTarget) return;
 
     if (action === 'stage-all-and-commit') {
       try {
@@ -80,10 +89,16 @@ export function useCommitActions({
       const response = await commitMutation.mutateAsync({
         title: trimmedTitle,
         body: body.trim(),
-        amend,
+        ...(amend && { amend: amendedHash }),
       });
       committed = shortHash(response.hash);
     } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.HEAD_CHANGED) {
+        // The form keeps its text; entering amend again reads the new commit.
+        onExitAmend();
+        toast(commitLabels.amendTargetChanged, 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, commitLabels.error), 'error');
       return;
     }
@@ -121,6 +136,7 @@ export function useCommitActions({
   return {
     run,
     pending:
+      awaitingAmendTarget ||
       stageMutation.isPending ||
       commitMutation.isPending ||
       pullMutation.isPending ||

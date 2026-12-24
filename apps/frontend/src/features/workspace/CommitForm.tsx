@@ -86,6 +86,7 @@ export function CommitForm({
     title,
     body,
     amend,
+    amendedHash: headMessage.data?.hash,
     onCommitted: () => {
       updateTitle('');
       updateBody('');
@@ -93,6 +94,7 @@ export function CommitForm({
       setDiffWasTruncated(false);
     },
     onEnterAmend,
+    onExitAmend,
     onRemoteFailure,
   });
 

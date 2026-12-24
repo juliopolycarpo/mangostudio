@@ -71,6 +71,10 @@ describe('Git write contracts', () => {
       true
     );
     expect(Value.Check(CommitBodySchema, { chatId: 'chat-1', title: '   ' })).toBe(false);
+    const amending = (amend: unknown) =>
+      Value.Check(CommitBodySchema, { chatId: 'chat-1', title: 'title', amend });
+    expect(amending('a'.repeat(40))).toBe(true);
+    expect(amending(true)).toBe(false);
     expect(Value.Check(CommitBodySchema, { chatId: 'chat-1', title: 'x'.repeat(73) })).toBe(false);
   });
 
@@ -224,7 +228,7 @@ describe('Git write contracts', () => {
   it('describes the HEAD message used to prefill an amend', () => {
     expect(
       Value.Check(GitHeadMessageResponseSchema, {
-        hash: 'abcdef1234567890',
+        hash: 'a'.repeat(40),
         title: 'feat(git): amend from the panel',
         body: 'Explain the change.',
       })

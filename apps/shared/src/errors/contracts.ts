@@ -40,6 +40,8 @@ export const ERROR_CODES = {
   CHATGPT_REAUTH_REQUIRED: 'CHATGPT_REAUTH_REQUIRED',
   NOTHING_TO_COMMIT: 'NOTHING_TO_COMMIT',
   AMEND_WITHOUT_HEAD: 'AMEND_WITHOUT_HEAD',
+  /** An amend names a commit that is no longer the latest one. */
+  HEAD_CHANGED: 'HEAD_CHANGED',
   SIGNING_FAILED: 'SIGNING_FAILED',
   STASH_CONFLICT: 'STASH_CONFLICT',
   /** The stash a request names is gone from the list, or the list has it more than once. */

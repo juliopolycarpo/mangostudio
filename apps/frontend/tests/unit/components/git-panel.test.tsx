@@ -834,7 +834,6 @@ describe('GitPanel', () => {
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'Ship Git writes',
       body: 'Includes UI actions.',
-      amend: false,
     });
     expect(await screen.findByText('Committed abcdef1')).toBeInTheDocument();
     expect(hooks.gitPush).not.toHaveBeenCalled();
@@ -891,7 +890,6 @@ describe('GitPanel', () => {
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'Ship Git writes',
       body: '',
-      amend: false,
     });
   });
 
@@ -1170,8 +1168,38 @@ describe('GitPanel', () => {
     expect(hooks.commit).toHaveBeenCalledWith({
       title: 'previous title',
       body: 'previous body',
-      amend: true,
+      amend: 'abcdef1234567890',
     });
+  });
+
+  it('leaves amend mode, keeping the text, when the latest commit changed', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.commit.mockRejectedValue(
+      new ApiError({ error: 'The latest commit is another one.', code: 'HEAD_CHANGED' })
+    );
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'a.txt', status: 'modified' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Summary' }), ' reworded');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    expect(await screen.findByText(en.git.commit.amendTargetChanged)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Leave amend mode' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Summary' })).toHaveValue('previous title reworded');
   });
 
   it('brings the amend form into view when amend is chosen from History', async () => {

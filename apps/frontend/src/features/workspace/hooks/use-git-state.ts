@@ -106,7 +106,8 @@ export type GitDiscardSelection = Pick<DiscardPathsBody, 'paths' | 'mode'>;
 interface CommitInput {
   title: string;
   body?: string;
-  amend?: boolean;
+  /** The commit to replace. */
+  amend?: string;
 }
 interface GenerateCommitMessageInput {
   model?: string;

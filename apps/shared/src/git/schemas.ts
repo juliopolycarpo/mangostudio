@@ -144,11 +144,15 @@ const CommitTitleSchema = Type.String({
   pattern: '^[\\t ]*[^\\s\\r\\n](?:[^\\r\\n]{0,70}[^\\s\\r\\n])?[\\t ]*$',
 });
 
+/** The full object name Git prints for `%H`: SHA-1 or SHA-256, never abbreviated. */
+const GitFullHashSchema = Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' });
+
 export const CommitBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   title: CommitTitleSchema,
   body: Type.Optional(Type.String()),
-  amend: Type.Optional(Type.Boolean()),
+  /** The commit an amend replaces; refused when HEAD no longer points at it. */
+  amend: Type.Optional(GitFullHashSchema),
 });
 
 export const CommitResponseSchema = Type.Object({
@@ -172,9 +176,6 @@ export const StashSaveBodySchema = Type.Object({
   message: Type.Optional(Type.String()),
   includeUntracked: Type.Optional(Type.Boolean()),
 });
-
-/** The full object name Git prints for `%H`: SHA-1 or SHA-256, never abbreviated. */
-const GitFullHashSchema = Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' });
 
 /**
  * A stash action names its entry by commit, never by position: every worktree of
@@ -328,7 +329,7 @@ export const GitPushBodySchema = Type.Object({
 });
 
 export const GitHeadMessageResponseSchema = Type.Object({
-  hash: GitCommitHashSchema,
+  hash: GitFullHashSchema,
   title: Type.String(),
   body: Type.String(),
 });

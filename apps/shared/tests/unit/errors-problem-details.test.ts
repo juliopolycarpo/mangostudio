@@ -70,6 +70,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'https://mangostudio.dev/problems/amend-without-head',
     'Amend without a HEAD commit',
   ],
+  ['HEAD_CHANGED', 'https://mangostudio.dev/problems/head-changed', 'Latest commit changed'],
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
   ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
