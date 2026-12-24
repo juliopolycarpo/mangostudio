@@ -339,6 +339,16 @@ function Write-OriginRecord([string]$Path, $Record) {
   Move-Item -Path $tmp -Destination $Path -Force
 }
 
+# The version to roll back to from $Current. The record is written after the
+# shim moves, so a run that stopped in between left it naming the version that
+# was current before: that one is the rollback target, not the previousVersion
+# beside it, which is one step older or missing.
+function Get-RollbackVersion($Record, [string]$Current) {
+  $recorded = Get-Prop $Record 'version'
+  if ($recorded -and $recorded -ne $Current) { return $recorded }
+  return Get-Prop $Record 'previousVersion'
+}
+
 # Record a pointer swap (fresh install, -Use, -Rollback). SourceKind empty
 # carries over the previous record's source (a pointer-only republish did not
 # download anything new); SourceSha empty drops the field.
@@ -359,10 +369,10 @@ function Save-OriginRecord {
   $prunePending = Get-Prop $existing 'prunePending'
 
   # A repair install, a retried upgrade, or -Use <current> reports
-  # NewVersion -eq OldVersion: the pointer never actually moved. Keep the
-  # rollback anchor pointing at whatever it already recorded instead of
-  # collapsing previousVersion onto the version that is not changing.
-  $previousVersion = if ($NewVersion -eq $OldVersion) { Get-Prop $existing 'previousVersion' } else { $OldVersion }
+  # NewVersion -eq OldVersion: the pointer does not move in this run. Keep the
+  # rollback target instead of collapsing previousVersion onto the version
+  # that is not changing.
+  $previousVersion = if ($NewVersion -eq $OldVersion) { Get-RollbackVersion $existing $NewVersion } else { $OldVersion }
 
   $sourceVal = if ($SourceKind) { $SourceKind } else { $oldSource }
   $channel = Get-VersionChannel $NewVersion
@@ -1083,8 +1093,8 @@ function Invoke-Use([string]$InstallRoot, [string]$BinDir, [string]$OriginKind, 
 function Invoke-Rollback([string]$InstallRoot, [string]$BinDir, [string]$OriginKind) {
   $originFile = Join-Path $InstallRoot 'install-origin.json'
   if (-not (Test-Path $originFile)) { Fail 'no install-origin.json found; nothing to roll back to' }
-  $record = Read-OriginRecord $originFile
-  $previous = Get-Prop $record 'previousVersion'
+  $current = Resolve-CurrentVersion $InstallRoot (Get-BinCmdPath $BinDir)
+  $previous = Get-RollbackVersion (Read-OriginRecord $originFile) $current
   if ([string]::IsNullOrWhiteSpace($previous)) { Fail 'no previous version recorded to roll back to' }
   Invoke-Use $InstallRoot $BinDir $OriginKind $previous
 }
@@ -1094,8 +1104,7 @@ function Invoke-Prune([string]$InstallRoot, [string]$BinDir) {
   if ([string]::IsNullOrWhiteSpace($current)) { Fail 'no current version recorded; nothing to prune against' }
 
   $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $existing = Read-OriginRecord $originFile
-  $previous = Get-Prop $existing 'previousVersion'
+  $previous = Get-RollbackVersion (Read-OriginRecord $originFile) $current
 
   # ForEach-Object runs its script block in a child scope, so a name this loop
   # could not remove is emitted to the pipeline rather than accumulated into an

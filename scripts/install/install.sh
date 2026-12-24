@@ -424,6 +424,20 @@ write_origin_record() {
   mv -f "$tmp" "$file"
 }
 
+# The version to roll back to from <current>. The record is written after the
+# pointer moves, so a run that stopped in between left it naming the version
+# that was current before: that one is the rollback target, not the
+# previousVersion beside it, which is one step older or missing.
+rollback_version() {
+  local file="$1" current="$2" recorded
+  recorded="$(origin_field "$file" version)"
+  if [ -n "$recorded" ] && [ "$recorded" != "$current" ]; then
+    printf '%s\n' "$recorded"
+  else
+    origin_field "$file" previousVersion
+  fi
+}
+
 # Record a pointer swap (fresh install, --use, --rollback). source_kind empty
 # carries over the previous record's source (a pointer-only republish did not
 # download anything new); source_sha empty drops the field (only a canary
@@ -444,11 +458,11 @@ record_origin() {
     while IFS= read -r extra_line; do ORIGIN_EXTRA_LINES+=("$extra_line"); done < <(origin_unknown_lines "$file")
 
     # A repair install, a retried upgrade, or `--use <current>` reports
-    # old_version == new_version: the pointer never actually moved. Keep the
-    # rollback anchor pointing at whatever it already recorded instead of
-    # collapsing previousVersion onto the version that is not changing.
+    # old_version == new_version: the pointer does not move in this run. Keep
+    # the rollback target instead of collapsing previousVersion onto the
+    # version that is not changing.
     if [ "$new_version" = "$old_version" ]; then
-      previous_version="$(origin_field "$file" previousVersion)"
+      previous_version="$(rollback_version "$file" "$new_version")"
     fi
   fi
 
@@ -1087,8 +1101,9 @@ do_use() {
 do_rollback() {
   local file="${INSTALL_ROOT}/install-origin.json"
   [ -f "$file" ] || fail 'no install-origin.json found; nothing to roll back to'
-  local previous
-  previous="$(origin_field "$file" previousVersion)"
+  local current previous
+  current="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || current=''
+  previous="$(rollback_version "$file" "$current")"
   [ -n "$previous" ] || fail 'no previous version recorded to roll back to'
   do_use "$previous"
 }
@@ -1098,10 +1113,8 @@ do_prune() {
   current="$(resolve_current_version_or_legacy "$INSTALL_ROOT")" || current=''
   [ -n "$current" ] || fail 'no current version recorded; nothing to prune against'
 
-  local previous=''
-  if [ -f "${INSTALL_ROOT}/install-origin.json" ]; then
-    previous="$(origin_field "${INSTALL_ROOT}/install-origin.json" previousVersion)"
-  fi
+  local previous
+  previous="$(rollback_version "${INSTALL_ROOT}/install-origin.json" "$current")"
 
   local -a remaining=()
   local dir name
