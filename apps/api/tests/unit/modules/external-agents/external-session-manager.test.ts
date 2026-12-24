@@ -1076,6 +1076,60 @@ describe('external session manager', () => {
     expect(next.calls.open[0]?.resumeRef).toBe('native-a');
   });
 
+  it('keeps the continuation row when the runtime disconnects while it is being written', async () => {
+    const runtime = createFakeExternalRuntime({ nativeSessionId: 'native-a' });
+    const written = new AbortController();
+    written.signal.addEventListener('abort', () => runtime.dropConnection());
+    const hook = abortAfterStatement(
+      InsertQueryBuilder,
+      'insert into "external_session_continuations"',
+      written
+    );
+    try {
+      await expect(
+        managerFor(runtime, ['session-a']).ensureSession(baseInput())
+      ).rejects.toBeInstanceOf(ExternalSessionReapedError);
+      expect(hook.fired()).toBe(true);
+    } finally {
+      hook.restore();
+    }
+
+    const stored = await readContinuation(chatId, getDb());
+    expect(stored?.nativeSessionId, 'expected the conversation link kept after a disconnect').toBe(
+      'native-a'
+    );
+    const next = createFakeExternalRuntime({ nativeSessionId: 'native-a' });
+    await managerFor(next, ['session-b']).ensureSession(baseInput());
+    expect(next.calls.open[0]?.resumeRef).toBe('native-a');
+  });
+
+  it("keeps the stored conversation when the user's Disconnect lands while the vendor is starting", async () => {
+    await managerFor(createFakeExternalRuntime({ nativeSessionId: 'native-a' })).ensureSession(
+      baseInput()
+    );
+    // eslint-disable-next-line prefer-const -- This binding is assigned after a callback closes over it.
+    let manager: ReturnType<typeof managerFor> | undefined;
+    const runtime = createFakeExternalRuntime({
+      nativeSessionId: 'native-a',
+      onOpen: () =>
+        void manager?.reapScope({ userId }, 'runtime-disconnected', {
+          keepContinuation: true,
+          explicit: true,
+        }),
+    });
+    manager = managerFor(runtime, ['session-b']);
+
+    await expect(manager.ensureSession(baseInput())).rejects.toBeInstanceOf(
+      ExternalSessionReapedError
+    );
+
+    expect(runtime.calls.close).toEqual([{ sessionId: 'session-b' }]);
+    const stored = await readContinuation(chatId, getDb());
+    expect(stored?.nativeSessionId, 'expected the conversation link kept after a disconnect').toBe(
+      'native-a'
+    );
+  });
+
   it('keeps the continuation row when a stop lands during the adoption lease refresh', async () => {
     await writeContinuation(
       {
