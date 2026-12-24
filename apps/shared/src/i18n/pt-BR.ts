@@ -4337,10 +4337,11 @@ export const messages = {
       usageCacheWrite: 'cache escrito',
       usageTotal: 'total',
       incomplete: 'Interrompido.',
-      // Mostrado quando o chat tinha uma conversa anterior e o agente não a continuou.
+      // Mostrado quando o chat tinha uma conversa anterior que esta resposta não continua. O primeiro
+      // texto não diz a causa: o agente a recusou, ou outro chat a assumiu.
       conversationReset: {
         nonresumable:
-          'O agente não quis continuar a conversa anterior, então esta resposta começou uma nova, sem as mensagens anteriores.',
+          'Não foi possível continuar a conversa anterior, então esta resposta começou uma nova, sem as mensagens anteriores.',
         unavailable:
           'O agente não encontrou a conversa anterior, então esta resposta começou uma nova, sem as mensagens anteriores.',
       },

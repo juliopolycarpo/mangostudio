@@ -1691,10 +1691,11 @@ export const messages: CoreMessages = {
       usageCacheWrite: 'cache write',
       usageTotal: 'total',
       incomplete: 'Cut off.',
-      // Shown when the chat had an earlier conversation and the agent did not continue it.
+      // Shown when the chat had an earlier conversation that this reply does not continue. The first
+      // text names no cause: the agent refused it, or another chat has taken it over.
       conversationReset: {
         nonresumable:
-          'The agent would not continue the earlier conversation, so this reply started a new one without the earlier messages.',
+          'The earlier conversation could not be continued, so this reply started a new one without the earlier messages.',
         unavailable:
           'The agent could not find the earlier conversation, so this reply started a new one without the earlier messages.',
       },
