@@ -25,7 +25,7 @@ type ResetCreditDetail = NonNullable<ResetCredits['credits']>[number];
 /** Default limit family the backend reports headers under. */
 const HEADER_LIMIT_ID = 'codex';
 
-/** Snapshots older than this are refreshed on the next status read. */
+/** An endpoint snapshot older than this is refreshed on the next status read. */
 const CHATGPT_USAGE_STALE_MS = 5 * 60_000;
 
 /** Coerces a number that may arrive as number or numeric string. */
@@ -389,33 +389,55 @@ export function parseChatGptProfileStats(payload: unknown): ChatGptUsageStats | 
 // In-memory snapshot store (keyed by ChatGPT account id)
 // ---------------------------------------------------------------------------
 
-const usageStore = new Map<string, ChatGptUsageSnapshot>();
+/** The newest snapshot of each capture path; neither path reports every field. */
+type AccountUsage = Partial<Record<ChatGptUsageSnapshot['source'], ChatGptUsageSnapshot>>;
+
+const usageStore = new Map<string, AccountUsage>();
 
 /**
- * Records a snapshot; between capture paths, the newest `capturedAt` wins.
- * A promo message is sticky: the header only appears occasionally, so a newer
- * snapshot without one keeps the last seen message until a newer header
- * replaces it (dismissal is a frontend concern).
+ * Records a snapshot; within a capture path, the newest `capturedAt` wins.
+ * A promo message is sticky: the header only appears occasionally, so newer
+ * headers without one keep the last seen message until another replaces it
+ * (dismissal is a frontend concern).
  */
 export function recordChatGptUsageSnapshot(
   accountId: string,
   snapshot: ChatGptUsageSnapshot
 ): void {
-  const existing = usageStore.get(accountId);
+  const usage = usageStore.get(accountId) ?? {};
+  const existing = usage[snapshot.source];
   if (existing && existing.capturedAt > snapshot.capturedAt) return;
-  if (existing?.promoMessage && snapshot.promoMessage === undefined) {
-    usageStore.set(accountId, { ...snapshot, promoMessage: existing.promoMessage });
-    return;
-  }
-  usageStore.set(accountId, snapshot);
+  const promoMessage = snapshot.promoMessage ?? existing?.promoMessage;
+  usageStore.set(accountId, {
+    ...usage,
+    [snapshot.source]: promoMessage === undefined ? snapshot : { ...snapshot, promoMessage },
+  });
 }
 
+/**
+ * Combines both capture paths. Headers carry no plan, reset credits or
+ * additional limits, so newer headers update the endpoint snapshot instead of
+ * replacing it. They omit `limitReached` when no limit is hit, so that field
+ * follows the headers even when absent.
+ */
 export function getChatGptUsageSnapshot(accountId: string): ChatGptUsageSnapshot | null {
-  return usageStore.get(accountId) ?? null;
+  const { endpoint, headers } = usageStore.get(accountId) ?? {};
+  if (!endpoint || !headers) return endpoint ?? headers ?? null;
+  if (headers.capturedAt > endpoint.capturedAt) {
+    return { ...endpoint, limitReached: undefined, ...headers };
+  }
+  return headers.promoMessage === undefined
+    ? endpoint
+    : { ...endpoint, promoMessage: headers.promoMessage };
 }
 
-export function isChatGptUsageStale(snapshot: ChatGptUsageSnapshot, now = Date.now()): boolean {
-  return now - snapshot.capturedAt > CHATGPT_USAGE_STALE_MS;
+/**
+ * Whether the endpoint is due another fetch. Headers do not count: each reply
+ * brings them, and the endpoint-only fields would never refresh during a chat.
+ */
+export function isChatGptUsageStale(accountId: string, now = Date.now()): boolean {
+  const endpoint = usageStore.get(accountId)?.endpoint;
+  return !endpoint || now - endpoint.capturedAt > CHATGPT_USAGE_STALE_MS;
 }
 
 /**
