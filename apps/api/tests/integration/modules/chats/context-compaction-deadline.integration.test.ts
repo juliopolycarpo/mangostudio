@@ -14,12 +14,13 @@ import {
 } from '../../../../src/modules/chats/application/context-compaction';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../../src/services/providers/types';
-import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
 import { advanceFakeClock } from '../../../support/fake-clock';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import {
   createFakeLongTextProvider,
   type FakeLongTextProviderOptions,
@@ -31,7 +32,7 @@ const CHUNK_INTERVAL_MS = 10_000;
 const FAKE_CLOCK_STEP_MS = 1_000;
 const FAKE_CLOCK_LIMIT_MS = 600_000;
 
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -39,8 +40,6 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
 });
 
 type Outcome =
@@ -76,25 +75,13 @@ async function seedCompactableChat(options: FakeLongTextProviderOptions) {
   const chat = await insertTestChat(user.id);
   const modelId = `compaction-deadline-model-${chat.id}`;
   await insertTestConnector(user.id, { enabledModels: [modelId] });
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `compaction-deadline-seed-${chat.id}`,
-      chatId: chat.id,
-      role: 'user',
-      text: 'Where did we leave off?',
-      timestamp: Date.now() - 1000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(chat.id, {
+    id: `compaction-deadline-seed-${chat.id}`,
+    text: 'Where did we leave off?',
+    timestamp: Date.now() - 1000,
+  });
   const fake = createFakeLongTextProvider(options);
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(fake.provider);
+  installProvider(fake.provider);
   return { userId: user.id, chatId: chat.id, modelId, fake };
 }
 

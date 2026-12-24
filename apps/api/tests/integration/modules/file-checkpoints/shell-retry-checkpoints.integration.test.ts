@@ -12,7 +12,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -30,7 +30,7 @@ import { upsertToolSettings } from '../../../../src/modules/tool-settings/infras
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { type ChatFixture, insertTestChat, type UserFixture } from '../../../support/factories';
 import { insertUserWithLocalRuntime } from '../../../support/fixtures/local-runtime-user';
-import { gitFixtureEnv } from '../../../support/git-fixture-env';
+import { initFixtureRepository } from '../../../support/git-repository';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 import { isShellAvailable } from '../../../support/shell-availability';
 
@@ -53,35 +53,12 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   workdir = mkdtempSync(join(tmpdir(), 'shell-retry-checkpoints-'));
-  chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  chat = await insertTestChat(user.id, { workdir });
 });
 
 afterEach(() => {
   removeFixtureDirSync({ role: 'shell-retry-checkpoints', path: workdir });
 });
-
-function git(...args: string[]): void {
-  const result = Bun.spawnSync(['git', ...args], { cwd: workdir, env: gitFixtureEnv() });
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `git ${args.join(' ')} failed in ${workdir}: expected exit 0 | received ${result.exitCode}: ${result.stderr.toString()}`
-    );
-  }
-}
-
-function initRepository(files: Record<string, string>): void {
-  git('init', '-q');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'user.name', 'Fixture');
-  git('config', 'commit.gpgsign', 'false');
-  for (const [name, content] of Object.entries(files)) {
-    mkdirSync(join(workdir, name, '..'), { recursive: true });
-    writeFileSync(join(workdir, name), content);
-  }
-  git('add', '-A');
-  git('commit', '-q', '-m', 'fixture');
-}
 
 async function saveShellSettings(checkpointWorkspaceWrites: boolean): Promise<void> {
   await upsertToolSettings(getDb(), user.id, 'bash', {
@@ -172,7 +149,7 @@ async function retryShellCall() {
 
 describe.skipIf(!runnable)('shell retry workspace checkpoints', () => {
   it('snapshots the workspace around a retried shell call when the option is on', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initFixtureRepository(workdir, { files: { 'a.txt': 'a-original\n' } });
     await saveShellSettings(true);
     await seedTimedOutShellCall();
 
@@ -189,7 +166,7 @@ describe.skipIf(!runnable)('shell retry workspace checkpoints', () => {
   });
 
   it('discloses the unrecorded write of a retried shell call when the option is off', async () => {
-    initRepository({ 'a.txt': 'a-original\n' });
+    await initFixtureRepository(workdir, { files: { 'a.txt': 'a-original\n' } });
     await saveShellSettings(false);
     await seedTimedOutShellCall();
 

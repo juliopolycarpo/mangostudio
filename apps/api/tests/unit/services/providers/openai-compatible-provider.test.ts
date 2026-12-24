@@ -7,8 +7,8 @@ import { createProviderSecretService } from '../../../../src/services/providers/
 import { createCompatibleClient } from '../../../../src/services/providers/openai-compatible/client';
 import { resolveCompatibleClientConfig } from '../../../../src/services/providers/openai-compatible/resolve-client-config';
 import type { AgentEvent, AgentTurnRequest } from '../../../../src/services/providers/types';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
+import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 import { collectAgentEvents } from '../../../support/providers/agent-event-collector';
 import { expectTurnCompletedEnvelope } from '../../../support/providers/contract-assertions';
 import {
@@ -25,45 +25,6 @@ const TEST_USER = 'test-user-oai-compat';
 const NO_TOML = join(import.meta.dir, '.mangostudio-test-nonexistent-config.toml');
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1';
-
-/**
- * Creates an in-memory metadata harness for test isolation.
- */
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
-  return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const idx = rows.findIndex((r) => r.id === input.id);
-      const row: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-      };
-      if (idx >= 0) {
-        rows[idx] = row;
-      } else {
-        rows.push(row);
-      }
-      return Promise.resolve();
-    },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((r) => r.id !== id);
-      return Promise.resolve();
-    },
-    getCurrentRows: () => rows,
-  };
-}
 
 /** Builds a configured SecretMetadataRow for the openai-compatible provider. */
 function makeCompatRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
@@ -99,9 +60,7 @@ function createTestService(
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     ),
     secretStore,

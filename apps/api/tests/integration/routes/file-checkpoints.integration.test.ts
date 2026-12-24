@@ -20,6 +20,7 @@ import type { ToolContext } from '../../../src/services/tools/types';
 import {
   type ChatFixture,
   insertTestChat,
+  insertTestMessage,
   insertTestUser,
   type UserFixture,
 } from '../../support/factories';
@@ -42,25 +43,7 @@ beforeEach(async () => {
   chat = await insertTestChat(user.id);
   messageId = fixtures.uuid();
 
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: messageId,
-      chatId: chat.id,
-      role: 'ai',
-      text: '',
-      imageUrl: null,
-      referenceImage: null,
-      timestamp: Date.now(),
-      isGenerating: 0,
-      generationTime: null,
-      modelName: null,
-      styleParams: null,
-      interactionMode: 'chat',
-      parts: null,
-      providerState: null,
-    })
-    .execute();
+  await insertTestMessage(chat.id, { id: messageId, role: 'ai' });
 });
 
 afterEach(() => {

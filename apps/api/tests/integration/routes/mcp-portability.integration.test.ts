@@ -29,6 +29,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 let userSeq = 0;
@@ -37,14 +38,6 @@ let destination: { id: string; name: string; email: string };
 let secretDir: string;
 let extraSecretDirs: string[];
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 beforeEach(() => {
   userSeq += 1;

@@ -86,7 +86,7 @@ import {
   turnPartOf,
   within,
 } from '../../support/external-agents/rust-agent-turns';
-import { insertTestUser } from '../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../support/factories';
 import {
   cleanupMangoHome,
   resolveRustRuntimeBinary,
@@ -152,21 +152,13 @@ describe('Authenticated smoke: real vendor CLIs through the Rust runtime', () =>
     const environmentId = `live-smoke-${targetId}`;
     const owner = await insertTestUser();
     const chatId = `chat-${crypto.randomUUID()}`;
-    await getDb()
-      .insertInto('chats')
-      .values({
-        id: chatId,
-        title: 'live smoke',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        model: null,
-        userId: owner.id,
-        runnerKind: 'external',
-        runnerTargetId: targetId,
-        workdir: workspace,
-        environmentId,
-      })
-      .execute();
+    await insertTestExternalChat(owner.id, {
+      id: chatId,
+      title: 'live smoke',
+      runnerTargetId: targetId,
+      workdir: workspace,
+      environmentId,
+    });
     cleanups.push(async () => {
       await getDb().deleteFrom('messages').where('chatId', '=', chatId).execute();
       await getDb().deleteFrom('chats').where('id', '=', chatId).execute();

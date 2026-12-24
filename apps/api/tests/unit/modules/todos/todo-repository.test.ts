@@ -7,34 +7,15 @@ import {
   getChatTodos,
   replaceChatTodos,
 } from '../../../../src/modules/todos/infrastructure/todo-repository';
+import { ensureTestUsers, insertTestChat } from '../../../support/factories';
 
 async function seedChat(chatId: string, userId: string) {
-  const db = getDb();
-  await db
-    .insertInto('user')
-    .values({
-      id: userId,
-      name: 'Todo Owner',
-      email: `${userId}@mangostudio.test`,
-      emailVerified: 0,
-      image: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
-  await db
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: `Chat ${chatId}`,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers({
+    id: userId,
+    name: 'Todo Owner',
+    email: `${userId}@mangostudio.test`,
+  });
+  await insertTestChat(userId, { id: chatId });
 }
 
 function todo(content: string, status: TodoItem['status'] = 'pending'): TodoItem {

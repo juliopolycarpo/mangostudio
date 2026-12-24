@@ -44,16 +44,19 @@ For per-task file maps, use `docs/reference/agent-playbooks.md`.
   the missing bootstrap.
 - The `test:*` scripts start Bun with a throwaway `HOME` (`scripts/with-test-home.ts`), so tests
   may create and read `~/.mango` freely inside it. A bare `bun test` bypasses that, and the preload
-  aborts it before any test touches your real home: use the scripts. A fixture that spawns `git` with its own `env` forwards
-  `gitFixtureEnv()` from `tests/support/git-fixture-env.ts`. See `docs/reference/testing.md`.
+  aborts it before any test touches your real home: use the scripts. Build a fixture
+  repository with `initFixtureRepository`/`runFixtureGit` from `tests/support/git-repository.ts`; a
+  spawn of `git` with its own `env` forwards `gitFixtureEnv()`. See `docs/reference/testing.md`.
 - Fake a module with `moduleMockerFor(import.meta.dir)` from `tests/support/mocks/module-mocks.ts`,
   not a raw `mock.module(`: it restores the real module after each test, and
   `tests/unit/support/module-mock-guard.test.ts` fails on a raw call, in any spelling.
 - Integration tests must use `apps/api/tests/support/harness/create-api-test-app.ts`.
 - Integration test URLs use the plugin group path directly, without `/api`.
 - Validate public response shapes with `Value.Check(Schema, payload)` when the contract matters.
-- Reuse `tests/support/factories` (`insertTestUser`, `insertTestChat`) instead of
-  hand-seeding `user`/`chats` rows.
+- Reuse `tests/support/factories` (`insertTestUser`, `insertTestChat`, `insertTestExternalChat`,
+  `insertTestMessage`) instead of hand-seeding `user`/`chats`/`messages` rows; their overrides take
+  the columns a test needs. Write raw rows only when the row itself is the subject: a legacy or
+  corrupt one, a migration, or a bulk insert.
 
 ### Test environment bootstrap
 
@@ -90,13 +93,15 @@ Spawned-server tests (`start-server.integration.test.ts`) must run the child und
 
 #### Test-specific provider/tool registration
 
-Unit tests that call `clearRegistry()` (e.g., `tool-registry.test.ts`, `list-providers.test.ts`)
-MUST snapshot the registry in `beforeEach` and restore via `registerProviders()` /
-`registerTools()` in `afterEach`. After a test file completes, the global registries
-must be fully populated so that subsequent files see the expected runtime services.
+After a test file completes, the global registries must be fully populated so that
+subsequent files see the expected runtime services. A test that needs its own tools calls
+`useIsolatedToolRegistry(...registrars)` (`tests/support/setup/tool-registry-baseline.ts`):
+each test starts with only the tools the registrars add, and the registry it found comes back
+afterwards. A test that empties the provider registry (e.g., `list-providers.test.ts`)
+restores it with `registerProviders()` in `afterEach`.
 The preload backs this up for tools: it captures the registry after startup registration and
-puts it back after every test (`tests/support/setup/tool-registry-baseline.ts`), so a missed
-restore no longer hides a built-in tool from later files. Do not rely on it; keep restoring.
+puts it back after every test, so a missed restore no longer hides a built-in tool from later
+files. Do not rely on it; keep restoring.
 
 When adding a new provider or tool, update `tests/support/registration-expectations.ts`
 so the expectation lists stay co-located with the registration points.

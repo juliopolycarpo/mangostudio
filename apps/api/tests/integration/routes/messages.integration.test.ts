@@ -7,6 +7,7 @@ import { messageRoutes } from '../../../src/modules/messages/http/message-routes
 import {
   type ChatFixture,
   insertTestChat,
+  insertTestMessage,
   insertTestUser,
   type UserFixture,
 } from '../../support/factories';
@@ -220,51 +221,10 @@ describe('GET /messages/images', () => {
     const artifactPrimaryId = `gallery-artifact-primary-${suffix}`;
     const artifactSecondaryId = `gallery-artifact-secondary-${suffix}`;
 
-    await db
-      .insertInto('user')
-      .values([
-        {
-          id: galleryUser.id,
-          name: galleryUser.name,
-          email: galleryUser.email,
-          emailVerified: 0,
-          image: null,
-          createdAt: new Date(baseTimestamp).toISOString(),
-          updatedAt: new Date(baseTimestamp).toISOString(),
-        },
-        {
-          id: galleryOtherUser.id,
-          name: galleryOtherUser.name,
-          email: galleryOtherUser.email,
-          emailVerified: 0,
-          image: null,
-          createdAt: new Date(baseTimestamp).toISOString(),
-          updatedAt: new Date(baseTimestamp).toISOString(),
-        },
-      ])
-      .execute();
-
-    await db
-      .insertInto('chats')
-      .values([
-        {
-          id: chatId,
-          title: 'Gallery Merge Chat',
-          createdAt: baseTimestamp,
-          updatedAt: baseTimestamp,
-          model: null,
-          userId: galleryUser.id,
-        },
-        {
-          id: otherChatId,
-          title: 'Other Gallery Chat',
-          createdAt: baseTimestamp,
-          updatedAt: baseTimestamp,
-          model: null,
-          userId: galleryOtherUser.id,
-        },
-      ])
-      .execute();
+    await insertTestUser(galleryUser);
+    await insertTestUser(galleryOtherUser);
+    await insertTestChat(galleryUser.id, { id: chatId });
+    await insertTestChat(galleryOtherUser.id, { id: otherChatId });
 
     await db
       .insertInto('messages')
@@ -496,18 +456,7 @@ describe('PUT /messages/:id', () => {
     const db = getDb();
     const msgId = `update-msg-${Date.now()}`;
 
-    await db
-      .insertInto('messages')
-      .values({
-        id: msgId,
-        chatId: TEST_CHAT.id,
-        role: 'user',
-        text: 'Original text',
-        timestamp: Date.now(),
-        isGenerating: 0,
-        interactionMode: 'chat',
-      })
-      .execute();
+    await insertTestMessage(TEST_CHAT.id, { id: msgId, text: 'Original text' });
 
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, messageRoutes);
     restoreAuth = restore;
@@ -535,18 +484,12 @@ describe('PUT /messages/:id', () => {
   it('answers 409 to a text patch on a generating message and leaves the row alone', async () => {
     const db = getDb();
     const msgId = `generating-msg-${Date.now()}`;
-    await db
-      .insertInto('messages')
-      .values({
-        id: msgId,
-        chatId: TEST_CHAT.id,
-        role: 'ai',
-        text: 'Streaming so far',
-        timestamp: Date.now(),
-        isGenerating: 1,
-        interactionMode: 'chat',
-      })
-      .execute();
+    await insertTestMessage(TEST_CHAT.id, {
+      id: msgId,
+      role: 'ai',
+      text: 'Streaming so far',
+      isGenerating: true,
+    });
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, messageRoutes);
     restoreAuth = restore;
     const put = (body: object) =>

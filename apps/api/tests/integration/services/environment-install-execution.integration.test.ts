@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type {
@@ -21,7 +20,7 @@ import {
   installRunner,
 } from '../../../src/modules/environments/infrastructure/install-runner';
 import { insertTestUser } from '../../support/factories';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 import { resolveRustRuntimeBinary, skipWithoutRustBinary } from '../../support/rust-runtime-binary';
 import { type RustStdioRuntime, spawnRustStdioRuntime } from '../../support/rust-stdio-runtime';
 
@@ -44,19 +43,15 @@ const BUN_STATUS: RuntimeStatus = {
   probedAtMs: 1_700_000_000_000,
 };
 
-const tempDirs: string[] = [];
 const userIds: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((path) => removeFixtureDir({ role: 'environment-install-execution', path: path }))
-  );
   if (userIds.length > 0) {
     await getDb().deleteFrom('user').where('id', 'in', userIds.splice(0)).execute();
   }
 });
+
+const makeFixtureDir = useFixtureDirs('environment-install-execution');
 
 function directRecipe(argv: readonly string[]): InstallRecipe {
   return {
@@ -93,8 +88,7 @@ function detectionServices() {
 async function execute(argv: readonly string[], runner: InstallRunner = installRunner) {
   const user = await insertTestUser();
   userIds.push(user.id);
-  const logDir = await mkdtemp(join(tmpdir(), 'mangostudio-install-test-'));
-  tempDirs.push(logDir);
+  const logDir = makeFixtureDir();
   const repository = createInstallRunRepository();
   let nextId = 0;
   const service = createInstallService({

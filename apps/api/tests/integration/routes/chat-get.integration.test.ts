@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 
-import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../support/factories';
@@ -42,12 +41,11 @@ async function getChat(id: string) {
 
 describe('GET /chats/:id', () => {
   it('returns the chat as the list shows it, without persistence-only fields', async () => {
-    const chat = await insertTestChat(user.id, { title: 'Deep in history' });
-    await getDb()
-      .updateTable('chats')
-      .set({ workdir: '/srv/projects/mango', updatedAt: 1 })
-      .where('id', '=', chat.id)
-      .execute();
+    const chat = await insertTestChat(user.id, {
+      title: 'Deep in history',
+      workdir: '/srv/projects/mango',
+      updatedAt: 1,
+    });
 
     const found = await getChat(chat.id);
 

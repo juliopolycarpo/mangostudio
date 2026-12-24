@@ -23,7 +23,7 @@ import {
   loadHistory,
   loadRichHistory,
 } from '../../../../src/modules/messages/infrastructure/message-repository';
-import { insertTestChat, insertTestUser } from '../../../support/factories';
+import { insertTestChat, insertTestMessage, insertTestUser } from '../../../support/factories';
 
 let sequence = 0;
 
@@ -33,18 +33,12 @@ async function insertTurn(
   interactionMode: InteractionMode
 ): Promise<void> {
   sequence += 1;
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `msg-${chatId}-${sequence}`,
-      chatId,
-      role: 'user',
-      text,
-      timestamp: Date.now() + sequence,
-      isGenerating: 0,
-      interactionMode,
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    id: `msg-${chatId}-${sequence}`,
+    text,
+    timestamp: Date.now() + sequence,
+    interactionMode,
+  });
 }
 
 describe('text history loading', () => {
@@ -180,19 +174,14 @@ describe('text history compaction boundary', () => {
       sequence += 1;
       const id = `boundary-${chat.id}-${sequence}`;
       ids.push(id);
-      await getDb()
-        .insertInto('messages')
-        .values({
-          id,
-          chatId: chat.id,
-          role: 'ai',
-          text: turn.text,
-          timestamp: Date.now() + sequence,
-          isGenerating: 0,
-          interactionMode: 'agent',
-          parts: turn.parts,
-        })
-        .execute();
+      await insertTestMessage(chat.id, {
+        id,
+        role: 'ai',
+        text: turn.text,
+        timestamp: Date.now() + sequence,
+        interactionMode: 'agent',
+        parts: turn.parts,
+      });
     }
     return { chatId: chat.id, ids };
   }

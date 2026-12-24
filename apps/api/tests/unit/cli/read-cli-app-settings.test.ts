@@ -1,66 +1,26 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
-import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS, libraryLocationsFor } from '@mangostudio/shared/app-settings';
 import { withLibraryLocations } from '@mangostudio/shared/test-utils';
 
 import { readCliAppSettings } from '../../../src/cli/read-cli-app-settings';
-import type { MangoConfig } from '../../../src/lib/config';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
-
-function makeConfig(dbPath: string): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
-    database: { path: dbPath },
-    uploads: { dir: '/data/uploads' },
-    images: { dir: '/data/images' },
-    toolImages: { dir: '/data/tool-images' },
-    agents: { dir: '/data/agents' },
-    skills: { dir: '/data/skills' },
-    library: {
-      backupDir: '/data/library-backups',
-      backupRetentionCount: 10,
-      backupRetentionBytes: 1024,
-    },
-    checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
-    configFilePath: '/data/config.toml',
-  };
-}
+import { makeMangoConfig } from '../../support/mango-config-fixture';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 describe('readCliAppSettings', () => {
-  const dirs: string[] = [];
-
-  afterEach(() => {
-    for (const dir of dirs.splice(0)) {
-      removeFixtureDirSync({ role: 'read-cli-app-settings', path: dir });
-    }
-  });
+  const makeFixtureDir = useFixtureDirs('read-cli-app-settings');
 
   it('falls back to defaults when the database is missing', () => {
-    const settings = readCliAppSettings(makeConfig('/no/such/db.sqlite'));
+    const settings = readCliAppSettings(
+      makeMangoConfig({ database: { path: '/no/such/db.sqlite' } })
+    );
     expect(settings).toEqual(DEFAULT_APP_SETTINGS);
   });
 
   it('reads persisted libraryLocations from SQLite', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cli-app-settings-'));
-    dirs.push(dir);
+    const dir = makeFixtureDir();
     const dbPath = join(dir, 'db.sqlite');
     const persisted = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', {
       home: { 'mango-skills': true, 'agents-skills': true, 'claude-skills': true },
@@ -83,15 +43,14 @@ describe('readCliAppSettings', () => {
     );
     db.close();
 
-    const settings = readCliAppSettings(makeConfig(dbPath));
+    const settings = readCliAppSettings(makeMangoConfig({ database: { path: dbPath } }));
     const locations = libraryLocationsFor(settings).home;
     expect(locations['agents-skills']).toBe(true);
     expect(locations['claude-skills']).toBe(true);
   });
 
   it('selects the most recently updated settings row', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cli-app-settings-'));
-    dirs.push(dir);
+    const dir = makeFixtureDir();
     const dbPath = join(dir, 'db.sqlite');
     const older = withLibraryLocations(DEFAULT_APP_SETTINGS, 'default', {
       home: { 'mango-skills': true, 'agents-skills': false },
@@ -122,7 +81,9 @@ describe('readCliAppSettings', () => {
     );
     db.close();
 
-    const locations = libraryLocationsFor(readCliAppSettings(makeConfig(dbPath))).home;
+    const locations = libraryLocationsFor(
+      readCliAppSettings(makeMangoConfig({ database: { path: dbPath } }))
+    ).home;
     expect(locations['agents-skills']).toBe(true);
   });
 });

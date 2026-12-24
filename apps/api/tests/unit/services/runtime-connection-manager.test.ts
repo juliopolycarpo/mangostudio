@@ -17,7 +17,6 @@ import {
   type RuntimeHealthReport,
 } from '@mangostudio/shared/runtime-home';
 
-import { getDb } from '../../../src/db/database';
 import { getVersion } from '../../../src/lib/config';
 import { RuntimeBinaryNotFoundError } from '../../../src/lib/runtime-paths';
 import type { EnvironmentStateTransition } from '../../../src/modules/environments/application/record-environment-activity';
@@ -1732,30 +1731,13 @@ describe('RuntimeConnectionManager', () => {
 
   it('authorizes only Local chat workdirs persisted for the same owner', async () => {
     const [owner, other] = await Promise.all([insertTestUser(), insertTestUser()]);
-    const [ownedChat, otherChat, remoteChat] = await Promise.all([
-      insertTestChat(owner.id),
-      insertTestChat(other.id),
-      insertTestChat(owner.id),
-    ]);
     const ownedWorkdir = '/workspace/owned';
     const otherWorkdir = '/workspace/other';
     const remoteWorkdir = '/workspace/remote';
     await Promise.all([
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: ownedWorkdir, environmentId: 'local' })
-        .where('id', '=', ownedChat.id)
-        .execute(),
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: otherWorkdir, environmentId: 'local' })
-        .where('id', '=', otherChat.id)
-        .execute(),
-      getDb()
-        .updateTable('chats')
-        .set({ workdir: remoteWorkdir, environmentId: 'devbox' })
-        .where('id', '=', remoteChat.id)
-        .execute(),
+      insertTestChat(owner.id, { workdir: ownedWorkdir }),
+      insertTestChat(other.id, { workdir: otherWorkdir }),
+      insertTestChat(owner.id, { workdir: remoteWorkdir, environmentId: 'devbox' }),
     ]);
 
     const opens = recordingLocalOpen();

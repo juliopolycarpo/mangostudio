@@ -11,6 +11,7 @@ import { getDb } from '../../../src/db/database';
 import { getConfig } from '../../../src/lib/config';
 import { errorHandler } from '../../../src/plugins/error-handler';
 import { uploadRoutes } from '../../../src/routes/upload';
+import { insertTestChat, insertTestUser } from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -116,54 +117,10 @@ function listUploadedFiles(): string[] {
 let restoreAuth: (() => void) | null = null;
 
 beforeAll(async () => {
-  const now = Date.now();
-  const db = getDb();
-
-  await db
-    .insertInto('user')
-    .values([
-      {
-        id: TEST_USER.id,
-        name: TEST_USER.name,
-        email: TEST_USER.email,
-        emailVerified: 0,
-        image: null,
-        createdAt: new Date(now).toISOString(),
-        updatedAt: new Date(now).toISOString(),
-      },
-      {
-        id: OTHER_USER.id,
-        name: OTHER_USER.name,
-        email: OTHER_USER.email,
-        emailVerified: 0,
-        image: null,
-        createdAt: new Date(now).toISOString(),
-        updatedAt: new Date(now).toISOString(),
-      },
-    ])
-    .execute();
-
-  await db
-    .insertInto('chats')
-    .values([
-      {
-        id: OWNED_CHAT_ID,
-        title: 'Upload Owned Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: TEST_USER.id,
-      },
-      {
-        id: OTHER_CHAT_ID,
-        title: 'Upload Other Chat',
-        createdAt: now,
-        updatedAt: now,
-        model: null,
-        userId: OTHER_USER.id,
-      },
-    ])
-    .execute();
+  await insertTestUser(TEST_USER);
+  await insertTestUser(OTHER_USER);
+  await insertTestChat(TEST_USER.id, { id: OWNED_CHAT_ID, title: 'Upload Owned Chat' });
+  await insertTestChat(OTHER_USER.id, { id: OTHER_CHAT_ID, title: 'Upload Other Chat' });
 });
 
 afterEach(() => {

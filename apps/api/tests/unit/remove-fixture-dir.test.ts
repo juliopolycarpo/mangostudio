@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
+import { existsSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 import type { RemovalRetryDependencies } from '../support/github-fixture-cleanup';
 import {
@@ -7,6 +9,7 @@ import {
   removeFixtureDirSync,
   removeTrackedFixtureDirs,
   type SyncRemovalDependencies,
+  useFixtureDirs,
 } from '../support/remove-fixture-dir';
 
 /** A file system that refuses removal with `code` for the first `refusals` attempts, per path. */
@@ -94,6 +97,39 @@ describe('removeTrackedFixtureDirs', () => {
       `expected only the stuck directory tracked | received: ${JSON.stringify(tracked)}`
     ).toEqual([stuck]);
     expect(fileSystem.attempts.get(fine.path)).toBe(1);
+  });
+});
+
+describe('useFixtureDirs', () => {
+  const made: { each?: string; file?: string } = {};
+
+  describe('a scope that makes directories', () => {
+    // Registered above the 'all' hook, so it runs before that hook removes the directory.
+    afterAll(() => {
+      expect(existsSync(made.file ?? ''), 'expected the file-wide directory kept').toBe(true);
+    });
+    const makeEachDir = useFixtureDirs('each-role');
+    const makeFileDir = useFixtureDirs('file-role', 'all');
+
+    it('creates distinct directories named after the role or the given prefix', () => {
+      made.each = makeEachDir();
+      made.file = makeFileDir('chosen-');
+      writeFileSync(join(made.each, 'content.txt'), 'x');
+
+      expect(basename(made.each)).toMatch(/^each-role-/);
+      expect(basename(made.file)).toMatch(/^chosen-/);
+      expect(makeEachDir()).not.toBe(made.each);
+    });
+
+    it('removes them after each test unless the scope is the file', () => {
+      expect(existsSync(made.each ?? ''), `expected removal of ${made.each}`).toBe(false);
+      expect(existsSync(made.file ?? ''), `expected ${made.file} kept`).toBe(true);
+    });
+  });
+
+  it('removes the file-wide directory once its scope ends', () => {
+    expect(made.file).toBeString();
+    expect(existsSync(made.file ?? ''), `expected removal of ${made.file}`).toBe(false);
   });
 });
 

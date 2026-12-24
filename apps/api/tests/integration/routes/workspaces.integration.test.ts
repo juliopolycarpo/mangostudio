@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -16,7 +15,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
   id: 'workspace-routes-user',
@@ -24,22 +23,18 @@ const TEST_USER = {
   email: 'workspace-routes@mangostudio.test',
 };
 
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
-async function createTempDir(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-workspace-routes-')));
-  tempDirs.push(path);
-  return path;
+function createTempDir(): Promise<string> {
+  return realpath(makeFixtureDir());
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'workspaces', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('workspaces');
 
 describe('workspace routes', () => {
   it('browses server-side directories and returns the shared contract', async () => {

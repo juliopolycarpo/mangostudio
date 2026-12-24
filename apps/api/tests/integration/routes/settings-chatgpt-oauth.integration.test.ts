@@ -22,6 +22,7 @@ import {
 import { settingsRoutes } from '../../../src/routes/settings';
 import { makeTokenEndpointResponse } from '../../support/chatgpt';
 import type { ConnectorListPayload, ErrorPayload } from '../../support/connectors';
+import { ensureTestUsers } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
 import { createMockSecretStore } from '../../support/mocks/mock-secret-store';
 
@@ -79,20 +80,7 @@ beforeAll(async () => {
     createChatGptTokenService({ secretStore, authBaseUrl: fakeAuthBaseUrl })
   );
 
-  const db = getDb();
-  const now = new Date().toISOString();
-  await db
-    .insertInto('user')
-    .values({
-      id: TEST_USER.id,
-      name: TEST_USER.name,
-      email: TEST_USER.email,
-      emailVerified: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflict((oc) => oc.column('id').doNothing())
-    .execute();
+  await ensureTestUsers(TEST_USER);
 });
 
 afterAll(async () => {

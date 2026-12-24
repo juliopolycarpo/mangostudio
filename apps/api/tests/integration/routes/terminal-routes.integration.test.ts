@@ -7,7 +7,6 @@ import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-cont
 import type { TerminalAvailability, TerminalSessionResponse } from '@mangostudio/shared/terminal';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
 import {
   createTerminalSessionService,
@@ -29,6 +28,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import {
   FAKE_TERMINAL_MANIFEST,
   FakeTerminalRuntimeClient,
@@ -43,14 +43,6 @@ interface TestUser {
 
 let userSeq = 0;
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 function freshUser(prefix: string): TestUser {
   userSeq += 1;
@@ -314,12 +306,7 @@ describe('terminal HTTP routes with a fake runtime', () => {
 
   it('defaults cwd to the chat workdir and stamps MANGOSTUDIO_CHAT_ID', async () => {
     const user = await insertTestUser();
-    const chat = await insertTestChat(user.id);
-    await getDb()
-      .updateTable('chats')
-      .set({ workdir: '/repo/chat' })
-      .where('id', '=', chat.id)
-      .execute();
+    const chat = await insertTestChat(user.id, { workdir: '/repo/chat' });
     const app = authedApp(routes, user);
 
     const response = await app.handle(

@@ -12,16 +12,7 @@ import { turnRecoveryRoutes } from '../../../src/modules/generation/http/turn-re
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
 import { resetElicitationRegistryForTest } from '../../../src/services/mcp/elicitation-registry';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../src/services/providers/types';
+import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
 import {
   insertTestChat,
   insertTestConnector,
@@ -33,7 +24,14 @@ import {
   startControlledTurnMcpFixture,
 } from '../../support/fixtures/mcp/turn-mcp-fixture';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { SseRecorder } from '../../support/harness/sse-recorder';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../support/providers/fake-agent-provider';
 import { buildRespondStreamRequest } from './_respond-stream-helpers';
 
 const MODEL_ID = 'interactive-mcp-e2e-model';
@@ -45,57 +43,14 @@ interface ProviderToolCall {
   args?: Record<string, unknown>;
 }
 
-class ScriptedMcpProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-  private iteration = 0;
-
-  constructor(private readonly calls: readonly ProviderToolCall[]) {}
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(request: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(request);
-    this.iteration += 1;
-    if (this.iteration === 1) {
-      for (const call of this.calls) {
-        yield { type: 'tool_call_started', callId: call.callId, name: call.name };
-        yield {
-          type: 'tool_call_completed',
-          callId: call.callId,
-          name: call.name,
-          arguments: JSON.stringify(call.args ?? {}),
-        };
-      }
-      yield { type: 'turn_completed' };
-      return;
-    }
-    yield { type: 'assistant_text_delta', text: 'Interactive flow complete.' };
-    yield { type: 'turn_completed' };
-  }
-}
-
 let user: UserFixture;
 let chatId = '';
 let serverId = '';
 let fixture: ControlledTurnMcpFixture;
 let restoreAuth: (() => void) | null = null;
-let previousProvider: AIProvider;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
 beforeEach(async () => {
-  previousProvider = getProvider('openai-compatible');
   fixture = await startControlledTurnMcpFixture();
   user = await insertTestUser();
   chatId = (await insertTestChat(user.id)).id;
@@ -144,13 +99,18 @@ afterEach(async () => {
   await closeAllMcpClients();
   await fixture.close();
   fixture.assertNoOpenServers();
-  registerProvider(previousProvider);
-  invalidateProviderRoutingCache(user.id);
 });
 
-function installProvider(calls: readonly ProviderToolCall[]): ScriptedMcpProvider {
-  const provider = new ScriptedMcpProvider(calls);
-  registerProvider(provider);
+const overrideProvider = useProviderOverride();
+
+/** Makes the first round call `calls`; the next one answers and ends the turn. */
+function installProvider(calls: readonly ProviderToolCall[]): FakeAgentProvider {
+  const provider = new FakeAgentProvider(function* (_request, round) {
+    if (round > 1) return yield* reply('Interactive flow complete.');
+    for (const call of calls) yield* toolCall(call.callId, call.name, call.args ?? {});
+    yield { type: 'turn_completed' };
+  });
+  overrideProvider(provider);
   return provider;
 }
 
@@ -162,20 +122,12 @@ async function startStream(): Promise<{ response: Response; recorder: SseRecorde
   return { response, recorder: new SseRecorder(response) };
 }
 
-function jsonRequest(path: string, body: Record<string, unknown>): Request {
-  return new Request(`http://localhost${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-}
-
 function respondToElicitation(
   elicitationId: string,
   action: 'accept' | 'decline' | 'cancel'
 ): Promise<Response> {
   return app.handle(
-    jsonRequest(`/mcp/elicitations/${elicitationId}/respond`, {
+    jsonRequest(`/mcp/elicitations/${elicitationId}/respond`, 'POST', {
       action,
       ...(action === 'accept' ? { content: { tier: 'production' } } : {}),
     })
@@ -479,7 +431,7 @@ describe('POST /respond/stream — interactive MCP end to end', () => {
     const elicitationId = String(requestEvent.elicitationId);
 
     const cancel = await app.handle(
-      jsonRequest(`/chats/${chatId}/messages/${assistantMessageId}/recovery/cancel`, {})
+      jsonRequest(`/chats/${chatId}/messages/${assistantMessageId}/recovery/cancel`, 'POST', {})
     );
     expect(cancel.status).toBe(200);
     expect(await cancel.json()).toEqual({ messageId: assistantMessageId, status: 'interrupted' });

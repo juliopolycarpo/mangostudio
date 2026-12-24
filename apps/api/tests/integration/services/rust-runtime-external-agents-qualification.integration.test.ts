@@ -308,12 +308,7 @@ describe('Real Rust runtime external-agent admission', () => {
 
       const owner = await insertTestUser();
       const environmentId = 'rust-external-agents-authorized';
-      const chat = await insertTestChat(owner.id);
-      await getDb()
-        .updateTable('chats')
-        .set({ environmentId, workdir: authorized })
-        .where('id', '=', chat.id)
-        .execute();
+      const chat = await insertTestChat(owner.id, { environmentId, workdir: authorized });
       cleanups.push(async () => {
         await getDb().deleteFrom('chats').where('id', '=', chat.id).execute();
         await getDb().deleteFrom('user').where('id', '=', owner.id).execute();

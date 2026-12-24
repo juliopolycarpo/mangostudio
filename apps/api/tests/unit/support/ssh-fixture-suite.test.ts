@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 import { SshFixtureUnavailableError, type ThrowawaySshd } from '../../support/ssh-fixture';
 import {
   probeLocalhostSsh,
@@ -26,30 +25,22 @@ const FIXTURE_FACADE: ThrowawaySshd = {
   stop: () => Promise.resolve(),
 };
 
-const scratch: string[] = [];
 const originalPath = process.env.PATH;
 const originalSshdPath = process.env.MANGOSTUDIO_SSHD_PATH;
-
-async function scratchDirectory(): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'mango-ssh-suite-test-'));
-  scratch.push(directory);
-  return directory;
-}
 
 /** Puts a directory in front of `PATH` for the test; `afterEach` restores it. */
 function prependToPath(directory: string): void {
   process.env.PATH = `${directory}${delimiter}${originalPath ?? ''}`;
 }
 
-afterEach(async () => {
+afterEach(() => {
   if (originalPath === undefined) delete process.env.PATH;
   else process.env.PATH = originalPath;
   if (originalSshdPath === undefined) delete process.env.MANGOSTUDIO_SSHD_PATH;
   else process.env.MANGOSTUDIO_SSHD_PATH = originalSshdPath;
-  await Promise.all(
-    scratch.splice(0).map((d) => removeFixtureDir({ role: 'ssh-fixture-suite', path: d }))
-  );
 });
+
+const scratchDirectory = useFixtureDirs('ssh-fixture-suite');
 
 describe('sshFixtureRequested', () => {
   it('is true only for the literal 1', () => {
@@ -71,7 +62,7 @@ describe('startSshFixtureIfRequested', () => {
   });
 
   it('fails with the sshd cause, not a skip, when it was requested and sshd is missing', async () => {
-    const directory = await scratchDirectory();
+    const directory = scratchDirectory();
     const absent = join(directory, 'absent-sshd');
     process.env.MANGOSTUDIO_SSHD_PATH = absent;
     const cleanups: Array<() => Promise<void>> = [];
@@ -110,7 +101,7 @@ describe.skipIf(process.platform === 'win32')('with a stand-in ssh on PATH', () 
   async function installRecordingSsh(
     exitCode: number
   ): Promise<{ argvFile: string; directory: string }> {
-    const directory = await scratchDirectory();
+    const directory = scratchDirectory();
     const argvFile = join(directory, 'argv');
     const script = `#!/bin/sh\nprintf '%s\\n' "$@" > '${argvFile}'\nexit ${exitCode}\n`;
     await writeFile(join(directory, 'ssh'), script);
@@ -162,6 +153,6 @@ describe.skipIf(process.platform === 'win32')('with a stand-in ssh on PATH', () 
   });
 
   it('probes localhost as unreachable when there is no ssh client on the search path', async () => {
-    expect(await probeLocalhostSsh(await scratchDirectory())).toBe(false);
+    expect(await probeLocalhostSsh(scratchDirectory())).toBe(false);
   });
 });

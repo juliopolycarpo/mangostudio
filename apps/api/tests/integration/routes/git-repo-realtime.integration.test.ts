@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -17,53 +16,28 @@ import {
 } from '@mangostudio/shared/realtime';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import {
   createRealtimeBus,
   setRealtimeBusForTests,
 } from '../../../src/services/realtime/realtime-bus';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 /** A repository with one commit on `main` and a bare `origin` it can push to. */
 async function createRepoWithRemote(parent: string, name: string): Promise<string> {
   const root = join(parent, name);
-  await mkdir(root);
-  await runFixtureGit(root, ['init', '--initial-branch=main']);
-  await runFixtureGit(root, ['config', 'user.email', 'repo-realtime@mangostudio.test']);
-  await runFixtureGit(root, ['config', 'user.name', 'Repo Realtime Test']);
-  await runFixtureGit(root, ['config', 'commit.gpgSign', 'false']);
-  await runFixtureGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
-  await mkdir(join(root, 'packages', 'api'), { recursive: true });
-  await writeFile(join(root, 'tracked.txt'), 'initial\n');
-  await writeFile(join(root, 'packages', 'api', 'index.ts'), 'export {};\n');
-  await runFixtureGit(root, ['add', '.']);
-  await runFixtureGit(root, ['commit', '-m', 'initial']);
+  await initFixtureRepository(root, {
+    branch: 'main',
+    files: { 'tracked.txt': 'initial\n', 'packages/api/index.ts': 'export {};\n' },
+  });
   const remote = join(parent, `${name}-origin.git`);
   await runFixtureGit(parent, ['init', '--bare', '--initial-branch=main', remote]);
   await runFixtureGit(root, ['remote', 'add', 'origin', remote]);
@@ -72,8 +46,7 @@ async function createRepoWithRemote(parent: string, name: string): Promise<strin
 }
 
 async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
 }
 
@@ -121,19 +94,17 @@ async function waitForEvent(
   }
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-repo-realtime', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-repo-realtime');
 
 /** One owner with chats in several checkouts of one repository, plus an unrelated repository. */
 async function createFixture() {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-repo-realtime-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const root = await createRepoWithRemote(parent, 'repo');
   const other = await createRepoWithRemote(parent, 'other');
   const linked = join(parent, 'repo-linked');

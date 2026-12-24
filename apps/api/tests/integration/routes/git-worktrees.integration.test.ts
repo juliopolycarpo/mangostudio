@@ -20,10 +20,10 @@ import {
 } from '../../../src/services/realtime/realtime-bus';
 import { createTargetPaths } from '../../../src/services/runtime-client/target-paths';
 import { insertTestChat, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
 import { asGitPath } from '../../support/git-path';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { removeFixtureDir, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
 // This suite runs real `git` against the actual filesystem rather than a
@@ -36,7 +36,6 @@ const hostPaths = createTargetPaths({
 // A junction needs no privilege on Windows, where a directory symlink does; the
 // type argument is ignored everywhere else.
 const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
-const tempDirs: string[] = [];
 
 /** True when the temp volume treats `a` and `A` as one name, as APFS does by default. */
 async function detectCaseInsensitiveTmpdir(): Promise<boolean> {
@@ -57,44 +56,17 @@ let restoreAuth: (() => void) | null = null;
 
 type TestApp = ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 /** A repository with one commit — `worktree add` needs a resolvable HEAD. */
 async function createTempRepo(): Promise<{ root: string; parent: string }> {
-  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mango-git-worktrees-')));
-  tempDirs.push(parent);
+  const parent = await realpath(makeFixtureDir());
   const root = join(parent, 'main');
-  await runFixtureGit(parent, ['init', 'main']);
-  await runFixtureGit(root, ['config', 'user.email', 'worktrees@mangostudio.test']);
-  await runFixtureGit(root, ['config', 'user.name', 'Worktree Test']);
-  await runFixtureGit(root, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally; point at this repo's own
-  // hooks directory so a global hook cannot fail the fixture.
-  await runFixtureGit(root, ['config', 'core.hooksPath', join(root, '.git', 'hooks')]);
-  await writeFile(join(root, 'tracked.txt'), 'initial\n');
-  await runFixtureGit(root, ['add', 'tracked.txt']);
-  await runFixtureGit(root, ['commit', '-m', 'initial']);
+  await initFixtureRepository(root, { files: { 'tracked.txt': 'initial\n' } });
   return { root, parent };
 }
 
 async function createChatFixture(workdir: string) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(user.id, { workdir });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -102,8 +74,7 @@ async function createChatFixture(workdir: string) {
 
 /** A second chat for the same user, pointed at another directory of the same repository. */
 async function addChat(userId: string, workdir: string): Promise<string> {
-  const chat = await insertTestChat(userId);
-  await getDb().updateTable('chats').set({ workdir }).where('id', '=', chat.id).execute();
+  const chat = await insertTestChat(userId, { workdir });
   return chat.id;
 }
 
@@ -123,14 +94,13 @@ function listWorktrees(app: TestApp, chatId: string) {
   return app.handle(new Request(url.toString()));
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
   setRealtimeBusForTests(undefined);
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-worktrees', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-worktrees');
 
 describe('Git worktree routes', () => {
   it.skipIf(!hasGit)('lists the main worktree first, then the linked ones', async () => {

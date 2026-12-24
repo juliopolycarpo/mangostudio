@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { type WindowsInterpreter, writeFakeInstaller } from '../../support/controlled-installer';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
-const scratch: string[] = [];
 const children: Bun.Subprocess<'ignore', 'pipe', 'pipe'>[] = [];
 
 afterEach(async () => {
@@ -14,17 +12,13 @@ afterEach(async () => {
     if (child.exitCode === null) child.kill('SIGKILL');
     await child.exited;
   }
-  await Promise.all(
-    scratch
-      .splice(0)
-      .map((path) => removeFixtureDir({ role: 'rust-runtime-install-paths', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('rust-runtime-install-paths');
 
 /** Allocate a real host path that exercises both quoting and script-file decoding. */
 async function fixtureDirectory(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), 'fix-install-fixture-paths-'));
-  scratch.push(root);
+  const root = makeFixtureDir('fix-install-fixture-paths-');
   const directory = join(root, "O'Brien O’Brien café 雪");
   await mkdir(directory);
   return directory;
@@ -71,8 +65,7 @@ class FakeImmediateSleep {
 
 describe('controlled installer host paths', () => {
   it('executes an ordinary fixture path control', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'fix-install-fixture-paths-control-'));
-    scratch.push(directory);
+    const directory = makeFixtureDir('fix-install-fixture-paths-control-');
     const installer = await writeFakeInstaller(directory, 'waits', 'ordinary');
     await writeFile(installer.release, '');
     const result = await collectControlled(spawnControlled(installer.argv));

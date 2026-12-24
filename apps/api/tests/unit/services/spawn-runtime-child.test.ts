@@ -11,7 +11,6 @@ import { CLOSE_CODES, type RemoteError } from '@mangostudio/protocol';
 import type { LaunchedPeer, SpawnOptions } from '@mangostudio/protocol/spawn';
 import { HUB_WORKSPACE_AUTHORIZE_METHOD } from '@mangostudio/shared/runtime-contract';
 
-import { getDb } from '../../../src/db/database';
 import type { HubWorkspaceBinding } from '../../../src/services/runtime-client/hub-workspace-authority';
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
 import {
@@ -502,13 +501,8 @@ describe('spawnRuntimeChild — workspace binding', () => {
 
   it('answers for the binding the launcher passed, and nothing for none', async () => {
     const owner = await insertTestUser();
-    const chat = await insertTestChat(owner.id);
     const workdir = '/home/owner/spawned-project';
-    await getDb()
-      .updateTable('chats')
-      .set({ environmentId: 'devbox', workdir })
-      .where('id', '=', chat.id)
-      .execute();
+    await insertTestChat(owner.id, { environmentId: 'devbox', workdir });
 
     expect(await askThroughSpawn({ userId: owner.id, environmentId: 'devbox' }, workdir)).toEqual({
       authorized: true,

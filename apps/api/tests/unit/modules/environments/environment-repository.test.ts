@@ -22,12 +22,7 @@ async function environmentReferencedBy(reference: (userId: string) => Promise<un
 }
 
 async function insertChatOnEnvironment(userId: string): Promise<void> {
-  const chat = await insertTestChat(userId);
-  await getDb()
-    .updateTable('chats')
-    .set({ environmentId: ENVIRONMENT_ID })
-    .where('id', '=', chat.id)
-    .execute();
+  await insertTestChat(userId, { environmentId: ENVIRONMENT_ID });
 }
 
 async function insertMcpServerOnEnvironment(userId: string): Promise<void> {

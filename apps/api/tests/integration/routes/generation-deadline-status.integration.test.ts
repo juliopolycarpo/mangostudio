@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import Value from 'typebox/value';
 
-import { getDb } from '../../../src/db/database';
 import { chatRoutes } from '../../../src/modules/chats/http/chat-routes';
 import { respondRoutes } from '../../../src/modules/generation/http/respond-routes';
 import { errorHandler } from '../../../src/plugins/error-handler';
@@ -18,19 +17,20 @@ import {
   GenerationDeadlineError,
   SHORT_TEXT_GENERATION_TIMEOUT_MS,
 } from '../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
 import type { AIProvider, TextGenerationRequest } from '../../../src/services/providers/types';
-import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
+import {
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+  insertTestUser,
+} from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../support/providers/refuse-agent-turn';
 
 const PROVIDER_DETAIL = 'secret-vendor-host text generation';
 
 let restoreAuth: () => void;
-let previousProvider: AIProvider | null = null;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 let userId: string;
 let chatId: string;
@@ -63,19 +63,14 @@ beforeEach(async () => {
   chatId = chat.id;
   modelId = `deadline-status-model-${chat.id}`;
   await insertTestConnector(userId, { enabledModels: [modelId] });
-  try {
-    previousProvider = getProvider('openai-compatible');
-  } catch {
-    previousProvider = null;
-  }
-  registerProvider(createDeadlineExpiredProvider());
+  installProvider(createDeadlineExpiredProvider());
 });
 
 afterEach(() => {
   restoreAuth();
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
 });
+
+const installProvider = useProviderOverride();
 
 function post(path: string, body: unknown): Request {
   return new Request(`http://localhost${path}`, {
@@ -129,7 +124,7 @@ describe('generation deadline answers 504', () => {
 describe('title suggestion budget', () => {
   it('asks the provider for the short generation budget', async () => {
     const requests: TextGenerationRequest[] = [];
-    registerProvider({
+    installProvider({
       ...createDeadlineExpiredProvider(),
       generateText: (req) => {
         requests.push(req);
@@ -150,16 +145,8 @@ describe('title suggestion budget', () => {
 });
 
 async function insertHistory(): Promise<void> {
-  await getDb()
-    .insertInto('messages')
-    .values({
-      id: `deadline-status-seed-${chatId}`,
-      chatId,
-      role: 'user',
-      text: 'Where did we leave off?',
-      timestamp: Date.now() - 1000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(chatId, {
+    text: 'Where did we leave off?',
+    timestamp: Date.now() - 1000,
+  });
 }

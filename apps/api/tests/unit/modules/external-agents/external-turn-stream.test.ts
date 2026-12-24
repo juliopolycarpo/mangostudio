@@ -46,7 +46,7 @@ import {
   createFakeExternalRuntime,
   type FakeExternalRuntime,
 } from '../../../support/external-agents/fake-external-runtime';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
 import { connectTestRuntime } from '../../../support/runtime-fixture';
 import { waitUntil } from '../../../support/wait-until';
 
@@ -84,23 +84,12 @@ async function insertExternalChat(
   targetId: 'codex' | 'cursor' | 'claude' = 'codex'
 ): Promise<string> {
   const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: targetId,
-      runnerPermissionLevel: permissions.level ?? null,
-      runnerApprovalRouting: permissions.routing ?? null,
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, {
+    id,
+    runnerTargetId: targetId,
+    runnerPermissionLevel: permissions.level ?? null,
+    runnerApprovalRouting: permissions.routing ?? null,
+  });
   return id;
 }
 

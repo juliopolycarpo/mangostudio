@@ -1,12 +1,8 @@
-import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { beforeAll, describe, expect, it } from 'bun:test';
 
 import type { MessagePart } from '@mangostudio/shared/types';
 
 import { executeImageGenerationCall } from '../../../../src/modules/generation/application/stream-text-turn-helpers';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
 import type {
   AIProvider,
   ImageGenerationRequest,
@@ -20,7 +16,9 @@ import {
 import { startToolTimeout } from '../../../../src/services/tools/execution-timeout';
 import { registerTools } from '../../../../src/services/tools/register-tools';
 import { ensureTestUsers, insertTestConnector } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
+import { waitUntil } from '../../../support/wait-until';
 
 const USER_ID = 'user-generate-image-timeout';
 const MODEL_ID = 'fake-timeout-image-model';
@@ -73,18 +71,10 @@ class SignalIgnoringImageProvider extends HangingImageProvider {
   };
 }
 
-const WAIT_FOR_DEADLINE_MS = 4_000;
+/** Below `generate_image`'s own deadline, which would settle the call and hide a missed start. */
+const PROVIDER_CALL_WAIT_MS = 4_000;
 
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + WAIT_FOR_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-  throw new Error(`Timed out after ${WAIT_FOR_DEADLINE_MS}ms waiting for ${label}`);
-}
-
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 
 beforeAll(async () => {
   await ensureTestUsers({
@@ -99,14 +89,8 @@ beforeAll(async () => {
   });
 });
 
-afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
-});
-
 function useFakeProvider<T extends HangingImageProvider>(fake: T): T {
-  previousProvider = getProvider('openai-compatible');
-  registerProvider(fake);
+  installProvider(fake);
   return fake;
 }
 
@@ -183,7 +167,7 @@ describe('executeImageGenerationCall — timeoutSeconds', () => {
     const controller = new AbortController();
     const { allParts, call } = startImageCall({ count: 1, signal: controller.signal });
 
-    await waitFor(() => fake.callCount >= 1, 'the provider call to start');
+    await waitUntil(() => fake.callCount >= 1, 'the provider call to start', PROVIDER_CALL_WAIT_MS);
     controller.abort('client_disconnect');
     await call;
 

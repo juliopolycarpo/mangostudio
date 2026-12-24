@@ -31,7 +31,6 @@ import type {
 
 import { getDb } from '../../../src/db/database';
 import { workspaceCargoTargetDir } from '../../../src/lib/runtime-paths';
-import { chatSearchKey } from '../../../src/modules/chats/domain/chat-search-key';
 import { createExternalApprovalRegistry } from '../../../src/modules/external-agents/application/external-approval-registry';
 import { createExternalCommandCatalogCache } from '../../../src/modules/external-agents/application/external-command-catalog-cache';
 import {
@@ -44,6 +43,7 @@ import {
 } from '../../../src/modules/external-agents/application/external-turn-controller';
 import { foldCheckpointDeltasIntoRows } from '../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
+import { insertTestExternalChat } from '../factories';
 
 const executable = (name: string) => (process.platform === 'win32' ? `${name}.exe` : name);
 
@@ -166,27 +166,13 @@ export async function insertCursorChat(
   workdir: string
 ): Promise<string> {
   const id = `chat-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id,
-      title: 'rust external-agent qualification',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'cursor',
-      workdir,
-      searchText: chatSearchKey({
-        title: 'rust external-agent qualification',
-        workdir,
-        runnerKind: 'external',
-        runnerTargetId: 'cursor',
-      }),
-      environmentId,
-    })
-    .execute();
+  await insertTestExternalChat(userId, {
+    id,
+    title: 'rust external-agent qualification',
+    runnerTargetId: 'cursor',
+    workdir,
+    environmentId,
+  });
   return id;
 }
 

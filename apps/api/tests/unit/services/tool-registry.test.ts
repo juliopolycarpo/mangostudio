@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
+import { registerTools } from '../../../src/services/tools/register-tools';
 import {
   clearRegistry,
   executeTool,
@@ -10,26 +11,9 @@ import {
   registerTool,
 } from '../../../src/services/tools/registry';
 import type { RegisteredTool, ToolContext, ToolExecutor } from '../../../src/services/tools/types';
+import { useIsolatedToolRegistry } from '../../support/setup/tool-registry-baseline';
 
 const ctx: ToolContext = { userId: 'u1', chatId: 'c1', parameters: {} };
-
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => {
-    return {
-      definition: { ...tool.definition },
-      settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-      execute: tool.execute,
-      buildDefinition: tool.buildDefinition,
-    };
-  });
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
 
 function makeTool(
   name: string,
@@ -51,16 +35,8 @@ function makeTool(
 }
 
 describe('registerTool / getTool', () => {
-  let snapshot: RegisteredTool[];
+  useIsolatedToolRegistry();
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('registers and retrieves a tool by name', () => {
     registerTool(makeTool('my_tool', () => Promise.resolve('result')));
 
@@ -85,16 +61,8 @@ describe('registerTool / getTool', () => {
 });
 
 describe('getAllTools / getAllToolDefinitions', () => {
-  let snapshot: RegisteredTool[];
+  useIsolatedToolRegistry();
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('returns all registered tools', () => {
     registerTool(makeTool('a'));
     registerTool(makeTool('b'));
@@ -173,16 +141,7 @@ describe('getAllTools / getAllToolDefinitions', () => {
 });
 
 describe('executeTool', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry();
 
   it('executes a registered tool and returns its result', async () => {
     registerTool(
@@ -243,15 +202,8 @@ describe('executeTool', () => {
 });
 
 describe('clearRegistry', () => {
-  let snapshot: RegisteredTool[];
+  useIsolatedToolRegistry(registerTools);
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
   it('removes all registrations', () => {
     registerTool(makeTool('z'));
     clearRegistry();

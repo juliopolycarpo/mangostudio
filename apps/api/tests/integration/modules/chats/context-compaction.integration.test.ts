@@ -7,36 +7,26 @@ import {
 } from '../../../../src/modules/chats/application/context-compaction';
 import { insertCheckpointDelta } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../../src/services/providers/types';
-import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
+  insertTestChat,
+  insertTestConnector,
+  insertTestMessage,
+  insertTestUser,
+} from '../../../support/factories';
 import {
   installRecordingRealtimeBus,
   restoreRealtimeBus,
 } from '../../../support/mocks/recording-realtime-bus';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { refuseAgentTurn } from '../../../support/providers/refuse-agent-turn';
-
-let previousOpenAICompatibleProvider: AIProvider | null = null;
 
 afterEach(() => {
   restoreRealtimeBus();
-
-  if (previousOpenAICompatibleProvider) {
-    registerProvider(previousOpenAICompatibleProvider);
-  }
-  previousOpenAICompatibleProvider = null;
 });
 
-function registerSummaryProvider(summaryText: string): void {
-  try {
-    previousOpenAICompatibleProvider = getProvider('openai-compatible');
-  } catch {
-    previousOpenAICompatibleProvider = null;
-  }
+const installProvider = useProviderOverride();
 
-  registerProvider({
+function registerSummaryProvider(summaryText: string): void {
+  installProvider({
     providerType: 'openai-compatible',
     generateText: () => Promise.resolve({ text: summaryText }),
     listModels: () => Promise.resolve([]),
@@ -47,22 +37,13 @@ function registerSummaryProvider(summaryText: string): void {
 
 /** A chat with one prior message, so `compactChatUseCase` has history to summarize. */
 async function seedCompactableChat(modelId: string): Promise<{ userId: string; chatId: string }> {
-  const db = getDb();
   const user = await insertTestUser();
   const chat = await insertTestChat(user.id);
   await insertTestConnector(user.id, { enabledModels: [modelId] });
-  await db
-    .insertInto('messages')
-    .values({
-      id: `compaction-seed-${chat.id}`,
-      chatId: chat.id,
-      role: 'user',
-      text: 'Where did we leave off?',
-      timestamp: Date.now() - 1000,
-      isGenerating: 0,
-      interactionMode: 'chat',
-    })
-    .execute();
+  await insertTestMessage(chat.id, {
+    text: 'Where did we leave off?',
+    timestamp: Date.now() - 1000,
+  });
 
   return { userId: user.id, chatId: chat.id };
 }
@@ -102,14 +83,7 @@ describe('compactChatUseCase during a generating turn', () => {
     const db = getDb();
     const modelId = `compaction-generating-${Date.now()}`;
     const prompts: string[] = [];
-    previousOpenAICompatibleProvider = (() => {
-      try {
-        return getProvider('openai-compatible');
-      } catch {
-        return null;
-      }
-    })();
-    registerProvider({
+    installProvider({
       providerType: 'openai-compatible',
       generateText: (request) => {
         prompts.push(request.prompt);
@@ -121,20 +95,14 @@ describe('compactChatUseCase during a generating turn', () => {
     });
     const { userId, chatId } = await seedCompactableChat(modelId);
     // The row holds the turn's first checkpoint; the rest of the answer is in deltas.
-    const messageId = `compaction-generating-turn-${chatId}`;
-    await db
-      .insertInto('messages')
-      .values({
-        id: messageId,
-        chatId,
-        role: 'ai',
-        text: 'The answer begins',
-        timestamp: Date.now() - 500,
-        isGenerating: 1,
-        interactionMode: 'agent',
-        parts: JSON.stringify([{ type: 'text', text: 'The answer begins' }]),
-      })
-      .execute();
+    const messageId = await insertTestMessage(chatId, {
+      role: 'ai',
+      text: 'The answer begins',
+      timestamp: Date.now() - 500,
+      isGenerating: true,
+      interactionMode: 'agent',
+      parts: JSON.stringify([{ type: 'text', text: 'The answer begins' }]),
+    });
     await insertCheckpointDelta(
       {
         messageId,

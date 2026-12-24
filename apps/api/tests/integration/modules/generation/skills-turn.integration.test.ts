@@ -30,17 +30,14 @@ import {
   setThirdPartySkillDirsForTest,
 } from '../../../../src/modules/skills/application/skill-discovery';
 import { upsertToolSettings } from '../../../../src/modules/tool-settings/infrastructure/tool-settings-repository';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type {
-  AgentEvent,
-  AgentTurnRequest,
-  AIProvider,
-} from '../../../../src/services/providers/types';
 import { makeAgentProfile } from '../../../integration/routes/_respond-stream-helpers';
 import { insertTestChat, insertTestUser, type UserFixture } from '../../../support/factories';
+import {
+  FakeAgentProvider,
+  reply,
+  toolCall,
+  useProviderOverride,
+} from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const RESOLVED_MODEL = {
@@ -52,96 +49,23 @@ const RESOLVED_MODEL = {
 let user: UserFixture;
 let skillsDir: string;
 let agentsDir: string;
-let previousProvider: AIProvider | null = null;
-let captured = false;
 
-/**
- * Named fake provider that scripts a skills turn: advertise → load body →
- * load a bundled file and run a bundled script → finish. It records every
- * request so the test can assert on the system prompt and tool definitions.
- */
-class ScriptedSkillsProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-  private iteration = 0;
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(req);
-    this.iteration += 1;
-
-    if (this.iteration === 1) {
-      yield { type: 'tool_call_started', callId: 'skill-body', name: 'skill' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'skill-body',
-        name: 'skill',
-        arguments: JSON.stringify({ name: 'pdf-tools' }),
-      };
-      yield { type: 'turn_completed' };
-      return;
+/** Scripts a skills turn: load the body, then a bundled file and a bundled script, then finish. */
+function skillsTurnProvider(): FakeAgentProvider {
+  return new FakeAgentProvider(function* (request, round) {
+    if (round > 2) return yield* reply('Loaded the pdf-tools skill.');
+    if (round === 1) {
+      yield* toolCall('skill-body', 'skill', { name: 'pdf-tools' });
+    } else {
+      const body = JSON.parse(request.toolResults?.[0]?.result ?? '{}') as { baseDir: string };
+      yield* toolCall('skill-file', 'skill', { name: 'pdf-tools', file: 'reference.md' });
+      yield* toolCall('skill-script', 'bash', {
+        command: 'bash scripts/hello.sh',
+        cwd: body.baseDir,
+      });
     }
-
-    if (this.iteration === 2) {
-      const body = JSON.parse(req.toolResults?.[0]?.result ?? '{}') as { baseDir: string };
-      yield { type: 'tool_call_started', callId: 'skill-file', name: 'skill' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'skill-file',
-        name: 'skill',
-        arguments: JSON.stringify({ name: 'pdf-tools', file: 'reference.md' }),
-      };
-      yield { type: 'tool_call_started', callId: 'skill-script', name: 'bash' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'skill-script',
-        name: 'bash',
-        arguments: JSON.stringify({ command: 'bash scripts/hello.sh', cwd: body.baseDir }),
-      };
-      yield { type: 'turn_completed' };
-      return;
-    }
-
-    yield { type: 'assistant_text_delta', text: 'Loaded the pdf-tools skill.' };
     yield { type: 'turn_completed' };
-  }
-}
-
-/** Minimal single-shot fake: records the system prompt, then ends the turn. */
-class PromptCapturingProvider implements AIProvider {
-  readonly providerType = 'openai-compatible' as const;
-  readonly requests: AgentTurnRequest[] = [];
-
-  generateText(): ReturnType<AIProvider['generateText']> {
-    return Promise.resolve({ text: '' });
-  }
-
-  listModels(): ReturnType<AIProvider['listModels']> {
-    return Promise.resolve([]);
-  }
-
-  healthcheck(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    await Promise.resolve();
-    this.requests.push(req);
-    yield { type: 'assistant_text_delta', text: 'ok' };
-    yield { type: 'turn_completed' };
-  }
+  });
 }
 
 function writeSkill(root: string, slug: string, description: string): void {
@@ -200,34 +124,18 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
-  captured = false;
   removeFixtureDirSync({ role: 'skills-turn', path: skillsDir });
   removeFixtureDirSync({ role: 'skills-turn', path: agentsDir });
   setThirdPartySkillDirsForTest(null);
   resetSkillsCache();
 });
 
-function installProvider(provider: AIProvider): void {
-  // Capture the original provider only on the first install of a test; a second
-  // install would otherwise snapshot the fake we just registered, and afterEach
-  // would restore that fake instead of the real provider.
-  if (!captured) {
-    try {
-      previousProvider = getProvider('openai-compatible');
-    } catch {
-      previousProvider = null;
-    }
-    captured = true;
-  }
-  registerProvider(provider);
-}
+const installProvider = useProviderOverride();
 
 describe('skills lazy-load end-to-end turn', () => {
   it('advertises a skill, loads its body, a bundled file, and runs a bundled script', async () => {
     writeSkill(skillsDir, 'pdf-tools', 'Work with PDF files — extract text and fill forms.');
-    const provider = new ScriptedSkillsProvider();
+    const provider = skillsTurnProvider();
     installProvider(provider);
 
     const events = await collectTurn('Help me with a PDF.');
@@ -259,7 +167,7 @@ describe('skills lazy-load end-to-end turn', () => {
 
   it('flips third-party skill visibility across turns when the source toggle changes', async () => {
     writeSkill(agentsDir, 'agents-skill', 'A skill provided by the .agents directory.');
-    const provider = new PromptCapturingProvider();
+    const provider = new FakeAgentProvider(() => reply('ok'));
     installProvider(provider);
 
     // Third-party sources default off: the .agents skill is not advertised.

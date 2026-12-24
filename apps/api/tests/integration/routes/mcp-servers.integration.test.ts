@@ -21,6 +21,7 @@ import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 // The in-memory database is shared by every test in this process, so each
@@ -33,14 +34,6 @@ const FIXTURE_PATH = join(import.meta.dir, '../../support/fixtures/mcp/echo-stdi
 
 let secretDir: string;
 let restoreAuth: (() => void) | null = null;
-
-function jsonRequest(path: string, method: string, body?: unknown): Request {
-  return new Request(`http://localhost${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
 
 function stdioBody(slug: string, overrides: Record<string, unknown> = {}) {
   return {

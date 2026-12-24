@@ -17,7 +17,7 @@ import {
 import { createFakeBackoffClock } from '../../../support/external-agents/fake-backoff-clock';
 import { closedSessionRefusal } from '../../../support/external-agents/fake-external-runtime';
 import { createScriptedSessionHandle } from '../../../support/external-agents/scripted-session-handle';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
 import { waitUntil } from '../../../support/wait-until';
 
 let userId = '';
@@ -28,21 +28,13 @@ beforeEach(async () => {
   userId = (await insertTestUser()).id;
   chatId = `chat-${crypto.randomUUID()}`;
   messageId = `message-${crypto.randomUUID()}`;
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'chat',
-      createdAt: 1,
-      updatedAt: 1,
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/w',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, {
+    id: chatId,
+    title: 'chat',
+    createdAt: 1,
+    updatedAt: 1,
+    workdir: '/w',
+  });
 });
 
 function submit(

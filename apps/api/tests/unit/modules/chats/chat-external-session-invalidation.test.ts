@@ -14,7 +14,7 @@ import {
   readContinuation,
   writeContinuation,
 } from '../../../../src/modules/external-agents/infrastructure/external-session-continuation-repository';
-import { insertTestUser } from '../../../support/factories';
+import { insertTestExternalChat, insertTestUser } from '../../../support/factories';
 
 const CONFIGURATION: ExternalAgentConfiguration = {
   level: 'default',
@@ -26,21 +26,7 @@ let userId = '';
 let chatId = '';
 
 async function insertExternalChat(): Promise<void> {
-  await getDb()
-    .insertInto('chats')
-    .values({
-      id: chatId,
-      title: 'external chat',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      model: null,
-      userId,
-      runnerKind: 'external',
-      runnerTargetId: 'codex',
-      workdir: '/work/repo',
-      environmentId: 'local',
-    })
-    .execute();
+  await insertTestExternalChat(userId, { id: chatId });
 
   await writeContinuation(
     {

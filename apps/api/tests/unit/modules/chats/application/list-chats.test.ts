@@ -98,12 +98,7 @@ async function seedChat(
   updatedAt: number,
   state: { lastContextState?: string | null; lastProviderState?: string | null }
 ) {
-  await insertTestChat(userId, { id, title: id });
-  await getDb()
-    .updateTable('chats')
-    .set({ updatedAt, ...state })
-    .where('id', '=', id)
-    .execute();
+  await insertTestChat(userId, { id, title: id, updatedAt, ...state });
 }
 
 describe('listChatsUseCase context info', () => {

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { DEFAULT_APP_SETTINGS } from '@mangostudio/shared/app-settings';
@@ -14,50 +13,23 @@ import { getDb } from '../../../src/db/database';
 import { updateAppSettings } from '../../../src/modules/app-settings/application/app-settings-service';
 import { gitRoutes } from '../../../src/modules/git/http/git-routes';
 import { SHORT_TEXT_GENERATION_TIMEOUT_MS } from '../../../src/services/providers/core/generation-deadline';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider, TextGenerationRequest } from '../../../src/services/providers/types';
+import { getProvider } from '../../../src/services/providers/core/provider-registry';
+import type { TextGenerationRequest } from '../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../support/factories';
-import { gitFixtureEnv } from '../../support/git-fixture-env';
+import { initFixtureRepository, runFixtureGit } from '../../support/git-repository';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
-import { removeFixtureDir } from '../../support/remove-fixture-dir';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const hasGit = Bun.which('git') !== null;
-const tempDirs: string[] = [];
 const capturedRequests: TextGenerationRequest[] = [];
 let restoreAuth: (() => void) | null = null;
-let previousProvider: AIProvider | null = null;
+const installProvider = useProviderOverride();
 let providerOutput = '';
 
-async function runFixtureGit(cwd: string, args: readonly string[]): Promise<string> {
-  const proc = Bun.spawn(['git', ...args], {
-    cwd,
-    env: gitFixtureEnv(),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`Fixture git failed (${exitCode}): ${stderr.trim()}`);
-  return stdout.trim();
-}
-
 async function createTempRepo(): Promise<string> {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'mango-commit-message-routes-')));
-  tempDirs.push(path);
-  await runFixtureGit(path, ['init']);
-  await runFixtureGit(path, ['config', 'user.email', 'commit-message@mangostudio.test']);
-  await runFixtureGit(path, ['config', 'user.name', 'Commit Message Test']);
-  await runFixtureGit(path, ['config', 'commit.gpgSign', 'false']);
-  // Developer machines may set core.hooksPath globally (e.g. to force
-  // Signed-off-by). Pointing at this repo's own hooks directory outranks
-  // the global path.
-  await runFixtureGit(path, ['config', 'core.hooksPath', join(path, '.git', 'hooks')]);
+  const path = await realpath(makeFixtureDir());
+  await initFixtureRepository(path);
   return path;
 }
 
@@ -68,9 +40,8 @@ async function seedCommit(workdir: string): Promise<void> {
 }
 
 function installFakeProvider(): void {
-  previousProvider = getProvider('openai-compatible');
-  registerProvider({
-    ...previousProvider,
+  installProvider({
+    ...getProvider('openai-compatible'),
     warmup: () => Promise.resolve(),
     generateText: (request) => {
       capturedRequests.push(request);
@@ -81,15 +52,8 @@ function installFakeProvider(): void {
 
 async function createRouteFixture(workdir: string, models = ['chat-model']) {
   const user = await insertTestUser();
-  const chat = await insertTestChat(user.id);
-  await Promise.all([
-    getDb()
-      .updateTable('chats')
-      .set({ workdir, textModel: 'chat-model' })
-      .where('id', '=', chat.id)
-      .execute(),
-    insertTestConnector(user.id, { enabledModels: models }),
-  ]);
+  const chat = await insertTestChat(user.id, { workdir, textModel: 'chat-model' });
+  await insertTestConnector(user.id, { enabledModels: models });
   const authenticated = createAuthenticatedApiTestApp(user, gitRoutes);
   restoreAuth = authenticated.restore;
   return { app: authenticated.app, chatId: chat.id, user };
@@ -109,17 +73,14 @@ function generateMessage(
   );
 }
 
-afterEach(async () => {
+afterEach(() => {
   restoreAuth?.();
   restoreAuth = null;
-  if (previousProvider) registerProvider(previousProvider);
-  previousProvider = null;
   providerOutput = '';
   capturedRequests.length = 0;
-  await Promise.all(
-    tempDirs.splice(0).map((path) => removeFixtureDir({ role: 'git-commit-message', path: path }))
-  );
 });
+
+const makeFixtureDir = useFixtureDirs('git-commit-message');
 
 describe('Git commit-message generation route', () => {
   it.skipIf(!hasGit)('uses only the staged diff and reports a clipped context', async () => {

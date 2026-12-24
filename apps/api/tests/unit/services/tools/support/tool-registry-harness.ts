@@ -3,10 +3,9 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { registerTools } from '../../../../../src/services/tools/register-tools';
-import { clearRegistry } from '../../../../../src/services/tools/registry';
 import type { ToolContext } from '../../../../../src/services/tools/types';
 import { removeFixtureDirSync } from '../../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../../support/setup/tool-registry-baseline';
 
 /**
  * Values a provider stream can put where a string argument belongs. Shared so
@@ -72,19 +71,15 @@ export function useToolRegistry(
 ): ToolRegistryHarness {
   let dir = '';
 
+  useIsolatedToolRegistry(...registrars);
+
   beforeEach(() => {
-    clearRegistry();
-    for (const register of registrars) register();
     // A fresh directory per case is what isolates read freshness: the runtime
     // keys it by chat and path and keeps it as long as its process lives.
     dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
   });
 
   afterEach(() => {
-    // Back to the startup registry, not an empty one: later files in the same
-    // process expect every built-in tool to be registered.
-    clearRegistry();
-    registerTools();
     removeFixtureDirSync({ role: 'tool-registry-harness', path: dir });
   });
 

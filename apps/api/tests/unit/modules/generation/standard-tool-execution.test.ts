@@ -14,9 +14,9 @@ import {
 import { buildShellTool } from '../../../../src/services/tools/builtin/_shell-tool';
 import { TODO_WRITE_TOOL_NAME } from '../../../../src/services/tools/builtin/todo';
 import { buildToolExecutionTimeoutDescriptor } from '../../../../src/services/tools/execution-timeout';
-import { clearRegistry, getAllTools, registerTool } from '../../../../src/services/tools/registry';
-import type { RegisteredTool } from '../../../../src/services/tools/types';
+import { clearRegistry, registerTool } from '../../../../src/services/tools/registry';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useIsolatedToolRegistry } from '../../../support/setup/tool-registry-baseline';
 import { isShellAvailable } from '../../../support/shell-availability';
 import { waitUntil } from '../../../support/wait-until';
 
@@ -77,22 +77,6 @@ describe('classifyMcpElicitationCancelReason', () => {
   });
 });
 
-function snapshotRegistry(): RegisteredTool[] {
-  return getAllTools().map((tool) => ({
-    definition: { ...tool.definition },
-    settings: { ...tool.settings, parameterDescriptors: [...tool.settings.parameterDescriptors] },
-    execute: tool.execute,
-    buildDefinition: tool.buildDefinition,
-  }));
-}
-
-function restoreRegistry(snapshot: RegisteredTool[]): void {
-  clearRegistry();
-  for (const tool of snapshot) {
-    registerTool(tool);
-  }
-}
-
 async function collectProgress(
   run: AsyncIterable<ToolExecutionProgressItem>
 ): Promise<ToolExecutionProgressItem[]> {
@@ -102,18 +86,15 @@ async function collectProgress(
 }
 
 describe('executeStandardToolCallsWithProgress timeouts', () => {
-  let snapshot: RegisteredTool[];
   let tempDir: string;
 
+  useIsolatedToolRegistry(() => registerTool(buildShellTool('bash')));
+
   beforeEach(() => {
-    snapshot = snapshotRegistry();
     tempDir = mkdtempSync(join(tmpdir(), 'tool-timeout-test-'));
-    clearRegistry();
-    registerTool(buildShellTool('bash'));
   });
 
   afterEach(() => {
-    restoreRegistry(snapshot);
     removeFixtureDirSync({ role: 'standard-tool-execution', path: tempDir });
   });
 
@@ -256,7 +237,6 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
 
 describe('executeStandardToolCallsWithProgress time budget', () => {
   const BUDGET_TOOL_NAME = 'budgeted_fixture';
-  let snapshot: RegisteredTool[];
 
   /** A builtin that declares the shared timeout parameter and returns at once. */
   function registerBudgetTool(): void {
@@ -295,15 +275,7 @@ describe('executeStandardToolCallsWithProgress time budget', () => {
     );
   }
 
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
-    registerBudgetTool();
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
-  });
+  useIsolatedToolRegistry(registerBudgetTool);
 
   it('stamps the configured limit on the running and terminal snapshots, not the queued one', async () => {
     const snapshots = await runBudgetTool(45);
@@ -407,11 +379,7 @@ describe('executeStandardToolCallsWithProgress time budget', () => {
 });
 
 describe('executeStandardToolCallsWithProgress result shaping', () => {
-  let snapshot: RegisteredTool[];
-
-  beforeEach(() => {
-    snapshot = snapshotRegistry();
-    clearRegistry();
+  useIsolatedToolRegistry(() => {
     registerTool({
       definition: {
         name: TODO_WRITE_TOOL_NAME,
@@ -429,10 +397,6 @@ describe('executeStandardToolCallsWithProgress result shaping', () => {
       },
       execute: () => Promise.resolve(null),
     });
-  });
-
-  afterEach(() => {
-    restoreRegistry(snapshot);
   });
 
   it('fails the lifecycle when a successful tool result cannot be shaped', async () => {

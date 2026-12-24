@@ -37,6 +37,7 @@ import { createEnvironmentToolchainRepository } from '../../../src/modules/envir
 import { RuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
 import type { SecretStore } from '../../../src/services/secret-store/store';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { jsonRequest } from '../../support/harness/json-request';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 
 const TEST_USER = {
@@ -196,14 +197,6 @@ function createTestApp(
   return { app, repository, service, manager, toolchainRepository };
 }
 
-function jsonRequest(method: string, body?: unknown): RequestInit {
-  return {
-    method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  };
-}
-
 describe('environment toolchain route', () => {
   it('reads the toolchain once for a list of eight environments, including Local and defaults', async () => {
     const reads: string[] = [];
@@ -295,10 +288,7 @@ describe('environment toolchain route', () => {
   it('rejects an auto selection for an unknown environment without persisting a row', async () => {
     const { app } = createTestApp();
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/unknown-box/toolchain',
-        jsonRequest('PUT', { node: 'auto' })
-      )
+      jsonRequest('/environments/unknown-box/toolchain', 'PUT', { node: 'auto' })
     );
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({
@@ -325,10 +315,7 @@ describe('environment toolchain route', () => {
       enabled: true,
     });
     const update = app.handle(
-      new Request(
-        'http://localhost/environments/deleted-box/toolchain',
-        jsonRequest('PUT', { node: '/opt/node/bin/node' })
-      )
+      jsonRequest('/environments/deleted-box/toolchain', 'PUT', { node: '/opt/node/bin/node' })
     );
     try {
       await probeStarted.promise;
@@ -371,10 +358,7 @@ describe('environment toolchain route', () => {
       };
       await repository.create(input);
       const update = app.handle(
-        new Request(
-          'http://localhost/environments/changed-box/toolchain',
-          jsonRequest('PUT', { node: '/opt/node/bin/node' })
-        )
+        jsonRequest('/environments/changed-box/toolchain', 'PUT', { node: '/opt/node/bin/node' })
       );
       try {
         await probeStarted.promise;
@@ -392,10 +376,7 @@ describe('environment toolchain route', () => {
           ).not.toBeNull();
         } else {
           const rotation = await app.handle(
-            new Request(
-              'http://localhost/environments/changed-box',
-              jsonRequest('PUT', { token: 'replacement-token' })
-            )
+            jsonRequest('/environments/changed-box', 'PUT', { token: 'replacement-token' })
           );
           expect(rotation.status).toBe(200);
         }
@@ -424,10 +405,10 @@ describe('environment toolchain route', () => {
       enabled: true,
     });
     const edit = app.handle(
-      new Request(
-        `http://localhost/environments/${id}`,
-        jsonRequest('PUT', { config: { baseUrl: 'http://new.example' }, token: 'test-token' })
-      )
+      jsonRequest(`/environments/${id}`, 'PUT', {
+        config: { baseUrl: 'http://new.example' },
+        token: 'test-token',
+      })
     );
     try {
       await store.writing.promise;
@@ -435,10 +416,7 @@ describe('environment toolchain route', () => {
         baseUrl: 'http://new.example',
       });
       const response = await app.handle(
-        new Request(
-          `http://localhost/environments/${id}/toolchain`,
-          jsonRequest('PUT', { node: '/old/node' })
-        )
+        jsonRequest(`/environments/${id}/toolchain`, 'PUT', { node: '/old/node' })
       );
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({
@@ -447,10 +425,7 @@ describe('environment toolchain route', () => {
       const selections = createEnvironmentToolchainRepository();
       expect(await selections.get(TEST_USER.id, id)).toBeNull();
       const reset = await app.handle(
-        new Request(
-          `http://localhost/environments/${id}/toolchain`,
-          jsonRequest('PUT', { node: 'auto' })
-        )
+        jsonRequest(`/environments/${id}/toolchain`, 'PUT', { node: 'auto' })
       );
       expect(reset.status).toBe(200);
       expect(await reset.json()).toEqual({ node: 'auto', bun: 'auto' });
@@ -540,10 +515,7 @@ describe('environment toolchain route', () => {
         enabled: true,
       });
       const edit = app.handle(
-        new Request(
-          `http://localhost/environments/${id}`,
-          jsonRequest('PUT', { token: 'replacement-token' })
-        )
+        jsonRequest(`/environments/${id}`, 'PUT', { token: 'replacement-token' })
       );
       try {
         await store.writing.promise;
@@ -567,10 +539,7 @@ describe('environment toolchain route', () => {
           bun: 'auto',
         });
         const conflictingEdit = await app.handle(
-          new Request(
-            `http://localhost/environments/${id}`,
-            jsonRequest('PUT', { token: 'another-token' })
-          )
+          jsonRequest(`/environments/${id}`, 'PUT', { token: 'another-token' })
         );
         expect(conflictingEdit.status).toBe(409);
         expect(await tryCredentialEditFromChild()).toMatchObject({
@@ -586,10 +555,7 @@ describe('environment toolchain route', () => {
         stderr: '',
       });
       const laterEdit = await app.handle(
-        new Request(
-          `http://localhost/environments/${id}`,
-          jsonRequest('PUT', { token: 'another-token' })
-        )
+        jsonRequest(`/environments/${id}`, 'PUT', { token: 'another-token' })
       );
       expect(laterEdit.status).toBe(200);
     } finally {
@@ -626,19 +592,16 @@ describe('environment toolchain route', () => {
     );
 
     const pin = app.handle(
-      new Request(
-        `http://localhost/environments/${id}/toolchain`,
-        jsonRequest('PUT', { node: '/old/node' })
-      )
+      jsonRequest(`/environments/${id}/toolchain`, 'PUT', { node: '/old/node' })
     );
     let edit: Promise<Response> | undefined;
     try {
       await reading.promise;
       edit = app.handle(
-        new Request(
-          `http://localhost/environments/${id}`,
-          jsonRequest('PUT', { config: { baseUrl: 'http://new.example' }, token: 'test-token' })
-        )
+        jsonRequest(`/environments/${id}`, 'PUT', {
+          config: { baseUrl: 'http://new.example' },
+          token: 'test-token',
+        })
       );
       await store.writing.promise;
       releaseRead.resolve();
@@ -669,10 +632,7 @@ describe('environment toolchain route', () => {
     await repository.create(other);
 
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/dev-box/toolchain',
-        jsonRequest('PUT', { node: '/opt/node/bin/node' })
-      )
+      jsonRequest('/environments/dev-box/toolchain', 'PUT', { node: '/opt/node/bin/node' })
     );
     const payload = (await response.json()) as ToolchainSelection;
 
@@ -697,10 +657,7 @@ describe('environment toolchain route', () => {
     });
 
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/dev-box/toolchain',
-        jsonRequest('PUT', { node: '/tmp/evil' })
-      )
+      jsonRequest('/environments/dev-box/toolchain', 'PUT', { node: '/tmp/evil' })
     );
     const payload = (await response.json()) as { error: string };
 
@@ -725,10 +682,7 @@ describe('environment toolchain route', () => {
     });
 
     const response = await app.handle(
-      new Request(
-        'http://localhost/environments/dev-box/toolchain',
-        jsonRequest('PUT', { node: '/opt/node/bin/node' })
-      )
+      jsonRequest('/environments/dev-box/toolchain', 'PUT', { node: '/opt/node/bin/node' })
     );
     const text = await response.text();
 
@@ -750,10 +704,9 @@ describe('environment toolchain route', () => {
     const { app } = createTestApp({ bun: ['/opt/bun/bin/bun'] });
 
     const response = await app.handle(
-      new Request(
-        `http://localhost/environments/${LOCAL_ENVIRONMENT_ID}/toolchain`,
-        jsonRequest('PUT', { bun: '/opt/bun/bin/bun' })
-      )
+      jsonRequest(`/environments/${LOCAL_ENVIRONMENT_ID}/toolchain`, 'PUT', {
+        bun: '/opt/bun/bin/bun',
+      })
     );
     const payload = (await response.json()) as ToolchainSelection;
 
@@ -777,10 +730,7 @@ describe('environment toolchain route', () => {
       enabled: true,
     });
     await app.handle(
-      new Request(
-        'http://localhost/environments/dev-box/toolchain',
-        jsonRequest('PUT', { node: '/opt/node/bin/node' })
-      )
+      jsonRequest('/environments/dev-box/toolchain', 'PUT', { node: '/opt/node/bin/node' })
     );
 
     const deleteResponse = await app.handle(

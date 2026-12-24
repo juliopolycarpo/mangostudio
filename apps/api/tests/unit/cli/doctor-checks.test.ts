@@ -13,8 +13,8 @@ import {
   checkSshClient,
   type FsProbe,
 } from '../../../src/cli/doctor-checks';
-import type { MangoConfig } from '../../../src/lib/config';
 import type { ServerState } from '../../../src/lib/server-state';
+import { makeMangoConfig } from '../../support/mango-config-fixture';
 
 /** Named fake filesystem probe driven by explicit existing/writable path sets. */
 class FakeFsProbe implements FsProbe {
@@ -30,40 +30,6 @@ class FakeFsProbe implements FsProbe {
   isWritable(path: string): boolean {
     return this.writable.has(path);
   }
-}
-
-function makeConfig(overrides: Partial<MangoConfig> = {}): MangoConfig {
-  return {
-    server: { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] },
-    frontend: { host: 'localhost', port: 5173 },
-    database: { path: '/data/db.sqlite' },
-    uploads: { dir: '/data/uploads' },
-    images: { dir: '/data/images' },
-    toolImages: { dir: '/data/tool-images' },
-    agents: { dir: '/data/agents' },
-    skills: { dir: '/data/skills' },
-    library: {
-      backupDir: '/data/library-backups',
-      backupRetentionCount: 10,
-      backupRetentionBytes: 1024,
-    },
-    checkpoints: { dir: '/data/checkpoints', maxFileBytes: 1024 },
-    auth: { secret: 'x'.repeat(32), url: 'http://localhost:3001' },
-    security: { trustProxy: false, allowDirectLoopback: true },
-    updates: { check: true, channel: null },
-    environments: {
-      ltsRefresh: false,
-      installsEnabled: false,
-      container: false,
-      wslExecutable: '',
-    },
-    terminal: { enabled: true, idleTimeoutMinutes: 30, maxSessionsPerUser: 8, scrollbackKib: 256 },
-    chatgpt: { authBaseUrl: 'https://auth.openai.com', apiBaseUrl: 'https://api.openai.com' },
-    secretStore: { unsafeFileFallbackDir: '' },
-    corsOrigins: [],
-    configFilePath: '/data/config.toml',
-    ...overrides,
-  };
 }
 
 function makeState(): ServerState {
@@ -104,7 +70,7 @@ describe('checkDir', () => {
 
 describe('checkConfig', () => {
   it('reports the resolved host:port and config path', () => {
-    const result = checkConfig(makeConfig());
+    const result = checkConfig(makeMangoConfig());
     expect(result.status).toBe('ok');
     expect(result.detail).toContain('localhost:3001');
     expect(result.detail).toContain('/data/config.toml');
@@ -114,7 +80,7 @@ describe('checkConfig', () => {
 describe('checkDatabase', () => {
   it('passes for an in-memory database', () => {
     const result = checkDatabase(
-      makeConfig({ database: { path: ':memory:' } }),
+      makeMangoConfig({ database: { path: ':memory:' } }),
       new FakeFsProbe(new Set(), new Set())
     );
     expect(result.status).toBe('ok');
@@ -122,12 +88,12 @@ describe('checkDatabase', () => {
 
   it('passes when the database directory is writable', () => {
     const fs = new FakeFsProbe(new Set(['/data']), new Set(['/data']));
-    expect(checkDatabase(makeConfig(), fs).status).toBe('ok');
+    expect(checkDatabase(makeMangoConfig(), fs).status).toBe('ok');
   });
 
   it('fails when the database directory is not usable', () => {
     const fs = new FakeFsProbe(new Set(), new Set());
-    expect(checkDatabase(makeConfig(), fs).status).toBe('fail');
+    expect(checkDatabase(makeMangoConfig(), fs).status).toBe('fail');
   });
 });
 
@@ -145,21 +111,21 @@ describe('checkFrontend', () => {
 
 describe('checkAuthSecret', () => {
   it('fails when unset', () => {
-    const result = checkAuthSecret(makeConfig({ auth: { secret: '', url: '' } }));
+    const result = checkAuthSecret(makeMangoConfig({ auth: { secret: '', url: '' } }));
 
     expect(result.status).toBe('fail');
     expect(result.detail).toContain('BETTER_AUTH_SECRET is required');
   });
 
   it('fails when shorter than 32 characters', () => {
-    const result = checkAuthSecret(makeConfig({ auth: { secret: 'short', url: '' } }));
+    const result = checkAuthSecret(makeMangoConfig({ auth: { secret: 'short', url: '' } }));
 
     expect(result.status).toBe('fail');
     expect(result.detail).toContain('at least 32 characters');
   });
 
   it('passes for a sufficiently long secret', () => {
-    expect(checkAuthSecret(makeConfig()).status).toBe('ok');
+    expect(checkAuthSecret(makeMangoConfig()).status).toBe('ok');
   });
 });
 

@@ -261,11 +261,18 @@ O que o launcher define, além do home:
   reais (um valor exportado vence), então mover o home não esconde o toolchain nem faz o Bun
   baixar o cache de novo. `MANGOSTUDIO_RUNTIME_BINARY` e toda outra variável herdada passam
   intactas.
-- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que não existe, então a política
-  de assinatura, a identidade e o `core.hooksPath` de quem desenvolve nunca chegam aos
-  repositórios de fixture que os testes montam. Uma fixture que monta o próprio `env` para o
+- `GIT_CONFIG_GLOBAL` nomeia uma configuração global do Git que o launcher escreve dentro do
+  home. Ela contém apenas `gc.auto=0`, `maintenance.auto=false` e `core.fsmonitor=false`, então o
+  Git nunca deixa um processo destacado segurando um repositório de fixture depois de uma
+  requisição, e a política de assinatura, a identidade e o `core.hooksPath` de quem desenvolve
+  nunca chegam aos repositórios de fixture que os testes montam. O launcher mantém a configuração
+  de sistema ligada (sem `GIT_CONFIG_NOSYSTEM`): o Git do runtime não recebe essa variável, e os
+  testes de paridade precisam que o Git iniciado pelo teste e o iniciado pelo runtime leiam a
+  mesma configuração. Uma fixture que monta o próprio `env` para o
   `git` deve repassá-la (`tests/support/git-fixture-env.ts`); do contrário o Git volta ao
-  `~/.gitconfig` real.
+  `~/.gitconfig` real. `initFixtureRepository` e `runFixtureGit` (`tests/support/git-repository.ts`)
+  já fazem isso e também fixam no repositório a identidade, a assinatura, os hooks e o fim de
+  linha, para o Git que as rotas executam.
 - `MANGOSTUDIO_REAL_HOME` carrega o home original do launcher. O preload da API aborta a lane
   com os valores recebido e esperado quando `homedir()` ainda é igual a ele, que é como um
   launcher cujo `HOME` não teve efeito é pego antes do primeiro teste. Uma execução sem a
@@ -300,6 +307,11 @@ próprio home nos testes de contenção de caminho), então não ficam atrás do
 O suporte da API vive em `apps/api/tests/support/`:
 
 - `harness/create-api-test-app.ts` — envolve plugins de rota em uma app Elysia mínima para testes via `app.handle()`
+- `harness/json-request.ts` — `jsonRequest(path, method, body?, headers?)` monta a requisição para `app.handle()`
+- `providers/fake-agent-provider.ts` — `FakeAgentProvider` executa turnos de agente roteirizados, e
+  `useProviderOverride()` registra um fake para um teste e devolve o provider real
+- `remove-fixture-dir.ts` — `useFixtureDirs(role)` cria diretórios temporários e os remove depois
+  de cada teste, ou do arquivo com `'all'`; chame-o abaixo do hook que encerra os processos filhos
 - `mocks/` — colaboradores fake, como secret stores
 
 ### Frontend
