@@ -17,7 +17,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
-import { toolchainSummary } from '../format';
+import { formatBytes, toolchainSummary } from '../format';
 import { useCachedRuntimeStatuses } from '../hooks/use-runtime-status';
 import { MachineOnboardingWizard } from '../onboarding/MachineOnboardingWizard';
 import {
@@ -356,7 +356,7 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
               />
               <span>
                 {formatMessage(labels.removeRuntimeBytes, {
-                  bytes: formatSlotBytes(slotBytes.data ?? null),
+                  bytes: slotBytes.data ? formatBytes(slotBytes.data) : '—',
                 })}
               </span>
             </label>
@@ -370,13 +370,6 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       ) : null}
     </article>
   );
-}
-
-function formatSlotBytes(bytes: number | null): string {
-  if (bytes === null || bytes <= 0) return '—';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**

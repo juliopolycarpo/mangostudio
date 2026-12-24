@@ -111,10 +111,11 @@ A tabela de receitas está descrita em
   copiar-apenas com o motivo ao lado. O do Antigravity remove apenas o binário `agy` e deixa
   `~/.gemini`, que o Gemini CLI compartilha.
 - **Primeira instalação**: "Instalar Node" no POSIX sem nvm executa `nvm.install`, depois
-  `nvm.node.install`; com nvm presente, executa apenas o passo de Node. A primeira instalação
-  não acrescenta `set-default`. No Windows o padrão winget tem um passo; a alternativa fnm
-  tem dois se fnm estiver ausente (`fnm.install`, depois `fnm.node.install`), ou apenas o passo
-  de Node se fnm já estiver instalado. No POSIX, o fnm é instalado por `fnm.install.official` e
+  `nvm.node.install` e `nvm.node.set-default`; com nvm presente, executa apenas os dois últimos.
+  O passo `set-default` existe porque `nvm install` e `fnm install` mantêm um alias `default` que
+  já exista, mesmo apontando para uma versão removida. No Windows o padrão winget tem um passo; a
+  alternativa fnm tem três se fnm estiver ausente (`fnm.install`, `fnm.node.install`,
+  `fnm.node.set-default`), ou os dois últimos se fnm já estiver instalado. No POSIX, o fnm é instalado por `fnm.install.official` e
   aparece no cartão do Node como gerenciador instalável, mas o nvm continua sendo o padrão da
   primeira instalação. Uma confirmação lista a cadeia, com um console por passo.
 - **Atualização de Node**: um Node efetivo desatualizado gerenciado por nvm/fnm executa

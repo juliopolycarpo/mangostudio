@@ -555,10 +555,11 @@ const NODE_SET_DEFAULT_BY_INSTALL: Partial<Record<InstallRecipeId, InstallRecipe
 
 /**
  * The steps that must follow `step` for a fresh Node to be the one that runs.
- * `nvm install` writes no `default` alias and `fnm install --lts` only writes
- * `lts-latest`, so without these the install reports success while `auto`
- * still finds nothing to put on PATH. Empty for winget, or when the catalog
- * has no runnable set-default for the chosen manager.
+ * `nvm install` and `fnm install` create the `default` alias only when there is
+ * none. One left pointing at a removed version stays as it is, so without these
+ * the install reports success while `auto` still finds nothing to put on PATH.
+ * Empty for winget, or when the catalog has no runnable set-default for the
+ * chosen manager.
  * // Usage: <RecipeAction step={step} followUpSteps={nodeInstallFollowUp(recipes, step)} />
  */
 export function nodeInstallFollowUp(
@@ -595,10 +596,9 @@ export function stepFor(recipe: InstallRecipePreview | undefined): InstallChainS
 /**
  * The recipe chain that moves an nvm- or fnm-managed Node to a newer LTS *and*
  * makes it the one that actually runs. Installing a new version alone is not
- * enough for either manager: nvm's `nvm install` does not touch the `default`
- * alias, and fnm's `fnm install` only writes the `lts-latest` alias that
- * `fnm.node.set-default` still has to be pointed at — so the install step
- * always carries its set-default step as a follow-up, never on its own.
+ * enough for either manager: `nvm install` and `fnm install` leave an existing
+ * `default` alias on the old version — so the install step always carries its
+ * set-default step as a follow-up, never on its own.
  */
 const NODE_UPDATE_CHAIN_BY_SOURCE: Partial<
   Record<PathSource, readonly [InstallRecipeId, InstallRecipeId] | readonly [InstallRecipeId]>

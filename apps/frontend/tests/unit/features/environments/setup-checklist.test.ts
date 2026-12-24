@@ -105,7 +105,7 @@ describe('buildSetupRows — node', () => {
     expect(row.status).toBe('todo');
     if (row.remedy.kind !== 'install') throw new Error(`expected install, got ${row.remedy.kind}`);
     expect(row.remedy.step.recipe.id).toBe('nvm.node.install');
-    // nvm install never writes the default alias, so the chain must.
+    // nvm install keeps an existing default alias, so the chain must set it.
     expect(row.remedy.followUp?.map((step) => step.recipe.id)).toEqual(['nvm.node.set-default']);
   });
 
