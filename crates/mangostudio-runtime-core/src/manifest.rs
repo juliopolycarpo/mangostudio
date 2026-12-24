@@ -2,14 +2,9 @@
 //! gated on both what the machine's owner granted *and* what this build
 //! actually implements.
 //!
-//! `apps/runtime/src/manifest.ts` computes `features` from `allow` (what was
-//! granted) intersected with a handful of environment facts (git's own
-//! `--version` probe, which shells are on `PATH`) — it has no "is this
-//! method implemented" gate at all, because every declared method already
-//! has a real handler in that runtime. This crate adds exactly that gate:
-//! [`build_features`] mirrors `manifest.ts`'s allow→features formula field
-//! for field, then additionally requires every catalog method carrying the
-//! corresponding feature to be [`Registry::classify`]'d as
+//! [`build_features`] maps each granted `allow` flag to its feature (`git`
+//! also needs the binary to be present), then requires every catalog method
+//! carrying that feature to be [`Registry::classify`]'d as
 //! [`Classification::Implemented`] — fail-closed, so a feature backed by
 //! nine methods and implemented by three of them is not advertised at all.
 //! With an empty [`Registry`] (what this module's own tests build), every
@@ -21,12 +16,10 @@
 //! in the empty case. That function is the one list of what is implemented;
 //! this comment deliberately does not repeat it.
 //!
-//! `toolchain` is the one feature `manifest.ts` hardcodes to `true`
-//! unconditionally, because it names a *shape* a spawn method's `params`
-//! schema may declare, not a capability of its own. This module mirrors that
-//! hardcode rather than inventing a gate nothing asked for: advertising it
-//! grants nothing by itself, since no spawn method is callable until its own
-//! capability is both granted and implemented.
+//! `toolchain` is the one feature hardcoded to `true`, because it names a
+//! *shape* a spawn method's `params` schema may declare, not a capability of
+//! its own. Advertising it grants nothing by itself, since no spawn method is
+//! callable until its own capability is both granted and implemented.
 
 use mangostudio_runtime_contract::catalog::catalog;
 use mangostudio_runtime_contract::manifest::{RuntimeCapabilityAllow, RuntimeCapabilityFeatures};
@@ -64,9 +57,7 @@ pub(crate) fn capability_ready(registry: &Registry, capability: &str) -> bool {
 /// Reads only *effective* features — each already consented, implemented,
 /// and (for `git`) backed by a present binary — never the raw `allow`
 /// flags, so consent alone can never advertise absent handlers or
-/// executables. `apps/runtime/src/manifest.ts` ORs the raw `allow.*` flags
-/// instead; this is the stricter rule both hosts converge on. The eight
-/// groups counted match that source's choice: `update`, `externalAgents`,
+/// executables. Eight groups count: `update`, `externalAgents`,
 /// and the `toolchain` request shape are not tool groups. `shell` counts on
 /// consent and implementation alone, matching `features.shell`: `install.run`
 /// spawns its argv directly, so the group stays usable with no detected
@@ -190,8 +181,7 @@ mod tests {
         assert!(!features.shell);
         assert!(!features.update);
         assert!(!features.external_agents);
-        // `toolchain` is the one feature this crate mirrors as an
-        // unconditional hardcode, matching `manifest.ts` — see the module
+        // `toolchain` is the one unconditional feature — see the module
         // docs for why that is safe even with nothing else implemented.
         assert!(features.toolchain);
     }

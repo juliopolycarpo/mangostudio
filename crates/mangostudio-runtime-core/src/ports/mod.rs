@@ -8,9 +8,7 @@
 //!   `mango_protocol::contract::Guard`, the SDK's own policy seam, rather
 //!   than building a second gate in front of it.
 //! - [`audit`] — records what happened, after the fact. Wraps *outside* the
-//!   guard, so a denial and a handler's own outcome are both recorded, in
-//!   the same order `apps/runtime/src/consent-gate.ts`'s `gateHandlers`
-//!   records them.
+//!   guard, so a denial and a handler's own outcome are both recorded.
 //! - [`clock`] — when something happened, for an audit entry's duration.
 //! - [`wall_clock`] — when something happened, as a calendar instant, for a
 //!   `setup.state` record's `at` or an audit line's `ts`.

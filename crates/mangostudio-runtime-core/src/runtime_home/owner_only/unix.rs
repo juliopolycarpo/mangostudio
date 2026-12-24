@@ -1,7 +1,4 @@
 //! Restricting a file to its owner on Unix: `chmod 0600`.
-//!
-//! Mirrors the non-Windows branch of `restrictToOwner` in
-//! `apps/runtime/src/services/owner-only.ts`.
 
 use std::path::Path;
 

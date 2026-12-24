@@ -1,17 +1,14 @@
 //! Whether a call may run at all right now, independent of capability
 //! consent — decided only by what else is currently in flight.
 //!
-//! Mirrors the exclusivity half of `apps/runtime/src/consent-gate.ts`'s
-//! `gateHandlers`: a binary update rewrites the bytes this process is
-//! serving from, so it may not overlap an ordinary call in either
-//! direction. TypeScript decides and releases both in one wrapper (a
-//! `try`/`finally` around consent, the handler, and everything between);
-//! this crate's two-seam pipeline (a [`mango_protocol::contract::Guard`]
-//! that runs *before* a handler, a [`crate::registry::Registry::implement`]
-//! wrapper that runs *after* one) has no single place to put that. A claim
-//! is instead taken in [`crate::ports::authorization::AuthorizationGuard`]
-//! (the same place TypeScript takes it, relative to the consent check) and
-//! released in one of two places depending on how the call ends:
+//! A binary update rewrites the bytes this process is serving from, so it
+//! may not overlap an ordinary call in either direction. This crate's
+//! two-seam pipeline (a [`mango_protocol::contract::Guard`] that runs
+//! *before* a handler, a [`crate::registry::Registry::implement`] wrapper
+//! that runs *after* one) has no single place that both takes and releases a
+//! claim. It is taken in [`crate::ports::authorization::AuthorizationGuard`],
+//! before the consent check, and released in one of two places depending on
+//! how the call ends:
 //!
 //! - Refused by exclusivity, or denied by consent: released by the guard
 //!   itself, before it returns — the handler this claim was for is never
@@ -22,8 +19,7 @@
 //!   work settles, even when the request future is dropped.
 //!
 //! Both sides key a claim on [`mango_protocol::session::CallContext::id`]
-//! rather than a fresh token the way TypeScript's `Symbol()` does, because a
-//! [`crate::registry::Registry`] is consumed whole by one
+//! rather than a fresh token, because a [`crate::registry::Registry`] is consumed whole by one
 //! [`crate::serve::serve`] call. Production's slot-shared tracker prefixes
 //! each request id with its connection owner before forwarding a claim, so
 //! identical request ids on two sessions cannot collide.
@@ -37,10 +33,8 @@ use mangostudio_runtime_contract::errors::RUNTIME_UPDATE_REFUSED;
 use crate::ports::audit::lock;
 
 /// Methods that carry a live binary; they and ordinary calls exclude each
-/// other. Mirrors `consent-gate.ts`'s own local `UPDATE_METHOD_PREFIX` —
-/// not exported from the shared contract there either, so this is a
-/// deliberate re-derivation of a TypeScript-local literal, not a hand-typed
-/// duplicate of something the contract crate already names.
+/// other. The contract crate names each method but not this prefix, so it is
+/// spelled here.
 pub const UPDATE_METHOD_PREFIX: &str = "runtime.update.";
 
 /// Whether an update is under way outside the lifetime of any single
@@ -108,9 +102,7 @@ pub trait CallExclusivity: Send + Sync + 'static {
     fn begin(&self, method: &str, call_id: &str) -> Result<(), RemoteError>;
 
     /// Releases a claim [`CallExclusivity::begin`] took for `call_id`. A
-    /// no-op if `call_id` was never claimed, or was already released —
-    /// mirroring `Set::delete`'s own no-op-on-absence in `consent-gate.ts`'s
-    /// `finally`.
+    /// no-op if `call_id` was never claimed, or was already released.
     fn end(&self, call_id: &str);
 
     /// Retains a claim after its request future is dropped because an owned
@@ -167,8 +159,7 @@ impl CallExclusivity for NoExclusivity {
     fn end(&self, _call_id: &str) {}
 }
 
-/// Why a call is refused: which of the two "runtime.update.*" refuses,
-/// mirroring `consent-gate.ts`'s two `reason` values exactly.
+/// Why a call is refused: which of the two "runtime.update.*" refuses.
 fn exclusivity_refusal(message: &str, reason: &str) -> RemoteError {
     RemoteError::new(RUNTIME_UPDATE_REFUSED, message.to_string())
         .with_detail("kind", "runtime_update_refused")
@@ -181,13 +172,8 @@ fn exclusivity_refusal(message: &str, reason: &str) -> RemoteError {
 /// into together once it does, so the whole check-then-claim must be one
 /// critical section — two [`mango_protocol`]-dispatched calls checking and
 /// claiming under separate locks could both observe an empty set and both
-/// proceed, which is exactly the overlap this type exists to forbid.
-/// TypeScript never needed this: `consent-gate.ts`'s check and its
-/// `inFlight.add` run synchronously, with no `await` between them, so its
-/// own single-threaded event loop is the mutual exclusion. Rust's
-/// dispatcher runs every handler as its own concurrent task, so that
-/// guarantee does not carry over and has to be re-established with a real
-/// lock.
+/// proceed, which is exactly the overlap this type exists to forbid: the
+/// dispatcher runs every handler as its own concurrent task.
 #[derive(Default)]
 struct Claims {
     /// Every call currently claimed, of either kind.

@@ -150,10 +150,9 @@ impl Registry {
     /// checked against the contract's schema before this registry records
     /// anything (see below); and the outcome — `Ok`,
     /// `Error`, or the panic case — is recorded through this registry's
-    /// [`Audit`] port only once all of that has already happened. This
-    /// mirrors `apps/runtime/src/consent-gate.ts`'s `gateHandlers` composed
-    /// with `checkResults`: the audit line reflects whether the *checked*
-    /// result was valid, never the handler's raw, unchecked return value.
+    /// [`Audit`] port only once all of that has already happened. The audit
+    /// line therefore reflects whether the *checked* result was valid, never
+    /// the handler's raw, unchecked return value.
     ///
     /// The result check is [`mango_protocol::contract::Contract::check_result`]
     /// on [`crate::serve::runtime_contract`], the one compiled copy of each
@@ -380,15 +379,13 @@ impl Registry {
 
                     // The claim `AuthorizationGuard` took for this call is
                     // released here, unconditionally — success, a handler
-                    // error, or a panic all settle it exactly once, matching
-                    // `consent-gate.ts`'s `finally`.
+                    // error, or a panic all settle it exactly once.
                     exclusivity.end(&call_id);
 
                     // Always recorded, even when `recorded` above is itself
-                    // the panic case — a panicking handler is exactly the
-                    // outcome an operator most needs in the audit trail
-                    // (apps/runtime/src/consent-gate.ts's `gateHandlers`
-                    // records `outcome: "error"` for any unhandled throw).
+                    // the panic case, logged as `error` — a panicking handler
+                    // is exactly the outcome an operator most needs in the
+                    // audit trail.
                     let audit_outcome = if recorded.is_ok() {
                         Outcome::Ok
                     } else {

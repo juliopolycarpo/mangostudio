@@ -2,16 +2,13 @@
 //! starts directly — as opposed to [`crate::setup::run_non_interactive_setup`],
 //! which answers the question explicitly ahead of time.
 //!
-//! Mirrors the two functions `runtime-home.ts` and `cli.ts` build on top of
-//! `readRuntimeSlotState`:
-//!
-//! - [`consent_by_invocation`] — `consentByInvocation`, for `serve` and
+//! - [`consent_by_invocation`], for `serve` and
 //!   `connect`. A slot with genuinely no answer yet is answered *here*,
 //!   granted `full` and recorded, because somebody standing at this machine
 //!   with a pairing token is the consent; a slot an installer armed to
 //!   `pending` is refused like every other entry point until a person
 //!   answers it with `setup`.
-//! - [`stdio_consent`] — `stdioConsent`, for `stdio`. No auto-grant: the far
+//! - [`stdio_consent`], for `stdio`. No auto-grant: the far
 //!   end of a stdio pipe is a hub that reached this machine over SSH, not a
 //!   person standing at it, so a `pending` slot (armed by default or by an
 //!   installer) refuses exactly like `setup`'s own gate.
@@ -43,8 +40,6 @@ use crate::setup::SetupAuthority;
 /// takes no interactive input at all (see that module's doc comment) and a
 /// bare `mangostudio-runtime setup` only ever answers "setup needs
 /// --profile full|readonly|none", a dead end rather than a remedy.
-/// `cli.ts` gets away with the bare form because it prompts when `setup`
-/// runs with no flags; this crate has no equivalent to fall back on.
 ///
 /// Every message that tells an operator to run `setup` builds it through
 /// here, so a hand-typed copy elsewhere cannot drift back to the bare form
@@ -198,11 +193,8 @@ fn decide_and_record(
 /// The "invocation is consent" branch: writes a `full` grant, attributed to
 /// [`SetupAuthority::Launch`], and reports it as granted.
 ///
-/// Also records `version` and `source` at the document's top level,
-/// matching `consentByInvocation`'s own `mergeRuntimeSlotConfig` call in
-/// `runtime-home.ts` — previously dropped here (`runtime_version` arrived
-/// unused, and nothing computed `source` at all), leaving this the one
-/// grant path in the crate that recorded no provenance for what it wrote.
+/// Also records `version` and `source` at the document's top level, so a
+/// grant made by launching carries the provenance of the binary that wrote it.
 ///
 /// A write failure here still lets this launch serve with `full` for its
 /// own lifetime rather than refusing an invocation over a disk error on the
@@ -359,11 +351,6 @@ mod tests {
         assert_eq!(stored["profile"], "full");
     }
 
-    /// The regression this guards: `record_launch_grant` used to take
-    /// `runtime_version` as an unused parameter and computed no `source` at
-    /// all, leaving this the one grant path in the crate with no
-    /// provenance for what it wrote — the same gap `runtime-home.ts`'s own
-    /// `mergeRuntimeSlotConfig` call closes with `version`/`source` fields.
     #[test]
     fn a_launch_grant_that_cannot_be_written_serves_but_is_not_recorded() {
         let home = scratch_home("grant-write-fails");

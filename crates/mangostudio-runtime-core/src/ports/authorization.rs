@@ -2,18 +2,15 @@
 //!
 //! Adapts *into* `mango_protocol::contract::Guard` — the SDK's own seam
 //! between schema validation and the handler — rather than building a
-//! second gate in front of it. Unlike the TypeScript SDK's guard (which the
-//! runtime's own `consent-gate.ts` deliberately avoids because it runs
-//! *before* parameter validation there), `mango_protocol`'s `Guard` already
-//! runs after `check_params`, so this crate has no equivalent reason to
-//! reach for a wrapper instead.
+//! second gate in front of it. `mango_protocol`'s `Guard` runs after
+//! `check_params`, so a malformed request is refused as malformed before
+//! consent is ever read.
 //!
 //! [`AuthorizationGuard`] is the only [`mango_protocol::contract::Guard`]
 //! this crate registers. It asks its [`Authorization`] port which of a
 //! method's declared capabilities are missing, denies when that list is
 //! non-empty, and records the denial through its [`Audit`] port before
-//! returning — mirroring `consent-gate.ts`'s `gateHandlers`, which records
-//! `denied` and throws in the same branch, never after.
+//! returning.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -81,20 +78,17 @@ impl Authorization for DenyingAuthorization {
     }
 }
 
-/// Builds the `DENIED` [`RemoteError`] a consent refusal answers with,
-/// mirroring `apps/runtime/src/consent-gate.ts`'s `consentDenial` exactly:
+/// Builds the `DENIED` [`RemoteError`] a consent refusal answers with:
 /// message `"{method}" is refused: {because}. Run "mangostudio-runtime setup
 /// --slot {slot}" there to change what a hub may do.`, details
 /// `{ kind: "consent_denied", method, missing, slot, capability }` where
 /// `capability` is `missing[0]` and is omitted from the wire when `missing`
-/// is empty (the same way an absent `RemoteError::with_detail` key never
-/// serialises), matching TS's `missing[0]` on an empty array serialising as
-/// an absent key rather than `null`.
+/// is empty, never sent as `null`.
 ///
 /// The empty-`missing` branch of `because` is currently unreachable through
 /// [`AuthorizationGuard`], which only calls this when `missing` is
-/// non-empty — kept for parity with `consent-gate.ts`, which carries the
-/// same dead branch for the same reason.
+/// non-empty. This function is public, so it still answers that input with
+/// a true sentence.
 ///
 /// # Example
 ///
@@ -202,9 +196,8 @@ impl Guard for AuthorizationGuard {
             // from the call itself rather than from that task.
             self.audit.identify_hub(&context.remote().capabilities);
             let call_id = context.id();
-            // Checked, and claimed, before the authorization check itself —
-            // mirroring `consent-gate.ts`'s own ordering (exclusivity first,
-            // consent read second). A refusal here never reaches
+            // Checked, and claimed, before the authorization check itself.
+            // A refusal here never reaches
             // `Authorization` at all, and claims nothing for anyone to
             // release.
             let outcome: Result<(), RemoteError> = match self.exclusivity.begin(method, call_id) {

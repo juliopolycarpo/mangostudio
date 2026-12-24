@@ -1,8 +1,12 @@
 //! Cross-process ownership of a whole live-update transfer.
 //!
-//! This matches the TypeScript runtime's `runtime-update.lock` protocol, so
-//! both hosts refuse a concurrent writer to the same slot. A token prevents
-//! an old owner from deleting a newer owner's lock on release.
+//! The claim is a `runtime-update.lock` file in the slot holding
+//! `{ token, pid, host }`. An older install's TypeScript runtime takes the
+//! same file, so its name and body may not change while such a runtime can
+//! still share the home. That runtime also reclaims another machine's lock
+//! once its mtime is five minutes old, which is why a held claim renews the
+//! mtime. The token prevents an old owner from deleting a newer owner's lock
+//! on release.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};

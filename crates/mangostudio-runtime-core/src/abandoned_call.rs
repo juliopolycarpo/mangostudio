@@ -13,8 +13,8 @@
 //! The entry is `outcome: error` with `code: CANCELLED`. `audit.log`'s line
 //! shape is shared across runtimes (`RuntimeAuditOutcomeSchema` in
 //! `apps/shared/src/runtime-home/schemas.ts` allows only `ok`, `denied`, and
-//! `error`), so an abandoned call reuses the shape `consent-gate.ts` already
-//! writes for an aborted call rather than inventing a new outcome string.
+//! `error`), so an abandoned call is logged like any other cancelled call,
+//! not under a new outcome string.
 
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
