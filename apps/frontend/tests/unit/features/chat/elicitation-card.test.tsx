@@ -215,6 +215,53 @@ describe('ElicitationCard', () => {
       );
     });
 
+    // A browser clears a number input that is given "NaN", and with it a "-" or a
+    // "1e" the user has just typed: "-5" was then sent as 5.
+    it('never writes NaN into a number input', async () => {
+      const valueProperty = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      if (!valueProperty?.set) throw new Error('expected HTMLInputElement.value to have a setter');
+      const { set: setValue } = valueProperty;
+      const written: string[] = [];
+      Object.defineProperty(HTMLInputElement.prototype, 'value', {
+        ...valueProperty,
+        set(this: HTMLInputElement, next: string) {
+          written.push(String(next));
+          setValue.call(this, next);
+        },
+      });
+      try {
+        render(
+          <ElicitationCard
+            part={makePart({
+              fields: [
+                { name: 'offset', title: 'Offset', required: true, kind: 'number' },
+                { name: 'count', title: 'Count', required: false, kind: 'integer' },
+              ],
+            })}
+          />
+        );
+        const offset = screen.getByLabelText('Offset');
+        expect(offset).toHaveAttribute('value', '');
+        expect(screen.getByLabelText('Count')).toHaveAttribute('value', '');
+
+        fireEvent.change(offset, { target: { value: '7' } });
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+        fireEvent.change(offset, { target: { value: '' } });
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+        fireEvent.change(offset, { target: { value: '-5' } });
+        submit();
+
+        await waitFor(() =>
+          expect(respondMock.mock.calls).toEqual([
+            ['elicit-1', { action: 'accept', content: { offset: -5 } }],
+          ])
+        );
+        expect(written).not.toContain('NaN');
+      } finally {
+        Object.defineProperty(HTMLInputElement.prototype, 'value', valueProperty);
+      }
+    });
+
     it('enables Submit only for a number of options the server takes', () => {
       render(
         <ElicitationCard

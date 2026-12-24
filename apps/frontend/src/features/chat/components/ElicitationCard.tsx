@@ -67,7 +67,7 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     if (!field.required) return true;
     if (field.kind === 'boolean') return typeof value === 'boolean';
     if (field.kind === 'number' || field.kind === 'integer') {
-      return typeof value === 'number' && !Number.isNaN(value);
+      return typeof value === 'number';
     }
     return typeof value === 'string' && value.trim().length > 0;
   });
@@ -299,8 +299,10 @@ function FieldEditor({
           step={field.kind === 'integer' ? 1 : 'any'}
           onChange={(event) => {
             if (field.kind === 'number' || field.kind === 'integer') {
+              // Also empty while the text is only the start of a number, as in "-" or
+              // "1e". React writes any other value back over that text.
               const next = event.target.value;
-              onChange(next === '' ? Number.NaN : Number(next));
+              onChange(next === '' ? '' : Number(next));
               return;
             }
             onChange(event.target.value);
@@ -349,7 +351,6 @@ function initialValues(fields: ReadonlyArray<McpElicitationField>): Record<strin
     }
     if (field.kind === 'boolean') values[field.name] = false;
     else if (field.kind === 'multi_enum') values[field.name] = [];
-    else if (field.kind === 'number' || field.kind === 'integer') values[field.name] = Number.NaN;
     else values[field.name] = '';
   }
   return values;
@@ -364,7 +365,7 @@ function buildContent(
     const value = values[field.name];
     if (value === undefined) continue;
     if (field.kind === 'number' || field.kind === 'integer') {
-      if (typeof value !== 'number' || Number.isNaN(value)) continue;
+      if (typeof value !== 'number') continue;
       content[field.name] = value;
       continue;
     }
