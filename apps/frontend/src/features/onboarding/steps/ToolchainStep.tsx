@@ -5,7 +5,7 @@
  * same install button, rather than linking there: the whole application is
  * behind the setup gate while setup is unfinished, so a link out of the flow
  * would bounce straight back to it. The install itself — consent, confirmation,
- * the streamed console — is `InstallAction`'s, unchanged.
+ * the streamed console — is the environment manager's `InstallPanel`, unchanged.
  */
 
 import { useQueries } from '@tanstack/react-query';
@@ -13,6 +13,8 @@ import { CircleAlert, CircleCheck } from 'lucide-react';
 
 import { Callout } from '@/components/ui/Callout';
 import { Spinner } from '@/components/ui/Spinner';
+import { InstallPanel } from '@/features/environments/components/InstallPanel';
+import { InstallScope } from '@/features/environments/components/InstallScope';
 import { RecipeAction } from '@/features/environments/components/RecipeAction';
 import { installStep, nodeInstallFollowUp } from '@/features/environments/format';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
@@ -72,36 +74,39 @@ export function ToolchainStep({ environmentId }: { readonly environmentId: strin
                 data-ready={ready}
                 className="flex flex-wrap items-center justify-between gap-3 px-3 py-3"
               >
-                <span className="flex items-center gap-2">
+                {/* Above the button: a runtime that turns ready drops it mid-install. */}
+                <InstallScope environmentId={environmentId}>
+                  <span className="flex items-center gap-2">
+                    {ready ? (
+                      <CircleCheck aria-hidden size={ICON_MD} className="shrink-0 text-success" />
+                    ) : (
+                      <CircleAlert aria-hidden size={ICON_MD} className="shrink-0 text-fg-subtle" />
+                    )}
+                    <span className="text-sm font-medium text-fg">{name}</span>
+                  </span>
                   {ready ? (
-                    <CircleCheck aria-hidden size={ICON_MD} className="shrink-0 text-success" />
+                    <span className="text-xs text-fg-muted">
+                      {plainVersion(runtime?.effective?.version ?? s.ready)}
+                    </span>
                   ) : (
-                    <CircleAlert aria-hidden size={ICON_MD} className="shrink-0 text-fg-subtle" />
+                    <span className="flex items-center gap-3">
+                      <span className="text-xs text-fg-muted">{s.missing}</span>
+                      <RecipeAction
+                        step={installStep(recipes.data ?? [], id)}
+                        {...(id === 'node' && {
+                          followUpSteps: nodeInstallFollowUp(
+                            recipes.data ?? [],
+                            installStep(recipes.data ?? [], id)
+                          ),
+                        })}
+                        action="install"
+                        catalog={recipes.data ?? []}
+                        name={name}
+                      />
+                    </span>
                   )}
-                  <span className="text-sm font-medium text-fg">{name}</span>
-                </span>
-                {ready ? (
-                  <span className="text-xs text-fg-muted">
-                    {plainVersion(runtime?.effective?.version ?? s.ready)}
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-3">
-                    <span className="text-xs text-fg-muted">{s.missing}</span>
-                    <RecipeAction
-                      step={installStep(recipes.data ?? [], id)}
-                      {...(id === 'node' && {
-                        followUpSteps: nodeInstallFollowUp(
-                          recipes.data ?? [],
-                          installStep(recipes.data ?? [], id)
-                        ),
-                      })}
-                      action="install"
-                      catalog={recipes.data ?? []}
-                      name={name}
-                      environmentId={environmentId}
-                    />
-                  </span>
-                )}
+                  <InstallPanel />
+                </InstallScope>
               </li>
             );
           })}

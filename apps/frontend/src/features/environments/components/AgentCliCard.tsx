@@ -47,6 +47,7 @@ export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardPro
     <ToolCard
       kind="agent"
       id={status.targetId}
+      environmentId={environmentId}
       testId="agent-cli-card"
       dataAttributes={{ 'data-target-id': status.targetId }}
       subtitle={
@@ -74,30 +75,12 @@ export function AgentCliCard({ status, recipes, environmentId }: AgentCliCardPro
       footer={
         !status.effective ? (
           installStep ? (
-            <RecipeAction
-              step={installStep}
-              action="install"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={installStep} action="install" catalog={recipes} name={name} />
           ) : null
         ) : updateStep || uninstallStep ? (
           <>
-            <RecipeAction
-              step={updateStep}
-              action="update"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
-            <RecipeAction
-              step={uninstallStep}
-              action="uninstall"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={updateStep} action="update" catalog={recipes} name={name} />
+            <RecipeAction step={uninstallStep} action="uninstall" catalog={recipes} name={name} />
           </>
         ) : null
       }

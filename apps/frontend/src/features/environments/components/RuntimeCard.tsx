@@ -114,6 +114,7 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
     <ToolCard
       kind="runtime"
       id={status.id}
+      environmentId={environmentId}
       testId="runtime-card"
       dataAttributes={{ 'data-runtime-id': status.id }}
       subtitle={runtimeSubtitle(status, groups, e)}
@@ -138,7 +139,6 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
               action="install"
               catalog={recipes}
               name={name}
-              environmentId={environmentId}
               {...(isNode && { followUpSteps: nodeInstallFollowUp(recipes, installStepValue) })}
             />
           ) : null
@@ -149,16 +149,9 @@ export function RuntimeCard({ status, recipes, environmentId, children }: Runtim
               action="update"
               catalog={recipes}
               name={name}
-              environmentId={environmentId}
               {...(nodeAffordance?.kind === 'steps' && { followUpSteps: nodeAffordance.followUp })}
             />
-            <RecipeAction
-              step={uninstallStep}
-              action="uninstall"
-              catalog={recipes}
-              name={name}
-              environmentId={environmentId}
-            />
+            <RecipeAction step={uninstallStep} action="uninstall" catalog={recipes} name={name} />
           </>
         ) : null
       }

@@ -40,19 +40,11 @@ export interface RecipeActionProps {
   readonly catalog: readonly InstallRecipePreview[];
   /** Display name of the runtime or agent, as it appears in the label. */
   readonly name: string;
-  readonly environmentId?: string;
   /** Steps that finish what this action promised, e.g. "make it the default". */
   readonly followUpSteps?: readonly InstallChainStep[];
 }
 
-export function RecipeAction({
-  step,
-  action,
-  catalog,
-  name,
-  environmentId,
-  followUpSteps,
-}: RecipeActionProps) {
+export function RecipeAction({ step, action, catalog, name, followUpSteps }: RecipeActionProps) {
   const { t } = useI18n();
   if (!step) return null;
 
@@ -64,7 +56,6 @@ export function RecipeAction({
       label={formatMessage(t.environments.runtimes[action], { runtime: name })}
       {...ACTION_PRESENTATION[action]}
       {...(followUpSteps?.length ? { followUpSteps } : {})}
-      environmentId={environmentId}
     />
   );
 }

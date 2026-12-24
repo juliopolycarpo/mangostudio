@@ -27,6 +27,8 @@ import { ToolIdentityMenu } from '../identity/ToolIdentityMenu';
 import { useToolIdentities } from '../identity/use-tool-identities';
 import { FindingList } from './FindingList';
 import { InstallAction } from './InstallAction';
+import { InstallPanel } from './InstallPanel';
+import { InstallScope } from './InstallScope';
 import { ProbeButton } from './ProbeButton';
 
 interface NodeVersionTableProps {
@@ -52,7 +54,19 @@ const UPGRADABLE: ReadonlySet<LtsStatus> = new Set<LtsStatus>([
   'end-of-life',
 ]);
 
-export function NodeVersionTable({ status, recipes, environmentId }: NodeVersionTableProps) {
+/** The install lives out here: installing the manager swaps the whole table under it. */
+export function NodeVersionTable(props: NodeVersionTableProps) {
+  return (
+    <InstallScope environmentId={props.environmentId}>
+      <div className="space-y-3">
+        <ManagedVersions {...props} />
+        <InstallPanel />
+      </div>
+    </InstallScope>
+  );
+}
+
+function ManagedVersions({ status, recipes, environmentId }: NodeVersionTableProps) {
   const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const probe = useProbeVersionManager(environmentId);
@@ -92,7 +106,6 @@ export function NodeVersionTable({ status, recipes, environmentId }: NodeVersion
             catalog={recipes}
             input={{ kind: 'node-version', version: 'lts' }}
             label={e.versions.installLts}
-            environmentId={environmentId}
           />
         ) : (
           <InstallAction
@@ -100,7 +113,6 @@ export function NodeVersionTable({ status, recipes, environmentId }: NodeVersion
             catalog={recipes}
             input={{ kind: 'none' }}
             label={formatMessage(e.versions.installManager, { manager })}
-            environmentId={environmentId}
           />
         )}
       </section>
@@ -167,7 +179,6 @@ export function NodeVersionTable({ status, recipes, environmentId }: NodeVersion
                   input={{ kind: 'node-version', version: version.version }}
                   label={e.versions.setDefault}
                   variant="subtle"
-                  environmentId={environmentId}
                 />
               )}
             </li>
@@ -181,7 +192,6 @@ export function NodeVersionTable({ status, recipes, environmentId }: NodeVersion
           catalog={recipes}
           input={{ kind: 'node-version', version: 'lts' }}
           label={e.versions.installLts}
-          environmentId={environmentId}
         />
       )}
     </section>

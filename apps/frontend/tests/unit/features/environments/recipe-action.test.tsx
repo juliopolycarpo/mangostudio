@@ -10,9 +10,21 @@ import { describe, expect, it } from 'bun:test';
 import type { InstallRecipePreview } from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 
-import { RecipeAction } from '../../../../src/features/environments/components/RecipeAction';
+import { InstallScope } from '../../../../src/features/environments/components/InstallScope';
+import {
+  RecipeAction as RecipeButton,
+  type RecipeActionProps,
+} from '../../../../src/features/environments/components/RecipeAction';
 import { render, screen } from '../../../support/harness/render';
 import { installRecipe } from './fixtures';
+
+function RecipeAction(props: RecipeActionProps) {
+  return (
+    <InstallScope>
+      <RecipeButton {...props} />
+    </InstallScope>
+  );
+}
 
 function stepOf(recipe: InstallRecipePreview) {
   return { recipe, input: { kind: 'none' } as const };

@@ -23,6 +23,8 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { buildSetupRows, type SetupRow, type SetupRowStatus } from '../setup-checklist';
 import { CopyLine } from './CopyLine';
 import { InstallAction } from './InstallAction';
+import { InstallPanel } from './InstallPanel';
+import { InstallScope } from './InstallScope';
 import { TOOL_CARD_SURFACE } from './ToolCard';
 
 interface SetupChecklistProps {
@@ -83,7 +85,11 @@ export function SetupChecklist({ runtimes, agents, recipes, machine }: SetupChec
                 <Badge variant={STATUS_VARIANT[row.status]}>{s.status[row.status]}</Badge>
               </div>
             </div>
-            <SetupRowRemedy row={row} recipes={recipes} />
+            {/* Above the remedy: a row that turns done drops it mid-install. */}
+            <InstallScope>
+              <SetupRowRemedy row={row} recipes={recipes} />
+              <InstallPanel />
+            </InstallScope>
           </li>
         ))}
       </ul>
