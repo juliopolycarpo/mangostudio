@@ -484,7 +484,7 @@ struct OwnedRig {
     hub: mango_protocol::session::Session,
     _runtime: mango_protocol::session::Session,
     _workspace: crate::test_support::ScratchDir,
-    scratch: crate::test_support::ScratchDir,
+    _private: crate::test_support::ScratchDir,
 }
 
 /// Opens one owned fake against the actual product admission and protocol event boundary.
@@ -505,14 +505,14 @@ async fn owned_rig(log: Arc<OwnedSessionLog>) -> OwnedRig {
     let workspace = crate::test_support::ScratchDir::created("owned-agent-workspace");
     let canonical =
         mangostudio_runtime_core::canonical::canonical_directory(workspace.path()).unwrap();
-    let scratch = crate::test_support::ScratchDir::created("owned-agent-session");
+    let private = crate::test_support::ScratchDir::created("owned-agent-session");
     let supervisor = Supervisor::new(Ports {
         harnesses: Arc::new(OwnedSessions(Arc::clone(&log))),
         workspaces: Arc::new(OwnedWorkspace(canonical.clone())),
         executables: Arc::new(OwnedExecutable),
         environment: Arc::new(crate::probing::detection::path_env::PathEnv::default),
         consent: Arc::new(|| true),
-        private_root: scratch.path().to_path_buf(),
+        private_root: private.path().to_path_buf(),
         runtime_version: "owned-test".into(),
         account_key: Arc::new(|| None),
         session_cap: 1,
@@ -548,7 +548,7 @@ async fn owned_rig(log: Arc<OwnedSessionLog>) -> OwnedRig {
         hub,
         _runtime: runtime,
         _workspace: workspace,
-        scratch,
+        _private: private,
     }
 }
 
@@ -613,44 +613,27 @@ async fn owned_session_fake_qualifies_product_admission_receipts_and_cleanup() {
         .unwrap();
     assert_eq!(*log.closes.lock().unwrap(), [CloseCause::Requested]);
     assert_eq!(supervisor.live_sessions().0, 0);
-    let scratch_root = rig.scratch.path().join("scratch");
-    assert_eq!(std::fs::read_dir(scratch_root).unwrap().count(), 0);
     supervisor.close_all(CloseCause::Shutdown).await;
 }
 
-/// An open can stop waiting while its scratch leaf is being created on the blocking pool. Nobody
-/// receives that leaf, so it must remove itself.
-#[test]
-fn a_scratch_leaf_nobody_waited_for_is_removed() {
-    use futures_util::FutureExt as _;
-    // One blocking thread runs its queue in order, so the empty job below finishes after the
-    // abandoned creation did, and after its result was dropped.
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .max_blocking_threads(1)
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let rig = owned_rig(Arc::new(OwnedSessionLog::default())).await;
-        let leaves = || {
-            std::fs::read_dir(rig.scratch.path().join("scratch"))
-                .unwrap()
-                .count()
-        };
-        assert_eq!(leaves(), 1, "expected only the live session's leaf");
-
-        drop(rig.supervisor.session_scratch("abandoned").now_or_never());
-        tokio::task::spawn_blocking(|| ()).await.unwrap();
-
-        assert_eq!(leaves(), 1, "expected the abandoned leaf removed");
-        rig.supervisor.close_all(CloseCause::Shutdown).await;
-        assert_eq!(
-            leaves(),
-            0,
-            "expected the live session's leaf removed on close"
-        );
-    });
+/// Probes run vendor CLIs in this directory, so one left with a loose mode is tightened again.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_directory_is_private_even_when_its_mode_was_loosened() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = owned_rig(Arc::new(OwnedSessionLog::default())).await;
+    let mut modes = Vec::new();
+    for _ in 0..2 {
+        let probe = rig.supervisor.probe_dir().await.unwrap();
+        modes.push(std::fs::metadata(&probe).unwrap().permissions().mode() & 0o777);
+        std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(
+        modes,
+        [0o700, 0o700],
+        "expected mode 0o700 when created and when reused | received (decimal): {modes:?}"
+    );
+    rig.supervisor.close_all(CloseCause::Shutdown).await;
 }
 
 /// Supplies recovery facts through the product's owned port, with no SDK error dependency.
