@@ -1,26 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 
 import { getDb } from '../../../../src/db/database';
 import { sendTextMessage } from '../../../../src/modules/generation/application/send-text-message';
 import { upsertProviderSettings } from '../../../../src/modules/provider-settings/infrastructure/provider-settings-repository';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
-import type { AIProvider } from '../../../../src/services/providers/types';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { createFakeLongTextProvider } from '../../../support/providers/fake-long-text-provider';
 
 describe('sendTextMessage provider settings', () => {
-  let realGeminiProvider: AIProvider;
-
-  beforeEach(() => {
-    realGeminiProvider = getProvider('gemini');
-  });
-
-  afterEach(() => {
-    registerProvider(realGeminiProvider);
-  });
+  const installProvider = useProviderOverride();
 
   it("sends the user's output limit and thinking settings to the provider", async () => {
     const user = await insertTestUser();
@@ -36,7 +24,7 @@ describe('sendTextMessage provider settings', () => {
       providerCompactionEnabled: true,
     });
     const fake = createFakeLongTextProvider({ chunks: ['Hi'], chunkIntervalMs: 0 });
-    registerProvider({ ...fake.provider, providerType: 'gemini' });
+    installProvider({ ...fake.provider, providerType: 'gemini' });
 
     await sendTextMessage(
       { chatId: chat.id, userId: user.id, prompt: 'Hello', model: modelId },

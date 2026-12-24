@@ -236,12 +236,11 @@ Executam um comando de shell e retornam `stdout`, `stderr`, código de saída e 
 
 A settings policy em `settings-policy.ts` oferece funções puras para:
 
-| Função                                         | Finalidade                                             |
-| ---------------------------------------------- | ------------------------------------------------------ |
-| `getDefaultToolSettings(tool)`                 | Retorna defaults a partir dos metadados da tool        |
-| `mergeToolSettings(tool, saved?, updates?)`    | Faz merge em três etapas: defaults < saved < overrides |
-| `normalizeToolParameters(tool, params)`        | Valida nomes, tipos, min/max e valores permitidos      |
-| `getToolDefinitionsForTools(tools, settings?)` | Filtra tools habilitadas e produz definitions          |
+| Função                                      | Finalidade                                             |
+| ------------------------------------------- | ------------------------------------------------------ |
+| `getDefaultToolSettings(tool)`              | Retorna defaults a partir dos metadados da tool        |
+| `mergeToolSettings(tool, saved?, updates?)` | Faz merge em três etapas: defaults < saved < overrides |
+| `normalizeToolParameters(tool, params)`     | Valida nomes, tipos, min/max e valores permitidos      |
 
 A normalização de parâmetros lança `ToolParameterError` com mensagem descritiva quando valores são inválidos. `executeTool()` captura isso via `getSafeEffectiveToolSettings()` e cai para defaults para evitar que settings corrompidos quebrem a execução da tool.
 
@@ -398,7 +397,7 @@ export function registerTools(): void {
 
 O caminho completo é `app.ts` → `registerApplicationServices()` → `registerTools()` →
 `registerMyTool()` → `registerTool(MY_TOOL)`. Após a inicialização, `getTool('my_tool')` e
-`getToolDescriptors()` a descobrem; `getAllToolDefinitions()` inclui esse exemplo habilitado
-por padrão. A resolução de capacidades por turno continua aplicando as políticas de agente e
-usuário descritas acima. Execute os testes de registro, preload-smoke e strict schema pelos
+`getToolDescriptors()` a descobrem. O exemplo vem habilitado por padrão, e a resolução de
+capacidades por turno inclui sua definição na requisição ao provedor quando as políticas de
+agente e usuário descritas acima permitem. Execute os testes de registro, preload-smoke e strict schema pelos
 [comandos isolados de teste da API](../reference/testing.md); não adicione um import a `tools/index.ts`.

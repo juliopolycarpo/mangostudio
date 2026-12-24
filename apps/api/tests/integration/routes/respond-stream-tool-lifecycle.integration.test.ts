@@ -16,7 +16,6 @@ import {
   parsePersistedParts,
   parseSseEvents,
   realExecuteTool,
-  realGetAllToolDefinitions,
   realGetAllTools,
   realGetSafeEffectiveToolSettings,
   realGetTool,
@@ -61,7 +60,6 @@ function toolExecutionEvents(
 async function mockRealTools(): Promise<void> {
   await mockModule('../../../src/services/tools', () => ({
     getAllTools: realGetAllTools,
-    getAllToolDefinitions: realGetAllToolDefinitions,
     executeTool: realExecuteTool,
     getTool: realGetTool,
     getSafeEffectiveToolSettings: realGetSafeEffectiveToolSettings,
@@ -107,7 +105,6 @@ async function mockRejectedToolPolicy(options: {
   }));
   await mockModule('../../../src/services/tools', () => ({
     getAllTools: () => [tool],
-    getAllToolDefinitions: () => [definition],
     getTool: () => (options.exists ? tool : undefined),
     getSafeEffectiveToolSettings: () => ({
       // A disabled call was already advertised to the provider before the

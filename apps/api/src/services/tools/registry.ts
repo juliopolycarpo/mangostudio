@@ -6,12 +6,8 @@
 import type { ToolSettingsDescriptor } from '@mangostudio/shared/tool-settings';
 
 import { noteUncheckpointedSource } from '../../modules/file-checkpoints/application/note-uncheckpointed-source';
-import {
-  getSafeEffectiveToolSettings,
-  getToolDefinitionsForTools,
-  getToolDescriptorsForTools,
-} from './settings-policy';
-import type { EffectiveToolSettings, RegisteredTool, ToolContext, ToolDefinition } from './types';
+import { getSafeEffectiveToolSettings, getToolDescriptorsForTools } from './settings-policy';
+import type { EffectiveToolSettings, RegisteredTool, ToolContext } from './types';
 
 export {
   getDefaultToolSettings,
@@ -35,13 +31,6 @@ export function getTool(name: string): RegisteredTool | undefined {
 /** Returns all registered tools. */
 export function getAllTools(): RegisteredTool[] {
   return Array.from(registry.values());
-}
-
-/** Returns only enabled JSON Schema definitions for provider requests. */
-export function getAllToolDefinitions(
-  settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-): ToolDefinition[] {
-  return getToolDefinitionsForTools(getAllTools(), settingsByToolName);
 }
 
 export function getToolDescriptors(

@@ -9,12 +9,7 @@ import Value from 'typebox/value';
 import { getDb } from '../../../src/db/database';
 import { TEST_MANAGED_CONFIG_PATH } from '../../../src/lib/config';
 import { settingsRoutes } from '../../../src/routes/settings';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
 import { OpenAIAuthError, OpenAIConfigError } from '../../../src/services/providers/openai/index';
-import type { AIProvider } from '../../../src/services/providers/types';
 import {
   getSecretMetadataById,
   listSecretMetadata,
@@ -625,19 +620,10 @@ describe('openai connector routes', () => {
     )
   );
 
-  let originalOpenAIProvider: AIProvider;
-
-  beforeEach(() => {
-    // Save the real openai provider for restoration
-    originalOpenAIProvider = getProvider('openai');
-  });
-
   afterEach(() => {
     restoreAuth?.();
     restoreAuth = null;
     mock.restore();
-    // Restore the real openai provider
-    registerProvider(originalOpenAIProvider);
   });
 
   it('POST /settings/connectors with provider openai and no baseUrl returns 201', async () => {
@@ -936,17 +922,10 @@ describe('openai project-scoped connector routes', () => {
   // assumption rather than pinning an order.
   beforeAll(() => ensureTestUsers(OPENAI_PROJ_USER, OPENAI_FAIL_USER));
 
-  let originalOpenAIProvider: AIProvider;
-
-  beforeEach(() => {
-    originalOpenAIProvider = getProvider('openai');
-  });
-
   afterEach(() => {
     restoreAuth?.();
     restoreAuth = null;
     mock.restore();
-    registerProvider(originalOpenAIProvider);
   });
 
   it('POST /settings/connectors stores organizationId and projectId nullably', async () => {

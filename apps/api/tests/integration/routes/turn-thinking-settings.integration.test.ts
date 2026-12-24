@@ -17,12 +17,8 @@ import {
 } from '../../../src/modules/agents/application/agent-settings-service';
 import { respondStreamRoutes } from '../../../src/modules/generation/http/respond-stream-routes';
 import { upsertProviderSettings } from '../../../src/modules/provider-settings/infrastructure/provider-settings-repository';
-import {
-  getProvider,
-  invalidateProviderRoutingCache,
-  registerProvider,
-} from '../../../src/services/providers/core/provider-registry';
-import type { AIProvider, GenerationConfig } from '../../../src/services/providers/types';
+import { invalidateProviderRoutingCache } from '../../../src/services/providers/core/provider-registry';
+import type { GenerationConfig } from '../../../src/services/providers/types';
 import {
   insertTestChat,
   insertTestConnector,
@@ -30,6 +26,7 @@ import {
   type UserFixture,
 } from '../../support/factories';
 import { createAuthenticatedApiTestApp } from '../../support/harness/create-api-test-app';
+import { useProviderOverride } from '../../support/providers/fake-agent-provider';
 
 const MODEL_ID = 'turn-settings-model';
 
@@ -43,10 +40,11 @@ const PROVIDER_SETTINGS: ProviderRuntimeSettings = {
 
 let user: UserFixture;
 let chatId: string;
-let previousProvider: AIProvider;
 let configs: Array<GenerationConfig | undefined>;
 let app: ReturnType<typeof createAuthenticatedApiTestApp>['app'];
 let restore: () => void;
+
+const installProvider = useProviderOverride();
 
 /** Runs one turn that asks for a tool on every call; one config per provider call. */
 async function runTurn(body: Record<string, unknown> = {}): Promise<void> {
@@ -84,9 +82,8 @@ beforeEach(async () => {
     })
     .execute();
 
-  previousProvider = getProvider('gemini');
   configs = [];
-  registerProvider({
+  installProvider({
     providerType: 'gemini',
     generateText: () => Promise.resolve({ text: 'Title' }),
     listModels: () => Promise.resolve([]),
@@ -105,7 +102,6 @@ beforeEach(async () => {
 
 afterEach(() => {
   restore();
-  registerProvider(previousProvider);
 });
 
 describe('POST /respond/stream turn settings', () => {

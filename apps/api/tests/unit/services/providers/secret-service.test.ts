@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
@@ -16,7 +15,7 @@ import {
 import { maskSecret } from '../../../../src/utils/secrets';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
-import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 
 function makeRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
   return {
@@ -38,22 +37,13 @@ function makeRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow 
   };
 }
 
-const tempDirs: string[] = [];
+const makeFixtureDir = useFixtureDirs('secret-service');
 
 function writeTempToml(contents: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-secret-service-'));
-  const tomlPath = join(dir, 'config.toml');
+  const tomlPath = join(makeFixtureDir(), 'config.toml');
   writeFileSync(tomlPath, contents);
-  tempDirs.push(dir);
   return tomlPath;
 }
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) removeFixtureDirSync({ role: 'secret-service', path: dir });
-  }
-});
 
 describe('isPlaceholderConfigSecretValue', () => {
   it('flags obvious fixture keys', () => {
@@ -172,7 +162,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
 
   it('tells listeners about an added, replaced and removed key, and nothing else', async () => {
     setProviderSecretSyncTtlForTest(0);
-    const tomlFilePath = join(mkdtempSync(join(tmpdir(), 'mango-secret-listener-')), 'config.toml');
+    const tomlFilePath = join(makeFixtureDir(), 'config.toml');
     const metadata = createMetadataHarness();
     const service = createProviderSecretService(
       { provider: 'openai', tomlSection: 'openai_api_keys', envVarPrefix: 'OPENAI_API_KEY' },
@@ -194,7 +184,6 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
       expect(await syncWith('')).toBe(1);
     } finally {
       stop();
-      removeFixtureDirSync({ role: 'config file', path: join(tomlFilePath, '..') });
     }
   });
 

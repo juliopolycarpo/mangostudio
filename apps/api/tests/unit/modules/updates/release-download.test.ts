@@ -1,12 +1,11 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ResolvedDownload } from '../../../../src/modules/updates/domain/resolve-target';
 import { downloadVerified } from '../../../../src/modules/updates/infrastructure/release-download';
-import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../../support/remove-fixture-dir';
 import { FakeReleaseHost } from './support/fake-release-host';
 
 const GITHUB = 'https://github.com/juliopolycarpo/mangostudio';
@@ -18,18 +17,7 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-let tempDirs: string[] = [];
-
-function tempDestination(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'mangostudio-upgrade-download-'));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(() => {
-  for (const dir of tempDirs) removeFixtureDirSync({ role: 'release-download', path: dir });
-  tempDirs = [];
-});
+const tempDestination = useFixtureDirs('release-download');
 
 describe('downloadVerified — sha256-sums archive targets', () => {
   const archiveTarget: ResolvedDownload = {

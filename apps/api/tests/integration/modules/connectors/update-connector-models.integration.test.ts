@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,17 +8,15 @@ import { removeConnector } from '../../../../src/modules/connectors/application/
 import { updateConnectorModels } from '../../../../src/modules/connectors/application/update-connector-models';
 import { getUnifiedModelCatalog } from '../../../../src/services/providers/catalog';
 import { createProviderLifecycle } from '../../../../src/services/providers/core/provider-lifecycle';
-import {
-  getProvider,
-  registerProvider,
-} from '../../../../src/services/providers/core/provider-registry';
+import { getProvider } from '../../../../src/services/providers/core/provider-registry';
 import { createProviderSecretService } from '../../../../src/services/providers/core/secret-service';
-import type { AIProvider, ModelInfo } from '../../../../src/services/providers/types';
+import type { ModelInfo } from '../../../../src/services/providers/types';
 import {
   listSecretMetadata,
   upsertSecretMetadata,
 } from '../../../../src/services/secret-store/metadata';
 import { insertTestConnector, insertTestUser } from '../../../support/factories';
+import { useProviderOverride } from '../../../support/providers/fake-agent-provider';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
 
 const MODEL = 'model-moved-between-keys';
@@ -48,7 +46,7 @@ async function offeredTextModels(userId: string): Promise<string[]> {
 }
 
 describe('updateConnectorModels', () => {
-  let realOpenAIProvider: AIProvider;
+  const installProvider = useProviderOverride();
   let listingsCleared: number;
 
   /** Resolves the connector a model runs on, through the cache the real adapters use. */
@@ -65,16 +63,11 @@ describe('updateConnectorModels', () => {
 
   beforeEach(() => {
     listingsCleared = 0;
-    realOpenAIProvider = getProvider('openai');
-    registerProvider({
-      ...realOpenAIProvider,
+    installProvider({
+      ...getProvider('openai'),
       ...lifecycle,
       listModels: () => Promise.resolve([LISTED_MODEL]),
     });
-  });
-
-  afterEach(() => {
-    registerProvider(realOpenAIProvider);
   });
 
   it('runs a model on the connector it was moved to, without listing models again', async () => {

@@ -4,7 +4,6 @@ import { registerTools } from '../../../src/services/tools/register-tools';
 import {
   clearRegistry,
   executeTool,
-  getAllToolDefinitions,
   getAllTools,
   getTool,
   getToolDescriptors,
@@ -60,21 +59,13 @@ describe('registerTool / getTool', () => {
   });
 });
 
-describe('getAllTools / getAllToolDefinitions', () => {
+describe('getAllTools / getToolDescriptors', () => {
   useIsolatedToolRegistry();
 
   it('returns all registered tools', () => {
     registerTool(makeTool('a'));
     registerTool(makeTool('b'));
     expect(getAllTools()).toHaveLength(2);
-  });
-
-  it('returns only definitions via getAllToolDefinitions', () => {
-    registerTool(makeTool('x'));
-    const defs = getAllToolDefinitions();
-    expect(defs).toHaveLength(1);
-    expect(defs[0].name).toBe('x');
-    expect(defs[0].description).toBe('desc');
   });
 
   it('returns descriptors without executing tools', () => {
@@ -89,54 +80,6 @@ describe('getAllTools / getAllToolDefinitions', () => {
       enabled: true,
       category: 'system',
     });
-  });
-
-  it('filters disabled tools from provider definitions', () => {
-    registerTool(makeTool('enabled_tool'));
-    registerTool(makeTool('disabled_tool'));
-
-    const defs = getAllToolDefinitions(
-      new Map([['disabled_tool', { enabled: false, parameters: {} }]])
-    );
-
-    expect(defs.map((definition) => definition.name)).toEqual(['enabled_tool']);
-  });
-
-  it('builds provider definitions from effective settings', () => {
-    const tool = makeTool('dynamic_schema_tool');
-
-    registerTool({
-      ...tool,
-      settings: {
-        ...tool.settings,
-        defaultParameters: { maxItems: 4 },
-        parameterDescriptors: [
-          {
-            name: 'maxItems',
-            label: 'Max items',
-            type: 'number',
-            required: true,
-            defaultValue: 4,
-            min: 1,
-            max: 8,
-          },
-        ],
-      },
-      buildDefinition: (settings) => ({
-        ...tool.definition,
-        parameters: {
-          ...tool.definition.parameters,
-          maxItems: settings.parameters.maxItems,
-        },
-      }),
-    });
-
-    const defs = getAllToolDefinitions(
-      new Map([['dynamic_schema_tool', { enabled: true, parameters: { maxItems: 2 } }]])
-    );
-
-    expect(defs).toHaveLength(1);
-    expect(defs[0].parameters).toMatchObject({ maxItems: 2 });
   });
 });
 

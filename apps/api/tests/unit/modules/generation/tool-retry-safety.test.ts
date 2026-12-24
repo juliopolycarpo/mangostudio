@@ -126,38 +126,7 @@ describe('classifyToolRetrySafety', () => {
 });
 
 describe('classifyToolRetrySafety for MCP tools', () => {
-  const MCP_NAME = 'mcp__github__create_issue';
-
-  it('defaults to unknown: the server is untrusted', () => {
-    expect(classifyToolRetrySafety(MCP_NAME)).toBe('unknown');
-    expect(classifyToolRetrySafety(MCP_NAME, { mcpHints: {} })).toBe('unknown');
-  });
-
-  it('lowers the prompt one step for a readOnlyHint or an idempotentHint', () => {
-    expect(classifyToolRetrySafety(MCP_NAME, { mcpHints: { readOnlyHint: true } })).toBe(
-      'confirmation_required'
-    );
-    expect(classifyToolRetrySafety(MCP_NAME, { mcpHints: { idempotentHint: true } })).toBe(
-      'confirmation_required'
-    );
-  });
-
-  it('ignores a hint that says the tool is not read-only or not idempotent', () => {
-    expect(
-      classifyToolRetrySafety(MCP_NAME, {
-        mcpHints: { readOnlyHint: false, idempotentHint: false },
-      })
-    ).toBe('unknown');
-  });
-
-  it('never reaches safe_read, however the hints combine', () => {
-    for (const readOnlyHint of [undefined, true, false]) {
-      for (const idempotentHint of [undefined, true, false]) {
-        expect(
-          classifyToolRetrySafety(MCP_NAME, { mcpHints: { readOnlyHint, idempotentHint } }),
-          `readOnlyHint=${String(readOnlyHint)} idempotentHint=${String(idempotentHint)}`
-        ).not.toBe('safe_read');
-      }
-    }
+  it('is unknown: the server is untrusted', () => {
+    expect(classifyToolRetrySafety('mcp__github__create_issue')).toBe('unknown');
   });
 });

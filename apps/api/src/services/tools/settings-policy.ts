@@ -10,7 +10,7 @@ import {
   normalizeStringArray,
   normalizeStringList,
 } from './list-normalization';
-import type { EffectiveToolSettings, RegisteredTool, ToolDefinition } from './types';
+import type { EffectiveToolSettings, RegisteredTool } from './types';
 
 export class ToolParameterError extends Error {
   constructor(message: string) {
@@ -57,27 +57,6 @@ export function getToolDescriptorsForTools(
   return tools.map((tool) =>
     buildToolDescriptor(tool, settingsByToolName.get(tool.definition.name))
   );
-}
-
-function getToolDefinitionForSettings(
-  tool: RegisteredTool,
-  settings: EffectiveToolSettings
-): ToolDefinition | null {
-  return settings.enabled ? (tool.buildDefinition?.(settings) ?? tool.definition) : null;
-}
-
-export function getToolDefinitionsForTools(
-  tools: ReadonlyArray<RegisteredTool>,
-  settingsByToolName: ReadonlyMap<string, EffectiveToolSettings> = new Map()
-): ToolDefinition[] {
-  return tools
-    .map((tool) =>
-      getToolDefinitionForSettings(
-        tool,
-        getSafeEffectiveToolSettings(tool, settingsByToolName.get(tool.definition.name))
-      )
-    )
-    .filter((definition): definition is ToolDefinition => definition !== null);
 }
 
 export function normalizeToolParameters(

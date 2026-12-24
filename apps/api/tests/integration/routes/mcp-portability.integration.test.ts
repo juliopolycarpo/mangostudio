@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ApiErrorResponse } from '@mangostudio/shared/errors';
@@ -30,13 +29,12 @@ import {
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
-import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
+import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
 let userSeq = 0;
 let owner: { id: string; name: string; email: string };
 let destination: { id: string; name: string; email: string };
 let secretDir: string;
-let extraSecretDirs: string[];
 let restoreAuth: (() => void) | null = null;
 
 beforeEach(() => {
@@ -51,8 +49,7 @@ beforeEach(() => {
     name: 'Portability Destination',
     email: `mcp-portability-destination-${userSeq}@mangostudio.test`,
   };
-  secretDir = mkdtempSync(join(tmpdir(), 'mango-mcp-portability-secrets-'));
-  extraSecretDirs = [];
+  secretDir = makeSecretDir();
   useSecretStore(secretDir);
 });
 
@@ -68,11 +65,9 @@ afterEach(async () => {
   restoreAuth?.();
   restoreAuth = null;
   await closeAllMcpClients();
-  removeFixtureDirSync({ role: 'mcp-portability', path: secretDir });
-  for (const directory of extraSecretDirs) {
-    removeFixtureDirSync({ role: 'mcp-portability', path: directory });
-  }
 });
+
+const makeSecretDir = useFixtureDirs('mcp-portability');
 
 function authedApp(user = owner) {
   restoreAuth?.();
@@ -201,10 +196,7 @@ describe('mcp portability routes', () => {
     expect(exported.content).toContain('API_TOKEN');
     expect(exported.content).toContain('Authorization');
 
-    const destinationSecretDir = mkdtempSync(
-      join(tmpdir(), 'mango-mcp-portability-destination-secrets-')
-    );
-    extraSecretDirs.push(destinationSecretDir);
+    const destinationSecretDir = makeSecretDir();
     useSecretStore(destinationSecretDir);
     const destinationApp = authedApp(destination);
     const plan = await preview(destinationApp, exported.content);
