@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 
 import type { getAuth } from '../../../src/auth';
-import { trackAuthStartup } from '../../support/harness/auth-startup';
+import { useAuthStartupTracking } from '../../support/harness/auth-startup';
 
 type AuthContext = Awaited<ReturnType<typeof getAuth>['$context']>;
+
+const trackAuthStartup = useAuthStartupTracking();
 
 const settled: string[] = [];
 
@@ -26,7 +28,7 @@ function startingAuth(delayMs: number, outcome: string, failure?: Error) {
   return { $context: startup.promise };
 }
 
-describe('trackAuthStartup', () => {
+describe('useAuthStartupTracking', () => {
   it('returns the instance it was given', () => {
     const auth = startingAuth(20, 'started');
 
