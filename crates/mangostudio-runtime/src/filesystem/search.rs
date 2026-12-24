@@ -28,6 +28,7 @@ use crate::workspace::lexically_normalize;
 
 const MAX_PATTERN_UTF16_UNITS: usize = 1_000;
 const MAX_CANDIDATES: usize = 100_000;
+const MAX_BRACE_ALTERNATIVES: usize = 1_000;
 const GREP_FILE_BUDGET: Duration = Duration::from_secs(2);
 const QUICKJS_RUNTIME_BYTES: usize = 4 * 1024 * 1024;
 const QUICKJS_INPUT_MULTIPLIER: usize = 8;
@@ -84,6 +85,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
     policy.check(&params.cwd)?;
     policy.check(&search.root)?;
     let matcher = compile_glob(&params.pattern, &params.cwd)?;
+    let dot_rule = DotRule::new(&params.pattern);
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut truncated = false;
     let mut candidates = 0;
@@ -113,14 +115,14 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
                 search.prefix.join(relative)
             };
             let relative_text = slash_path(&match_path);
-            let dots = || DotRule::check(&params.pattern, &relative_text);
-            let next = if is_directory && !params.include_dotfiles && !dots().allows_below {
+            let dots = || dot_rule.check(&relative_text);
+            let next = if is_directory && !params.include_dotfiles && !dots().below {
                 WalkControl::SkipDirectory
             } else {
                 WalkControl::Continue
             };
             if !matcher.is_match(&relative_text)
-                || (!params.include_dotfiles && !dots().allows_path)
+                || (!params.include_dotfiles && !dots().path)
                 || (params.pattern.ends_with('/') && !is_directory)
                 || (is_directory
                     && params.pattern.ends_with("/**")
@@ -231,6 +233,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         let search = search_root(filter, &params.resolved_path);
         policy.check(&search.root)?;
         let file_matcher = compile_glob(filter, &params.resolved_path)?;
+        let dot_rule = DotRule::new(filter);
         let mut candidates = 0usize;
         let opened_root = (search.root == params.resolved_path)
             .then(|| restricted_directory.take())
@@ -260,9 +263,9 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                     search.prefix.join(relative)
                 };
                 let relative_text = slash_path(&match_path);
-                let dots = || DotRule::check(filter, &relative_text);
+                let dots = || dot_rule.check(&relative_text);
                 if is_directory {
-                    let skip = !params.include_dotfiles && !dots().allows_below;
+                    let skip = !params.include_dotfiles && !dots().below;
                     return Ok(if skip {
                         WalkControl::SkipDirectory
                     } else {
@@ -270,7 +273,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                     });
                 }
                 if !file_matcher.is_match(&relative_text)
-                    || (!params.include_dotfiles && !dots().allows_path)
+                    || (!params.include_dotfiles && !dots().path)
                     || !allowed
                 {
                     return Ok(WalkControl::Continue);
@@ -1246,55 +1249,160 @@ fn slash_path(path: &Path) -> String {
 /// What a pattern allows when hidden names are left out: a name with a leading
 /// dot counts only where the pattern spells that dot.
 struct DotRule {
-    allows_path: bool,
-    /// Whether it can allow anything inside the path. A search does not list a
-    /// directory where it cannot, however large the directory is.
-    allows_below: bool,
+    /// The components of each pattern that the braces stand for.
+    alternatives: Vec<Vec<PatternComponent>>,
+}
+
+/// All that the rule has to know about one component of a pattern.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatternComponent {
+    AnyDepth,
+    Hidden,
+    Visible,
+}
+
+/// The answer of a [`DotRule`] about one path.
+struct Allowed {
+    path: bool,
+    /// Whether anything inside the path can be allowed. A search does not list
+    /// a directory where nothing can, however large the directory is.
+    below: bool,
 }
 
 impl DotRule {
-    fn check(pattern: &str, path: &str) -> Self {
+    fn new(pattern: &str) -> Self {
         #[cfg(windows)]
         let pattern = pattern.replace('\\', "/");
         #[cfg(windows)]
         let pattern = pattern.as_str();
         let positive = pattern.trim_start_matches('!').trim_end_matches('/');
         let positive = positive.strip_prefix("./").unwrap_or(positive);
-        let pattern_components: Vec<_> = positive
+        let mut alternatives = Vec::new();
+        for alternative in expand_braces(positive) {
+            let components = alternative
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(|part| match part {
+                    "**" => PatternComponent::AnyDepth,
+                    _ if part.starts_with('.') => PatternComponent::Hidden,
+                    _ => PatternComponent::Visible,
+                })
+                .collect();
+            // Most braces list names or endings, which are all the same here.
+            if !alternatives.contains(&components) {
+                alternatives.push(components);
+            }
+        }
+        Self { alternatives }
+    }
+
+    fn check(&self, path: &str) -> Allowed {
+        let hidden: Vec<_> = path
             .split('/')
             .filter(|part| !part.is_empty())
+            .map(|part| part.starts_with('.'))
             .collect();
-        let path_components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-        let mut previous = vec![false; path_components.len() + 1];
-        previous[0] = true;
-        let mut allows_below = false;
-        for component in pattern_components {
-            allows_below |= previous[path_components.len()];
-            let mut current = vec![false; path_components.len() + 1];
-            if component == "**" {
-                current.clone_from(&previous);
-                for index in 0..path_components.len() {
-                    if current[index] && !path_components[index].starts_with('.') {
+        let mut allowed = Allowed {
+            path: false,
+            below: false,
+        };
+        for components in &self.alternatives {
+            let mut previous = vec![false; hidden.len() + 1];
+            previous[0] = true;
+            for component in components {
+                allowed.below |= previous[hidden.len()];
+                let any_depth = *component == PatternComponent::AnyDepth;
+                let mut current = if any_depth {
+                    previous.clone()
+                } else {
+                    vec![false; hidden.len() + 1]
+                };
+                for (index, hidden) in hidden.iter().enumerate() {
+                    let reached = if any_depth {
+                        current[index]
+                    } else {
+                        previous[index]
+                    };
+                    if reached && (!hidden || *component == PatternComponent::Hidden) {
                         current[index + 1] = true;
                     }
                 }
-            } else {
-                for index in 0..path_components.len() {
-                    if previous[index]
-                        && (!path_components[index].starts_with('.') || component.starts_with('.'))
-                    {
-                        current[index + 1] = true;
+                allowed.below |= any_depth && current[hidden.len()];
+                previous = current;
+            }
+            allowed.path |= previous[hidden.len()];
+        }
+        allowed
+    }
+}
+
+/// The patterns that the braces of `pattern` stand for: `{a,b/c}/*` gives `a/*`
+/// and `b/c/*`. The caller has compiled the pattern, so its braces are closed.
+///
+/// Braces multiply. Past [`MAX_BRACE_ALTERNATIVES`] the pattern is returned as
+/// it is, and a hidden name or a slash inside its braces then finds less.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let mut expanded = Vec::new();
+    let mut pending = vec![pattern.to_owned()];
+    while let Some(next) = pending.pop() {
+        if expanded.len() + pending.len() >= MAX_BRACE_ALTERNATIVES {
+            return vec![pattern.to_owned()];
+        }
+        match first_braces(&next) {
+            Some((before, alternatives, after)) => pending.extend(
+                alternatives
+                    .iter()
+                    .map(|alternative| format!("{before}{alternative}{after}")),
+            ),
+            None => expanded.push(next),
+        }
+    }
+    expanded
+}
+
+/// Splits `pattern` at its first braces into what is before them, their
+/// alternatives, and what is after them.
+fn first_braces(pattern: &str) -> Option<(&str, Vec<&str>, &str)> {
+    let mut characters = pattern.char_indices();
+    let (mut open, mut depth, mut alternatives) = (0, 0usize, Vec::new());
+    let mut start = 0;
+    while let Some((index, character)) = characters.next() {
+        match character {
+            // Neither an escaped character nor one in a class is a brace.
+            '\\' if !cfg!(windows) => {
+                characters.next();
+            }
+            '[' => {
+                let mut first = true;
+                for (_, character) in characters.by_ref() {
+                    match character {
+                        '!' | '^' if first => {}
+                        ']' if !first => break,
+                        _ => first = false,
                     }
                 }
             }
-            allows_below |= component == "**" && current[path_components.len()];
-            previous = current;
-        }
-        Self {
-            allows_path: previous[path_components.len()],
-            allows_below,
+            '{' => {
+                if depth == 0 {
+                    (open, start) = (index, index + 1);
+                }
+                depth += 1;
+            }
+            ',' if depth == 1 => {
+                alternatives.push(&pattern[start..index]);
+                start = index + 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    alternatives.push(&pattern[start..index]);
+                    return Some((&pattern[..open], alternatives, &pattern[index + 1..]));
+                }
+            }
+            _ => {}
         }
     }
+    None
 }
 
 #[cfg(test)]
@@ -1671,8 +1779,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn dot_rules_accept_native_absolute_windows_patterns() {
-        let rule = DotRule::check(r"C:\workspace\*.txt", "C:/workspace/file.txt");
-        assert!(rule.allows_path);
+        let rule = DotRule::new(r"C:\workspace\*.txt");
+        assert!(rule.check("C:/workspace/file.txt").path);
     }
 
     #[test]
@@ -2095,20 +2203,20 @@ mod tests {
         ];
         for pattern in patterns {
             for path in paths {
-                let rule = DotRule::check(pattern, path);
+                let allowed = DotRule::new(pattern).check(path);
                 let holds_allowed = paths.iter().any(|below| {
                     below
                         .strip_prefix(path)
                         .is_some_and(|rest| rest.starts_with('/'))
-                        && DotRule::check(pattern, below).allows_path
+                        && DotRule::new(pattern).check(below).path
                 });
                 assert!(
-                    rule.allows_below || !holds_allowed,
+                    allowed.below || !holds_allowed,
                     "expected \"{pattern}\" to enter \"{path}\", which holds an allowed path"
                 );
             }
         }
-        let enters = |pattern, path| DotRule::check(pattern, path).allows_below;
+        let enters = |pattern, path| DotRule::new(pattern).check(path).below;
         for (pattern, path) in [("**/*.rs", ".git"), ("**/.env", ".git"), ("*.rs", "src")] {
             assert!(
                 !enters(pattern, path),
@@ -2121,6 +2229,69 @@ mod tests {
                 "expected \"{pattern}\" to enter \"{path}\""
             );
         }
+    }
+
+    #[test]
+    fn braces_that_hold_slashes_or_hidden_names_find_every_alternative() {
+        let root = scratch_dir("filesystem-search-brace-slash");
+        for path in [
+            "a/1.ts",
+            "b/c/2.ts",
+            "b/3.ts",
+            ".github/4.ts",
+            "src/5.ts",
+            "src/.cache/6.ts",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        for (pattern, expected) in [
+            ("{a,b/c}/*.ts", ["a/1.ts", "b/c/2.ts"].as_slice()),
+            ("{b/{c,d},a}/*.ts", &["a/1.ts", "b/c/2.ts"]),
+            ("{.github,src}/**/*.ts", &[".github/4.ts", "src/5.ts"]),
+            ("{,b/}c/*.ts", &["b/c/2.ts"]),
+            ("src/{.cache,lib}/*.ts", &["src/.cache/6.ts"]),
+            ("{src,b}/*.ts", &["b/3.ts", "src/5.ts"]),
+        ] {
+            let result = glob(glob_params(&root, pattern), &token()).unwrap();
+            let mut found: Vec<_> = result["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|path| path.as_str().unwrap().replace('\\', "/"))
+                .collect();
+            found.sort();
+            assert_eq!(found, expected, "glob \"{pattern}\"");
+
+            let mut parameters = grep_params(&root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            let result = grep(parameters, &token()).unwrap();
+            assert_eq!(
+                result["filesScanned"],
+                expected.len(),
+                "grep in \"{pattern}\""
+            );
+        }
+    }
+
+    #[test]
+    fn braces_expand_into_every_alternative() {
+        for (pattern, expected) in [
+            ("*.rs", ["*.rs"].as_slice()),
+            ("{a,b/c}/*", &["a/*", "b/c/*"]),
+            ("{a,{b,c}d}{,/e}", &["a", "a/e", "bd", "bd/e", "cd", "cd/e"]),
+            ("[{,}]{a,b}", &["[{,}]a", "[{,}]b"]),
+            ("[!]{]{a,b}", &["[!]{]a", "[!]{]b"]),
+            #[cfg(not(windows))]
+            ("\\{a,b\\}{c,d}", &["\\{a,b\\}c", "\\{a,b\\}d"]),
+        ] {
+            let mut expanded = expand_braces(pattern);
+            expanded.sort();
+            assert_eq!(expanded, expected, "expansion of \"{pattern}\"");
+        }
+        let exploding = "{a,b}".repeat(40);
+        assert_eq!(expand_braces(&exploding), [exploding.as_str()]);
     }
 
     #[test]
