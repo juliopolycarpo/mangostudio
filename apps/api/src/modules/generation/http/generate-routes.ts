@@ -7,6 +7,7 @@ import { apiErrorStatus } from '../../../lib/api-error-status';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { ChatNotFoundError } from '../../chats/domain/chat-ownership';
 import { generateImage, ImageProviderNotSupportedError } from '../application/generate-image';
+import { UnusableReferenceImageError } from '../application/reference-image';
 import { NoModelAvailableError } from '../application/resolve-model';
 import { modelUnavailableResponse } from './model-unavailable-response';
 
@@ -43,6 +44,9 @@ export const generateRoutes = (app: Elysia) =>
           }
           if (err instanceof ImageProviderNotSupportedError) {
             return apiErrorStatus(422, { error: err.message, code: ERROR_CODES.PROVIDER_ERROR });
+          }
+          if (err instanceof UnusableReferenceImageError) {
+            return apiErrorStatus(422, { error: err.message, code: ERROR_CODES.VALIDATION });
           }
           console.error('[generate] Error:', err);
           return apiErrorStatus(500, {

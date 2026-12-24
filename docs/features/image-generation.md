@@ -51,7 +51,7 @@ When the `generate_image` tool is invoked during a text chat turn:
 
 When a client calls the endpoint directly:
 
-1. **Route** — `POST /api/generate` with required `chatId` and `prompt`; optional `model`, `imageQuality`, `referenceImageUrl`, `systemPrompt` and `promptSettings` (`GenerateImageBodySchema`).
+1. **Route** — `POST /api/generate` with required `chatId` and `prompt`; optional `model`, `imageQuality`, `referenceImageUrl`, `systemPrompt` and `promptSettings` (`GenerateImageBodySchema`). `referenceImageUrl` names an image the caller uploaded (`/uploads/...`) or a base64 image data URL. Its type is read from the bytes, and a reference that is missing, belongs to another user, is not an image or is not supported by the provider answers 422. Only Gemini takes one.
 2. **Prompt composition** — System prompt rules are applied via `prompt-composer.ts`.
 3. **Provider call** — `provider.generateImage()` handles the provider-specific API.
 4. **Turn persistence** — `persistImageTurn()` creates user message + AI response + image artifacts in one transaction.

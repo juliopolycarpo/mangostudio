@@ -76,6 +76,25 @@ export async function listChatAttachmentPaths(
   return rows.map((row) => row.relativePath);
 }
 
+/**
+ * The user a stored attachment file belongs to, or null when no attachment row
+ * names the path.
+ *
+ * @example
+ * const owner = await findAttachmentFileOwner(db, 'Chat_abc/1710000000000/id-photo.png');
+ */
+export async function findAttachmentFileOwner(
+  db: Kysely<Database>,
+  relativePath: string
+): Promise<string | null> {
+  const row = await db
+    .selectFrom('chat_attachments')
+    .select('userId')
+    .where('relativePath', '=', relativePath)
+    .executeTakeFirst();
+  return row?.userId ?? null;
+}
+
 export async function linkAttachmentsToMessage(
   input: {
     attachmentIds: string[];
