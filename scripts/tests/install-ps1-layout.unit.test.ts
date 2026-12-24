@@ -379,6 +379,52 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
     }
   );
 
+  for (const powershell of POWERSHELLS) {
+    test(`a prune changes nothing in install-origin.json but prunePending (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0', {
+        previousVersion: '0.1.0',
+        extra: {
+          binDir: 'C:\\Users\\Jos\u00e9\\bin',
+          futureField: { label: '\u674e', at: '2026-02-03T04:05:06Z' },
+        },
+      });
+      const before = originRecord(l.rootLinux);
+      const save = (remaining: string) =>
+        runDotSourced(l.scriptPath, `Save-PruneRecord ${psQuote(l.root)} ${remaining}`, powershell);
+
+      const withLeftover = save("@('0.0.9')");
+
+      expect(withLeftover.exitCode, JSON.stringify(withLeftover)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual({ ...before, prunePending: ['0.0.9'] });
+
+      const clean = save('@()');
+
+      expect(clean.exitCode, JSON.stringify(clean)).toBe(0);
+      expect(originRecord(l.rootLinux)).toEqual(before);
+    }, 30000);
+
+    test(`an install records an ISO 8601 date whatever the user's calendar is (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+
+      // Thai uses the Buddhist calendar: 2026 is 2569 there.
+      const result = runDotSourced(
+        l.scriptPath,
+        `[System.Threading.Thread]::CurrentThread.CurrentCulture = 'th-TH'; Save-OriginRecord -InstallRoot ${psQuote(l.root)} -OriginKind 'installer' -NewVersion '0.3.0' -OldVersion '0.2.0' -SourceKind '' -SourceSha '' -BinDir ${psQuote(l.bin)}`,
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const installedAt = String(originRecord(l.rootLinux).installedAt);
+      const ageMinutes = (Date.now() - Date.parse(installedAt)) / 60_000;
+      expect(
+        Math.abs(ageMinutes),
+        `expected installedAt within minutes of now | received: ${installedAt}`
+      ).toBeLessThan(10);
+    }, 30000);
+  }
+
   test.skipIf(!POWERSHELL)('-Rollback fails clearly when there is no previous version', () => {
     const l = layout();
     craftInstalledState(l, '0.1.0');
@@ -503,7 +549,8 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
 /**
  * Run `script` with install.ps1 dot-sourced, so a case can call one of its
  * functions without the side effects of a full install (the script guards
- * `Invoke-Main` on `$MyInvocation.InvocationName`).
+ * `Invoke-Main` on `$MyInvocation.InvocationName`). The preferences are the ones
+ * `Invoke-Main` sets for those functions.
  */
 function runDotSourced(
   scriptPath: string,
@@ -516,9 +563,62 @@ function runDotSourced(
     '-ExecutionPolicy',
     'Bypass',
     '-Command',
-    `. ${psQuote(scriptPath)}; ${script}`,
+    `. ${psQuote(scriptPath)}; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; ${script}`,
   ]);
 }
+
+describe('install.ps1 session preferences', () => {
+  // Refuses the host before any download, so Invoke-Main runs without the network.
+  const UNSUPPORTED_HOST =
+    "$env:PROCESSOR_ARCHITECTURE = 'bogus-arch'; $env:PROCESSOR_ARCHITEW6432 = ''";
+  // Named fake of the download: reports the progress preference it would run under.
+  const FAKE_INVOKE_WEB_REQUEST =
+    'function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) { throw "fake Invoke-WebRequest progress=$ProgressPreference" }';
+
+  for (const powershell of POWERSHELLS) {
+    test(`iex leaves the preferences of the user's session alone (${powershell})`, () => {
+      const l = layout();
+
+      const result = sh([
+        powershell,
+        '-NoProfile',
+        '-Command',
+        [
+          UNSUPPORTED_HOST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          `try { Get-Content -Raw -Encoding UTF8 ${psQuote(l.scriptPath)} | Invoke-Expression } catch { Write-Host "failed: $($_.Exception.Message)" }`,
+          'Write-Host "error=$ErrorActionPreference progress=$ProgressPreference"',
+          "try { $null = $neverAssigned; Write-Host 'strict=off' } catch { Write-Host 'strict=on' }",
+        ].join('; '),
+      ]);
+
+      expect(result.stdout.replace(/\r/g, '').trim().split('\n'), result.stderr).toEqual([
+        'failed: unsupported architecture: bogus-arch',
+        'error=Continue progress=Continue',
+        'strict=off',
+      ]);
+    }, 30000);
+
+    test(`downloads run without the progress bar (${powershell})`, () => {
+      const l = layout();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          FAKE_INVOKE_WEB_REQUEST,
+          `$env:MANGOSTUDIO_INSTALL_DIR = ${psQuote(l.root)}`,
+          "$Version = '0.1.0'",
+          'try { Invoke-Main } catch { Write-Host $_.Exception.Message }',
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.stdout, result.stderr).toContain(
+        'fake Invoke-WebRequest progress=SilentlyContinue'
+      );
+    }, 30000);
+  }
+});
 
 describe('install.ps1 shim target', () => {
   // cmd.exe decodes a .cmd in the console's OEM code page, so a path holding a

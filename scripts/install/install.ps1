@@ -23,9 +23,6 @@ param(
   [switch]$Help
 )
 
-$ErrorActionPreference = 'Stop'
-Set-StrictMode -Version Latest
-
 # Windows PowerShell 5.1 does not auto-load System.Net.Http, which is used for
 # resolving the latest GitHub Release redirect below. PowerShell 7 already has
 # it loaded; this is a harmless no-op there.
@@ -279,7 +276,9 @@ function Get-ManifestField([string]$ManifestPath, [string]$Key) {
 function Read-OriginRecord([string]$Path) {
   if (-not (Test-Path $Path)) { return $null }
   try {
-    return Get-Content -Raw $Path | ConvertFrom-Json
+    # The file is UTF-8 without a BOM, which Windows PowerShell 5.1 reads in the
+    # ANSI code page unless it is told.
+    return Get-Content -Raw -Encoding UTF8 $Path | ConvertFrom-Json
   } catch {
     return $null
   }
@@ -367,7 +366,7 @@ function Save-OriginRecord {
 
   $sourceVal = if ($SourceKind) { $SourceKind } else { $oldSource }
   $channel = Get-VersionChannel $NewVersion
-  $installedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $installedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
 
   $record = New-OriginRecord -Origin $OriginKind -Channel $channel -RecordVersion $NewVersion `
     -PreviousVersion $previousVersion -SourceSha $SourceSha -InstalledAt $installedAt `
@@ -377,17 +376,17 @@ function Save-OriginRecord {
 }
 
 # Record a prune: only prunePending changes, everything else carries over
-# unchanged — a prune neither installs nor moves the pointer.
+# unchanged — a prune neither installs nor moves the pointer. The record is
+# edited in place, not rebuilt from strings: ConvertFrom-Json in PowerShell 7
+# makes a date of installedAt, which ConvertTo-Json writes back as ISO 8601 and
+# a [string] parameter does not.
 function Save-PruneRecord([string]$InstallRoot, [string[]]$Remaining) {
   $originFile = Join-Path $InstallRoot 'install-origin.json'
-  $existing = Read-OriginRecord $originFile
-  if ($null -eq $existing) { return }
+  $record = Read-OriginRecord $originFile
+  if ($null -eq $record) { return }
 
-  $record = New-OriginRecord -Origin (Get-Prop $existing 'origin') -Channel (Get-Prop $existing 'channel') `
-    -RecordVersion (Get-Prop $existing 'version') -PreviousVersion (Get-Prop $existing 'previousVersion') `
-    -SourceSha (Get-Prop $existing 'sourceSha') -InstalledAt (Get-Prop $existing 'installedAt') `
-    -Source (Get-Prop $existing 'source') -BinDir (Get-Prop $existing 'binDir') `
-    -PrunePending $Remaining -Carry $existing
+  $record.PSObject.Properties.Remove('prunePending')
+  if ($Remaining) { $record | Add-Member -NotePropertyName 'prunePending' -NotePropertyValue $Remaining }
 
   Write-OriginRecord $originFile $record
 }
@@ -773,7 +772,9 @@ function Expand-InstallArchive([string]$ArchivePath, [string]$Version, [string]$
     if ($ArchivePath -like '*.tgz') {
       Expand-NpmTarball $ArchivePath $tempInstall
     } elseif ($ArchivePath -like '*.zip') {
-      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force
+      # Expand-Archive is a module function, which does not see the caller's
+      # $ErrorActionPreference.
+      Expand-Archive -Path $ArchivePath -DestinationPath $tempInstall -Force -ErrorAction Stop
     } else {
       Fail "unsupported archive type: $ArchivePath"
     }
@@ -1189,6 +1190,15 @@ function Invoke-Uninstall([string]$InstallRoot, [string]$BinDir) {
 }
 
 function Invoke-Main {
+  # Set here, not at the top of the file: `irm ... | iex` runs the file in the
+  # user's own scope, where they would stay on after the install. Every function
+  # above inherits them from this one.
+  $ErrorActionPreference = 'Stop'
+  Set-StrictMode -Version Latest
+  # Windows PowerShell 5.1 redraws its progress bar for every block it reads,
+  # which takes most of the time of a download.
+  $ProgressPreference = 'SilentlyContinue'
+
   if ($Help) {
     Show-Usage
     return
