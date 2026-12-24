@@ -877,23 +877,27 @@ fn temporary_name() -> Result<OsString, RemoteError> {
 
 /// The calls that can give a finished temporary a new name without replacing
 /// what holds it. A file system may support neither.
+#[derive(Clone, Copy)]
 struct NoReplacePublication {
     rename: fn(&Dir, &Path, &Path, &File) -> std::io::Result<()>,
     link: fn(&Dir, &Path, &Path) -> std::io::Result<()>,
+    warn: fn(&str),
 }
 
 const NATIVE_NO_REPLACE: NoReplacePublication = NoReplacePublication {
     rename: |dir, temp, leaf, file| atomic_rename_no_replace(dir, temp, dir, leaf, file),
     link: capability::link_child,
+    warn: |message| eprintln!("[runtime] {message}"),
 };
 
 /// Publishes the finished temporary at `leaf` if nothing is there, and returns
 /// the modification time when the published file is not the temporary itself.
 ///
-/// A file system without a no-replace rename (NFS, for one) gets a hard link,
-/// and one without links either (a Windows drive in WSL) an exclusive create
-/// that writes the content again under the final name. Every step refuses a taken name itself, so moving on after any other
-/// failure cannot overwrite a file.
+/// A file system without a no-replace rename (NFS, or a Windows drive in WSL)
+/// gets a hard link, and one without links either (such a drive with exFAT) an
+/// exclusive create that writes the content again under the final name. Every step refuses a
+/// taken name itself, so moving on after any other failure cannot overwrite a
+/// file.
 fn publish_absent(
     dir: &Dir,
     leaf: &Path,
@@ -903,6 +907,16 @@ fn publish_absent(
     publication: &NoReplacePublication,
 ) -> Result<Option<f64>, RemoteError> {
     let taken = |error: &std::io::Error| error.kind() == std::io::ErrorKind::AlreadyExists;
+    // The file is published by then, so a temporary that stays is no failure.
+    let remove_temporary = || {
+        if !remove_if_same_object(dir, temp, file) {
+            (publication.warn)(&format!(
+                "created \"{}\", but could not remove its temporary \"{}\"",
+                path.display(),
+                path.with_file_name(temp).display()
+            ));
+        }
+    };
     match (publication.rename)(dir, temp, leaf, file) {
         Ok(()) => return Ok(None),
         Err(error) if taken(&error) => return Err(create_error(already_exists())),
@@ -910,8 +924,7 @@ fn publish_absent(
     }
     match (publication.link)(dir, temp, leaf) {
         Ok(()) => {
-            // The file is published, whether or not its second name goes away.
-            remove_if_same_object(dir, temp, file);
+            remove_temporary();
             return Ok(None);
         }
         Err(error) if taken(&error) => return Err(create_error(already_exists())),
@@ -921,7 +934,7 @@ fn publish_absent(
         bytes.rewind()?;
         bytes.write_to(created)
     })?;
-    remove_if_same_object(dir, temp, file);
+    remove_temporary();
     Ok(Some(mtime))
 }
 
@@ -4944,6 +4957,7 @@ mod tests {
         let by_exclusive_create = NoReplacePublication {
             rename: no_rename,
             link: no_link,
+            ..NATIVE_NO_REPLACE
         };
         let root = scratch_dir("fs-create-publication");
         let source_path = root.join("source");
@@ -4996,6 +5010,60 @@ mod tests {
                 assert_eq!(entry_names(path.parent().unwrap()), ["file"], "{label}");
                 fs::remove_dir_all(path.parent().unwrap()).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn a_temporary_that_stays_after_a_create_is_reported() {
+        thread_local! {
+            static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        fn take_over(dir: &Dir, temp: &Path) {
+            dir.remove_file(temp).unwrap();
+            dir.write(temp, b"another writer").unwrap();
+        }
+        let by_link = NoReplacePublication {
+            rename: |_, _, _, _| Err(std::io::ErrorKind::Unsupported.into()),
+            link: |dir, temp, leaf| {
+                capability::link_child(dir, temp, leaf)?;
+                take_over(dir, temp);
+                Ok(())
+            },
+            warn: |message| WARNINGS.with_borrow_mut(|warnings| warnings.push(message.to_owned())),
+        };
+        let by_exclusive_create = NoReplacePublication {
+            link: |dir, temp, _| {
+                take_over(dir, temp);
+                Err(std::io::ErrorKind::Unsupported.into())
+            },
+            ..by_link
+        };
+
+        for (label, publication) in [("link", by_link), ("exclusive create", by_exclusive_create)] {
+            let root = scratch_dir("fs-create-leftover");
+            let path = root.join("file");
+            with_write_parent(&unrestricted(), &path, |dir, leaf| {
+                let replacement = Replacement {
+                    bytes: Payload::Bytes(b"created"),
+                    mode: None,
+                    destination: Destination::Absent(&publication),
+                    reread: Reread::Nothing,
+                };
+                write_replacement_in(dir, leaf, &path, &OsString::from("temp"), replacement)
+            })
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+
+            assert_eq!(fs::read(&path).unwrap(), b"created", "{label}");
+            assert_eq!(fs::read(root.join("temp")).unwrap(), b"another writer");
+            assert_eq!(
+                WARNINGS.take(),
+                [format!(
+                    "created \"{}\", but could not remove its temporary \"{}\"",
+                    path.display(),
+                    root.join("temp").display()
+                )],
+                "{label}"
+            );
         }
     }
 
