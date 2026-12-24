@@ -14,6 +14,7 @@ import type {
   StagePathsBody,
   StashApplyBody,
   StashDropBody,
+  StashEntry,
   StashListResponse,
   StashPopBody,
   StashSaveBody,
@@ -29,7 +30,7 @@ import {
 } from '../domain/branch-parser';
 import { buildCommitArgs } from '../domain/commit-command';
 import { GitPathValidationError, validateRepoPaths } from '../domain/path-validation';
-import { parseStashList } from '../domain/stash-parser';
+import { parseStashList, STASH_LIST_FORMAT } from '../domain/stash-parser';
 import {
   GitCliError,
   type GitCommandResult,
@@ -51,6 +52,8 @@ type PathSelection = Pick<StagePathsBody | UnstagePathsBody, 'all' | 'paths'>;
  */
 export const GIT_MUTATION_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 120_000;
+/** How often a drop looks its entry up again while other Git processes move the stack. */
+const STASH_DROP_ATTEMPTS = 3;
 const MERGE_CONFLICT_PATTERN = /CONFLICT|Merge conflict|needs merge/i;
 
 export class GitWriteError extends Error {
@@ -462,28 +465,58 @@ export function stashSave(
   );
 }
 
+/** Restores a stash into the worktree and removes the entry, unless it conflicted. */
 export function stashPop(
   workdir: string,
-  input: Pick<StashPopBody, 'index'>,
+  input: Pick<StashPopBody, 'hash'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return restoreStash(workdir, 'pop', input.index ?? 0, invalidationTarget, 'stashPop', signal);
+  // Not `git stash pop`, which takes a position: applying by commit restores the
+  // checked entry whatever happens to the stack meanwhile.
+  return runRepoMutation(
+    workdir,
+    invalidationTarget,
+    signal,
+    { label: 'Applying stash', publishes: 'stashPop' },
+    async (repo) => {
+      const stash = await requireStash(repo, input.hash);
+      await applyStash(repo, stash);
+      try {
+        await dropStash(repo, stash);
+      } catch (error) {
+        // Someone else removed the entry after it was applied: that is a pop.
+        if (!(error instanceof GitWriteError && error.code === ERROR_CODES.STASH_CHANGED)) {
+          throw error;
+        }
+      }
+      return await repo.state();
+    }
+  );
 }
 
 /** Restores a stash into the worktree while leaving the entry on the stack. */
 export function stashApply(
   workdir: string,
-  input: Pick<StashApplyBody, 'index'>,
+  input: Pick<StashApplyBody, 'hash'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
-  return restoreStash(workdir, 'apply', input.index ?? 0, invalidationTarget, 'stashApply', signal);
+  return runRepoMutation(
+    workdir,
+    invalidationTarget,
+    signal,
+    { label: 'Applying stash', publishes: 'stashApply' },
+    async (repo) => {
+      await applyStash(repo, await requireStash(repo, input.hash));
+      return await repo.state();
+    }
+  );
 }
 
 export function stashDrop(
   workdir: string,
-  input: Pick<StashDropBody, 'index'>,
+  input: Pick<StashDropBody, 'hash'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<StashListResponse> {
@@ -495,51 +528,94 @@ export function stashDrop(
     signal,
     { label: 'Dropping stash', publishes: 'stashDrop' },
     async (repo) => {
-      await repo.git(['stash', 'drop', `stash@{${input.index ?? 0}}`]);
+      await dropStash(repo, await requireStash(repo, input.hash));
       return await repo.stashes();
     }
   );
 }
 
-function restoreStash(
-  workdir: string,
-  command: 'pop' | 'apply',
-  index: number,
-  invalidationTarget: GitInvalidationTarget,
-  publishes: 'stashPop' | 'stashApply',
-  signal?: AbortSignal
-): Promise<GitRepoState> {
-  return runRepoMutation(
-    workdir,
-    invalidationTarget,
-    signal,
-    { label: 'Applying stash', publishes },
-    async (repo) => {
-      try {
-        await repo.git(['stash', command, `stash@{${index}}`]);
-      } catch (error) {
-        // Only a merge-conflict failure means the stash actually landed; other
-        // failures (a dirty index, a missing entry) must not be reported as an
-        // applied-with-conflicts pop just because the repo already had conflicts.
-        if (
-          error instanceof GitCliError &&
-          MERGE_CONFLICT_PATTERN.test(combinedCommandOutput(error))
-        ) {
-          const status = await repo.status();
-          if (status.conflicted.length > 0) {
-            throw new GitWriteError(
-              'The stash was applied with conflicts. Resolve them in the working tree.',
-              409,
-              ERROR_CODES.STASH_CONFLICT,
-              commandDetail(error)
-            );
-          }
-        }
-        throw error;
-      }
-      return await repo.state();
-    }
+/** The one stack entry holding `hash` right now; refuses when there is none, or several. */
+async function requireStash(repo: LockedRepo, hash: string): Promise<StashEntry> {
+  const { stashes } = await repo.stashes();
+  const matches = stashes.filter((stash) => stash.hash === hash);
+  if (matches.length === 1) return matches[0];
+  throw new GitWriteError(
+    matches.length === 0
+      ? `Stash ${hash} is no longer in the stash list.`
+      : `Stash ${hash} is in the stash list ${matches.length} times, expected once.`,
+    409,
+    ERROR_CODES.STASH_CHANGED
   );
+}
+
+async function applyStash(repo: LockedRepo, stash: StashEntry): Promise<void> {
+  try {
+    await repo.git(['stash', 'apply', stash.hash]);
+  } catch (error) {
+    // Only a merge-conflict failure means the stash actually landed; other
+    // failures (a dirty index, an unreadable commit) must not be reported as
+    // applied with conflicts just because the repo already had conflicts.
+    if (error instanceof GitCliError && MERGE_CONFLICT_PATTERN.test(combinedCommandOutput(error))) {
+      const status = await repo.status();
+      if (status.conflicted.length > 0) {
+        throw new GitWriteError(
+          'The stash was applied with conflicts. Resolve them in the working tree.',
+          409,
+          ERROR_CODES.STASH_CONFLICT,
+          commandDetail(error)
+        );
+      }
+    }
+    throw error;
+  }
+}
+
+/**
+ * Removes exactly `stash` from the stack.
+ *
+ * `git stash drop` takes only a position, and the hub's lock does not hold back a
+ * terminal: a push between the lookup and the drop makes the position name
+ * another entry. Git prints the commit it dropped, so a wrong one is put back
+ * and the entry looked up again.
+ */
+async function dropStash(repo: LockedRepo, stash: StashEntry): Promise<void> {
+  let { index } = stash;
+  for (let attempt = 1; attempt <= STASH_DROP_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) ({ index } = await requireStash(repo, stash.hash));
+    let output: string;
+    try {
+      ({ stdout: output } = await repo.git(['stash', 'drop', `stash@{${index}}`]));
+    } catch (error) {
+      // A drop elsewhere can leave the position past the end of the stack. Any
+      // other failure repeats and is reported from the last attempt.
+      if (error instanceof GitCliError && attempt < STASH_DROP_ATTEMPTS) continue;
+      throw error;
+    }
+    // Only the hash: the words around it are translated.
+    const droppedHash = /[0-9a-f]{40,64}/.exec(output)?.[0];
+    if (droppedHash === undefined || droppedHash === stash.hash) return;
+    await putStashBack(repo, droppedHash);
+  }
+  throw new GitWriteError(
+    'Another Git process kept changing the stash list, so the entry was not removed from it.',
+    409,
+    ERROR_CODES.CONFLICT
+  );
+}
+
+/** Returns a dropped entry to the top of the stack, under the message it had. */
+async function putStashBack(repo: LockedRepo, hash: string): Promise<void> {
+  try {
+    const { stdout } = await repo.git(['show', '--no-patch', '--format=%s', hash]);
+    await repo.git(['stash', 'store', '-m', stdout.trim(), hash]);
+  } catch (error) {
+    throw new GitWriteError(
+      `Another stash was removed from the list. Run "git stash store ${hash}" to put it back.`,
+      409,
+      ERROR_CODES.CONFLICT,
+      error instanceof GitCliError ? commandDetail(error) : undefined
+    );
+  }
 }
 
 export async function stashList(
@@ -560,7 +636,7 @@ async function readStashList(
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<StashListResponse> {
-  const result = await runGit(['stash', 'list', '--format=%gd%x00%gs'], {
+  const result = await runGit(['stash', 'list', STASH_LIST_FORMAT], {
     cwd: root,
     signal,
     ...selection,

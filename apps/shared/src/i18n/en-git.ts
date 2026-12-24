@@ -207,6 +207,8 @@ export const messages: FeatureMessages<'git'> = {
       applySuccess: 'Stash applied. The entry is still saved.',
       dropSuccess: 'Stash dropped.',
       actionError: 'The stash action failed.',
+      changedError:
+        'Nothing was changed: this stash is gone, or the list has it more than once. The list was refreshed.',
       close: 'Close stashes',
     },
     worktrees: {

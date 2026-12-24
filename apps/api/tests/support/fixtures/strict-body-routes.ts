@@ -27,6 +27,9 @@ export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
   'POST /api/git/unstage': { chatId: 'chat-1', paths: ['a.txt'] },
   'POST /api/git/discard': { chatId: 'chat-1', paths: ['a.txt'], mode: 'tracked' },
   'POST /api/git/commit': { chatId: 'chat-1', title: 'feat: contract' },
+  'POST /api/git/stash/pop': { chatId: 'chat-1', hash: '0'.repeat(40) },
+  'POST /api/git/stash/apply': { chatId: 'chat-1', hash: '0'.repeat(40) },
+  'POST /api/git/stash/drop': { chatId: 'chat-1', hash: '0'.repeat(40) },
   'POST /api/library/propagate/undo': { backupId: 'backup-1' },
   'POST /api/mcp/servers': {
     name: 'Contract',

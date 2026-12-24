@@ -91,12 +91,6 @@ describe('Git write contracts', () => {
     ).toBe(true);
   });
 
-  it('defaults stash selection at the application boundary while rejecting negative indexes', () => {
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1' })).toBe(true);
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1', index: 2 })).toBe(true);
-    expect(Value.Check(StashPopBodySchema, { chatId: 'chat-1', index: -1 })).toBe(false);
-  });
-
   it('validates branch, history, and diff navigation inputs', () => {
     expect(Value.Check(SwitchBranchBodySchema, { chatId: 'chat-1', name: 'feat/history' })).toBe(
       true
@@ -114,13 +108,18 @@ describe('Git write contracts', () => {
     expect(Value.Check(GitDiffQuerySchema, { chatId: 'chat-1', path: '../secret' })).toBe(true);
   });
 
-  it('shares the stash-pop selector shape with apply and drop', () => {
-    for (const schema of [StashApplyBodySchema, StashDropBodySchema]) {
-      expect(Value.Check(schema, { chatId: 'chat-1' })).toBe(true);
-      expect(Value.Check(schema, { chatId: 'chat-1', index: 3 })).toBe(true);
-      expect(Value.Check(schema, { chatId: 'chat-1', index: -1 })).toBe(false);
-      expect(Value.Check(schema, { index: 0 })).toBe(false);
-    }
+  it.each([
+    ['pop', StashPopBodySchema],
+    ['apply', StashApplyBodySchema],
+    ['drop', StashDropBodySchema],
+  ])('names the entry of a stash %s by its full commit hash only', (_action, schema) => {
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'a'.repeat(40) })).toBe(true);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'a'.repeat(64) })).toBe(true);
+    expect(Value.Check(schema, { chatId: 'chat-1' })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', index: 0 })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'abcdef1' })).toBe(false);
+    expect(Value.Check(schema, { chatId: 'chat-1', hash: 'stash@{0}' })).toBe(false);
+    expect(Value.Check(schema, { hash: 'a'.repeat(40) })).toBe(false);
   });
 
   it('validates branch delete and rename administration bodies', () => {

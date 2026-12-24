@@ -76,6 +76,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   AMEND_WITHOUT_HEAD: 'Amend without a HEAD commit',
   SIGNING_FAILED: 'Commit signing failed',
   STASH_CONFLICT: 'Stash conflict',
+  STASH_CHANGED: 'Stash list changed',
   CHECKOUT_BLOCKED: 'Checkout blocked',
   BRANCH_NOT_MERGED: 'Branch not merged',
   AUTH_REQUIRED: 'Authentication required',

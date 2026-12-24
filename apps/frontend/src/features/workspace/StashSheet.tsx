@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type { StashEntry } from '@mangostudio/shared/git';
 import { ArchiveRestore, Copy, Trash2, X } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
@@ -15,7 +16,7 @@ import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { DialogCodeBlock } from './components/DialogBlocks';
 import { IconButton } from './components/IconButton';
@@ -64,24 +65,29 @@ export function StashSheet({
     }
   };
 
-  const restore = async (mode: 'pop' | 'apply', index: number) => {
+  const stashErrorMessage = (error: unknown) =>
+    isStashChanged(error) ? labels.changedError : resolveApiErrorMessage(error, labels.actionError);
+
+  const restore = async (mode: 'pop' | 'apply', hash: string) => {
     try {
-      if (mode === 'pop') await popMutation.mutateAsync({ index });
-      else await applyMutation.mutateAsync({ index });
+      if (mode === 'pop') await popMutation.mutateAsync({ hash });
+      else await applyMutation.mutateAsync({ hash });
       toast(mode === 'pop' ? labels.popSuccess : labels.applySuccess, 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      toast(stashErrorMessage(error), 'error');
     }
   };
 
   const confirmDrop = async () => {
     if (!dropRequest) return;
     try {
-      await dropMutation.mutateAsync({ index: dropRequest.index });
+      await dropMutation.mutateAsync({ hash: dropRequest.hash });
       setDropRequest(null);
       toast(labels.dropSuccess, 'success');
     } catch (error) {
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      // The entry this dialog describes cannot be dropped any more.
+      if (isStashChanged(error)) setDropRequest(null);
+      toast(stashErrorMessage(error), 'error');
     }
   };
 
@@ -128,7 +134,7 @@ export function StashSheet({
         ) : !stashesQuery.data ? null : stashesQuery.data.stashes.length ? (
           <RowList>
             {stashesQuery.data.stashes.map((stash) => (
-              <li key={stash.index} className="space-y-2 p-3">
+              <li key={`${stash.hash}:${stash.index}`} className="space-y-2 p-3">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium text-fg">{stash.message}</p>
                   {stash.branch ? (
@@ -141,14 +147,14 @@ export function StashSheet({
                     text={labels.apply}
                     icon={<Copy size={ICON_SM} />}
                     disabled={pending}
-                    onClick={() => void restore('apply', stash.index)}
+                    onClick={() => void restore('apply', stash.hash)}
                   />
                   <StashAction
                     label={formatMessage(labels.popLabel, { message: stash.message })}
                     text={labels.pop}
                     icon={<ArchiveRestore size={ICON_SM} />}
                     disabled={pending}
-                    onClick={() => void restore('pop', stash.index)}
+                    onClick={() => void restore('pop', stash.hash)}
                   />
                   <StashAction
                     label={formatMessage(labels.dropLabel, { message: stash.message })}
@@ -182,6 +188,10 @@ export function StashSheet({
       ) : null}
     </>
   );
+}
+
+function isStashChanged(error: unknown): boolean {
+  return error instanceof ApiError && error.code === ERROR_CODES.STASH_CHANGED;
 }
 
 function StashAction({

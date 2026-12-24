@@ -161,6 +161,8 @@ function useSeedTrackedQueries(spies: {
   });
 }
 
+const STASH_HASH = 'a'.repeat(40);
+
 describe('Git write hooks', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -297,7 +299,7 @@ describe('Git write hooks', () => {
 
   it('loads the chat-scoped stash list through Eden', async () => {
     mockStashes.mockResolvedValue({
-      data: { stashes: [{ index: 0, message: 'Saved work', branch: 'main' }] },
+      data: { stashes: [{ hash: STASH_HASH, index: 0, message: 'Saved work', branch: 'main' }] },
       error: null,
     });
 
@@ -306,7 +308,7 @@ describe('Git write hooks', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockStashes).toHaveBeenCalledWith({ query: { chatId: 'chat-2' } });
     expect(result.current.data?.stashes).toEqual([
-      { index: 0, message: 'Saved work', branch: 'main' },
+      { hash: STASH_HASH, index: 0, message: 'Saved work', branch: 'main' },
     ]);
   });
 
@@ -321,12 +323,33 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ index: 2 });
+      await result.current.mutateAsync({ hash: STASH_HASH });
     });
 
-    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', index: 2 });
+    expect(mockStashApply).toHaveBeenCalledWith({ chatId: 'chat-1', hash: STASH_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(refetchState).toHaveBeenCalledTimes(1));
+  });
+
+  it('reloads the stash list when the entry an action names is gone', async () => {
+    mockStashDrop.mockResolvedValue({
+      data: null,
+      error: { status: 409, value: { error: 'Stash is gone.', code: 'STASH_CHANGED' } },
+    });
+    const refetchStashes = jest.fn().mockResolvedValue({ stashes: [] });
+
+    const { result } = renderHook(() => {
+      useSeedTrackedQueries({ stashes: refetchStashes });
+      return useStashDrop('chat-1');
+    });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ hash: STASH_HASH })).rejects.toMatchObject({
+        code: 'STASH_CHANGED',
+      });
+    });
+
+    await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
   });
 
   it('drops a stash without invalidating the worktree state', async () => {
@@ -340,10 +363,10 @@ describe('Git write hooks', () => {
     });
 
     await act(async () => {
-      await result.current.mutateAsync({ index: 0 });
+      await result.current.mutateAsync({ hash: STASH_HASH });
     });
 
-    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', index: 0 });
+    expect(mockStashDrop).toHaveBeenCalledWith({ chatId: 'chat-1', hash: STASH_HASH });
     await waitFor(() => expect(refetchStashes).toHaveBeenCalledTimes(1));
     // The stack changed, the checkout did not.
     expect(refetchState).not.toHaveBeenCalled();

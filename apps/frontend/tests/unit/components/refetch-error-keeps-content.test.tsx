@@ -215,7 +215,9 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
       clean: false,
     },
   },
-  '/api/git/stashes': { stashes: [{ index: 0, message: 'wip: rail width', branch: 'main' }] },
+  '/api/git/stashes': {
+    stashes: [{ hash: 'a'.repeat(40), index: 0, message: 'wip: rail width', branch: 'main' }],
+  },
   '/api/git/diff': {
     path: 'src/a.ts',
     diff: '--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@ marker\n-old\n+new\n',
