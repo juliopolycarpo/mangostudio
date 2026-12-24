@@ -44,18 +44,18 @@ export class LibraryCache {
   private readonly scans = new Map<string, ScanEntry>();
 
   getOrComputeInstanceHash(
-    path: string,
+    key: string,
     fingerprint: string,
     force: boolean,
     compute: () => Promise<CachedInstanceHash>
   ): Promise<CachedInstanceHash> {
-    const cached = this.instanceHashes.get(path);
+    const cached = this.instanceHashes.get(key);
     if (!force && cached?.fingerprint === fingerprint) return cached.value;
 
     const value = compute();
-    setBounded(this.instanceHashes, path, { fingerprint, value }, MAX_INSTANCE_HASH_ENTRIES);
+    setBounded(this.instanceHashes, key, { fingerprint, value }, MAX_INSTANCE_HASH_ENTRIES);
     void value.catch(() => {
-      if (this.instanceHashes.get(path)?.value === value) this.instanceHashes.delete(path);
+      if (this.instanceHashes.get(key)?.value === value) this.instanceHashes.delete(key);
     });
     return value;
   }
