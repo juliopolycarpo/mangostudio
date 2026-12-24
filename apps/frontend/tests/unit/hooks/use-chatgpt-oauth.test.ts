@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { en } from '@mangostudio/shared/i18n';
 
 import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook, waitFor } from '../../support/harness/render';
+import { advanceTimersByTimeAsync } from '../../support/harness/timers';
 
 const mockStartChatGptOAuth = jest.fn();
 const mockGetChatGptOAuthStatus = jest.fn();
@@ -108,5 +109,99 @@ describe('useChatGptOAuth', () => {
     unmount();
 
     expect(mockCancelChatGptOAuth).toHaveBeenCalledWith('session-cleanup');
+  });
+
+  it('cancels a session whose start request resolves after the dialog closed', async () => {
+    const popup = makePopup();
+    let answerStart: (session: unknown) => void = () => undefined;
+    mockStartChatGptOAuth.mockReturnValue(
+      new Promise((resolve) => {
+        answerStart = resolve;
+      })
+    );
+
+    const { result, unmount } = renderHook(() =>
+      useChatGptOAuth({ messages: en.settings.connectors, onSuccess: jest.fn() })
+    );
+    let started: Promise<void> | undefined;
+    act(() => {
+      started = result.current.start({ name: 'ChatGPT Plus', popup });
+    });
+    unmount();
+    expect(mockCancelChatGptOAuth).not.toHaveBeenCalled();
+
+    answerStart({
+      sessionId: 'session-late',
+      authorizeUrl: 'https://chatgpt.example/authorize',
+      expiresAt: Date.now() + 60_000,
+    });
+    await started;
+
+    expect(mockCancelChatGptOAuth.mock.calls).toEqual([['session-late']]);
+    expect(popup.close).toHaveBeenCalled();
+    expect(popup.location.href).toBe('');
+  });
+
+  describe('when a status poll fails', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function startWaiting(onSuccess = jest.fn()) {
+      mockStartChatGptOAuth.mockResolvedValue({
+        sessionId: 'session-1',
+        authorizeUrl: 'https://chatgpt.example/authorize',
+        expiresAt: Date.now() + 5_000,
+      });
+      const hook = renderHook(() =>
+        useChatGptOAuth({ messages: en.settings.connectors, onSuccess })
+      );
+      await act(async () => {
+        await hook.result.current.start({ name: 'ChatGPT Plus', popup: makePopup() });
+      });
+      return hook;
+    }
+
+    it.each([
+      ['network failure', new TypeError('Failed to fetch')],
+      ['server error', new ApiError({ error: 'Database is locked.', code: 'INTERNAL' })],
+    ])('keeps waiting through a %s and completes', async (_case, failure) => {
+      const onSuccess = jest.fn();
+      mockGetChatGptOAuthStatus.mockRejectedValueOnce(failure);
+      mockGetChatGptOAuthStatus.mockResolvedValue({
+        status: 'completed',
+        connectorId: 'connector-1',
+      });
+      const { result } = await startWaiting(onSuccess);
+      expect(result.current.phase).toBe('waiting');
+
+      await advanceTimersByTimeAsync(2_000);
+      expect(result.current.phase).toBe('completed');
+      expect(onSuccess).toHaveBeenCalledWith('connector-1');
+    });
+
+    it('stops waiting once the session has expired', async () => {
+      mockGetChatGptOAuthStatus.mockRejectedValue(new TypeError('Failed to fetch'));
+      const { result } = await startWaiting();
+      expect(result.current.phase).toBe('waiting');
+
+      await advanceTimersByTimeAsync(6_000);
+      expect(result.current.phase).toBe('expired');
+      expect(result.current.error).toBe(en.settings.connectors.chatgptExpiredError);
+    });
+
+    it('fails at once when the hub no longer knows the session', async () => {
+      mockGetChatGptOAuthStatus.mockRejectedValue(
+        new ApiError({ error: 'Connector not found.', code: 'NOT_FOUND' })
+      );
+      const { result } = await startWaiting();
+
+      expect(result.current.phase).toBe('failed');
+      expect(result.current.error).toBe('Connector not found.');
+    });
   });
 });
