@@ -1995,10 +1995,9 @@ Every `Bun.spawn`/`Bun.spawnSync` and every `node:child_process`
 with the command, the pid and elapsed time, and a second line when the child
 exits. A child that logs a spawn and no exit is one that outlived the run.
 
-`bun test` on 1.4.2 exposes no current-test API — not `expect.getState()`, not a
-hook argument — so events carry elapsed time rather than a test name. Interleaved
-with the reporter's `(pass)`/`(fail)` lines that still places a spawn between two
-named tests.
+Each line names the test that was running when it was printed
+(`expect.getState().currentTestName`), or `outside a test` for a spawn at load time
+or in a `beforeAll`. An exit can land in a later test than its spawn; match the pid.
 
 The wrappers live in `apps/api/tests/support/setup/spawn-diagnostics.ts` and are
 installed by that workspace's preload only, so this is an api-lane instrument.
