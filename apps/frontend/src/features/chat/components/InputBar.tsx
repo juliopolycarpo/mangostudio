@@ -35,7 +35,7 @@ import { useSlashCommands } from '../hooks/use-slash-commands';
 import { availableBuiltIns, resolveModelChoice } from '../lib/built-in-commands';
 import { CHAT_COLUMN_CLASS } from '../lib/chat-column';
 import { COMPOSER_ACCENT_PROPERTY, composerAccent } from '../lib/composer-accent';
-import { onComposerFocusRequest } from '../lib/composer-draft-store';
+import { getComposerDraft, onComposerFocusRequest } from '../lib/composer-draft-store';
 import {
   applySlashCompletion,
   matchSlashCommands,
@@ -215,7 +215,11 @@ export function InputBar({
     (!externalDescriptor ||
       !externalAgentSelectable(externalDescriptor) ||
       externalUnavailableReason === 'disclosure-required');
-  const cannotSubmit = submitDisabled || externalRunnerBlocked;
+  // A file still on its way would miss this message and go out with the next one.
+  // Steering is unaffected: it sends text only and leaves the files for later.
+  const uploadHoldsSend = uploads.uploading.length > 0;
+  const uploadHoldId = useId();
+  const cannotSubmit = submitDisabled || externalRunnerBlocked || uploadHoldsSend;
 
   /**
    * Whether *this* runner ever accepts a correction mid-turn, independent of
@@ -461,7 +465,10 @@ export function InputBar({
 
   const handleInsertPrompt = (text: string) => {
     if (!text) return;
-    setPrompt(prompt.trim() ? `${prompt}\n\n${text}` : text);
+    // Read now, not from the render that started the request: the user can type
+    // while the prompt loads.
+    const draft = getComposerDraft(chatId);
+    setPrompt(draft.trim() ? `${draft}\n\n${text}` : text);
   };
 
   /**
@@ -540,7 +547,9 @@ export function InputBar({
     setPrompt(recalled);
   };
 
+  // Dragged text is left to the browser, which inserts it where it is dropped.
   const handleDrop = (event: DragEvent<HTMLFormElement>) => {
+    if (!carriesFiles(event)) return;
     event.preventDefault();
     setDragging(false);
     uploads.upload(Array.from(event.dataTransfer.files));
@@ -610,12 +619,18 @@ export function InputBar({
                 </span>
               </div>
             ))}
+            {uploadHoldsSend && (
+              <span id={uploadHoldId} className="self-center text-xs text-fg-subtle">
+                {t.chat.input.sendWaitsForUpload}
+              </span>
+            )}
           </div>
         )}
 
         <form
           onSubmit={handleSubmit}
           onDragOver={(event) => {
+            if (!carriesFiles(event)) return;
             event.preventDefault();
             setDragging(true);
           }}
@@ -711,6 +726,7 @@ export function InputBar({
                 uploads.upload(files);
               }}
               disabled={inputDisabled}
+              aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
               style={{ maxHeight: `${TEXTAREA_MAX_HEIGHT_PX}px` }}
               // No outline of its own: the shell's border is the focus indicator
               // (`.composer-shell:focus-within`), in the runner's colour.
@@ -740,7 +756,7 @@ export function InputBar({
                 chatId={chatId}
                 disabled={disabled}
                 onInsertPrompt={handleInsertPrompt}
-                onAttachments={handleAttachments}
+                onAttach={uploads.attach}
               />
               {/* MangoStudio's own tool settings, and the image tool they gate, do
                   not apply to a turn a vendor CLI runs (the line under the frame
@@ -807,6 +823,7 @@ export function InputBar({
                   type="submit"
                   size="sm"
                   disabled={disabled || cannotSubmit || !prompt.trim()}
+                  aria-describedby={uploadHoldsSend ? uploadHoldId : undefined}
                   className="shrink-0"
                 >
                   <span className="hidden sm:inline">{t.chat.input.send}</span>
@@ -855,6 +872,11 @@ export function InputBar({
       </div>
     </footer>
   );
+}
+
+/** Whether a drag holds files. A drag of selected text or a link does not. */
+function carriesFiles(event: DragEvent): boolean {
+  return event.dataTransfer.types.includes('Files');
 }
 
 /**

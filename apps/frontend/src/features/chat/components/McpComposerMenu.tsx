@@ -43,7 +43,8 @@ interface McpComposerMenuProps {
   chatId: string | null;
   disabled?: boolean;
   onInsertPrompt: (text: string) => void;
-  onAttachments: (attachments: ChatAttachment[]) => void;
+  /** Takes the read itself, not its result, so the composer can hold a send until it ends. */
+  onAttach: (name: string, work: Promise<ChatAttachment[]>) => Promise<void>;
 }
 
 interface ArgumentFormState {
@@ -55,7 +56,7 @@ export function McpComposerMenu({
   chatId,
   disabled,
   onInsertPrompt,
-  onAttachments,
+  onAttach,
 }: McpComposerMenuProps) {
   const { t } = useI18n();
   const labels = t.chat.input;
@@ -103,8 +104,10 @@ export function McpComposerMenu({
     setBusy(true);
     setErrorText(null);
     try {
-      const response = await readMcpResource(serverId, { uri, chatId });
-      onAttachments(response.attachments ?? []);
+      await onAttach(
+        uri,
+        readMcpResource(serverId, { uri, chatId }).then((response) => response.attachments ?? [])
+      );
       setOpen(false);
     } catch (error) {
       setErrorText(resolveApiErrorMessage(error, labels.mcpAttachFailed));

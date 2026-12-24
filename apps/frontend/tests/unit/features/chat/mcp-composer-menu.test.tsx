@@ -39,7 +39,7 @@ const scenario = installFetchScenario();
 
 function renderMenu() {
   return render(
-    <McpComposerMenu chatId="chat-1" onInsertPrompt={jest.fn()} onAttachments={jest.fn()} />
+    <McpComposerMenu chatId="chat-1" onInsertPrompt={jest.fn()} onAttach={jest.fn()} />
   );
 }
 

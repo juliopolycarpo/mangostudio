@@ -102,9 +102,7 @@ const CASES: readonly Case[] = [
     name: 'the MCP menu',
     mount: () => {
       scenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
-      render(
-        <McpComposerMenu chatId="chat-1" onInsertPrompt={jest.fn()} onAttachments={jest.fn()} />
-      );
+      render(<McpComposerMenu chatId="chat-1" onInsertPrompt={jest.fn()} onAttach={jest.fn()} />);
       return screen.getByRole('button', { name: 'MCP' });
     },
     panel: () => screen.queryByText('MCP prompts and resources'),

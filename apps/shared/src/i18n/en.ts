@@ -105,6 +105,7 @@ export const messages: CoreMessages = {
       environmentUpdateFailed: 'The execution environment could not be changed.',
       dropHint: 'Drop to attach',
       attachUploading: 'Uploading {name}…',
+      sendWaitsForUpload: 'You can send once the upload finishes.',
       attachFailed: 'Could not attach {name}.',
       attachNeedsChat: 'Open a chat before attaching files.',
       showControls: 'Show chat controls',
