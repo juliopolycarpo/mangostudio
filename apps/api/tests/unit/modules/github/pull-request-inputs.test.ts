@@ -107,7 +107,9 @@ describe('current branch', () => {
     runtime.install();
 
     await expect(readCurrentBranch(SOURCE)).resolves.toBe('feat/panel');
-    expect(runtime.gitArgs).toEqual([['branch', '--show-current']]);
+    expect(runtime.gitArgs).toEqual([
+      ['-c', 'log.showSignature=false', 'branch', '--show-current'],
+    ]);
   });
 
   it('refuses a detached HEAD, which has no branch to open a pull request from', async () => {
