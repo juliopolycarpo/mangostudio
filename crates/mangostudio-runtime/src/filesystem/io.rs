@@ -722,6 +722,25 @@ pub(super) fn delete_current(
     delete_current_with_hook(policy, path, sha256, &NATIVE_NO_REPLACE, |_| {})
 }
 
+/// [`delete_current`] for a caller that needs the file to be there: one that is
+/// gone is refused with `notFound: true`. Returns the permissions the file had,
+/// for [`recreate`].
+pub(super) fn delete_holding(
+    policy: &CompiledPolicy,
+    path: &Path,
+    sha256: &str,
+) -> Result<fs::Permissions, RemoteError> {
+    with_parent(policy, path, MissingParent::Refuse, |dir, leaf| {
+        let permissions = dir
+            .open_with(leaf, &read_nofollow_options())
+            .and_then(|file| file.into_std().metadata())
+            .map_err(delete_error)?
+            .permissions();
+        remove_holding(dir, leaf, path, sha256, &NATIVE_NO_REPLACE, |_| {})?;
+        Ok(permissions)
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RemovalHookPhase {
     Hashed,
@@ -989,6 +1008,26 @@ pub(super) fn create_new(
     path: &Path,
     bytes: &[u8],
 ) -> Result<f64, RemoteError> {
+    create(policy, path, bytes, None)
+}
+
+/// [`create_new`] for a file that was deleted, with the permissions it had. The
+/// content is not readable under other permissions in between.
+pub(super) fn recreate(
+    policy: &CompiledPolicy,
+    path: &Path,
+    bytes: &[u8],
+    permissions: fs::Permissions,
+) -> Result<f64, RemoteError> {
+    create(policy, path, bytes, Some(permissions))
+}
+
+fn create(
+    policy: &CompiledPolicy,
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<fs::Permissions>,
+) -> Result<f64, RemoteError> {
     with_write_parent(policy, path, |dir, leaf| {
         // The publication decides; this only saves writing a temporary.
         if dir.symlink_metadata(leaf).is_ok() {
@@ -996,7 +1035,7 @@ pub(super) fn create_new(
         }
         let replacement = Replacement {
             bytes: Payload::Bytes(bytes),
-            mode: None,
+            mode,
             destination: Destination::Absent(&NATIVE_NO_REPLACE),
             // Nobody could save over the name before it was published, and a
             // save right after that is not a failed create, policy or not.
@@ -1195,6 +1234,13 @@ fn inspect_destination_bound_after_metadata(
     after_metadata: impl FnOnce(),
 ) -> Result<Option<fs::Permissions>, RemoteError> {
     parent.with_parent(|dir, leaf| inspect_destination_in(dir, leaf, path, after_metadata))
+}
+
+/// Refuses a file that a replacement would refuse as not writable, so a caller
+/// with several files finds out before it changes the first one.
+pub(super) fn assert_writable(policy: &CompiledPolicy, path: &Path) -> Result<(), RemoteError> {
+    capability::verified_parent(policy, path, false)?
+        .with_parent(|dir, leaf| inspect_destination_in(dir, leaf, path, || {}).map(drop))
 }
 
 fn mode_allows_writing(permissions: &fs::Permissions) -> bool {
@@ -4586,6 +4632,32 @@ mod tests {
                 directory.is_dir(),
                 "{label} policy: the directory must survive"
             );
+        }
+    }
+
+    #[test]
+    fn a_file_deleted_by_content_can_be_recreated_with_its_permissions() {
+        let root = scratch_dir("fs-io-delete-holding");
+        let path = root.join("file");
+        fs::write(&path, b"before").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        for (_, policy) in write_policies(&root) {
+            let error = delete_holding(&policy, &path, &sha256_hex(b"other"))
+                .expect_err("other content stays");
+            assert!(is_destination_conflict(&error), "received {error:?}");
+            let permissions = delete_holding(&policy, &path, &sha256_hex(b"before")).unwrap();
+            let error = delete_holding(&policy, &path, &sha256_hex(b"before"))
+                .expect_err("a file that is gone is refused");
+            assert!(is_not_found(&error), "received {error:?}");
+
+            recreate(&policy, &path, b"before", permissions.clone()).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"before");
+            assert_eq!(fs::metadata(&path).unwrap().permissions(), permissions);
+            assert_writable(&policy, &path).unwrap();
         }
     }
 

@@ -275,36 +275,72 @@ fn commit_revalidated_with_hook(
     )?;
     after_final_policy_check();
 
+    let mut journal = Vec::new();
+    let committed = commit_steps(&policy, planned, &mut journal)
+        .map_err(|cause| roll_back(&policy, journal, &cause))?;
+    Ok(outcomes(
+        service,
+        params,
+        planned,
+        revalidated_mtimes,
+        &committed.writes,
+        &committed.move_hashes,
+    ))
+}
+
+/// What the commit learned about each operation, by its index.
+struct Committed {
+    writes: Vec<Option<f64>>,
+    move_hashes: Vec<Option<String>>,
+}
+
+/// The changes a commit made, oldest first, each with the call that undoes it.
+/// Undoing compares content first, so a file somebody saved since is kept.
+type Journal<'a> = Vec<(&'a PlannedOperation, Undo<'a>)>;
+type Undo<'a> = Box<dyn FnOnce() -> Result<(), RemoteError> + 'a>;
+
+fn commit_steps<'a>(
+    policy: &'a CompiledPolicy,
+    planned: &'a [PlannedOperation],
+    journal: &mut Journal<'a>,
+) -> Result<Committed, RemoteError> {
     let mut writes = vec![None; planned.len()];
     let mut move_hashes = vec![None; planned.len()];
-    let mut changed_paths = Vec::new();
     for (index, operation) in planned.iter().enumerate() {
-        let result = match operation {
+        let (written, undo): (_, Undo<'a>) = match operation {
             PlannedOperation::Add {
                 resolved_path,
                 content,
                 ..
-            } => io::create_new(&policy, resolved_path, content.as_bytes()),
+            } => (
+                io::create_new(policy, resolved_path, content.as_bytes()),
+                Box::new(|| {
+                    io::delete_current(policy, resolved_path, &io::sha256_hex(content.as_bytes()))
+                }),
+            ),
             PlannedOperation::Update {
                 resolved_path,
                 source,
                 content,
                 has_content_changes: true,
                 ..
-            } => io::write_atomic_if_unchanged(&policy, resolved_path, source, content.as_bytes()),
+            } => (
+                io::write_atomic_if_unchanged(policy, resolved_path, source, content.as_bytes()),
+                Box::new(|| {
+                    let written = io::sha256_hex(content.as_bytes());
+                    let current = io::CurrentContent::Sha256(&written);
+                    io::restore(policy, resolved_path, io::Payload::Bytes(source), current)
+                        .map(drop)
+                }),
+            ),
             PlannedOperation::Delete { .. }
             | PlannedOperation::Update {
                 has_content_changes: false,
                 ..
             } => continue,
         };
-        match result {
-            Ok(mtime_ms) => {
-                writes[index] = Some(mtime_ms);
-                changed_paths.push(operation.primary_path().to_path_buf());
-            }
-            Err(error) => return Err(commit_error(&changed_paths, error)),
-        }
+        writes[index] = Some(written.map_err(|error| note_uncertain(journal, operation, error))?);
+        journal.push((operation, undo));
     }
     for (index, operation) in planned.iter().enumerate() {
         let PlannedOperation::Update {
@@ -317,51 +353,90 @@ fn commit_revalidated_with_hook(
         };
         // The move returns the destination hash it verified, so the
         // destination is not read a second time.
-        let hash = match io::move_no_overwrite(&policy, resolved_path, destination) {
-            Ok(hash) => hash,
-            Err(error) => {
-                record_uncertain_move_paths(&mut changed_paths, resolved_path, destination, &error);
-                return Err(commit_error(&changed_paths, error));
-            }
-        };
-        changed_paths.push(resolved_path.clone());
-        changed_paths.push(destination.clone());
-        move_hashes[index] = Some(hash);
+        let hash = io::move_no_overwrite(policy, resolved_path, destination)
+            .map_err(|error| note_uncertain(journal, operation, error))?;
+        move_hashes[index] = Some(hash.clone());
+        let undo = move || io::move_current(policy, destination, resolved_path, &hash).map(drop);
+        journal.push((operation, Box::new(undo)));
     }
     for operation in planned {
-        let PlannedOperation::Delete { resolved_path, .. } = operation else {
+        let PlannedOperation::Delete {
+            resolved_path,
+            source,
+            ..
+        } = operation
+        else {
             continue;
         };
-        if let Err(error) = io::delete_file(&policy, resolved_path) {
-            let error = if io::detail_flag(&error, "notFound") == Some(true) {
-                super::freshness::stale_file_error(resolved_path)
-            } else {
-                error
-            };
-            return Err(commit_error(&changed_paths, error));
-        }
-        changed_paths.push(resolved_path.clone());
+        let permissions = io::delete_holding(policy, resolved_path, &io::sha256_hex(source))
+            .map_err(|error| {
+                if io::is_not_found(&error) || io::is_destination_conflict(&error) {
+                    super::freshness::stale_file_error(resolved_path)
+                } else {
+                    note_uncertain(journal, operation, error)
+                }
+            })?;
+        let undo = move || io::recreate(policy, resolved_path, source, permissions).map(drop);
+        journal.push((operation, Box::new(undo)));
     }
-    Ok(outcomes(
-        service,
-        params,
-        planned,
-        revalidated_mtimes,
-        &writes,
-        &move_hashes,
-    ))
+    Ok(Committed {
+        writes,
+        move_hashes,
+    })
 }
 
-fn record_uncertain_move_paths(
-    changed_paths: &mut Vec<PathBuf>,
-    source: &Path,
-    destination: &Path,
-    error: &RemoteError,
-) {
-    if io::detail_flag(error, "pathsMayHaveChanged") == Some(true) {
-        changed_paths.push(source.to_path_buf());
-        changed_paths.push(destination.to_path_buf());
+/// Records a step that failed and may still have changed its files. Nobody
+/// knows how to undo it, but [`roll_back`] then looks at what it left.
+fn note_uncertain<'a>(
+    journal: &mut Journal<'a>,
+    operation: &'a PlannedOperation,
+    error: RemoteError,
+) -> RemoteError {
+    if io::detail_flag(&error, "pathsMayHaveChanged") == Some(true) {
+        journal.push((operation, Box::new(|| Ok(()))));
     }
+    error
+}
+
+/// Undoes what a failed commit changed, newest first, and returns the error for
+/// the whole patch.
+///
+/// The files are read again instead of trusting each undo, so the error names
+/// exactly the files that are not back to what they were.
+fn roll_back(policy: &CompiledPolicy, journal: Journal<'_>, cause: &RemoteError) -> RemoteError {
+    let mut touched = Vec::new();
+    let mut refusals = Vec::new();
+    for (operation, undo) in journal.into_iter().rev() {
+        touched.push(operation);
+        if let Err(error) = undo() {
+            refusals.push(error.message);
+        }
+    }
+    let mut changed: Vec<&Path> = Vec::new();
+    for (path, before) in touched.into_iter().flat_map(PlannedOperation::before) {
+        let current = io::hash_file_if_present_cancellable(policy, path, &CancellationToken::new());
+        let restored = current.is_ok_and(|current| current == before.map(io::sha256_hex));
+        if !restored && !changed.contains(&path) {
+            changed.push(path);
+        }
+    }
+    if changed.is_empty() {
+        return io::path_error(format!(
+            "Patch commit failed and none of its changes were kept. Cause: {}",
+            cause.message
+        ));
+    }
+    let paths = changed
+        .iter()
+        .map(|path| format!("\"{}\"", path.display()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    refusals.insert(0, format!("Cause: {}", cause.message));
+    io::path_error(format!(
+        "Patch commit failed and could not undo its changes to {paths}. Inspect these files before retrying. {}",
+        refusals.join(" Undo: ")
+    ))
+    .with_detail("changedPaths", json!(changed))
 }
 
 /// Proves under the path locks that every operation still applies as planned.
@@ -412,13 +487,21 @@ fn revalidate_operations(
                         cancel,
                     )
                     .and_then(|policy| {
-                        read_patch_target(
+                        let observed = read_patch_target(
                             service,
                             &policy,
                             &params.mutation.chat_id,
                             resolved_path,
                             cancel,
-                        )
+                        )?;
+                        if let PlannedOperation::Update {
+                            has_content_changes: true,
+                            ..
+                        } = operation
+                        {
+                            io::assert_writable(&policy, resolved_path)?;
+                        }
+                        Ok(observed)
                     });
                 checked.and_then(|observed| {
                     if observed.bytes != *source {
@@ -755,41 +838,36 @@ fn operation_failures(mut failures: Vec<(String, RemoteError)>) -> RemoteError {
     ))
 }
 
-fn commit_error(changed_paths: &[PathBuf], cause: RemoteError) -> RemoteError {
-    let mut unique = Vec::new();
-    for path in changed_paths {
-        if !unique.contains(path) {
-            unique.push(path.clone());
-        }
-    }
-    let changed = if unique.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " Paths already modified: {}.",
-            unique
-                .iter()
-                .map(|path| format!("\"{}\"", path.display()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    let mut error = io::path_error(format!(
-        "Patch commit failed.{changed} Inspect any listed paths before retrying. Cause: {}",
-        cause.message
-    ));
-    if !unique.is_empty() {
-        error = error.with_detail("changedPaths", json!(unique));
-    }
-    error
-}
-
 impl PlannedOperation {
     fn primary_path(&self) -> &Path {
         match self {
             Self::Add { resolved_path, .. }
             | Self::Delete { resolved_path, .. }
             | Self::Update { resolved_path, .. } => resolved_path,
+        }
+    }
+
+    /// The paths of the operation with the content each had before it, `None`
+    /// for a path that had none.
+    fn before(&self) -> Vec<(&Path, Option<&[u8]>)> {
+        match self {
+            Self::Add { resolved_path, .. } => vec![(resolved_path, None)],
+            Self::Delete {
+                resolved_path,
+                source,
+                ..
+            } => vec![(resolved_path, Some(source))],
+            Self::Update {
+                resolved_path,
+                resolved_move_to,
+                source,
+                ..
+            } => {
+                let destination = resolved_move_to.iter().map(|path| (path.as_path(), None));
+                std::iter::once((resolved_path.as_path(), Some(source.as_slice())))
+                    .chain(destination)
+                    .collect()
+            }
         }
     }
 }
@@ -1185,6 +1263,186 @@ mod tests {
         );
     }
 
+    fn assert_no_paths_left_changed(error: &RemoteError) {
+        let left = error.details.as_ref().and_then(|it| it.get("changedPaths"));
+        assert_eq!(left, None, "expected a full rollback: {}", error.message);
+    }
+
+    /// Every file below `root` with its content, to compare a whole tree.
+    fn files_below(root: &Path) -> Vec<(PathBuf, String)> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files.extend(files_below(&path));
+            } else {
+                files.push((path.clone(), fs::read_to_string(&path).unwrap()));
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// A patch that updates, adds, updates and moves, and deletes two files,
+    /// in a directory of its own.
+    fn patch_of_every_kind(service: &Service, root: &Path) -> ApplyPatchParams {
+        fs::create_dir(root).unwrap();
+        for name in ["update", "move", "delete", "delete-last"] {
+            let path = root.join(name);
+            fs::write(&path, format!("{name} before\n")).unwrap();
+            mark_read(service, &path);
+        }
+        let hunks = |name: &str| {
+            json!([{"lines":[
+                {"type":"delete","content":format!("{name} before"),"ending":"\n"},
+                {"type":"add","content":format!("{name} after"),"ending":"\n"}
+            ]}])
+        };
+        params(json!({
+            "chatId":"chat", "captureSnapshot":true,
+            "operations":[
+                {"type":"update","inputPath":"update","resolvedPath":root.join("update"),"hunks":hunks("update")},
+                {"type":"add","inputPath":"add","resolvedPath":root.join("add"),"content":"add after\n"},
+                {"type":"update","inputPath":"move","resolvedPath":root.join("move"),
+                    "moveTo":"moved","resolvedMoveTo":root.join("moved"),"hunks":hunks("move")},
+                {"type":"delete","inputPath":"delete","resolvedPath":root.join("delete")},
+                {"type":"delete","inputPath":"delete-last","resolvedPath":root.join("delete-last")}
+            ]
+        }))
+    }
+
+    #[test]
+    fn a_patch_that_fails_in_its_last_step_leaves_every_file_as_it_was() {
+        let (home, service) = fixture();
+        let root = home.join("project");
+        let parameters = patch_of_every_kind(&service, &root);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            for name in ["update", "move", "delete"] {
+                fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o750)).unwrap();
+            }
+        }
+        let cancel = CancellationToken::new();
+        let planned = plan_operations(&service, &parameters, &cancel).unwrap();
+        let revalidated = revalidate_operations(&service, &parameters, &planned, &cancel).unwrap();
+        let mut expected = files_below(&root);
+        expected
+            .iter_mut()
+            .find(|(path, _)| path.ends_with("delete-last"))
+            .unwrap()
+            .1 = "saved by an editor\n".to_owned();
+        let save_last_file =
+            || fs::write(root.join("delete-last"), "saved by an editor\n").unwrap();
+
+        let result = commit_revalidated_with_hook(
+            &service,
+            &parameters,
+            &planned,
+            &revalidated,
+            &cancel,
+            save_last_file,
+        );
+
+        assert_eq!(
+            files_below(&root),
+            expected,
+            "expected the failed patch to leave every file as it was"
+        );
+        let error = result.expect_err("a file that changed is not deleted");
+        assert_no_paths_left_changed(&error);
+        assert!(
+            error
+                .message
+                .contains("changed on disk since it was last read"),
+            "expected the refused deletion as the cause | received: {}",
+            error.message
+        );
+        #[cfg(unix)]
+        for name in ["update", "move", "delete"] {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(root.join(name)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode, 0o750,
+                "expected \"{name}\" to keep mode 750, received {mode:o}"
+            );
+        }
+        // The files are what the chat read, so the patch can be sent again.
+        mark_read(&service, &root.join("delete-last"));
+        let planned = plan_operations(&service, &parameters, &cancel).unwrap();
+        commit_operations(&service, &parameters, &planned, &cancel).unwrap();
+        let names: Vec<_> = files_below(&root);
+        assert_eq!(names.len(), 3, "received {names:?}");
+    }
+
+    #[test]
+    fn a_rollback_keeps_what_was_saved_meanwhile_and_names_those_files() {
+        let (home, service) = fixture();
+        let root = home.join("project");
+        let parameters = patch_of_every_kind(&service, &root);
+        let planned = plan_operations(&service, &parameters, &CancellationToken::new()).unwrap();
+        let policy = PathPolicy::default().compile().unwrap();
+        let mut journal = Vec::new();
+        commit_steps(&policy, &planned, &mut journal).unwrap();
+        for name in ["update", "add", "moved", "delete"] {
+            fs::write(root.join(name), "saved by an editor\n").unwrap();
+        }
+
+        let error = roll_back(&policy, journal, &io::path_error("the disk is full"));
+
+        let contents: Vec<_> = files_below(&root)
+            .into_iter()
+            .map(|(path, content)| (path.file_name().unwrap().to_owned(), content))
+            .collect();
+        let saved = "saved by an editor\n".to_owned();
+        assert_eq!(
+            contents,
+            [
+                ("add".into(), saved.clone()),
+                ("delete".into(), saved.clone()),
+                ("delete-last".into(), "delete-last before\n".to_owned()),
+                ("moved".into(), saved.clone()),
+                ("update".into(), saved),
+            ],
+            "expected every save kept and the untouched deletion undone"
+        );
+        let expected = ["delete", "move", "moved", "add", "update"].map(|name| root.join(name));
+        assert_eq!(
+            error.details.as_ref().unwrap()["changedPaths"],
+            json!(expected),
+            "received: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("Cause: the disk is full"),
+            "received: {}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn a_failed_step_is_named_only_when_it_left_a_change() {
+        let (home, service) = fixture();
+        let root = home.join("project");
+        let parameters = patch_of_every_kind(&service, &root);
+        let planned = plan_operations(&service, &parameters, &CancellationToken::new()).unwrap();
+        let policy = PathPolicy::default().compile().unwrap();
+        let uncertain = |operation| {
+            let error = io::path_error("half done").with_detail("pathsMayHaveChanged", true);
+            let mut journal = Vec::new();
+            let cause = note_uncertain(&mut journal, operation, error);
+            roll_back(&policy, journal, &cause)
+        };
+
+        let moved = planned.iter().find(|it| operation_paths(it).len() == 2);
+        assert_no_paths_left_changed(&uncertain(moved.unwrap()));
+        fs::copy(root.join("move"), root.join("moved")).unwrap();
+        assert_eq!(
+            uncertain(moved.unwrap()).details.unwrap()["changedPaths"],
+            json!([root.join("moved")])
+        );
+    }
+
     #[test]
     fn move_snapshot_uses_the_committed_destination_hash() {
         let (home, service) = fixture();
@@ -1216,7 +1474,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_both_move_paths_when_a_later_move_fails() {
+    fn an_earlier_move_is_undone_when_a_later_move_fails() {
         let (home, service) = fixture();
         let first = home.join("first.txt");
         let first_to = home.join("first-to.txt");
@@ -1239,23 +1497,10 @@ mod tests {
         fs::write(&second_to, "external\n").unwrap();
         let error =
             commit_revalidated(&service, &parameters, &planned, &revalidated, &cancel).unwrap_err();
-        assert_eq!(
-            error.details.unwrap()["changedPaths"],
-            json!([first, first_to])
-        );
-        assert!(!first.exists());
-        assert_eq!(fs::read_to_string(first_to).unwrap(), "one\n");
+        assert_no_paths_left_changed(&error);
+        assert_eq!(fs::read_to_string(first).unwrap(), "one\n");
+        assert!(!first_to.exists());
         assert_eq!(fs::read_to_string(second).unwrap(), "two\n");
-    }
-
-    #[test]
-    fn reports_both_move_paths_when_publication_may_have_partially_failed() {
-        let source = PathBuf::from("source.txt");
-        let destination = PathBuf::from("destination.txt");
-        let error = io::path_error("partial move").with_detail("pathsMayHaveChanged", true);
-        let mut changed_paths = Vec::new();
-        record_uncertain_move_paths(&mut changed_paths, &source, &destination, &error);
-        assert_eq!(changed_paths, vec![source, destination]);
     }
 
     #[test]
@@ -1284,17 +1529,14 @@ mod tests {
 
         assert_eq!(error.details.as_ref().unwrap()["kind"], "path_access");
         assert!(error.message.contains("file changed after revalidation"));
-        assert_eq!(
-            error.details.as_ref().unwrap()["changedPaths"],
-            json!([first])
-        );
-        assert_eq!(fs::read_to_string(&first).unwrap(), "first\n");
+        assert_no_paths_left_changed(&error);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one\n");
         assert_eq!(fs::read_to_string(&second).unwrap(), "external\n");
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn reports_paths_already_changed_when_a_later_commit_write_fails() {
+    async fn refuses_a_read_only_file_before_the_first_write() {
         use std::os::unix::fs::PermissionsExt;
 
         let (home, service) = fixture();
@@ -1315,12 +1557,15 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(error.details.as_ref().unwrap()["kind"], "path_access");
         assert_eq!(
-            error.details.as_ref().unwrap()["changedPaths"],
-            json!([first])
+            error.message,
+            format!(
+                "Patch could not be applied:\n- Update \"second.txt\": Cannot write \"{}\": the file is not writable.",
+                second.display()
+            )
         );
-        assert_eq!(fs::read_to_string(&first).unwrap(), "first\n");
+        assert_eq!(error.details.as_ref().unwrap()["kind"], "path_access");
+        assert_eq!(fs::read_to_string(&first).unwrap(), "one\n");
         assert_eq!(fs::read_to_string(&second).unwrap(), "two\n");
     }
 
