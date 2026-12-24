@@ -1,5 +1,10 @@
 import { describe, expect, it, jest } from 'bun:test';
 
+import {
+  type AgentProfile,
+  parseAgentMarkdown,
+  serializeAgentMarkdown,
+} from '@mangostudio/shared/agents';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -7,7 +12,15 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { chatCapabilitiesQueryOptions } from '../../../src/features/chat/hooks/use-chat-capabilities';
 import { AgentSettingsPage } from '../../../src/features/settings/agents/components/AgentSettingsPage';
 import { AgentToolPicker } from '../../../src/features/settings/agents/components/AgentToolPicker';
-import { act, fireEvent, render, screen, waitFor, within } from '../../support/harness/render';
+import {
+  act,
+  fireEvent,
+  flushAsyncRender,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '../../support/harness/render';
 import { chooseOption } from '../../support/harness/select';
 import { installFetchScenario } from '../../support/mocks/create-fetch-scenario';
 
@@ -455,6 +468,60 @@ describe('AgentSettingsPage unsaved work', () => {
     expect(prompt().value, 'prompt being typed while the save finished').toBe(
       'Research first. Then write.'
     );
+  });
+
+  /** What the hub answers for `edits`: the profile as its file reads back. */
+  function storedResearcher(edits: Partial<AgentProfile>): AgentProfile {
+    const profile = { ...AGENTS_RESPONSE.agents[2], ...edits } as AgentProfile;
+    return parseAgentMarkdown(serializeAgentMarkdown(profile), {
+      id: 'user:researcher',
+      path: AGENTS_RESPONSE.agents[2]?.source.path,
+    });
+  }
+
+  function serveSavedResearcher(stored: AgentProfile) {
+    fetchScenario.respondWithJson('PUT', '/api/settings/agents/user%3Aresearcher', {
+      body: stored,
+    });
+    fetchScenario.respondWithJson('GET', '/api/settings/agents', {
+      body: { agents: [...AGENTS_RESPONSE.agents.slice(0, 2), stored] },
+    });
+  }
+
+  it('counts a saved agent as saved when the hub trimmed its text, and leaves the text alone', async () => {
+    const user = await openPage();
+    await user.click(screen.getByRole('radio', { name: /researcher/i }));
+    await user.type(prompt(), ' Then write.{Enter}');
+    serveSavedResearcher(storedResearcher({ systemPrompt: prompt().value }));
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Agent saved');
+    await flushAsyncRender();
+
+    expect(prompt().value).toBe('Research first. Then write.\n');
+    await user.click(screen.getByRole('radio', { name: /default/i }));
+    expect(
+      screen.queryByRole('dialog', { name: 'Discard changes?' }),
+      '(leaving a saved agent): expected no question about unsaved work'
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps what was typed during the save, and still counts it as unsaved', async () => {
+    const user = await openPage();
+    await user.click(screen.getByRole('radio', { name: /researcher/i }));
+    await user.type(prompt(), '{Enter}');
+    serveSavedResearcher(storedResearcher({ systemPrompt: prompt().value }));
+    const release = holdResponse('PUT', '/api/settings/agents/user%3Aresearcher');
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.type(prompt(), 'Then write.');
+    release();
+    await screen.findByText('Agent saved');
+    await flushAsyncRender();
+
+    expect(prompt().value).toBe('Research first.\nThen write.');
+    await user.click(screen.getByRole('radio', { name: /default/i }));
+    expect(screen.getByRole('dialog', { name: 'Discard changes?' })).toBeInTheDocument();
   });
 
   describe('in raw Markdown', () => {
