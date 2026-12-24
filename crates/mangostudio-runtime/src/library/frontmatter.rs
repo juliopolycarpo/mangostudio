@@ -2,10 +2,12 @@
 //! `parseMarkdownFrontmatter`, limited to the frontmatter half (the body is
 //! never read by a scan).
 //!
-//! The parser is a deliberately tiny YAML subset — scalars, inline arrays,
-//! block arrays — and its quirks are part of the wire: a scalar that
-//! `Number()` accepts becomes a number, so `name: 1e3` titles a resource
-//! `1000`. Every rule below mirrors a line of the TypeScript original.
+//! The parser is a deliberately tiny YAML subset — scalars, block scalars,
+//! inline arrays, block arrays — and its quirks are part of the wire: a scalar
+//! that `Number()` accepts becomes a number, so `name: 1e3` titles a resource
+//! `1000`. Every rule below mirrors a line of the TypeScript original, and
+//! `tests/fixtures/library-markdown/frontmatter-cases.json` is the case table
+//! both hosts replay.
 
 use std::collections::HashMap;
 
@@ -72,7 +74,9 @@ pub(crate) fn parse_frontmatter(markdown: &str) -> HashMap<String, FrontmatterVa
 fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
     let mut frontmatter = HashMap::new();
     let mut array_key: Option<String> = None;
-    for line in lines {
+    let mut index = 0;
+    while let Some(line) = lines.get(index) {
+        index += 1;
         let trimmed = js_trim(line);
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
@@ -102,9 +106,118 @@ fn parse_lines(lines: &[&str]) -> HashMap<String, FrontmatterValue> {
             array_key = Some(key.to_string());
             continue;
         }
+        if let Some(header) = BlockScalarHeader::parse(raw) {
+            let parent_indent = leading_spaces(line);
+            let block = &lines[index..];
+            let length = block
+                .iter()
+                .position(|line| !is_blank(line) && leading_spaces(line) <= parent_indent)
+                .unwrap_or(block.len());
+            let text = header.read(&block[..length], parent_indent);
+            frontmatter.insert(key.to_string(), FrontmatterValue::Text(text));
+            index += length;
+            continue;
+        }
         frontmatter.insert(key.to_string(), parse_scalar(raw));
     }
     frontmatter
+}
+
+/// What follows `|` or `>` on the line that opens a block scalar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BlockScalarHeader {
+    folded: bool,
+    /// `-` strips the final line breaks, `+` keeps them all, `None` keeps one.
+    chomping: Option<char>,
+    indentation: Option<usize>,
+}
+
+impl BlockScalarHeader {
+    /// `BLOCK_SCALAR_HEADER`: at most one chomping and one indentation
+    /// indicator, in either order. Text after them other than a comment makes
+    /// the value a plain scalar, as `> 5 files` is.
+    fn parse(raw: &str) -> Option<Self> {
+        let (indicators, comment) = raw.split_once(['\t', ' ']).unwrap_or((raw, "#"));
+        if !comment.trim_start_matches(['\t', ' ']).starts_with('#') {
+            return None;
+        }
+        let mut characters = indicators.chars();
+        let mut header = Self {
+            folded: match characters.next()? {
+                '>' => true,
+                '|' => false,
+                _ => return None,
+            },
+            chomping: None,
+            indentation: None,
+        };
+        for character in characters {
+            match character {
+                '+' | '-' if header.chomping.is_none() => header.chomping = Some(character),
+                '1'..='9' if header.indentation.is_none() => {
+                    header.indentation = character.to_digit(10).map(|digit| digit as usize);
+                }
+                _ => return None,
+            }
+        }
+        Some(header)
+    }
+
+    /// `readBlockScalar`: folding and chomping as YAML 1.2 section 8.1 defines
+    /// them.
+    fn read(self, lines: &[&str], parent_indent: usize) -> String {
+        // Without an indicator the first line with text sets the indentation.
+        let indent = self.indentation.map_or_else(
+            || {
+                lines
+                    .iter()
+                    .find(|line| !is_blank(line))
+                    .map_or(usize::MAX, |line| leading_spaces(line))
+            },
+            |indentation| parent_indent + indentation,
+        );
+        let mut text = String::new();
+        let mut has_text = false;
+        let mut empty_lines = 0;
+        let mut previous_keeps_breaks = false;
+        for line in lines {
+            let content = &line[indent.min(leading_spaces(line))..];
+            if content.is_empty() {
+                empty_lines += 1;
+                continue;
+            }
+            // Folding joins two lines unless either is indented further than
+            // the block.
+            let keeps_breaks = !self.folded || content.starts_with(['\t', ' ']);
+            if has_text && !keeps_breaks && !previous_keeps_breaks {
+                if empty_lines == 0 {
+                    text.push(' ');
+                }
+                text.push_str(&"\n".repeat(empty_lines));
+            } else {
+                text.push_str(&"\n".repeat(empty_lines + usize::from(has_text)));
+            }
+            text.push_str(content);
+            has_text = true;
+            empty_lines = 0;
+            previous_keeps_breaks = keeps_breaks;
+        }
+        let final_breaks = match self.chomping {
+            Some('-') => 0,
+            Some(_) => empty_lines + usize::from(has_text),
+            None => usize::from(has_text),
+        };
+        text.push_str(&"\n".repeat(final_breaks));
+        text
+    }
+}
+
+fn leading_spaces(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn is_blank(line: &str) -> bool {
+    leading_spaces(line) == line.len()
 }
 
 fn parse_scalar(raw: &str) -> FrontmatterValue {
@@ -158,36 +271,36 @@ mod tests {
         assert_eq!(unquote("\"a'"), "\"a'");
     }
 
-    /// The same table as `apps/shared/tests/unit/markdown-frontmatter.test.ts`.
     #[test]
-    fn double_quoted_scalars_are_unescaped_like_json_parse() {
-        for (raw, expected) in [
-            (r#""say \"hi\"""#, r#"say "hi""#),
-            (r#""a\\b""#, r"a\b"),
-            (r#""one\ntwo\tthree""#, "one\ntwo\tthree"),
-            (
-                r#""key: value # not a comment""#,
-                "key: value # not a comment",
-            ),
-            (r#""caf\u00e9 \ud83e\udd6d""#, "café 🥭"),
-            (r#""café 🥭""#, "café 🥭"),
-            (r#""C:\Users\me""#, r"C:\Users\me"),
-            (r#""yes" and "no""#, r#"yes" and "no"#),
-            (r#""ends with \""#, r"ends with \"),
-            (r"'a\nb'", r"a\nb"),
-            (r"a\nb", r"a\nb"),
-        ] {
-            let parsed = parse_frontmatter(&format!("---\nvalue: {raw}\nitems:\n  - {raw}\n---\n"));
+    fn frontmatter_cases_parse_as_the_shared_table_says() {
+        let table: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/library-markdown/frontmatter-cases.json"
+        ))
+        .expect("the shared frontmatter case table is JSON");
+        for case in table["cases"].as_array().expect("cases is an array") {
+            let name = case["name"].as_str().expect("every case has a name");
+            let document = case["document"].as_str().expect("every case has one");
+            let received: serde_json::Value = parse_frontmatter(document)
+                .into_iter()
+                .map(|(key, value)| (key, as_json(value)))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
             assert_eq!(
-                parsed.get("value"),
-                Some(&FrontmatterValue::Text(expected.into())),
-                "value: {raw}"
+                received, case["frontmatter"],
+                "{name}: {document:?} | expected {} | received {received}",
+                case["frontmatter"]
             );
-            assert_eq!(
-                parsed.get("items"),
-                Some(&FrontmatterValue::Array(vec![expected.into()])),
-                "- {raw}"
-            );
+        }
+    }
+
+    fn as_json(value: FrontmatterValue) -> serde_json::Value {
+        match value {
+            FrontmatterValue::Text(text) => text.into(),
+            // The table writes whole numbers without a fraction, as JavaScript does.
+            FrontmatterValue::Number(number) if number.fract() == 0.0 => (number as i64).into(),
+            FrontmatterValue::Number(number) => number.into(),
+            FrontmatterValue::Bool(value) => value.into(),
+            FrontmatterValue::Array(items) => items.into(),
         }
     }
 

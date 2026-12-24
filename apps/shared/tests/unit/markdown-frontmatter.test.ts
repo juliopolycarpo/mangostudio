@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-import { parseMarkdownFrontmatter } from '../../src/markdown';
+import { type MarkdownFrontmatter, parseMarkdownFrontmatter } from '../../src/markdown';
+
+/** The case table the Rust runtime replays in `src/library/frontmatter.rs`. */
+const CASES_PATH = join(
+  import.meta.dir,
+  '../../../../crates/mangostudio-runtime/tests/fixtures/library-markdown/frontmatter-cases.json'
+);
+
+interface FrontmatterCase {
+  readonly name: string;
+  readonly document: string;
+  readonly frontmatter: MarkdownFrontmatter;
+}
+
+const { cases } = JSON.parse(readFileSync(CASES_PATH, 'utf8')) as {
+  readonly cases: ReadonlyArray<FrontmatterCase>;
+};
 
 describe('parseMarkdownFrontmatter', () => {
   it('splits frontmatter and body', () => {
@@ -41,26 +59,8 @@ describe('parseMarkdownFrontmatter', () => {
     expect(frontmatter).toEqual({ inline: ['a', 'b', 'c'], block: ['one', 'two'] });
   });
 
-  // crates/mangostudio-runtime/src/library/frontmatter.rs has the same table.
-  it.each([
-    [String.raw`"say \"hi\""`, 'say "hi"'],
-    [String.raw`"a\\b"`, String.raw`a\b`],
-    [String.raw`"one\ntwo\tthree"`, 'one\ntwo\tthree'],
-    ['"key: value # not a comment"', 'key: value # not a comment'],
-    [String.raw`"caf\u00e9 \ud83e\udd6d"`, 'café 🥭'],
-    ['"café 🥭"', 'café 🥭'],
-    // Not a valid escaped string, so the text between the quotes stays as written.
-    [String.raw`"C:\Users\me"`, String.raw`C:\Users\me`],
-    ['"yes" and "no"', 'yes" and "no'],
-    ['"ends with \\"', 'ends with \\'],
-    // Single quotes and bare text have no escapes.
-    [String.raw`'a\nb'`, String.raw`a\nb`],
-    [String.raw`a\nb`, String.raw`a\nb`],
-  ])('reads the scalar %s', (raw, expected) => {
-    const { frontmatter } = parseMarkdownFrontmatter(
-      `---\nvalue: ${raw}\nitems:\n  - ${raw}\n---\n`
-    );
-    expect(frontmatter).toEqual({ value: expected, items: [expected] });
+  it.each(cases)('$name', ({ document, frontmatter }) => {
+    expect(parseMarkdownFrontmatter(document).frontmatter).toEqual(frontmatter);
   });
 
   it('skips blank lines, comments, and keyless lines', () => {

@@ -37,7 +37,8 @@ Rules enforced by discovery (`apps/api/src/modules/skills/application/skill-disc
 - The slug matches `^[a-z0-9]+(?:-[a-z0-9]+)*$`, at most 64 characters.
 - Frontmatter `name` **must equal** the directory slug.
 - Frontmatter `description` must be a non-empty string; it is what the model sees when
-  deciding whether to load the skill.
+  deciding whether to load the skill. It may be a block scalar (`description: >` or `|`, with
+  the indented text on the lines below).
 - `SKILL.md` must be a regular file no larger than 256 KiB.
 
 A skill that violates any rule is still listed (so the Settings UI can show why) but is
