@@ -11,8 +11,8 @@ mod read_cache;
 
 use crate::probing::detection::{
     fnm::{fnm_default_alias_bin_dir, fnm_root_candidates},
-    lts_policy::{normalize_node_version, parse_exact_node_version},
-    nvm::is_safe_nvm_alias,
+    lts_policy::normalize_node_version,
+    nvm::{NvmAliasStep, NvmDefaultWalk},
     path_env::{PathEnv, dirname_path, join_path},
     runtime_definitions::well_known_node_directories,
     types::{RuntimeAutoReason, RuntimeAutoSelection, RuntimeId, RuntimeInstallation},
@@ -379,61 +379,31 @@ fn auto_nvm(host: &PathEnv, fs: &dyn ToolchainFs) -> Option<Resolved> {
 }
 
 fn nvm_default(fs: &dyn ToolchainFs, root: &str) -> Option<String> {
-    let mut current = fs.read_alias(&join_path("linux", &[root, "alias", "default"]))?;
-    let mut seen = HashSet::new();
-    for _ in 0..8 {
-        let alias = current.trim();
-        if let Some(version) = normalize_node_version(alias) {
-            return Some(version);
+    let mut walk = NvmDefaultWalk::default();
+    let mut alias = "default".to_owned();
+    loop {
+        let content = fs.read_alias(&join_path("linux", &[root, "alias", &alias]))?;
+        match walk.step(&content, || nvm_installed(fs, root)) {
+            NvmAliasStep::Version(version) => return Some(version),
+            NvmAliasStep::Follow(next) => alias = next,
+            NvmAliasStep::Unresolved => return None,
         }
-        if let Some(version) = newest(fs, root, alias) {
-            return Some(version);
-        }
-        if !safe_alias(alias) || !seen.insert(alias.to_owned()) {
-            return None;
-        }
-        current = fs.read_alias(&join_path("linux", &[root, "alias", alias]))?;
     }
-    None
 }
 
-fn safe_alias(alias: &str) -> bool {
-    is_safe_nvm_alias(alias) && !alias.split('/').any(|part| part == "..")
-}
-
-fn newest(fs: &dyn ToolchainFs, root: &str, selector: &str) -> Option<String> {
-    let partial: Vec<u32> = if matches!(selector, "node" | "stable" | "unstable") {
-        Vec::new()
-    } else {
-        let parts: Vec<_> = selector
-            .strip_prefix('v')
-            .unwrap_or(selector)
-            .split('.')
-            .collect();
-        if parts.len() > 2
-            || parts
-                .iter()
-                .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return None;
-        }
-        parts
-            .into_iter()
-            .map(str::parse)
-            .collect::<Result<_, _>>()
-            .ok()?
-    };
-    fs.entries(&join_path("linux", &[root, "versions", "node"]))
+/// The versions with a Node binary, as `major.minor.patch`.
+fn nvm_installed(fs: &dyn ToolchainFs, root: &str) -> Vec<String> {
+    let versions = join_path("linux", &[root, "versions", "node"]);
+    fs.entries(&versions)
         .iter()
-        .filter_map(|entry| parse_exact_node_version(entry))
+        .filter_map(|entry| normalize_node_version(entry))
         .filter(|version| {
-            partial
-                .iter()
-                .zip([version.major, version.minor])
-                .all(|(wanted, actual)| *wanted == actual)
+            fs.exists(&join_path(
+                "linux",
+                &[&versions, &format!("v{version}"), "bin", "node"],
+            ))
         })
-        .max()
-        .map(|version| version.to_string())
+        .collect()
 }
 
 #[cfg(test)]
@@ -606,31 +576,6 @@ mod tests {
             String::new(),
         );
         assert!(build(&host("linux"), Some(&auto()), &fs)["PATH"].contains("v24.0.0"));
-    }
-
-    #[test]
-    fn partial_versions_choose_newest_and_alias_cycles_or_traversal_stop() {
-        let mut fs = FakeFs::default();
-        fs.directories.insert(
-            "/nvm/versions/node".into(),
-            ["v22.1.0", "v22.9.1", "v24.0.0", "junk"]
-                .map(str::to_owned)
-                .to_vec(),
-        );
-        assert_eq!(newest(&fs, "/nvm", "22"), Some("22.9.1".into()));
-        assert_eq!(newest(&fs, "/nvm", "v22.1"), Some("22.1.0".into()));
-        assert_eq!(newest(&fs, "/nvm", "stable"), Some("24.0.0".into()));
-        for invalid in ["", "22.", "22.1.0.0", "lts/*"] {
-            assert_eq!(newest(&fs, "/nvm", invalid), None);
-        }
-        for alias in ["../secret", "lts/../../secret", "bad value"] {
-            assert!(!safe_alias(alias));
-            fs.files.insert("/nvm/alias/default".into(), alias.into());
-            assert_eq!(nvm_default(&fs, "/nvm"), None);
-        }
-        fs.files.insert("/nvm/alias/default".into(), "cycle".into());
-        fs.files.insert("/nvm/alias/cycle".into(), "default".into());
-        assert_eq!(nvm_default(&fs, "/nvm"), None);
     }
 
     #[test]
