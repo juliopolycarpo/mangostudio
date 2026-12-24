@@ -37,7 +37,13 @@ export function TerminalIndexPage() {
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as EnvironmentScopeSearch;
   const environmentId = search.environmentId ?? LOCAL_ENVIRONMENT_ID;
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // By machine, because the machine is in the URL: Back and Forward change it without
+  // going through this page, and an open request can answer after it changed. A shell
+  // drawn under another machine's name would run commands in the wrong place.
+  const [openIds, setOpenIds] = useState<Readonly<Record<string, string | null>>>({});
+  const activeId = openIds[environmentId] ?? null;
+  const showSession = (id: string | null) =>
+    setOpenIds((current) => ({ ...current, [environmentId]: id }));
   const [closingId, setClosingId] = useState<string | null>(null);
 
   const {
@@ -69,14 +75,16 @@ export function TerminalIndexPage() {
     closeMutation.mutate(id, {
       onSuccess: () => {
         setClosingId(null);
-        setActiveId((current) => (current === id ? null : current));
+        setOpenIds((current) =>
+          current[environmentId] === id ? { ...current, [environmentId]: null } : current
+        );
       },
       onError: () => toast(t.terminal.closeFailed, 'error'),
     });
   }
 
   function changeEnvironment(nextEnvironmentId: string): void {
-    setActiveId(null);
+    setOpenIds({});
     setClosingId(null);
     void navigate({
       to: '/terminal',
@@ -91,7 +99,7 @@ export function TerminalIndexPage() {
     openMutation.mutate(
       { environmentId },
       {
-        onSuccess: (session) => setActiveId(session.id),
+        onSuccess: (session) => showSession(session.id),
         onError: (error) => toast(openFailureMessage(t, error), 'error'),
       }
     );
@@ -182,7 +190,7 @@ export function TerminalIndexPage() {
                       type="button"
                       variant="subtle"
                       size="sm"
-                      onClick={() => setActiveId(open ? null : session.id)}
+                      onClick={() => showSession(open ? null : session.id)}
                     >
                       {open ? t.terminal.page.hide : t.terminal.page.openHere}
                     </Button>
