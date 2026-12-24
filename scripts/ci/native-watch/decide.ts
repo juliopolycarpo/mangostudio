@@ -25,6 +25,11 @@ export const WATCHES = {
     title: 'randomized-order tests',
     subject: 'nightly randomized-order run',
   },
+  'protocol-fuzz': {
+    marker: 'protocol-fuzz-watch',
+    title: 'protocol fuzzing',
+    subject: 'nightly protocol fuzz run',
+  },
 } as const;
 
 export type WatchName = keyof typeof WATCHES;

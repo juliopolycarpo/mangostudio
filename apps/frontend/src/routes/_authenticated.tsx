@@ -207,7 +207,7 @@ function AuthenticatedLayout() {
         pinnedChat={app.pinnedChat}
         currentChatId={app.currentChatId}
         onSelectChat={app.handleSelectChat}
-        onUpdateChatTitle={(chatId, title) => void app.updateChat(chatId, { title })}
+        onUpdateChatTitle={(chatId, title) => void app.handleRenameChat(chatId, title)}
         onDeleteChat={app.deleteChat}
         onNewChat={() => void app.handleNewChat()}
         contextCache={app.contextCache}

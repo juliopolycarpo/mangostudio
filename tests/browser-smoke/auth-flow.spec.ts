@@ -119,3 +119,43 @@ test('a second account signing up in the same tab starts from nothing of the fir
   await page.getByTestId('onboarding-skip-all').click();
   await expect(composer).toHaveValue('', { timeout: 10_000 });
 });
+
+test('an expired session reaches the login page once, and the same user keeps the draft', async ({
+  page,
+  context,
+}) => {
+  const email = `smoke-expired-${Date.now()}@test.local`;
+  await page.goto('/signup');
+  await page.locator('#name').fill('Expired User');
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill('smoke-pass-123');
+  await page.locator('form#signup-form button[type="submit"]').click();
+  await page.getByTestId('onboarding-skip-all').click({ timeout: 15_000 });
+  const composer = page.locator('textarea').first();
+  await composer.fill('not sent yet');
+
+  await context.clearCookies();
+  // Any request finds out.
+  await page.getByRole('button', { name: 'New chat' }).first().click();
+  await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
+  // The form has to stay: the page used to leave it again at once.
+  await page.locator('#email').fill(email);
+  await page.locator('#password').fill('smoke-pass-123');
+  await page.locator('form#login-form button[type="submit"]').click();
+
+  await expect(page).not.toHaveURL(/\/login/, { timeout: 10_000 });
+  await expect(composer).toHaveValue('not sent yet', { timeout: 10_000 });
+});
+
+test('the login form keeps what was typed when the window gets focus back', async ({ page }) => {
+  await page.goto('/login');
+  await page.locator('#email').fill('typed@test.local');
+
+  // What the browser reports when the user returns from another tab, such as a
+  // password manager. The auth client then reads the session again.
+  const sessionRead = page.waitForResponse('**/api/auth/get-session');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await sessionRead;
+
+  await expect(page.locator('#email')).toHaveValue('typed@test.local');
+});

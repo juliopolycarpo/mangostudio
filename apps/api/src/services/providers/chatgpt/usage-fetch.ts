@@ -105,16 +105,14 @@ export async function fetchChatGptUsage(
 }
 
 /**
- * Resolves the freshest usage snapshot for an account: the stored one when it
- * is recent, otherwise a best-effort refresh, otherwise whatever stale
- * snapshot is left.
+ * Resolves the freshest usage snapshot for an account: refreshes the endpoint
+ * data best-effort when it is stale, then returns whatever is stored.
  */
 export async function getChatGptUsage(
   bundle: ChatGptTokenBundle
 ): Promise<ChatGptUsageSnapshot | null> {
-  const cached = getChatGptUsageSnapshot(bundle.accountId);
-  if (cached && !isChatGptUsageStale(cached)) return cached;
-  return (await fetchChatGptUsage(bundle)) ?? cached;
+  if (isChatGptUsageStale(bundle.accountId)) await fetchChatGptUsage(bundle);
+  return getChatGptUsageSnapshot(bundle.accountId);
 }
 
 /**

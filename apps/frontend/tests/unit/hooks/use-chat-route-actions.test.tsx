@@ -7,6 +7,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 
 import type { Chat } from '@mangostudio/shared/chat';
+import { en } from '@mangostudio/shared/i18n';
 import { act } from '@testing-library/react';
 
 import { useChatRouteActions } from '../../../src/hooks/use-chat-route-actions';
@@ -69,6 +70,63 @@ function setup(createdId = 'chat-new') {
     holdDepthDuring,
   };
 }
+
+/** Runs an action the way its callers do: a rejection would reach nobody. */
+async function outcomeOf(action: () => Promise<unknown>): Promise<string> {
+  let outcome = 'settled';
+  await act(async () => {
+    await action().catch((error: unknown) => {
+      outcome = `rejected: ${String(error)}`;
+    });
+  });
+  return outcome;
+}
+
+describe('a request the hub refuses', () => {
+  const refuse = () => Promise.reject(new Error('refused'));
+
+  it('reports a new chat that could not be created, and does not navigate', async () => {
+    const { result, createChat, navigate } = setup();
+    createChat.mockImplementation(refuse);
+
+    expect(await outcomeOf(() => result.current.handleNewChat())).toBe('settled');
+    expect(screen.getByText(en.chat.createFailed)).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('reports a chat that could not be renamed', async () => {
+    const { result, updateChat } = setup();
+    updateChat.mockImplementation(refuse);
+
+    expect(await outcomeOf(() => result.current.handleRenameChat('chat-1', 'Plans'))).toBe(
+      'settled'
+    );
+    expect(updateChat).toHaveBeenCalledWith('chat-1', { title: 'Plans' });
+    expect(screen.getByText(en.chat.renameFailed)).toBeInTheDocument();
+  });
+
+  it('reports a model that could not be changed', async () => {
+    const { result, updateChat } = setup();
+    updateChat.mockImplementation(refuse);
+
+    expect(await outcomeOf(() => result.current.handleChangeChatModel('chat-1', 'gpt-x'))).toBe(
+      'settled'
+    );
+    expect(updateChat).toHaveBeenCalledWith('chat-1', { textModel: 'gpt-x' });
+    expect(screen.getByText(en.chat.modelChangeFailed)).toBeInTheDocument();
+  });
+
+  it('reports a chat for a folder that could not be created', async () => {
+    const { result, createChat, navigate } = setup();
+    createChat.mockImplementation(refuse);
+
+    expect(await outcomeOf(() => result.current.handleNewChatInWorkdir('/srv', 'local'))).toBe(
+      'settled'
+    );
+    expect(screen.getByText(en.chat.newChatWorkdirFailed)).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
 
 describe('handleNewChatWithRunner', () => {
   /**
@@ -171,18 +229,17 @@ describe('handleNewChatWithRunner', () => {
     expect(depthAtNavigate()).toBe(0);
   });
 
-  it('does not navigate when the chat could not be created', async () => {
+  it('reports the failure and stays put when the chat could not be created', async () => {
     const { result, createChat, updateChat, navigate } = setup();
     createChat.mockImplementation(() => Promise.reject(new Error('offline')));
 
     await act(async () => {
-      await expect(
-        result.current.handleNewChatWithRunner({ kind: 'external', targetId: 'codex' })
-      ).rejects.toThrow('offline');
+      await result.current.handleNewChatWithRunner({ kind: 'external', targetId: 'codex' });
     });
 
     expect(updateChat).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByText(en.chat.newChatRunnerFailed)).toBeInTheDocument();
   });
 
   /**

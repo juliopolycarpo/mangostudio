@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 import { getAuth, resetAuth } from '../../src/auth';
 import { loadConfigForTest } from '../../src/lib/config';
-import { trackAuthStartup } from '../support/harness/auth-startup';
+import { useAuthStartupTracking } from '../support/harness/auth-startup';
 
+const trackAuthStartup = useAuthStartupTracking();
 const VALID_AUTH_URL = 'http://localhost:3001';
 
 beforeEach(() => {

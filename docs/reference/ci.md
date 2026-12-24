@@ -548,8 +548,8 @@ run (`scripts/ci/native-platform-watch.ts gate`).
 
 ### Scheduled run tracking issues
 
-`native-bun-qualification.yml`, `nightly-distribution-health.yml` and
-`randomized-order-nightly.yml` each keep one tracking issue. After the jobs finish, the
+`native-bun-qualification.yml`, `nightly-distribution-health.yml`,
+`randomized-order-nightly.yml` and `protocol-fuzz.yml` each keep one tracking issue. After the jobs finish, the
 `report` job, the only one with `issues: write`, opens a `type: ci` issue naming the failing
 jobs and the run URL, or comments on the open one rather than opening a second, and closes it
 with a comment on the next green run. A job that reaches its timeout is reported by Actions as

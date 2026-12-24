@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 
 import { AccountGate } from './components/layout/AccountGate';
 import { StartupSpinner } from './components/layout/StartupSpinner';
+import { useFirstLoad } from './hooks/use-first-load';
 import { authClient } from './lib/auth-client';
 import { setAuthNavigate } from './lib/auth-navigate';
 import { preloadStartupLocale } from './lib/locale-dictionaries';
@@ -23,16 +24,19 @@ import '@xterm/xterm/css/xterm.css';
 // alongside the session request instead of after it.
 void preloadStartupLocale();
 
-setAuthNavigate(() => {
-  void router.navigate({ to: '/login' }).catch((error) => {
-    console.error('Failed to navigate to login:', error);
-  });
-});
+setAuthNavigate(
+  () => {
+    void router.navigate({ to: '/login' }).catch((error) => {
+      console.error('Failed to navigate to login:', error);
+    });
+  },
+  () => authClient.$store.atoms.session.get().refetch()
+);
 
 function App() {
   const { data: session, isPending } = authClient.useSession();
 
-  if (isPending) return <StartupSpinner />;
+  if (useFirstLoad(isPending)) return <StartupSpinner />;
 
   return (
     <AccountGate userId={session?.user?.id}>

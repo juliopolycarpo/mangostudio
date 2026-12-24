@@ -312,4 +312,41 @@ describe('TerminalRailPanel', () => {
       true
     );
   });
+
+  it('says a rename was refused', async () => {
+    const user = userEvent.setup();
+    mockAvailable();
+    fetchScenario.respondWithJson(
+      'GET',
+      `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`,
+      { body: { sessions: [session()] } }
+    );
+    fetchScenario.respondWithJson('PATCH', '/api/terminals/term-1', {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    await user.click(await screen.findByRole('button', { name: 'Rename terminal' }));
+    await user.type(screen.getByLabelText('Terminal name'), ' two{Enter}');
+
+    expect(await screen.findByText('Could not rename the terminal. Try again.')).toBeVisible();
+  });
+
+  it('offers a retry when the list cannot be read', async () => {
+    const user = userEvent.setup();
+    const listUrl = `/api/terminals?environmentId=${ENVIRONMENT_ID}&chatId=${CHAT_ID}`;
+    mockAvailable();
+    fetchScenario.respondWithJson('GET', listUrl, {
+      status: 500,
+      body: { error: 'Internal error', code: 'INTERNAL' },
+    });
+
+    render(<TerminalRailPanel chatId={CHAT_ID} environmentId={ENVIRONMENT_ID} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the terminals.');
+
+    fetchScenario.respondWithJson('GET', listUrl, { body: { sessions: [session()] } });
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByTestId('terminal-tab-term-1')).toHaveTextContent('Terminal 1');
+  });
 });

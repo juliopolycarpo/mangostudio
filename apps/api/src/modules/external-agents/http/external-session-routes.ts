@@ -64,6 +64,7 @@ function statusFor(code: ExternalNativeSessionRefusalCode): 400 | 403 | 409 | 50
   switch (code) {
     case 'unreachable':
     case 'resolve-failed':
+    case 'not-ready':
       return 503;
     case 'isolation-unproven':
       return 403;
@@ -83,6 +84,7 @@ function errorCodeFor(code: ExternalNativeSessionRefusalCode): string {
     case 'unreachable':
       return ERROR_CODES.ENVIRONMENT_UNAVAILABLE;
     case 'resolve-failed':
+    case 'not-ready':
       return ERROR_CODES.PROVIDER_ERROR;
     case 'isolation-unproven':
       return ERROR_CODES.PERMISSION_DENIED;

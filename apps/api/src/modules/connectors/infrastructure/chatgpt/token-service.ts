@@ -7,7 +7,7 @@
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { getConfig } from '../../../../lib/config';
-import type { upsertSecretMetadata } from '../../../../services/secret-store/metadata';
+import type { recordSecretValidation } from '../../../../services/secret-store/metadata';
 import {
   createOAuthTokenService,
   markConnectorReauthRequired,
@@ -34,7 +34,7 @@ export function markChatGptConnectorReauthRequired(
   connector: SecretMetadataRow,
   options: {
     now?: () => number;
-    upsertMetadata?: typeof upsertSecretMetadata;
+    recordValidation?: typeof recordSecretValidation;
   } = {}
 ): Promise<void> {
   return markConnectorReauthRequired(connector, CHATGPT_REAUTH_REQUIRED_CODE, options);

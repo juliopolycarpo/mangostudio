@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::sync::OnceLock;
 
+use mangostudio_runtime_core::verbatim_path::simplify_verbatim;
 use serde::Deserialize;
 
 mod read_cache;
@@ -272,8 +273,11 @@ fn resolve_selection(
 
 fn resolve(host: &PathEnv, runtime: &str, choice: &str, fs: &dyn ToolchainFs) -> Option<Resolved> {
     if choice != "auto" {
+        // A pin is the probe's canonical path, which on Windows is verbatim (`\\?\C:\...`). The
+        // `npm` and `npx` scripts do not run when PATH finds them under that spelling.
+        let win32 = simplify_verbatim(choice);
         return Some(Resolved {
-            dir: dirname_path(&host.platform, choice),
+            dir: dirname_path(&host.platform, win32.as_deref().unwrap_or(choice)),
             manager: None,
             reason: None,
         });
@@ -558,6 +562,22 @@ mod tests {
         assert_eq!(
             build(&windows, Some(&selection), &fs)["Path"],
             "C:\\node;D:\\bun;C:\\base"
+        );
+    }
+
+    /// Regression: a pin holds the probe's canonical path, `\\?\C:\...`. With that spelling on
+    /// `PATH`, `node` started but the `npm` and `npx` scripts beside it did not.
+    #[test]
+    fn a_pin_reaches_path_in_its_win32_spelling() {
+        let host = host("win32");
+        let selection = Selection {
+            node: r"\\?\C:\node\node.exe".into(),
+            bun: r"\\?\UNC\srv\tools\bun\bun.exe".into(),
+        };
+        let path = build(&host, Some(&selection), &FakeFs::default())["PATH"].clone();
+        assert_eq!(
+            path, r"C:\node;\\srv\tools\bun;/base",
+            "expected no \\\\?\\ entry on PATH | received {path}"
         );
     }
 

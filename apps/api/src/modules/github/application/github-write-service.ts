@@ -98,9 +98,7 @@ export function createGithubWriteService(
   const resolveRepo = options.resolveRepo ?? createGithubRepoResolver(client);
   const cache = options.cache ?? githubCache;
   const currentBranch = options.currentBranch ?? readCurrentBranch;
-  const pullRequestTemplate =
-    options.pullRequestTemplate ??
-    ((request: GithubWriteRequest) => readPullRequestTemplate(request, request.chatId));
+  const pullRequestTemplate = options.pullRequestTemplate ?? readPullRequestTemplate;
   const publish = options.publish ?? publishGithubWriteInvalidation;
   const requireRepoRoot = options.requireRepoRoot ?? requireRepoRootDefault;
   const withRepoMutationLock = options.withRepoMutationLock ?? withRepoMutationLockDefault;
@@ -187,7 +185,7 @@ export function createGithubWriteService(
       if (resolution.state !== 'ok') return resolution;
 
       // Two independent round trips to a runtime that may be a container or
-      // another machine — a branch read and a template file read — so they go
+      // another machine — a branch read and a template read — so they go
       // out together rather than one after the other.
       //
       // Empty is a legitimate body and still passed as `--body=`: omitting the

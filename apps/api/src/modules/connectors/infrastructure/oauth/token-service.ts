@@ -9,9 +9,8 @@
 
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
-import { upsertSecretMetadata } from '../../../../services/secret-store/metadata';
+import { recordSecretValidation } from '../../../../services/secret-store/metadata';
 import { bunSecretStore, type SecretStore } from '../../../../services/secret-store/store';
-import { parseStringArray } from '../../../../utils/json';
 import {
   type FetchLike,
   type OAuthProviderProfile,
@@ -37,7 +36,7 @@ export interface OAuthTokenServiceDeps {
   secretStore?: SecretStore;
   fetchImpl?: FetchLike;
   now?: () => number;
-  upsertMetadata?: typeof upsertSecretMetadata;
+  recordValidation?: typeof recordSecretValidation;
 }
 
 export interface OAuthTokenService<TIdentity extends object> {
@@ -62,21 +61,13 @@ export async function markConnectorReauthRequired(
   reauthErrorCode: string,
   options: {
     now?: () => number;
-    upsertMetadata?: typeof upsertSecretMetadata;
+    recordValidation?: typeof recordSecretValidation;
   } = {}
 ): Promise<void> {
   const now = options.now ?? (() => Date.now());
-  const upsertMetadata = options.upsertMetadata ?? upsertSecretMetadata;
-  const timestamp = now();
+  const recordValidation = options.recordValidation ?? recordSecretValidation;
   try {
-    await upsertMetadata({
-      ...connector,
-      configured: true,
-      updatedAt: timestamp,
-      lastValidatedAt: timestamp,
-      lastValidationError: reauthErrorCode,
-      enabledModels: parseStringArray(connector.enabledModels),
-    });
+    await recordValidation(connector.id, { validatedAt: now(), error: reauthErrorCode });
   } catch {
     // Best-effort status metadata must not mask the re-auth error itself.
   }
@@ -90,7 +81,7 @@ export function createOAuthTokenService<TIdentity extends object>(
   const secretStore = deps.secretStore ?? bunSecretStore;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => Date.now());
-  const upsertMetadata = deps.upsertMetadata ?? upsertSecretMetadata;
+  const recordValidation = deps.recordValidation ?? recordSecretValidation;
 
   const inflightRefreshes = new Map<string, Promise<OAuthTokenBundle<TIdentity>>>();
 
@@ -135,19 +126,17 @@ export function createOAuthTokenService<TIdentity extends object>(
       });
     } catch (error) {
       if (error instanceof OAuthReauthRequiredError) {
-        await markConnectorReauthRequired(connector, error.code, { now, upsertMetadata });
+        await markConnectorReauthRequired(connector, error.code, { now, recordValidation });
       }
       throw error;
     }
     await persistBundle(connector.id, rotated);
-    await upsertMetadata({
-      ...connector,
-      configured: true,
-      updatedAt: now(),
-      lastValidatedAt: now(),
-      lastValidationError: null,
-      enabledModels: parseStringArray(connector.enabledModels),
+    const connectorExists = await recordValidation(connector.id, {
+      validatedAt: now(),
+      error: null,
     });
+    // Removed during the refresh: the token just stored would outlive it.
+    if (!connectorExists) await deleteBundle(connector.id);
     return rotated;
   };
 
