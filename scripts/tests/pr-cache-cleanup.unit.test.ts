@@ -33,7 +33,7 @@ import {
   extractJobBlocks,
   extractStepBlock,
   extractStepBlocks,
-  runScriptLines,
+  runScripts,
 } from './support/workflow-blocks';
 
 const makeDir = useScratchDirs();
@@ -715,10 +715,10 @@ describe('pr-cache-cleanup workflow policy', () => {
     expect(closedJob).toMatch(/^ {10}GH_REPO: \$\{\{ github\.repository \}\}$/m);
     expect(closedJob).toMatch(/^ {10}GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$/m);
     expect(closedJob).toContain('gh cache delete --all --ref "$ref" --succeed-on-no-caches');
-    const scripts = runScriptLines(workflow);
+    const scripts = runScripts(workflow);
     expect(scripts.length, 'expected run scripts in the workflow').toBeGreaterThan(0);
-    for (const { line, text } of scripts)
-      expect(text, `${WORKFLOW}:${line}`).not.toContain(EXPRESSION_OPEN);
+    for (const { path, script } of scripts)
+      expect(script, `${WORKFLOW}: ${path}`).not.toContain(EXPRESSION_OPEN);
   });
 
   test('grants least permissions, a timeout and a per-pull-request concurrency group', () => {

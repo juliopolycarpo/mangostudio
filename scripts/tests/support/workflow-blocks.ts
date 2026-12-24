@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 
 import { escapeRegExp } from '../../lib/escape-reg-exp';
-import { scanWorkflowScalars } from './workflow-scalars';
+import { isJsonRecord } from '../../lib/script-guards';
 
 // Regex-level GitHub workflow block extraction shared by the workflow policy
 // tests. Isolating a single block keeps an assertion about one job or section
@@ -102,55 +102,44 @@ export function extractStepBlocksUsing(source: string, action: string, indent = 
   return extractStepBlocksAtIndent(source, indent).filter((step) => usesLine.test(step));
 }
 
-/** One line of a `run:` script, with its 1-based position in the file. */
-export interface RunScriptLine {
-  readonly line: number;
-  readonly text: string;
+/** One `run:` script as the runner receives it, and the path of its key, e.g. `jobs.build.steps[2].run`. */
+export interface RunScript {
+  readonly path: string;
+  readonly script: string;
 }
 
 /**
- * Every line of every `run:` script in a workflow or composite-action manifest.
+ * Every `run:` script of a workflow, a composite-action manifest, or a job or
+ * step block cut out of one. The YAML is parsed, so a quoted key, a flow mapping
+ * and a folded scalar are read like any other spelling, and a script that itself
+ * writes YAML stays one string. `defaults.run` holds a mapping, not a script,
+ * and is left out.
  *
- * Both spellings are covered, because a policy over script text is worthless if
- * it can only see one of them: the inline `run: <command>`, and the block scalar
- * (`run: |`) whose script is the indented lines that follow. A grep for `run:`
- * and an expression on the same line reads only the first, which is the minority
- * form here.
- *
- * Line-based rather than block-based on purpose: workflow job steps sit at
- * indent 6 and composite-action steps at indent 4, so a walk that must reach
- * every `run:` in the repository cannot assume either. The script ends at the
- * first non-blank line indented no deeper than the `run:` key itself — which is
- * the key's own column, not the line's, so a `- run:` step's sibling keys are
- * not mistaken for script.
- *
- * `defaults.run` is skipped, and that is a statement about the Actions schema
- * rather than a special case: it is the one place `run` names a mapping
- * (`shell:`, `working-directory:`) instead of a script, so reading its children
- * as script text would report a legal `working-directory: ${…}` as an injection.
- *
- * Script text is claimed before anything is read as a key, because inside a
- * block scalar nothing is one: a script that writes YAML — a heredoc rendering
- * a workflow, a `cat >` of an action manifest — carries its own `run:` and
- * `defaults:` lines, and reading those as structure would restart the walk
- * mid-script or close it early. Either way the rest of a real script goes
- * unread, which in a gate with no allowlist is a silent false negative.
- *
- * // Usage: runScriptLines(readText('.github/workflows/ci.yml')) // [{ line: 42, text: '          bun run check' }, …]
+ * // Usage: runScripts(readText('.github/workflows/ci.yml')) // [{ path: 'jobs.lint.steps[2].run', script: 'bun run check' }, …]
  */
-export function runScriptLines(source: string): RunScriptLine[] {
-  return scanWorkflowScalars(source, {
-    opener: /^(?<indent>\s*)(?<marker>-\s+)?(?<key>run):(?<value>.*)$/,
-    comments: 'content',
-    emptyIsBlock: true,
-    trimStyle: true,
-    inlineContinuation: true,
-    content: 'consume',
-    skipAfter: 'defaults:',
-  }).flatMap((scalar) => [
-    ...(scalar.block || scalar.value.trim() === '' ? [] : [scalar.opener]),
-    ...scalar.lines,
-  ]);
+export function runScripts(source: string): RunScript[] {
+  const found: RunScript[] = [];
+  const visit = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      for (const [index, item] of node.entries()) visit(item, `${path}[${index}]`);
+    } else if (isJsonRecord(node)) {
+      for (const [key, value] of Object.entries(node)) {
+        const child = path === '' ? key : `${path}.${key}`;
+        if (key === 'run' && typeof value === 'string') found.push({ path: child, script: value });
+        else visit(value, child);
+      }
+    }
+  };
+  visit(Bun.YAML.parse(source), '');
+  return found;
+}
+
+/** The trimmed, nonblank lines of every `run:` script in `source`. // Usage: runScriptLines(jobBlock) */
+export function runScriptLines(source: string): string[] {
+  return runScripts(source)
+    .flatMap(({ script }) => script.split('\n'))
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 /**
