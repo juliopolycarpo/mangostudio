@@ -1049,15 +1049,10 @@ record (a lazily parsed region another shard exercised). Zero-hit padding from
 those other records stays out so the denominator does not inflate. Same corpus:
 **97.86% lines against 97.86%**.
 
-What the merge cannot make exact is **function** coverage. When the reports
-carry `FN:`/`FNDA:` records the merge unions them by function identity (a
-function hit in two shards counts once), but Bun emits only the `FNF:`/`FNH:`
-totals (checked on 1.4.2 against every shard artifact of a CI run), so for its
-LCOV the union of hit functions is not recoverable; the merge reports the best
-shard's count, clamped to the total, which is a lower bound. **Function coverage
-for the sharded workspaces (api, shared) is therefore a lower bound until Bun
-emits `FN:` records.** It never sums the shards' totals, so a function is not
-double-counted. Measured on
+What the merge cannot make exact is **function** coverage. Bun writes only the
+`FNF:`/`FNH:` totals (checked on 1.5.0), not which functions ran, so the merge
+reports the best shard's count, clamped to the total. **Function coverage for
+the sharded workspaces (api, shared) is therefore a lower bound.** Measured on
 `apps/runtime` against its own unsharded run:
 
 | Shards | Lines   | Functions |
