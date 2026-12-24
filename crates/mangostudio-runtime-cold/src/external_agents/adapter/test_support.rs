@@ -127,7 +127,6 @@ pub(super) fn configuration() -> wire::Configuration {
 pub(super) fn host(cwd: std::path::PathBuf) -> port::Host {
     port::Host {
         cwd,
-        scratch: None,
         environment: Default::default(),
         runtime_version: "sdk-lifecycle-test".into(),
         cancel: CancellationToken::new(),

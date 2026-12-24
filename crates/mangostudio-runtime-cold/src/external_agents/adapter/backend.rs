@@ -173,18 +173,15 @@ impl Backend {
         Ok((cancel, sdk_cancel, context))
     }
     fn host(&self, host: Host, cancel: CancelToken) -> mango_external_agents::Result<HostContext> {
-        let mut builder = HostContext::builder()
+        HostContext::builder()
             .launcher(Arc::clone(&self.launcher))
             .cwd(host.cwd)
             .environment(EnvSource::from_pairs(host.environment))
             .client_info("mangostudio-runtime", host.runtime_version)
             .cancel(cancel)
             .limits(self.limits)
-            .outbound_buffer_bytes(ACP_OUTBOUND_BUFFER_BYTES);
-        if let Some(scratch) = host.scratch {
-            builder = builder.scratch(scratch);
-        }
-        builder.build()
+            .outbound_buffer_bytes(ACP_OUTBOUND_BUFFER_BYTES)
+            .build()
     }
 }
 

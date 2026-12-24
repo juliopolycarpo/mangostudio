@@ -16,7 +16,6 @@ use mango_protocol::error::codes;
 use mango_protocol::frame::PeerInfo;
 use mango_protocol::port::port_pair;
 use mango_protocol::session::{Session as HubSession, SessionOptions};
-use mangostudio_runtime_core::blocking::{MAX_CONCURRENT_BLOCKING_TASKS, run_blocking};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -788,7 +787,6 @@ struct Rig {
     _observer: HubSession,
     events: tokio::sync::Mutex<mango_protocol::session::EventStream>,
     workspace: String,
-    private_root: PathBuf,
     _dirs: (ScratchDir, ScratchDir),
 }
 
@@ -866,7 +864,6 @@ async fn rig(options: RigOptions) -> Rig {
     });
     let consent = StallableConsent::granted();
     let consent_read = Arc::clone(&consent);
-    let private_root = private_dir.path().join("external-agents");
     let environment_reads = Arc::new(AtomicUsize::new(0));
     let environment = {
         let reads = Arc::clone(&environment_reads);
@@ -894,7 +891,7 @@ async fn rig(options: RigOptions) -> Rig {
         executables: Arc::clone(&executables) as Arc<dyn ExecutableResolver>,
         environment: Arc::new(environment),
         consent: Arc::new(move || consent_read.read()),
-        private_root: private_root.clone(),
+        private_root: private_dir.path().join("external-agents"),
         runtime_version: String::from("0.0.0-test"),
         account_key: options.account_key,
         session_cap: options.session_cap,
@@ -916,7 +913,6 @@ async fn rig(options: RigOptions) -> Rig {
         _observer: observer,
         events,
         workspace: workspace.to_string_lossy().into_owned(),
-        private_root,
         _dirs: (workspace_dir, private_dir),
     }
 }
@@ -1326,29 +1322,9 @@ async fn the_session_cap_counts_opening_sessions() {
 }
 
 #[tokio::test]
-async fn closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch() {
+async fn closing_a_live_session_is_idempotent_and_awaited() {
     let rig = rig(RigOptions::default()).await;
     rig.open("one").await.unwrap();
-    let scratch_root = rig.private_root.join("scratch");
-    let leaves: Vec<_> = std::fs::read_dir(&scratch_root).unwrap().collect();
-    assert_eq!(
-        leaves.len(),
-        1,
-        "expected one scratch leaf while the session is live"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&scratch_root)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(
-            mode, 0o700,
-            "expected an owner-only scratch root | received: {mode:o}"
-        );
-    }
 
     let (first, second) = tokio::join!(
         rig.supervisor.close_session(
@@ -1372,11 +1348,6 @@ async fn closing_a_live_session_is_idempotent_awaited_and_removes_its_scratch() 
         "expected exactly one vendor close"
     );
     assert_eq!(rig.live_count(), 0);
-    assert_eq!(
-        std::fs::read_dir(&scratch_root).unwrap().count(),
-        0,
-        "expected the session's scratch leaf removed by the time close returned"
-    );
     rig.close("one").await;
     assert_eq!(
         rig.log.closes().len(),
@@ -1479,7 +1450,7 @@ async fn an_open_bounded_by_its_deadline_tells_the_vendor_to_stop() {
     // the shared blocking pool reaching filesystem authorization first.
     let host = rig
         .supervisor
-        .host_context(Path::new(&rig.workspace), None, None, &host_cancel)
+        .host_context(Path::new(&rig.workspace), None, &host_cancel)
         .await;
     let work = async {
         rig.supervisor
@@ -1552,16 +1523,6 @@ async fn a_vendor_that_opens_while_being_stopped_is_closed_not_leaked() {
         "expected the session the vendor opened late to be closed once"
     );
     eventually("no live session", || rig.live_count(), |live| *live == 0).await;
-    eventually(
-        "the late session's scratch removed",
-        || {
-            std::fs::read_dir(rig.private_root.join("scratch"))
-                .unwrap()
-                .count()
-        },
-        |leaves| *leaves == 0,
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -1588,13 +1549,6 @@ async fn a_child_the_sdk_could_not_clean_up_is_reaped_before_the_failure_returns
         ),
         (1, 1),
         "expected the handed-back child killed and awaited once"
-    );
-    assert_eq!(
-        std::fs::read_dir(rig.private_root.join("scratch"))
-            .unwrap()
-            .count(),
-        0,
-        "expected the failed open's scratch leaf removed"
     );
 }
 
@@ -1749,115 +1703,6 @@ async fn a_hung_consent_read_does_not_hold_up_hub_shutdown() {
     )
     .await;
     assert_eq!(rig.log.closes(), vec![CloseReason::Shutdown]);
-}
-
-/// The scratch can hold a vendor's whole working state, and removing it on an executor thread stalls
-/// every other session on a slow disk. With the blocking pool full the removal has to wait its turn.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_close_removes_the_scratch_leaf_on_the_blocking_pool() {
-    let rig = rig(RigOptions::default()).await;
-    rig.open("one").await.unwrap();
-    let leaves = || {
-        std::fs::read_dir(rig.private_root.join("scratch"))
-            .unwrap()
-            .count()
-    };
-    let mut releases = Vec::new();
-    let mut holders = Vec::new();
-    for _ in 0..MAX_CONCURRENT_BLOCKING_TASKS {
-        let (started, has_started) = tokio::sync::oneshot::channel();
-        let (release, released) = std::sync::mpsc::channel::<()>();
-        holders.push(tokio::spawn(run_blocking(move || {
-            started.send(()).unwrap();
-            let _ = released.recv();
-        })));
-        has_started.await.unwrap();
-        releases.push(release);
-    }
-
-    let supervisor = Arc::clone(&rig.supervisor);
-    let closing = tokio::spawn(async move {
-        supervisor
-            .close_session(
-                CloseParams {
-                    session_id: "one".into(),
-                },
-                CloseCause::Requested,
-            )
-            .await
-    });
-    eventually(
-        "the vendor close started",
-        || rig.log.closes(),
-        |closes| !closes.is_empty(),
-    )
-    .await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let while_full = (closing.is_finished(), leaves());
-
-    drop(releases);
-    closing.await.unwrap().unwrap();
-    for holder in holders {
-        holder.await.unwrap();
-    }
-    assert_eq!(
-        while_full,
-        (false, 1),
-        "expected (close finished, scratch leaves) while the blocking pool is full"
-    );
-    assert_eq!(
-        leaves(),
-        0,
-        "expected the leaf removed once the close returned"
-    );
-}
-
-/// A close the hub abandons mid-flight (its request is dropped) still removes the session's scratch
-/// leaf; nothing else would, and a stalled vendor close never reaches the removal after it.
-#[tokio::test]
-async fn an_abandoned_close_still_removes_the_scratch_leaf() {
-    let rig = rig(RigOptions {
-        open: OpenBehaviour::CloseStalls,
-        ..RigOptions::default()
-    })
-    .await;
-    rig.open("one").await.unwrap();
-    let leaves = || {
-        std::fs::read_dir(rig.private_root.join("scratch"))
-            .map(|entries| entries.count())
-            .unwrap_or(0)
-    };
-    assert_eq!(
-        leaves(),
-        1,
-        "expected one scratch leaf for the live session"
-    );
-    let supervisor = Arc::clone(&rig.supervisor);
-    let closing = tokio::spawn(async move {
-        supervisor
-            .close_session(
-                CloseParams {
-                    session_id: "one".into(),
-                },
-                CloseCause::Requested,
-            )
-            .await
-    });
-    eventually(
-        "the vendor close started",
-        || rig.log.closes(),
-        |closes| !closes.is_empty(),
-    )
-    .await;
-
-    closing.abort();
-
-    eventually(
-        "the abandoned close removed the scratch leaf",
-        leaves,
-        |count| *count == 0,
-    )
-    .await;
 }
 
 /// Scheduling drift the SDK's own timers add before a failed close hands its cleanup to the
@@ -2459,26 +2304,6 @@ async fn an_open_stopped_before_it_launched_never_reaches_the_vendor() {
         ),
         (0, 0),
         "expected (vendor opens, executable lookups) = (0, 0) after a stop before launch"
-    );
-    let scratch = rig.private_root.join("scratch");
-    assert!(
-        !scratch.exists() || std::fs::read_dir(&scratch).unwrap().count() == 0,
-        "expected no scratch created for an open stopped before launch"
-    );
-}
-
-#[tokio::test]
-async fn each_open_gets_its_own_scratch_leaf_even_for_one_session_id() {
-    let rig = rig(RigOptions::default()).await;
-    let first = rig.supervisor.session_scratch("same").await.unwrap().keep();
-    let second = rig.supervisor.session_scratch("same").await.unwrap().keep();
-    assert_ne!(
-        first, second,
-        "expected distinct leaves for two opens of one id"
-    );
-    assert!(
-        first.is_dir() && second.is_dir(),
-        "expected creating the second leaf to leave the first in place"
     );
 }
 

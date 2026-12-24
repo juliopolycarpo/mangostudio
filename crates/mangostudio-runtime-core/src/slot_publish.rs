@@ -403,6 +403,9 @@ pub fn prune_slot_versions(
             let _ = fs::remove_dir_all(path);
         }
     }
+    // Runtimes up to 0.1.1 gave each agent session a directory in here that nothing read, and left
+    // it behind when they were killed.
+    let _ = fs::remove_dir_all(slot_dir.join("external-agents").join("scratch"));
     Ok(())
 }
 
@@ -700,19 +703,27 @@ mod prune_tests {
             publish_slot_binary(&dir, version, &source).unwrap();
         }
         fs::create_dir_all(dir.join("external-agents/probe")).unwrap();
+        fs::create_dir_all(dir.join("external-agents/scratch/s-0011-22")).unwrap();
 
         prune_slot_versions(&dir, "1.0.0", None).unwrap();
 
-        let left =
-            ["external-agents/probe", "1.0.0", "0.9.0"].map(|name| (name, dir.join(name).exists()));
+        let left = [
+            "external-agents/probe",
+            "external-agents/scratch",
+            "1.0.0",
+            "0.9.0",
+        ]
+        .map(|name| (name, dir.join(name).exists()));
         assert_eq!(
             left,
             [
                 ("external-agents/probe", true),
+                ("external-agents/scratch", false),
                 ("1.0.0", true),
                 ("0.9.0", false)
             ],
-            "expected only the unused version pruned | received the left (directory, present) list"
+            "expected the unused version and an older runtime's session directories pruned | \
+             received the left (directory, present) list"
         );
     }
 }

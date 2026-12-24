@@ -1,5 +1,5 @@
 //! Owns every external-agent session this runtime hosts: admission, the
-//! aggregate cap, private scratch, consent revocation and awaited cleanup.
+//! aggregate cap, consent revocation and awaited cleanup.
 //!
 //! Vendor protocols are the SDK's; this module decides who may
 //! open what, holds what was opened, and proves it gone.
@@ -9,7 +9,7 @@
 //! | What | Owned by | Ends when |
 //! | --- | --- | --- |
 //! | An opening | its [`Slot::Opening`] entry and the task in [`Supervisor::tasks`] | the open settles; a result nobody will register is closed by that same task |
-//! | A live session | its [`Slot::Live`] entry | [`Supervisor::close_session`] awaits the vendor close and removes the scratch |
+//! | A live session | its [`Slot::Live`] entry | [`Supervisor::close_session`] awaits the vendor close |
 //! | The consent watcher | [`Supervisor::tasks`] | the hub session closes, after every session is closed |
 //!
 //! Every spawned task is tracked. When the hub session ends, the watcher
@@ -55,7 +55,6 @@ use mangostudio_runtime_contract::errors::{
 };
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::consent::read::{ConsentRead, ConsentReader};
-use mangostudio_runtime_core::hex::hex;
 use mangostudio_runtime_core::ports::audit::lock;
 use mangostudio_runtime_core::tool_argument::tool_argument;
 
@@ -142,7 +141,7 @@ pub(crate) struct Ports {
     /// A fresh `externalAgents` consent read.
     pub consent: ConsentProbe,
     /// A private, runtime-owned directory. Probes run with it as their
-    /// working directory; each session gets a scratch leaf beneath it.
+    /// working directory.
     pub private_root: PathBuf,
     /// This runtime's version, sent to vendors as the client identity.
     pub runtime_version: String,
@@ -174,7 +173,6 @@ pub(crate) struct LiveSession {
     opened_at: Instant,
     open_result: OpenResult,
     pub(super) session: Box<dyn AgentSession>,
-    scratch: PathBuf,
     pub(super) closing: AtomicBool,
     closed: watch::Sender<Option<Result<(), CloseFailure>>>,
     /// Turns, receipts, interactions and the event stream to the hub.
@@ -187,7 +185,7 @@ enum CloseFailure {
     /// The owning close was dropped before the vendor finished closing — the
     /// hub went away mid-request. Expected at teardown, not a vendor fault.
     Interrupted,
-    /// The vendor close or the scratch cleanup failed; the detail says how.
+    /// The vendor close failed; the detail says how.
     Failed(String),
 }
 
@@ -205,12 +203,6 @@ struct CloseOwner<'a> {
 
 impl Drop for CloseOwner<'_> {
     fn drop(&mut self) {
-        // A close dropped before it finished (the hub went away mid-request) never reached the
-        // scratch removal after the vendor close. The session is closing and takes no more work,
-        // and nothing else sweeps the leaf, so it goes here; removing a leaf twice is harmless.
-        if matches!(self.outcome, Some(Err(CloseFailure::Interrupted))) {
-            remove_scratch(&self.live.scratch);
-        }
         {
             let mut slots = self.supervisor.slots();
             if matches!(slots.get(&self.live.session_id), Some(Slot::Live(current)) if Arc::ptr_eq(current, self.live))
@@ -465,9 +457,7 @@ impl Supervisor {
         let work = async {
             let executable = self.ports.executables.resolve(target, cancel).await;
             let probe_dir = self.probe_dir().await?;
-            let host = self
-                .host_context(&probe_dir, None, None, &host_cancel)
-                .await;
+            let host = self.host_context(&probe_dir, None, &host_cancel).await;
             stopped_before_launch(cancel, &host_cancel)?;
             let key = self.account_key(target).await;
             let found = self
@@ -631,14 +621,8 @@ impl Supervisor {
                 .resolve(target, &cancel)
                 .await
                 .ok_or_else(|| not_installed(target))?;
-            let scratch = self.session_scratch(&params.session_id).await?;
             let host = self
-                .host_context(
-                    &workspace,
-                    Some(scratch.path()),
-                    params.toolchain.as_ref(),
-                    &host_cancel,
-                )
+                .host_context(&workspace, params.toolchain.as_ref(), &host_cancel)
                 .await;
             stopped_before_launch(&cancel, &host_cancel)?;
             let opened = self
@@ -647,7 +631,7 @@ impl Supervisor {
                 .open(target, executable.clone(), host, &params)
                 .await;
             match opened {
-                Ok(session) => Ok((session, workspace, authorized_roots, executable, scratch)),
+                Ok(session) => Ok((session, workspace, authorized_roots, executable)),
                 Err(error) => Err(error.into_remote()),
             }
         };
@@ -659,12 +643,12 @@ impl Supervisor {
                 )
             })
             .await;
-        let (session, workspace, authorized_roots, executable, scratch) = match opened {
+        let (session, workspace, authorized_roots, executable) = match opened {
             Ok(opened) => opened,
             Err(stopped) => {
                 // The vendor finished opening while it was being told to stop:
                 // nobody will register that session, so it is closed here.
-                if let Some((session, _, _, _, scratch)) = stopped.late {
+                if let Some((session, ..)) = stopped.late {
                     let cause = opening.cause().unwrap_or(if self.shutdown.is_cancelled() {
                         CloseCause::Shutdown
                     } else {
@@ -672,7 +656,6 @@ impl Supervisor {
                     });
                     let closed =
                         tokio::time::timeout(self.close_bound(target), session.close(cause)).await;
-                    drop(scratch);
                     opening.record_cleanup(match closed {
                         Ok(Ok(())) => Ok(()),
                         Ok(Err(error)) => Err(error.to_string()),
@@ -693,7 +676,6 @@ impl Supervisor {
             opened_at: Instant::now(),
             open_result,
             session,
-            scratch: scratch.keep(),
             closing: AtomicBool::new(false),
             closed,
             turns: super::turns::TurnState::new(hub),
@@ -850,13 +832,10 @@ impl Supervisor {
         })
     }
 
-    /// The vendor close, bounded, then the scratch leaf. Both always run.
+    /// The vendor close, bounded.
     async fn finish_close(&self, live: &LiveSession, cause: CloseCause) -> Result<(), String> {
         let bound = self.close_bound(live.target);
-        let vendor = tokio::time::timeout(bound, live.session.close(cause)).await;
-        let scratch = live.scratch.clone();
-        run_blocking(move || remove_scratch(&scratch)).await;
-        match vendor {
+        match tokio::time::timeout(bound, live.session.close(cause)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(error.to_string()),
             Err(_) => Err(format!(
@@ -922,7 +901,7 @@ impl Supervisor {
                 (None, Some(live)) => live.workspace.clone(),
                 (None, None) => self.probe_dir().await?,
             };
-            let host = self.host_context(&cwd, None, None, &host_cancel).await;
+            let host = self.host_context(&cwd, None, &host_cancel).await;
             let query = SessionQuery {
                 cursor: params.cursor.clone(),
                 limit: params.limit.map(|limit| limit as usize),
@@ -1051,7 +1030,6 @@ impl Supervisor {
     async fn host_context(
         &self,
         cwd: &Path,
-        scratch: Option<&Path>,
         toolchain: Option<&crate::commands::toolchain::Selection>,
         cancel: &CancellationToken,
     ) -> Host {
@@ -1067,7 +1045,6 @@ impl Supervisor {
         .await;
         Host {
             cwd: cwd.to_path_buf(),
-            scratch: scratch.map(Path::to_path_buf),
             environment: env,
             runtime_version: self.ports.runtime_version.clone(),
             cancel: cancel.clone(),
@@ -1088,23 +1065,6 @@ impl Supervisor {
     async fn probe_dir(&self) -> Result<PathBuf, RemoteError> {
         let dir = self.ports.private_root.join("probe");
         run_blocking(move || create_private_dir(&dir).map(|()| dir)).await
-    }
-
-    /// A fresh scratch leaf for one session, under the private root. A caller that stops waiting
-    /// leaves nothing behind: the leaf is owned by its guard before it exists.
-    async fn session_scratch(&self, session_id: &str) -> Result<ScratchLeaf, RemoteError> {
-        let scratch_root = self.ports.private_root.join("scratch");
-        // Unique per open, not per session id: supervisors of successive hub
-        // connections share this root, and one's close must never remove the
-        // leaf another's live session is using.
-        let leaf = scratch_root.join(scratch_leaf_name(session_id, open_nonce()));
-        run_blocking(move || {
-            create_private_dir(&scratch_root)?;
-            let leaf = ScratchLeaf(Some(leaf));
-            create_private_dir(leaf.path())?;
-            Ok(leaf)
-        })
-        .await
     }
 
     /// Runs `work` under `deadline`, the caller's `cancel` and shutdown.
@@ -1340,24 +1300,6 @@ fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// A scratch leaf name that is a pure function of the session id, holds no
-/// path syntax, and stays short enough for a vendor command line.
-fn scratch_leaf_name(session_id: &str, nonce: u64) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(session_id.as_bytes());
-    let hex = hex(&digest[..8]);
-    format!("s-{hex}-{nonce:016x}")
-}
-
-/// A value no other open in this process, or a recent one, will reuse.
-fn open_nonce() -> u64 {
-    use std::sync::atomic::AtomicU64;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let mut random = [0_u8; 8];
-    let _ = getrandom::fill(&mut random);
-    u64::from_le_bytes(random) ^ NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 /// Creates `dir` and every missing ancestor as directories only this account
 /// can enter: mode `0700` on Unix, an owner-only ACL on Windows. An existing
 /// directory is re-restricted, so a loosened mode does not survive a restart.
@@ -1387,43 +1329,6 @@ fn create_private_dir(dir: &Path) -> Result<(), RemoteError> {
         }
     }
     Ok(())
-}
-
-/// A scratch leaf no live session owns yet; dropping it removes the directory.
-///
-/// # Example
-///
-/// ```ignore
-/// let leaf = supervisor.session_scratch("s1").await?;
-/// let dir = leaf.keep(); // the live session removes it from here on
-/// ```
-struct ScratchLeaf(Option<PathBuf>);
-
-impl ScratchLeaf {
-    fn path(&self) -> &Path {
-        self.0
-            .as_deref()
-            .expect("only `keep` takes the path, and it consumes the leaf")
-    }
-
-    /// Hands the directory over to an owner that removes it itself.
-    fn keep(mut self) -> PathBuf {
-        self.0
-            .take()
-            .expect("only `keep` takes the path, and it consumes the leaf")
-    }
-}
-
-impl Drop for ScratchLeaf {
-    fn drop(&mut self) {
-        if let Some(dir) = &self.0 {
-            remove_scratch(dir);
-        }
-    }
-}
-
-fn remove_scratch(dir: &Path) {
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(test)]
