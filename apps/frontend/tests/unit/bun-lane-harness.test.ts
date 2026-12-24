@@ -19,6 +19,8 @@ import { describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
+import { getConfig } from '@testing-library/react';
+
 import { authClient, setTestSession } from '../support/setup/auth-client-stub';
 import * as smallMotionStub from '../support/setup/motion-react-m-stub';
 
@@ -192,5 +194,11 @@ describe('bun lane coverage', () => {
     );
     expect(imported.filter((specifier) => specifier.startsWith('@testing-library'))).toEqual([]);
     expect(dirname(files[0])).toBe(dirname(files[1]));
+  });
+});
+
+describe('testing-library waits', () => {
+  it('leaves a loaded runner more than the default second for a first render', () => {
+    expect(getConfig().asyncUtilTimeout).toBe(5_000);
   });
 });

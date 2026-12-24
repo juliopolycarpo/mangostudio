@@ -15,7 +15,7 @@
 import { afterEach, expect } from 'bun:test';
 
 import * as matchers from '@testing-library/jest-dom/matchers';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 
 import { resetThinkingBlockStateForTest } from '../../../src/features/chat/components/ThinkingBlock';
 import { resetComposerDraftsForTest } from '../../../src/features/chat/lib/composer-draft-store';
@@ -24,6 +24,11 @@ import { restoreRealTimers } from '../harness/timers';
 import { resetTestSession } from './auth-client-stub';
 
 expect.extend(matchers);
+
+// `findBy*` and `waitFor` give up after 1 s by default. The first render of a whole page took
+// 1.7 s on a loaded macOS runner. The limit costs passing tests nothing, and it stays below the
+// lane's 15 s so that a wait that fails still prints the DOM.
+configure({ asyncUtilTimeout: 5_000 });
 
 /**
  * `src/lib/api-base-url.ts` reads `process.env.MANGO_API_URL` as a bare member
