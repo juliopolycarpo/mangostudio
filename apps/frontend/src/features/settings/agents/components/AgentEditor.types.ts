@@ -23,7 +23,11 @@ export interface AgentEditorProps {
   readonly isNew: boolean;
   readonly isSaving: boolean;
   readonly isPreviewing: boolean;
-  readonly onSave: (agent: EditableAgentProfile, body: AgentProfileUpsertBody) => void;
+  /** Resolves to the profile the hub stored, or null when it refused the save. */
+  readonly onSave: (
+    agent: EditableAgentProfile,
+    body: AgentProfileUpsertBody
+  ) => Promise<AgentProfile | null>;
   readonly onPreviewMarkdown: (markdown: string, agentId: AgentId) => Promise<AgentProfile>;
   readonly onDelete: (agent: AgentProfile) => void;
   readonly onCancelNew: () => void;

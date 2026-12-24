@@ -205,7 +205,10 @@ export function AgentSettingsPage() {
           isNew={selectedAgent.id === NEW_AGENT_ID}
           isSaving={saveMutation.isPending}
           isPreviewing={previewMutation.isPending}
-          onSave={(agent, body) => saveMutation.mutate({ agent, body, newAgent })}
+          // The mutation reports its own failure.
+          onSave={(agent, body) =>
+            saveMutation.mutateAsync({ agent, body, newAgent }).catch(() => null)
+          }
           onPreviewMarkdown={async (markdown, agentId) => {
             const preview = await previewMutation.mutateAsync({
               markdown,

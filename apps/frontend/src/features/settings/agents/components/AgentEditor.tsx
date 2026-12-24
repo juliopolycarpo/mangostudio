@@ -1,4 +1,8 @@
-import { type AgentProfileUpsertBody, serializeAgentMarkdown } from '@mangostudio/shared/agents';
+import {
+  type AgentProfile,
+  type AgentProfileUpsertBody,
+  serializeAgentMarkdown,
+} from '@mangostudio/shared/agents';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Card } from '@/components/ui/Card';
@@ -47,11 +51,25 @@ export function AgentEditor({
   const [mode, setMode] = useState<AgentEditorMode>('friendly');
   const [rawMarkdown, setRawMarkdown] = useState(() => serializeAgentMarkdown(agent));
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  /**
+   * The last save: the draft as sent, and what the hub stored for it. The two
+   * differ where the hub trims, and that difference is not unsaved work. The
+   * fields keep the text as typed, so a line break at the caret survives.
+   */
+  const [lastSave, setLastSave] = useState<{
+    readonly sent: EditableAgentProfile;
+    readonly stored: AgentProfile;
+  } | null>(null);
 
   // The fields cannot change while the raw view is open, so any difference between
   // the two is text typed there that the draft does not hold yet.
   const hasRawEdits = mode === 'raw' && rawMarkdown !== serializeAgentMarkdown(draft);
-  const dirty = hasRawEdits || !areAgentsEqual(draft, agent);
+  const isDraftStored =
+    areAgentsEqual(draft, agent) ||
+    (lastSave !== null &&
+      areAgentsEqual(draft, lastSave.sent) &&
+      areAgentsEqual(agent, lastSave.stored));
+  const dirty = hasRawEdits || !isDraftStored;
   const isUserAgent = draft.kind === 'user';
   const title = isNew ? labels.createTitle : draft.name;
 
@@ -89,7 +107,9 @@ export function AgentEditor({
 
   const handleSave = useCallback(async () => {
     const current = hasRawEdits ? await applyRawMarkdown() : draft;
-    if (current) onSave(current, createUpsertBody(current));
+    if (!current) return;
+    const stored = await onSave(current, createUpsertBody(current));
+    if (stored) setLastSave({ sent: current, stored });
   }, [applyRawMarkdown, draft, hasRawEdits, onSave]);
 
   const handleReset = useCallback(() => {
