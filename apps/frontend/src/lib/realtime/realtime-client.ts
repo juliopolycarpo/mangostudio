@@ -30,7 +30,11 @@ const LINGER_MS = 5_000;
 const STABILITY_MS = 10_000;
 
 export type RealtimeSignal =
-  /** The topic is active on a live socket, so anything cached for it may predate it. */
+  /**
+   * The topic is active on a live socket, so anything cached for it may predate it.
+   * Sent for the hub's ack, and to a listener that comes back to a topic which had
+   * an event while nobody listened.
+   */
   | {
       readonly type: 'subscribed';
       /**
@@ -102,6 +106,11 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
   let subscriptionLimitHit = false;
   /** Acknowledged by the current socket. */
   let activeTopics = new Set<string>();
+  /**
+   * Topics that had an event while they lingered with no listener. The next
+   * listener sends no frame and gets no ack, so it would keep a stale cache.
+   */
+  const missedTopics = new Set<string>();
   let failureCount = 0;
   let awaitingPong = false;
 
@@ -179,9 +188,21 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
     return delivered;
   }
 
+  function signalMissedTopics(): void {
+    for (const topic of missedTopics) {
+      if (!listeners.has(topic)) continue;
+      missedTopics.delete(topic);
+      // No `requestedAt`: a read that landed after the event may have started
+      // before it. A topic that is no longer active gets an ack instead.
+      if (activeTopics.has(topic)) dispatch(topic, { type: 'subscribed' });
+    }
+  }
+
   function flushTopics(): void {
     clearFlushTimer();
-    if (phase !== 'ready' || subscriptionLimitHit) return;
+    if (phase !== 'ready') return;
+    signalMissedTopics();
+    if (subscriptionLimitHit) return;
     const toAdd = [...listeners.keys()].filter((topic) => !requestedTopics.has(topic));
     if (toAdd.length === 0) return;
     const sentAt = Date.now();
@@ -370,7 +391,8 @@ export function createRealtimeClient(options: RealtimeClientOptions = {}): Realt
         return;
       }
       case 'invalidate':
-        dispatch(message.topic, { type: 'invalidate', message });
+        if (listeners.has(message.topic)) dispatch(message.topic, { type: 'invalidate', message });
+        else missedTopics.add(message.topic);
         return;
       case 'error':
         // A topic the server refused for ownership or support stays in

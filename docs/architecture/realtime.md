@@ -255,7 +255,9 @@ asked for the topic was sent.
 `subscribed` is the assume-stale barrier. Because events published while a
 socket was down are lost, an ack — on first connect, on reconnect, and on an
 idempotent re-subscribe — means anything cached for that topic may predate the
-subscription and should be refreshed. There is no separate `ready` signal:
+subscription and should be refreshed. The client also sends it, without
+`requestedAt`, to a listener that returns to a lingering topic which had an event
+while nobody listened: no frame is sent then, so no ack comes. There is no separate `ready` signal:
 every topic that can receive an invalidation is acked, so one would only cause
 a second refresh.
 
