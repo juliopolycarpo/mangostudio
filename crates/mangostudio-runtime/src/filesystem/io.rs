@@ -719,10 +719,17 @@ fn with_write_parent<T>(
     if !policy.is_unrestricted() {
         return capability::verified_parent(policy, path, true)?.with_parent(operation);
     }
-    let leaf = path
+    // Names below an open directory skip the rules `std::fs` applies, such as
+    // dropping the dots and spaces at the end of a name. Apply them here, or a
+    // create would leave a file that no normal path reaches.
+    #[cfg(windows)]
+    let named = &std::path::absolute(path).map_err(io_error)?;
+    #[cfg(not(windows))]
+    let named = path;
+    let leaf = named
         .file_name()
         .ok_or_else(|| capability::missing_filename_error(path))?;
-    let parent = path
+    let parent = named
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
@@ -4050,6 +4057,29 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap(), b"external source");
         assert!(!destination.exists());
         assert_eq!(fs::read(&temporary).unwrap(), b"captured source");
+    }
+
+    /// `std::fs` drops the dots and spaces that end a Windows name. A file
+    /// created with them is out of reach for every program that opens it by
+    /// its normal path.
+    #[cfg(windows)]
+    #[test]
+    fn unrestricted_writes_drop_the_dots_and_spaces_that_end_a_name() {
+        let root = scratch_dir("fs-windows-trailing-name");
+        let policy = unrestricted();
+        for name in ["dots...", "spaces  ", "mixed. ."] {
+            let path = root.join(name);
+            let reachable = OsString::from(name.trim_end_matches(['.', ' ']));
+            create_new(&policy, &path, b"created").unwrap();
+            assert_eq!(entry_names(&root), [reachable.as_os_str()], "name {name:?}");
+
+            let error = create_new(&policy, &path, b"again").unwrap_err();
+            assert_eq!(detail_flag(&error, "alreadyExists"), Some(true), "{name:?}");
+            write_atomic(&policy, &path, b"replaced", false).unwrap();
+            assert_eq!(fs::read(root.join(&reachable)).unwrap(), b"replaced");
+            assert_eq!(entry_names(&root), [reachable.as_os_str()], "name {name:?}");
+            fs::remove_file(root.join(&reachable)).unwrap();
+        }
     }
 
     /// Both write lanes: no policy at all, and one confined to `root`.
