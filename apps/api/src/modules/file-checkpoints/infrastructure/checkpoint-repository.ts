@@ -16,7 +16,8 @@ const MAX_CHECKPOINT_BYTES_PER_CHAT = 256 * 1024 * 1024;
  * The message's snapshot of what currently sits at `path`, or undefined when
  * nothing does. The last mutation to touch it wins. A move carried content away
  * from the path or put another file there, so the next mutation on it needs a
- * snapshot of its own.
+ * snapshot of its own. So does one after a revert, when a retried call writes for
+ * the message again: a reverted row is never listed, whatever is added to it.
  */
 export async function findCheckpointRow(
   db: Kysely<Database>,
@@ -29,6 +30,7 @@ export async function findCheckpointRow(
     .selectAll()
     .where('chatId', '=', chatId)
     .where('messageId', '=', messageId)
+    .where('revertedAt', 'is', null)
     .where((eb) => eb.or([eb('path', '=', path), eb('movedTo', '=', path)]))
     .orderBy('id', 'desc')
     .executeTakeFirst();
@@ -96,19 +98,26 @@ export async function listActiveCheckpointsForMessage(
     .execute();
 }
 
-export async function markMessageCheckpointsReverted(
+/**
+ * Marks the rows a revert undid. A retried call can write while the revert runs:
+ * a row it added, or one it moved on to another `afterHash`, was not undone and
+ * stays revertable.
+ */
+export async function markCheckpointsReverted(
   db: Kysely<Database>,
-  chatId: string,
-  messageId: string,
+  undoneRows: readonly Pick<FileCheckpointSelect, 'id' | 'afterHash'>[],
   revertedAt: number
 ): Promise<void> {
-  await db
-    .updateTable('file_checkpoints')
-    .set({ revertedAt })
-    .where('chatId', '=', chatId)
-    .where('messageId', '=', messageId)
-    .where('revertedAt', 'is', null)
-    .execute();
+  await db.transaction().execute(async (transaction) => {
+    for (const { id, afterHash } of undoneRows) {
+      await transaction
+        .updateTable('file_checkpoints')
+        .set({ revertedAt })
+        .where('id', '=', id)
+        .where('afterHash', 'is', afterHash)
+        .execute();
+    }
+  });
 }
 
 async function isBlobKeyReferenced(db: Kysely<Database>, blobKey: string): Promise<boolean> {
