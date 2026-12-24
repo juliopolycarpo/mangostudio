@@ -28,6 +28,7 @@
 import { resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
+import { median } from '../lib/latency-stats';
 import { log } from '../lib/log';
 import { parsePositiveIntegers, roundTo } from './stream-numbers';
 
@@ -125,15 +126,6 @@ export function buildPrefixes(text: string, count: number): string[] {
   );
 }
 
-export function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
-    : (sorted[middle] ?? 0);
-}
-
 function mean(values: readonly number[]): number {
   return values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
@@ -150,7 +142,7 @@ export function summarizeChunkTimes(
     chunks: times.length,
     chars,
     totalMs: times.reduce((sum, value) => sum + value, 0),
-    medianMs: median(times),
+    medianMs: times.length === 0 ? 0 : median(times),
     p95Ms: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0,
     worstMs: sorted.at(-1) ?? 0,
     firstMeanMs: mean(times.slice(0, WINDOW)),

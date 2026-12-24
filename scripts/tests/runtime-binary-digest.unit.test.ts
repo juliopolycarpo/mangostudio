@@ -26,7 +26,7 @@ import {
   resolveLaneRuntimeBinary,
   RUNTIME_BINARY_DIGEST_ENV,
   runtimeBinaryDigestEnv,
-  sha256OfFile,
+  sha256OfRuntimeBinary,
 } from '../lib/runtime-binary-digest';
 import { readText } from './support/read-text';
 import { useScratchDirs } from './support/scratch-dirs';
@@ -237,7 +237,7 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
     const release = cargoBuildPath(targetDir, 'release');
     const digestOfDebug = async () => {
       await fakeRuntimeBinary(debug, 'abc', EPOCH_S);
-      return await sha256OfFile(debug);
+      return await sha256OfRuntimeBinary(debug);
     };
 
     const debugDigest = await digestOfDebug();
@@ -251,7 +251,7 @@ describe('runtimeBinaryDigestEnv: a binary at the default target path', () => {
     expect(
       releaseNewer,
       `expected the newer release build to win | received: ${releaseNewer}`
-    ).toBe(await sha256OfFile(release));
+    ).toBe(await sha256OfRuntimeBinary(release));
     expect(debugNewer, `expected the newer debug build to win | received: ${debugNewer}`).toBe(
       debugDigest
     );
@@ -373,14 +373,14 @@ describe('runtimeBinaryDigestEnv: a binary the lane cannot read', () => {
   });
 });
 
-describe('sha256OfFile', () => {
+describe('sha256OfRuntimeBinary', () => {
   test('digests a file larger than one read chunk', async () => {
     const root = scratchRoot();
     const path = join(root, 'large');
     const bytes = new Uint8Array(5 * 1024 * 1024 + 3).fill(0x61);
     await writeFile(path, bytes);
 
-    const digest = await sha256OfFile(path);
+    const digest = await sha256OfRuntimeBinary(path);
 
     const expected = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     expect(
@@ -393,7 +393,7 @@ describe('sha256OfFile', () => {
     const root = scratchRoot();
     const missing = join(root, 'missing-runtime');
 
-    const failure = await sha256OfFile(missing).then(
+    const failure = await sha256OfRuntimeBinary(missing).then(
       () => null,
       (error: unknown) => (error instanceof Error ? error.message : String(error))
     );

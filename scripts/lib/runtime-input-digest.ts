@@ -82,7 +82,7 @@
 // that run through the Actions API (workflow path, head SHA, job success,
 // artifact digest), never by artifact name alone.
 
-import { createHash } from 'node:crypto';
+import { sha256OfBytes } from './script-guards';
 
 /** Version prefix of the canonical manifest text; bump it when the layout changes. */
 const RUNTIME_INPUT_DIGEST_SCHEMA = 'mangostudio-runtime-input-digest/v1';
@@ -484,7 +484,7 @@ export function runtimeInputDigest(
   files: readonly RuntimeInputFile[],
   facts: RuntimeBuildFacts
 ): string {
-  return createHash('sha256').update(canonicalRuntimeManifest(files, facts)).digest('hex');
+  return sha256OfBytes(canonicalRuntimeManifest(files, facts));
 }
 
 /**

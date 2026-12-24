@@ -16,7 +16,6 @@
  * Bun documents recording as Linux-only, and the pre-read it pairs with as Linux-only too.
  */
 
-import { createHash } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -39,6 +38,7 @@ import {
 } from './hub-process';
 import { runHubWorkload } from './hub-workload';
 import { type ReleaseBinaryName, runtimeBinaryName } from './release-targets';
+import { sha256OfFile } from './script-guards';
 
 /** The first line of an order file Bun accepts. */
 const ORDER_FILE_HEADER = 'aot-order v1';
@@ -510,9 +510,7 @@ export async function compileWithAotOrder(
     if (warning === null) {
       return {
         ...shipped,
-        orderSha256: shipped.ok
-          ? createHash('sha256').update(readFileSync(orderFile)).digest('hex')
-          : null,
+        orderSha256: shipped.ok ? sha256OfFile(orderFile) : null,
       };
     }
     // The binary compiled, but Bun laid it out in source order.

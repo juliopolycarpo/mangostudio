@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   mkdirSync,
@@ -18,6 +17,7 @@ import { CanaryGitHub } from '../lib/canary-github';
 import type { CanaryDistribution } from '../lib/canary-promotion';
 import type { CanarySource } from '../lib/canary-source';
 import { requiredEnv } from '../lib/runner';
+import { sha256OfBytes } from '../lib/script-guards';
 
 async function main(): Promise<void> {
   const source: CanarySource = {
@@ -208,7 +208,7 @@ async function main(): Promise<void> {
       earliestApproval: acquisition.earliestApproval,
       hasApprovalPayload: acquisition.approvalPayload !== undefined,
       hasPushContext: acquisition.pushContextRaw !== undefined,
-      manifestSha256: createHash('sha256').update(acquisition.manifestRaw).digest('hex'),
+      manifestSha256: sha256OfBytes(acquisition.manifestRaw),
     };
     writeFileSync(join(output, 'acquisition.json'), `${JSON.stringify(metadata, null, 2)}\n`);
     const outputs = [
@@ -226,9 +226,7 @@ async function main(): Promise<void> {
       );
     }
     if (acquisition.approvalPayload)
-      outputs.push(
-        `approval_payload_sha256=${createHash('sha256').update(acquisition.approvalPayload).digest('hex')}`
-      );
+      outputs.push(`approval_payload_sha256=${sha256OfBytes(acquisition.approvalPayload)}`);
     if (acquisition.approvalPointer) {
       const pointer = acquisition.approvalPointer;
       outputs.push(

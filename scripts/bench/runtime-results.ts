@@ -23,7 +23,6 @@
  * Pin the CPU for a quiet comparison, for example `taskset -c 4,5 bun run ...`.
  */
 
-import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +31,7 @@ import { fatal, parseArgs } from '../lib/args';
 import { rotatedOrder } from '../lib/bench-order';
 import { interquartileSpread, summarizeLatencies } from '../lib/latency-stats';
 import { header, info, log } from '../lib/log';
+import { sha256OfBytes } from '../lib/script-guards';
 import { buildProfileOf } from './runtime-binary';
 import { peakRssKb, resolveCandidates, warmUp, withRuntime } from './runtime-session';
 
@@ -67,8 +67,7 @@ function printHelp(): never {
   process.exit(0);
 }
 
-const digestOf = (value: unknown) =>
-  createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const digestOf = (value: unknown) => sha256OfBytes(JSON.stringify(value));
 
 async function helloSample(binary: string, home: string): Promise<Sample> {
   const startedAt = performance.now();

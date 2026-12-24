@@ -6,7 +6,6 @@ import {
   buildPrefixes,
   loadModules,
   measurePhases,
-  median,
   runPass,
   STRATEGIES,
   summarizeChunkTimes,
@@ -47,14 +46,6 @@ describe('buildPrefixes', () => {
   });
 });
 
-describe('median', () => {
-  it('takes the middle value, and the mean of the two middle values for an even count', () => {
-    expect(median([5, 1, 3])).toBe(3);
-    expect(median([4, 1, 3, 2])).toBe(2.5);
-    expect(median([])).toBe(0);
-  });
-});
-
 describe('summarizeChunkTimes', () => {
   it('reports total, median, p95, worst and the first and last windows', () => {
     const times = Array.from({ length: 100 }, (_, index) => index + 1);
@@ -71,6 +62,10 @@ describe('summarizeChunkTimes', () => {
       firstMeanMs: 25.5,
       lastMeanMs: 75.5,
     });
+  });
+
+  it('reports zeros for a pass with no chunks', () => {
+    expect(summarizeChunkTimes('whole', 0, [])).toMatchObject({ chunks: 0, medianMs: 0, p95Ms: 0 });
   });
 });
 

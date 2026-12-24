@@ -1,5 +1,10 @@
 import { isValidSemver, normalizeVersion } from './release-version';
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 
 interface ExpectedAsset {
   readonly name: string;
@@ -157,11 +162,7 @@ function validateTagSource(
 ): boolean {
   if (allowAbsent && resolved.status === 404) return true;
   requireSuccess(resolved.status, `tag ${tag}`);
-  if (
-    typeof resolved.body !== 'string' ||
-    !/^[0-9a-f]{40}$/.test(resolved.body) ||
-    resolved.body !== sourceSha
-  ) {
+  if (!isCommitSha(resolved.body) || resolved.body !== sourceSha) {
     throw new Error(
       `Invalid tag ${tag}: expected full source commit ${sourceSha}; received ${JSON.stringify(resolved.body)}`
     );
@@ -176,10 +177,8 @@ function validateExpectation(
   const short = typeof source === 'string' ? source.slice(0, 7) : '';
   const identifier = /^0\d+$/.test(short) ? `g${short}` : short;
   if (
-    typeof expected.repository !== 'string' ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(expected.repository) ||
-    typeof source !== 'string' ||
-    !/^[0-9a-f]{40}$/.test(source) ||
+    !isGitHubRepository(expected.repository) ||
+    !isCommitSha(source) ||
     typeof expected.version !== 'string' ||
     !isValidSemver(expected.version) ||
     normalizeVersion(expected.version) !== expected.version ||

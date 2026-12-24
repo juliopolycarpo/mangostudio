@@ -13,7 +13,7 @@ import { arch, cpus, platform, release, tmpdir, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, parseArgs } from '../lib/args';
-import { nearestRank } from '../lib/latency-stats';
+import { median, nearestRank } from '../lib/latency-stats';
 import { sha256OfFile } from '../lib/script-guards';
 
 const PREFIX = 'EXTERNAL_AGENT_BOUNDARY_SAMPLE ';
@@ -138,13 +138,6 @@ export function summarizeBoundarySamples(
     medianPeakRssKiB: memory.length === 0 ? null : median(memory),
     p95PeakRssKiB: memory.length === 0 ? null : nearestRank(memory, 0.95),
   };
-}
-
-function median(sorted: readonly number[]): number {
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? (sorted[middle] as number)
-    : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
 }
 
 async function capture(argv: string[], cwd = REPO_ROOT): Promise<string> {

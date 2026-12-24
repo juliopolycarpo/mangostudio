@@ -1,4 +1,9 @@
-import { requireJsonRecord, requirePositiveSafeInteger } from './script-guards';
+import {
+  isCommitSha,
+  isGitHubRepository,
+  requireJsonRecord,
+  requirePositiveSafeInteger,
+} from './script-guards';
 
 /** Metadata frozen before any canary build or publication starts. */
 export interface CanarySource {
@@ -87,7 +92,7 @@ export function selectCanarySource(
   window: { readonly since?: string } = {}
 ): CanarySource {
   const { since } = window;
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
+  if (!isGitHubRepository(repository)) {
     throw new Error(`Invalid repository: ${repository}; expected owner/repository`);
   }
   requirePositiveSafeInteger(workflowId, 'workflow_id');
@@ -151,7 +156,7 @@ export function selectCanarySource(
       `Inconsistent CI run ${runId}: expected ${repository} ${workflowPath} (${workflowId}) push main at ${runUrl}; mismatched fields ${JSON.stringify(mismatches)}`
     );
   }
-  if (typeof run.head_sha !== 'string' || !/^[0-9a-f]{40}$/.test(run.head_sha)) {
+  if (!isCommitSha(run.head_sha)) {
     throw new Error(
       `Invalid head_sha: ${JSON.stringify(run.head_sha)}; expected full lowercase 40-character SHA`
     );

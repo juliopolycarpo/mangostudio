@@ -1,19 +1,11 @@
-import { createHash } from 'node:crypto';
-import {
-  copyFileSync,
-  cpSync,
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-} from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { openZipArchive } from './archive';
 import { distributionBundleMember } from './distribution-artifact';
 import { ARTIFACT_DOWNLOAD_RETRY_POLICY, GitHubRetry, malformedResponse } from './github-retry';
+import { sha256OfFileStream } from './script-guards';
 
 // actions/download-artifact has stayed alive for its whole step deadline after
 // logging success (#1735). Fetching through the GitHub CLI puts every network
@@ -152,10 +144,9 @@ export const runBounded: BoundedRunner = async (command, options) => {
   }
 };
 
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return `sha256:${hash.digest('hex')}`;
+/** The digest in the form the artifact API records it. */
+async function artifactDigest(path: string): Promise<string> {
+  return `sha256:${await sha256OfFileStream(path)}`;
 }
 
 /**
@@ -186,7 +177,7 @@ export async function fetchArtifactZip(options: {
       `Artifact ${options.artifactId}: download failed with exit code ${result.exitCode}`
     );
   }
-  const actual = await (options.digestOf ?? sha256File)(options.archive);
+  const actual = await (options.digestOf ?? artifactDigest)(options.archive);
   if (actual !== options.digest) {
     throw new Error(
       `Artifact ${options.artifactId} ZIP digest: expected ${options.digest} | received ${actual}`

@@ -16,7 +16,6 @@
 // the working files instead and says so. `stage` recomputes the digest after
 // the build and requires it to equal `--digest`.
 
-import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -54,6 +53,7 @@ import {
   unstampedArtifactName,
 } from '../lib/runtime-input-digest';
 import { readReleaseStamp } from '../lib/runtime-stamp';
+import { sha256OfBytes } from '../lib/script-guards';
 
 /** What the digest needs from git, so tests need no repository. */
 export interface GitPort {
@@ -177,7 +177,7 @@ export function stageUnstampedRuntime(options: {
     facts: inputs.facts,
     binary: {
       name: options.binaryName,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256: sha256OfBytes(bytes),
       bytes: bytes.length,
     },
     producer: options.producer,

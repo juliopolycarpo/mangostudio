@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   interquartileSpread,
+  median,
   nearestRank,
   pairedComparison,
   summarizeLatencies,
@@ -58,6 +59,24 @@ describe('scripts/lib/latency-stats', () => {
     expect(() => pairedComparison([1], [Number.NaN])).toThrow(
       'expected finite samples | received: baseline [1], candidate [NaN]'
     );
+  });
+});
+
+describe('median', () => {
+  it('takes the middle sample, or the mean of the two middle ones, unrounded', () => {
+    expect(median([5, 1, 3])).toBe(3);
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+    expect(median([10, 2.125, 1])).toBe(2.125);
+  });
+
+  it('leaves the samples in their order', () => {
+    const samples = [5, 1, 3];
+    median(samples);
+    expect(samples).toEqual([5, 1, 3]);
+  });
+
+  it('refuses an empty sample set', () => {
+    expect(() => median([])).toThrow('expected at least one sample | received: []');
   });
 });
 

@@ -62,6 +62,8 @@ import { readReleaseStamp } from './runtime-stamp';
 import {
   describeReceived,
   invalidValue,
+  isCommitSha,
+  isGitHubRepository,
   requireJsonRecord,
   requirePositiveSafeInteger,
   sha256OfBytes,
@@ -117,10 +119,8 @@ const DEFAULT_DEPS: RuntimeBaseDeps = { now: () => Date.now(), bounds: RUNTIME_B
 const COMPARE_FILE_LIMIT = 300;
 /** Clock skew tolerated between a job's recorded window and its artifact's creation time. */
 const ARTIFACT_CLOCK_SKEW_MS = 30_000;
-const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ARCHIVE_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
-const REPOSITORY_PATTERN = /^[\w.-]+\/[\w.-]+$/;
 
 /** What this checkout asks for. */
 export interface RuntimeBaseRequest {
@@ -171,7 +171,7 @@ function requireString(value: unknown, label: string): string {
 }
 
 function requireSha(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !SHA_PATTERN.test(value)) {
+  if (!isCommitSha(value)) {
     throw invalidValue(label, '40-character lowercase hex commit SHA', value);
   }
   return value;
@@ -225,10 +225,10 @@ export function runtimeBaseContextProblem(request: RuntimeBaseRequest): string |
   if (!SHA256_PATTERN.test(request.digest)) {
     return `expected a 64-character hex digest | received: ${JSON.stringify(request.digest)}`;
   }
-  if (!SHA_PATTERN.test(request.sourceSha)) {
+  if (!isCommitSha(request.sourceSha)) {
     return `expected a 40-character source SHA | received: ${JSON.stringify(request.sourceSha)}`;
   }
-  if (!REPOSITORY_PATTERN.test(request.repository)) {
+  if (!isGitHubRepository(request.repository)) {
     return `expected repository owner/name | received: ${JSON.stringify(request.repository)}`;
   }
   if (!Number.isSafeInteger(request.currentRunId) || request.currentRunId < 1) {

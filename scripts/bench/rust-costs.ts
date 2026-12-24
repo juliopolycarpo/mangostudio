@@ -453,7 +453,7 @@ async function main(): Promise<void> {
       // The release version is not a compile input, so cargo's output is unstamped whatever
       // `workload.stamp` is. The runtime is stamped on a copy, the way the build scripts stamp
       // their staged copy; cargo's own output stays unstamped for the next attempt.
-      const unstampedSha256 = await sha256OfFile(binary);
+      const unstampedSha256 = sha256OfFile(binary);
       let measuredBinary = binary;
       if (workload.package === 'mangostudio-runtime') {
         measuredBinary = join(attemptOut, 'stamped-runtime');
@@ -587,7 +587,7 @@ async function main(): Promise<void> {
       const runtime = measured.get('mangostudio-runtime');
       if (!runtime) throw new Error('Startup study: expected the preserved measured runtime');
       const hub = resolve(values['--startup-hub']);
-      const hubHash = await sha256OfFile(hub);
+      const hubHash = sha256OfFile(hub);
       const startupCommands = [
         [
           'runtime-readiness',
@@ -652,10 +652,7 @@ async function main(): Promise<void> {
         const receipt = JSON.parse(stdout) as { complete?: unknown };
         if (receipt.complete !== true)
           throw new Error(`${label}: expected complete readiness batch`);
-        if (
-          (await sha256OfFile(hub)) !== hubHash ||
-          (await sha256OfFile(runtime.path)) !== runtime.sha256
-        )
+        if (sha256OfFile(hub) !== hubHash || sha256OfFile(runtime.path) !== runtime.sha256)
           throw new Error(`${label}: expected unchanged startup artifact identities`);
         await checkBudget();
       }

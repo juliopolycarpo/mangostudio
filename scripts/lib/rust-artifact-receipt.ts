@@ -59,8 +59,8 @@ export async function preserveRustArtifact(
   output: string
 ): Promise<{ path: string; bytes: number; sha256: string }> {
   await copyFile(source, output);
-  const before = await sha256OfFile(source);
-  const after = await sha256OfFile(output);
+  const before = sha256OfFile(source);
+  const after = sha256OfFile(output);
   if (before !== after)
     throw new Error(`Artifact copy: expected SHA-256 ${before} | received: ${after}`);
   return { path: output, bytes: (await stat(output)).size, sha256: after };

@@ -6,12 +6,15 @@ import { join, sep } from 'node:path';
 import {
   describeReceived,
   invalidValue,
+  isCommitSha,
+  isGitHubRepository,
   isJsonRecord,
   MAX_RECEIVED_LENGTH,
   requireJsonRecord,
   requirePositiveSafeInteger,
   sha256OfBytes,
   sha256OfFile,
+  sha256OfFileStream,
   toPosixPath,
 } from '../lib/script-guards';
 import { useScratchDirs } from './support/scratch-dirs';
@@ -190,6 +193,57 @@ describe('requirePositiveSafeInteger', () => {
   });
 });
 
+describe('isGitHubRepository', () => {
+  test.each([['owner/repo'], ['Owner-1/repo_name.js'], ['owner/.github'], ['_o/-r'], ['a/...']])(
+    'accepts %p',
+    (value) => {
+      expect(isGitHubRepository(value)).toBe(true);
+    }
+  );
+
+  test.each([
+    ['../repo'],
+    ['owner/..'],
+    ['./repo'],
+    ['owner/.'],
+    ['owner'],
+    ['owner/'],
+    ['/repo'],
+    ['owner/repo/extra'],
+    ['owner/repo?x=1'],
+    ['owner/repo\n'],
+    ['owner/re po'],
+    [''],
+    [undefined],
+    [null],
+    [['owner/repo']],
+  ])('rejects %p', (value) => {
+    expect(isGitHubRepository(value)).toBe(false);
+  });
+});
+
+describe('isCommitSha', () => {
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+
+  test('accepts a full lowercase SHA', () => {
+    expect(isCommitSha(sha)).toBe(true);
+  });
+
+  test.each([
+    [sha.slice(0, 7)],
+    [sha.slice(1)],
+    [`${sha}0`],
+    [sha.toUpperCase()],
+    [sha.replace('0', 'g')],
+    [`${sha}\n`],
+    [undefined],
+    [null],
+    [[sha]],
+  ])('rejects %p', (value) => {
+    expect(isCommitSha(value)).toBe(false);
+  });
+});
+
 describe('sha256OfBytes', () => {
   test('hashes bytes, strings and an empty input to lowercase hex', () => {
     expect(sha256OfBytes(new TextEncoder().encode('abc'))).toBe(ABC_SHA256);
@@ -221,6 +275,28 @@ describe('sha256OfFile', () => {
   test('fails with the missing path when the file is absent', () => {
     const missing = join(tmpdir(), 'mangostudio-script-guards-missing', 'absent.bin');
     expect(messageOf(() => sha256OfFile(missing))).toContain(missing);
+  });
+});
+
+describe('sha256OfFileStream', () => {
+  test('matches the whole-file digest across several read chunks', async () => {
+    const filePath = join(makeScratchDir('mangostudio-script-guards-'), 'large.bin');
+    writeFileSync(filePath, new Uint8Array(1024 * 1024 + 3).fill(0x61));
+
+    expect(await sha256OfFileStream(filePath)).toBe(sha256OfFile(filePath));
+  });
+
+  test('hashes an empty file', async () => {
+    const filePath = join(makeScratchDir('mangostudio-script-guards-'), 'empty.bin');
+    writeFileSync(filePath, '');
+
+    expect(await sha256OfFileStream(filePath)).toBe(EMPTY_SHA256);
+  });
+
+  test('rejects with the missing path when the file is absent', async () => {
+    const missing = join(tmpdir(), 'mangostudio-script-guards-missing', 'absent.bin');
+    const failure = await sha256OfFileStream(missing).catch((error: unknown) => String(error));
+    expect(failure).toContain(missing);
   });
 });
 

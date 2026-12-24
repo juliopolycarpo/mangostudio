@@ -72,6 +72,18 @@ export function interquartileSpread(samples: readonly number[]): InterquartileSp
   return { p25: round(p25), p75: round(p75), iqr: round(p75 - p25) };
 }
 
+/**
+ * The unrounded median of samples in any order: the middle one, or the mean of the two middle
+ * ones. Throws on an empty set, which has no median.
+ *
+ * @example
+ * median([4, 1, 3, 2]); // 2.5
+ */
+export function median(samples: readonly number[]): number {
+  if (samples.length === 0) throw new Error('expected at least one sample | received: []');
+  return medianOf([...samples].sort((left, right) => left - right));
+}
+
 function medianOf(sorted: readonly number[]): number {
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return sorted[middle] as number;

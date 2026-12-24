@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
@@ -14,6 +13,7 @@ import type { CanaryReleaseExpectation } from '../lib/canary-release';
 import type { CanaryTagRunner } from '../lib/canary-tags';
 import { parseDistributionManifest } from '../lib/distribution-manifest';
 import type { NpmCommandResult } from '../lib/npm-publish';
+import { isGitHubRepository, sha256OfBytes } from '../lib/script-guards';
 import {
   BunCanaryTagProcess,
   type CanaryTagProcess,
@@ -142,7 +142,7 @@ export async function runAuditCanaryPublicationCli(
 function readPinnedInput(path: string, expectedHash: string | undefined): string {
   const bytes = readFileSync(path);
   if (expectedHash !== undefined) {
-    const actual = createHash('sha256').update(bytes).digest('hex');
+    const actual = sha256OfBytes(bytes);
     if (!/^[0-9a-f]{64}$/.test(expectedHash) || actual !== expectedHash) {
       throw new Error(
         `Canary audit input ${path}: expected SHA256 ${expectedHash}; received ${actual}`
@@ -153,11 +153,7 @@ function readPinnedInput(path: string, expectedHash: string | undefined): string
 }
 
 function validateRepository(repository: unknown): asserts repository is string {
-  if (
-    typeof repository !== 'string' ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) ||
-    repository.split('/').some((part) => part === '.' || part === '..')
-  ) {
+  if (!isGitHubRepository(repository)) {
     throw new Error(
       `Invalid canary audit REPO: expected owner/repository; received ${JSON.stringify(repository)}`
     );
