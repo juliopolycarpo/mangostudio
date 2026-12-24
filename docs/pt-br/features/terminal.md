@@ -49,6 +49,10 @@ permanente, então o socket fecha depois do frame. O runtime mantém um consenti
 confirmado nos últimos 30 segundos para a entrada quando uma leitura posterior está lenta; uma
 negação ainda revoga a sessão na hora.
 
+O socket fecha com `4401` quando a sessão do navegador que o abriu é revogada ou expira, e a
+entrada ainda na fila é descartada. O shell continua rodando para o dono, que pode anexar de novo
+depois de entrar, até o tempo limite de inatividade.
+
 ## Controle de fluxo
 
 As opções de socket que toda rota WebSocket do hub compartilha fecham a conexão com 64 KiB de

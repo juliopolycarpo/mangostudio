@@ -18,7 +18,8 @@ Only the latest commit on the `main` branch receives security fixes. We do not m
 
 - **Better Auth** with email/password strategy.
 - Session-based authentication via HTTP-only cookies.
-- Sessions are validated on every protected API request via `requireAuth` middleware.
+- Sessions are read from the database on every protected API request via `requireAuth` middleware, so a revoked session is refused on its next request.
+- When a session is revoked or expires, the hub closes the sockets and event streams that session opened. A password change with `revokeOtherSessions` ends every session, including the caller's, which gets a new one in the response.
 - User passwords use Better Auth’s default scrypt hashing. The locked Better Auth 1.7.10 delegates to `@better-auth/utils` 0.5.0; `apps/api/src/auth.ts` configures no password hash/verify override.
 
 ### API Key Storage

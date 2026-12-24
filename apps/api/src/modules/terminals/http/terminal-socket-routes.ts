@@ -21,11 +21,13 @@ import {
 } from '@mangostudio/shared/terminal';
 import { Elysia, t } from 'elysia';
 
+import { sessionConnections } from '../../../auth';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import {
   type BrowserSocketRejection,
   createBrowserSocketHandshake,
 } from '../../../plugins/browser-socket-handshake';
+import type { BrowserSession } from '../../../plugins/session-connections';
 import {
   type TerminalSessionService,
   terminalSessionService,
@@ -44,7 +46,8 @@ const logger = createDiagnosticLogger('terminals-ws');
 const PROTOCOL_ERROR_CLOSE_CODE = 1003;
 
 interface TerminalSocketState {
-  userId: string | null;
+  session: BrowserSession | null;
+  releaseSession: (() => void) | null;
   rejection: BrowserSocketRejection;
   sessionId: string;
   client: TerminalRuntimeClient | null;
@@ -78,7 +81,7 @@ interface TerminalSocket {
 export interface TerminalSocketRouteDependencies {
   readonly service?: TerminalSessionService;
   readonly createRelay?: typeof createTerminalSocketRelay;
-  readonly resolveUserId?: (headers: Headers) => Promise<string | null>;
+  readonly resolveSession?: (headers: Headers) => Promise<BrowserSession | null>;
   readonly allowedOrigins?: readonly string[];
   /** Pause before the one retry of a transiently refused write; tests shorten it. */
   readonly writeRetryDelayMs?: number;
@@ -97,7 +100,7 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
   const service = dependencies.service ?? terminalSessionService;
   const writeRetryDelayMs = dependencies.writeRetryDelayMs ?? DEFAULT_WRITE_RETRY_DELAY_MS;
   const resolveHandshake = createBrowserSocketHandshake({
-    resolveUserId: dependencies.resolveUserId,
+    resolveSession: dependencies.resolveSession,
     allowedOrigins: dependencies.allowedOrigins,
     onSessionResolutionError: (error) => {
       logger.error('session_resolution_failed', {
@@ -111,8 +114,11 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
    * live relay for one socket — in that order, because it is the order that
    * makes every frame either scrollback or newer than it.
    */
-  async function attach(socket: TerminalSocket, state: TerminalSocketState): Promise<void> {
-    const userId = state.userId as string;
+  async function attach(
+    socket: TerminalSocket,
+    state: TerminalSocketState,
+    userId: string
+  ): Promise<void> {
     const found = service.getForAttach(userId, state.sessionId);
     if (!found) {
       socket.close(TERMINAL_SOCKET_CLOSE_CODES.NOT_FOUND, 'Not found');
@@ -407,10 +413,11 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
 
   return new Elysia({ name: 'terminal-socket-routes' })
     .derive(async ({ request }) => {
-      const { userId, rejection } = await resolveHandshake(request.headers);
+      const { session, rejection } = await resolveHandshake(request.headers);
       return {
         terminalSocket: {
-          userId,
+          session,
+          releaseSession: null,
           rejection,
           sessionId: '',
           client: null,
@@ -439,12 +446,21 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
           socket.close(TERMINAL_SOCKET_CLOSE_CODES.INTERNAL_ERROR, 'Internal error');
           return;
         }
-        if (state.rejection === 'unauthorized' || !state.userId) {
+        if (state.rejection === 'unauthorized' || !state.session) {
           socket.close(TERMINAL_SOCKET_CLOSE_CODES.UNAUTHORIZED, 'Unauthorized');
           return;
         }
 
-        void attach(socket, state);
+        // Marked closed before the close itself, so no frame already queued
+        // reaches the shell. The shell stays: it belongs to the user, who can
+        // attach to it again after signing in.
+        state.releaseSession = sessionConnections.track(state.session, () => {
+          state.socketClosed = true;
+          socket.close(TERMINAL_SOCKET_CLOSE_CODES.UNAUTHORIZED, 'Session ended');
+        });
+        if (state.socketClosed) return;
+
+        void attach(socket, state, state.session.userId);
       },
       message(rawSocket, rawMessage) {
         const socket = rawSocket as unknown as TerminalSocket;
@@ -487,6 +503,7 @@ export function createTerminalSocketRoutes(dependencies: TerminalSocketRouteDepe
         const socket = rawSocket as unknown as TerminalSocket;
         const state = socket.terminalSocket;
         state.socketClosed = true;
+        state.releaseSession?.();
         teardown(state);
         // Only the viewer that still holds the session detaches it on the
         // runtime. A socket closed with REPLACED reaches here after its

@@ -52,6 +52,16 @@ a user. Missing or disallowed authentication receives an `UNAUTHORIZED` error
 message followed by close code `4401`. That close code is the stable signal for
 clients to stop reconnecting and return to the normal authentication flow.
 
+The session is checked at the handshake and then followed for as long as the
+socket is open. When it is revoked or expires, the hub closes the socket the
+same way, with the `UNAUTHORIZED` message and `4401`. The terminal socket and
+the event streams of cookie-authenticated routes are tied to their session too;
+a stream ends with an `UNAUTHORIZED` error event. `SessionConnections` in
+`apps/api/src/plugins/session-connections.ts` holds the open connections, and a
+Better Auth hook in `apps/api/src/auth.ts` reports every deleted session to it.
+Sockets of the user's other sessions and requests made with an API key are not
+affected.
+
 When `Origin` is present, it must match either a configured CORS origin or the
 public Better Auth origin. A disallowed browser origin closes with `4403`.
 Absent `Origin` is accepted for non-browser diagnostics, which must still

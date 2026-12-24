@@ -16,25 +16,29 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 
 import { getAuth } from '../auth';
 import { getConfig } from '../lib/config';
+import type { BrowserSession } from './session-connections';
 
 export type BrowserSocketRejection = 'unauthorized' | 'forbidden' | 'internal' | null;
 
 export interface BrowserSocketHandshakeResult {
-  readonly userId: string | null;
+  /** Never null when `rejection` is; the route ties the socket to it. */
+  readonly session: BrowserSession | null;
   readonly rejection: BrowserSocketRejection;
 }
 
 export interface BrowserSocketHandshakeDependencies {
-  readonly resolveUserId?: (headers: Headers) => Promise<string | null>;
+  readonly resolveSession?: (headers: Headers) => Promise<BrowserSession | null>;
   /** Static override for tests; production reads the live CORS + auth origins per handshake. */
   readonly allowedOrigins?: readonly string[];
   /** Called, not thrown, on a session-resolution failure — each route logs with its own tag. */
   readonly onSessionResolutionError?: (error: unknown) => void;
 }
 
-async function resolveCookieUserId(headers: Headers): Promise<string | null> {
-  const session = await getAuth().api.getSession({ headers });
-  return session?.user.id ?? null;
+async function resolveCookieSession(headers: Headers): Promise<BrowserSession | null> {
+  const resolved = await getAuth().api.getSession({ headers });
+  if (!resolved) return null;
+  const { id, expiresAt } = resolved.session;
+  return { id, userId: resolved.user.id, expiresAt };
 }
 
 /** Every configured CORS origin, plus the Better Auth origin when it parses. */
@@ -60,27 +64,27 @@ function configuredAllowedOrigins(): string[] {
  * that passes one is pinning an explicit set, not asking for the configured
  * one.
  * // Usage: const handshake = createBrowserSocketHandshake();
- * //        const { userId, rejection } = await handshake(request.headers);
+ * //        const { session, rejection } = await handshake(request.headers);
  */
 export function createBrowserSocketHandshake(
   dependencies: BrowserSocketHandshakeDependencies = {}
 ): (headers: Headers) => Promise<BrowserSocketHandshakeResult> {
-  const resolveUserId = dependencies.resolveUserId ?? resolveCookieUserId;
+  const resolveSession = dependencies.resolveSession ?? resolveCookieSession;
   const injectedOrigins = dependencies.allowedOrigins ? new Set(dependencies.allowedOrigins) : null;
   const isAllowedOrigin = (origin: string): boolean =>
     injectedOrigins ? injectedOrigins.has(origin) : configuredAllowedOrigins().includes(origin);
 
   return async (headers: Headers): Promise<BrowserSocketHandshakeResult> => {
     const origin = headers.get('origin');
-    if (origin && !isAllowedOrigin(origin)) return { userId: null, rejection: 'forbidden' };
-    if (headers.has(API_KEY_HEADER)) return { userId: null, rejection: 'unauthorized' };
+    if (origin && !isAllowedOrigin(origin)) return { session: null, rejection: 'forbidden' };
+    if (headers.has(API_KEY_HEADER)) return { session: null, rejection: 'unauthorized' };
 
     try {
-      const userId = await resolveUserId(headers);
-      return userId ? { userId, rejection: null } : { userId: null, rejection: 'unauthorized' };
+      const session = await resolveSession(headers);
+      return { session, rejection: session ? null : 'unauthorized' };
     } catch (error) {
       dependencies.onSessionResolutionError?.(error);
-      return { userId: null, rejection: 'internal' };
+      return { session: null, rejection: 'internal' };
     }
   };
 }

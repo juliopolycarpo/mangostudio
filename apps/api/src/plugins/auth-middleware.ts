@@ -2,8 +2,9 @@ import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { Elysia, status } from 'elysia';
 
-import { getAuth } from '../auth';
+import { getAuth, sessionConnections } from '../auth';
 import { apiKeyVerifier } from './api-key-verification';
+import { endStreamWithSession, isEventStream } from './session-connections';
 
 type AuthSession = NonNullable<
   Awaited<ReturnType<ReturnType<typeof getAuth>['api']['getSession']>>
@@ -86,6 +87,9 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' }).derive(
 /**
  * Guard que rejeita requests não autenticados com 401.
  * Usar com .use(requireAuth) nas rotas que precisam de proteção.
+ *
+ * Um event stream aberto por uma sessão termina junto com ela (ver
+ * session-connections.ts); o de uma chave de API não tem sessão para acompanhar.
  */
 export const requireAuth = new Elysia({ name: 'require-auth' })
   .use(authMiddleware)
@@ -96,6 +100,13 @@ export const requireAuth = new Elysia({ name: 'require-auth' })
         code: ERROR_CODES.UNAUTHORIZED,
       } satisfies ApiErrorResponse);
     }
+  })
+  .onAfterHandle('plugin', ({ responseValue, session, authenticationMethod }) => {
+    if (authenticationMethod !== 'session' || !session || !isEventStream(responseValue)) return;
+    const stream = endStreamWithSession(responseValue, session, sessionConnections);
+    // Typed as no return value: Elysia adds a hook's `Response` to the response type of
+    // every route below, and the frontend's Eden client then loses the declared ones.
+    return stream as unknown as undefined;
   })
   .as('plugin');
 
