@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 use crate::blocking::run_blocking;
 use crate::subprocess::{
     LaunchCheck, LaunchCheckError, ProcessRequest, ProcessSignal, ProcessStdin, PtyChild,
+    join_drain,
 };
 
 /// A future returned by the object-safe PTY port.
@@ -504,7 +505,9 @@ async fn supervise_pty(
         let _ = terminal_tx.send(Some(Err(Arc::new(error))));
         return;
     }
-    let _ = reader.await;
+    // A daemon the user started with `setsid` is outside the tree and can keep the terminal open
+    // for hours, so the end of output cannot be waited for without a bound.
+    join_drain(reader).await;
     on_exit(status.map(exit_from_status).unwrap_or(PtyExit {
         code: None,
         signal: None,

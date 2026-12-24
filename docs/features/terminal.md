@@ -82,6 +82,10 @@ A session ends when the user closes it, when it sits with no viewer for
 `idle_timeout_minutes`, when the runtime connection drops, or when the hub stops. The hub's
 registry is in memory; sessions do not survive a hub restart.
 
+Ending a session kills everything in the shell's own session, background jobs included. A daemon
+started with `setsid`, `tmux` or `ssh-agent` keeps running. It cannot hold the session open: output
+still arriving 500 ms after the shell is gone is dropped and the exit is reported.
+
 ## Who may open one
 
 Same capability as `shell.run`: `allow.shell` on the runtime. On the **Local** runtime — a

@@ -30,7 +30,9 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use mangostudio_runtime_core::blocking::run_blocking;
 use mangostudio_runtime_core::release::{Owner, Release, TERM_CUTOFF};
-use mangostudio_runtime_core::subprocess::{GateError, LaunchCheck, PipeChild, ProcessRequest};
+use mangostudio_runtime_core::subprocess::{
+    GateError, LaunchCheck, PipeChild, ProcessRequest, join_drain,
+};
 
 /// Process-wide ceiling on live external-agent process trees.
 ///
@@ -41,11 +43,9 @@ use mangostudio_runtime_core::subprocess::{GateError, LaunchCheck, PipeChild, Pr
 /// runaway caller.
 pub(crate) const MAX_EXTERNAL_AGENT_CHILDREN: usize = 16;
 /// Bound on each cleanup wait (target status, then the empty-tree proof). Together with
-/// [`DRAIN_TIMEOUT`] the worst case stays under the SDK's default five-second
+/// [`join_drain`]'s bound the worst case stays under the SDK's default five-second
 /// `Limits::shutdown_timeout`, so `stop_process` never times out a kill that is merely slow.
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(2);
-/// Bound on joining the stderr drain once the tree is gone and every writer has closed.
-const DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 /// Size of one stdout read handed to the SDK.
 const CHUNK_BYTES: usize = 16 * 1024;
 
@@ -548,19 +548,6 @@ async fn drain_into(mut stderr: Reader, tail: StderrTail) {
         }
         tail.push(&buffer[..read]);
     }
-}
-
-/// Joins the drain: it ends by itself once the tree is gone; a descendant that escaped the tree
-/// with the pipe open is cut off after [`DRAIN_TIMEOUT`], and the aborted task is still awaited.
-async fn join_drain(mut drain: tokio::task::JoinHandle<()>) {
-    if tokio::time::timeout(DRAIN_TIMEOUT, &mut drain)
-        .await
-        .is_ok()
-    {
-        return;
-    }
-    drain.abort();
-    let _ = drain.await;
 }
 
 /// Shared by the three handed-out halves; dropping the last one asks the owner to kill the tree.
