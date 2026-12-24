@@ -12,8 +12,8 @@ import { sleep } from './sleep';
 /** Env key carrying the pid a `__serve` child waits on before starting. */
 export const RESTART_WAIT_PID_ENV = 'MANGO_RESTART_WAIT_PID';
 
-/** Longer than `stop`'s own budget, so a slow graceful stop still wins. */
-export const RESTART_WAIT_TIMEOUT_MS = 15_000;
+/** Longer than any stop command's own budget, so a slow graceful stop still wins. */
+export const RESTART_WAIT_TIMEOUT_MS = 20_000;
 const POLL_INTERVAL_MS = 100;
 
 export interface PredecessorWaitDeps {

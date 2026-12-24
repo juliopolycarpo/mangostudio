@@ -92,6 +92,10 @@ it spawned. It also forwards `SIGTERM` from `docker stop` to the hub, so the hub
 shutdown runs and the container exits with status 0. It does not use `tini -g`: the hub
 already stops its own runtime and tool processes, and a group-wide signal would race that.
 
+A stop during a reply gives the reply 5 s to finish and takes at most 15 s, more than the 10 s
+`docker stop` waits by default. Use `docker stop -t 20` (Compose: `stop_grace_period: 20s`)
+when replies may be running.
+
 You do not need `docker run --init` or Compose `init: true`; the image already has an init, and
 a second one in front of it only adds a layer. If you override `--entrypoint`, keep an init in
 front of `mangostudio`.

@@ -1398,7 +1398,8 @@ These product facts come from SDK operations inside the adapter:
 - **What the hub waits for.** The runtime's close can take longer than the hub's 30 s
   `CALL_TIMEOUT_MS` (up to 38 s), so the hub does not tie its own wait to it. `teardown` drops the
   hub's record and tells the turn before it asks, and `closeRemote` waits 10 s (`CLOSE_WAIT_MS`), or
-  5 s while the hub stops (`SHUTDOWN_CLOSE_WAIT_MS`, inside the 12 s stop budget). A close the hub
+  5 s while the hub stops (`SHUTDOWN_CLOSE_WAIT_MS`, inside the 15 s stop budget, after the 5 s
+  grace the hub gives running replies). A close the hub
   stopped waiting for is logged as `session_close_unconfirmed` at info level and swallowed, never
   shown to the user; any other failure of the call stays `session_close_failed` at warn. The wait
   holds the callers that await a reap (`ensureSession` after a binding change, and the chat update)

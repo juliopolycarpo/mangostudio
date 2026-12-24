@@ -13,6 +13,7 @@ import { chatHasUserMessage } from '../../messages/infrastructure/message-reposi
 import { composePrompt } from '../../prompt-rules/application/prompt-composer';
 import { persistImageTurn } from '../infrastructure/conversation-persistence';
 import { loadReferenceImage } from './reference-image';
+import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
 
 export interface GenerateImageInput {
@@ -58,8 +59,16 @@ export class ImageProviderNotSupportedError extends Error {
   }
 }
 
-export async function generateImage(
+export function generateImage(
   input: GenerateImageInput,
+  db: Kysely<Database>
+): Promise<GenerateImageResult> {
+  return runTrackedReply(undefined, (signal) => writeImageReply(input, signal, db));
+}
+
+async function writeImageReply(
+  input: GenerateImageInput,
+  signal: AbortSignal,
   db: Kysely<Database>
 ): Promise<GenerateImageResult> {
   await assertChatOwnership(input.chatId, input.userId, db);
@@ -104,6 +113,7 @@ export async function generateImage(
     referenceImage,
     imageSize: input.imageQuality ?? '1K',
     modelName: modelId,
+    signal,
   });
 
   recordProviderTurn({ provider: provider.providerType, kind: 'image' });

@@ -9,11 +9,13 @@
 type ShutdownHandler = () => Promise<void>;
 
 /**
- * Shorter than the successor's wait, so it never binds into a live predecessor. Exported because
- * the CLI's wait after a shutdown request on Windows must outlast it: the hub's own watchdog, not
- * a `TerminateProcess` from the CLI, decides when a stop has taken too long.
+ * The hub's own limit on a stop. It holds the grace and the settling of running replies (7 s in
+ * `reply-shutdown.ts`) and then the 5 s an external session may take to close, with room for the
+ * runtimes after them. Shorter than the successor's wait, so it never binds into a live
+ * predecessor. Exported because every CLI wait for a stop must outlast it: the hub's watchdog, not
+ * the CLI, decides when a stop has taken too long.
  */
-export const SHUTDOWN_BUDGET_MS = 12_000;
+export const SHUTDOWN_BUDGET_MS = 15_000;
 
 let handler: ShutdownHandler | null = null;
 let requested = false;

@@ -165,7 +165,7 @@ unit is up, the hand-over happens: an instance you started by hand is stopped
 (the unit's own `serve` waits for whoever holds the state file rather than
 refusing, so it takes the port as soon as that pid is gone), and one the service
 already runs is restarted so it picks up the new unit. When the hand-started
-instance will not stop within 10 s, `install` says the unit is installed and
+instance will not stop within 15.5 s, `install` says the unit is installed and
 asks for `mangostudio killserver`; the service takes over once that pid ends.
 
 Restart policy follows each supervisor: `Restart=on-failure` with `RestartSec=5`
@@ -207,7 +207,7 @@ mangostudio service restart
 `mangostudio restart` brings the server back the way it was started:
 
 - **Started by the service** — the supervisor bounces the unit, and the CLI waits
-  up to 20 s for a different, healthy pid to own the state file. "Healthy" is
+  up to 35.5 s for a different, healthy pid to own the state file. "Healthy" is
   the `/api/health` answer where it can be reached; for a hub bound to one
   explicit LAN address the probe only ever fetches loopback, so a live pid
   owning the state file is the signal instead — the file is written once the
@@ -670,19 +670,22 @@ a credential: the file is written owner-only (mode 0600 where the OS has one), a
 `process.kill` is `TerminateProcess` and the hub cannot catch it, `stop` (and the
 stop half of `restart`, `service install` and `upgrade`) uses the token to send
 `POST /api/control/shutdown` to the hub over loopback. The hub answers `202` and
-runs the same graceful stop as SIGTERM, so in-flight turns finish, runtime
-children are reaped and the SQLite handle closes, and it exits with code 0. The
+runs the same graceful stop as SIGTERM and exits with code 0: it starts no new reply
+and gives running ones up to 5 s to finish with their tools still available. It then
+aborts what is left, which the transcript shows as interrupted by a restart, reaps the
+runtime children and closes the SQLite handle. The
 route accepts only a direct loopback peer (a request carrying `X-Forwarded-For`
 or another proxy header is refused with 403) and a matching
 `x-mangostudio-control-token` header (otherwise 401). If the hub cannot be asked
 (an older hub with no token, a bind to one non-loopback address), declines, or is
-still running 12.5 s after the request (the hub's own 12 s stop watchdog plus a
+still running 15.5 s after the request (the hub's own 15 s stop watchdog plus a
 margin to exit, so the CLI never ends a hub still inside its budget), `stop` says
 so and falls back to the hard kill, giving it 1 s more. The request, the wait and
-the hard stop share one 14.5 s deadline, under the 15 s a successor waits for its
+the hard stop share one 17.5 s deadline, under the 20 s a successor waits for its
 predecessor. Where `restart`, `service install` or `upgrade` ended the hub hard,
 they remove the state file it left behind, as `stop` does, unless a successor has
-already written its own. POSIX keeps SIGTERM.
+already written its own. POSIX keeps SIGTERM
+and waits the same 15.5 s for the hub to exit.
 
 ## Runtime files
 

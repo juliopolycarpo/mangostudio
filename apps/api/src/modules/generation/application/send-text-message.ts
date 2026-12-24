@@ -21,6 +21,7 @@ import {
   updateChatAfterTurn,
 } from '../infrastructure/conversation-persistence';
 import { persistFailedTextTurn } from './persist-failed-text-turn';
+import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
 
@@ -76,7 +77,14 @@ export interface SendTextMessageResult {
   };
 }
 
-export async function sendTextMessage(
+export function sendTextMessage(
+  input: SendTextMessageInput,
+  db: Kysely<Database>
+): Promise<SendTextMessageResult> {
+  return runTrackedReply(input.signal, (signal) => writeTextReply({ ...input, signal }, db));
+}
+
+async function writeTextReply(
   input: SendTextMessageInput,
   db: Kysely<Database>
 ): Promise<SendTextMessageResult> {
