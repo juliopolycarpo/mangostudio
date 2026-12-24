@@ -11,7 +11,8 @@
 //   kill-own-group  SIGKILLs process group 0, the way a test that signals "its own group" does
 //   hang            waits for a signal; writes MANGOSTUDIO_FAKE_PID_DIR/worker-<i>.pid first
 //   grandchild      report, exit 0 — but first leaves a child holding stdout and stderr open
-//                   (its pid in MANGOSTUDIO_FAKE_PID_DIR/grandchild-<i>.pid)
+//                   (its pid in MANGOSTUDIO_FAKE_PID_DIR/grandchild-<i>.pid); it ends when
+//                   MANGOSTUDIO_FAKE_PID_DIR/release-grandchild appears, or by itself after 20 s
 //   leak            report, exit 0, leaving a quiet child running in the worker's group
 //                   (its pid in MANGOSTUDIO_FAKE_PID_DIR/leak-<i>.pid)
 //   leak-session    like leak, but the child starts a session of its own (it keeps the environment)
@@ -30,7 +31,6 @@ import { discoverTestFiles } from '../../lib/test-workers';
 import { fixtureChildEnvironment } from './child-supervision';
 import { writePidFileAtomically } from './signal-pid';
 import { reportOf, shardOf } from './test-worker-fakes';
-import { startDrainPipeHolder } from './worker-drain-fixture';
 
 /** Where the fake lives, for the launcher in `WorkerLaneSpec`. */
 export const FAKE_BUN_TEST = import.meta.path;
@@ -52,7 +52,7 @@ type Mode =
   | 'hang-tree'
   | 'hang-session-pipes';
 
-async function main(argv: readonly string[]): Promise<void> {
+function main(argv: readonly string[]): void {
   const flag = (name: string): string | undefined =>
     argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
   const outfile = flag('--reporter-outfile');
@@ -133,13 +133,23 @@ async function main(argv: readonly string[]): Promise<void> {
   }
   if (mode === 'grandchild') {
     // A leaked test process: it inherits this worker's pipes and outlives it.
-    const leaked = await startDrainPipeHolder();
-    // The root owns its private connection before metadata I/O can fail.
+    // Windows has no process group to sweep it with, so the test ends it with a
+    // file: a pid it read earlier may belong to another process by then.
+    const dir = process.env.MANGOSTUDIO_FAKE_PID_DIR as string;
+    const leaked = Bun.spawn({
+      cmd: [
+        process.execPath,
+        '-e',
+        "const { existsSync } = require('node:fs'); setInterval(() => { if (existsSync(process.argv.at(-1))) process.exit(0); }, 25); setTimeout(() => process.exit(1), 20_000)",
+        join(dir, 'release-grandchild'),
+      ],
+      env: fixtureChildEnvironment(),
+      stdin: 'ignore',
+      stdout: 'inherit',
+      stderr: 'inherit',
+    });
     leaked.unref();
-    writePidFileAtomically(
-      join(process.env.MANGOSTUDIO_FAKE_PID_DIR as string, `grandchild-${index}.pid`),
-      leaked.pid
-    );
+    writePidFileAtomically(join(dir, `grandchild-${index}.pid`), leaked.pid);
   }
   if (mode === 'leak' || mode === 'leak-session' || mode === 'tidy') {
     const lifetime =
@@ -165,4 +175,4 @@ async function main(argv: readonly string[]): Promise<void> {
   process.exit(mode === 'exit1' ? 1 : 0);
 }
 
-if (import.meta.main) await main(process.argv.slice(2));
+if (import.meta.main) main(process.argv.slice(2));
