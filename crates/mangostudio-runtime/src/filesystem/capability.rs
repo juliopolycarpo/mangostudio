@@ -511,6 +511,36 @@ fn directory_final_path(dir: &Dir) -> Result<PathBuf, RemoteError> {
     final_path_from_handle(dir).map_err(handle_error)
 }
 
+/// Renames a direct child of `dir` over another name in it.
+///
+/// On Windows cap-std builds both paths from the directory handle, as this
+/// does, but cuts `\\?\UNC\server\share` down to the relative `UNC\server\share`
+/// and so fails on every network drive.
+#[cfg(not(windows))]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    dir.rename(from, dir, to)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn rename_child(dir: &Dir, from: &Path, to: &Path) -> std::io::Result<()> {
+    let parent = final_path_from_handle(dir)?;
+    fs::rename(parent.join(from), parent.join(to))
+}
+
+/// Removes a file that is a direct child of `dir`, with the Windows path
+/// handling of [`rename_child`].
+#[cfg(not(windows))]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    dir.remove_file(name)
+}
+
+/// See the Unix version.
+#[cfg(windows)]
+pub(super) fn remove_child(dir: &Dir, name: &Path) -> std::io::Result<()> {
+    fs::remove_file(final_path_from_handle(dir)?.join(name))
+}
+
 fn check_file_handle(
     policy: &CompiledPolicy,
     requested: &Path,

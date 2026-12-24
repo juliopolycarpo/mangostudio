@@ -9,8 +9,7 @@ use std::time::UNIX_EPOCH;
 #[cfg(all(test, target_os = "linux"))]
 use cap_fs_ext::MetadataExt as _;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt as _};
-use cap_std::ambient_authority;
-use cap_std::fs::{Dir, OpenOptions as CapOpenOptions, Permissions as CapPermissions};
+use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
 use mango_protocol::error::{RemoteError, codes};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -689,7 +688,13 @@ fn replace_atomic(
         let check = WritableCheck::for_policy(policy);
         let mode = inspect_destination_in(dir, leaf, path, check, || {})?;
         let temp = temporary_name()?;
-        write_replacement_in(dir, leaf, path, &temp, payload, mode)
+        let replacement = Replacement {
+            bytes: payload,
+            mode,
+            expected: None,
+            reread: Reread::for_policy(policy),
+        };
+        write_replacement_in(dir, leaf, path, &temp, replacement)
     })
 }
 
@@ -698,9 +703,8 @@ fn replace_atomic(
 ///
 /// Any restriction goes through [`capability::verified_parent`], which
 /// authorizes the parent and re-opens it without following links. With no
-/// policy there is nothing to authorize, so the parent is opened as named; that
-/// also keeps ancestors that can be searched but not listed usable on hosts
-/// where opening a directory needs read permission.
+/// policy there is nothing to authorize, so [`open_unverified_parent`] opens
+/// the parent as named.
 ///
 /// # Example
 ///
@@ -723,9 +727,47 @@ fn with_write_parent<T>(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let dir = fs::create_dir_all(parent)
-        .and_then(|()| Dir::open_ambient_dir(parent, ambient_authority()))
+        .and_then(|()| open_unverified_parent(parent))
         .map_err(|error| parent_creation_error(path, parent, error))?;
     operation(&dir, Path::new(leaf))
+}
+
+/// Opens a directory only to reach names below it, so writing needs no more
+/// permission on it than `std::fs` does: a directory that cannot be listed
+/// still works. [`Dir::open_ambient_dir`] asks for less than that on Linux
+/// (`O_PATH`) only.
+#[cfg(target_os = "macos")]
+fn open_unverified_parent(parent: &Path) -> std::io::Result<Dir> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_SEARCH)
+        .open(parent)
+        .map(Dir::from_std_file)
+}
+
+/// Opens a directory only to reach names below it. Asking for no read access
+/// and sharing everything keeps this handle out of sharing conflicts, which
+/// [`Dir::open_ambient_dir`] runs into while another handle may delete the
+/// directory.
+#[cfg(windows)]
+fn open_unverified_parent(parent: &Path) -> std::io::Result<Dir> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_TRAVERSE,
+    };
+
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | FILE_TRAVERSE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(parent)
+        .map(Dir::from_std_file)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn open_unverified_parent(parent: &Path) -> std::io::Result<Dir> {
+    Dir::open_ambient_dir(parent, cap_std::ambient_authority())
 }
 
 /// Replaces a file only while its current bytes still match an observed state.
@@ -756,7 +798,7 @@ pub(super) fn write_atomic_if_unchanged(
         };
         let mode = inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, || {})?;
         let temp = temporary_name()?;
-        write_replacement_in_with_hook(
+        write_replacement_in(
             dir,
             leaf,
             path,
@@ -768,8 +810,8 @@ pub(super) fn write_atomic_if_unchanged(
                     bytes: expected,
                     identity,
                 }),
+                reread: Reread::for_policy(policy),
             },
-            |_, _| {},
         )
     })
 }
@@ -815,9 +857,9 @@ fn write_exclusive(
     })
 }
 
-/// A failed `write_content` leaves nothing behind, so a retry does not find the
-/// name taken by a partial file. A name that no longer holds the created file is
-/// another writer's and stays.
+/// After a failed `write_content` the partial file is removed, so a retry does
+/// not find the name taken. A name seen to hold another file by then stays;
+/// [`remove_if_same_object`] says what that check cannot see.
 fn write_exclusive_in(
     dir: &Dir,
     leaf: &Path,
@@ -841,7 +883,7 @@ fn inspect_destination_bound_after_metadata(
     parent: &VerifiedParent,
     path: &Path,
     after_metadata: impl FnOnce(),
-) -> Result<Option<CapPermissions>, RemoteError> {
+) -> Result<Option<fs::Permissions>, RemoteError> {
     parent.with_parent(|dir, leaf| {
         inspect_destination_in(dir, leaf, path, WritableCheck::OpenHandle, after_metadata)
     })
@@ -870,10 +912,43 @@ impl WritableCheck {
     }
 }
 
-fn mode_allows_writing(permissions: &CapPermissions) -> bool {
+/// The permissions a replacement gives its new file. They are `std` ones
+/// because those carry every Windows attribute (hidden, system, not indexed),
+/// where the cap-std type keeps only read-only.
+#[cfg(not(windows))]
+fn permissions_by_name(
+    _dir: &Dir,
+    _leaf: &Path,
+    metadata: &cap_std::fs::Metadata,
+) -> std::io::Result<fs::Permissions> {
+    use cap_std::fs::PermissionsExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    Ok(fs::Permissions::from_mode(metadata.permissions().mode()))
+}
+
+/// See the Unix version. An open that asks only for attributes never conflicts
+/// with how another process shares the file.
+#[cfg(windows)]
+fn permissions_by_name(
+    dir: &Dir,
+    leaf: &Path,
+    _metadata: &cap_std::fs::Metadata,
+) -> std::io::Result<fs::Permissions> {
+    use cap_std::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+
+    let mut options = CapOpenOptions::new();
+    options.access_mode(FILE_READ_ATTRIBUTES);
+    options.follow(FollowSymlinks::No);
+    let file = dir.open_with(leaf, &options)?.into_std();
+    Ok(file.metadata()?.permissions())
+}
+
+fn mode_allows_writing(permissions: &fs::Permissions) -> bool {
     #[cfg(unix)]
     {
-        use cap_std::fs::PermissionsExt as _;
+        use std::os::unix::fs::PermissionsExt as _;
         permissions.mode() & 0o222 != 0
     }
     #[cfg(not(unix))]
@@ -902,7 +977,7 @@ fn inspect_destination_in(
     path: &Path,
     check: WritableCheck,
     after_metadata: impl FnOnce(),
-) -> Result<Option<CapPermissions>, RemoteError> {
+) -> Result<Option<fs::Permissions>, RemoteError> {
     let metadata = match dir.symlink_metadata(leaf) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_error(error)),
@@ -918,14 +993,14 @@ fn inspect_destination_in(
         )));
     }
     if check == WritableCheck::Permission {
-        let permissions = metadata.permissions();
+        let permissions = permissions_by_name(dir, leaf, &metadata).map_err(io_error)?;
         if !mode_allows_writing(&permissions) || !access_allows_writing(dir, leaf) {
             return Err(not_writable_error(path));
         }
         return Ok(Some(permissions));
     }
     after_metadata();
-    let file = open_write_probe(dir, leaf, path)?;
+    let file = open_write_probe(dir, leaf, path)?.into_std();
     let metadata = file.metadata().map_err(io_error)?;
     if !metadata.is_file() {
         return Err(path_error(format!(
@@ -1015,21 +1090,9 @@ fn write_replacement_in(
     leaf: &Path,
     path: &Path,
     temp: &OsString,
-    bytes: Payload<'_>,
-    mode: Option<CapPermissions>,
+    replacement: Replacement<'_>,
 ) -> Result<f64, RemoteError> {
-    write_replacement_in_with_hook(
-        dir,
-        leaf,
-        path,
-        temp,
-        Replacement {
-            bytes,
-            mode,
-            expected: None,
-        },
-        |_, _| {},
-    )
+    write_replacement_in_with_hook(dir, leaf, path, temp, replacement, |_, _| {})
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1037,12 +1100,37 @@ enum ReplacementHookPhase {
     BeforeWrite,
     Prepared,
     BeforePublish,
+    Published,
 }
 
 struct Replacement<'a> {
     bytes: Payload<'a>,
-    mode: Option<CapPermissions>,
+    mode: Option<fs::Permissions>,
     expected: Option<ExpectedDestination<'a>>,
+    reread: Reread,
+}
+
+/// Whether a replacement reads its file back around the publication.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reread {
+    /// Hashes the temporary before the rename and the destination after it, so
+    /// a policy never reports content that somebody else put there.
+    Content,
+    /// Checks only that the temporary name still holds the written file. The
+    /// content was hashed on its way in, reading it back twice triples the time
+    /// of a large restore, and a formatter that saves the file right after the
+    /// rename must not turn a finished write into an error.
+    Nothing,
+}
+
+impl Reread {
+    fn for_policy(policy: &CompiledPolicy) -> Self {
+        if policy.is_unrestricted() {
+            Self::Nothing
+        } else {
+            Self::Content
+        }
+    }
 }
 
 fn write_replacement_in_with_hook(
@@ -1057,6 +1145,7 @@ fn write_replacement_in_with_hook(
         mut bytes,
         mode,
         expected,
+        reread,
     } = replacement;
     let mut options = CapOpenOptions::new();
     options.write(true).create_new(true);
@@ -1066,36 +1155,34 @@ fn write_replacement_in_with_hook(
 
         options.mode(0o600);
     }
-    let mut file = dir.open_with(temp, &options).map_err(io_error)?;
-    let prepared = (|| -> std::io::Result<()> {
-        hook(ReplacementHookPhase::BeforeWrite, Path::new(temp));
+    let mut file = dir.open_with(temp, &options).map_err(io_error)?.into_std();
+    let temp_path = Path::new(temp);
+    let prepared = (|| {
+        hook(ReplacementHookPhase::BeforeWrite, temp_path);
         bytes.write_to(&mut file)?;
         if let Some(mode) = mode {
             file.set_permissions(mode)?;
         }
-        Ok(())
+        let metadata = file.metadata()?;
+        Ok((mtime(&metadata), object_identity(&file, &metadata)?))
     })();
-    let temp_path = Path::new(temp);
-    let file = file.into_std();
     // Nothing is published yet, so a temporary name that still holds the file
     // this call created can go. Otherwise it is another writer's and stays.
-    let discard = |cause: std::io::Error| {
+    let discard = |refusal: RemoteError| {
         if remove_if_same_object(dir, temp_path, &file) {
-            io_error(cause)
+            refusal
         } else {
-            temporary_write_uncertain_error(path, temp_path, cause)
+            temporary_write_uncertain_error(path, temp_path, &refusal.message)
         }
     };
-    prepared.map_err(discard)?;
-    let metadata = file
-        .metadata()
-        .map_err(|cause| temporary_write_uncertain_error(path, temp_path, cause))?;
-    let mtime = mtime(&metadata);
-    let identity = object_identity(&file, &metadata)
-        .map_err(|cause| temporary_write_uncertain_error(path, temp_path, cause))?;
-    let expected_hash = bytes.sha256();
+    let (mtime, identity) = prepared.map_err(|cause: std::io::Error| discard(io_error(cause)))?;
+    let expected_hash = (reread == Reread::Content).then(|| bytes.sha256());
     hook(ReplacementHookPhase::Prepared, temp_path);
-    if !temporary_matches(dir, temp_path, identity, &expected_hash) {
+    let unchanged = match &expected_hash {
+        Some(hash) => temporary_matches(dir, temp_path, identity, hash),
+        None => names_same_object(dir, temp_path, identity),
+    };
+    if !unchanged {
         return Err(temporary_write_uncertain_error(
             path,
             temp_path,
@@ -1104,31 +1191,15 @@ fn write_replacement_in_with_hook(
     }
     hook(ReplacementHookPhase::BeforePublish, temp_path);
     if let Some(expected) = expected {
-        let remove_owned_temp = || -> Result<(), RemoteError> {
-            if !temporary_matches(dir, temp_path, identity, &expected_hash) {
-                return Err(temporary_write_uncertain_error(
-                    path,
-                    temp_path,
-                    std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-                ));
-            }
-            dir.remove_file(temp)
-                .map_err(|cause| temporary_write_uncertain_error(path, temp_path, cause))
-        };
-        match matching_destination_identity_in(dir, leaf, expected.bytes) {
-            Ok(Some(identity)) if identity == expected.identity => {}
-            Ok(_) => {
-                remove_owned_temp()?;
-                return Err(destination_changed_error(path));
-            }
-            Err(error) => {
-                remove_owned_temp()?;
-                return Err(error);
-            }
+        let current =
+            matching_destination_identity_in(dir, leaf, expected.bytes).map_err(discard)?;
+        if current != Some(expected.identity) {
+            return Err(discard(destination_changed_error(path)));
         }
     }
-    dir.rename(temp, dir, leaf).map_err(discard)?;
-    if !temporary_matches(dir, leaf, identity, &expected_hash) {
+    capability::rename_child(dir, temp_path, leaf).map_err(|cause| discard(io_error(cause)))?;
+    hook(ReplacementHookPhase::Published, leaf);
+    if expected_hash.is_some_and(|hash| !temporary_matches(dir, leaf, identity, &hash)) {
         return Err(published_write_uncertain_error(
             path,
             std::io::Error::from(std::io::ErrorKind::AlreadyExists),
@@ -1167,27 +1238,26 @@ fn destination_changed_error(path: &Path) -> RemoteError {
 
 /// Removes `name` only when it still names the file behind `owned`, the
 /// handle this call created it with. Returns whether the name is gone.
+///
+/// No portable call removes a name on the condition that it holds a given
+/// file, so a writer that takes the name over between the check and the removal
+/// still loses its file.
 fn remove_if_same_object(dir: &Dir, name: &Path, owned: &File) -> bool {
-    let Ok(owned_identity) = owned
-        .metadata()
-        .and_then(|metadata| object_identity(owned, &metadata))
-    else {
-        return false;
-    };
-    let Ok(named) = dir.open_with(name, &read_nofollow_options()) else {
-        return false;
-    };
-    let named = named.into_std();
-    let Ok(named_identity) = named
-        .metadata()
-        .and_then(|metadata| object_identity(&named, &metadata))
-    else {
-        return false;
-    };
-    // Close our extra handle first; a name still open elsewhere cannot be
-    // removed on every platform.
-    drop(named);
-    named_identity == owned_identity && dir.remove_file(name).is_ok()
+    file_identity(owned).is_ok_and(|identity| names_same_object(dir, name, identity))
+        && capability::remove_child(dir, name).is_ok()
+}
+
+fn file_identity(file: &File) -> std::io::Result<ObjectIdentity> {
+    object_identity(file, &file.metadata()?)
+}
+
+/// Whether `name` holds the file `identity` stands for. The handle opened to
+/// find out is closed again, because a name that is still open cannot be
+/// removed on every platform.
+fn names_same_object(dir: &Dir, name: &Path, identity: ObjectIdentity) -> bool {
+    dir.open_with(name, &read_nofollow_options())
+        .and_then(|file| file_identity(&file.into_std()))
+        .is_ok_and(|named| named == identity)
 }
 
 fn temporary_matches(
@@ -1226,7 +1296,11 @@ fn exclusive_create_uncertain_error(path: &Path, cause: std::io::Error) -> Remot
     .with_detail("pathsMayHaveChanged", true)
 }
 
-fn temporary_write_uncertain_error(path: &Path, temp: &Path, cause: std::io::Error) -> RemoteError {
+fn temporary_write_uncertain_error(
+    path: &Path,
+    temp: &Path,
+    cause: impl std::fmt::Display,
+) -> RemoteError {
     path_error(format!(
         "Could not safely publish replacement for \"{}\". Temporary \"{}\" was left in place because ownership could not be proved. Inspect both paths before retrying. Cause: {cause}",
         path.display(),
@@ -3599,7 +3673,7 @@ mod tests {
         let destination = root.join("destination");
         fs::write(&destination, b"before").unwrap();
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap();
-        let mode = CapPermissions::from_std(fs::metadata(&destination).unwrap().permissions());
+        let mode = fs::metadata(&destination).unwrap().permissions();
         let policy = copy_fallback_policy(&root);
         let parent = capability::verified_parent(&policy, &destination, true).unwrap();
         let capture = BeforeWriteModeCapture::new(&root);
@@ -3616,6 +3690,7 @@ mod tests {
                         bytes: Payload::Bytes(b"after"),
                         mode: Some(mode),
                         expected: None,
+                        reread: Reread::Content,
                     },
                     |phase, temporary| {
                         if phase == ReplacementHookPhase::BeforeWrite {
@@ -3648,6 +3723,7 @@ mod tests {
                         bytes: Payload::Bytes(b"new"),
                         mode: None,
                         expected: None,
+                        reread: Reread::Content,
                     },
                     |phase, temporary| {
                         if phase == ReplacementHookPhase::BeforeWrite {
@@ -4326,6 +4402,7 @@ mod tests {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
                         expected: None,
+                        reread: Reread::Content,
                     },
                     |phase, temp| {
                         if phase == ReplacementHookPhase::Prepared {
@@ -4371,6 +4448,7 @@ mod tests {
                         bytes: Payload::Bytes(b"ours"),
                         mode: None,
                         expected: None,
+                        reread: Reread::Content,
                     },
                     |phase, _| {
                         if phase == ReplacementHookPhase::BeforePublish {
@@ -4414,6 +4492,7 @@ mod tests {
                             identity: matching_destination_identity_in(dir, leaf, b"before")?
                                 .expect("fixture destination matches"),
                         }),
+                        reread: Reread::Content,
                     },
                     |phase, _| {
                         if phase == ReplacementHookPhase::BeforePublish {
@@ -4463,6 +4542,7 @@ mod tests {
                             identity: matching_destination_identity_in(dir, leaf, b"before")?
                                 .expect("fixture destination matches"),
                         }),
+                        reread: Reread::Content,
                     },
                     |phase, _| {
                         if phase == ReplacementHookPhase::BeforePublish {
@@ -4615,8 +4695,13 @@ mod tests {
         for (label, policy) in write_policies(&root) {
             let publish = || {
                 with_write_parent(&policy, &destination, |dir, leaf| {
-                    let payload = Payload::Bytes(b"ours");
-                    write_replacement_in(dir, leaf, &destination, &temp, payload, None)
+                    let replacement = Replacement {
+                        bytes: Payload::Bytes(b"ours"),
+                        mode: None,
+                        expected: None,
+                        reread: Reread::for_policy(&policy),
+                    };
+                    write_replacement_in(dir, leaf, &destination, &temp, replacement)
                 })
                 .expect_err("neither an occupied temporary nor a directory can be written")
             };
@@ -4669,6 +4754,7 @@ mod tests {
                         },
                         mode: None,
                         expected: None,
+                        reread: Reread::for_policy(&policy),
                     },
                     |phase, temp| {
                         if phase == ReplacementHookPhase::BeforeWrite {
@@ -4808,7 +4894,154 @@ mod tests {
         assert_eq!(fs::read(&program).unwrap(), b"restored");
     }
 
-    #[cfg(target_os = "linux")]
+    /// A formatter or a watcher may save the file as soon as it appears.
+    #[test]
+    fn save_right_after_publication_fails_only_a_confined_replacement() {
+        let root = scratch_dir("fs-replacement-saved-after-publication");
+        let destination = root.join("destination");
+        let save_in_place = || fs::write(&destination, b"formatted").unwrap();
+        let save_by_rename = || {
+            fs::write(root.join("formatter"), b"formatted").unwrap();
+            fs::rename(root.join("formatter"), &destination).unwrap();
+        };
+
+        for (label, policy) in write_policies(&root) {
+            for save in [&save_in_place as &dyn Fn(), &save_by_rename] {
+                fs::write(&destination, b"before").unwrap();
+                let result = with_write_parent(&policy, &destination, |dir, leaf| {
+                    write_replacement_in_with_hook(
+                        dir,
+                        leaf,
+                        &destination,
+                        &OsString::from("temporary"),
+                        Replacement {
+                            bytes: Payload::Bytes(b"restored"),
+                            mode: None,
+                            expected: None,
+                            reread: Reread::for_policy(&policy),
+                        },
+                        |phase, _| {
+                            if phase == ReplacementHookPhase::Published {
+                                assert_eq!(fs::read(&destination).unwrap(), b"restored");
+                                save();
+                            }
+                        },
+                    )
+                });
+
+                assert_eq!(fs::read(&destination).unwrap(), b"formatted");
+                if policy.is_unrestricted() {
+                    assert!(
+                        result.is_ok(),
+                        "{label} policy: expected the finished write to succeed | received: {result:?}"
+                    );
+                } else {
+                    let error = result.expect_err("a confined write reads its content back");
+                    assert_eq!(detail_flag(&error, "pathsMayHaveChanged"), Some(true));
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_keeps_every_windows_file_attribute() {
+        use std::os::windows::fs::MetadataExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_ATTRIBUTE_SYSTEM,
+        };
+
+        let root = scratch_dir("fs-replacement-windows-attributes");
+        let attributes =
+            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+
+        for (label, policy) in write_policies(&root) {
+            let path = root.join(label);
+            fs::write(&path, b"before").unwrap();
+            let attrib = std::process::Command::new("attrib")
+                .args(["+h", "+s", "+i"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(attrib.success(), "attrib exited with {attrib}");
+            let before = fs::metadata(&path).unwrap().file_attributes();
+            assert_eq!(before & attributes, attributes, "fixture attributes");
+
+            write_atomic(&policy, &path, b"replaced", false).unwrap();
+
+            let after = fs::metadata(&path).unwrap().file_attributes();
+            assert_eq!(
+                after, before,
+                "{label} policy: expected attributes {before:#x} | received: {after:#x}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), b"replaced", "{label} policy");
+        }
+    }
+
+    /// `std::fs` writes below a directory another process may delete, so an
+    /// unrestricted write has to as well.
+    #[cfg(windows)]
+    #[test]
+    fn unrestricted_writes_work_while_the_parent_is_open_for_deletion() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS};
+
+        let root = scratch_dir("fs-write-parent-open-for-deletion");
+        let parent = root.join("parent");
+        fs::create_dir(&parent).unwrap();
+        let _deleter = OpenOptions::new()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&parent)
+            .unwrap();
+        fs::write(parent.join("fixture"), b"std::fs can write here").unwrap();
+
+        let path = parent.join("file");
+        create_new(&unrestricted(), &path, b"created").unwrap();
+        write_atomic(&unrestricted(), &path, b"replaced", false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replaced");
+    }
+
+    /// Reaches the scratch directory through the drive's administrative share,
+    /// the one network path every Windows host may offer. A host that refuses it
+    /// (no administrator, no server service) has nothing to test here.
+    #[cfg(windows)]
+    #[test]
+    fn unrestricted_writes_work_on_a_network_share() {
+        let root = scratch_dir("fs-write-network-share");
+        let local = root.to_str().unwrap();
+        let (drive, below) = local.split_once(":\\").unwrap();
+        let share = PathBuf::from(format!(r"\\localhost\{drive}$\{below}"));
+        if fs::read_dir(&share).is_err() {
+            eprintln!("skipped: {} is not reachable", share.display());
+            return;
+        }
+
+        let path = share.join("file");
+        create_new(&unrestricted(), &path, b"created").unwrap();
+        write_atomic(&unrestricted(), &path, b"replaced", false).unwrap();
+        assert_eq!(fs::read(root.join("file")).unwrap(), b"replaced");
+
+        let blocked = share.join("directory");
+        fs::create_dir(&blocked).unwrap();
+        let error = with_write_parent(&unrestricted(), &blocked, |dir, leaf| {
+            let replacement = Replacement {
+                bytes: Payload::Bytes(b"unpublished"),
+                mode: None,
+                expected: None,
+                reread: Reread::Nothing,
+            };
+            write_replacement_in(dir, leaf, &blocked, &temporary_name()?, replacement)
+        })
+        .expect_err("a directory is never replaced");
+        assert_eq!(
+            entry_names(&root),
+            ["directory", "file"],
+            "expected the unpublished temporary to be removed | received: {error:?}"
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn unrestricted_writes_work_in_a_directory_that_cannot_be_listed() {
         use std::os::unix::fs::PermissionsExt as _;
