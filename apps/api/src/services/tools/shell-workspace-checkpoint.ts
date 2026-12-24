@@ -87,6 +87,8 @@ export interface BaselineFile {
   readonly hash: string | null;
   /** Absent when the bytes could not be captured; the file is then hash-only. */
   readonly contentBase64?: string;
+  /** POSIX permission bits, when the runtime reports them. */
+  readonly mode?: number;
 }
 
 export interface WorkspaceListing {
@@ -432,7 +434,8 @@ async function captureBaseline(
       incomplete = true;
       return;
     }
-    files.set(path, { hash: snapshot.hash, contentBase64: snapshot.contentBase64 });
+    const { hash, contentBase64, mode } = snapshot;
+    files.set(path, { hash, contentBase64, ...(mode === undefined ? {} : { mode }) });
   });
 
   if (abort) return { ok: false, reason: abort };
@@ -595,13 +598,14 @@ async function recordWorkspaceChanges(
 }
 
 function toMutation(change: WorkspaceChange, afterHash: string | null): RuntimeMutationSnapshot {
-  const existed = change.before.hash !== null;
+  const { hash, contentBase64, mode } = change.before;
+  const existed = hash !== null;
   return {
     path: change.path,
     op: !existed ? 'create' : afterHash === null ? 'delete' : 'edit',
     before:
-      existed && change.before.contentBase64 !== undefined
-        ? { exists: true, contentBase64: change.before.contentBase64, hash: change.before.hash }
+      existed && contentBase64 !== undefined
+        ? { exists: true, contentBase64, hash, ...(mode === undefined ? {} : { mode }) }
         : { exists: false },
     afterHash: afterHash ?? RUNTIME_ABSENT_HASH,
   };

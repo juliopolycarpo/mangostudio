@@ -19,7 +19,7 @@ use super::params::{
 };
 use super::policy::PathPolicy;
 use super::service::{
-    ResponseBudget, Service, before_json, run_locked, snapshot_limit, snapshot_limit_bytes,
+    Before, ResponseBudget, Service, before_json, run_locked, snapshot_limit, snapshot_limit_bytes,
 };
 use super::stage::{SNAPSHOT_CHUNK_MAX_BYTES, SNAPSHOT_INLINE_MAX_BYTES, StageStore, Staged};
 use crate::blocking::run_blocking;
@@ -120,18 +120,17 @@ impl Service {
         snapshot_limit(path, size, max_bytes)?;
         if size <= SNAPSHOT_INLINE_MAX_BYTES {
             let observed = io::read(policy, path, SNAPSHOT_INLINE_MAX_BYTES as usize, cancel)?;
-            return Ok(CapturedFile::Inline(observed.bytes));
+            return Ok(CapturedFile::Inline(observed));
         }
         let mut source = io::open_regular_for_streaming(policy, path)?;
+        let mode = io::mode_of(&source.metadata().map_err(io::io_error)?);
         let staged = self
             .state
             .stage
             .stage_stream(&mut source, size, max_bytes, cancel)
             .map_err(|error| oversized_while_streaming(path, max_bytes, error))?;
-        Ok(CapturedFile::Staged(StagedGuard::new(
-            &self.state.stage,
-            staged,
-        )))
+        let guard = StagedGuard::new(&self.state.stage, staged);
+        Ok(CapturedFile::Staged(guard, mode))
     }
 
     async fn read_snapshot_chunk(
@@ -323,33 +322,39 @@ impl Service {
     }
 }
 
-/// A file's pre-mutation bytes as a checkpoint records them.
+/// A file's pre-mutation bytes and mode as a checkpoint records them.
 pub(super) enum CapturedFile<'a> {
     /// Small enough to ride in the response as base64.
-    Inline(Vec<u8>),
+    Inline(io::Observed),
     /// Held in the staging area; the response names it and the hub pulls it.
-    Staged(StagedGuard<'a>),
+    Staged(StagedGuard<'a>, Option<u32>),
 }
 
 impl CapturedFile<'_> {
     /// The SHA-256 of the captured bytes.
     pub(super) fn sha256(&self) -> String {
         match self {
-            Self::Inline(bytes) => io::sha256_hex(bytes),
-            Self::Staged(guard) => guard.staged.sha256.clone(),
+            Self::Inline(observed) => io::sha256_hex(&observed.bytes),
+            Self::Staged(guard, _) => guard.staged.sha256.clone(),
         }
     }
 
     /// The `before` value of a `mutations[]` record.
     pub(super) fn json(&self) -> Value {
         match self {
-            Self::Inline(bytes) => before_json(Some(bytes)),
-            Self::Staged(guard) => json!({
-                "exists": true,
-                "hash": guard.staged.sha256,
-                "sizeBytes": guard.staged.size,
-                "stagedId": guard.staged.id,
-            }),
+            Self::Inline(observed) => before_json(Some(Before::of(observed))),
+            Self::Staged(guard, mode) => {
+                let mut before = json!({
+                    "exists": true,
+                    "hash": guard.staged.sha256,
+                    "sizeBytes": guard.staged.size,
+                    "stagedId": guard.staged.id,
+                });
+                if let Some(mode) = mode {
+                    before["mode"] = json!(mode);
+                }
+                before
+            }
         }
     }
 
@@ -357,7 +362,7 @@ impl CapturedFile<'_> {
     /// names it is being returned. A capture that errors instead drops the
     /// guard, which releases the copy nobody will ever pull.
     pub(super) fn keep_staged(self) {
-        if let Self::Staged(guard) = self {
+        if let Self::Staged(guard, _) = self {
             guard.keep();
         }
     }
@@ -422,6 +427,7 @@ impl SnapshotRevertOperation {
                 content_base64,
                 staged_id,
                 hash,
+                ..
             }
             | Self::Move {
                 path,
@@ -444,6 +450,14 @@ impl SnapshotRevertOperation {
                     hash.is_some()
                 ),
             )),
+        }
+    }
+
+    /// The permission bits to give the restored file, when the capture has them.
+    fn mode(&self) -> Option<u32> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Restore { mode, .. } | Self::Move { mode, .. } => *mode,
         }
     }
 
@@ -589,7 +603,11 @@ struct Step<'a> {
 
 enum Change<'a> {
     RenameFrom(&'a Path),
-    Write(RestoreSource<'a>, String),
+    Write {
+        source: RestoreSource<'a>,
+        sha256: String,
+        mode: Option<u32>,
+    },
     Delete,
 }
 
@@ -602,7 +620,7 @@ impl Step<'_> {
             // Something else removed the file since: there is nothing to move,
             // and the content to write is known.
             Change::RenameFrom(from) => return states[from] != ABSENT_HASH,
-            Change::Write(_, sha256) => sha256,
+            Change::Write { sha256, .. } => sha256,
             Change::Delete => ABSENT_HASH,
         };
         states[self.path] != content
@@ -615,7 +633,7 @@ impl<'a> Step<'a> {
             Change::RenameFrom(from) => states
                 .insert(from, ABSENT_HASH.to_owned())
                 .unwrap_or_else(|| ABSENT_HASH.to_owned()),
-            Change::Write(_, sha256) => sha256.clone(),
+            Change::Write { sha256, .. } => sha256.clone(),
             Change::Delete => ABSENT_HASH.to_owned(),
         };
         states.insert(self.path, content);
@@ -740,7 +758,11 @@ fn steps_of<'a>(operations: &[&'a SnapshotRevertOperation]) -> Result<Vec<Step<'
                     }
                     RestoreSource::Staged { hash, .. } => hash.to_owned(),
                 };
-                Change::Write(source, sha256)
+                Change::Write {
+                    source,
+                    sha256,
+                    mode: operation.mode(),
+                }
             }
         };
         steps.push(Step { path, change });
@@ -847,12 +869,12 @@ fn run_step<'a>(
             rename_back(policy, moved_to, path, &current[moved_to])?;
             lock(&service.state.ledger).rekey(chat_id, moved_to, path);
         }
-        Change::Write(source, _) => {
+        Change::Write { source, mode, .. } => {
             let state = match current[path].as_str() {
                 ABSENT_HASH => io::CurrentContent::Absent,
                 sha256 => io::CurrentContent::Sha256(sha256),
             };
-            restore_content(service, policy, chat_id, path, *source, state)
+            restore_content(service, policy, chat_id, path, (*source, *mode), state)
                 .map_err(|error| conflict_at(path, error))?;
         }
         Change::Delete => {
@@ -898,7 +920,11 @@ fn verify_staged_sources(
     cancel: &CancellationToken,
 ) -> Result<(), RemoteError> {
     for step in steps {
-        if let Change::Write(RestoreSource::Staged { id, hash }, _) = step.change {
+        if let Change::Write {
+            source: RestoreSource::Staged { id, hash },
+            ..
+        } = step.change
+        {
             store.open_verified(id, hash, cancel)?;
         }
     }
@@ -913,14 +939,16 @@ fn restore_content(
     policy: &super::policy::CompiledPolicy,
     chat_id: &str,
     path: &Path,
-    source: RestoreSource<'_>,
+    (source, mode): (RestoreSource<'_>, Option<u32>),
     current: io::CurrentContent<'_>,
 ) -> Result<(), RemoteError> {
     let (mtime, digest) = match source {
         RestoreSource::Inline(content_base64) => {
             let bytes = decode_content(content_base64, &restoring(path))?;
             let content = io::Payload::Bytes(&bytes);
-            let mtime = service.write_io.restore(policy, path, content, current)?;
+            let mtime = service
+                .write_io
+                .restore(policy, path, content, mode, current)?;
             (mtime, ContentDigest::of(&bytes))
         }
         RestoreSource::Staged { id, hash } => {
@@ -929,7 +957,9 @@ fn restore_content(
                 source: &mut staged,
                 sha256: hash,
             };
-            let mtime = service.write_io.restore(policy, path, content, current)?;
+            let mtime = service
+                .write_io
+                .restore(policy, path, content, mode, current)?;
             let sha256 = hash.to_owned();
             (mtime, ContentDigest { sha256, size })
         }
@@ -1090,9 +1120,10 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
+            mode: Option<u32>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
-            let mtime = io::restore(policy, path, content, current)?;
+            let mtime = io::restore(policy, path, content, mode, current)?;
             if self.writes.fetch_add(1, Ordering::SeqCst) == 0 {
                 self.cancel.cancel();
             }
@@ -1125,12 +1156,13 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
+            mode: Option<u32>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if self.writes.fetch_add(1, Ordering::SeqCst) + 1 == self.fail_at {
                 return Err(RemoteError::new(codes::INTERNAL, FULL_DISK));
             }
-            io::restore(policy, path, content, current)
+            io::restore(policy, path, content, mode, current)
         }
     }
 
@@ -1155,6 +1187,7 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
+            mode: Option<u32>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             self.started.store(true, Ordering::SeqCst);
@@ -1163,7 +1196,7 @@ mod tests {
                 .expect("test release mutex is not poisoned")
                 .recv()
                 .expect("test release sender remains alive");
-            io::restore(policy, path, content, current)
+            io::restore(policy, path, content, mode, current)
         }
     }
 
@@ -1191,13 +1224,14 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
+            mode: Option<u32>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if !self.swapped.swap(true, Ordering::SeqCst) {
                 std::fs::remove_dir_all(&self.parent).unwrap();
                 std::os::unix::fs::symlink(&self.outside, &self.parent).unwrap();
             }
-            io::restore(policy, path, content, current)
+            io::restore(policy, path, content, mode, current)
         }
     }
 
@@ -1214,6 +1248,7 @@ mod tests {
             content_base64: Some(content_base64.to_owned()),
             staged_id: None,
             hash: None,
+            mode: None,
         }
     }
 
@@ -1469,6 +1504,112 @@ mod tests {
         );
     }
 
+    /// Undoes a delete, an edit and a move from exactly what their calls captured.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn revert_gives_every_file_the_mode_it_had() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (home, service) = fixture();
+        let set_mode = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let files = [
+            ("script", 0o755),
+            ("secret", 0o600),
+            ("read-only", 0o444),
+            ("edited", 0o640),
+            ("moved", 0o700),
+        ];
+        for (name, mode) in files {
+            let path = home.join(name);
+            std::fs::write(&path, b"old\n").unwrap();
+            set_mode(&path, mode);
+            lock(&service.state.ledger).record_read_digest(
+                "chat",
+                &path,
+                &ContentDigest::of(b"old\n"),
+                0.0,
+                ReadObservation::WholeFile,
+            );
+        }
+        let delete =
+            |name: &str| json!({"type":"delete","inputPath":name,"resolvedPath":home.join(name)});
+        let hunks = json!([{"lines":[{"type":"delete","content":"old","ending":"\n"},{"type":"add","content":"new","ending":"\n"}]}]);
+        let patch = json!({"chatId":"chat","captureSnapshot":true,"operations":[
+            delete("script"), delete("secret"), delete("read-only"),
+            {"type":"update","inputPath":"edited","resolvedPath":home.join("edited"),"hunks":hunks},
+            {"type":"update","inputPath":"moved","resolvedPath":home.join("moved"),"moveTo":"there","resolvedMoveTo":home.join("there"),"hunks":hunks},
+        ]});
+        let patched = super::super::patch_apply::apply(
+            Arc::clone(&service),
+            serde_json::from_value(patch).unwrap(),
+            CancellationToken::new(),
+            ResponseBudget::unbounded(),
+        )
+        .await
+        .unwrap();
+        // Something put the edited file back with other permissions before the turn ended.
+        set_mode(&home.join("edited"), 0o644);
+
+        let mut expected = Vec::new();
+        let mut operations = Vec::new();
+        for mutation in patched["mutations"].as_array().unwrap() {
+            let path = &mutation["path"];
+            let (kind, moved_to) = match &mutation["movedTo"] {
+                Value::Null => ("restore", Value::Null),
+                moved_to => ("move", moved_to.clone()),
+            };
+            let holds = if moved_to.is_null() { path } else { &moved_to };
+            expected.push(json!({"path":holds,"afterHash":mutation["afterHash"]}));
+            operations.push(json!({"type":kind,"path":path,"movedTo":moved_to,
+                "contentBase64":mutation["before"]["contentBase64"],"mode":mutation["before"]["mode"]}));
+        }
+        let params = json!({"chatId":"chat","expected":expected,"operations":operations});
+        revert(&service, serde_json::from_value(params).unwrap())
+            .await
+            .unwrap();
+
+        for (name, mode) in files {
+            let path = home.join(name);
+            assert_eq!(std::fs::read(&path).unwrap(), b"old\n", "{name}");
+            let received = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(
+                received, mode,
+                "(snapshot.revert): expected {name} with mode {mode:o} | received: {received:o}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_capture_records_the_mode_of_a_small_and_a_staged_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (home, service) = fixture();
+        for size in [3, 2 * SNAPSHOT_INLINE_MAX_BYTES as usize] {
+            let path = home.join("captured");
+            std::fs::write(&path, vec![b'x'; size]).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750)).unwrap();
+            let captured = Arc::clone(&service)
+                .capture_snapshot(
+                    SnapshotCaptureParams {
+                        path,
+                        snapshot_max_bytes: None,
+                    },
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                captured["mode"], 0o750,
+                "(snapshot.capture): expected mode 0o750 for {size} bytes | received: {}",
+                captured["mode"]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn revert_restores_a_staged_upload_byte_identical() {
         let (home, service) = fixture();
@@ -1488,6 +1629,7 @@ mod tests {
                     content_base64: None,
                     staged_id: Some("upload-restore".to_owned()),
                     hash: Some(hash_bytes(&bytes)),
+                    mode: None,
                 }],
             },
         )
@@ -1536,6 +1678,7 @@ mod tests {
                         content_base64: None,
                         staged_id: Some("upload-corrupt".to_owned()),
                         hash: Some(hash_bytes(b"not the uploaded bytes")),
+                        mode: None,
                     },
                 ],
             },
@@ -1580,6 +1723,7 @@ mod tests {
                         content_base64: None,
                         staged_id: Some("never-uploaded".to_owned()),
                         hash: Some(hash_bytes(b"x")),
+                        mode: None,
                     },
                 ],
             },
@@ -1605,18 +1749,21 @@ mod tests {
             content_base64: Some("YQ==".to_owned()),
             staged_id: Some("up".to_owned()),
             hash: Some(hash_bytes(b"a")),
+            mode: None,
         };
         let neither = SnapshotRevertOperation::Restore {
             path: path.clone(),
             content_base64: None,
             staged_id: None,
             hash: None,
+            mode: None,
         };
         let staged_without_hash = SnapshotRevertOperation::Restore {
             path: path.clone(),
             content_base64: None,
             staged_id: Some("up".to_owned()),
             hash: None,
+            mode: None,
         };
         for (label, operation) in [
             ("both", both),
@@ -1865,6 +2012,7 @@ mod tests {
                     content_base64: Some("YmVmb3JlLW1vdmU=".to_owned()),
                     staged_id: None,
                     hash: None,
+                    mode: None,
                 }],
             },
         )
@@ -1917,6 +2065,7 @@ mod tests {
                     content_base64: Some("YmVmb3JlLXR3bw==".to_owned()),
                     staged_id: None,
                     hash: None,
+                    mode: None,
                 }],
             },
         )
@@ -1964,12 +2113,13 @@ mod tests {
             policy: &super::super::policy::CompiledPolicy,
             path: &Path,
             content: io::Payload<'_>,
+            mode: Option<u32>,
             current: io::CurrentContent<'_>,
         ) -> Result<f64, RemoteError> {
             if path == self.before_writing && !self.saved.swap(true, Ordering::SeqCst) {
                 std::fs::write(&self.save_to, b"saved meanwhile").unwrap();
             }
-            io::restore(policy, path, content, current)
+            io::restore(policy, path, content, mode, current)
         }
     }
 
@@ -2108,6 +2258,7 @@ mod tests {
                             content_base64: Some("YmVmb3Jl".to_owned()),
                             staged_id: None,
                             hash: None,
+                            mode: None,
                         },
                     ],
                 ),
@@ -2158,6 +2309,7 @@ mod tests {
             content_base64: Some(String::new()),
             staged_id: None,
             hash: None,
+            mode: None,
         };
         let operations = [
             moved("a", "b"),
@@ -2198,6 +2350,7 @@ mod tests {
                     content_base64: None,
                     staged_id: Some("upload-move".to_owned()),
                     hash: Some(hash_bytes(b"content")),
+                    mode: None,
                 }],
             ),
         )
@@ -2227,6 +2380,7 @@ mod tests {
             content_base64: Some(STANDARD.encode(before)),
             staged_id: None,
             hash: None,
+            mode: None,
         }
     }
 
@@ -2442,6 +2596,7 @@ mod tests {
                         content_base64: Some("c291cmNl".to_owned()),
                         staged_id: None,
                         hash: None,
+                        mode: None,
                     },
                 ],
             },

@@ -564,6 +564,12 @@ process buffer grows with the file:
   disk, is finished by running it again. Paths that no move connects are compared separately.
   Files in none of those states were changed by somebody else: the revert is a
   `snapshot_conflict` and changes nothing.
+- **Permissions.** On POSIX a capture also records the file's permission bits (`before.mode`,
+  stored as `file_checkpoints.beforeMode`), and a revert gives the restored file the same ones,
+  whether the turn deleted, moved or changed it. The content is written to a file only the owner
+  can read, which gets its final mode before it takes the name. Where the mode is unknown
+  (Windows, an older runtime, or a row from before the column) a file that is still there keeps
+  its own permissions and a deleted one comes back with the default ones.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused

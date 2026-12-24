@@ -104,9 +104,10 @@ pub(super) trait WriteIo: Send + Sync {
         policy: &CompiledPolicy,
         path: &Path,
         content: io::Payload<'_>,
+        mode: Option<u32>,
         current: io::CurrentContent<'_>,
     ) -> Result<f64, RemoteError> {
-        io::restore(policy, path, content, current)
+        io::restore(policy, path, content, mode, current)
     }
 
     fn write_atomic_if_unchanged(
@@ -428,7 +429,7 @@ impl Service {
                 &params.mutation,
                 &params.resolved_path,
                 if exists { "edit" } else { "create" },
-                observed.as_ref().map(|observed| observed.bytes.as_slice()),
+                observed.as_ref().map(Before::of),
                 expected_hash,
             );
             let result = response.preflight_mutation(result)?;
@@ -606,7 +607,7 @@ impl Service {
                 &mutation,
                 &resolved_path,
                 "edit",
-                Some(&observed.bytes),
+                Some(Before::of(&observed)),
                 &written.sha256,
             );
             let result = response.preflight_mutation(result)?;
@@ -670,7 +671,7 @@ impl Service {
                 &params.mutation,
                 &params.resolved_path,
                 "delete",
-                before.as_ref().map(|observed| observed.bytes.as_slice()),
+                before.as_ref().map(Before::of),
                 "absent",
             );
             let result = response.preflight_mutation(result)?;
@@ -1093,7 +1094,7 @@ pub(super) fn mutation_result(
     params: &Mutation,
     path: &Path,
     op: &str,
-    before: Option<&[u8]>,
+    before: Option<Before<'_>>,
     hash: &str,
 ) -> Value {
     if !params.capture_snapshot {
@@ -1128,12 +1129,12 @@ pub(super) fn mutation_result_with(
 /// # Example
 ///
 /// ```ignore
-/// let record = snapshot_record(path, "delete", Some(&before), "absent", None);
+/// let record = snapshot_record(path, "delete", Some(Before::of(&observed)), "absent", None);
 /// ```
 pub(super) fn snapshot_record(
     path: &Path,
     op: &str,
-    before: Option<&[u8]>,
+    before: Option<Before<'_>>,
     after_hash: &str,
     moved_to: Option<&Path>,
 ) -> Value {
@@ -1159,25 +1160,44 @@ fn snapshot_record_with(
     object(fields)
 }
 
-/// Describes a checkpoint's prior state: absent, or its full bytes and hash.
+/// What a file held before a mutation, as a checkpoint records it.
+#[derive(Clone, Copy)]
+pub(super) struct Before<'a> {
+    pub(super) bytes: &'a [u8],
+    /// See [`io::mode_of`].
+    pub(super) mode: Option<u32>,
+}
+
+impl<'a> Before<'a> {
+    pub(super) fn of(observed: &'a io::Observed) -> Self {
+        Self {
+            bytes: &observed.bytes,
+            mode: observed.mode,
+        }
+    }
+}
+
+/// Describes a checkpoint's prior state: absent, or its full bytes, hash and mode.
 ///
 /// # Example
 ///
 /// ```ignore
 /// assert_eq!(before_json(None), json!({"exists": false}));
 /// ```
-pub(super) fn before_json(before: Option<&[u8]>) -> Value {
+pub(super) fn before_json(before: Option<Before<'_>>) -> Value {
     before.map_or_else(
         || json!({"exists":false}),
-        |bytes| {
-            object([
+        |Before { bytes, mode }| {
+            let mut fields = vec![
                 ("exists", Value::Bool(true)),
                 (
                     "contentBase64",
                     Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
                 ),
                 ("hash", Value::String(io::sha256_hex(bytes))),
-            ])
+            ];
+            fields.extend(mode.map(|mode| ("mode", Value::from(mode))));
+            object(fields)
         },
     )
 }
@@ -1435,11 +1455,15 @@ mod tests {
     fn before_json_records_absence_or_prior_bytes() {
         assert_eq!(before_json(None), json!({"exists":false}));
         assert_eq!(
-            before_json(Some(b"abc")),
+            before_json(Some(Before {
+                bytes: b"abc",
+                mode: Some(0o640)
+            })),
             json!({
                 "exists": true,
                 "contentBase64": "YWJj",
-                "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "mode": 0o640
             })
         );
     }
@@ -1508,7 +1532,10 @@ mod tests {
             snapshot_record(
                 Path::new("/a"),
                 "move",
-                Some(b"abc"),
+                Some(Before {
+                    bytes: b"abc",
+                    mode: None
+                }),
                 "after",
                 Some(Path::new("/b"))
             ),
@@ -1540,7 +1567,10 @@ mod tests {
             &mutation,
             Path::new("/a"),
             "edit",
-            Some(b"abc"),
+            Some(Before {
+                bytes: b"abc",
+                mode: None,
+            }),
             "after",
         );
 

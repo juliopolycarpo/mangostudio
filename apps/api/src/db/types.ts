@@ -311,6 +311,11 @@ interface FileCheckpointsTable {
   afterHash: string | null;
   movedTo: string | null;
   blobKey: string | null;
+  /**
+   * POSIX permission bits before the mutation. NULL for a created path, on
+   * Windows, and for rows from before the column or from an older runtime.
+   */
+  beforeMode: number | null;
   createdAt: number;
   revertedAt: number | null;
   /** How the row was found; see `FileCheckpointRowSource`. */
