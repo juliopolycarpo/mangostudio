@@ -7,20 +7,16 @@ import type { NativeWatchApi, TrackingIssue } from './api';
 const NATIVE_WORKFLOW_FILE = 'native-bun-qualification.yml';
 const BOT_LOGIN = 'github-actions[bot]';
 const ISSUE_LABELS = ['type: ci', 'status: needs triage'] as const;
-// A job that reaches its job-level timeout is reported as cancelled, so a hang
-// is a failure here. A run cancelled by a person never reaches the report: the
-// workflow skips that step under cancelled().
-const FAILING_CONCLUSIONS = new Set(['failure', 'cancelled', 'timed_out']);
 
-export type NativeVerdict = 'success' | 'failure' | 'cancelled' | 'skipped';
-
-export function parseNativeVerdict(value: string | undefined): NativeVerdict {
-  if (value === 'success' || value === 'failure' || value === 'cancelled' || value === 'skipped') {
-    return value;
-  }
-  throw new Error(
-    `Invalid verdict ${JSON.stringify(value)}; expected success, failure, cancelled or skipped`
-  );
+/**
+ * Every result but these two is a failure, printed as GitHub wrote it: it has
+ * returned `abandoned`, which its documentation does not list. A job that
+ * reaches its job-level timeout is reported as cancelled, so a hang is a
+ * failure here. A run cancelled by a person never reaches the report: the
+ * workflow skips that step under cancelled().
+ */
+function isFailing(result: string): boolean {
+  return result !== 'success' && result !== 'skipped';
 }
 
 /**
@@ -78,8 +74,8 @@ export interface ReportOptions {
   sha: string;
   runId: number;
   runUrl: string;
-  /** `cancelled` means a job timed out; see FAILING_CONCLUSIONS. */
-  verdict: NativeVerdict;
+  /** The job result as GitHub reports it; `cancelled` means a job timed out, see isFailing. */
+  verdict: string;
   /** The triggering event: only a schedule (or a rehearsal) writes the tracking issue. */
   event: string;
   /** Log every mutation instead of performing it. */
@@ -98,7 +94,7 @@ async function failingJobLines(options: ReportOptions): Promise<string[]> {
   if (options.rehearsal === 'failure') return ['- rehearsal: no native job ran'];
   const jobs = await options.api.listJobs(options.runId);
   return jobs
-    .filter((job) => job.conclusion !== null && FAILING_CONCLUSIONS.has(job.conclusion))
+    .filter((job) => job.conclusion !== null && isFailing(job.conclusion))
     .map((job) => `- ${job.name}: ${job.conclusion}`);
 }
 
@@ -163,8 +159,6 @@ export async function reportNativeResult(options: ReportOptions): Promise<void> 
     return;
   }
 
-  // `cancelled` reaches here only for a timed-out job; a person cancelling the
-  // run skips the report step, so both fall through to the failure path.
   const failing = await failingJobLines(options);
   const [existing] = open;
   if (existing === undefined) {

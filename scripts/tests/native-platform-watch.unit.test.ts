@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { parseWatchArguments } from '../ci/native-platform-watch';
 import { GithubNativeWatchApi, NATIVE_WATCH_REQUEST_TIMEOUT_MS } from '../ci/native-watch/api';
 import {
-  parseNativeVerdict,
   reportNativeResult,
   shouldSkipScheduledRun,
   trackingMarker,
@@ -169,6 +168,21 @@ describe('reportNativeResult', () => {
     expect(api.issues[0].body).not.toContain('macos-latest');
   });
 
+  test('a result GitHub does not document (abandoned) opens an issue that names it', async () => {
+    const api = new FakeNativeWatchApi();
+    api.jobs = [
+      { name: 'Native candidate (macos-latest)', conclusion: 'abandoned' },
+      { name: 'Native candidate (windows-latest)', conclusion: 'skipped' },
+    ];
+    const { verdict } = parseWatchArguments(['report', '--verdict', 'abandoned']) as {
+      verdict: string;
+    };
+    await report(api, { verdict });
+    expect(api.calls).toEqual([expect.stringContaining('create #100')]);
+    expect(api.issues[0].body).toContain('- Native candidate (macos-latest): abandoned');
+    expect(api.issues[0].body).not.toContain('windows-latest');
+  });
+
   test('a manual dispatch reports nothing, failed or green', async () => {
     const api = failingApi();
     await report(api, { event: 'workflow_dispatch', ref: BRANCH });
@@ -261,13 +275,10 @@ describe('command line', () => {
     [['gate', 'x']],
     [['report']],
     [['report', '--verdict']],
+    [['report', '--verdict', '']],
     [['report', '--rehearse', 'maybe']],
   ])('rejects %j', (args) => {
     expect(() => parseWatchArguments(args)).toThrow(/Invalid/);
-  });
-
-  test('rejects a verdict outside the four results', () => {
-    expect(() => parseNativeVerdict('neutral')).toThrow('Invalid verdict "neutral"');
   });
 });
 

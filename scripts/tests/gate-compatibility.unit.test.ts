@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { evaluateGate, type NeedResult, parseAllowedSkips, parseNeeds } from '../ci/evaluate-gate';
+import { evaluateGate, parseAllowedSkips, parseNeeds } from '../ci/evaluate-gate';
 import fixtures from './support/gate-cases.json';
 import { LANE_SET_OS_MATRIX } from './support/lane-set-workflows';
 import { readText } from './support/read-text';
@@ -160,7 +160,7 @@ for (const fixture of fixtures) {
           expect(declared.filter((job) => job !== missing).sort()).not.toEqual(mandatory);
         }
       }
-      expect(() => parseNeeds('{"changes":{"outputs":{}}}')).toThrow('unrecognized result');
+      expect(() => parseNeeds('{"changes":{"outputs":{}}}')).toThrow('expected a nonempty string');
     });
 
     const scenarios: Scenario[] = fixture.cases.map((scenario) =>
@@ -196,7 +196,7 @@ for (const fixture of fixtures) {
           expect([...skips].sort()).toEqual([...scenario.allowedSkips]);
           const results = Object.fromEntries(
             required.map((job) => [job, skips.has(job) ? 'skipped' : 'success'])
-          ) as Record<string, NeedResult>;
+          ) as Record<string, string>;
           expect(evaluateGate(results, skips).ok).toBe(true);
           for (const job of required) {
             for (const result of ['failure', 'cancelled'] as const) {
@@ -231,7 +231,7 @@ for (const fixture of fixtures) {
           expect([...skips]).toEqual(['runtime']);
           const results = Object.fromEntries(
             expectedGateNeeds(workflow).map((job) => [job, 'success'])
-          ) as Record<string, NeedResult>;
+          ) as Record<string, string>;
           results.runtime = 'skipped';
           expect(evaluateGate(results, skips).ok).toBe(true);
           for (const missing of ['dry-run-linux', 'dry-run-windows', 'dry-run-cargo', 'changes']) {

@@ -13,11 +13,7 @@
 import { appendFileSync } from 'node:fs';
 
 import { GithubNativeWatchApi } from './native-watch/api';
-import {
-  parseNativeVerdict,
-  reportNativeResult,
-  shouldSkipScheduledRun,
-} from './native-watch/decide';
+import { reportNativeResult, shouldSkipScheduledRun } from './native-watch/decide';
 
 export type WatchCommand =
   | { readonly kind: 'gate' }
@@ -55,7 +51,7 @@ export function parseWatchArguments(args: readonly string[]): WatchCommand {
         rehearsal = value;
       } else throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
     }
-    if (verdict === undefined) {
+    if (!verdict) {
       throw new Error(`Invalid arguments ${JSON.stringify(args)}; expected ${USAGE}`);
     }
     return { kind: 'report', verdict, dryRun, rehearsal };
@@ -93,7 +89,7 @@ async function main(): Promise<void> {
     runId,
     runUrl: `${requiredEnvironment('GITHUB_SERVER_URL')}/${repository}/actions/runs/${runId}`,
     event: requiredEnvironment('GITHUB_EVENT_NAME'),
-    verdict: parseNativeVerdict(command.verdict),
+    verdict: command.verdict,
     dryRun: command.dryRun,
     rehearsal: command.rehearsal,
   });
