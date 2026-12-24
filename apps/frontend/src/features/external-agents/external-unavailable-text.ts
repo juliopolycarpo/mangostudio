@@ -1,10 +1,24 @@
 import type {
+  ExternalAgentDescriptor,
   ExternalAgentRemedy,
   ExternalAgentUnavailableReason,
 } from '@mangostudio/shared/external-agents';
 import type { CoreMessages } from '@mangostudio/shared/i18n';
 
 import { formatMessage } from '@/lib/i18n-format';
+
+/**
+ * The reason a descriptor is unusable when it names none: discovery reports an
+ * agent that is not there, or is signed out, without a typed `unavailableReason`.
+ */
+export function impliedUnavailableReason(
+  descriptor: Pick<ExternalAgentDescriptor, 'unavailableReason' | 'installed' | 'authState'>
+): ExternalAgentUnavailableReason | undefined {
+  if (descriptor.unavailableReason) return descriptor.unavailableReason;
+  if (!descriptor.installed) return 'not-installed';
+  if (descriptor.authState === 'signed-out') return 'signed-out';
+  return undefined;
+}
 
 /**
  * The sentence for an unavailable reason, with `{version}` filled in.

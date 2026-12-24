@@ -661,7 +661,7 @@ describe('useTextGeneration — subagent lifecycle events', () => {
     mockStream.mockReset();
   });
 
-  it('routes subagent retry system events into the trace part', async () => {
+  it('routes subagent delegation system events into the trace part', async () => {
     const props = makeProps({
       getAgentSelection: () => ({ agentId: 'default', agentName: 'Default' }),
     });
@@ -669,8 +669,8 @@ describe('useTextGeneration — subagent lifecycle events', () => {
       makeStreamFn([
         {
           type: 'system_event',
-          event: 'subagent_response_attempt',
-          detail: 'call=delegate-1 attempt=1',
+          event: 'subagent_delegation_started',
+          detail: 'call=delegate-1 target=explore',
           done: false,
         },
         {
@@ -683,8 +683,8 @@ describe('useTextGeneration — subagent lifecycle events', () => {
         },
         {
           type: 'system_event',
-          event: 'subagent_response_attempt',
-          detail: 'call=delegate-1 attempt=2',
+          event: 'subagent_delegation_completed',
+          detail: 'call=delegate-1 target=explore status=completed durationMs=12',
           done: false,
         },
         {
@@ -720,15 +720,14 @@ describe('useTextGeneration — subagent lifecycle events', () => {
       agentId: 'explore',
       agentName: 'Explore',
       events: [
-        { event: 'response_attempt', attempt: 1 },
-        { event: 'response_attempt', attempt: 2 },
+        { event: 'delegation_started', detail: 'call=delegate-1 target=explore' },
+        {
+          event: 'delegation_completed',
+          detail: 'call=delegate-1 target=explore status=completed durationMs=12',
+        },
       ],
     });
-    expect(
-      finalParts?.some(
-        (part) => part.type === 'system_event' && part.event === 'subagent_response_attempt'
-      )
-    ).toBe(false);
+    expect(finalParts?.some((part) => part.type === 'system_event')).toBe(false);
   });
 });
 

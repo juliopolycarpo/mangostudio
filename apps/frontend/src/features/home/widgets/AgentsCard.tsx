@@ -22,8 +22,7 @@ import { Callout } from '@/components/ui/Callout';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { externalUnavailableText } from '@/features/external-agents/external-unavailable-text';
-import { ExternalAccountLimitsChip } from '@/features/external-agents/ExternalAccountLimitsChip';
-import { useExternalAccountLimits } from '@/features/external-agents/use-external-account-limits';
+import { ExternalAccountLimitsChipFor } from '@/features/external-agents/ExternalAccountLimitsChip';
 import { useExternalAgents } from '@/features/external-agents/useExternalAgents';
 import { useI18n } from '@/hooks/use-i18n';
 import { agentIdentityTokens } from '@/lib/agent-identity';
@@ -111,7 +110,7 @@ export function AgentsCard({
       {/* Only rendered for a vendor that reports account usage at all, and the
           chip itself stays quiet until the numbers say something. */}
       {activeDescriptor?.capabilities.accountUsage ? (
-        <AgentQuotaLine descriptor={activeDescriptor} />
+        <ExternalAccountLimitsChipFor descriptor={activeDescriptor} />
       ) : null}
     </SectionCard>
   );
@@ -254,14 +253,4 @@ function availabilityStatus(
     return { variant: 'warning', word: labels.unconfirmed };
   }
   return { variant: 'success', word: labels.ready };
-}
-
-/**
- * Split out so the quota query is only mounted for a descriptor that has one:
- * `useExternalAccountLimits(null)` is inert, but a hook that runs on every
- * card render for every agent would still hold four cache entries.
- */
-function AgentQuotaLine({ descriptor }: { descriptor: ExternalAgentDescriptor }) {
-  const { limits, refreshing, refresh } = useExternalAccountLimits(descriptor);
-  return <ExternalAccountLimitsChip limits={limits} refreshing={refreshing} onRefresh={refresh} />;
 }

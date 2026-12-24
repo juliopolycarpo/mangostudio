@@ -344,8 +344,15 @@ describe('text generation stream reducer', () => {
     const state = reduceChunks([
       {
         type: 'system_event',
-        event: 'subagent_response_attempt',
-        detail: 'call=delegate-1 attempt=1',
+        event: 'subagent_delegation_started',
+        detail: 'call=delegate-1 target=explore',
+        done: false,
+      },
+      {
+        // The same event twice, as a replayed stream sends it, is one row.
+        type: 'system_event',
+        event: 'subagent_delegation_started',
+        detail: 'call=delegate-1 target=explore',
         done: false,
       },
       {
@@ -394,7 +401,7 @@ describe('text generation stream reducer', () => {
         lastMessage: 'Reducer isolated.',
         messages: [{ role: 'assistant', text: 'Found it.' }],
         tools: [{ callId: 'tool-9', name: 'grep' }],
-        events: [{ event: 'response_attempt', attempt: 1, detail: 'call=delegate-1 attempt=1' }],
+        events: [{ event: 'delegation_started', detail: 'call=delegate-1 target=explore' }],
       }),
     ]);
   });

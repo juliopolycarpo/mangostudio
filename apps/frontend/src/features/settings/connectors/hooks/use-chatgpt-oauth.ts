@@ -4,14 +4,9 @@ import type { Messages } from '@mangostudio/shared/i18n';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
-import {
-  cancelChatGptOAuth,
-  ConnectorApiError,
-  getChatGptOAuthStatus,
-  startChatGptOAuth,
-} from '../api';
+import { cancelChatGptOAuth, getChatGptOAuthStatus, startChatGptOAuth } from '../api';
 
 const POLL_INTERVAL_MS = 2_000;
 
@@ -29,7 +24,7 @@ interface UseChatGptOAuthOptions {
 }
 
 function isPortBusyError(error: unknown): boolean {
-  if (error instanceof ConnectorApiError && error.code === ERROR_CODES.PROVIDER_ERROR) {
+  if (error instanceof ApiError && error.code === ERROR_CODES.PROVIDER_ERROR) {
     return error.message.includes('1455');
   }
   return error instanceof Error && error.message.includes('1455');
@@ -37,7 +32,7 @@ function isPortBusyError(error: unknown): boolean {
 
 function mapErrorMessage(error: unknown, messages: Messages['settings']['connectors']): string {
   if (isPortBusyError(error)) return messages.chatgptPortBusyError;
-  if (error instanceof ConnectorApiError && error.code === ERROR_CODES.CHATGPT_REAUTH_REQUIRED) {
+  if (error instanceof ApiError && error.code === ERROR_CODES.CHATGPT_REAUTH_REQUIRED) {
     return messages.chatgptDeniedError;
   }
   return resolveApiErrorMessage(error, messages.chatgptFailedError);

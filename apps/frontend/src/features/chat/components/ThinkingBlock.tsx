@@ -4,6 +4,7 @@ import { MarkdownContent } from '@/components/MarkdownContent';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
+import { isNearBottom } from '../hooks/use-chat-auto-follow';
 import { TimelineDisclosure } from './TimelineDisclosure';
 import { TimelineItem } from './TimelineItem';
 import { TimelineRow } from './TimelineRow';
@@ -30,10 +31,6 @@ const thinkingUiStateByMessage = new Map<string, ThinkingUiState>();
  */
 export function resetThinkingBlockStateForTest(): void {
   thinkingUiStateByMessage.clear();
-}
-
-function isNearBottom(element: HTMLElement): boolean {
-  return element.scrollHeight - element.scrollTop - element.clientHeight <= 24;
 }
 
 /** Rounds an elapsed thought to whole seconds, floored at one. */

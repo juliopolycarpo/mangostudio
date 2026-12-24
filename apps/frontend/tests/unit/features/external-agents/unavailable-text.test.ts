@@ -10,6 +10,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { en, ptBR } from '@mangostudio/shared/i18n';
 
+import { impliedUnavailableReason } from '@/features/external-agents/external-unavailable-text';
 import { externalUnavailableText } from '@/features/external-agents/useExternalAgents';
 
 describe('externalUnavailableText', () => {
@@ -44,5 +45,20 @@ describe('externalUnavailableText', () => {
     expect(text).toBe(
       en.externalAgents.unavailable['version-unsupported'].replace('{version}', () => '$& $1 $$')
     );
+  });
+});
+
+describe('impliedUnavailableReason', () => {
+  it.each([
+    [
+      'the reason discovery gave',
+      { unavailableReason: 'launch-refused', installed: false },
+      'launch-refused',
+    ],
+    ['an agent that is not there', { installed: false, authState: 'signed-out' }, 'not-installed'],
+    ['a signed-out agent', { installed: true, authState: 'signed-out' }, 'signed-out'],
+    ['nothing for a ready agent', { installed: true, authState: 'signed-in' }, undefined],
+  ] as const)('names %s', (_case, descriptor, reason) => {
+    expect(impliedUnavailableReason({ authState: 'unknown', ...descriptor })).toBe(reason);
   });
 });

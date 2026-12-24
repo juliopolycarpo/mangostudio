@@ -964,10 +964,10 @@ export function useTextGeneration({
 
     // A second press on the same turn is the hard kill. The first hands the
     // stop to the server and waits for it to close the stream, which is what
-    // lets the cancelled turn settle its own cards — but the server cannot
-    // always end one promptly. An image already in flight with the provider
-    // outlives the cancel, because `generateImage` is never given the signal,
-    // and without this the user's only way out of that wait is a reload.
+    // lets the cancelled turn settle its own cards — but the server closes it
+    // only once the turn has unwound, and a tool or a vendor that is slow to
+    // honour the cancel holds that up. Without this the user's only way out of
+    // that wait is a reload.
     if (stopRequestedRef.current === activeTurn.messageId) {
       stream.handleStop();
       return;
