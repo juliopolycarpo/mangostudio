@@ -33,7 +33,11 @@ use crate::result_value::object;
 use crate::subprocess::LaunchCheck;
 use crate::tool_argument::invalid_argument;
 
+/// Sessions whose shell runs or is starting. An exited one holds no process: the hub keeps it only
+/// so its output stays readable, and does not count it against its own cap either.
 const MAX_TERMINAL_SESSIONS: usize = 16;
+/// Every session, exited ones included, because each keeps its scrollback in memory.
+const MAX_RETAINED_SESSIONS: usize = 64;
 // The PTY pool is process-wide; a smaller one refuses, with `UNAVAILABLE`, a session this
 // service and the hub (8 per user by default) already admitted.
 const _: () = assert!(
@@ -96,6 +100,11 @@ impl Slot {
             Self::Starting { entry, .. } | Self::Live(entry) => Some(entry),
             Self::Opening { .. } => None,
         }
+    }
+
+    fn exited(&self) -> bool {
+        self.entry()
+            .is_some_and(|entry| lock(&entry.flow).exit().is_some())
     }
 }
 
@@ -225,11 +234,21 @@ impl Service {
                     "a fresh terminal session id",
                 ));
             }
-            if sessions.len() >= MAX_TERMINAL_SESSIONS {
+            let running = sessions.values().filter(|slot| !slot.exited()).count();
+            if running >= MAX_TERMINAL_SESSIONS {
                 return Err(RemoteError::new(
                     codes::UNAVAILABLE,
                     format!(
                         "Terminal capacity {MAX_TERMINAL_SESSIONS} is full; expected a free session slot."
+                    ),
+                ));
+            }
+            if sessions.len() >= MAX_RETAINED_SESSIONS {
+                return Err(RemoteError::new(
+                    codes::UNAVAILABLE,
+                    format!(
+                        "Terminal sessions kept: {}, {running} running; expected fewer than {MAX_RETAINED_SESSIONS}. Close a finished terminal.",
+                        sessions.len()
                     ),
                 ));
             }

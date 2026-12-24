@@ -2000,3 +2000,73 @@ fn without_a_toolchain_selection_the_shell_launch_is_unchanged() {
         prepared.request.args
     );
 }
+
+/// Opens `terminal-{number}` and, when `exits`, ends its shell the way the PTY reports it.
+async fn open_numbered(
+    service: &Arc<Service>,
+    state: &Mutex<RecordingPtyState>,
+    number: usize,
+    exits: bool,
+) -> Result<(), String> {
+    let params = OpenParams {
+        session_id: format!("terminal-{number}"),
+        ..open_params()
+    };
+    service
+        .open(params, fake_session(), CancellationToken::new())
+        .await
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    let on_exit = state.lock().unwrap().on_exit.take();
+    if exits {
+        on_exit.expect("the fake spawner records the exit callback")(
+            crate::terminal::pty::PtyExit {
+                code: Some(0),
+                signal: None,
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn exited_sessions_do_not_take_the_seat_of_a_running_one() {
+    let (_scratch, service, state) = prepared_service_with(|service| {
+        service.shell_read = Arc::new(|| true);
+    });
+    for number in 0..super::MAX_TERMINAL_SESSIONS {
+        open_numbered(&service, &state, number, true).await.unwrap();
+    }
+
+    for number in 0..super::MAX_TERMINAL_SESSIONS {
+        let opened = open_numbered(&service, &state, 100 + number, false).await;
+        assert_eq!(
+            opened,
+            Ok(()),
+            "expected running session {number} to open beside 16 exited ones | received {opened:?}"
+        );
+    }
+    let refused = open_numbered(&service, &state, 200, false).await;
+    assert_eq!(
+        refused,
+        Err("UNAVAILABLE: Terminal capacity 16 is full; expected a free session slot.".into())
+    );
+}
+
+#[tokio::test]
+async fn exited_sessions_are_kept_only_up_to_a_bound() {
+    let (_scratch, service, state) = prepared_service_with(|service| {
+        service.shell_read = Arc::new(|| true);
+    });
+    for number in 0..super::MAX_RETAINED_SESSIONS {
+        open_numbered(&service, &state, number, true).await.unwrap();
+    }
+    let refused = open_numbered(&service, &state, 100, false).await;
+    assert_eq!(
+        refused,
+        Err(
+            "UNAVAILABLE: Terminal sessions kept: 64, 0 running; expected fewer than 64. \
+             Close a finished terminal."
+                .into()
+        )
+    );
+}
