@@ -215,14 +215,16 @@ function launchdAgentPlistPath(home: string, label: string): string {
 }
 
 export function renderSystemdUnitFile(definition: UserServiceDefinition): string {
-  const execStart = definition.argv
-    .map((arg) => escapeSystemdArg(arg, { execStart: true }))
-    .join(' ');
+  const [program, ...args] = definition.argv;
+  const execStart = [
+    ...(program === undefined ? [] : [escapeSystemdArg(program)]),
+    ...args.map((arg) => escapeSystemdArg(arg, { expandsDollar: true })),
+  ].join(' ');
   const service = [
     'Type=simple',
     `ExecStart=${execStart}`,
     ...(definition.workingDirectory
-      ? [`WorkingDirectory=${escapeSystemdArg(definition.workingDirectory)}`]
+      ? [`WorkingDirectory=${escapeSystemdSpecifiers(definition.workingDirectory)}`]
       : []),
     ...Object.entries(definition.env ?? {}).map(([key, value]) => {
       assertSingleLine(key, value);
@@ -230,8 +232,8 @@ export function renderSystemdUnitFile(definition: UserServiceDefinition): string
     }),
     ...(definition.logFile
       ? [
-          `StandardOutput=append:${definition.logFile}`,
-          `StandardError=append:${definition.logFile}`,
+          `StandardOutput=append:${escapeSystemdSpecifiers(definition.logFile)}`,
+          `StandardError=append:${escapeSystemdSpecifiers(definition.logFile)}`,
         ]
       : []),
     'Restart=on-failure',
@@ -591,21 +593,30 @@ function psQuote(value: string): string {
 }
 
 /**
- * One argument for a systemd directive. `%` is a specifier and `$` an
- * expansion in `ExecStart`, so both are doubled; `Environment=` values keep
- * their `$` since systemd does not expand it there.
+ * A value for a directive systemd reads to the end of the line without
+ * unquoting, such as `WorkingDirectory=` and `StandardOutput=append:`. A quote
+ * would become part of the path; only the `%` of a specifier needs doubling.
+ */
+function escapeSystemdSpecifiers(value: string): string {
+  return value.replaceAll('%', '%%');
+}
+
+/**
+ * One word of a systemd directive that splits its value into quoted words:
+ * `ExecStart` and `Environment`. systemd expands `$` only in the arguments
+ * after the program, so only those double it (`expandsDollar`). It takes the
+ * program path and `Environment=` values with their `$` as written.
  */
 function escapeSystemdArg(
   value: string,
-  options: { force?: boolean; execStart?: boolean } = {}
+  options: { force?: boolean; expandsDollar?: boolean } = {}
 ): string {
-  const specifiers = options.execStart
-    ? value.replaceAll('%', '%%').replaceAll('$', '$$$$')
-    : value.replaceAll('%', '%%');
-  if (options.force || /[\s"\\]/.test(specifiers)) {
-    return `"${specifiers.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  const specifiers = escapeSystemdSpecifiers(value);
+  const escaped = options.expandsDollar ? specifiers.replaceAll('$', '$$$$') : specifiers;
+  if (options.force || /[\s"'\\]/.test(escaped)) {
+    return `"${escaped.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
   }
-  return specifiers;
+  return escaped;
 }
 
 /** A unit file is line-oriented; a value with a line break cannot be represented. */
@@ -683,7 +694,7 @@ export function replaceUnitProgram(body: string, program: string): string | null
   const execStart = /^ExecStart=(.+)$/m.exec(body);
   if (execStart?.[1]) {
     const { prefix, rest } = splitSystemdProgram(execStart[1].trim());
-    const line = `ExecStart=${prefix}${escapeSystemdArg(program, { execStart: true })}${rest}`;
+    const line = `ExecStart=${prefix}${escapeSystemdArg(program)}${rest}`;
     return (
       body.slice(0, execStart.index) + line + body.slice(execStart.index + execStart[0].length)
     );
