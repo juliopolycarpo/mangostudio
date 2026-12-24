@@ -15,16 +15,14 @@
 // is the union of what any shard hit. Same corpus, same three shards: 97.86%
 // lines against 97.86%.
 //
-// Function coverage merges per function identity when the shards carry
-// `FN:`/`FNDA:` records: the same function hit in two shards counts once. Bun
-// (1.4.2, checked on every shard artifact of a CI run) emits only the
-// `FNF`/`FNH` totals, so for its LCOV there is no identity to union. Those
-// records fall back to a lower bound, the best shard's `FNH` clamped to the
-// shape's `FNF`, which never double-counts but undercounts when shards hit
-// different functions. Measured drift against an unsharded run on
-// `apps/runtime`: lines −0.47/−0.55/−0.54pp and functions −1.60/−2.00/−2.52pp
-// at 2/4/8 shards. Lines are flat past two shards and are the only figure the
-// QA verdict reads; functions creep with N and are a table entry.
+// Function coverage is a lower bound. Bun writes only the `FNF`/`FNH` totals
+// (checked on 1.5.0), not which functions ran, so the hits cannot be unioned:
+// the merge takes the best shard's `FNH`, clamped to the shape's `FNF`, which
+// never double-counts but undercounts when shards hit different functions.
+// Measured drift against an unsharded run on `apps/runtime`: lines
+// −0.47/−0.55/−0.54pp and functions −1.60/−2.00/−2.52pp at 2/4/8 shards. Lines
+// are flat past two shards and are the only figure the QA verdict reads;
+// functions creep with N and are a table entry.
 //
 // The merge is a pure function of the *set* of shard reports: the shape record
 // is picked by a total order and the output is sorted by source path, so any
@@ -32,8 +30,6 @@
 // inputs: a missing, unreadable, empty or truncated shard report fails the
 // merge naming that shard, and nothing is written, so a lower complete-looking
 // number can never stand in for a report that did not arrive.
-//
-// Usage: bun ./scripts/qa-gate/merge-lcov-shards.ts <out.lcov> <shard1.lcov> <shard2.lcov> ...
 
 import { rm } from 'node:fs/promises';
 
@@ -43,11 +39,6 @@ export interface LcovRecord {
   readonly functionsHit: number;
   /** `DA:<line>,<hits>` for this record, in file order. */
   readonly lineHits: ReadonlyMap<number, number>;
-  /**
-   * `FN:`/`FNDA:` hits keyed by function identity, `<line>,<name>`. Empty when
-   * the producer emits only the `FNF`/`FNH` totals, as Bun does.
-   */
-  readonly functionHits: ReadonlyMap<string, number>;
 }
 
 /** One shard's report and the name the merge reports it under. */
@@ -81,26 +72,14 @@ export class LcovMergeError extends Error {
   }
 }
 
-const countHit = (hitsByKey: ReadonlyMap<unknown, number>): number => {
+const countHit = (lineHits: ReadonlyMap<number, number>): number => {
   let hit = 0;
-  for (const hits of hitsByKey.values()) if (hits > 0) hit++;
+  for (const hits of lineHits.values()) if (hits > 0) hit++;
   return hit;
 };
 
-const isCount = (text: string | undefined): boolean => /^\d+$/.test(text ?? '');
-
-/** `FN:<start>,<name>` or `FN:<start>,<end>,<name>` -> identity `<start>,<name>`. */
-const functionKey = (payload: string): string | null => {
-  const [start, ...rest] = payload.split(',');
-  const name = isCount(rest[0]) && rest.length > 1 ? rest.slice(1) : rest;
-  if (!isCount(start) || name.length === 0) return null;
-  return `${start},${name.join(',')}`;
-};
-
-const nameOfKey = (key: string): string => key.slice(key.indexOf(',') + 1);
-
 /**
- * Parse the `SF`/`FN`/`FNDA`/`FNF`/`FNH`/`DA` subset LCOV producers emit.
+ * Parse the `SF`/`FNF`/`FNH`/`DA` lines of the LCOV subset Bun emits.
  * `LF:`/`LH:` are recomputed from `DA:` rather than trusted, so a merged record
  * can never disagree with its own line list. Lenient by design; completeness
  * is checked separately by `findLcovProblem`.
@@ -112,38 +91,15 @@ export const parseLcovRecords = (text: string): readonly LcovRecord[] => {
   let functionsFound = 0;
   let functionsHit = 0;
   let lineHits = new Map<number, number>();
-  let functionHits = new Map<string, number>();
-  let keyByName = new Map<string, string>();
 
   const flush = (): void => {
     if (sourcePath !== null) {
-      records.push({ sourcePath, functionsFound, functionsHit, lineHits, functionHits });
+      records.push({ sourcePath, functionsFound, functionsHit, lineHits });
     }
     sourcePath = null;
     functionsFound = 0;
     functionsHit = 0;
     lineHits = new Map<number, number>();
-    functionHits = new Map<string, number>();
-    keyByName = new Map<string, string>();
-  };
-
-  const recordFunction = (payload: string): void => {
-    const key = functionKey(payload);
-    if (key === null) return;
-    keyByName.set(nameOfKey(key), key);
-    if (!functionHits.has(key)) functionHits.set(key, 0);
-  };
-
-  // LCOV ties `FNDA:` to its function by name alone, so of several functions
-  // sharing a name the last `FN:` seen owns the hits, so same-name functions
-  // are attributed best-effort (Bun emits neither record, so none occur today).
-  const recordFunctionHits = (payload: string): void => {
-    const split = payload.indexOf(',');
-    const hits = Number(payload.slice(0, split));
-    if (split < 0 || !Number.isFinite(hits)) return;
-    const name = payload.slice(split + 1);
-    const key = keyByName.get(name) ?? `0,${name}`;
-    functionHits.set(key, (functionHits.get(key) ?? 0) + hits);
   };
 
   for (const rawLine of text.split('\n')) {
@@ -161,10 +117,6 @@ export const parseLcovRecords = (text: string): readonly LcovRecord[] => {
       functionsFound = Number(line.slice(4));
     } else if (line.startsWith('FNH:')) {
       functionsHit = Number(line.slice(4));
-    } else if (line.startsWith('FNDA:')) {
-      recordFunctionHits(line.slice(5));
-    } else if (line.startsWith('FN:')) {
-      recordFunction(line.slice(3));
     } else if (line.startsWith('DA:')) {
       const [lineNumber, hits] = line.slice(3).split(',').map(Number);
       if (Number.isFinite(lineNumber) && Number.isFinite(hits)) lineHits.set(lineNumber, hits);
@@ -215,80 +167,49 @@ export const findLcovProblem = (text: string): string | null => {
   return null;
 };
 
-const signature = (keys: Iterable<string | number>): string =>
-  [...keys].map(String).sort().join('\n');
+const signature = (keys: Iterable<number>): string => [...keys].map(String).sort().join('\n');
 
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Total order on records of one source file: how much of it ran, then how much
- * of it there is, then the exact line and function sets. Ties on the counts
- * alone would otherwise keep whichever shard happened to come first.
+ * of it there is, then the exact line set. Ties on the counts alone would
+ * otherwise keep whichever shard happened to come first.
  */
 const compareShape = (a: LcovRecord, b: LcovRecord): number =>
   countHit(a.lineHits) - countHit(b.lineHits) ||
   a.lineHits.size - b.lineHits.size ||
   a.functionsFound - b.functionsFound ||
-  compareText(signature(a.lineHits.keys()), signature(b.lineHits.keys())) ||
-  compareText(signature(a.functionHits.keys()), signature(b.functionHits.keys()));
+  compareText(signature(a.lineHits.keys()), signature(b.lineHits.keys()));
 
 /**
- * Sum hits per key across the group. The shape record owns the key set (the
- * coverable denominator); a positive-hit key that only exists on another record
+ * Sum hits per line across the group. The shape record owns the line set (the
+ * coverable denominator); a positive-hit line that only exists on another record
  * is kept because a shard exercised a lazily parsed region the shape never
  * loaded, while that record's zero-hit padding is dropped.
  */
-const mergeHits = <K>(
-  shape: ReadonlyMap<K, number>,
-  group: readonly ReadonlyMap<K, number>[]
-): Map<K, number> => {
-  const summed = new Map<K, number>();
-  for (const hitsByKey of group) {
-    for (const [key, hits] of hitsByKey) summed.set(key, (summed.get(key) ?? 0) + hits);
+const mergeLineHits = (shape: LcovRecord, group: readonly LcovRecord[]): Map<number, number> => {
+  const summed = new Map<number, number>();
+  for (const { lineHits } of group) {
+    for (const [line, hits] of lineHits) summed.set(line, (summed.get(line) ?? 0) + hits);
   }
-  const merged = new Map<K, number>();
-  for (const key of shape.keys()) merged.set(key, summed.get(key) ?? 0);
-  for (const [key, hits] of summed) if (hits > 0 && !merged.has(key)) merged.set(key, hits);
+  const merged = new Map<number, number>();
+  for (const line of shape.lineHits.keys()) merged.set(line, summed.get(line) ?? 0);
+  for (const [line, hits] of summed) if (hits > 0 && !merged.has(line)) merged.set(line, hits);
   return merged;
 };
-
-/** True when every record with functions carries `FN:` identities to merge by. */
-const hasFunctionIdentities = (group: readonly LcovRecord[]): boolean =>
-  group.some((record) => record.functionHits.size > 0) &&
-  group.every((record) => record.functionHits.size > 0 || record.functionsFound === 0);
 
 /**
  * Merge one source file's records from several shards. The record that covered
  * the most lines supplies the coverable-line set; hits are summed across every
- * shard that touched the file. Functions merge by identity when the records
- * carry `FN:`/`FNDA:`; otherwise they are a lower bound (see the header).
+ * shard that touched the file. Functions are a lower bound (see the header).
  */
 const mergeRecordGroup = (group: readonly LcovRecord[]): LcovRecord => {
   const shape = group.reduce((best, candidate) =>
     compareShape(candidate, best) > 0 ? candidate : best
   );
-  const lineHits = mergeHits(
-    shape.lineHits,
-    group.map((record) => record.lineHits)
-  );
-
-  if (hasFunctionIdentities(group)) {
-    const functionHits = mergeHits(
-      shape.functionHits,
-      group.map((record) => record.functionHits)
-    );
-    return {
-      sourcePath: shape.sourcePath,
-      functionsFound: functionHits.size,
-      functionsHit: countHit(functionHits),
-      lineHits,
-      functionHits,
-    };
-  }
-
-  // Without per-function records the union of hit functions is not
-  // recoverable. The best shard is a lower bound; clamp it to the shape's
-  // total so FNH can never exceed FNF and render as more than 100%.
+  // The best shard is a lower bound; clamp it to the shape's total so FNH can
+  // never exceed FNF and render as more than 100%.
   const functionsHit = Math.min(
     group.reduce((max, record) => Math.max(max, record.functionsHit), 0),
     shape.functionsFound
@@ -297,8 +218,7 @@ const mergeRecordGroup = (group: readonly LcovRecord[]): LcovRecord => {
     sourcePath: shape.sourcePath,
     functionsFound: shape.functionsFound,
     functionsHit,
-    lineHits,
-    functionHits: new Map<string, number>(),
+    lineHits: mergeLineHits(shape, group),
   };
 };
 
@@ -316,14 +236,11 @@ export const mergeLcovRecords = (
     .map(([, group]) => mergeRecordGroup(group));
 };
 
-/** Render records back into the LCOV subset Bun emits, plus `FN`/`FNDA` when a record has them. */
+/** Render records back into the LCOV subset Bun emits. */
 export const formatLcov = (records: readonly LcovRecord[]): string => {
   const out: string[] = [];
   for (const record of records) {
     out.push('TN:', `SF:${record.sourcePath}`);
-    const functions = [...record.functionHits].sort(([a], [b]) => compareText(a, b));
-    for (const [key] of functions) out.push(`FN:${key}`);
-    for (const [key, hits] of functions) out.push(`FNDA:${hits},${nameOfKey(key)}`);
     out.push(`FNF:${record.functionsFound}`, `FNH:${record.functionsHit}`);
     for (const [line, hits] of [...record.lineHits].sort(([a], [b]) => a - b)) {
       out.push(`DA:${line},${hits}`);
@@ -381,15 +298,3 @@ export const mergeLcovFiles = async (
   await Bun.write(outPath, formatLcov(mergeLcovRecords(shards)));
   return shards.length;
 };
-
-if (import.meta.main) {
-  const [, , outPath, ...inputPaths] = process.argv;
-  if (!outPath || inputPaths.length === 0) {
-    process.stderr.write(
-      'Usage: bun ./scripts/qa-gate/merge-lcov-shards.ts <out.lcov> <shard.lcov> [shard.lcov ...]\n'
-    );
-    process.exit(1);
-  }
-  const merged = await mergeLcovFiles(outPath, inputPaths);
-  process.stderr.write(`Merged ${merged} shard LCOV file(s) into ${outPath}\n`);
-}
