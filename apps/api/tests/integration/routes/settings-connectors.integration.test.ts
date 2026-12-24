@@ -96,19 +96,6 @@ describe('settings connectors routes', () => {
     expect(payload.imageModels).toEqual([]);
   });
 
-  it('GET /settings/secrets/gemini (alias) returns empty connector list', async () => {
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(new Request('http://localhost/settings/secrets/gemini'));
-
-    expect(response.status).toBe(200);
-
-    const payload = (await response.json()) as ConnectorListPayload;
-    expect(Value.Check(ConnectorStatusSchema, payload)).toBe(true);
-    expect(payload.connectors.filter((connector) => connector.userId === TEST_USER.id)).toEqual([]);
-  });
-
   it('GET /settings/connectors hides shared openai-compatible config-file connectors without baseUrl', async () => {
     await upsertSecretMetadata({
       id: 'shared-compat-without-base-url',
@@ -328,10 +315,10 @@ describe('deprecated cursor connector routes', () => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Gemini aliases routes integration tests                           */
+/*  Gemini connector routes integration tests                         */
 /* ------------------------------------------------------------------ */
 
-describe('Gemini aliases API', () => {
+describe('Gemini connectors API', () => {
   beforeAll(() => ensureTestUsers(TEST_USER));
 
   // Per test, not once per block: the global afterEach restores the real
@@ -391,8 +378,8 @@ describe('Gemini aliases API', () => {
     }) as typeof globalThis.fetch;
   }
 
-  function aliasRequest(path: string, method: string, body?: unknown): Request {
-    return new Request(`http://localhost/settings/connectors/gemini${path}`, {
+  function connectorRequest(path: string, method: string, body?: unknown): Request {
+    return new Request(`http://localhost/settings/connectors${path}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -400,43 +387,43 @@ describe('Gemini aliases API', () => {
   }
 
   const NEW_GEMINI_CONNECTOR = {
-    name: 'Alias Connector',
+    name: 'Gemini Connector',
     provider: 'gemini',
-    apiKey: 'alias-key-1234',
+    apiKey: 'gemini-key-1234',
     source: 'bun-secrets',
   };
 
-  it('POST /settings/connectors/gemini stores a validated key and lists the connector', async () => {
+  it('POST /settings/connectors stores a validated Gemini key and lists the connector', async () => {
     const secretStore = installInMemorySecretStore();
     const user = await insertTestUser();
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
     const response = await withFetch(fakeGeminiValidationFetch(200), () =>
-      app.handle(aliasRequest('', 'POST', NEW_GEMINI_CONNECTOR))
+      app.handle(connectorRequest('', 'POST', NEW_GEMINI_CONNECTOR))
     );
 
     expect(response.status).toBe(200);
     const connector = (await response.json()) as ConnectorPayload;
     expect(Value.Check(ConnectorResponseSchema, connector)).toBe(true);
-    expect(connector).toMatchObject({ name: 'Alias Connector', provider: 'gemini' });
+    expect(connector).toMatchObject({ name: 'Gemini Connector', provider: 'gemini' });
     expect([...secretStore.store.entries()]).toEqual([
-      [`mangostudio:gemini-api-key:${connector.id}`, 'alias-key-1234'],
+      [`mangostudio:gemini-api-key:${connector.id}`, 'gemini-key-1234'],
     ]);
 
-    const list = await app.handle(new Request('http://localhost/settings/secrets/gemini'));
+    const list = await app.handle(new Request('http://localhost/settings/connectors'));
     const { connectors } = (await list.json()) as ConnectorListPayload;
     expect(connectors.map(({ id }) => id)).toContain(connector.id);
   });
 
-  it('POST /settings/connectors/gemini returns 422 and stores nothing for a rejected key', async () => {
+  it('POST /settings/connectors returns 422 and stores nothing for a rejected Gemini key', async () => {
     const secretStore = installInMemorySecretStore();
     const user = await insertTestUser();
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
     const response = await withFetch(fakeGeminiValidationFetch(401), () =>
-      app.handle(aliasRequest('', 'POST', NEW_GEMINI_CONNECTOR))
+      app.handle(connectorRequest('', 'POST', NEW_GEMINI_CONNECTOR))
     );
 
     expect(response.status).toBe(422);
@@ -445,29 +432,7 @@ describe('Gemini aliases API', () => {
     expect(await listSecretMetadata('gemini', user.id)).toEqual([]);
   });
 
-  it('GET /settings/secrets/gemini omits connectors of other providers', async () => {
-    const user = await insertTestUser();
-    const gemini = await insertTestConnector(user.id, {
-      provider: 'gemini',
-      source: 'bun-secrets',
-    });
-    const openai = await insertTestConnector(user.id, {
-      provider: 'openai',
-      source: 'bun-secrets',
-    });
-    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
-    restoreAuth = restore;
-
-    const response = await app.handle(new Request('http://localhost/settings/secrets/gemini'));
-
-    const payload = (await response.json()) as ConnectorListPayload;
-    expect(Value.Check(ConnectorStatusSchema, payload)).toBe(true);
-    const connectorIds = payload.connectors.map(({ id }) => id);
-    expect(connectorIds).toContain(gemini.id);
-    expect(connectorIds).not.toContain(openai.id);
-  });
-
-  it('PUT /settings/connectors/gemini/:id/models updates models', async () => {
+  it('PUT /settings/connectors/:id/models updates models', async () => {
     const user = await insertTestUser();
     const connector = await insertTestConnector(user.id, {
       provider: 'gemini',
@@ -477,7 +442,7 @@ describe('Gemini aliases API', () => {
     restoreAuth = restore;
 
     const response = await app.handle(
-      aliasRequest(`/${connector.id}/models`, 'PUT', { enabledModels: ['gemini-2.0-flash'] })
+      connectorRequest(`/${connector.id}/models`, 'PUT', { enabledModels: ['gemini-2.0-flash'] })
     );
 
     expect(response.status).toBe(200);
@@ -486,12 +451,12 @@ describe('Gemini aliases API', () => {
     expect(row?.enabledModels).toBe(JSON.stringify(['gemini-2.0-flash']));
   });
 
-  it('PUT /settings/connectors/gemini/:id/models returns 404 for a missing connector', async () => {
+  it('PUT /settings/connectors/:id/models returns 404 for a missing connector', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
     const response = await app.handle(
-      aliasRequest('/missing-gemini-id/models', 'PUT', { enabledModels: ['gemini-2.0-flash'] })
+      connectorRequest('/missing-gemini-id/models', 'PUT', { enabledModels: ['gemini-2.0-flash'] })
     );
 
     expect(response.status).toBe(404);
@@ -501,18 +466,18 @@ describe('Gemini aliases API', () => {
     expect(payload).toEqual({ error: 'Connector not found.', code: ERROR_CODES.NOT_FOUND });
   });
 
-  it('DELETE /settings/connectors/gemini/:id removes the connector and its key', async () => {
+  it('DELETE /settings/connectors/:id removes the connector and its key', async () => {
     const secretStore = installInMemorySecretStore();
     const user = await insertTestUser();
     const connector = await insertTestConnector(user.id, {
       provider: 'gemini',
       source: 'bun-secrets',
     });
-    secretStore.store.set(`mangostudio:gemini-api-key:${connector.id}`, 'alias-key-1234');
+    secretStore.store.set(`mangostudio:gemini-api-key:${connector.id}`, 'gemini-key-1234');
     const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(aliasRequest(`/${connector.id}`, 'DELETE'));
+    const response = await app.handle(connectorRequest(`/${connector.id}`, 'DELETE'));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true });
@@ -520,52 +485,17 @@ describe('Gemini aliases API', () => {
     expect(await getSecretMetadataById(connector.id, user.id)).toBeNull();
   });
 
-  it('DELETE /settings/connectors/gemini/:id succeeds for an unknown id', async () => {
+  it('DELETE /settings/connectors/:id returns 404 for an unknown id', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(aliasRequest('/missing-gemini-id', 'DELETE'));
+    const response = await app.handle(connectorRequest('/missing-gemini-id', 'DELETE'));
 
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ success: true });
-  });
-
-  it('refuses to update or delete a connector of another provider', async () => {
-    const secretStore = installInMemorySecretStore();
-    const user = await insertTestUser();
-    const id = `compat-behind-gemini-alias-${user.id}`;
-    await upsertSecretMetadata({
-      id,
-      name: 'compat-behind-gemini-alias',
-      provider: 'openai-compatible',
-      configured: true,
-      source: 'bun-secrets',
-      updatedAt: 1,
-      enabledModels: ['llama-3'],
-      userId: user.id,
-      baseUrl: 'https://compat.example.com/v1',
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: 'Connector not found.',
+      code: ERROR_CODES.NOT_FOUND,
     });
-    const secretKey = `mangostudio:openai-compatible-api-key:${id}`;
-    secretStore.store.set(secretKey, 'compat-key-1234');
-    const before = await getSecretMetadataById(id, user.id);
-    const { app, restore } = createAuthenticatedApiTestApp(user, settingsRoutes);
-    restoreAuth = restore;
-
-    const update = await app.handle(
-      aliasRequest(`/${id}/models`, 'PUT', { enabledModels: ['gemini-2.0-flash'] })
-    );
-    const removal = await app.handle(aliasRequest(`/${id}`, 'DELETE'));
-
-    // Neither the endpoint nor the stored key may change through this alias.
-    expect(await getSecretMetadataById(id, user.id)).toEqual(before);
-    expect(secretStore.store.get(secretKey)).toBe('compat-key-1234');
-    for (const response of [update, removal]) {
-      expect(response.status).toBe(404);
-      expect(await response.json()).toEqual({
-        error: 'Connector not found.',
-        code: ERROR_CODES.NOT_FOUND,
-      });
-    }
   });
 });
 

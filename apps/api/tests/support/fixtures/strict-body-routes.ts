@@ -163,8 +163,6 @@ export const OPEN_BODY_ROUTES: Readonly<Record<string, { reason: string; routes:
       'POST /api/settings/connectors/:id/usage/reset',
       'PUT /api/settings/connectors/:id/models',
       'POST /api/settings/connectors/chatgpt/oauth/start',
-      'POST /api/settings/connectors/gemini',
-      'PUT /api/settings/connectors/gemini/:id/models',
       'PUT /api/settings/providers/:provider',
       'POST /api/settings/rule-files/preview',
       'PUT /api/skills/:skillKey',

@@ -140,7 +140,6 @@ function buildApp() {
       .get('/api-keys', () => LARGE_PAYLOAD)
       .get('/environments/pairing', () => LARGE_PAYLOAD)
       .get('/settings/connectors', () => LARGE_PAYLOAD)
-      .get('/settings/secrets/gemini', () => LARGE_PAYLOAD)
       .head('/large', () => LARGE_PAYLOAD)
       .post('/large', () => LARGE_PAYLOAD)
   );
@@ -295,7 +294,6 @@ describe('response compression', () => {
     '/api-keys',
     '/environments/pairing',
     '/settings/connectors',
-    '/settings/secrets/gemini',
   ])('never compresses %s: a large body on a route that is not on the allowlist', async (path) => {
     const response = await remoteClient().request(path);
     expect(response.headers.get('content-encoding')).toBeNull();

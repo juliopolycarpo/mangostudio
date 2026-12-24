@@ -1,7 +1,7 @@
 /**
  * Settings routes — thin composition layer.
- * Assembles connector CRUD, unified model catalog, and Gemini-specific aliases
- * under the /settings group.
+ * Assembles connector CRUD, the unified model catalog and the other settings
+ * modules under the /settings group.
  */
 
 import type { Elysia } from 'elysia';
@@ -11,7 +11,6 @@ import { appSettingsRoutes } from '../../modules/app-settings/http/app-settings-
 import { chatGptOAuthRoutes } from '../../modules/connectors/http/chatgpt-oauth-routes';
 import { chatGptUsageRoutes } from '../../modules/connectors/http/chatgpt-usage-routes';
 import { connectorRoutes } from '../../modules/connectors/http/connectors-routes';
-import { geminiAliasRoutes } from '../../modules/connectors/http/gemini-aliases-routes';
 import { observabilityRoutes } from '../../modules/observability/http/observability-routes';
 import { ruleFileRoutes } from '../../modules/prompt-rules/http/rule-file-routes';
 import { providerSettingsRoutes } from '../../modules/provider-settings/http/provider-settings-routes';
@@ -31,5 +30,4 @@ export const settingsRoutes = (app: Elysia) =>
       .use(toolSettingsRoutes)
       .use(observabilityRoutes)
       .use(ruleFileRoutes)
-      .use(geminiAliasRoutes)
   );

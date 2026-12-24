@@ -61,7 +61,7 @@ describe('settingsRoutes', () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;
 
-    const response = await app.handle(new Request('http://localhost/settings/models/gemini'));
+    const response = await app.handle(new Request('http://localhost/settings/models'));
 
     expect(response.status).toBe(200);
 
