@@ -174,12 +174,18 @@ export interface StreamingChunk {
   done: boolean;
 }
 
+/** An image the model should start from, typed from its bytes. */
+export interface ReferenceImage {
+  mimeType: string;
+  base64: string;
+}
+
 /** Input for image generation. */
 export interface ImageGenerationRequest {
   userId: string;
   prompt: string;
   systemPrompt?: string;
-  referenceImageUrl?: string;
+  referenceImage?: ReferenceImage;
   imageSize?: string;
   modelName: string;
   /** Optional signal to abort a request already in flight with the provider. */
@@ -233,6 +239,11 @@ export interface AIProvider {
   generateText(req: TextGenerationRequest): Promise<TextGenerationResult>;
   generateTextStream?(req: TextGenerationRequest): AsyncIterable<StreamingChunk>;
   generateImage?(req: ImageGenerationRequest): Promise<ImageGenerationResult>;
+  /**
+   * MIME types `generateImage` accepts as a reference image. Absent when it takes
+   * none: a caller that has one must refuse, not drop it.
+   */
+  readonly referenceImageTypes?: readonly string[];
   /**
    * Streams a single agentic turn, emitting AgentEvent items.
    * The orchestrator calls this in a loop until turn_completed with no pending tool calls.

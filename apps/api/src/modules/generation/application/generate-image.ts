@@ -12,6 +12,7 @@ import { assertChatOwnership } from '../../chats/domain/chat-ownership';
 import { chatHasUserMessage } from '../../messages/infrastructure/message-repository';
 import { composePrompt } from '../../prompt-rules/application/prompt-composer';
 import { persistImageTurn } from '../infrastructure/conversation-persistence';
+import { loadReferenceImage } from './reference-image';
 import { resolveModel } from './resolve-model';
 
 export interface GenerateImageInput {
@@ -73,6 +74,9 @@ export async function generateImage(
   if (!provider.generateImage) {
     throw new ImageProviderNotSupportedError();
   }
+  const referenceImage = input.referenceImageUrl
+    ? await loadReferenceImage({ url: input.referenceImageUrl, userId: input.userId, provider }, db)
+    : undefined;
   const warmupPromise = warmProviderForRequest(provider.providerType, {
     userId: input.userId,
     modelName: modelId,
@@ -97,7 +101,7 @@ export async function generateImage(
     userId: input.userId,
     prompt: composition.effectivePrompt,
     systemPrompt: composition.effectiveSystemPrompt || undefined,
-    referenceImageUrl: input.referenceImageUrl,
+    referenceImage,
     imageSize: input.imageQuality ?? '1K',
     modelName: modelId,
   });

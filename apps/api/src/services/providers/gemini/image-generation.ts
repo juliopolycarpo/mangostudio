@@ -2,18 +2,24 @@
  * Gemini image generation service.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
-import { getConfig } from '../../../lib/config';
 import { throwIfAborted } from '../../../modules/environments/domain/cancellation';
 import {
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
+import type { ReferenceImage } from '../types';
 import { createGeminiClient } from './client';
 import { assertGeminiResponse, type GeminiResponseOutcome } from './normalizers';
 import { getResolvedGeminiApiKey } from './secret';
+
+/** https://ai.google.dev/gemini-api/docs/image-understanding#supported-formats */
+export const GEMINI_REFERENCE_IMAGE_TYPES: readonly string[] = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+];
 
 interface GeminiImagePart {
   inlineData?: {
@@ -64,7 +70,7 @@ export async function saveGeminiGeneratedImageFromResponse(
  * @param userId - The user ID for key resolution.
  * @param prompt - The user's text prompt.
  * @param systemPrompt - Optional system instruction for the model.
- * @param referenceImageUrl - Optional local URL to a reference image (e.g., /uploads/...).
+ * @param referenceImage - Optional image the model starts from.
  * @param imageSize - Image quality/size setting (512px, 1K, 2K, 4K).
  * @param modelName - Gemini model to use.
  * @param client - Prepared Gemini client; created from a resolved key when absent.
@@ -75,7 +81,7 @@ export async function generateGeminiImage(
   userId: string,
   prompt: string,
   systemPrompt?: string,
-  referenceImageUrl?: string,
+  referenceImage?: ReferenceImage,
   imageSize = '1K',
   modelName?: string,
   client?: ReturnType<typeof createGeminiClient>,
@@ -87,43 +93,14 @@ export async function generateGeminiImage(
 
   const ai = client ?? createGeminiClient(await getResolvedGeminiApiKey(userId, modelName));
 
-  const uploadsDir = getConfig().uploads.dir;
-
   const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
     { text: prompt },
   ];
 
-  if (referenceImageUrl) {
-    let base64Data: string;
-    let mimeType = 'image/png';
-
-    if (referenceImageUrl.startsWith('/uploads/')) {
-      const filePath = join(uploadsDir, referenceImageUrl.replace('/uploads/', ''));
-      if (existsSync(filePath)) {
-        const buffer = readFileSync(filePath);
-        base64Data = buffer.toString('base64');
-
-        const ext = filePath.split('.').pop()?.toLowerCase();
-        if (ext === 'jpg' || ext === 'jpeg') mimeType = 'image/jpeg';
-        else if (ext === 'webp') mimeType = 'image/webp';
-      } else {
-        console.warn(`[gemini] Reference image not found: ${filePath}`);
-        base64Data = '';
-      }
-    } else if (referenceImageUrl.startsWith('data:image')) {
-      base64Data = referenceImageUrl.includes(',')
-        ? referenceImageUrl.split(',')[1]
-        : referenceImageUrl;
-      mimeType = referenceImageUrl.includes('data:')
-        ? referenceImageUrl.split(';')[0].split(':')[1]
-        : 'image/jpeg';
-    } else {
-      base64Data = '';
-    }
-
-    if (base64Data) {
-      parts.unshift({ inlineData: { data: base64Data, mimeType } });
-    }
+  if (referenceImage) {
+    parts.unshift({
+      inlineData: { data: referenceImage.base64, mimeType: referenceImage.mimeType },
+    });
   }
 
   const config: Record<string, unknown> = {};

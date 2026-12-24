@@ -125,14 +125,12 @@ describe('generateImage', () => {
         model: modelId,
         imageQuality: 'HD',
         systemPrompt: 'You are an artist.',
-        referenceImageUrl: 'https://example.com/ref.png',
       },
       db
     );
 
     // Verify result object
     expect(result.userMessage.text).toBe('A cute cat');
-    expect(result.userMessage.referenceImage).toBe('https://example.com/ref.png');
     expect(result.aiMessage.imageUrl).toBe('https://example.com/cat.png');
     expect(result.aiMessage.modelName).toBe(modelId);
     expect(result.aiMessage.generatedImages).toHaveLength(1);
@@ -143,7 +141,6 @@ describe('generateImage', () => {
     expect(capturedRequests[0].prompt).toBe('A cute cat');
     expect(capturedRequests[0].systemPrompt).toBe('You are an artist.');
     expect(capturedRequests[0].imageSize).toBe('HD');
-    expect(capturedRequests[0].referenceImageUrl).toBe('https://example.com/ref.png');
 
     // Verify persistence
     const messages = await db

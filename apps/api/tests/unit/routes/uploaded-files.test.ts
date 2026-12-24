@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
+import { resolveUploadedFile } from '../../../src/modules/attachments/application/uploaded-file-resolver';
 import {
   createUploadedFileRoutes,
-  resolveUploadedFile,
   UPLOADED_FILE_CACHE_CONTROL,
 } from '../../../src/routes/uploaded-files';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
