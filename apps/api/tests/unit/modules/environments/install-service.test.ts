@@ -820,6 +820,50 @@ describe('install service', () => {
     expect(cleaned).toEqual(['artifact-1', 'artifact-2']);
   });
 
+  it('starts a preparation only on the environment it was made for', async () => {
+    const memory = createMemoryRepository();
+    const installedOn: string[] = [];
+    let nextId = 0;
+    const service = createInstallService({
+      toolchain: NO_OP_TOOLCHAIN,
+      recipes: [getInstallRecipe('bun.install.official')],
+      ...createDetectionServices(),
+      repository: memory.repository,
+      downloader: stubDownloader(),
+      runner: {
+        run: (command, options) => {
+          installedOn.push(command.environmentId);
+          return succeedingRunner().run(command, options);
+        },
+      },
+      resolveGuard: () => Promise.resolve(ALLOWED_GUARD),
+      resolvePlatform: () => Promise.resolve('linux'),
+      generateId: () => {
+        nextId += 1;
+        return `id-${nextId}`;
+      },
+      now: () => 1_700_000_000_000,
+      platform: 'linux',
+    });
+    const body = { recipeId: 'bun.install.official', input: NO_INPUT } as const;
+    const onUbuntu = await service.prepare({ ...body, environmentId: 'ubuntu' }, REQUEST_CONTEXT);
+    const preparationId = onUbuntu.preparationId ?? undefined;
+
+    await expect(
+      service.start({ ...body, environmentId: 'debian', preparationId }, REQUEST_CONTEXT)
+    ).rejects.toThrow('prepared for environment "ubuntu", not "debian"');
+    expect(installedOn).toEqual([]);
+
+    // Neither the refusal nor preparing the same recipe elsewhere discards it.
+    await service.prepare({ ...body, environmentId: 'debian' }, REQUEST_CONTEXT);
+    const started = await service.start(
+      { ...body, environmentId: 'ubuntu', preparationId },
+      REQUEST_CONTEXT
+    );
+    await collectEvents(await service.getRunStream(started.runId, REQUEST_CONTEXT.userId));
+    expect(installedOn).toEqual(['ubuntu']);
+  });
+
   it('keeps a started install alive when the starting request disconnects', async () => {
     const detection = createDetectionServices();
     const memory = createMemoryRepository();
