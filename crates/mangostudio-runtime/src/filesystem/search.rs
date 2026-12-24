@@ -113,16 +113,21 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
                 search.prefix.join(relative)
             };
             let relative_text = slash_path(&match_path);
+            let dots = || DotRule::check(&params.pattern, &relative_text);
+            let next = if is_directory && !params.include_dotfiles && !dots().allows_below {
+                WalkControl::SkipDirectory
+            } else {
+                WalkControl::Continue
+            };
             if !matcher.is_match(&relative_text)
-                || (!params.include_dotfiles
-                    && !dot_components_allowed(&params.pattern, &relative_text))
+                || (!params.include_dotfiles && !dots().allows_path)
                 || (params.pattern.ends_with('/') && !is_directory)
                 || (is_directory
                     && params.pattern.ends_with("/**")
                     && relative_text == params.pattern.trim_end_matches("/**"))
                 || !allowed
             {
-                return Ok(WalkControl::Continue);
+                return Ok(next);
             }
             if matches.len() >= params.max_results {
                 truncated = true;
@@ -133,7 +138,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
             } else {
                 search.display_path(&match_path)
             });
-            Ok(WalkControl::Continue)
+            Ok(next)
         },
     )
     .map_err(|error| {
@@ -249,17 +254,23 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                     truncated = true;
                     return Ok(WalkControl::Stop);
                 }
-                if is_directory {
-                    return Ok(WalkControl::Continue);
-                }
                 let match_path = if search.absolute {
                     absolute.to_path_buf()
                 } else {
                     search.prefix.join(relative)
                 };
                 let relative_text = slash_path(&match_path);
+                let dots = || DotRule::check(filter, &relative_text);
+                if is_directory {
+                    let skip = !params.include_dotfiles && !dots().allows_below;
+                    return Ok(if skip {
+                        WalkControl::SkipDirectory
+                    } else {
+                        WalkControl::Continue
+                    });
+                }
                 if !file_matcher.is_match(&relative_text)
-                    || (!params.include_dotfiles && !dot_components_allowed(filter, &relative_text))
+                    || (!params.include_dotfiles && !dots().allows_path)
                     || !allowed
                 {
                     return Ok(WalkControl::Continue);
@@ -939,6 +950,8 @@ fn quickjs_heap_limit(input_bytes: usize) -> usize {
 
 enum WalkControl {
     Continue,
+    /// Goes on without listing the directory that was just visited.
+    SkipDirectory,
     Stop,
 }
 
@@ -1005,20 +1018,16 @@ fn walk_ambient(
             let relative = relative_directory.join(entry.file_name());
             let absolute = root.join(&relative);
             let is_directory = entry.file_type().map_err(io_error)?.is_dir();
-            if matches!(
-                visit(WalkEntry {
-                    relative: &relative,
-                    absolute: &absolute,
-                    is_directory,
-                    allowed: true,
-                    file: None,
-                })?,
-                WalkControl::Stop
-            ) {
-                return Ok(());
-            }
-            if is_directory {
-                directories.push(relative);
+            match visit(WalkEntry {
+                relative: &relative,
+                absolute: &absolute,
+                is_directory,
+                allowed: true,
+                file: None,
+            })? {
+                WalkControl::Continue if is_directory => directories.push(relative),
+                WalkControl::Continue | WalkControl::SkipDirectory => {}
+                WalkControl::Stop => return Ok(()),
             }
         }
     }
@@ -1123,20 +1132,16 @@ fn walk_opened_capability(
                 } else {
                     policy.allows(&absolute)
                 };
-                if matches!(
-                    visit(WalkEntry {
-                        relative: &relative,
-                        absolute: &absolute,
-                        is_directory,
-                        allowed,
-                        file: (!is_directory && allowed).then_some(&entry),
-                    })?,
-                    WalkControl::Stop
-                ) {
-                    return Ok(());
-                }
-                if is_directory && allowed {
-                    subdirectories.push(name);
+                match visit(WalkEntry {
+                    relative: &relative,
+                    absolute: &absolute,
+                    is_directory,
+                    allowed,
+                    file: (!is_directory && allowed).then_some(&entry),
+                })? {
+                    WalkControl::Continue if is_directory && allowed => subdirectories.push(name),
+                    WalkControl::Continue | WalkControl::SkipDirectory => {}
+                    WalkControl::Stop => return Ok(()),
                 }
             }
             frames.push(WalkFrame {
@@ -1206,41 +1211,58 @@ fn slash_path(path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
-fn dot_components_allowed(pattern: &str, path: &str) -> bool {
-    #[cfg(windows)]
-    let pattern = pattern.replace('\\', "/");
-    #[cfg(windows)]
-    let pattern = pattern.as_str();
-    let positive = pattern.trim_start_matches('!').trim_end_matches('/');
-    let positive = positive.strip_prefix("./").unwrap_or(positive);
-    let pattern_components: Vec<_> = positive
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let path_components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let mut previous = vec![false; path_components.len() + 1];
-    previous[0] = true;
-    for component in pattern_components {
-        let mut current = vec![false; path_components.len() + 1];
-        if component == "**" {
-            current.clone_from(&previous);
-            for index in 0..path_components.len() {
-                if current[index] && !path_components[index].starts_with('.') {
-                    current[index + 1] = true;
+/// What a pattern allows when hidden names are left out: a name with a leading
+/// dot counts only where the pattern spells that dot.
+struct DotRule {
+    allows_path: bool,
+    /// Whether it can allow anything inside the path. A search does not list a
+    /// directory where it cannot, however large the directory is.
+    allows_below: bool,
+}
+
+impl DotRule {
+    fn check(pattern: &str, path: &str) -> Self {
+        #[cfg(windows)]
+        let pattern = pattern.replace('\\', "/");
+        #[cfg(windows)]
+        let pattern = pattern.as_str();
+        let positive = pattern.trim_start_matches('!').trim_end_matches('/');
+        let positive = positive.strip_prefix("./").unwrap_or(positive);
+        let pattern_components: Vec<_> = positive
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        let path_components: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+        let mut previous = vec![false; path_components.len() + 1];
+        previous[0] = true;
+        let mut allows_below = false;
+        for component in pattern_components {
+            allows_below |= previous[path_components.len()];
+            let mut current = vec![false; path_components.len() + 1];
+            if component == "**" {
+                current.clone_from(&previous);
+                for index in 0..path_components.len() {
+                    if current[index] && !path_components[index].starts_with('.') {
+                        current[index + 1] = true;
+                    }
+                }
+            } else {
+                for index in 0..path_components.len() {
+                    if previous[index]
+                        && (!path_components[index].starts_with('.') || component.starts_with('.'))
+                    {
+                        current[index + 1] = true;
+                    }
                 }
             }
-        } else {
-            for index in 0..path_components.len() {
-                if previous[index]
-                    && (!path_components[index].starts_with('.') || component.starts_with('.'))
-                {
-                    current[index + 1] = true;
-                }
-            }
+            allows_below |= component == "**" && current[path_components.len()];
+            previous = current;
         }
-        previous = current;
+        Self {
+            allows_path: previous[path_components.len()],
+            allows_below,
+        }
     }
-    previous[path_components.len()]
 }
 
 #[cfg(test)]
@@ -1923,6 +1945,120 @@ mod tests {
         })
         .unwrap();
         paths
+    }
+
+    /// Runs one glob and one grep, each with and without a policy, and checks
+    /// what they find and whether they call the answer complete.
+    #[cfg(unix)]
+    fn assert_finds(root: &Path, pattern: &str, files: &[&str], truncated: bool) {
+        let confined = PathPolicy {
+            allowed_roots: vec![root.to_path_buf()],
+            ..PathPolicy::default()
+        };
+        for (name, path_policy) in [("open", PathPolicy::default()), ("confined", confined)] {
+            let mut parameters = glob_params(root, pattern);
+            parameters.path_policy = path_policy.clone();
+            let result = glob(parameters, &token())
+                .map(|result| (result["matches"].clone(), result["truncated"].clone()))
+                .map_err(|error| error.message);
+            assert_eq!(
+                result,
+                Ok((json!(files), json!(truncated))),
+                "expected {name} glob \"{pattern}\" to answer (matches, truncated)"
+            );
+
+            let mut parameters = grep_params(root, "needle");
+            parameters.glob = Some(pattern.to_owned());
+            parameters.path_policy = path_policy;
+            let result = grep(parameters, &token())
+                .map(|result| (result["filesScanned"].clone(), result["truncated"].clone()))
+                .map_err(|error| error.message);
+            assert_eq!(
+                result,
+                Ok((json!(files.len()), json!(truncated))),
+                "expected {name} grep in \"{pattern}\" to answer (filesScanned, truncated)"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_search_never_opens_a_directory_its_pattern_cannot_match_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if nix::unistd::geteuid().is_root() {
+            eprintln!("skipping permission assertion while running as root");
+            return;
+        }
+        let root = scratch_dir("filesystem-search-pruned");
+        fs::create_dir_all(root.join("src/.cache")).unwrap();
+        fs::write(root.join("src/a.txt"), "needle\n").unwrap();
+        // Listing it fails, so a search that answers did not try.
+        let closed = root.join("src/.cache");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        for pattern in ["**/*.txt", "src/*", "{src,lib}/**/*.txt", "src/[a.]*"] {
+            assert_finds(&root, pattern, &["src/a.txt"], false);
+        }
+        fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o000)).unwrap();
+        fs::write(root.join("b.txt"), "needle\n").unwrap();
+        assert_finds(&root, "*.txt", &["b.txt"], false);
+        fs::set_permissions(root.join("src"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_search_enters_every_directory_that_holds_an_allowed_path() {
+        let paths = [
+            "a", "a/b", "a/b/c", ".a", ".a/b", ".a/b/c", "a/.b", "a/.b/c", ".a/.b/c", "a/b/.c",
+            "a/b/c/d",
+        ];
+        let patterns = [
+            "*",
+            "**",
+            "**/*",
+            "a/*",
+            "a/**",
+            "./a/**/",
+            "**/c",
+            "*/*/c",
+            ".a/**",
+            ".*/**",
+            "**/.b/**",
+            ".a/.b/*",
+            "{.a,a}/**",
+            "[.a]*/**",
+            "!a/**",
+            "!.a/*",
+            "**/.c",
+        ];
+        for pattern in patterns {
+            for path in paths {
+                let rule = DotRule::check(pattern, path);
+                let holds_allowed = paths.iter().any(|below| {
+                    below
+                        .strip_prefix(path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                        && DotRule::check(pattern, below).allows_path
+                });
+                assert!(
+                    rule.allows_below || !holds_allowed,
+                    "expected \"{pattern}\" to enter \"{path}\", which holds an allowed path"
+                );
+            }
+        }
+        let enters = |pattern, path| DotRule::check(pattern, path).allows_below;
+        for (pattern, path) in [("**/*.rs", ".git"), ("**/.env", ".git"), ("*.rs", "src")] {
+            assert!(
+                !enters(pattern, path),
+                "expected \"{pattern}\" to skip \"{path}\""
+            );
+        }
+        for (pattern, path) in [(".github/**", ".github"), ("**/.b/*", "a/.b"), ("**", "a")] {
+            assert!(
+                enters(pattern, path),
+                "expected \"{pattern}\" to enter \"{path}\""
+            );
+        }
     }
 
     #[test]
