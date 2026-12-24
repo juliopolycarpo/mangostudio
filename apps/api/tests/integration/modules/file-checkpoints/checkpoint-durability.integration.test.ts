@@ -9,7 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test
 import { existsSync, mkdtempSync } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import type {
   RuntimeMutationResult,
@@ -22,6 +22,7 @@ import { getConfig } from '../../../../src/lib/config';
 import { revertMessageFileCheckpoints } from '../../../../src/modules/file-checkpoints/application/revert-message-checkpoints';
 import { hashCheckpointBytes } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-blob-store';
 import { insertCheckpointRow } from '../../../../src/modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { registerActiveTurn } from '../../../../src/modules/generation/application/active-turn-registry';
 import { executeEditFile } from '../../../../src/services/tools/builtin/edit-file';
 import { executeReadFile } from '../../../../src/services/tools/builtin/read-file';
 import { executeWriteFile } from '../../../../src/services/tools/builtin/write-file';
@@ -126,6 +127,56 @@ async function stubMutation(
   };
 }
 
+/**
+ * Adds a checkpoint row whose blob is a sparse file, so a size past the 256 MiB
+ * a chat may hold costs no disk. Returns the blob's path.
+ */
+async function insertSparseCheckpoint(
+  owner: string,
+  name: string,
+  mebibytes: number,
+  createdAt = Date.now()
+): Promise<string> {
+  const blobKey = hashOf(fixtures.uuid());
+  const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
+  await mkdir(dirname(blobPath), { recursive: true });
+  const handle = await open(blobPath, 'w');
+  await handle.truncate(mebibytes * 1024 * 1024);
+  await handle.close();
+  const id = await insertCheckpointRow(getDb(), {
+    chatId: chat.id,
+    messageId: owner,
+    environmentId: 'local',
+    path: join(tempDir, name),
+    op: 'edit',
+    beforeHash: blobKey,
+    afterHash: hashOf('small'),
+    movedTo: null,
+    blobKey,
+  });
+  await getDb().updateTable('file_checkpoints').set({ createdAt }).where('id', '=', id).execute();
+  return blobPath;
+}
+
+async function insertAssistantMessage(): Promise<string> {
+  const id = fixtures.uuid();
+  await insertTestMessage(chat.id, { id, role: 'ai' });
+  return id;
+}
+
+/** Edits one small file on behalf of `owner`, which runs the retention check. */
+async function editAs(owner: string, name: string): Promise<void> {
+  const path = join(tempDir, name);
+  await withMutationPersistence({ ...turnContext(), assistantMessageId: owner }, [path], () =>
+    stubMutation(path, `${name} before`, `${name} after`)
+  );
+}
+
+/** File names of the chat's checkpoint rows, oldest first. */
+async function checkpointedFiles(): Promise<string[]> {
+  return (await checkpointRows()).map((row) => basename(row.path));
+}
+
 describe('mutation and checkpoint under one lock', () => {
   it('holds the path lock across the runtime call, not just after it', async () => {
     const path = join(tempDir, 'contended.txt');
@@ -170,38 +221,6 @@ describe('mutation and checkpoint under one lock', () => {
     expect(rows[0]?.afterHash).toBe(hashOf('v3\n'));
   });
 
-  it('never keeps only some of the files of one call when the chat is over its size limit', async () => {
-    // A sparse 300 MiB blob is past the 256 MiB a chat may hold and costs no disk.
-    const blobKey = hashOf(fixtures.uuid());
-    const blobPath = join(getConfig().checkpoints.dir, blobKey.slice(0, 2), blobKey);
-    await mkdir(dirname(blobPath), { recursive: true });
-    const handle = await open(blobPath, 'w');
-    await handle.truncate(300 * 1024 * 1024);
-    await handle.close();
-    await insertCheckpointRow(getDb(), {
-      chatId: chat.id,
-      messageId,
-      environmentId: 'local',
-      path: join(tempDir, 'huge.bin'),
-      op: 'edit',
-      beforeHash: blobKey,
-      afterHash: hashOf('small'),
-      movedTo: null,
-      blobKey,
-    });
-    const paths = ['a.txt', 'b.txt', 'c.txt'].map((name) => join(tempDir, name));
-
-    await withMutationPersistence(turnContext(), paths, async () => {
-      const changes = await Promise.all(
-        paths.map((path) => stubMutation(path, `${path} before`, `${path} after`))
-      );
-      return { result: null, mutations: changes.flatMap(({ mutations }) => mutations) };
-    });
-
-    expect((await checkpointRows()).map((row) => row.path)).toEqual([]);
-    expect(existsSync(blobPath), `expected the evicted blob gone | path: ${blobPath}`).toBe(false);
-  });
-
   it('serialises two edit_file calls on one path within a turn', async () => {
     const path = await seedAndRead('edited.txt', 'one\n');
 
@@ -232,6 +251,79 @@ describe('mutation and checkpoint under one lock', () => {
 
     await revertMessageFileCheckpoints(getDb(), chat.id, messageId);
     expect(await Bun.file(path).text()).toBe('');
+  });
+});
+
+describe('retention while a turn is running', () => {
+  it('keeps every file of a message that passes the chat size limit over several calls', async () => {
+    await editAs(messageId, 'first.txt');
+    for (const name of ['a.bin', 'b.bin', 'c.bin']) {
+      await insertSparseCheckpoint(messageId, name, 100);
+    }
+
+    await editAs(messageId, 'next.txt');
+    await editAs(messageId, 'last.txt');
+
+    expect(await checkpointedFiles()).toEqual([
+      'first.txt',
+      'a.bin',
+      'b.bin',
+      'c.bin',
+      'next.txt',
+      'last.txt',
+    ]);
+  });
+
+  it('drops an oversized message once a later turn writes', async () => {
+    const blobPath = await insertSparseCheckpoint(messageId, 'huge.bin', 300);
+    await editAs(messageId, 'same-turn.txt');
+    expect(await checkpointedFiles()).toEqual(['huge.bin', 'same-turn.txt']);
+
+    await editAs(await insertAssistantMessage(), 'next-turn.txt');
+
+    expect(await checkpointedFiles()).toEqual(['next-turn.txt']);
+    expect(existsSync(blobPath), `expected the evicted blob gone | path: ${blobPath}`).toBe(false);
+  });
+
+  it('keeps the rows of another turn that is still running in the same chat', async () => {
+    await insertSparseCheckpoint(messageId, 'other-tab.bin', 300);
+    const secondMessageId = await insertAssistantMessage();
+    const releaseTurn = registerActiveTurn(messageId, {
+      userId: chat.userId,
+      chatId: chat.id,
+      abort: () => undefined,
+    });
+    try {
+      await editAs(secondMessageId, 'this-tab.txt');
+      expect(await checkpointedFiles()).toEqual(['other-tab.bin', 'this-tab.txt']);
+    } finally {
+      releaseTurn();
+    }
+
+    await editAs(secondMessageId, 'after-release.txt');
+    expect(await checkpointedFiles()).toEqual(['this-tab.txt', 'after-release.txt']);
+  });
+
+  it('keeps the oldest message past the message limit while a retry writes to it', async () => {
+    await insertSparseCheckpoint(messageId, 'retried.bin', 1, 1);
+    for (let index = 0; index < 50; index += 1) {
+      await insertSparseCheckpoint(
+        await insertAssistantMessage(),
+        `turn-${index}.txt`,
+        0,
+        2 + index
+      );
+    }
+
+    await editAs(messageId, 'retry.txt');
+
+    const files = await checkpointedFiles();
+    expect(files).toContain('retried.bin');
+    expect(files).toContain('retry.txt');
+    expect(files, 'expected the oldest finished message evicted instead').not.toContain(
+      'turn-0.txt'
+    );
+    expect(files).toContain('turn-1.txt');
   });
 });
 

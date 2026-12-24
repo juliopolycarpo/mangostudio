@@ -32,6 +32,7 @@ import {
   insertCheckpointRow,
   updateCheckpointAfterHash,
 } from '../../modules/file-checkpoints/infrastructure/checkpoint-repository';
+import { isActiveTurn } from '../../modules/generation/application/active-turn-registry';
 import { scheduleGitFileMutationInvalidation } from '../../modules/git/application/git-realtime-service';
 import { getRuntimeClient, runtimeStagesSnapshots } from '../runtime-client';
 import type { ToolContext } from './types';
@@ -154,9 +155,14 @@ async function persistLockedMutations(
     // A persist that threw leaves the staged copies of the mutations after it
     // on the runtime; free them now rather than waiting for its sweep.
     await releaseStagedBefores(context, mutations.slice(captured.length));
-    // Once for the whole call. After each file, a call that passes the byte
-    // limit would lose the rows of its first files and keep the rest.
-    await enforceChatRetention(context.db ?? getDb(), context.chatId);
+    // Once for the whole call: it sizes every blob of the chat. A retry can run
+    // on an old message, and two tabs can each run a turn in one chat, so every
+    // live turn keeps its rows, not only the one this call belongs to.
+    await enforceChatRetention(
+      context.db ?? getDb(),
+      context.chatId,
+      (messageId) => messageId === context.assistantMessageId || isActiveTurn(messageId)
+    );
   }
   scheduleGitFileMutationInvalidation({
     userId: context.userId,
