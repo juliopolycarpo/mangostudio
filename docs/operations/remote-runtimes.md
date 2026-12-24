@@ -142,7 +142,9 @@ Configure the rest first:
 
 Running `install` again applies a changed unit, for example another `--mode`: a
 running service is restarted on it. On Linux and Windows an unchanged install
-leaves the running service alone; on macOS every install restarts it.
+leaves the running service alone; on macOS every install restarts it. If an
+install stops halfway, for example because the service manager refused a step,
+run it again: it finishes what is left.
 
 `install` refuses when setup is still `pending` or the chosen mode was never
 configured, and names the missing step.
