@@ -354,7 +354,7 @@ O Zed usa Bun fmt pela interface de formatador externo. O VS Code oferece as tar
 ### Lint e formatação
 
 `bun lint` e `bun fmt` são as ferramentas padrão do repositório. Regras, sobrescritas e exclusões
-de arquivos ficam em [`bunfig.toml`](bunfig.toml). Consulte o [guia de ferramentas Bun](../reference/bun-tooling.md)
+de arquivos ficam em [`bunfig.toml`](../../bunfig.toml). Consulte o [guia de ferramentas Bun](../reference/bun-tooling.md)
 para conhecer a cobertura e os detalhes da migração. Editores usam Bun fmt quando a interface de
 formatador externo permite; o VS Code oferece as tarefas `lint` e `format`, pois Bun não fornece
 um language server de editor. Os hooks de agentes executam lint e formatação em JavaScript e
