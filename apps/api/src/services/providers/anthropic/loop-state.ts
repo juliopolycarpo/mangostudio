@@ -40,8 +40,9 @@ export function buildAnthropicProviderPrompt(req: AgentTurnRequest): string | un
 
 /**
  * Builds the new input message(s) for this iteration: tool results when
- * continuing a tool loop, otherwise the user prompt. Returns [] when neither
- * is present. Shared by request assembly and loop-state accumulation so the two
+ * continuing a tool loop, otherwise the user prompt. A prompt sent with tool
+ * results goes into the same message, after them: Anthropic rejects any other
+ * order. Returns [] when neither is present. Shared by request assembly and loop-state accumulation so the two
  * never drift.
  */
 export function buildAnthropicCurrentInput(
@@ -52,12 +53,15 @@ export function buildAnthropicCurrentInput(
     return [
       {
         role: 'user',
-        content: req.toolResults.map((tr) => ({
-          type: 'tool_result' as const,
-          tool_use_id: tr.callId,
-          content: tr.result,
-          is_error: tr.isError ?? false,
-        })),
+        content: [
+          ...req.toolResults.map((tr) => ({
+            type: 'tool_result' as const,
+            tool_use_id: tr.callId,
+            content: tr.result,
+            is_error: tr.isError ?? false,
+          })),
+          ...(req.prompt === undefined ? [] : [{ type: 'text' as const, text: req.prompt }]),
+        ],
       },
     ];
   }

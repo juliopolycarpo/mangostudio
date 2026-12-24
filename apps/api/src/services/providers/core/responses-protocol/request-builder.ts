@@ -103,6 +103,7 @@ export interface BuildResponsesCreateParamsOptions {
   useReasoning?: boolean;
   reasoningEffort?: ResponsesReasoningEffort;
   reasoningSummary?: ResponsesReasoningSummary;
+  toolChoice?: AgentTurnRequest['toolChoice'];
   parallelToolCalls?: boolean;
   maxOutputTokens?: number;
   enableCompaction?: boolean;
@@ -165,6 +166,7 @@ export function buildResponsesCreateParams(
     useReasoning,
     reasoningEffort = 'medium',
     reasoningSummary = 'concise',
+    toolChoice,
     parallelToolCalls,
     maxOutputTokens,
     enableCompaction = true,
@@ -198,6 +200,7 @@ export function buildResponsesCreateParams(
       ? { previous_response_id: previousResponseId }
       : {}),
     ...(tools && tools.length > 0 ? { tools: toResponseTools(tools) } : {}),
+    ...(tools && tools.length > 0 && toolChoice ? { tool_choice: toolChoice } : {}),
     ...(tools && tools.length > 0 && parallelToolCalls !== undefined
       ? { parallel_tool_calls: parallelToolCalls }
       : {}),
@@ -268,7 +271,8 @@ function buildResponsesCurrentUserInput(
 
 /**
  * Builds the items this iteration adds to the conversation: tool outputs when
- * continuing a tool loop, otherwise the current user message. Shared by request
+ * continuing a tool loop, then a prompt sent along with them, otherwise the
+ * current user message. Shared by request
  * assembly and turn-local loop-state accumulation so the two never drift.
  */
 export function buildResponsesCurrentTurnInput(
@@ -281,7 +285,12 @@ export function buildResponsesCurrentTurnInput(
       output: tr.result,
     })) ?? [];
 
-  if (toolOutputs.length > 0) return toolOutputs;
+  if (toolOutputs.length > 0) {
+    return [
+      ...toolOutputs,
+      ...(req.prompt === undefined ? [] : [{ role: 'user', content: req.prompt }]),
+    ];
+  }
   return buildResponsesCurrentUserInput(req);
 }
 

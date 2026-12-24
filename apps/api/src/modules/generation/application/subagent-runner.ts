@@ -96,14 +96,23 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
     if (!result.summary.trim()) {
       input.onEvent?.({ type: 'text', agentId: enforced.agentId, text: enforced.summary });
     }
-    input.onEvent?.({
-      type: 'completed',
-      agentId: enforced.agentId,
-      agentName: enforced.agentName,
-      summary: enforced.summary,
-      toolCallCount: enforced.toolCallCount,
-    });
-    logSubagentEvent('completed', {
+    input.onEvent?.(
+      enforced.error
+        ? {
+            type: 'failed',
+            agentId: enforced.agentId,
+            agentName: enforced.agentName,
+            error: enforced.error.message,
+          }
+        : {
+            type: 'completed',
+            agentId: enforced.agentId,
+            agentName: enforced.agentName,
+            summary: enforced.summary,
+            toolCallCount: enforced.toolCallCount,
+          }
+    );
+    logSubagentEvent(enforced.status, {
       chatId: input.chatId,
       userId: input.userId,
       parentAgentId: input.parentAgentProfile.id,
@@ -218,16 +227,19 @@ async function runPreparedSubagentTurn(
   session: SubagentTurnSession,
   startedAt: number
 ): Promise<SubagentRunResult> {
-  const { providerState } = await runSubagentStreamLoop(session);
+  const loop = await runSubagentStreamLoop(session);
+  let summaryError: string | undefined;
 
-  if (!session.summary.trim() && session.tools.length > 0) {
-    const recovered = await recoverSubagentSummary(session, providerState);
-    if (recovered.trim()) {
-      session.summary += recovered;
+  const hasText = session.summary.trim() !== '';
+  if (loop.unansweredToolResults || (!hasText && session.tools.length > 0)) {
+    const recovered = await recoverSubagentSummary(session, loop);
+    summaryError = recovered.error;
+    if (recovered.text.trim()) {
+      session.summary += hasText ? `\n\n${recovered.text}` : recovered.text;
     }
   }
 
-  return assembleSubagentResult(session, Date.now() - startedAt);
+  return assembleSubagentResult(session, Date.now() - startedAt, summaryError);
 }
 
 interface LinkedAbortController {

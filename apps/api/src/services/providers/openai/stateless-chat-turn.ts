@@ -58,7 +58,10 @@ export async function* streamStatelessChatTurn(turn: StatelessChatTurn): AsyncIt
             ...loopMessages,
           ],
           ...(req.toolDefinitions?.length
-            ? { tools: toolDefsToChatCompletions(req.toolDefinitions), tool_choice: 'auto' }
+            ? {
+                tools: toolDefsToChatCompletions(req.toolDefinitions),
+                tool_choice: req.toolChoice ?? 'auto',
+              }
             : {}),
           // Not `max_completion_tokens`: DeepSeek and many compatible servers do not know it.
           ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
@@ -114,14 +117,17 @@ function parseLoopMessages(
   return loopMessages ?? [];
 }
 
-/** What this iteration adds: the tool results it answers with, or else the user prompt. */
+/** What this iteration adds: tool results and a prompt that follows them, or the user prompt. */
 function buildCurrentInput(req: AgentTurnRequest): ChatMessage[] {
   if (req.toolResults?.length) {
-    return req.toolResults.map((toolResult) => ({
-      role: 'tool' as const,
-      tool_call_id: toolResult.callId,
-      content: toolResult.result,
-    }));
+    return [
+      ...req.toolResults.map((toolResult) => ({
+        role: 'tool' as const,
+        tool_call_id: toolResult.callId,
+        content: toolResult.result,
+      })),
+      ...(req.prompt === undefined ? [] : [{ role: 'user' as const, content: req.prompt }]),
+    ];
   }
   if (req.prompt === undefined && !req.attachments?.length) return [];
   return [

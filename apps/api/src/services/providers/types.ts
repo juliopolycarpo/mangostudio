@@ -102,7 +102,10 @@ export interface AgentTurnRequest {
   continuationSystemPrompt?: string;
   /** Full persisted chat history (used when no valid cursor is available). */
   history: ChatTurnContext[];
-  /** New user prompt — present only on the first iteration of a turn. */
+  /**
+   * New user prompt: on the first iteration of a turn, or after `toolResults`
+   * when the caller asks for something once the tools have answered.
+   */
   prompt?: string;
   /** Tool results to feed back — present on subsequent iterations (after tool execution). */
   toolResults?: Array<{
@@ -112,6 +115,11 @@ export interface AgentTurnRequest {
     isError?: boolean;
   }>;
   toolDefinitions?: ToolDefinition[];
+  /**
+   * `none` asks for text only. The definitions still go out with it: Anthropic
+   * wants the same `tools` on every request that carries tool results.
+   */
+  toolChoice?: 'none';
   /**
    * Raw provider state for the current call. Carries one of:
    *

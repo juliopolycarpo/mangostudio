@@ -74,7 +74,6 @@ describe('streamStatelessChatTurn', () => {
       { role: 'assistant', content: null, tool_calls: [] },
     ];
     const { sent, loopMessages } = await runTurn({
-      prompt: 'This should not appear',
       toolResults: [TOOL_RESULT],
       providerState: JSON.stringify({ provider: 'deepseek', loopMessages: earlier }),
     });
