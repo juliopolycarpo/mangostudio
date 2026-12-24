@@ -500,7 +500,13 @@ export async function publishDist(
   }
 }
 
-/** Publish the production metafile without losing its previous valid version on failure. */
+/**
+ * Publish the production metafile without losing its previous valid version on failure.
+ *
+ * The backup step is not only for the rollback: on Windows, renaming over a file that another
+ * process has open fails with EPERM, while moving that file away first works when it was opened
+ * with FILE_SHARE_DELETE.
+ */
 async function publishMetafile(stagedMetafile: string, metafile: string): Promise<void> {
   const backupMetafile = trackTempPath(
     join(dirname(metafile), `.dist-metafile-backup-${Bun.randomUUIDv7()}`),
