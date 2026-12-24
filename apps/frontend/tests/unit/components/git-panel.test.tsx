@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 
+import { en } from '@mangostudio/shared/i18n';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -14,6 +15,8 @@ async function openCommitMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 beforeEach(resetGitPanelHooks);
+
+const STASH_HASH = 'a'.repeat(40);
 
 describe('GitPanel', () => {
   it('shows branch divergence and merges unstaged work into one changes group', () => {
@@ -1213,7 +1216,9 @@ describe('GitPanel', () => {
 
   it('opens the stash sheet from the panel overflow menu and applies an entry', async () => {
     const user = userEvent.setup();
-    hooks.stashes = [{ index: 2, message: 'Agent draft', branch: 'feat/git-panel' }];
+    hooks.stashes = [
+      { hash: STASH_HASH, index: 2, message: 'Agent draft', branch: 'feat/git-panel' },
+    ];
     hooks.data = repoState({
       status: {
         branch: { name: 'feat/git-panel', ahead: 0, behind: 0 },
@@ -1243,16 +1248,16 @@ describe('GitPanel', () => {
     await user.click(
       screen.getByRole('button', { name: 'Apply the stash Agent draft and keep it on the stack' })
     );
-    expect(hooks.stashApply).toHaveBeenCalledWith({ index: 2 });
+    expect(hooks.stashApply).toHaveBeenCalledWith({ hash: STASH_HASH });
 
     await user.click(screen.getByRole('button', { name: 'Pop the stash Agent draft' }));
-    expect(hooks.stashPop).toHaveBeenCalledWith({ index: 2 });
+    expect(hooks.stashPop).toHaveBeenCalledWith({ hash: STASH_HASH });
   });
 
   it('drops a stash only after confirming', async () => {
     const user = userEvent.setup();
     hooks.stashDrop.mockResolvedValue({ stashes: [] });
-    hooks.stashes = [{ index: 0, message: 'Agent draft', branch: 'main' }];
+    hooks.stashes = [{ hash: STASH_HASH, index: 0, message: 'Agent draft', branch: 'main' }];
     hooks.data = repoState();
 
     render(<Panel />);
@@ -1265,7 +1270,27 @@ describe('GitPanel', () => {
     expect(hooks.stashDrop).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Drop stash' }));
-    expect(hooks.stashDrop).toHaveBeenCalledWith({ index: 0 });
+    expect(hooks.stashDrop).toHaveBeenCalledWith({ hash: STASH_HASH });
+  });
+
+  it('closes the drop dialog and explains when the entry is gone', async () => {
+    const user = userEvent.setup();
+    hooks.stashDrop.mockRejectedValue(
+      new ApiError({ error: 'Stash is no longer in the stash list.', code: 'STASH_CHANGED' })
+    );
+    hooks.stashes = [{ hash: STASH_HASH, index: 0, message: 'Agent draft', branch: 'main' }];
+    hooks.data = repoState();
+
+    render(<Panel />);
+
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.click(screen.getByRole('button', { name: 'Drop the stash Agent draft' }));
+    await user.click(screen.getByRole('button', { name: 'Drop stash' }));
+
+    expect(await screen.findByText(en.git.stash.changedError)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Drop this stash?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Stashes' })).toBeVisible();
   });
 
   it('persists the prune preference from the overflow menu', async () => {

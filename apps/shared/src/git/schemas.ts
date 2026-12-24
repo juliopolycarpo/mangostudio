@@ -173,10 +173,18 @@ export const StashSaveBodySchema = Type.Object({
   includeUntracked: Type.Optional(Type.Boolean()),
 });
 
+/** The full object name Git prints for `%H`: SHA-1 or SHA-256, never abbreviated. */
+const GitFullHashSchema = Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' });
+
+/**
+ * A stash action names its entry by commit, never by position: every worktree of
+ * a repository shares one stash stack, so a push from a terminal or an agent
+ * renumbers the entries a client has on screen.
+ */
 function stashRefBodySchema() {
   return Type.Object({
     chatId: Type.String({ minLength: 1 }),
-    index: Type.Optional(Type.Integer({ minimum: 0 })),
+    hash: GitFullHashSchema,
   });
 }
 
@@ -185,6 +193,9 @@ export const StashApplyBodySchema = stashRefBodySchema();
 export const StashDropBodySchema = stashRefBodySchema();
 
 export const StashEntrySchema = Type.Object({
+  /** The stash commit, which identifies the entry in every stash action. */
+  hash: GitFullHashSchema,
+  /** Where the entry was when the list was read. */
   index: Type.Integer({ minimum: 0 }),
   message: Type.String(),
   branch: Type.Optional(Type.String()),

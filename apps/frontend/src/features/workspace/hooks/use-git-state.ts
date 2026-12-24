@@ -115,8 +115,8 @@ interface StashSaveInput {
   message?: string;
   includeUntracked?: boolean;
 }
-interface StashPopInput {
-  index?: number;
+interface StashRefInput {
+  hash: string;
 }
 interface RenameBranchInput {
   name: string;
@@ -557,6 +557,23 @@ function useGitWrite<Result, Input = void>(
   });
 }
 
+/**
+ * A write to one stash entry, which refreshes its slices on failure too: a
+ * refusal means the list on screen is out of date, and a conflict means the
+ * files changed.
+ */
+function useStashEntryWrite<Result>(
+  chatId: string,
+  write: 'stashPop' | 'stashApply' | 'stashDrop',
+  request: (input: StashRefInput) => Promise<Result>
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSettled: () => invalidateGitScopes(queryClient, chatId, gitWriteScopes[write]),
+  });
+}
+
 export function useInitRepo(chatId: string) {
   return useGitWrite(chatId, 'init', () => unwrapApi(client.api.git.init.post({ chatId })));
 }
@@ -597,6 +614,8 @@ export function useGitStashes(chatId: string) {
     queryKey: gitStashKeys.detail(chatId),
     queryFn: (): Promise<StashListResponse> =>
       unwrapApi(client.api.git.stashes.get({ query: { chatId } })),
+    // A push from a terminal is announced by no realtime event.
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -607,19 +626,19 @@ export function useStashSave(chatId: string) {
 }
 
 export function useStashPop(chatId: string) {
-  return useGitWrite(chatId, 'stashPop', (input: StashPopInput) =>
+  return useStashEntryWrite(chatId, 'stashPop', (input) =>
     unwrapApi(client.api.git.stash.pop.post({ chatId, ...input }))
   );
 }
 
 export function useStashApply(chatId: string) {
-  return useGitWrite(chatId, 'stashApply', (input: StashPopInput) =>
+  return useStashEntryWrite(chatId, 'stashApply', (input) =>
     unwrapApi(client.api.git.stash.apply.post({ chatId, ...input }))
   );
 }
 
 export function useStashDrop(chatId: string) {
-  return useGitWrite(chatId, 'stashDrop', (input: StashPopInput) =>
+  return useStashEntryWrite(chatId, 'stashDrop', (input) =>
     unwrapApi(client.api.git.stash.drop.post({ chatId, ...input }))
   );
 }

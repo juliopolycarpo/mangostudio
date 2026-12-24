@@ -36,8 +36,10 @@ import {
   createAuthenticatedApiTestApp,
 } from '../../support/harness/create-api-test-app';
 import { jsonRequest } from '../../support/harness/json-request';
+import { interleaveGit } from '../../support/interleaved-git';
 import { useFixtureDirs } from '../../support/remove-fixture-dir';
 
+const UNKNOWN_STASH = '0'.repeat(40);
 const hasGit = Bun.which('git') !== null;
 let restoreAuth: (() => void) | null = null;
 
@@ -106,6 +108,25 @@ function getStashes(app: ReturnType<typeof createAuthenticatedApiTestApp>['app']
   const url = new URL('http://localhost/git/stashes');
   url.searchParams.set('chatId', chatId);
   return app.handle(new Request(url.toString()));
+}
+
+async function listStashes(
+  app: ReturnType<typeof createAuthenticatedApiTestApp>['app'],
+  chatId: string
+) {
+  return ((await (await getStashes(app, chatId)).json()) as StashListResponse).stashes;
+}
+
+/** The commit of the top stash entry, which every stash action names. */
+function topStash(workdir: string): Promise<string> {
+  return runFixtureGit(workdir, ['rev-parse', 'refs/stash']);
+}
+
+/** What a terminal does while the panel is open: change the file and stash it. */
+async function stashFromTerminal(workdir: string, message: string): Promise<string> {
+  await writeFile(join(workdir, 'tracked.txt'), `${message}\n`);
+  await runFixtureGit(workdir, ['stash', 'push', '-m', message]);
+  return await topStash(workdir);
 }
 
 function getBranches(app: ReturnType<typeof createAuthenticatedApiTestApp>['app'], chatId: string) {
@@ -304,7 +325,7 @@ describe('Git write routes', () => {
       await writeFile(join(workdir, 'tracked.txt'), 'stashed\n');
       await expectInvalidation(postJson(app, '/git/stash', { chatId }), 'stashSave');
       await expectInvalidation(
-        postJson(app, '/git/stash/apply', { chatId, index: 0 }),
+        postJson(app, '/git/stash/apply', { chatId, hash: await topStash(workdir) }),
         'stashApply'
       );
       await postJson(app, '/git/discard', {
@@ -312,7 +333,10 @@ describe('Git write routes', () => {
         paths: ['tracked.txt'],
         mode: 'tracked',
       });
-      await expectInvalidation(postJson(app, '/git/stash/pop', { chatId, index: 0 }), 'stashPop');
+      await expectInvalidation(
+        postJson(app, '/git/stash/pop', { chatId, hash: await topStash(workdir) }),
+        'stashPop'
+      );
       await postJson(app, '/git/discard', {
         chatId,
         paths: ['tracked.txt'],
@@ -321,7 +345,10 @@ describe('Git write routes', () => {
 
       await writeFile(join(workdir, 'tracked.txt'), 'drop this stash\n');
       await postJson(app, '/git/stash', { chatId });
-      await expectInvalidation(postJson(app, '/git/stash/drop', { chatId, index: 0 }), 'stashDrop');
+      await expectInvalidation(
+        postJson(app, '/git/stash/drop', { chatId, hash: await topStash(workdir) }),
+        'stashDrop'
+      );
     }
   );
 
@@ -589,9 +616,14 @@ describe('Git write routes', () => {
     const listedPayload = (await listed.json()) as StashListResponse;
     expect(listed.status).toBe(200);
     expect(Value.Check(StashListResponseSchema, listedPayload)).toBe(true);
-    expect(listedPayload.stashes).toEqual([{ index: 0, branch, message: 'panel work' }]);
+    expect(listedPayload.stashes).toEqual([
+      { hash: await topStash(workdir), index: 0, branch, message: 'panel work' },
+    ]);
 
-    const popped = await postJson(app, '/git/stash/pop', { chatId });
+    const popped = await postJson(app, '/git/stash/pop', {
+      chatId,
+      hash: listedPayload.stashes[0].hash,
+    });
     const poppedPayload = await popped.json();
     expect(popped.status).toBe(200);
     expect(poppedPayload).toMatchObject({
@@ -614,7 +646,9 @@ describe('Git write routes', () => {
     const { app, chatId } = await createRouteFixture(workdir);
     await postJson(app, '/git/stash', { chatId, message: 'reusable work' });
 
-    const applied = await postJson(app, '/git/stash/apply', { chatId, index: 0 });
+    const hash = await topStash(workdir);
+
+    const applied = await postJson(app, '/git/stash/apply', { chatId, hash });
     expect(applied.status).toBe(200);
     expect(await applied.json()).toMatchObject({
       state: 'repo',
@@ -622,16 +656,116 @@ describe('Git write routes', () => {
     });
     const afterApply = (await (await getStashes(app, chatId)).json()) as StashListResponse;
     expect(afterApply.stashes).toEqual([
-      { index: 0, branch: expect.any(String), message: 'reusable work' },
+      { hash, index: 0, branch: expect.any(String), message: 'reusable work' },
     ]);
 
-    const dropped = await postJson(app, '/git/stash/drop', { chatId, index: 0 });
+    const dropped = await postJson(app, '/git/stash/drop', { chatId, hash });
     const droppedPayload = (await dropped.json()) as StashListResponse;
     expect(dropped.status).toBe(200);
     expect(Value.Check(StashListResponseSchema, droppedPayload)).toBe(true);
     expect(droppedPayload.stashes).toEqual([]);
     // Dropping removes a stack entry only; the applied worktree edit survives.
     expect(await Bun.file(join(workdir, 'tracked.txt')).text()).toBe('stashed\n');
+  });
+
+  describe.skipIf(!hasGit)('when another Git process changes the stash stack', () => {
+    async function setupStashes() {
+      const workdir = await createWriteScopeRepo({ withRemote: false });
+      const mine = await stashFromTerminal(workdir, 'mine');
+      const fixture = await createRouteFixture(workdir);
+      return { ...fixture, workdir, mine };
+    }
+    const fileText = (workdir: string) => Bun.file(join(workdir, 'tracked.txt')).text();
+
+    it.each(['drop', 'pop', 'apply'])(
+      '%s acts on the listed entry after a push',
+      async (action) => {
+        const { app, chatId, workdir, mine } = await setupStashes();
+        await stashFromTerminal(workdir, 'theirs');
+
+        const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+        expect(response.status).toBe(200);
+        expect((await listStashes(app, chatId)).map(({ message }) => message)).toEqual(
+          action === 'apply' ? ['theirs', 'mine'] : ['theirs']
+        );
+        expect(await fileText(workdir)).toBe(action === 'drop' ? 'initial\n' : 'mine\n');
+      }
+    );
+
+    it.each(['drop', 'pop', 'apply'])('%s refuses an entry that is gone', async (action) => {
+      const { app, chatId, workdir, mine } = await setupStashes();
+      const theirs = await stashFromTerminal(workdir, 'theirs');
+      await runFixtureGit(workdir, ['stash', 'drop', 'stash@{1}']);
+
+      const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'STASH_CHANGED' });
+      expect((await listStashes(app, chatId)).map(({ hash }) => hash)).toEqual([theirs]);
+      expect(await fileText(workdir)).toBe('initial\n');
+    });
+
+    it.each(['drop', 'pop', 'apply'])('%s refuses an entry listed twice', async (action) => {
+      const { app, chatId, workdir, mine } = await setupStashes();
+      await stashFromTerminal(workdir, 'theirs');
+      await runFixtureGit(workdir, ['stash', 'store', '-m', 'copy', mine]);
+
+      const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'STASH_CHANGED' });
+      expect(await listStashes(app, chatId)).toHaveLength(3);
+    });
+
+    it.each(['drop', 'pop'])(
+      '%s keeps a stash pushed between its check and its drop',
+      async (action) => {
+        const { app, chatId, user, workdir, mine } = await setupStashes();
+        let theirs = '';
+        {
+          // A linked worktree shares the stack but not the files a pop restores.
+          const linked = join(await realpath(makeFixtureDir()), 'linked');
+          await runFixtureGit(workdir, ['worktree', 'add', '-b', 'linked', linked]);
+          using _terminal = await interleaveGit(user.id, ['stash', 'drop'], async () => {
+            theirs = await stashFromTerminal(linked, 'theirs');
+          });
+
+          const response = await postJson(app, `/git/stash/${action}`, { chatId, hash: mine });
+          expect(response.status).toBe(200);
+        }
+
+        expect(await listStashes(app, chatId)).toEqual([
+          { hash: theirs, index: 0, branch: 'linked', message: 'theirs' },
+        ]);
+        expect(await fileText(workdir)).toBe(action === 'drop' ? 'initial\n' : 'mine\n');
+      }
+    );
+
+    it('drops the entry when another drop moves it past the end of the stack', async () => {
+      const { app, chatId, user, workdir, mine } = await setupStashes();
+      await stashFromTerminal(workdir, 'theirs');
+      using _terminal = await interleaveGit(user.id, ['stash', 'drop'], () =>
+        runFixtureGit(workdir, ['stash', 'drop', 'stash@{0}'])
+      );
+
+      const response = await postJson(app, '/git/stash/drop', { chatId, hash: mine });
+
+      expect(response.status).toBe(200);
+      expect(await listStashes(app, chatId)).toEqual([]);
+    });
+
+    it('applies the checked entry when a push lands between the check and the apply', async () => {
+      const { app, chatId, user, workdir, mine } = await setupStashes();
+      using _terminal = await interleaveGit(user.id, ['stash', 'apply'], () =>
+        stashFromTerminal(workdir, 'theirs')
+      );
+
+      const response = await postJson(app, '/git/stash/apply', { chatId, hash: mine });
+
+      expect(response.status).toBe(200);
+      expect(await fileText(workdir)).toBe('mine\n');
+    });
   });
 
   it.skipIf(!hasGit)('renames a branch and reports the new checked-out name', async () => {
@@ -714,7 +848,10 @@ describe('Git write routes', () => {
     await runFixtureGit(workdir, ['add', 'conflict.txt']);
     await runFixtureGit(workdir, ['commit', '-m', 'current']);
 
-    const popped = await postJson(app, '/git/stash/pop', { chatId, index: 0 });
+    const popped = await postJson(app, '/git/stash/pop', {
+      chatId,
+      hash: await topStash(workdir),
+    });
     expect(popped.status).toBe(409);
     expect(await popped.json()).toMatchObject({ code: 'STASH_CONFLICT' });
 
@@ -794,9 +931,18 @@ describe('Git write routes', () => {
       }),
       postJson(authenticated.app, '/git/commit-message', { chatId: foreignChat.id }),
       postJson(authenticated.app, '/git/stash', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/pop', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/apply', { chatId: foreignChat.id }),
-      postJson(authenticated.app, '/git/stash/drop', { chatId: foreignChat.id }),
+      postJson(authenticated.app, '/git/stash/pop', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
+      postJson(authenticated.app, '/git/stash/apply', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
+      postJson(authenticated.app, '/git/stash/drop', {
+        chatId: foreignChat.id,
+        hash: UNKNOWN_STASH,
+      }),
       deleteJson(authenticated.app, '/git/branches', { chatId: foreignChat.id, name: 'feat/x' }),
       postJson(authenticated.app, '/git/branches/rename', {
         chatId: foreignChat.id,
@@ -820,9 +966,9 @@ describe('Git write routes', () => {
       postJson(app, '/git/commit', { chatId: 'chat-1', title: 'unauthorized commit' }),
       postJson(app, '/git/commit-message', { chatId: 'chat-1' }),
       postJson(app, '/git/stash', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/pop', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/apply', { chatId: 'chat-1' }),
-      postJson(app, '/git/stash/drop', { chatId: 'chat-1' }),
+      postJson(app, '/git/stash/pop', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
+      postJson(app, '/git/stash/apply', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
+      postJson(app, '/git/stash/drop', { chatId: 'chat-1', hash: UNKNOWN_STASH }),
       deleteJson(app, '/git/branches', { chatId: 'chat-1', name: 'feat/x' }),
       postJson(app, '/git/branches/rename', {
         chatId: 'chat-1',

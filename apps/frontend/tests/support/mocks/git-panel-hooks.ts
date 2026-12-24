@@ -37,7 +37,7 @@ export const gitPanelHooks = {
   stashPop: jest.fn(),
   stashApply: jest.fn(),
   stashDrop: jest.fn(),
-  stashes: [] as Array<{ index: number; message: string; branch?: string }>,
+  stashes: [] as Array<{ hash: string; index: number; message: string; branch?: string }>,
   branches: { branches: [], remotes: [] } as GitBranchesResponse,
   branchSwitch: jest.fn(),
   branchCreate: jest.fn(),

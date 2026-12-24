@@ -72,6 +72,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ],
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
+  ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
   ['CHECKOUT_BLOCKED', 'https://mangostudio.dev/problems/checkout-blocked', 'Checkout blocked'],
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],
   ['AUTH_REQUIRED', 'https://mangostudio.dev/problems/auth-required', 'Authentication required'],

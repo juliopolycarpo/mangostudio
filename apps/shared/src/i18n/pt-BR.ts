@@ -1880,6 +1880,8 @@ export const messages = {
       applySuccess: 'Stash aplicado. A entrada continua salva.',
       dropSuccess: 'Stash descartado.',
       actionError: 'A ação de stash falhou.',
+      changedError:
+        'Nada foi alterado: este stash não existe mais ou aparece mais de uma vez na lista. A lista foi atualizada.',
       close: 'Fechar stashes',
     },
     worktrees: {

@@ -9,6 +9,7 @@ import {
   discardPaths,
   stagePaths,
   stashApply,
+  stashDrop,
   stashPop,
   stashSave,
   switchBranch,
@@ -21,6 +22,7 @@ import {
 const TARGET = { userId: 'user-1', environmentId: 'devbox', chatId: 'chat-1' };
 const WORKDIR = '/repo';
 const noOtherChats = () => Promise.resolve([]);
+const STASH = 'a'.repeat(40);
 const WORKTREES = [
   'worktree /repo',
   'HEAD 1111111111111111111111111111111111111111',
@@ -48,8 +50,10 @@ const TREE_WRITES: ReadonlyArray<
   ['switch -- topic', (signal) => switchBranch(WORKDIR, 'topic', TARGET, signal)],
   ['switch -- topic', (signal) => checkoutRemoteBranch(WORKDIR, 'origin/topic', TARGET, signal)],
   ['stash push', (signal) => stashSave(WORKDIR, {}, TARGET, signal)],
-  ['stash pop stash@{0}', (signal) => stashPop(WORKDIR, {}, TARGET, signal)],
-  ['stash apply stash@{0}', (signal) => stashApply(WORKDIR, {}, TARGET, signal)],
+  [`stash apply ${STASH}`, (signal) => stashApply(WORKDIR, { hash: STASH }, TARGET, signal)],
+  [`stash apply ${STASH}`, (signal) => stashPop(WORKDIR, { hash: STASH }, TARGET, signal)],
+  ['stash drop stash@{0}', (signal) => stashPop(WORKDIR, { hash: STASH }, TARGET, signal)],
+  ['stash drop stash@{0}', (signal) => stashDrop(WORKDIR, { hash: STASH }, TARGET, signal)],
   [
     'restore --worktree -- :(literal)a.txt',
     (signal) => discardPaths(WORKDIR, { paths: ['a.txt'], mode: 'tracked' }, TARGET, signal),
@@ -74,7 +78,11 @@ const TREE_WRITES: ReadonlyArray<
 
 describe('Git commands that rewrite a working tree', () => {
   it.each(TREE_WRITES)('gives `git %s` 60 s and no request signal', async (command, write) => {
-    runtime = installFakeRecordingGitRuntime({ 'rev-parse': '/repo\n', worktree: WORKTREES });
+    runtime = installFakeRecordingGitRuntime({
+      'rev-parse': '/repo\n',
+      worktree: WORKTREES,
+      stash: `${STASH}\0stash@{0}\0On main: work\n`,
+    });
 
     await write(new AbortController().signal);
 
