@@ -117,7 +117,6 @@ Abra estes arquivos primeiro:
 
 - `apps/api/src/modules/connectors/http/connectors-routes.ts`
 - `apps/api/src/modules/connectors/http/chatgpt-oauth-routes.ts`
-- `apps/api/src/modules/connectors/http/gemini-aliases-routes.ts`
 - `apps/api/src/modules/connectors/application/`
 - `apps/api/src/modules/connectors/infrastructure/chatgpt/`
 - `apps/api/src/services/providers/`

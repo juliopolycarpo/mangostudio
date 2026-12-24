@@ -382,7 +382,7 @@ const ResponseSchema = Type.Object({
 
 describe('settingsRoutes', () => {
   it('validates response shape with Typebox', async () => {
-    const response = await app.handle(new Request('http://localhost/settings/models/gemini'));
+    const response = await app.handle(new Request('http://localhost/settings/models'));
     expect(response.status).toBe(200);
 
     const payload = await response.json();
@@ -424,8 +424,8 @@ import { installFetchScenario } from '../../support/mocks/create-fetch-scenario'
 const fetchScenario = installFetchScenario();
 
 it('reports a missing key', async () => {
-  fetchScenario.respondWithJson('GET', '/api/settings/secrets/gemini', {
-    body: { configured: false, source: 'none' },
+  fetchScenario.respondWithJson('GET', '/api/settings/connectors', {
+    body: { connectors: [] },
   });
 
   render(<SettingsPage {...props} />);
