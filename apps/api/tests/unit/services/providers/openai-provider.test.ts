@@ -10,56 +10,14 @@ import {
   OpenAIConfigError,
   validateOpenAIAuthContext,
 } from '../../../../src/services/providers/openai/index';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 import { moduleMockerFor } from '../../../support/mocks/module-mocks';
+import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 
 const mockModule = moduleMockerFor(import.meta.dir);
 
 const TEST_USER = 'test-user-openai';
 const NO_TOML = join(import.meta.dir, '.mangostudio-test-nonexistent-config.toml');
-
-/**
- * Creates an in-memory metadata harness for test isolation.
- * Mirrors the pattern from gemini-secret.test.ts.
- */
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
-  return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const idx = rows.findIndex((r) => r.id === input.id);
-      const row: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-        organizationId: input.organizationId ?? null,
-        projectId: input.projectId ?? null,
-      };
-      if (idx >= 0) {
-        rows[idx] = row;
-      } else {
-        rows.push(row);
-      }
-      return Promise.resolve();
-    },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((r) => r.id !== id);
-      return Promise.resolve();
-    },
-    getCurrentRows: () => rows,
-  };
-}
 
 /** Builds a configured SecretMetadataRow for the openai provider. */
 function makeOpenAIRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
@@ -156,9 +114,7 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -177,9 +133,7 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -201,9 +155,7 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -246,9 +198,7 @@ describe('openai-provider resolveClientConfig (via secretService)', () => {
       {
         secretStore,
         tomlFilePath: NO_TOML,
-        listMetadata: metadata.listMetadata,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 

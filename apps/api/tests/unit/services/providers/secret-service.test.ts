@@ -13,45 +13,10 @@ import {
   runExclusiveConfigFileWork,
   setProviderSecretSyncTtlForTest,
 } from '../../../../src/services/providers/core/secret-service';
-import type { SecretMetadataInput } from '../../../../src/services/secret-store/metadata';
 import { maskSecret } from '../../../../src/utils/secrets';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
+import { createMetadataHarness } from '../../../support/mocks/secret-metadata-harness';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
-
-function createMetadataHarness(initial: SecretMetadataRow[] = []) {
-  let rows: SecretMetadataRow[] = [...initial];
-
-  return {
-    listMetadata: (_provider: string, _userId: string) => Promise.resolve([...rows]),
-    listConfigFileNames: () => Promise.resolve(rows.map(({ name }) => name)),
-    upsertMetadata: (input: SecretMetadataInput) => {
-      const nextRow: SecretMetadataRow = {
-        id: input.id,
-        name: input.name,
-        provider: input.provider,
-        configured: input.configured ? 1 : 0,
-        source: input.source,
-        maskedSuffix: input.maskedSuffix ?? null,
-        updatedAt: input.updatedAt,
-        lastValidatedAt: input.lastValidatedAt ?? null,
-        lastValidationError: input.lastValidationError ?? null,
-        enabledModels: JSON.stringify(input.enabledModels),
-        userId: input.userId,
-        baseUrl: input.baseUrl ?? null,
-        organizationId: input.organizationId ?? null,
-        projectId: input.projectId ?? null,
-      };
-
-      rows = [...rows.filter((row) => row.id !== input.id), nextRow];
-      return Promise.resolve();
-    },
-    deleteMetadata: (id: string, _userId: string) => {
-      rows = rows.filter((row) => row.id !== id);
-      return Promise.resolve();
-    },
-    getRows: () => rows,
-  };
-}
 
 function makeRow(overrides: Partial<SecretMetadataRow> = {}): SecretMetadataRow {
   return {
@@ -155,10 +120,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         {
           secretStore: new InMemorySecretStore(),
           tomlFilePath: tomlPath,
-          listMetadata: metadata.listMetadata,
-          listConfigFileNames: metadata.listConfigFileNames,
-          upsertMetadata: metadata.upsertMetadata,
-          deleteMetadata: metadata.deleteMetadata,
+          ...metadata,
         }
       );
 
@@ -199,10 +161,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: writeTempToml('[openai_api_keys]\nshared = "sk-live-shared-value-1111"\n'),
-        listMetadata: metadata.listMetadata,
-        listConfigFileNames: metadata.listConfigFileNames,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -259,10 +218,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         tomlFilePath: writeTempToml(
           '[openai_api_keys]\nopenai-for-list = "sk-list-test-key-aaaa"\n'
         ),
-        listMetadata: metadata.listMetadata,
-        listConfigFileNames: metadata.listConfigFileNames,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -293,10 +249,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         tomlFilePath: writeTempToml(
           '[openai_api_keys]\nreal-openai = "sk-live-updated-value-9876"\n'
         ),
-        listMetadata: metadata.listMetadata,
-        listConfigFileNames: metadata.listConfigFileNames,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -335,10 +288,7 @@ describe('createProviderSecretService syncConfigFileConnectors', () => {
         tomlFilePath: writeTempToml(
           '[openai_compatible_api_keys]\nopenrouter-key = "sk-live-compat-value-1234"\n'
         ),
-        listMetadata: metadata.listMetadata,
-        listConfigFileNames: metadata.listConfigFileNames,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
 
@@ -361,10 +311,7 @@ describe('runExclusiveConfigFileWork', () => {
       {
         secretStore: new InMemorySecretStore(),
         tomlFilePath: tomlPath,
-        listMetadata: metadata.listMetadata,
-        listConfigFileNames: metadata.listConfigFileNames,
-        upsertMetadata: metadata.upsertMetadata,
-        deleteMetadata: metadata.deleteMetadata,
+        ...metadata,
       }
     );
     const rowInsertable = Promise.withResolvers<void>();
