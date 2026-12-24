@@ -45,7 +45,6 @@ async function runPipeline(chatId: string, calls: [string, { name: string; argsS
     for (const event of collectToolExecutionResult(item, {
       allParts,
       nextToolResults,
-      includeSubagentTrace: false,
     })) {
       events.push(event);
     }

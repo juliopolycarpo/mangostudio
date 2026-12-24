@@ -54,7 +54,7 @@ function delegationInput(signal: AbortSignal): SubagentRuntimeInput {
     parentModelName: MODEL,
     settings: {
       enabled: true,
-      traceVisibility: 'full',
+      traceVisibility: 'on',
       maxDepth: 2,
       maxSubagentCalls: 5,
       timeoutMs: TIMEOUT_MS,

@@ -46,76 +46,80 @@ afterEach(() => {
 });
 
 describe('POST /respond/stream — subagent delegation', () => {
-  it('streams subagent lifecycle events and persists a delegation trace', async () => {
-    const dbMock = mockDbWithMessageCapture(TEST_USER.id);
-    const parentToolResults: string[] = [];
+  it.each(['on', 'off'] as const)(
+    'streams subagent lifecycle events and persists a delegation trace with cards %s',
+    async (traceVisibility) => {
+      const dbMock = mockDbWithMessageCapture(TEST_USER.id);
+      const parentToolResults: string[] = [];
 
-    await mockVerifiedChatOwnership();
-    mockSubagentAgentSettings();
+      await mockVerifiedChatOwnership();
+      await mockMultiAgentAppSettings({ traceVisibility });
+      mockSubagentAgentSettings();
 
-    await mockProviderRegistry(async function* streamDelegationLifecycle(req: AgentTurnRequest) {
-      await Promise.resolve();
-      if (req.agentId === 'user:explorer') {
-        yield { type: 'assistant_text_delta', text: 'Found the relevant files.' };
+      await mockProviderRegistry(async function* streamDelegationLifecycle(req: AgentTurnRequest) {
+        await Promise.resolve();
+        if (req.agentId === 'user:explorer') {
+          yield { type: 'assistant_text_delta', text: 'Found the relevant files.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+
+        if (req.toolResults) {
+          parentToolResults.push(req.toolResults[0]?.result ?? '');
+          yield { type: 'assistant_text_delta', text: 'Used Explore.' };
+          yield { type: 'turn_completed', providerState: null };
+          return;
+        }
+
+        yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
+        yield {
+          type: 'tool_call_completed',
+          callId: 'delegate-1',
+          name: 'delegate_to_agent',
+          arguments: JSON.stringify({
+            agentId: 'user:explorer',
+            task: 'Find the relevant files for this feature.',
+            expectedOutput: 'Concise file summary.',
+          }),
+        };
         yield { type: 'turn_completed', providerState: null };
-        return;
-      }
+      });
 
-      if (req.toolResults) {
-        parentToolResults.push(req.toolResults[0]?.result ?? '');
-        yield { type: 'assistant_text_delta', text: 'Used Explore.' };
-        yield { type: 'turn_completed', providerState: null };
-        return;
-      }
+      await mockModule('../../../src/db/database', dbMock.moduleFactory);
 
-      yield { type: 'tool_call_started', callId: 'delegate-1', name: 'delegate_to_agent' };
-      yield {
-        type: 'tool_call_completed',
-        callId: 'delegate-1',
-        name: 'delegate_to_agent',
-        arguments: JSON.stringify({
-          agentId: 'user:explorer',
-          task: 'Find the relevant files for this feature.',
-          expectedOutput: 'Concise file summary.',
-        }),
-      };
-      yield { type: 'turn_completed', providerState: null };
-    });
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
+      restoreAuth = restore;
 
-    await mockModule('../../../src/db/database', dbMock.moduleFactory);
+      const response = await app.handle(
+        buildRespondStreamRequest({
+          chatId: 'test-chat',
+          prompt: 'Use an explorer.',
+          model: 'test-model',
+          agentMode: 'agent',
+          agentId: 'default',
+        })
+      );
 
-    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, respondStreamRoutes);
-    restoreAuth = restore;
+      expect(response.status).toBe(200);
+      const sseEvents = parseSseEvents(await response.text());
 
-    const response = await app.handle(
-      buildRespondStreamRequest({
-        chatId: 'test-chat',
-        prompt: 'Use an explorer.',
-        model: 'test-model',
-        agentMode: 'agent',
-        agentId: 'default',
-      })
-    );
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_started');
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_text');
+      expect(sseEvents.map((event) => event.type)).toContain('subagent_completed');
+      expect(parentToolResults[0]).toContain('Found the relevant files.');
 
-    expect(response.status).toBe(200);
-    const sseEvents = parseSseEvents(await response.text());
-
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_started');
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_text');
-    expect(sseEvents.map((event) => event.type)).toContain('subagent_completed');
-    expect(parentToolResults[0]).toContain('Found the relevant files.');
-
-    const aiMessage = dbMock.insertedMessages.find((message) => message.role === 'ai');
-    expect(aiMessage).toBeDefined();
-    const parts = parsePersistedParts(aiMessage?.parts);
-    expect(parts.find((part) => part.type === 'subagent_trace')).toMatchObject({
-      type: 'subagent_trace',
-      toolCallId: 'delegate-1',
-      agentId: 'user:explorer',
-      status: 'completed',
-      summary: 'Found the relevant files.',
-    });
-  });
+      const aiMessage = dbMock.insertedMessages.find((message) => message.role === 'ai');
+      expect(aiMessage).toBeDefined();
+      const parts = parsePersistedParts(aiMessage?.parts);
+      expect(parts.find((part) => part.type === 'subagent_trace')).toMatchObject({
+        type: 'subagent_trace',
+        toolCallId: 'delegate-1',
+        agentId: 'user:explorer',
+        status: 'completed',
+        summary: 'Found the relevant files.',
+      });
+    }
+  );
 
   it("shows a subagent's image in the parent message and lists it in the gallery", async () => {
     const insertedMessages: Array<Record<string, unknown>> = [];

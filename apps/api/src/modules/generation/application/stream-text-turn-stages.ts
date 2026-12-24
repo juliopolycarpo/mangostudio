@@ -595,7 +595,6 @@ async function* executePendingToolCalls(
       yield* collectToolExecutionResult(item, {
         allParts: session.allParts,
         nextToolResults,
-        includeSubagentTrace: multiAgentSettings.traceVisibility !== 'off',
         generatedImageArtifacts: session.generatedImageArtifacts,
       });
       // The durable `running` marker was written by `beforeToolStart`, ahead of the tool.

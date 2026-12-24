@@ -92,7 +92,7 @@ export interface SubagentProfileMockOptions {
 
 export interface MultiAgentSettingsOverrides {
   enabled?: boolean;
-  traceVisibility?: 'off' | 'summary' | 'full';
+  traceVisibility?: 'on' | 'off';
   maxDepth?: number;
   maxSubagentCalls?: number;
   timeoutMs?: number;
@@ -474,7 +474,7 @@ function multiAgentSettings(
 ): Required<MultiAgentSettingsOverrides> {
   return {
     enabled: true,
-    traceVisibility: 'full',
+    traceVisibility: 'on',
     maxDepth: 2,
     maxSubagentCalls: 5,
     timeoutMs: 5_000,

@@ -222,10 +222,9 @@ export const messages: Pick<Messages, 'settings'> = {
       multiAgentDescription:
         'Allow agents to delegate bounded work to configured subagents during a turn.',
       multiAgentEnabledLabel: 'Enable delegation',
-      traceVisibilityLabel: 'Trace visibility',
-      traceVisibilityCompact: 'Compact',
-      traceVisibilityFull: 'Full',
-      traceVisibilityOff: 'Off',
+      traceVisibilityLabel: 'Show sub-agent cards',
+      traceVisibilityDescription:
+        'Show a card in the chat for each sub-agent run. Turning this off only hides the cards.',
       maxDepthLabel: 'Max delegation depth',
       maxSubagentCallsLabel: 'Max subagent calls',
       timeoutLabel: 'Subagent timeout',

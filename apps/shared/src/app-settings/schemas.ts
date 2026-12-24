@@ -42,7 +42,8 @@ export const ChatTitleSettingsSchema = Type.Object({
 
 export const MultiAgentSettingsSchema = Type.Object({
   enabled: Type.Boolean(),
-  traceVisibility: Type.Union([Type.Literal('compact'), Type.Literal('full'), Type.Literal('off')]),
+  /** Whether the chat shows a card for each sub-agent run. The runs are stored either way. */
+  traceVisibility: Type.Union([Type.Literal('on'), Type.Literal('off')]),
   maxDepth: Type.Integer({ minimum: 0, maximum: 3 }),
   maxSubagentCalls: Type.Integer({
     minimum: MAX_SUBAGENT_CALLS_MIN,

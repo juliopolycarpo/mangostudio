@@ -180,7 +180,6 @@ describe('ask_user_question execution pipeline', () => {
         result: string;
         isError: boolean;
       }>,
-      includeSubagentTrace: true,
     };
     const events: StreamEvent[] = [...collectToolExecutionResult(executionItem, sink)];
 

@@ -376,7 +376,6 @@ export async function* runToolCallRetry(
         allParts: parts,
         // No model reads these: the results are in the message for the next turn.
         nextToolResults: [],
-        includeSubagentTrace: false,
       });
       await writer.checkpoint({ force: true });
     }
