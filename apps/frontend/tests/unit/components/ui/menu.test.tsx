@@ -4,6 +4,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Menu, MenuItem, MenuSeparator } from '@/components/ui/Menu';
 import { SplitButton } from '@/components/ui/SplitButton';
 
@@ -123,6 +124,99 @@ describe('Menu', () => {
     await user.keyboard('{ArrowDown}{ArrowDown}');
 
     expect(screen.getByRole('menuitemcheckbox', { name: 'Toggled action' })).toHaveFocus();
+  });
+});
+
+describe('Menu focus after a choice', () => {
+  /** A menu whose items open a dialog, move focus themselves, or toggle. */
+  function FocusHarness() {
+    const [open, setOpen] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const [checked, setChecked] = useState(false);
+    return (
+      <>
+        <textarea aria-label="Composer" />
+        <Menu
+          open={open}
+          onOpenChange={setOpen}
+          trigger={(props) => (
+            <button type="button" {...props}>
+              Actions
+            </button>
+          )}
+        >
+          <MenuItem checked={checked} onSelect={() => setChecked(!checked)}>
+            Prune
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              setOpen(false);
+              setConfirming(true);
+            }}
+          >
+            Delete
+          </MenuItem>
+          <MenuItem
+            onSelect={() => {
+              setOpen(false);
+              screen.getByLabelText('Composer').focus();
+            }}
+          >
+            Paste
+          </MenuItem>
+        </Menu>
+        {confirming ? (
+          <ConfirmDialog
+            title="Delete it?"
+            description="It is gone after this."
+            confirmLabel="Confirm"
+            cancelLabel="Cancel"
+            onConfirm={() => setConfirming(false)}
+            onCancel={() => setConfirming(false)}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  const focused = () => {
+    const active = document.activeElement;
+    if (!active?.isConnected || active === document.body) return 'nothing on the page';
+    return active.getAttribute('aria-label') ?? active.textContent;
+  };
+
+  async function chooseWithKeyboard(presses: string) {
+    const user = userEvent.setup();
+    render(<FocusHarness />);
+    await user.tab();
+    await user.tab();
+    await user.keyboard(`{Enter}${presses}{Enter}`);
+    return user;
+  }
+
+  it('comes back to the trigger when a dialog opened from an item closes', async () => {
+    const user = await chooseWithKeyboard('{ArrowDown}{ArrowDown}');
+    await screen.findByRole('dialog', { name: 'Delete it?' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    expect(focused(), 'control with focus').toBe('Actions');
+  });
+
+  it('leaves focus where the chosen action put it', async () => {
+    await chooseWithKeyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    expect(focused(), 'control with focus').toBe('Composer');
+  });
+
+  it('stays on a toggle, whose menu stays open', async () => {
+    await chooseWithKeyboard('{ArrowDown}');
+
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Prune' })).toBeChecked();
+    expect(focused(), 'control with focus').toBe('Prune');
   });
 });
 

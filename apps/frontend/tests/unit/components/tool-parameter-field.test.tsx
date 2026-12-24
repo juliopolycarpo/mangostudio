@@ -280,3 +280,32 @@ describe('ToolParameterField list editing', () => {
     expect(list).toHaveValue('REMOTE');
   });
 });
+
+describe('ToolParameterField path list', () => {
+  it('names every control after the path it changes', () => {
+    render(
+      <ToolParameterField
+        descriptor={{ name: 'allowedPaths', label: 'Allowed', type: 'path_list', required: false }}
+        value={[
+          { path: '/srv/a', enabled: true },
+          { path: '/srv/b', enabled: false },
+        ]}
+        onChange={jest.fn()}
+        disabled={false}
+      />
+    );
+
+    const namesOf = (role: 'checkbox' | 'button') =>
+      screen
+        .getAllByRole(role)
+        .map((control) => control.getAttribute('aria-label') ?? control.textContent);
+    expect(namesOf('checkbox')).toEqual(['/srv/a', '/srv/b']);
+    expect(namesOf('button')).toEqual([
+      'Add',
+      'Edit /srv/a',
+      'Delete /srv/a',
+      'Edit /srv/b',
+      'Delete /srv/b',
+    ]);
+  });
+});
