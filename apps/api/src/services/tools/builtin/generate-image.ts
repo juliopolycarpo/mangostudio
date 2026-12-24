@@ -272,6 +272,10 @@ async function execute(
     signal: context.signal,
   })) {
     outcomes.push(outcome);
+    if (outcome.type === 'completed') {
+      const { type: _type, ...image } = outcome;
+      context.onImageGenerated?.({ ...image, quality: plan.quality });
+    }
   }
 
   return summarizeGenerateImageToolResult(outcomes);

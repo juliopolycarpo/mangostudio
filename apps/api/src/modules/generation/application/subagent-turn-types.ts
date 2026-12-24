@@ -5,7 +5,7 @@ import type { SubagentTracePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import type { WorkdirPolicy } from '../../../services/tools/types';
+import type { GeneratedToolImage, WorkdirPolicy } from '../../../services/tools/types';
 
 export const SUBAGENT_TIMEOUT_CODE = 'TIMEOUT';
 export const SUBAGENT_ABORT_CODE = 'ABORTED';
@@ -29,6 +29,7 @@ export type SubagentProgressEvent =
   | { type: 'started'; agentId: AgentId; agentName: string; task: string }
   | { type: 'text'; agentId: AgentId; text: string }
   | { type: 'tool_call_started'; agentId: AgentId; toolCallId: string; name: string }
+  | { type: 'image_generated'; image: GeneratedToolImage }
   | {
       type: 'completed';
       agentId: AgentId;

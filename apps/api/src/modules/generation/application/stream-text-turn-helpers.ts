@@ -43,7 +43,7 @@ import {
   startToolTimeout,
   type ToolTimeoutGuard,
 } from '../../../services/tools/execution-timeout';
-import type { EffectiveToolSettings } from '../../../services/tools/types';
+import type { EffectiveToolSettings, GeneratedToolImage } from '../../../services/tools/types';
 import type { PersistedGeneratedImageInput } from '../infrastructure/conversation-persistence';
 import { IMAGE_ABANDONED_ERROR, IMAGE_ABANDONED_ERROR_CODE } from './image-interruption';
 import type { ToolExecutionProgressItem, ToolStartMarker } from './standard-tool-execution';
@@ -62,6 +62,8 @@ interface ToolResultSink {
   allParts: MessagePart[];
   nextToolResults: NonNullable<AgentTurnRequest['toolResults']>;
   includeSubagentTrace: boolean;
+  /** Images to list in the gallery once the message is final. */
+  generatedImageArtifacts?: PersistedGeneratedImageInput[];
 }
 
 /**
@@ -85,6 +87,10 @@ export function* collectToolExecutionResult(
       )
     ) {
       sink.allParts.push(event.part);
+    }
+    if (event.type === 'subagent_image') {
+      yield recordSubagentImage(event.callId, event.image, sink);
+      return;
     }
     yield event;
     return;
@@ -138,6 +144,24 @@ export function* collectToolExecutionResult(
     result: execution.resultStr,
     isError: execution.isError,
   });
+}
+
+/** Adds a sub-agent's image to the message, under the delegation that asked for it. */
+function recordSubagentImage(
+  toolCallId: string,
+  { quality, createdAt, ...image }: GeneratedToolImage,
+  sink: ToolResultSink
+): StreamEvent {
+  sink.allParts.push({ type: 'generated_image', toolCallId, status: 'completed', ...image });
+  const { imageId: id, ...stored } = image;
+  sink.generatedImageArtifacts?.push({
+    ...stored,
+    id,
+    createdAt,
+    toolCallId,
+    metadata: { quality },
+  });
+  return { type: 'image_generation_completed', toolCallId, ...image };
 }
 
 /**

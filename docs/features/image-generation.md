@@ -45,6 +45,7 @@ When the `generate_image` tool is invoked during a text chat turn:
    - `image_generation_failed` on failure (with error details).
 5. **Result summarization** — `summarizeGenerateImageToolResult()` collapses outcomes into a single tool result fed back to the model.
 6. **Persistence** — `insertGeneratedImageArtifact()` stores each image's metadata in the `generated_images` table.
+   An image made by a sub-agent becomes a part of the parent message and a row for that message too.
 7. **UI rendering** — The `GeneratedImagePart` component in the chat feed renders completed images.
 
 ### 2. Direct Generation (API clients)
