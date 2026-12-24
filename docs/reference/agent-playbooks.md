@@ -23,6 +23,7 @@ Open these first:
 - `apps/frontend/src/routes/login.tsx`
 - `apps/frontend/src/routes/signup.tsx`
 - `apps/frontend/src/routes/_authenticated.tsx` (client-side route guard)
+- `apps/frontend/src/lib/tab-account.ts` (keeps one account's tab data from the next account)
 - `docs/reference/external-api.md` (automation-facing HTTP API keys)
 - `tests/browser-smoke/auth-flow.spec.ts`
 

@@ -5,6 +5,7 @@ import { domAnimation, LazyMotion } from 'motion/react';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
+import { AccountGate } from './components/layout/AccountGate';
 import { StartupSpinner } from './components/layout/StartupSpinner';
 import { authClient } from './lib/auth-client';
 import { setAuthNavigate } from './lib/auth-navigate';
@@ -34,17 +35,19 @@ function App() {
   if (isPending) return <StartupSpinner />;
 
   return (
-    <RouterProvider
-      router={router}
-      context={{
-        auth: {
-          isAuthenticated: !!session?.user,
-          user: session?.user ?? null,
-          isPending: false,
-        },
-        queryClient,
-      }}
-    />
+    <AccountGate userId={session?.user?.id}>
+      <RouterProvider
+        router={router}
+        context={{
+          auth: {
+            isAuthenticated: !!session?.user,
+            user: session?.user ?? null,
+            isPending: false,
+          },
+          queryClient,
+        }}
+      />
+    </AccountGate>
   );
 }
 

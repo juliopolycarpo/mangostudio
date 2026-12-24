@@ -88,3 +88,34 @@ test('signup lands in first-run setup, resumes on reload, and skipping reaches t
   // Skipping is not a send: nothing was asked, so no chat exists to answer.
   await expect(page.locator('[data-testid="onboarding-chat-answered"]')).toHaveCount(0);
 });
+
+// Signing in is a client-side navigation, so whatever the tab remembers of the
+// first account is still there when the second one arrives.
+test('a second account signing up in the same tab starts from nothing of the first', async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const fillSignUp = async (label: string) => {
+    await page.locator('#name').fill(label);
+    await page.locator('#email').fill(`smoke-${label}-${stamp}@test.local`);
+    await page.locator('#password').fill('smoke-pass-123');
+    await page.locator('form#signup-form button[type="submit"]').click();
+  };
+  const composer = page.locator('textarea').first();
+
+  await page.goto('/signup');
+  await fillSignUp('first');
+  await page.getByTestId('onboarding-skip-all').click({ timeout: 15_000 });
+  await composer.fill('written by the first account');
+  await page.getByTestId('logout-button').click();
+  await expect(page).toHaveURL(/\/login/, { timeout: 10_000 });
+
+  // Through the link, not `goto`: a page load would clear the memory by itself.
+  await page.locator('a[href="/signup"]').click();
+  await fillSignUp('second');
+
+  // The first account finished setup; its cached settings must not vouch for this one.
+  await expect(page).toHaveURL(/\/welcome/, { timeout: 15_000 });
+  await page.getByTestId('onboarding-skip-all').click();
+  await expect(composer).toHaveValue('', { timeout: 10_000 });
+});
