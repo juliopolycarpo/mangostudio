@@ -437,13 +437,15 @@ export function renderScheduledTaskRunnerScript(definition: UserServiceDefinitio
     ...Object.entries(definition.env ?? {}).map(
       ([key, value]) => `$env:${key} = ${psQuote(value)}`
     ),
+    // `-LiteralPath`, here and for the log: the default reads `[` and `]` in a
+    // folder name as a wildcard, and finds no such folder.
     ...(definition.workingDirectory
-      ? [`Set-Location ${psQuote(definition.workingDirectory)}`]
+      ? [`Set-Location -LiteralPath ${psQuote(definition.workingDirectory)}`]
       : []),
     // Windows PowerShell's own redirection writes UTF-16; `logs` and the page
     // read the file as UTF-8, so the pipeline sets the encoding explicitly.
     definition.logFile
-      ? `${invocation} 2>&1 | Out-File -Append -Encoding utf8 -FilePath ${psQuote(definition.logFile)}`
+      ? `${invocation} 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath ${psQuote(definition.logFile)}`
       : invocation,
     // The pipeline's own status is `Out-File`'s, which succeeds whatever the
     // program did, and a PowerShell that ends normally exits 0. Task Scheduler

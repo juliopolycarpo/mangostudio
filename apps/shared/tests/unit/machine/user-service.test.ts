@@ -221,9 +221,11 @@ describe('Scheduled Task scripts', () => {
       logFile: 'C:\\Users\\me\\logs\\example.log',
     });
     expect(runner).toContain("$env:EXAMPLE_LOG = '/home/test/logs/it''s.log'");
-    expect(runner).toContain("Set-Location 'C:\\Users\\me'");
+    // Without -LiteralPath PowerShell reads `[x]` in either path as a wildcard,
+    // and a log path it cannot open keeps the program from starting.
+    expect(runner).toContain("Set-Location -LiteralPath 'C:\\Users\\me'");
     expect(runner).toContain(
-      "& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | Out-File -Append -Encoding utf8 -FilePath 'C:\\Users\\me\\logs\\example.log'"
+      "& 'C:\\Users\\me\\bin\\example.cmd' 'serve' 2>&1 | Out-File -Append -Encoding utf8 -LiteralPath 'C:\\Users\\me\\logs\\example.log'"
     );
   });
 
