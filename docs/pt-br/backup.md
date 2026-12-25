@@ -22,9 +22,8 @@ interrompe a captura: links simbólicos, hard links, arquivos especiais, nomes q
 sistemas não aceitam e o segundo de dois nomes que só diferem em maiúsculas ficam de fora. O
 comando mostra esses itens com o motivo, até 20, e lista todos em `skipped` no
 `manifest.json`. O conteúdo de uma pasta dessa lista também fica de fora. As raízes configuradas não podem se sobrepor, mesmo quando os
-checkpoints são omitidos. O destino deve ficar fora dessas raízes e em um sistema de
-arquivos que aceite hard links. Antes de preparar os arquivos, a captura recusa destinos
-existentes e caminhos reservados para configuração ou segredos, mesmo quando esses
+checkpoints são omitidos. O destino deve ficar fora dessas raízes.
+Antes de preparar os arquivos, a captura recusa destinos existentes e caminhos reservados para configuração ou segredos, mesmo quando esses
 arquivos estão ausentes. Corrija links simbólicos sem destino nos caminhos configurados
 antes da captura. Configure caminhos explícitos sem componentes `..`. Remover `..` após
 um link intermediário pode selecionar um diretório diferente do que a aplicação lê.
@@ -100,15 +99,18 @@ lado do destino. Ambos usam diretório 0700 e arquivos 0600 em POSIX. No Windows
 somente a esse usuário antes de copiar dados. Se isso falhar, a captura é recusada. Use também
 um diretório de destino privado. Tamanho, permissões e sincronização do arquivo usam o mesmo
 descritor aberto. Quando O_NOFOLLOW é suportado, um link simbólico substituído é recusado.
-O hard link final ainda usa um nome dentro do staging privado: a proteção impede alterações
+A publicação ainda usa um nome dentro do staging privado: a proteção impede alterações
 por outras contas sem privilégios, não por um processo hostil executado como o mesmo usuário.
 Cancelamentos
 são observados entre operações limitadas; uma operação SQLite em curso termina
 antes da observação do cancelamento.
 
-O arquivo é sincronizado e publicado por hard link atômico exclusivo. Falhas e
-cancelamentos antes da publicação não deixam arquivo no destino. Após a criação do link,
-um cancelamento preserva o arquivo completo e uma falha na limpeza gera um aviso. Uma
+O arquivo é sincronizado e publicado por hard link atômico exclusivo. Em um sistema de arquivos
+sem hard links, como exFAT e alguns compartilhamentos de rede, a captura cria um arquivo vazio com
+o nome final e depois renomeia o arquivo completo sobre ele. Nenhuma das duas formas substitui um
+arquivo existente, mas uma interrupção entre os dois passos pode deixar o arquivo vazio, que pode
+ser apagado. Falhas e cancelamentos antes da publicação não deixam arquivo no destino. Depois que
+o arquivo recebe o nome, um cancelamento preserva o arquivo completo e uma falha na limpeza gera um aviso. Uma
 interrupção ou falha na limpeza pode deixar o staging privado `.mango-backup-*`. Remova-o
 após confirmar que o processo parou. Uma interrupção após a publicação pode deixar um
 arquivo completo sem mensagem de sucesso. Verifique o manifesto e os hashes dos membros

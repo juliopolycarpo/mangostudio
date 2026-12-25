@@ -774,6 +774,67 @@ it('preserves a destination that appears after the early availability check', as
   expect(await readFile(output, 'utf8')).toBe('competing archive');
 });
 
+/** A disk without hard links, as Linux reports it for exFAT. */
+function refuseHardLinks() {
+  return spyOn(fs, 'link').mockImplementation((from, to) =>
+    Promise.reject(
+      Object.assign(new Error(`EPERM: operation not permitted, link '${from}' -> '${to}'`), {
+        code: 'EPERM',
+      })
+    )
+  );
+}
+
+it('writes the archive to a disk without hard links', async () => {
+  const { root, config, output } = await fixture();
+  const links = refuseHardLinks();
+  try {
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: true, includeSecrets: false },
+      'test'
+    );
+    expect(links).toHaveBeenCalledTimes(1);
+    await expectVerifiedByTar(output, manifest.files);
+    if (process.platform !== 'win32') expect((await lstat(output)).mode & 0o777).toBe(0o600);
+    expect((await readdir(root)).filter((name) => name.startsWith('.mango-backup-'))).toEqual([]);
+  } finally {
+    links.mockRestore();
+  }
+});
+
+it('preserves a destination that appears late on a disk without hard links', async () => {
+  const { config, output } = await fixture();
+  const links = refuseHardLinks();
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test', {
+        afterFilesStaged: () => writeFile(output, 'competing archive', { flag: 'wx' }),
+      })
+    ).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(await readFile(output, 'utf8')).toBe('competing archive');
+  } finally {
+    links.mockRestore();
+  }
+});
+
+it('leaves no file behind when the archive cannot take its name', async () => {
+  const { config, output } = await fixture();
+  const links = refuseHardLinks();
+  const renames = spyOn(fs, 'rename').mockRejectedValueOnce(
+    Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })
+  );
+  try {
+    await expect(
+      captureBackup(config, { output, checkpoints: true, includeSecrets: false }, 'test')
+    ).rejects.toMatchObject({ code: 'EIO' });
+    expect(await Bun.file(output).exists()).toBe(false);
+  } finally {
+    renames.mockRestore();
+    links.mockRestore();
+  }
+});
+
 it('refuses an oversized file before copying and preserves an existing destination', async () => {
   const { root, config, output } = await fixture();
   const large = join(config.uploads.dir, 'large.bin');
