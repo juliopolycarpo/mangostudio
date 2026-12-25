@@ -11,6 +11,7 @@
 
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
 import { renderableVersionManagers } from '../format';
 import { useRuntimesScreenData } from '../hooks/use-runtime-status';
 import { useEnvironmentScope } from '../use-environment-scope';
@@ -22,7 +23,7 @@ import { RuntimeCard } from './RuntimeCard';
 import { ScopedEnvironmentPage } from './ScopedEnvironmentPage';
 
 export function RuntimesPage() {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const scope = useEnvironmentScope();
   const { runtimes, versionManagers, recipes, isPending, error, refetch } = useRuntimesScreenData(

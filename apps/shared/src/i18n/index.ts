@@ -20,9 +20,8 @@ export const en: Messages = {
   environments: {
     ...core.environments,
     ...environments.environments,
-    // `entities` and `machine` are split one level down: join their halves too.
+    // `entities` is split one level down: join its halves too.
     entities: { ...core.environments.entities, ...environments.environments.entities },
-    machine: { ...core.environments.machine, ...environments.environments.machine },
   },
   git: { ...core.git, ...git.git },
   github: { ...core.github, ...github.github },

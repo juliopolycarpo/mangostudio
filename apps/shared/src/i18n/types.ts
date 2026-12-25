@@ -21,26 +21,8 @@ export type Messages = DeepStringRecord<typeof messages>;
 interface EagerFeatureKeys {
   settings: never;
   onboarding: never;
-  library:
-    | 'targets'
-    | 'kinds'
-    | 'kindsInline'
-    | 'matrix'
-    | 'wizard'
-    | 'locationSettings'
-    | 'cellStateShort';
-  environments:
-    | 'nav'
-    | 'tabs'
-    | 'names'
-    | 'lts'
-    | 'status'
-    | 'versionUnknown'
-    | 'agents'
-    | 'findings'
-    | 'pathSources'
-    | 'runtimes'
-    | 'actions';
+  library: 'targets' | 'kinds' | 'cellStateShort';
+  environments: 'nav' | 'tabs' | 'names' | 'status';
   git: 'title' | 'refresh' | 'remote' | 'diff';
   github: 'title' | 'actions' | 'panel' | 'chip';
 }
@@ -49,19 +31,12 @@ interface EagerFeatureKeys {
  * A namespace key that is split one level down: only the sub-keys listed here
  * stay eager, the rest of that key ships with the feature's lazy chunk. Use it
  * for a key the first paint reads a little of and a lazy page reads most of
- * (`environments.entities`, `environments.machine`). A key listed here must not
- * also be in `EagerFeatureKeys`, which would keep all of it eager.
+ * (`environments.entities`). A key listed here must not also be in
+ * `EagerFeatureKeys`, which would keep all of it eager.
  */
 interface EagerNestedFeatureKeys {
   environments: {
-    entities:
-      | 'status'
-      | 'transport'
-      | 'disabled'
-      | 'toolchainSummaryNode'
-      | 'toolchainSummaryBun'
-      | 'toolchainSummaryMissing';
-    machine: 'service' | 'actions' | 'update';
+    entities: 'status' | 'transport' | 'disabled';
     /** Read only by the install flow's lazily loaded components. */
     install: never;
   };

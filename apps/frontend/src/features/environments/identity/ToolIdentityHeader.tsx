@@ -13,7 +13,7 @@ import { ToolAvatar, type ToolAvatarSize } from '@/components/ui/ToolAvatar';
 import { useI18n } from '@/hooks/use-i18n';
 import { cn } from '@/lib/utils';
 
-import { displayName } from '../format';
+import { displayName } from '../tool-display-name';
 import { ToolIdentityMenu } from './ToolIdentityMenu';
 import { useToolIdentities } from './use-tool-identities';
 

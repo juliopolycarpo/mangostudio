@@ -4,12 +4,12 @@
  */
 
 import type { RuntimeFinding, RuntimeHealth } from '@mangostudio/shared/environments';
+import { findingTemplateParams } from '@mangostudio/shared/environments';
 import {
   environmentDisplayNamesEn,
   environmentFindingTemplatesEn,
   environmentLtsLabelsEn,
-  findingTemplateParams,
-} from '@mangostudio/shared/environments';
+} from '@mangostudio/shared/environments/finding-messages';
 
 import type { CheckStatus } from './doctor-checks';
 

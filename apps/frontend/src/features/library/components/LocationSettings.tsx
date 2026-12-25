@@ -8,7 +8,7 @@
  * matrix's silence mean "there is nothing there".
  */
 
-import type { CoreMessages } from '@mangostudio/shared/i18n';
+import type { Messages } from '@mangostudio/shared/i18n';
 import type { LibraryLocationStatus } from '@mangostudio/shared/library';
 import { Lock } from 'lucide-react';
 
@@ -24,10 +24,11 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { type LocationSetting, useLocationSettings } from '../hooks/use-location-settings';
+import { libraryMessages } from '../library-i18n';
 import { LibraryPageState } from './LibraryPageState';
 
 export function LocationSettings() {
-  const { t } = useI18n();
+  const { t } = useI18n(libraryMessages);
   const l = t.library;
   const { toast } = useToast();
   const scope = useEnvironmentScope();
@@ -90,7 +91,7 @@ function LocationRow({
   readonly disabled: boolean;
   readonly onChange: (enabled: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t } = useI18n(libraryMessages);
   const l = t.library;
   const { status } = location;
 
@@ -130,7 +131,7 @@ function LocationRow({
  * there is anything in it. `unsupported` comes first because a location with no
  * path on this platform can never answer any of the other questions.
  */
-function describeStatus(l: CoreMessages['library'], status: LibraryLocationStatus): string {
+function describeStatus(l: Messages['library'], status: LibraryLocationStatus): string {
   const targets = status.targetIds.map((targetId) => l.targets[targetId]).join(', ');
   if (status.path === null) return `${targets} · ${l.locationSettings.unsupported}`;
   if (!status.exists) return `${targets} · ${l.locationSettings.missing}`;

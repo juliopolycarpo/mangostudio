@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../../environments-i18n';
 import { upgradeRefusalReasonLabel } from '../format';
 import { lazyUpgradeDialog } from './LazyUpgradeDialog';
 import { RefusalNotice } from './RefusalNotice';
@@ -27,7 +28,7 @@ export function UpdateAction({
   testId = 'machine-update-action',
   onUpgraded,
 }: UpdateActionProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const m = t.environments.machine.update;
   const [dialogOpen, setDialogOpen] = useState(false);
 

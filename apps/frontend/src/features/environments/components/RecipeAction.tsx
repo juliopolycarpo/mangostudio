@@ -15,6 +15,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 
+import { environmentsMessages } from '../environments-i18n';
 import type { InstallChainStep } from '../install-chain';
 import { InstallAction } from './InstallAction';
 
@@ -45,7 +46,7 @@ export interface RecipeActionProps {
 }
 
 export function RecipeAction({ step, action, catalog, name, followUpSteps }: RecipeActionProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   if (!step) return null;
 
   return (

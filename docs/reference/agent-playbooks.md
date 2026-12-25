@@ -1221,7 +1221,8 @@ render what it decides:
   opt-outs, `upgrade-service.ts` stage → verify → run the embedded script → restart)
 - `apps/api/src/cli/commands/upgrade.ts`, `apps/api/src/cli/commands/installer.ts`
 - `GET /api/machine/update`, `POST /api/machine/upgrade` in `machine-routes.ts`;
-  `apps/frontend/src/features/environments/machine/components/UpdateBanner.tsx`
+  `apps/frontend/src/features/environments/machine/components/UpdateBanner.tsx` (whether to show it) and
+  `UpdateNotice.tsx` beside it (what it shows, a lazy chunk)
 - `apps/shared/src/updates/schemas.ts` (single source of truth for every shape)
 - Reference: `docs/reference/cli.md` (the `upgrade` command and origin table),
   `docs/reference/releasing.md` ("How the binary upgrades itself")

@@ -753,6 +753,11 @@ export const messages: FeatureMessages<'environments'> = {
         newMachineHint:
           'Walks a machine you can reach over SSH from nothing to a working environment: the runtime, its permissions, what is installed on it, and your library.',
       },
+      // The toolchain summary line: what this machine's shell resolves for
+      // Node and Bun, at a glance.
+      toolchainSummaryNode: 'Node {version} ({source})',
+      toolchainSummaryBun: 'Bun {version}',
+      toolchainSummaryMissing: '{runtime} not installed',
     },
     machine: {
       description:
@@ -1013,6 +1018,298 @@ export const messages: FeatureMessages<'environments'> = {
         empty: 'The log file is empty.',
         truncated: 'Last {count} lines of {file}',
       },
+      service: {
+        title: 'Service',
+        description:
+          'A per-user service starts MangoStudio at login and brings it back after a reboot, so it is there before you open the browser.',
+        installed: 'Installed',
+        notInstalled: 'Not installed',
+        // The supervisor could not be asked, so neither of the two above is known.
+        unknown: 'Could not check',
+        supervisor: {
+          linux: 'systemd user unit',
+          darwin: 'launchd agent',
+          win32: 'Scheduled task',
+          unsupported: 'No supervisor on this platform',
+        },
+        enabledLabel: 'At login',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        runningLabel: 'State',
+        running: 'Running',
+        stopped: 'Stopped',
+        // The card's state in one word opposite its title, so it never lacks a badge.
+        stateOn: 'On',
+        stateOff: 'Off',
+        stateUnknown: 'Unknown',
+        lingerLabel: 'After logout',
+        lingerOn: 'Keeps running',
+        lingerOff: 'Stops at logout',
+        runs: 'Runs',
+        errors: {
+          'no-systemd': 'This machine has no systemd, so there is no per-user service to manage.',
+          'no-session-bus':
+            'The user session bus is not reachable from here, so systemd could not be asked. Open a desktop session on this machine, or enable linger for this user.',
+        },
+      },
+      actions: {
+        restart: 'Restart',
+        installService: 'Install service',
+        uninstallService: 'Remove service',
+        confirm: 'Continue',
+        cancel: 'Cancel',
+        confirmRestartTitle: 'Restart MangoStudio?',
+        confirmRestartDescription:
+          'Every chat and connection drops for a few seconds while the server comes back. This is the same as running:',
+        confirmInstallTitle: 'Install the service?',
+        confirmInstallDescription:
+          'MangoStudio will start at login from now on. The running server hands over to the service, which drops connections for a few seconds. This is the same as running:',
+        confirmUninstallTitle: 'Remove the service?',
+        confirmUninstallDescription:
+          'MangoStudio will no longer start at login. If the service is what is running now, it stops with it. This is the same as running:',
+        runInstead: 'Run this in a terminal instead',
+        refused: 'The server refused this action.',
+        failed: 'The action could not be sent.',
+        accepted: {
+          'restarting-service':
+            'Restart requested through {unit}. The page reconnects when the server is back.',
+          'restarting-detached':
+            'Restarting in the background. The page reconnects when the server is back.',
+          'service-installed-handover':
+            'Installed {unit}. Handing over to it now; the page reconnects when it is up.',
+          'service-installed': 'Installed {unit}.',
+          'service-removing':
+            'Removing {unit}. This server stops with it; start it again with "mangostudio serve -d".',
+          'service-removed': 'The service was removed. This server keeps running.',
+          /** Stands in for `{unit}` when the response names no unit. */
+          unnamedUnit: 'the service',
+        },
+        guard: {
+          container:
+            'This hub runs inside a container; restart it and manage its service from the container host.',
+          'server-not-loopback':
+            'MangoStudio is reachable from other machines, so it will not restart itself or change its service from a browser.',
+          'client-not-loopback': 'This page was not opened from the machine the hub runs on.',
+        },
+        reasons: {
+          guard: 'This action is only available from a browser on the machine the hub runs on.',
+          foreground:
+            'The server was started in a terminal, which owns it. Press Ctrl-C there and start it again.',
+          'windows-service':
+            'A scheduled task cannot stop or restart itself from inside its own process. Use the command below.',
+          'already-installed': 'The service is already installed.',
+          'not-installed': 'There is no service to remove.',
+          'unsupported-platform': 'No per-user service manager is supported on this platform.',
+          'service-unreadable': 'The service manager could not be asked; see the error above.',
+          'secret-not-persisted':
+            'The auth secret lives only in this process\u2019s environment, so a service could not start with it. Run the command below once in a terminal; it stores the secret first.',
+          'install-failed':
+            'The service manager could not install the unit here. Run the command below in a terminal instead.',
+          'uninstall-failed':
+            'The service manager could not remove the unit here. Run the command below in a terminal instead.',
+        },
+      },
+      update: {
+        title: 'Update',
+        available: 'MangoStudio {latest} is available (you run {current})',
+        upgrade: 'Upgrade',
+        dismiss: 'Dismiss',
+        dismissAria: 'Dismiss the update notice',
+        details: 'Details',
+        installedVia: 'Installed via',
+        channel: 'Channel',
+        channelName: {
+          stable: 'Stable',
+          canary: 'Canary',
+        },
+        latest: 'Latest',
+        upToDate: 'Up to date ({version})',
+        checksDisabled: 'Checks disabled',
+        notCheckedYet: 'Not checked yet',
+        checkFailed: 'Check failed',
+        updateAvailable: '{version} available',
+        manager: {
+          'self-managed': 'Install script',
+          npm: 'npm',
+          bun: 'npm (bun global)',
+          pnpm: 'npm (pnpm global)',
+          homebrew: 'Homebrew',
+          scoop: 'Scoop',
+          cargo: 'Cargo',
+          docker: 'Docker image',
+          source: 'Source checkout',
+          unknown: 'Unknown',
+        },
+        refusalReasons: {
+          'source-checkout':
+            'This build runs from a source checkout. Rebuild it instead of upgrading it here.',
+          container: 'This hub runs inside a container. Pull the new image tag instead.',
+          'package-manager':
+            'A package manager owns this install. Run the command below to update it.',
+          'channel-unsupported':
+            'The package manager that owns this install has no build on this channel.',
+          'unknown-origin':
+            'MangoStudio could not tell how this build was installed, so it will not try to replace it.',
+          'unsupported-target':
+            'There is no published build for this platform on this channel yet.',
+          'windows-service':
+            'A scheduled task cannot replace its own binary from inside its own process. Use the command below.',
+          'in-progress': 'Another upgrade is already running from this hub.',
+        },
+        dialog: {
+          title: 'Upgrade to {latest}?',
+          description:
+            'The server restarts when the new version is in place; open terminals end with it.',
+          latestUnknown: 'the latest version',
+        },
+        stage: {
+          resolve: 'Resolving the release…',
+          download: 'Downloading…',
+          verify: 'Verifying…',
+          install: 'Installing…',
+          restart: 'Restarting…',
+        },
+        outcome: {
+          upgraded: 'Upgraded to {version}.',
+          alreadyCurrent: 'Already running the latest version.',
+          failedGeneric: 'The upgrade failed for an unknown reason.',
+          /**
+           * What the report's `restart` says happened after the pointer moved.
+           * Installing is not activating: without this line an upgrade that
+           * needs a hand-run restart reads as finished while the old process
+           * keeps serving.
+           */
+          restart: {
+            scheduled: 'The server is restarting with the new version.',
+            'not-running': 'It starts the next time you run the server.',
+            skipped: 'The server is still running the old version; restart it to use the new one.',
+            manual:
+              'The server is still running the old version and cannot restart itself — restart it to finish.',
+          },
+        },
+        streamEnded: 'The connection ended before the upgrade finished.',
+        streamFrameTooLong: 'The upgrade output has a line too long to show, so it was stopped.',
+      },
+    },
+    // A binary that answered but whose version output did not parse. Applies to
+    // runtimes and agent CLIs alike, which is why it lives here rather than
+    // inside either section.
+    versionUnknown: 'unknown version',
+    lts: {
+      'current-lts': 'current LTS',
+      'lts-outdated-patch': 'outdated LTS patch',
+      'lts-superseded': 'superseded LTS',
+      'end-of-life': 'end of life',
+      'current-release': 'current release',
+      unknown: 'LTS status unavailable',
+    },
+    agents: {
+      description: 'Each agent CLI, the configuration it reads, and where the Library can write.',
+      versionLabel: 'Version',
+      configHomeLabel: 'Configuration',
+      authSignedIn: 'Signed in',
+      authSignedOut: 'Not signed in',
+      authUnknown: 'Sign-in state unknown',
+      authUnknownHint: 'A file-presence probe cannot see a system keychain.',
+      locations: 'Library locations',
+      locationWritable: 'writable',
+      locationReadOnly: 'read-only',
+      locationMissing: 'does not exist yet',
+      locationUnsupported: 'unavailable on this platform',
+      locationEntries: '{count} entries',
+      notInstalled: 'Not installed',
+      empty: 'No agent CLIs were detected.',
+      emptyHint: 'MangoStudio can install an agent CLI for you on this machine.',
+    },
+    // One key per finding code: the translation is where the consequence
+    // sentence lives, so it cannot be skipped.
+    findings: {
+      'not-found': '{runtime} was not found on PATH or in any well-known location.',
+      'installed-but-not-on-path':
+        '{runtime} is installed at {path}, but its folder is not on the PATH that MangoStudio started with.',
+      'shadowed-by-earlier-path':
+        'Typing the command runs {shadowedPath} (PATH #{shadowedPathIndex}), not {effectivePath} (PATH #{effectivePathIndex}).',
+      'multiple-versions':
+        'More than one {runtime} is installed ({versions}); only the first one on PATH runs.',
+      'version-below-minimum':
+        '{path} reports {version}, so features that need {minimumVersion} or newer will fail.',
+      'version-below-minimum-for': '{version} is below the {minimumVersion} that {consumer} needs.',
+      'not-executable': '{path} exists but did not answer a version query.',
+      'outdated-lts': 'Version {version} is {ltsStatus} and will stop receiving fixes.',
+      'managed-but-not-on-path':
+        'The {manager} alias {defaultAlias} is not on the PATH that MangoStudio started with.',
+      'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
+      'cli-not-installed': 'No command for {targetId} was found, so MangoStudio cannot invoke it.',
+      'config-home-missing':
+        '{configHome} does not exist, so there is no configuration to read or write yet.',
+      'not-authenticated': '{targetId} is not signed in, so its calls will be rejected.',
+      'version-probe-failed':
+        '{path} reported a version that was not recognized, so compatibility checks are skipped.',
+      'location-unwritable':
+        '{path} is not writable, so MangoStudio cannot publish resources to {locationId}.',
+      'prerequisite-missing':
+        '{recipe} needs {requirement}, which is not installed on this machine. {remedy}',
+    },
+    // Where an installation's binary was found to come from, appended to the
+    // effective-installation line. Every `PathSource` literal has an entry.
+    pathSources: {
+      system: 'system install',
+      nvm: 'from nvm',
+      fnm: 'from fnm',
+      volta: 'from Volta',
+      winget: 'from winget',
+      bun: "from Bun's installer",
+      'mangostudio-managed': 'managed by MangoStudio',
+      scoop: 'from Scoop',
+      mise: 'from mise',
+    },
+    runtimes: {
+      description: 'Once two binaries share a name, only one runs. Here is which one.',
+      effectiveLabel: 'Effective',
+      pathIndexLabel: 'PATH #{position}',
+      managedByLabel: 'managed by {manager}',
+      versionCount: '{count} versions',
+      singleVersion: '1 version',
+      aliasReachable: 'reachable via {count} paths',
+      otherInstallations: 'Other installations',
+      noEffective: 'No usable binary was found.',
+      notInstalled: '{runtime} is not installed yet.',
+      install: 'Install {runtime}',
+      update: 'Update {runtime}',
+      uninstall: 'Uninstall {runtime}',
+      empty: 'No runtimes were detected on this machine.',
+      emptyHint: 'MangoStudio can set up whatever is missing for you.',
+      // For a manager MangoStudio can name: Volta, Bun, itself.
+      managedElsewhere: 'Managed by {manager}, not by MangoStudio.',
+      // For a plain system install, which has no name to plug into the
+      // template above ("Managed by the system" reads fine in English, but
+      // the equivalent does not hold in every locale — this is its own
+      // sentence rather than a {manager} value).
+      managedBySystem: 'A system install, not managed by MangoStudio.',
+      nodeVersionManager: 'Node version manager',
+      prerequisiteHint:
+        'A Windows package manager MangoStudio uses to run other install recipes, not something it installs itself.',
+      useThisVersion: 'Use this version',
+      selected: 'Selected',
+      backToAutomatic: 'Back to automatic',
+      toolchainAuto: 'Processes run the automatic choice: {version} from {source}.',
+      // For a plain system install, which has no name to plug into the
+      // template above — same reasoning as `managedBySystem`.
+      toolchainAutoSystem: 'Processes run the automatic choice: {version}, a system install.',
+      toolchainPinned: 'Processes run {version} from {path}.',
+      // The pin names a path the latest probe no longer found, so it cannot be
+      // in force: spawned processes fall back to whatever PATH resolves.
+      toolchainPinMissing:
+        'The pinned installation at {path} is no longer installed. Processes fall back to PATH until you pick another version or return to automatic.',
+      toolchainUpdateFailed: 'The toolchain selection could not be updated.',
+    },
+    actions: {
+      refresh: 'Re-check',
+      refreshFailed: 'Re-check failed. The details below may be out of date.',
+      retry: 'Try again',
+      copy: 'Copy command',
+      copied: 'Command copied',
+      copyFailed: 'The command could not be copied.',
     },
   },
 };

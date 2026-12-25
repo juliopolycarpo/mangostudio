@@ -10,12 +10,13 @@ import type { RuntimeStatus } from '@mangostudio/shared/environments';
 
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
 import { effectiveInstallation, versionLabel } from '../format';
 import { HealthBadge } from './HealthBadge';
 import { ToolCard } from './ToolCard';
 
 export function OverviewToolchainCard({ status }: { readonly status: RuntimeStatus }) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const { installation } = effectiveInstallation(status);
 

@@ -5,6 +5,7 @@
 
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
 import { useAgentCliStatuses, useInstallRecipes } from '../hooks/use-runtime-status';
 import { useEnvironmentScope } from '../use-environment-scope';
 import { AgentCliCard } from './AgentCliCard';
@@ -13,7 +14,7 @@ import { EnvironmentScopeHeader } from './EnvironmentScopeHeader';
 import { ScopedEnvironmentPage } from './ScopedEnvironmentPage';
 
 export function AgentsPage() {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const scope = useEnvironmentScope();
   const agents = useAgentCliStatuses(scope.environmentId);

@@ -97,8 +97,6 @@ describe('withFeatureMessages', () => {
         'ssh' in eager.environments.entities,
         'expected the eager dictionary to leave environments.entities.ssh to the Environments chunk | received: present'
       ).toBe(false);
-      expect('hub' in eager.environments.machine).toBe(false);
-      expect(eager.environments.machine.update).toBe(en.environments.machine.update);
     });
 
     it('joins the lazy sub-keys into the eager half instead of replacing it', () => {
@@ -106,8 +104,6 @@ describe('withFeatureMessages', () => {
 
       expect(loaded.environments.entities.ssh).toEqual(en.environments.entities.ssh);
       expect(loaded.environments.entities.status).toBe(eager.environments.entities.status);
-      expect(loaded.environments.machine.hub).toEqual(en.environments.machine.hub);
-      expect(loaded.environments.machine.update).toBe(eager.environments.machine.update);
       expect(loaded.environments).toEqual(en.environments);
     });
 

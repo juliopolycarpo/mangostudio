@@ -12,13 +12,13 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  type AgentCliStatus,
-  environmentFindingTemplatesEn,
-  type RuntimeFinding,
-  type RuntimeStatus,
-  type VersionManagerStatus,
+import type {
+  AgentCliStatus,
+  RuntimeFinding,
+  RuntimeStatus,
+  VersionManagerStatus,
 } from '@mangostudio/shared/environments';
+import { environmentFindingTemplatesEn } from '@mangostudio/shared/environments/finding-messages';
 import {
   MACHINE_CHECK_TEMPLATES_EN,
   MACHINE_DOCTOR_TEMPLATES_EN,

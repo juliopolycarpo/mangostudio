@@ -39,7 +39,7 @@ export interface UpgradeDialogProps {
 }
 
 export function UpgradeDialog({ status, onClose, onUpgraded }: UpgradeDialogProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const m = t.environments.machine.update;
   const queryClient = useQueryClient();
   const stream = useUpgradeStream();

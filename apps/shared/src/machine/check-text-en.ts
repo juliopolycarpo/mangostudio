@@ -5,7 +5,6 @@
  * through the Environments chunk.
  */
 
-import { messages as coreEn } from '../i18n/en';
 import { messages } from '../i18n/en-environments';
 import {
   type MachineCheckText,
@@ -25,12 +24,12 @@ export const MACHINE_DOCTOR_TEMPLATES_EN = messages.environments.machine.doctor.
  */
 export const MACHINE_CHECK_TEMPLATES_EN = {
   ...MACHINE_DOCTOR_TEMPLATES_EN,
-  ...coreEn.environments.findings,
+  ...messages.environments.findings,
 };
 
 /** The English words for the params that carry a code: an LTS status in a finding. */
 export const MACHINE_CHECK_VALUE_LABELS_EN: MachineCheckValueLabels = {
-  ltsStatus: coreEn.environments.lts,
+  ltsStatus: messages.environments.lts,
 };
 
 /** A wire key the hub can attach to a row: one of the English templates. */
