@@ -93,20 +93,39 @@ application version, consistency mode, configured source roots/presence, exclusi
 checkpoint/secret decisions and every data member's SHA-256 and byte count. Hashes identify
 corruption, not trust. A future restore must validate all paths, types and limits before writes.
 
-Capture permits 10,000 scanned entries, 10,000 data members, 32 MiB per file (including the
-database), 128 MiB total expanded data, 140 MiB compressed output and depth 32. Compression
-is fixed to gzip level 6; input bounds also bound expansion and memory use. It leaves
+The archive is written as a stream, so memory does not grow with the size of the data: a hub with
+a 1 GB database, 20,000 checkpoint files and a 9 GiB file took 172 MB. It does grow with the number of
+files, because the manifest lists each one. Capture permits 200,000 scanned entries, 200,000 data
+members, 256 GiB per file (including the database), 1 TiB of expanded data and depth 32. The
+destination needs room for the archive. The folder of the database needs room for two copies of it
+until the capture is done.
+Compression is fixed to gzip level 6. A name over 100 bytes or with non-ASCII characters, and a file
+of 8 GiB or more, use a pax header, which every current `tar` reads. It leaves
 out Windows-reserved names, forbidden characters, trailing dots/spaces and case/Unicode collisions.
-Staging is adjacent to the destination, private (0700 directory / 0600 files on POSIX),
-and cleaned up after capture. On Windows, the current user SID is resolved
+Copies of the database are made in a `.mango-backup-database-*` folder beside the database, never
+in the destination, because the first copy still holds credentials. Other staging is adjacent to the
+destination. Both are private (0700 directory / 0600 files on POSIX),
+and cleaned up after capture. The next capture also removes database copies that a crash left. On Windows, the current user SID is resolved
 with whoami and icacls removes inherited grants and grants that user full access before
 any data is staged. Failure to establish this ACL refuses capture. Choose a private destination
-directory as well. Archive size, permissions and flush operate on one opened descriptor;
-on systems supporting O_NOFOLLOW, a substituted final symlink is refused. The final hard
+directory as well. One exclusively created descriptor writes, protects and flushes the
+archive; if another entry has taken its place by then, the capture is refused. The final hard
 link still names a file within owner-private staging. This protects against replacement by
 other unprivileged accounts, not a hostile process already running as the same user.
 Cancellation is checked between bounded operations;
-a single SQLite/compression operation finishes before cancellation is observed.
+a single SQLite operation finishes before cancellation is observed.
+
+To check an archive, unpack it into a new, private folder and compare the hashes. This needs `jq`;
+on macOS use `shasum -a 256 -c` in place of `sha256sum -c`:
+
+```sh
+mkdir -m 700 unpacked
+tar -xzf user-data.tar.gz -C unpacked
+cd unpacked
+jq -r '.files[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c --quiet
+```
+
+No output means that every file matches.
 
 The archive is flushed and published through an exclusive atomic hard link, so success
 never names a partly written file. Failures and cancellation before publication leave no

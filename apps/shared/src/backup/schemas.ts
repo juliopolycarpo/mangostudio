@@ -1,10 +1,13 @@
 import Type, { type Static } from 'typebox';
 
+/**
+ * Bounds that stop a runaway capture. Memory grows with `files` (the manifest names each one),
+ * not with bytes, so the byte limits sit far above what a hub holds.
+ */
 export const BACKUP_LIMITS = {
-  files: 10_000,
-  fileBytes: 32 * 1024 * 1024,
-  totalBytes: 128 * 1024 * 1024,
-  archiveBytes: 140 * 1024 * 1024,
+  files: 200_000,
+  fileBytes: 256 * 1024 ** 3,
+  totalBytes: 1024 ** 4,
   depth: 32,
 } as const;
 

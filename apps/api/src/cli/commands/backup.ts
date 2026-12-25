@@ -92,6 +92,7 @@ export async function runBackup(options: CaptureOptions): Promise<void> {
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
   try {
+    writeLine('Writing the archive. This can take several minutes for a large hub.');
     const manifest = await captureBackup(
       getConfig(),
       { ...options, signal: controller.signal },
