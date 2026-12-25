@@ -19,6 +19,7 @@ import { createAckAccounting } from './ack-accounting';
 import { createReplayAnswers, type ReplayAnswers } from './replay-answers';
 import { allowClipboardWrites } from './terminal-clipboard';
 import { clampTerminalSize } from './terminal-fit';
+import { sendTextWithoutKeys } from './terminal-text-input';
 import { buildTerminalTheme, fontSizePx } from './terminal-theme';
 import { attachWebglRenderer } from './terminal-webgl';
 import { type TerminalSocketStatus, useTerminalSocket } from './use-terminal-socket';
@@ -189,6 +190,7 @@ export function TerminalView({
     const replayAnswers = createReplayAnswers(term);
 
     term.open(container);
+    sendTextWithoutKeys(term);
 
     // WebGL is an optional accelerator: `happy-dom` and any browser without a
     // real GPU context have no `webgl2`, and a constructor throw there must
