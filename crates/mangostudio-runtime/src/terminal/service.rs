@@ -19,7 +19,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use super::flow::{ExitInfo, OutputFrame, SCROLLBACK_MAX_BYTES, TerminalFlow};
-use super::pty::{DefaultPtySpawner, PtyError, PtyHandle, PtyRequest, PtySpawner};
+use super::pty::{DefaultPtySpawner, INTERRUPT_BYTE, PtyError, PtyHandle, PtyRequest, PtySpawner};
 use super::shell_init::{self, ShellInit};
 use crate::blocking::run_blocking;
 use crate::commands::{environment, toolchain};
@@ -45,8 +45,6 @@ const _: () = assert!(
     "expected the PTY pool to admit at least MAX_TERMINAL_SESSIONS children"
 );
 const MAX_WRITE_BYTES: usize = 16 * 1024 - 1;
-/// What Ctrl+C sends.
-const INTERRUPT_BYTE: u8 = 0x03;
 const CONSENT_POLL: Duration = Duration::from_millis(100);
 /// How long a confirmed shell grant keeps carrying live-session input when a later read cannot
 /// answer in time. Fail-closed still holds once it lapses; an explicit denial ignores it.

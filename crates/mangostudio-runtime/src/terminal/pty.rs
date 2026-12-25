@@ -545,6 +545,20 @@ async fn read_output(mut output: Box<dyn tokio::io::AsyncRead + Send + Unpin>, o
     }
 }
 
+/// What Ctrl+C sends.
+pub(super) const INTERRUPT_BYTE: u8 = 0x03;
+
+/// Discards the unread input when the program takes Ctrl+C as an interrupt; answers whether it did.
+async fn discard_unread(discard: InputDiscarder) -> bool {
+    match run_blocking(move || discard()).await {
+        Ok(discarded) => discarded,
+        Err(error) => {
+            eprintln!("[runtime] unread terminal input was not discarded: {error}");
+            false
+        }
+    }
+}
+
 async fn write_input(
     mut input: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
     mut receiver: mpsc::Receiver<WriteCommand>,
@@ -552,6 +566,14 @@ async fn write_input(
     discard: Option<InputDiscarder>,
 ) {
     while let Some(command) = receiver.recv().await {
+        // Input the program has not read can fill the terminal's queue without blocking a write:
+        // the kernel buffers some more behind it, and a Ctrl+C there never becomes a signal. The
+        // kernel throws the unread input away itself once it does see the Ctrl+C.
+        if command.data == [INTERRUPT_BYTE]
+            && let Some(discard) = discard.clone()
+        {
+            discard_unread(discard).await;
+        }
         let write = input.write_all(&command.data);
         tokio::pin!(write);
         let result = loop {
@@ -561,13 +583,9 @@ async fn write_input(
                 () = abandon.notified() => {
                     let Some(discard) = discard.clone() else { continue };
                     // The write is not polled meanwhile, so none of its bytes follow the flush.
-                    match run_blocking(move || discard()).await {
+                    if discard_unread(discard).await {
                         // The user gave these bytes up, so losing them is not a failed write.
-                        Ok(true) => break Ok(()),
-                        Ok(false) => {}
-                        Err(error) => {
-                            eprintln!("[runtime] unread terminal input was not discarded: {error}");
-                        }
+                        break Ok(());
                     }
                 }
             }
@@ -907,15 +925,10 @@ mod tests {
         assert!(handle.write(b"late".to_vec()).await.is_err());
     }
 
-    /// Starts `script` in a real terminal, waits until it printed READY, and fills its input
-    /// until a write blocks.
-    async fn terminal_with_blocked_write(
+    /// Starts `script` in a real terminal and waits until it printed READY.
+    async fn ready_terminal(
         script: &str,
-    ) -> (
-        Arc<dyn super::PtyHandle>,
-        tokio::task::JoinHandle<io::Result<()>>,
-        oneshot::Receiver<PtyExit>,
-    ) {
+    ) -> (Arc<dyn super::PtyHandle>, oneshot::Receiver<PtyExit>) {
         let output = Arc::new(Mutex::new(Vec::new()));
         let collected = Arc::clone(&output);
         let (exit_tx, exit_rx) = oneshot::channel();
@@ -941,6 +954,18 @@ mod tests {
         })
         .await
         .expect("expected the script to print READY | received nothing in 15s");
+        (handle, exit_rx)
+    }
+
+    /// A ready terminal with its input filled until a write blocks.
+    async fn terminal_with_blocked_write(
+        script: &str,
+    ) -> (
+        Arc<dyn super::PtyHandle>,
+        tokio::task::JoinHandle<io::Result<()>>,
+        oneshot::Receiver<PtyExit>,
+    ) {
+        let (handle, exit_rx) = ready_terminal(script).await;
         let writer = Arc::clone(&handle);
         let blocked =
             tokio::spawn(async move { writer.write(b"pasted line\n".repeat(20_000)).await });
@@ -977,6 +1002,32 @@ mod tests {
             .signal
             .map(|signal| signal.name);
         assert_eq!(signal, Some("SIGINT"));
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_gets_past_a_paste_the_kernel_took_whole() {
+        let _serial = REAL_PTY_TEST.lock().await;
+        // Below, at and above what one line queue holds; none of them blocks the write on Linux.
+        for lines in [100, 400, 700, 1_000] {
+            let (handle, exit) = ready_terminal("echo READY; exec sleep 60").await;
+            let paste = b"pasted line\n".repeat(lines);
+            let pasted = tokio::time::timeout(Duration::from_secs(5), handle.write(paste)).await;
+            if pasted.is_err() {
+                // A kernel with smaller buffers: this size blocks there, which has its own test.
+                handle.close().await.expect("terminal closes");
+                continue;
+            }
+            let written =
+                tokio::time::timeout(Duration::from_secs(5), handle.write(vec![0x03])).await;
+            let exit = tokio::time::timeout(Duration::from_secs(5), exit).await;
+            handle.close().await.expect("terminal closes");
+            assert!(
+                matches!(written, Ok(Ok(()))) && exit.is_ok(),
+                "expected Ctrl+C after {lines} unread lines to end the program | received: \
+                 {written:?}, still running: {}",
+                exit.is_err()
+            );
+        }
     }
 
     #[tokio::test]
