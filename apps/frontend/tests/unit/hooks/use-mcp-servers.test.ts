@@ -234,7 +234,7 @@ describe('MCP server hooks', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     // A browser opens six connections per host.
-    expect(reads.mostOpen()).toBe(3);
+    expect(reads.mostOpen()).toBe(4);
 
     await waitFor(() => {
       reads.releaseOpen();
@@ -243,7 +243,7 @@ describe('MCP server hooks', () => {
       );
       expect([...reads.openReads]).toEqual([]);
     });
-    expect(reads.mostOpen()).toBe(3);
+    expect(reads.mostOpen()).toBe(4);
     await flushAsyncRender();
   });
 
@@ -259,7 +259,7 @@ describe('MCP server hooks', () => {
       })
     );
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-    expect(reads.mostOpen()).toBe(3);
+    expect(reads.mostOpen()).toBe(4);
 
     await waitFor(() => {
       reads.releaseOpen();
@@ -267,7 +267,7 @@ describe('MCP server hooks', () => {
         servers.flatMap(() => ['success', 'success'] as const)
       );
     });
-    expect(reads.mostOpen()).toBe(3);
+    expect(reads.mostOpen()).toBe(4);
   });
 
   it('useTestMcpServer posts to the test endpoint and invalidates the tools cache', async () => {
