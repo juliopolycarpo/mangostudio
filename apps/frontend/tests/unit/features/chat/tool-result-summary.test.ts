@@ -76,6 +76,23 @@ describe('getToolGroupSummary', () => {
     expect(summary && formatToolSummary(summary, labels)).toBe('2 files');
   });
 
+  it('counts a file edited twice once', () => {
+    const summary = getToolGroupSummary('edit_file', [
+      { result: '{}', args: { path: 'src/parser.js' } },
+      { result: '{}', args: { path: 'src/parser.js' } },
+      { result: '{}', args: { path: 'src/lexer.js' } },
+    ]);
+    expect(summary).toEqual({ kind: 'count', unit: 'file', count: 2 });
+  });
+
+  it('names a moved file by where it came from', () => {
+    const summary = getToolGroupSummary('move_file', [
+      { result: '{}', args: { from: 'a.txt', to: 'b.txt' } },
+      { result: '{}', args: { from: 'c.txt', to: 'b.txt' } },
+    ]);
+    expect(summary).toEqual({ kind: 'count', unit: 'file', count: 2 });
+  });
+
   it('falls back to counting calls when a search run has an unreadable member', () => {
     const summary = getToolGroupSummary('grep', [
       { result: '{"matches":[{},{}]}', args: {} },

@@ -195,8 +195,10 @@ export function getShellStreams(name: string, parsed: unknown): ShellStreams | n
  * The outcome for a collapsed run of same-name calls.
  *
  * Search and listing tools total their own units, because the sum is the answer
- * the run was asked for. Everything else counts the calls themselves — summing
- * the lines of four separate reads produces a number that describes no file.
+ * the run was asked for. File tools count the distinct files they named, so two
+ * edits of one file are one file. Everything else counts the calls themselves —
+ * summing the lines of four separate reads produces a number that describes no
+ * file.
  *
  * Usage: getToolGroupSummary('read_file', calls)
  */
@@ -220,7 +222,20 @@ export function getToolGroupSummary(
     }
   }
 
-  return count(FILE_TARGET_TOOLS.has(name) ? 'file' : 'call', calls.length);
+  return FILE_TARGET_TOOLS.has(name)
+    ? count('file', distinctFileCount(calls))
+    : count('call', calls.length);
+}
+
+/** A call that names no file (its arguments are still arriving, or are wrong) counts as its own. */
+function distinctFileCount(calls: ReadonlyArray<{ args: Record<string, unknown> }>): number {
+  const paths = new Set<unknown>();
+  for (const { args } of calls) {
+    // `move_file` names its file `from`.
+    const path = args.path ?? args.from;
+    paths.add(typeof path === 'string' && path !== '' ? path : args);
+  }
+  return paths.size;
 }
 
 const PLURAL_KEY: Record<ToolSummaryUnit, keyof SummaryLabels> = {

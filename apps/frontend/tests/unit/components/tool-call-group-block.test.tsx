@@ -110,7 +110,7 @@ describe('ToolCallGroupBlock', () => {
     );
 
     const summary = screen.getByRole('button', { name: /\+1 more/i });
-    expect(summary).toHaveTextContent('2 files');
+    expect(summary).toHaveTextContent('1 file');
     expect(summary).toHaveTextContent('98ms');
   });
 
