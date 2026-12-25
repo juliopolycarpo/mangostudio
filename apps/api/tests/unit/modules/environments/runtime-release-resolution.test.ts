@@ -12,7 +12,10 @@ import {
   runtimeDigestSidecarPath,
   writeRuntimeCacheFile,
 } from '../../../../src/modules/environments/domain/runtime-release-fetch';
-import { resolveRuntimeRelease } from '../../../../src/modules/environments/domain/runtime-release-resolution';
+import {
+  releaseChannelOf,
+  runtimeAssetName,
+} from '../../../../src/modules/environments/domain/runtime-release-resolution';
 import { removeFixtureDir } from '../../../support/remove-fixture-dir';
 import { FAKE_RUNTIME_CACHE_ROOT, recordingCacheFs } from '../../../support/runtime-cache-fs';
 
@@ -32,73 +35,31 @@ function loadFromRelease(
   });
 }
 
-describe('resolveRuntimeRelease', () => {
-  it('keeps stable tag and asset identity exact', () => {
-    expect(resolveRuntimeRelease('1.2.3', 'linux-x64')).toEqual({
-      channel: 'stable',
-      tagVersion: '1.2.3',
-      assetVersion: '1.2.3',
-      runtimeAssetName: 'mangostudio-runtime-1.2.3-linux-x64',
-    });
-  });
-
-  it('maps a sha-stamped canary build onto its own per-commit tag and asset', () => {
-    expect(resolveRuntimeRelease('1.2.3-canary.abcdef0', 'darwin-arm64')).toEqual({
-      channel: 'canary',
-      tagVersion: '1.2.3-canary.abcdef0',
-      assetVersion: '1.2.3-canary.abcdef0',
-      runtimeAssetName: 'mangostudio-runtime-1.2.3-canary.abcdef0-darwin-arm64',
-    });
-  });
-
-  // The pre-2026-09 canary releases carried no sha in their version. Nothing
-  // builds one now, but the shape is still read as canary rather than as a
-  // stable release that was never published.
-  it('reads a canary version with no sha as canary, on its own tag like any other', () => {
-    expect(resolveRuntimeRelease('1.2.3-canary', 'linux-x64')).toEqual({
-      channel: 'canary',
-      tagVersion: '1.2.3-canary',
-      assetVersion: '1.2.3-canary',
-      runtimeAssetName: 'mangostudio-runtime-1.2.3-canary-linux-x64',
-    });
-  });
-
-  // `canaryReleaseVersion` prefixes a short sha that is all digits with a
-  // leading zero, because that is an illegal semver numeric identifier. Reading
-  // it as stable would resolve a tag no release ever published.
-  it('maps a git-describe style canary sha onto its own release too', () => {
-    expect(resolveRuntimeRelease('1.2.3-canary.g0123456', 'linux-x64')).toEqual({
-      channel: 'canary',
-      tagVersion: '1.2.3-canary.g0123456',
-      assetVersion: '1.2.3-canary.g0123456',
-      runtimeAssetName: 'mangostudio-runtime-1.2.3-canary.g0123456-linux-x64',
-    });
-  });
-
-  it('keeps an unrecognized prerelease on its exact stable release identity', () => {
-    expect(resolveRuntimeRelease('1.2.3-rc.1', 'linux-x64')).toEqual({
-      channel: 'stable',
-      tagVersion: '1.2.3-rc.1',
-      assetVersion: '1.2.3-rc.1',
-      runtimeAssetName: 'mangostudio-runtime-1.2.3-rc.1-linux-x64',
-    });
-  });
-
-  // `releaseRawRuntimeBinaryFileName` writes `.exe` for the two Windows
-  // targets. Resolving a Windows platform to an extensionless name asks a
-  // release for an asset it never published — latent until something asks
-  // about a Windows target, which the copyable install one-liner does.
+describe('runtime release identity', () => {
   it.each([
-    ['windows-x64', 'mangostudio-runtime-1.2.3-windows-x64.exe'],
-    ['windows-arm64', 'mangostudio-runtime-1.2.3-windows-arm64.exe'],
-  ])('keeps the published .exe suffix for %s', (platformId, assetName) => {
-    expect(resolveRuntimeRelease('1.2.3', platformId).runtimeAssetName).toBe(assetName);
+    ['1.2.3', 'stable'],
+    ['1.2.3-canary.abcdef0', 'canary'],
+    // The pre-2026-09 canary releases carried no sha in their version.
+    ['1.2.3-canary', 'canary'],
+    // `canaryReleaseVersion` prefixes a short sha that is all digits with a leading
+    // zero, because that is an illegal semver numeric identifier.
+    ['1.2.3-canary.g0123456', 'canary'],
+    ['1.2.3-rc.1', 'stable'],
+  ] as const)('reads %s as %s', (version, channel) => {
+    expect(releaseChannelOf(version)).toBe(channel);
   });
 
-  it('keeps the .exe suffix on a canary asset too', () => {
-    expect(resolveRuntimeRelease('1.2.3-canary.abcdef0', 'windows-x64').runtimeAssetName).toBe(
-      'mangostudio-runtime-1.2.3-canary.abcdef0-windows-x64.exe'
-    );
+  // `releaseRawRuntimeBinaryFileName` writes `.exe` for the two Windows targets.
+  it.each([
+    ['1.2.3', 'linux-x64', 'mangostudio-runtime-1.2.3-linux-x64'],
+    ['1.2.3', 'windows-arm64', 'mangostudio-runtime-1.2.3-windows-arm64.exe'],
+    [
+      '1.2.3-canary.abcdef0',
+      'windows-x64',
+      'mangostudio-runtime-1.2.3-canary.abcdef0-windows-x64.exe',
+    ],
+  ])('names the runtime of %s for %s', (version, platformId, assetName) => {
+    expect(runtimeAssetName(version, platformId)).toBe(assetName);
   });
 
   // No manifest hop: a canary release is immutable, so the tag names exactly

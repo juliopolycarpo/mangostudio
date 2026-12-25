@@ -16,7 +16,7 @@ import {
   type UpdateChannel,
 } from '@mangostudio/shared/updates';
 
-import { resolveRuntimeRelease } from '../../environments/domain/runtime-release-resolution';
+import { releaseChannelOf } from '../../environments/domain/runtime-release-resolution';
 import {
   grandparentDirectory,
   hubDistRoot,
@@ -74,7 +74,7 @@ const DEVELOPMENT_VERSION = 'dev';
 
 /** The channel a version string belongs to. // Usage: versionChannel('0.1.1-canary.abc1234') → 'canary' */
 export function versionChannel(version: string): UpdateChannel {
-  return resolveRuntimeRelease(version, 'linux-x64').channel;
+  return releaseChannelOf(version);
 }
 
 function normalizePath(path: string, platform: NodeJS.Platform): string {

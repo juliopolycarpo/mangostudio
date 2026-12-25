@@ -9,7 +9,7 @@ import {
   releasePlatformIdFromHint,
   stagedRuntimeAsset,
 } from '../../../../src/modules/environments/domain/runtime-lifecycle-view';
-import { resolveRuntimeRelease } from '../../../../src/modules/environments/domain/runtime-release-resolution';
+import { runtimeAssetName } from '../../../../src/modules/environments/domain/runtime-release-resolution';
 
 // A resolved identity (present or not) is what tells `download` it can offer
 // itself; these fixtures cover unrelated gates and just need one to exist.
@@ -656,7 +656,7 @@ describe('manual install commands on a released hub', () => {
 
 describe('manual release asset naming', () => {
   const releaseAssetNameFor = (version: string, platformHint: string): string =>
-    resolveRuntimeRelease(version, releasePlatformIdFromHint(platformHint)).runtimeAssetName;
+    runtimeAssetName(version, releasePlatformIdFromHint(platformHint));
 
   it('maps Node win32 hints to windows-* release ids with .exe', () => {
     expect(releasePlatformIdFromHint('win32-x64')).toBe('windows-x64');
