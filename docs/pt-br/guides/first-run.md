@@ -145,8 +145,8 @@ perfil. Recarregar ou perder a confirmação mantém esse ID. O hub aceita um
 pedido por ID; repeti-lo recupera o recibo em vez de criar outro chat ou turno.
 Um ID diferente pode enviar legitimamente o mesmo texto.
 
-O passo mostra o estado aceito, em execução, concluído, falhou ou incerto. Um
-turno aceito que falhou oferece **Iniciar novo pedido**. Se o resultado for
+O passo mostra o estado aceito, em execução, concluído, falhou ou incerto, e o
+motivo dado pelo hub quando um pedido foi recusado ou falhou. Um turno aceito que falhou oferece **Iniciar novo pedido**. Se o resultado for
 incerto, confira a conversa antes: o trabalho externo pode já ter sido
 executado. Iniciar outro pedido exige uma ação explícita; o setup nunca repete
 automaticamente trabalho incerto. Abrir a conversa ou pular continua disponível.

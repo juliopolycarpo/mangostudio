@@ -14,6 +14,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { ChatDockNotice } from './ChatPageNotices';
 import { StatusGlyph } from './ToolCallVisuals';
@@ -60,8 +61,8 @@ export function InterruptedTurnNotice({
     setPendingAction(action);
     try {
       await callback();
-    } catch {
-      toast(t.chat.recovery.actionFailed, 'error');
+    } catch (error) {
+      toast(resolveApiErrorMessage(error, t.chat.recovery.actionFailed), 'error');
     } finally {
       // A resume that no-ops (another turn already started) resolves without
       // unmounting this notice, so the controls must always be released.

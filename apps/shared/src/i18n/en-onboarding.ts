@@ -119,7 +119,9 @@ export const messages: FeatureMessages<'onboarding'> = {
       chatUnavailable: 'This setup chat is no longer available. You can start a new chat.',
       retryRecovery: 'Save the chat again',
       newRequest: 'Start a new request',
-      failed: 'The answer did not arrive. Open the chat and try again there.',
+      failed: 'The answer did not arrive.',
+      /** Under the line above, when the hub gave no reason of its own. */
+      failedHint: 'Open the chat and try again there.',
       openChat: 'Open the chat',
       resume: 'This setup already started a chat. Sending again continues that one.',
       needsFolder: 'Choose a folder first, or skip that step.',

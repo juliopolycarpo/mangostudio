@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import type { ChatWithContext } from '@/features/chat/queries';
 import { agentSettingsListQueryOptions } from '@/features/settings/agents/queries';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { useI18n } from './use-i18n';
 
@@ -107,12 +108,11 @@ export function useRunnerSelection({
         try {
           await updateChat(chatId, updates);
           refused.delete(key);
-        } catch {
+        } catch (error) {
           refused.add(key);
-          toast(
-            field === 'runner' ? t.chat.runnerChangeFailed : t.chat.permissionsChangeFailed,
-            'error'
-          );
+          const fallback =
+            field === 'runner' ? t.chat.runnerChangeFailed : t.chat.permissionsChangeFailed;
+          toast(resolveApiErrorMessage(error, fallback), 'error');
         }
         return refused;
       };

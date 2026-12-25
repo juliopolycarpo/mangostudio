@@ -19,6 +19,8 @@ import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import type { ExternalAgentDescriptor } from '@mangostudio/shared/external-agents';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 
+import { ApiError } from '@/lib/utils';
+
 import { externalAgentDescriptor } from '../../../support/fixtures/external-agent-descriptor';
 import { render } from '../../../support/harness/render';
 
@@ -139,6 +141,18 @@ describe('RunnerSelectorContainer', () => {
       kind: 'external',
       targetId: 'codex',
     });
+  });
+
+  it('shows the reason the hub gave for refusing a fork', async () => {
+    const reason = 'That machine was removed.';
+    forkChatWithRunner.mockImplementationOnce(() =>
+      Promise.reject(new ApiError({ error: reason }))
+    );
+    openSelector();
+
+    fireEvent.click(screen.getByRole('option', { name: /codex cli/i }));
+
+    expect(await screen.findByText(reason)).toBeTruthy();
   });
 
   it('switches in place once the transcript confirms the chat has no turns', () => {

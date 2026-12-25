@@ -23,7 +23,7 @@ import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
-import { ApiError } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import { adoptExternalSession, forkChatWithRunner } from '@/services/external-agent-service';
 
 import { lazyExternalSessionPicker } from './LazyExternalSessionPicker';
@@ -65,7 +65,9 @@ export function RunnerSelectorContainer() {
     if (!app.currentChatId) return;
     void forkChatWithRunner(app.currentChatId, runner)
       .then((chat) => app.handleSelectChat(chat.id))
-      .catch(() => toast(t.externalAgents.selector.forkFailed, 'error'));
+      .catch((error: unknown) =>
+        toast(resolveApiErrorMessage(error, t.externalAgents.selector.forkFailed), 'error')
+      );
   };
 
   /**

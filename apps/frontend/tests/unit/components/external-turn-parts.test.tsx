@@ -35,6 +35,7 @@ void mock.module('../../../src/services/external-agent-service', () => ({
 // After the mock, never before: a static import is evaluated first and would
 // bind MessageParts to the real external-agent service.
 const { MessageParts } = await import('../../../src/features/chat/components/MessageParts');
+const { ApiError } = await import('../../../src/lib/utils');
 
 function turnPart(overrides: Partial<MessagePart & { type: 'external_turn' }> = {}): MessagePart {
   return {
@@ -246,6 +247,16 @@ describe('external approval card', () => {
         optionId: 'approve',
       });
     });
+  });
+
+  it('shows the reason the hub gave when the answer could not be sent', async () => {
+    const reason = 'The machine this chat runs on is offline.';
+    answerExternalApproval.mockRejectedValue(new ApiError({ error: reason }));
+    renderParts([turnPart({ status: 'active' }), approvalPart()]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve for this session' }));
+
+    expect(await screen.findByText(reason)).toBeInTheDocument();
   });
 
   // The card is the record of what was authorised. Once answered it says so in

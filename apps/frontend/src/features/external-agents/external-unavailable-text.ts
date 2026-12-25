@@ -3,9 +3,11 @@ import type {
   ExternalAgentRemedy,
   ExternalAgentUnavailableReason,
 } from '@mangostudio/shared/external-agents';
+import { EXTERNAL_AGENT_UNAVAILABLE_REASONS } from '@mangostudio/shared/external-agents/values';
 import type { CoreMessages } from '@mangostudio/shared/i18n';
 
 import { formatMessage } from '@/lib/i18n-format';
+import { ApiError } from '@/lib/utils';
 
 /**
  * The reason a descriptor is unusable when it names none: discovery reports an
@@ -67,4 +69,33 @@ export function externalRefusalLine(
     return `${sentence}: ${t.externalAgents.remedy[remedy.kind]}`;
   }
   return sentence;
+}
+
+/**
+ * The refusal's own reason, said in the user's language.
+ *
+ * The server sends `unavailableReason` as a field rather than interpolating it
+ * into its sentence, and this is the half that makes that worth doing: the wire
+ * token is developer vocabulary (`version-unsupported` is not something to show
+ * anyone) and the catalog that turns it into a sentence lives here. The English
+ * `message` beside it stays as the fallback for an External API consumer that
+ * renders nothing itself.
+ *
+ * `{version}` is the one reason whose copy names a build. The refusal carries it
+ * as `requiredVersion` when the descriptor knew one; without it the selector's
+ * fallback keeps the sentence readable rather than printing a literal placeholder.
+ *
+ * @example
+ * externalRefusalReasonText(error, t) ?? resolveApiErrorMessage(error, t.errors.textGenerationFailed);
+ */
+export function externalRefusalReasonText(error: unknown, t: CoreMessages): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  const reason = error.details?.unavailableReason;
+  if (!reason || !isExternalAgentUnavailableReason(reason)) return undefined;
+  const required = error.details?.requiredVersion;
+  return externalUnavailableText(reason, t, typeof required === 'string' ? required : undefined);
+}
+
+function isExternalAgentUnavailableReason(value: string): value is ExternalAgentUnavailableReason {
+  return (EXTERNAL_AGENT_UNAVAILABLE_REASONS as readonly string[]).includes(value);
 }

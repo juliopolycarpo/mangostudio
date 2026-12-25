@@ -6,6 +6,7 @@ import { useCallback } from 'react';
 import { useToast } from '@/components/ui/Toast';
 import type { useChats } from '@/features/chat/hooks/use-chats';
 import { useI18n } from '@/hooks/use-i18n';
+import { resolveApiErrorMessage } from '@/lib/utils';
 
 export type AppPage =
   'home' | 'chat' | 'environments' | 'gallery' | 'settings' | 'studio' | 'terminal';
@@ -36,8 +37,8 @@ export function useChatRouteActions({
   const handleNewChat = useCallback(async () => {
     try {
       await chats.createChat();
-    } catch {
-      toast(t.chat.createFailed, 'error');
+    } catch (error) {
+      toast(resolveApiErrorMessage(error, t.chat.createFailed), 'error');
       return;
     }
     await navigate({ to: '/' });
@@ -47,8 +48,8 @@ export function useChatRouteActions({
     async (chatId: string, title: string) => {
       try {
         await chats.updateChat(chatId, { title });
-      } catch {
-        toast(t.chat.renameFailed, 'error');
+      } catch (error) {
+        toast(resolveApiErrorMessage(error, t.chat.renameFailed), 'error');
       }
     },
     [chats, t, toast]
@@ -58,8 +59,8 @@ export function useChatRouteActions({
     async (chatId: string, textModel: string) => {
       try {
         await chats.updateChat(chatId, { textModel });
-      } catch {
-        toast(t.chat.modelChangeFailed, 'error');
+      } catch (error) {
+        toast(resolveApiErrorMessage(error, t.chat.modelChangeFailed), 'error');
       }
     },
     [chats, t, toast]
@@ -70,8 +71,8 @@ export function useChatRouteActions({
     async (chatId: string, restrictToolsToWorkdir: boolean | null) => {
       try {
         await chats.updateChat(chatId, { restrictToolsToWorkdir });
-      } catch {
-        toast(t.chat.toolRestrictionChangeFailed, 'error');
+      } catch (error) {
+        toast(resolveApiErrorMessage(error, t.chat.toolRestrictionChangeFailed), 'error');
       }
     },
     [chats, t, toast]
@@ -112,6 +113,7 @@ export function useChatRouteActions({
    */
   const handleNewChatWithRunner = useCallback(
     async (runner: ChatRunnerConfiguration, environmentId?: string) => {
+      let failure: unknown;
       const bound = await holdWorkdirDefault(async () => {
         const chat = await chats.createChat();
         try {
@@ -121,14 +123,18 @@ export function useChatRouteActions({
             await chats.updateChat(chat.id, { runner });
           }
           return true;
-        } catch {
+        } catch (error) {
+          failure = error;
           await chats.deleteChat(chat.id);
           return false;
         }
         // Creating the chat, or taking it back, can be refused as well.
-      }).catch(() => false);
+      }).catch((error: unknown) => {
+        failure ??= error;
+        return false;
+      });
       if (!bound) {
-        toast(t.chat.newChatRunnerFailed, 'error');
+        toast(resolveApiErrorMessage(failure, t.chat.newChatRunnerFailed), 'error');
         return;
       }
       await navigate({ to: '/' });
@@ -164,6 +170,7 @@ export function useChatRouteActions({
    */
   const handleNewChatInWorkdir = useCallback(
     async (workdir: string, environmentId: string): Promise<string | null> => {
+      let failure: unknown;
       const boundChatId = await holdWorkdirDefault(async () => {
         const chat = await chats.createChat();
         try {
@@ -173,14 +180,18 @@ export function useChatRouteActions({
             await chats.updateChat(chat.id, { workdir });
           }
           return chat.id;
-        } catch {
+        } catch (error) {
+          failure = error;
           await chats.deleteChat(chat.id);
           return null;
         }
         // Creating the chat, or taking it back, can be refused as well.
-      }).catch(() => null);
+      }).catch((error: unknown) => {
+        failure ??= error;
+        return null;
+      });
       if (!boundChatId) {
-        toast(t.chat.newChatWorkdirFailed, 'error');
+        toast(resolveApiErrorMessage(failure, t.chat.newChatWorkdirFailed), 'error');
         return null;
       }
       // The picker only ever browses the hub's own filesystem, so a folder on

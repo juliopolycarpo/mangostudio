@@ -4911,7 +4911,9 @@ export const messages = {
         'O chat desta configuração não está mais disponível. Você pode iniciar outro chat.',
       retryRecovery: 'Salvar o chat novamente',
       newRequest: 'Iniciar novo pedido',
-      failed: 'A resposta não chegou. Abra o chat e tente de novo por lá.',
+      failed: 'A resposta não chegou.',
+      // Abaixo da linha acima, quando o hub não deu um motivo.
+      failedHint: 'Abra o chat e tente de novo por lá.',
       openChat: 'Abrir o chat',
       resume: 'Esta configuração já começou um chat. Enviar de novo continua nele.',
       needsFolder: 'Escolha uma pasta antes, ou pule aquele passo.',

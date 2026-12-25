@@ -5,6 +5,7 @@ import { en } from '@mangostudio/shared/i18n';
 import { createMockChat } from '@mangostudio/shared/test-utils';
 
 import type { ChatWithContext } from '../../../src/features/chat/queries';
+import { ApiError } from '../../../src/lib/utils';
 import { act, renderHook, screen, waitFor } from '../../support/harness/render';
 
 void mock.module('../../../src/features/settings/agents/queries', () => ({
@@ -327,8 +328,11 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
     expect(result.current.selectedAgentId).toBe('explore');
   });
 
-  it('returns no selection to run on after a rejected persist, and says it was not saved', async () => {
-    const rejectingUpdateChatRunner = jest.fn(() => Promise.reject(new Error('nope')));
+  it('returns no selection to run on after a rejected persist, and says why it was not saved', async () => {
+    const reason = 'That agent profile was deleted.';
+    const rejectingUpdateChatRunner = jest.fn(() =>
+      Promise.reject(new ApiError({ error: reason }))
+    );
     const { result } = renderHook(
       (props: SelectionProps) =>
         useRunnerSelection({
@@ -354,7 +358,7 @@ describe('useRunnerSelection binding a chat created mid-submit', () => {
     // The chat holds the default agent, which is not the one the user chose, so
     // the caller gets nothing to start a turn on.
     expect(selection).toBeNull();
-    expect(screen.getByText(en.chat.runnerChangeFailed)).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
     expect(updateChatWorkdir).toHaveBeenCalledWith('chat-new', '/srv/projects/default');
   });
 
