@@ -156,10 +156,13 @@ function AgentRow({
       <StatusDot tone="neutral" className={agentIdentityTokens(descriptor.targetId).dotClass} />
       {/* The harness name never truncates and the version always may: a vendor
           can report anything here (Claude answers `2.1.241 (Claude Code)`) and
-          the row was cutting "Claude Code" down to "Claude C…" to keep it. */}
+          the row was cutting "Claude Code" down to "Claude C…" to keep it. It
+          gives way before the state does, whose badge would leave the card. */}
       <span className="shrink-0 text-fg">{name}</span>
       {version ? (
-        <span className="min-w-0 truncate font-mono text-micro text-fg-muted">{version}</span>
+        <span className="min-w-0 shrink-999 truncate font-mono text-micro text-fg-muted">
+          {version}
+        </span>
       ) : null}
       {/* Allowed to shrink, with the usage figure giving way before the badge
           does: a long state word in Portuguese must not push the row past the

@@ -73,12 +73,15 @@ export function WorkspaceHub({
       {/* `my-auto` inside a flex column centres a short hub in the space above
           the composer and does nothing once the cards outgrow it — which
           `justify-center` would not: that clips the top of tall content. */}
-      <div className="mx-auto my-auto flex w-full max-w-4xl flex-col gap-8">
+      <div className="@container mx-auto my-auto flex w-full max-w-4xl flex-col gap-8">
         <GreetingHeader userName={userName} />
 
         {/* Drives the `SectionCard` each of these renders through, via motion's
-            variant context — the cards need no prop and no index. */}
-        <motion.div {...cardGrid} className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+            variant context — the cards need no prop and no index. Two columns
+            by the hub's own width, not the window's: the sidebar and a side panel
+            leave it as narrow as a phone in a window of 1100px. Below 38rem a half
+            card cannot hold an agent's name beside its longest state. */}
+        <motion.div {...cardGrid} className="grid grid-cols-1 gap-6 @min-[38rem]:grid-cols-2">
           {chatId ? (
             <WorkspaceCard chatId={chatId} workdir={workdir} onChooseWorkdir={onChooseWorkdir} />
           ) : null}
@@ -88,13 +91,13 @@ export function WorkspaceHub({
             // With no chat there is no workspace card beside it, and a
             // half-width card against dead space is the first thing a new
             // account sees.
-            className={chatId ? undefined : 'sm:col-span-2'}
+            className={chatId ? undefined : '@min-[38rem]:col-span-2'}
           />
           <EnvironmentHealthCard activeEnvironmentId={hubEnvironmentId} />
           <LibraryDivergenceCard
             environmentId={hubEnvironmentId}
             kind="skill"
-            className="sm:col-span-2"
+            className="@min-[38rem]:col-span-2"
           />
           {onSelectChat ? (
             <UncommittedWorkCard
@@ -102,7 +105,7 @@ export function WorkspaceHub({
               onSelectChat={onSelectChat}
             />
           ) : null}
-          <ActivityCard limit={ACTIVITY_STRIP_ROWS} compact className="sm:col-span-2" />
+          <ActivityCard limit={ACTIVITY_STRIP_ROWS} compact className="@min-[38rem]:col-span-2" />
         </motion.div>
 
         <SuggestedActions chatId={chatId} onSelect={onUsePrompt} />
