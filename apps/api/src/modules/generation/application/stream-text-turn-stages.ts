@@ -479,6 +479,7 @@ export async function* emitAgentStreamEvent(
       loop.turnCompleted = true;
       yield* handleTurnCompleted({
         db: session.db,
+        userId: session.userId,
         providerType: provider.providerType,
         modelId,
         chatId,

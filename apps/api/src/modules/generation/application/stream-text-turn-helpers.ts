@@ -600,6 +600,7 @@ function* drainLifecycleEvents(events: ToolExecutionTransitionEvent[]): Generato
 /** Inputs the turn_completed handler needs to persist state and report context. */
 interface TurnCompletedContext {
   db: Kysely<Database>;
+  userId: string;
   providerType: ProviderType;
   modelId: string;
   chatId: string;
@@ -665,6 +666,7 @@ export async function* handleTurnCompleted(ctx: TurnCompletedContext): AsyncGene
   });
 
   recordProviderTurn({
+    userId: ctx.userId,
     provider: ctx.providerType,
     kind: 'text',
     inputTokens: snapshot.estimatedInputTokens,

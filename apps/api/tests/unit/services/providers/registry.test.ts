@@ -106,7 +106,7 @@ describe('provider registry', () => {
     expect(second).toBe(stub);
     expect(executeCount).toBe(1);
     expect(
-      getProviderObservabilityMetrics()
+      getProviderObservabilityMetrics('any-user')
         .providers.find((entry) => entry.provider === providerType)
         ?.caches.find((entry) => entry.cacheName === 'provider-route')
     ).toMatchObject({ hits: 1, misses: 1 });

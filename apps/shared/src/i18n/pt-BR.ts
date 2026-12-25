@@ -1490,7 +1490,7 @@ export const messages = {
     metrics: {
       title: 'Métricas',
       description:
-        'Contadores em memória para uso do provider, taxa de acerto de cache e total de timeouts de probes.',
+        'Seu uso de cada provider, com a taxa de acerto de cache e os timeouts de probes de todo o hub.',
       refresh: 'Atualizar',
       chatgptUsageEmpty: 'Nenhum dado de uso disponível para esta conta ainda.',
       failedToLoad: 'Falha ao carregar métricas',

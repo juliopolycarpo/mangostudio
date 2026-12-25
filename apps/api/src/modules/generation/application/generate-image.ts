@@ -116,7 +116,7 @@ async function writeImageReply(
     signal,
   });
 
-  recordProviderTurn({ provider: provider.providerType, kind: 'image' });
+  recordProviderTurn({ userId: input.userId, provider: provider.providerType, kind: 'image' });
 
   const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
   const styleParams = [input.imageQuality ?? '1K'];

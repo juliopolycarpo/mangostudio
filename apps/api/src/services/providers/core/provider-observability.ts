@@ -13,6 +13,7 @@ import type {
 } from '@mangostudio/shared/observability';
 import type { ProviderType } from '@mangostudio/shared/types';
 
+import { listAccounts } from '../../../db/accounts';
 import { getDb } from '../../../db/database';
 
 const MAX_LOG_ENTRIES = 200;
@@ -39,12 +40,18 @@ interface MutableUsageMetrics {
   lastUsedAt: number | undefined;
 }
 
-interface MutableProviderMetrics {
-  caches: Map<ProviderCacheName, MutableCacheMetrics>;
-  probeTimeouts: Map<ProviderProbeOperation, number>;
+/** What one account did with a provider. No other account gets to see it. */
+interface AccountProviderMetrics {
   usage: MutableUsageMetrics;
   /** Absent until the deprecation guard refuses a turn for this provider. */
   deprecation: ProviderDeprecationMetrics | undefined;
+}
+
+interface MutableProviderMetrics {
+  caches: Map<ProviderCacheName, MutableCacheMetrics>;
+  probeTimeouts: Map<ProviderProbeOperation, number>;
+  /** By user id. Caches and probes belong to the hub's process and are not split. */
+  accounts: Map<string, AccountProviderMetrics>;
 }
 
 interface PersistedUsageMetrics {
@@ -54,16 +61,26 @@ interface PersistedUsageMetrics {
   lastUsedAt?: number;
 }
 
+interface PersistedAccountMetrics {
+  usage?: PersistedUsageMetrics;
+  deprecation?: ProviderDeprecationMetrics;
+}
+
 interface PersistedSnapshot {
   version: number;
   nextLogId: number;
-  providerMetrics: Array<{
-    provider: ProviderType;
-    caches: Array<[ProviderCacheName, MutableCacheMetrics]>;
-    probeTimeouts: Array<[ProviderProbeOperation, number]>;
-    usage?: PersistedUsageMetrics;
-    deprecation?: ProviderDeprecationMetrics;
-  }>;
+  /**
+   * `usage` and `deprecation` beside `accounts` are the sums over every account that
+   * releases before `accounts` wrote.
+   */
+  providerMetrics: Array<
+    PersistedAccountMetrics & {
+      provider: ProviderType;
+      caches: Array<[ProviderCacheName, MutableCacheMetrics]>;
+      probeTimeouts: Array<[ProviderProbeOperation, number]>;
+      accounts?: Array<[string, PersistedAccountMetrics]>;
+    }
+  >;
   recentLogs: ProviderObservabilityLogEntry[];
 }
 
@@ -105,43 +122,50 @@ function toPersistedSnapshot(): PersistedSnapshot {
       provider,
       caches: Array.from(metrics.caches.entries()),
       probeTimeouts: Array.from(metrics.probeTimeouts.entries()),
-      usage: {
-        textTurns: metrics.usage.textTurns,
-        imageGenerations: metrics.usage.imageGenerations,
-        inputTokens: metrics.usage.inputTokens,
-        ...(metrics.usage.lastUsedAt !== undefined ? { lastUsedAt: metrics.usage.lastUsedAt } : {}),
-      },
-      ...(metrics.deprecation ? { deprecation: metrics.deprecation } : {}),
+      // `JSON.stringify` leaves out what is undefined.
+      accounts: Array.from(metrics.accounts.entries()),
     })),
     recentLogs: [...recentLogs],
   };
 }
 
-function fromPersistedSnapshot(snapshot: PersistedSnapshot): void {
+/**
+ * Restores the counters. `accountIds` are the accounts that exist: what a deleted one
+ * did is dropped, and sums from before the counters were split are kept only when a
+ * single account can have made them.
+ */
+function fromPersistedSnapshot(
+  snapshot: PersistedSnapshot,
+  accountIds: ReadonlyArray<string>
+): void {
   providerMetrics.clear();
   recentLogs.length = 0;
 
   nextLogId = snapshot.nextLogId;
   persistedNextLogId = snapshot.nextLogId;
 
-  for (const entry of snapshot.providerMetrics) {
-    const restored: MutableProviderMetrics = {
+  for (const { usage, deprecation, ...entry } of snapshot.providerMetrics) {
+    const sums: Array<[string, PersistedAccountMetrics]> =
+      accountIds.length === 1 ? [[accountIds[0], { usage, deprecation }]] : [];
+    const accounts = (entry.accounts ?? sums).filter(([userId]) => accountIds.includes(userId));
+    providerMetrics.set(entry.provider, {
       caches: new Map(entry.caches),
       probeTimeouts: new Map(entry.probeTimeouts),
-      usage: entry.usage
-        ? {
-            textTurns: entry.usage.textTurns,
-            imageGenerations: entry.usage.imageGenerations,
-            inputTokens: entry.usage.inputTokens,
-            lastUsedAt: entry.usage.lastUsedAt,
-          }
-        : createEmptyUsageMetrics(),
-      deprecation: entry.deprecation,
-    };
-    providerMetrics.set(entry.provider, restored);
+      accounts: new Map(
+        accounts.map(([userId, account]) => [
+          userId,
+          {
+            usage: { ...createEmptyUsageMetrics(), ...account.usage },
+            deprecation: account.deprecation,
+          },
+        ])
+      ),
+    });
   }
 
-  recentLogs.push(...snapshot.recentLogs);
+  recentLogs.push(
+    ...snapshot.recentLogs.map((entry) => ({ ...entry, message: withoutAddress(entry.message) }))
+  );
 }
 
 /** Writes the current snapshot; resolves `false` only when the write failed. */
@@ -190,7 +214,11 @@ export async function loadObservabilitySnapshot(): Promise<void> {
     if (row) {
       const parsed = JSON.parse(row.snapshotJson) as PersistedSnapshot;
       if (parsed.version === 1) {
-        fromPersistedSnapshot(parsed);
+        const accounts = await listAccounts(db);
+        fromPersistedSnapshot(
+          parsed,
+          accounts.map(({ id }) => id)
+        );
       }
     }
   } catch {
@@ -228,10 +256,22 @@ function ensureProviderMetrics(provider: ProviderType): MutableProviderMetrics {
   const created: MutableProviderMetrics = {
     caches: new Map(),
     probeTimeouts: new Map(),
+    accounts: new Map(),
+  };
+  providerMetrics.set(provider, created);
+  return created;
+}
+
+function ensureAccountMetrics(provider: ProviderType, userId: string): AccountProviderMetrics {
+  const { accounts } = ensureProviderMetrics(provider);
+  const existing = accounts.get(userId);
+  if (existing) return existing;
+
+  const created: AccountProviderMetrics = {
     usage: createEmptyUsageMetrics(),
     deprecation: undefined,
   };
-  providerMetrics.set(provider, created);
+  accounts.set(userId, created);
   return created;
 }
 
@@ -250,10 +290,19 @@ function ensureCacheMetrics(
   return created;
 }
 
+/**
+ * A probe message without the address it ends with. Every account of the hub reads the
+ * log, and the address comes from the connector of one of them.
+ */
+function withoutAddress(message: string): string {
+  return message.replace(/ for \S+:\/\/\S*$/, '.');
+}
+
 function appendLog(entry: Omit<ProviderObservabilityLogEntry, 'id'>): void {
   recentLogs.unshift({
     id: String(++nextLogId),
     ...entry,
+    message: withoutAddress(entry.message),
   });
 
   if (recentLogs.length > MAX_LOG_ENTRIES) {
@@ -299,23 +348,24 @@ export function recordProviderProbeTimeout(input: {
  * counters and schedules a debounced snapshot flush, so a failure here can never
  * block or slow a generation.
  *
- * // Usage: recordProviderTurn({ provider: 'openai', kind: 'text', inputTokens: 1234 });
+ * // Usage: recordProviderTurn({ userId, provider: 'openai', kind: 'text', inputTokens: 1234 });
  */
 export function recordProviderTurn(input: {
+  userId: string;
   provider: ProviderType;
   kind: ProviderUsageKind;
   inputTokens?: number;
 }): void {
-  const metrics = ensureProviderMetrics(input.provider);
+  const { usage } = ensureAccountMetrics(input.provider, input.userId);
   if (input.kind === 'text') {
-    metrics.usage.textTurns += 1;
+    usage.textTurns += 1;
   } else {
-    metrics.usage.imageGenerations += 1;
+    usage.imageGenerations += 1;
   }
   if (input.inputTokens !== undefined && input.inputTokens > 0) {
-    metrics.usage.inputTokens += input.inputTokens;
+    usage.inputTokens += input.inputTokens;
   }
-  metrics.usage.lastUsedAt = Date.now();
+  usage.lastUsedAt = Date.now();
   markDirty();
 }
 
@@ -327,13 +377,14 @@ export function recordProviderTurn(input: {
  * observability snapshot that already exists rather than opening a reporting
  * channel — nothing here leaves the machine.
  *
- * // Usage: recordDeprecatedProviderAttempt({ provider: 'cursor', modelId: 'cursor/auto' });
+ * // Usage: recordDeprecatedProviderAttempt({ userId, provider: 'cursor', modelId: 'cursor/auto' });
  */
 export function recordDeprecatedProviderAttempt(input: {
+  userId: string;
   provider: ProviderType;
   modelId?: string;
 }): void {
-  const metrics = ensureProviderMetrics(input.provider);
+  const metrics = ensureAccountMetrics(input.provider, input.userId);
   metrics.deprecation = {
     refusedTurns: (metrics.deprecation?.refusedTurns ?? 0) + 1,
     lastAttemptedAt: Date.now(),
@@ -380,7 +431,8 @@ function toProviderUsageMetrics(metrics: MutableUsageMetrics): ProviderUsageMetr
 
 function toProviderObservabilityMetrics(
   provider: ProviderType,
-  metrics: MutableProviderMetrics
+  metrics: MutableProviderMetrics,
+  userId: string
 ): ProviderObservabilityMetrics {
   const caches = CACHE_ORDER.map((cacheName) => {
     const cacheMetrics = metrics.caches.get(cacheName);
@@ -391,7 +443,8 @@ function toProviderObservabilityMetrics(
     toProviderProbeMetrics(operation, metrics.probeTimeouts.get(operation) ?? 0)
   );
 
-  const usage = toProviderUsageMetrics(metrics.usage);
+  const account = metrics.accounts.get(userId);
+  const usage = account && toProviderUsageMetrics(account.usage);
 
   return {
     provider,
@@ -399,14 +452,17 @@ function toProviderObservabilityMetrics(
     caches,
     probeTimeouts,
     ...(usage !== undefined ? { usage } : {}),
-    ...(metrics.deprecation ? { deprecatedAttempts: metrics.deprecation } : {}),
+    ...(account?.deprecation ? { deprecatedAttempts: account.deprecation } : {}),
   };
 }
 
-export function getProviderObservabilityMetrics(): ProviderObservabilityMetricsResponse {
+/** The hub's caches and probes, with the turns, tokens and refusals of `userId` alone. */
+export function getProviderObservabilityMetrics(
+  userId: string
+): ProviderObservabilityMetricsResponse {
   const providers = Array.from(providerMetrics.entries())
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([provider, metrics]) => toProviderObservabilityMetrics(provider, metrics));
+    .map(([provider, metrics]) => toProviderObservabilityMetrics(provider, metrics, userId));
 
   return {
     generatedAt: Date.now(),
@@ -421,6 +477,13 @@ export function getProviderObservabilityLogs(
     generatedAt: Date.now(),
     entries: recentLogs.slice(0, limit),
   };
+}
+
+/** Drops what a deleted account did, from memory and from the stored snapshot. */
+export async function forgetAccountObservability(userId: string): Promise<void> {
+  for (const { accounts } of providerMetrics.values()) accounts.delete(userId);
+  markDirty();
+  await flushObservabilitySnapshot();
 }
 
 export function resetProviderObservability(): void {
