@@ -49,6 +49,8 @@ function callbackUrl(started: { authorizeUrl: string }, query: string): string {
 
 /** Behavior toggle for the fake auth server's token endpoint. */
 let tokenEndpointBehavior: 'ok' | 'server-error' = 'ok';
+/** Runs while the token endpoint holds the code exchange open. */
+let duringTokenExchange: () => Promise<void> | void = () => {};
 
 let fakeAuthServer: ReturnType<typeof Bun.serve>;
 let fakeAuthBaseUrl: string;
@@ -60,9 +62,10 @@ beforeAll(async () => {
   fakeAuthServer = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
-    fetch(request) {
+    async fetch(request) {
       const url = new URL(request.url);
       if (request.method === 'POST' && url.pathname === '/oauth/token') {
+        await duringTokenExchange();
         if (tokenEndpointBehavior === 'server-error') {
           return new Response('boom', { status: 500 });
         }
@@ -104,10 +107,15 @@ afterEach(() => {
   restoreAuth = null;
   resetChatGptOAuthSessions();
   tokenEndpointBehavior = 'ok';
+  duringTokenExchange = () => {};
 });
 
+interface TestApp {
+  handle(request: Request): Promise<Response>;
+}
+
 async function startOAuthSession(
-  app: { handle(request: Request): Promise<Response> },
+  app: TestApp,
   body: { name: string; connectorId?: string } = { name: 'my-chatgpt' }
 ) {
   const response = await app.handle(
@@ -145,7 +153,64 @@ async function fetchStatus(
   return payload;
 }
 
+/** Ways a sign-in ends for the user while the hub still exchanges its code. */
+const ENDED_DURING_EXCHANGE = [
+  {
+    ending: 'cancelled',
+    end: async (app: TestApp, sessionId: string) => {
+      const response = await app.handle(
+        new Request(`http://localhost/settings/connectors/chatgpt/oauth/${sessionId}/cancel`, {
+          method: 'POST',
+        })
+      );
+      expect(response.status).toBe(200);
+    },
+  },
+  {
+    ending: 'replaced by a new sign-in',
+    end: async (app: TestApp) => {
+      await startOAuthSession(app, { name: 'second-try' });
+    },
+  },
+  {
+    ending: 'reported as expired',
+    end: (_app: TestApp, sessionId: string) => {
+      const later = () => Date.now() + 600_000;
+      expect(getChatGptOAuthStatus(TEST_USER.id, sessionId, { now: later }).status).toBe('expired');
+    },
+  },
+];
+
 describe('chatgpt oauth routes', () => {
+  it.each(ENDED_DURING_EXCHANGE)(
+    'adds no connector for a sign-in $ending during the code exchange',
+    async ({ end }) => {
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
+      restoreAuth = restore;
+      const savedSecrets = secretStore.store.size;
+      const started = await startOAuthSession(app, { name: 'unwanted' });
+      const state = new URL(started.authorizeUrl).searchParams.get('state');
+      let exchanges = 0;
+      duringTokenExchange = async () => {
+        exchanges += 1;
+        await end(app, started.sessionId);
+      };
+
+      const page = await fetch(callbackUrl(started, `code=fake-auth-code&state=${state}`));
+
+      expect(exchanges).toBe(1);
+      const listResponse = await app.handle(new Request('http://localhost/settings/connectors'));
+      const { connectors } = (await listResponse.json()) as ConnectorListPayload;
+      const names = connectors.map((connector) => connector.name);
+      expect(
+        names,
+        `expected connectors: none | received: ${names.join(', ') || 'none'}`
+      ).not.toContain('unwanted');
+      expect(secretStore.store.size, 'expected no stored token | received: one').toBe(savedSecrets);
+      expect(await page.text()).toContain('Sign-in failed');
+    }
+  );
+
   it('completes the full flow: start → callback → connector listed → delete', async () => {
     const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, settingsRoutes);
     restoreAuth = restore;

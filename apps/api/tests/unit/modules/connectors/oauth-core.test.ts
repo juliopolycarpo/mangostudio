@@ -500,6 +500,9 @@ describe('oauth session store', () => {
     store.cancelPendingForUser('user-1');
 
     expect(store.get('user-1', pending.session.id)).toBeUndefined();
+    expect(store.isPending(pending.session)).toBe(false);
+    expect(store.isPending(completed.session)).toBe(false);
+    expect(store.isPending(otherUser.session)).toBe(true);
     expect(pending.stops).toHaveLength(1);
     expect(store.get('user-1', completed.session.id)).toBe(completed.session);
     expect(store.get('user-2', otherUser.session.id)).toBe(otherUser.session);
