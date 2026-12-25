@@ -15,7 +15,7 @@ import type { ComponentProps } from 'react';
 import { InstallAction as InstallButton } from '../../../../src/features/environments/components/InstallAction';
 import { InstallPanel } from '../../../../src/features/environments/components/InstallPanel';
 import { InstallScope } from '../../../../src/features/environments/components/InstallScope';
-import { render, screen, waitFor } from '../../../support/harness/render';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installRecipe } from './fixtures';
 
 const NVM_RECIPE = installRecipe({
@@ -481,10 +481,64 @@ describe('InstallAction', () => {
       expect(screen.getByTestId('install-console').textContent).toContain('unpacking')
     );
     expect(screen.getByTestId('install-console').textContent).toContain(
-      en.environments.install.runStatus.succeeded
+      en.environments.install.runStatus.install.succeeded
     );
     expect(screen.getByTestId('install-exit-summary')).toBeInTheDocument();
     // A lone install is not a chain, so nothing labels it as a step.
     expect(screen.queryByTestId('install-step-label')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['uninstall', 'Remove', 'Removing…', 'Cancel removal', 'Removal finished'],
+    ['update', 'Run update', 'Updating…', 'Cancel update', 'Update finished'],
+    [
+      'set-default',
+      'Change version',
+      'Setting the version…',
+      'Cancel version change',
+      'Version set',
+    ],
+  ] as const)(
+    'never calls a run that does %s an install',
+    async (action, run, running, cancel, done) => {
+      const recipe = installRecipe({ action });
+      let finish: () => void = () => undefined;
+      fetchMock.mockImplementation((input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes('/install/prepare')) {
+          return Promise.resolve(json({ preparationId: 'prep-1', expiresAt: null, recipe }));
+        }
+        if (url.includes('/log')) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              finish = () => {
+                const frame = `data: ${JSON.stringify(exitEvent('succeeded'))}\n\n`;
+                controller.enqueue(new TextEncoder().encode(frame));
+                controller.close();
+              };
+            },
+          });
+          return Promise.resolve(
+            new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+          );
+        }
+        return Promise.resolve(json({ runId: 'run-1', attached: true }));
+      });
+      render(
+        <InstallAction recipe={recipe} catalog={[recipe]} input={{ kind: 'none' }} label="Go" />
+      );
+
+      await userEvent.click(screen.getByRole('button', { name: 'Go' }));
+      await screen.findByTestId('install-argv');
+      await userEvent.click(screen.getByRole('button', { name: run }));
+
+      const console = await screen.findByTestId('install-console');
+      expect(within(console).getByText(running)).toBeInTheDocument();
+      expect(within(console).getByRole('button', { name: cancel })).toBeInTheDocument();
+
+      finish();
+      expect(await within(console).findByText(done)).toBeInTheDocument();
+      expect(console.textContent?.toLowerCase()).not.toContain('install');
+    }
+  );
 });

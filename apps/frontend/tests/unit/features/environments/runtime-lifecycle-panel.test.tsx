@@ -359,9 +359,14 @@ describe('RuntimeLifecyclePanel', () => {
 
   // The hub refuses a second run while one is active, so a console that closed
   // on a failed cancel would hide an install that is still going.
-  it('keeps the console open and says so when a cancel fails', async () => {
+  it.each([
+    ['install', 'install'],
+    ['upgrade', 'update'],
+  ] as const)('keeps the console of an %s open when a cancel fails', async (action, kind) => {
     scenario
-      .respondWithJson('GET', '/api/environments/ubuntu-box/runtime', { body: VIEW })
+      .respondWithJson('GET', '/api/environments/ubuntu-box/runtime', {
+        body: { ...VIEW, actions: [action] },
+      })
       .respondWithJson('POST', '/api/environments/ubuntu-box/runtime/install', {
         body: { runId: 'run-1' },
       })
@@ -381,8 +386,10 @@ describe('RuntimeLifecyclePanel', () => {
     const user = userEvent.setup();
     render(<RuntimeLifecyclePanel environment={WSL} />);
 
-    await user.click(await screen.findByRole('button', { name: labels.actions.install }));
-    const cancel = await screen.findByRole('button', { name: en.environments.install.cancelRun });
+    await user.click(await screen.findByRole('button', { name: labels.actions[action] }));
+    const cancel = await screen.findByRole('button', {
+      name: en.environments.install.cancelRun[kind],
+    });
     await user.click(cancel);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The install could not be stopped.');

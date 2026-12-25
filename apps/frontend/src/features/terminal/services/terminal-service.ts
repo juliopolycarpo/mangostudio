@@ -7,7 +7,7 @@ import type { TerminalOpenBody, TerminalRenameBody } from '@mangostudio/shared/t
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { client } from '@/lib/api-client';
-import { unwrapApi } from '@/lib/utils';
+import { ApiError, unwrapApi } from '@/lib/utils';
 
 export const terminalKeys = {
   all: ['terminals'] as const,
@@ -96,14 +96,19 @@ export function useRenameTerminalMutation() {
       const { session } = await unwrapApi(client.api.terminals({ id }).patch(body));
       return session;
     },
-    onSuccess: () => invalidateTerminals(queryClient),
+    // A refusal can mean that the listed terminal has ended, so the list is out of date.
+    onSettled: () => invalidateTerminals(queryClient),
   });
 }
 
 export function useCloseTerminalMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => unwrapApi(client.api.terminals({ id }).delete()),
-    onSuccess: () => invalidateTerminals(queryClient),
+    mutationFn: async (id: string): Promise<void> => {
+      const { error } = await client.api.terminals({ id }).delete();
+      // A terminal the hub no longer has is as closed as it was asked to be.
+      if (error && error.status !== 404) throw new ApiError(error.value);
+    },
+    onSettled: () => invalidateTerminals(queryClient),
   });
 }

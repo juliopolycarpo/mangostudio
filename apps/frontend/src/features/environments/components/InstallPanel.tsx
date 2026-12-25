@@ -17,6 +17,7 @@ import { chainStepLabel } from '../format';
 import { chainStopped, chainTarget } from '../hooks/use-install-flow';
 import { useInstallStream } from '../hooks/use-install-stream';
 import { useToolIdentities } from '../identity/use-tool-identities';
+import { runKindOf } from '../run-kind';
 import { CopyCommandBlock } from './CopyCommandBlock';
 import { InstallConfirmDialog } from './InstallConfirmDialog';
 import { InstallConsole } from './InstallConsole';
@@ -47,7 +48,11 @@ export function InstallPanel() {
 
   return (
     <div className="w-full space-y-3 empty:hidden">
-      {state.step === 'error' && <Callout tone="danger">{s.startError}</Callout>}
+      {state.step === 'error' && (
+        <Callout tone="danger">
+          {s.runStatus[runKindOf(state.recipe.action)]['spawn-failed']}
+        </Callout>
+      )}
 
       {state.step === 'refused' && (
         <CopyCommandBlock
@@ -67,9 +72,10 @@ export function InstallPanel() {
         />
       )}
 
-      {progress?.runId != null && (
+      {progress?.runId != null && currentStep && (
         <InstallConsole
           stream={stream}
+          kind={runKindOf(currentStep.recipe.action)}
           {...(stepLabel && { stepLabel })}
           onCancel={() => void flow.cancel()}
           onClose={flow.dismiss}
