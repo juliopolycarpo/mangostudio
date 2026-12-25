@@ -2077,6 +2077,7 @@ export const messages = {
       staged: 'Alterações preparadas',
       worktree: 'Alterações da árvore de trabalho',
     },
+    newFolder: 'Pasta nova. Prepare-a para ver os arquivos dela.',
     groups: {
       staged: 'Preparadas',
       changes: 'Alterações',

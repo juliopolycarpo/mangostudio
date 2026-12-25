@@ -18,6 +18,7 @@ import {
 } from '@/lib/shiki';
 import { cn } from '@/lib/utils';
 
+import { gitMessages } from './git-i18n';
 import type { GitDiffInput } from './hooks/use-git-state';
 import { useGitDiff } from './hooks/use-git-state';
 
@@ -63,7 +64,7 @@ export function DiffViewer({
   readonly chatId: string;
   readonly selection: DiffSelection;
 }) {
-  const { t } = useI18n();
+  const { t } = useI18n(gitMessages);
   const { resolvedCodeTheme } = useTheme();
   const query = useGitDiff(chatId, selection);
   const language = resolveLanguageId(selection.path.split('.').at(-1) ?? '');
@@ -115,7 +116,8 @@ export function DiffViewer({
       ) : hunks.length === 0 ? (
         <EmptyState
           icon={<FileDiff size={ICON_LG} />}
-          title={t.git.diff.empty}
+          // Git names an untracked folder, with a trailing slash, and not the files in it.
+          title={selection.path.endsWith('/') ? t.git.newFolder : t.git.diff.empty}
           className="min-h-32"
         />
       ) : (
