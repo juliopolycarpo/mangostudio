@@ -253,18 +253,7 @@ export const chatRoutes = (app: Elysia) =>
               {
                 chatId: params.id,
                 userId: user?.id ?? '',
-                updates: {
-                  title: body.title,
-                  model: body.model,
-                  textModel: body.textModel,
-                  imageModel: body.imageModel,
-                  runner: body.runner,
-                  runnerPermissions: body.runnerPermissions,
-                  runnerModelSelection: body.runnerModelSelection,
-                  workdir: body.workdir,
-                  environmentId: body.environmentId,
-                  restrictToolsToWorkdir: body.restrictToolsToWorkdir,
-                },
+                updates: body,
               },
               getDb()
             );

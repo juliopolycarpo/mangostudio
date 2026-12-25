@@ -3,6 +3,7 @@ import type {
   ChatRunnerConfiguration,
   ChatRunnerModelSelection,
   ChatRunnerPermissions,
+  UpdateChatBody,
 } from '@mangostudio/shared/chat';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
 import {
@@ -199,18 +200,8 @@ export interface CreateChatData {
   workdir?: string | null;
 }
 
-export interface UpdateChatData {
-  title?: string;
-  model?: string;
-  textModel?: string;
-  imageModel?: string;
-  runner?: ChatRunnerConfiguration;
-  runnerPermissions?: ChatRunnerPermissions;
-  runnerModelSelection?: ChatRunnerModelSelection;
-  workdir?: string | null;
-  environmentId?: string;
-  restrictToolsToWorkdir?: boolean | null;
-}
+/** The request body as it is, so a field of the contract cannot be forgotten on the way here. */
+export type UpdateChatData = UpdateChatBody;
 
 export interface ChatRecord {
   id: string;
