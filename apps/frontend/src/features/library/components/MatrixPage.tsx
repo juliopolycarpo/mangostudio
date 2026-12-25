@@ -175,10 +175,9 @@ export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
           resourceKeys={wizardKeys}
           locationIds={candidates.locationIds}
           environmentId={scope.environmentId}
-          onClose={() => {
-            setWizardKeys(null);
-            matrix.clearSelection();
-          }}
+          // The selection stays: cancelling must not undo it, and clearing it removes the
+          // button that opened the wizard, which gets the focus back.
+          onClose={() => setWizardKeys(null)}
         />
       )}
     </div>

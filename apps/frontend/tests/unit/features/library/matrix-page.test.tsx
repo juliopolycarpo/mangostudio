@@ -11,7 +11,7 @@ import { PROPAGATION_PREVIEW_MAX_RESOURCES } from '@mangostudio/shared/library/v
 import userEvent from '@testing-library/user-event';
 
 import { MatrixPage } from '../../../../src/features/library/components/MatrixPage';
-import { screen } from '../../../support/harness/render';
+import { screen, waitFor } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { location, resource, TARGETS } from './fixtures';
@@ -45,6 +45,20 @@ describe('MatrixPage bulk propagation', () => {
 
     expect(screen.getByRole('button', { name: en.library.matrix.propagate })).toBeDisabled();
     expect(screen.getByText(LIMIT_NOTE)).toBeInTheDocument();
+  });
+
+  it('keeps the selection and returns focus to the button when the wizard is cancelled', async () => {
+    await selectAllOf(2);
+    scenario.respondWithJson('POST', '/api/library/propagate/preview', { status: 503, body: {} });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: en.library.matrix.propagate }));
+    await screen.findByRole('dialog');
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('selected-count')).toHaveTextContent('2 selected');
+    expect(screen.getByRole('button', { name: en.library.matrix.propagate })).toHaveFocus();
   });
 
   it('offers a selection of exactly the limit', async () => {
