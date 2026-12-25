@@ -714,6 +714,7 @@ async fn settle_installer_until(
 }
 
 fn run_stdio(env: &impl EnvSource, version: &str) -> i32 {
+    let startup = crate::transport::StartupWatch::begin("async runtime");
     let Some(home) = mango_home_or_report(env) else {
         return 1;
     };
@@ -729,7 +730,9 @@ fn run_stdio(env: &impl EnvSource, version: &str) -> i32 {
         eprintln!("mangostudio-runtime: could not install signal handlers.");
         return 1;
     };
-    let result = runtime.block_on(crate::transport::stdio::run(version, &home, signals));
+    let result = runtime.block_on(crate::transport::stdio::run(
+        version, &home, signals, startup,
+    ));
     shut_down(runtime);
     match result {
         Ok(code) => code,

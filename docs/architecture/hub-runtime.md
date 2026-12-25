@@ -724,7 +724,9 @@ protocol over the child's own pipes, one NDJSON frame per line
 
 **stdout is the protocol stream.** Nothing else may write to it, which is why the stdio mode
 routes the stdout console methods to stderr. The hub keeps a bounded tail of the child's
-stderr and folds it into the message a failed connect reports.
+stderr and folds it into the message a failed connect reports. A start that takes more than
+3 seconds writes there which steps it has taken and when. A failed connect without any stderr
+means that the process did not get as far as its own start.
 
 An environment with `transportKind: 'stdio'` carries `{ binaryPath?, cwd? }`. `binaryPath`
 defaults to the same binary Local launches (see [Local runtime](#local-runtime)) and exists as

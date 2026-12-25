@@ -18,6 +18,7 @@
 
 pub mod connect;
 pub mod serve;
+mod startup_watch;
 pub mod stdio;
 mod upgrade_head;
 
@@ -54,6 +55,7 @@ pub const RUNTIME_PEER_NAME: &str = "mangostudio-runtime";
 /// itself checked against `catalog.json` by that crate's own test, so this
 /// re-export can never drift from the topic the contract actually declares.
 pub(crate) use mangostudio_runtime_contract::catalog::RUNTIME_HEARTBEAT_TOPIC;
+pub(crate) use startup_watch::StartupWatch;
 
 /// Constant-time bearer-token comparison: lengths first, then a
 /// constant-time comparison of the equal-length bytes. Only the token's
