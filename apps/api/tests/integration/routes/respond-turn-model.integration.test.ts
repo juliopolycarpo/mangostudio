@@ -167,4 +167,17 @@ describe('continuing in a new chat', () => {
     expect(next.textModel).toBe(usedModel);
     expect(provider.textModels).toEqual([usedModel]);
   });
+
+  it('leaves the model to the agent that sets one', async () => {
+    await insertReply(usedModel);
+    await pinDefaultAgentModel(agentModel);
+    const result = await summarizeToNewChatUseCase({ chatId, userId }, getDb());
+    const next = await getDb()
+      .selectFrom('chats')
+      .select('textModel')
+      .where('id', '=', result.chatId)
+      .executeTakeFirstOrThrow();
+    expect(next.textModel).toBeNull();
+    expect(provider.textModels).toEqual([agentModel]);
+  });
 });

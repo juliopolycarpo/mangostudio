@@ -45,8 +45,10 @@ import {
   UnstagePathsBodySchema,
 } from '@mangostudio/shared/git';
 import { Elysia, type ElysiaStatus, status } from 'elysia';
+import type { Kysely } from 'kysely';
 
 import { getDb } from '../../../db/database';
+import type { Database } from '../../../db/types';
 import { type ApiErrorStatus, apiErrorStatus } from '../../../lib/api-error-status';
 import { withoutUrlSecrets } from '../../../lib/credential-policy';
 import {
@@ -68,6 +70,8 @@ import {
   listOtherChatWorkdirs,
 } from '../../chats/infrastructure/chat-repository';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
+import { resolveRunnerAgentProfile } from '../../generation/application/resolve-runner-agent';
+import { selectTurnModel } from '../../generation/application/select-turn-model';
 import { ProviderReplyError } from '../../generation/application/turn-failure';
 import { modelUnavailableResponse } from '../../generation/http/model-unavailable-response';
 import {
@@ -230,6 +234,21 @@ function otherChatWorkdirsOf(target: GitInvalidationTarget): OtherChatWorkdirs {
   return () => listOtherChatWorkdirs(target.userId, target.environmentId, target.chatId, getDb());
 }
 
+/**
+ * The model that answers the chat, so its diff goes to no provider the chat does not use. The
+ * replies of a vendor's agent name the vendor's own models, which the hub cannot call.
+ */
+async function modelAnsweringChat(
+  chat: ChatRecord,
+  chatId: string,
+  userId: string,
+  db: Kysely<Database>
+): Promise<string | null | undefined> {
+  if (chat.runner.kind !== 'mangostudio') return chat.textModel ?? chat.model;
+  const { profile } = await resolveRunnerAgentProfile({ db, userId, runner: chat.runner });
+  return selectTurnModel({ chat, chatId, agentModel: profile.model }, db);
+}
+
 export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
   app
     .get(
@@ -388,7 +407,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
             status: repoState.status,
             requestedModel: body.model,
             preferredModel: settings.gitSettings.commitMessage.preferredModel,
-            chatModel: chat.textModel ?? chat.model,
+            chatModel: await modelAnsweringChat(chat, body.chatId, userId, db),
             systemPrompt: settings.gitSettings.commitMessage.systemPrompt,
             maxDiffBytes: settings.gitSettings.commitMessage.maxDiffKb * 1024,
             signal: request.signal,

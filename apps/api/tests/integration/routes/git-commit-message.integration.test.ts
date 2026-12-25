@@ -85,6 +85,33 @@ afterEach(() => {
 const makeFixtureDir = useFixtureDirs('git-commit-message');
 
 describe('Git commit-message generation route', () => {
+  it.skipIf(!hasGit)('uses the model the chat last used when none was picked', async () => {
+    installFakeProvider();
+    providerOutput = 'feat: add a file';
+    const workdir = await createTempRepo();
+    await writeFile(join(workdir, 'new.txt'), 'new\n');
+    const { app, chatId } = await createRouteFixture(workdir, ['first-model', 'used-model']);
+    await getDb().updateTable('chats').set({ textModel: null }).where('id', '=', chatId).execute();
+    await getDb()
+      .insertInto('messages')
+      .values({
+        id: `reply-${chatId}`,
+        chatId,
+        role: 'ai',
+        text: 'Earlier answer',
+        timestamp: Date.now() - 1000,
+        isGenerating: 0,
+        modelName: 'used-model',
+        interactionMode: 'agent',
+      })
+      .execute();
+
+    const response = await generateMessage(app, chatId);
+
+    expect(response.status).toBe(200);
+    expect(capturedRequests.map((request) => request.modelName)).toEqual(['used-model']);
+  });
+
   it.skipIf(!hasGit)('uses only the staged diff and reports a clipped context', async () => {
     installFakeProvider();
     providerOutput = `Title: feat(git): generate commit messages.
