@@ -28,7 +28,9 @@ const USUAL_BYTES: u32 = 1024;
 /// security descriptor that Windows returns, without the owner.
 ///
 /// A file whose entries all come from its directory has none: a new file there
-/// gets the same ones. A checkpoint carries it in base64.
+/// gets the same ones. Where the directory hands down none, the entries that
+/// Windows gave the file instead count as its own. A checkpoint carries it in
+/// base64.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub(super) struct WindowsAccessList(Vec<u8>);
@@ -215,6 +217,15 @@ mod tests {
     #[test]
     fn only_a_list_of_its_own_is_recorded_and_it_is_read_back() {
         let root = scratch_dir("fs-windows-access-list");
+        // A directory that hands down nothing gives a new file the entries of the
+        // account instead, and those count as the file's own. The temporary
+        // directory of a CI runner is one.
+        let shared = std::process::Command::new("icacls")
+            .arg(&*root)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(F)"])
+            .output()
+            .unwrap();
+        assert!(shared.status.success(), "(icacls): {shared:?}");
         let [plain, added, closed] = ["plain", "added", "closed"].map(|name| root.join(name));
         for path in [&plain, &added, &closed] {
             std::fs::write(path, b"content").unwrap();
