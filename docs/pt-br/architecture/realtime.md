@@ -238,7 +238,8 @@ Eventos publicados enquanto um socket está desconectado são perdidos por
 design. Ao conectar ou reconectar, o cliente deve considerar o cache
 potencialmente desatualizado e atualizar as queries HTTP relevantes depois de
 receber `ready`. Depois de assinar tópicos adicionais, atualize de novo após
-`subscribed`. Reconexões devem usar backoff limitado e parar em `4401`.
+`subscribed`. Reconexões devem usar backoff limitado e parar em `4401`, a menos que o
+navegador tenha uma sessão nova.
 
 Uma limitação conhecida: depois de o notebook acordar, um socket parado em um
 backoff de 30 s não é encurtado por `online` nem por `visibilitychange`. O
@@ -325,11 +326,11 @@ continua escalando em vez de entrar em laço quente.
 
 Política de códigos de fechamento:
 
-| Código                     | Comportamento do cliente                                                                                                    |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `4401`                     | Para em definitivo e volta ao fluxo de autenticação; o singleton da aba é descartado para a nova sessão abrir outro socket. |
-| `4403`, `4400`             | Para em definitivo; reconectar repetiria a mesma rejeição.                                                                  |
-| `4429`, `1011`, transporte | Reconecta com backoff; `4429` já começa no teto.                                                                            |
+| Código                     | Comportamento do cliente                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `4401`                     | Para e descarta o singleton da aba. Lê a sessão de novo: com uma nova, assina em outro socket; sem, vai para `/login`. |
+| `4403`, `4400`             | Para em definitivo; reconectar repetiria a mesma rejeição.                                                             |
+| `4429`, `1011`, transporte | Reconecta com backoff; `4429` já começa no teto.                                                                       |
 
 ## Como Adicionar Um Tópico
 

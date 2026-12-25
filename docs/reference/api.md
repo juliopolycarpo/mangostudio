@@ -28,16 +28,27 @@ examples.
 
 ### Auth Endpoints
 
-| Method | Path                       | Purpose                                                    |
-| ------ | -------------------------- | ---------------------------------------------------------- |
-| `POST` | `/api/auth/sign-up/email`  | Create account                                             |
-| `POST` | `/api/auth/sign-in/email`  | Log in                                                     |
-| `GET`  | `/api/auth/get-session`    | Get current session                                        |
-| `POST` | `/api/auth/sign-out`       | Log out                                                    |
-| `GET`  | `/api/auth/sign-up-status` | Whether a sign-up would be admitted: `{ "open": boolean }` |
+| Method | Path                        | Purpose                                                                                   |
+| ------ | --------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST` | `/api/auth/sign-up/email`   | Create account                                                                            |
+| `POST` | `/api/auth/sign-in/email`   | Log in                                                                                    |
+| `GET`  | `/api/auth/get-session`     | Get current session                                                                       |
+| `POST` | `/api/auth/sign-out`        | Log out                                                                                   |
+| `GET`  | `/api/auth/sign-up-status`  | Whether a sign-up would be admitted: `{ "open": boolean }`                                |
+| `POST` | `/api/auth/change-password` | Change the password; `revokeOtherSessions: true` ends every session and answers a new one |
 
 Sign-up creates the hub's first account. After that it answers 403 `SIGN_UP_CLOSED` unless the hub
 is configured with `ALLOW_SIGN_UP=true` ([Accounts](../operations/deployment.md#accounts)).
+
+### Account Endpoints
+
+They take a browser session only; an API key is refused with 403 `API_KEY_SCOPE_FORBIDDEN`.
+
+| Method   | Path                        | Purpose                                                           |
+| -------- | --------------------------- | ----------------------------------------------------------------- |
+| `GET`    | `/api/account/sessions`     | Sessions of the account with their browser and age, never a token |
+| `DELETE` | `/api/account/sessions/:id` | End one other session; 409 for the one in use                     |
+| `DELETE` | `/api/account/sessions`     | End every other session: `{ "ended": number }`                    |
 
 ## Chat Endpoints
 

@@ -62,6 +62,14 @@ Better Auth hook in `apps/api/src/auth.ts` reports every deleted session to it.
 Sockets of the user's other sessions and requests made with an API key are not
 affected.
 
+A password change that ends the other sessions also replaces the caller's own, so
+the tab that asked gets `4401` too. The client therefore reads the session again
+before it leaves for `/login`. When the browser holds a new one that works,
+`onSessionReplaced` in `apps/frontend/src/lib/auth-navigate.ts` tells the mounted
+subscriptions and terminals to open again, and the user stays on the page. The
+answer with the new cookie can arrive after the close, so the change runs inside
+`replaceSession`, which makes that check wait for it.
+
 When `Origin` is present, it must match either a configured CORS origin or the
 public Better Auth origin. A disallowed browser origin closes with `4403`.
 Absent `Origin` is accepted for non-browser diagnostics, which must still
@@ -232,7 +240,8 @@ Events published while a socket is disconnected are lost by design. On
 connection or reconnection, the client must treat its cache as potentially
 stale and refresh relevant HTTP queries after receiving `ready`. After
 subscribing to additional topics, refresh again after `subscribed`. Reconnects
-must use bounded backoff and must stop on `4401`.
+must use bounded backoff and must stop on `4401`, unless the browser turns out
+to hold a new session.
 
 A known gap: after a laptop wake, a socket sitting in a 30 s backoff is not
 short-circuited by `online` or `visibilitychange`. TanStack Query's
@@ -318,11 +327,11 @@ connection and then drops it — eight tabs against the per-user connection limi
 
 Close-code policy:
 
-| Close code                | Client behavior                                                                                                                  |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `4401`                    | Stop permanently and return to the authentication flow; the tab singleton is discarded so a new session can open a fresh socket. |
-| `4403`, `4400`            | Stop permanently; reconnecting replays the same rejection.                                                                       |
-| `4429`, `1011`, transport | Reconnect with backoff; `4429` starts at the ceiling.                                                                            |
+| Close code                | Client behavior                                                                                                                   |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `4401`                    | Stop and discard the tab singleton. Read the session again: with a new one, subscribe on a fresh socket; without, go to `/login`. |
+| `4403`, `4400`            | Stop permanently; reconnecting replays the same rejection.                                                                        |
+| `4429`, `1011`, transport | Reconnect with backoff; `4429` starts at the ceiling.                                                                             |
 
 ## Adding A Topic
 

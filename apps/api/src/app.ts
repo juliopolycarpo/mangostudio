@@ -12,6 +12,7 @@ import { websocket } from 'elysia/websocket';
 
 import { getConfig } from './lib/config';
 import { createDiagnosticLogger } from './lib/logger';
+import { accountRoutes } from './modules/accounts/http/account-routes';
 import { activityRoutes } from './modules/activity/http/activity-routes';
 import { apiKeyRoutes } from './modules/api-keys/http/api-key-routes';
 import { chatRoutes } from './modules/chats/http/chat-routes';
@@ -134,6 +135,7 @@ const api = new Elysia({ prefix: '/api' })
   // Token-authenticated, loopback-only: the CLI's way to stop this hub where it has no signal.
   .use(hubControlRoutes)
   .use(apiKeyRoutes)
+  .use(accountRoutes)
   .use(realtimeRoutes)
   // A peer endpoint rather than a bus topic: paired runtimes dial in here with
   // a machine credential, not a session cookie.

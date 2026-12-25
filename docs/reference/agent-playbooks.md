@@ -16,10 +16,15 @@ Open these first:
 - `apps/api/src/plugins/rate-limit-policy.ts`
 - `apps/api/src/modules/api-keys/application/api-key-service.ts`
 - `apps/api/src/modules/api-keys/http/api-key-routes.ts`
+- `apps/api/src/modules/accounts/` (sessions, password reset)
+- `apps/api/src/cli/commands/reset-password.ts`
+- `apps/shared/src/auth/schemas.ts`
 - `apps/shared/src/api-keys/schemas.ts`
 - `apps/frontend/src/features/settings/external-api/` (Settings → External API UI)
 - `apps/frontend/src/routes/_authenticated/settings/external-api.tsx`
+- `apps/frontend/src/features/settings/account/` (Settings → Account UI)
 - `apps/frontend/src/lib/auth-client.ts`
+- `apps/frontend/src/lib/auth-navigate.ts` (what a rejected session does to the tab)
 - `apps/frontend/src/routes/login.tsx`
 - `apps/frontend/src/routes/signup.tsx`
 - `apps/frontend/src/routes/_authenticated.tsx` (client-side route guard)

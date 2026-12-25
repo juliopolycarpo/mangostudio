@@ -2,7 +2,7 @@
  * The settings surface's route list, grouped, in one place.
  *
  * Two things navigate settings — the sidebar and the command palette — and a
- * second hand-written copy of fifteen route/label pairs is one rename away from
+ * second hand-written copy of sixteen route/label pairs is one rename away from
  * a palette entry that opens the wrong page or names a tab that no longer
  * exists.
  *
@@ -46,6 +46,7 @@ export function settingsNavGroups(labels: Messages['settings']): SettingsNavGrou
       label: groups.general,
       entries: [
         { to: '/settings/general', label: tabs.general },
+        { to: '/settings/account', label: tabs.account },
         { to: '/settings/appearance', label: tabs.appearance },
       ],
     },

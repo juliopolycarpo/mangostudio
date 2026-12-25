@@ -141,8 +141,8 @@ describe('scheduleLoginRedirect', () => {
       () => order.push('navigate'),
       () => {
         order.push('refresh');
-        return new Promise<void>((resolve) => {
-          finishRefresh = resolve;
+        return new Promise<boolean>((resolve) => {
+          finishRefresh = () => resolve(false);
         });
       }
     );
@@ -157,5 +157,76 @@ describe('scheduleLoginRedirect', () => {
     finishRefresh();
     await advanceTimersByTimeAsync(0);
     expect(order, 'steps in all').toEqual(['refresh', 'navigate']);
+  });
+
+  describe('when the browser holds a new session', () => {
+    /** Longer than the pause after which a second notice is held back. */
+    const NOTICE_PAUSE_MS = 10_000;
+
+    async function signedInAgain() {
+      const authNavigate = await loadModule();
+      authNavigate.setAuthNavigate(navigate, () => Promise.resolve(true));
+      const reopened = jest.fn();
+      const release = authNavigate.onSessionReplaced(reopened);
+      // The last notice of an earlier test must not hold this one back.
+      await advanceTimersByTimeAsync(3 * NOTICE_PAUSE_MS);
+      return { ...authNavigate, reopened, release };
+    }
+
+    it('stays on the page and says that connections can open again', async () => {
+      const { scheduleLoginRedirect, reopened, release } = await signedInAgain();
+
+      scheduleLoginRedirect();
+      await advanceTimersByTimeAsync(100);
+
+      expect({
+        navigated: navigate.mock.calls.length,
+        reopened: reopened.mock.calls.length,
+      }).toEqual({ navigated: 0, reopened: 1 });
+      release();
+    });
+
+    it('waits for the answer that carries the new cookie before it reads the session', async () => {
+      const authNavigate = await loadModule();
+      const answer = Promise.withResolvers<string>();
+      let cookieArrived = false;
+      authNavigate.setAuthNavigate(navigate, () => Promise.resolve(cookieArrived));
+
+      const change = authNavigate.replaceSession(() => answer.promise);
+      authNavigate.scheduleLoginRedirect();
+      await advanceTimersByTimeAsync(5_000);
+      expect(navigate, 'redirects while the password change is running').not.toHaveBeenCalled();
+
+      cookieArrived = true;
+      answer.resolve('changed');
+      expect(await change).toBe('changed');
+      await advanceTimersByTimeAsync(0);
+      expect(navigate, 'redirects after the new cookie arrived').not.toHaveBeenCalled();
+    });
+
+    it('still redirects after a password change that failed and left no session', async () => {
+      const { replaceSession, scheduleLoginRedirect } = await loadModule();
+
+      const change = replaceSession(() => Promise.reject(new Error('hub went away')));
+      scheduleLoginRedirect();
+      await expect(change).rejects.toThrow('hub went away');
+      await advanceTimersByTimeAsync(100);
+
+      expect(navigate).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds a second notice back, so a refused new session is not retried in a loop', async () => {
+      const { scheduleLoginRedirect, reopened, release } = await signedInAgain();
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        scheduleLoginRedirect();
+        await advanceTimersByTimeAsync(100);
+      }
+      expect(reopened).toHaveBeenCalledTimes(1);
+
+      await advanceTimersByTimeAsync(NOTICE_PAUSE_MS);
+      expect(reopened).toHaveBeenCalledTimes(2);
+      release();
+    });
   });
 });

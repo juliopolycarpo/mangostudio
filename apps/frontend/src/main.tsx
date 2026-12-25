@@ -30,7 +30,11 @@ setAuthNavigate(
       console.error('Failed to navigate to login:', error);
     });
   },
-  () => authClient.$store.atoms.session.get().refetch()
+  async () => {
+    const { session } = authClient.$store.atoms;
+    await session.get().refetch();
+    return Boolean(session.get().data);
+  }
 );
 
 function App() {
