@@ -69,6 +69,11 @@ export const messages: FeatureMessages<'github'> = {
     },
     /** Lives outside `reviewDecision`: "none" is a null, not a member of the union. */
     reviewDecisionNone: 'No review yet',
+    /** Reviews that give no verdict, on a pull request GitHub makes no decision for. */
+    reviewWithoutVerdict: {
+      COMMENTED: 'Has review comments',
+      DISMISSED: 'Review dismissed',
+    },
     checkBucket: {
       pass: 'Passed',
       fail: 'Failed',

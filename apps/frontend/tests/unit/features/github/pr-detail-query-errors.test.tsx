@@ -38,6 +38,7 @@ const DETAIL_OK = {
     mergeStateStatus: 'CLEAN',
     mergeable: 'MERGEABLE',
     reviewDecision: null,
+    latestReviews: [],
   },
 };
 
@@ -107,6 +108,32 @@ describe('GithubPrDetail write actions', () => {
       expect(screen.queryByRole('button', { name: 'Mark ready for review' })).toBeNull();
     } finally {
       refused.restore();
+    }
+  });
+});
+
+describe('GithubPrDetail review status', () => {
+  it('reads the reviews when GitHub makes no decision', async () => {
+    const pr = {
+      ...DETAIL_OK.pr,
+      latestReviews: [{ author: { login: 'ana' }, state: 'APPROVED', body: '' }],
+    };
+    const scenario = createFetchScenario()
+      .respondWithJson('GET', DETAIL_PATH, { body: { ...DETAIL_OK, pr } })
+      .respondWithJson('GET', CHECKS_PATH, {
+        body: { state: 'ok', cachedAt: 1_700_000_000_000, checks: [], summary: null },
+      })
+      .respondWithJson('GET', THREADS_PATH, { body: THREADS_OK })
+      .install();
+    try {
+      render(<GithubPrDetail chatId={CHAT_ID} number={NUMBER} onBack={jest.fn()} />);
+      await flushAsyncRender();
+
+      expect(await screen.findByText(/Build the GitHub rail panel/)).toBeTruthy();
+      expect(screen.queryByText('No review yet')).toBeNull();
+      expect(screen.getByText('Approved')).toBeTruthy();
+    } finally {
+      scenario.restore();
     }
   });
 });

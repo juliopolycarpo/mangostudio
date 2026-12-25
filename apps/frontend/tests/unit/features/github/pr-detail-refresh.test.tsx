@@ -43,6 +43,7 @@ function detailBody(cachedAt: number) {
       mergeStateStatus: 'CLEAN',
       mergeable: 'MERGEABLE',
       reviewDecision: null,
+      latestReviews: [],
     },
   };
 }
