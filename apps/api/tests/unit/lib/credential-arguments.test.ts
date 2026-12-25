@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { findCredentialArguments } from '../../../../src/modules/mcp-servers/application/mcp-credential-policy';
+import { findCredentialArguments } from '../../../src/lib/credential-arguments';
 
 const SECRET = 'sk-value-sentinel';
 /** What a server such as mcp-remote expands from its own environment. */
@@ -17,6 +17,8 @@ describe('findCredentialArguments', () => {
     [['--header', `X-Api-Key:${SECRET}`], { position: 2, name: 'X-Api-Key' }],
     [[`--header=X-Api-Key: ${SECRET}`], { position: 1, name: 'X-Api-Key' }],
     [['--password', '$ecret-value-sentinel'], { position: 2, name: '--password' }],
+    [['--token', '$' + `{API_TOKEN:-${SECRET}}`], { position: 2, name: '--token' }],
+    [['-e', `GITHUB_PAT=${SECRET}`], { position: 2, name: 'GITHUB_PAT' }],
     [[`Bearer ${SECRET}`], { position: 1 }],
     [[`https://mcp.test/sse?api_key=${SECRET}`], { position: 1, name: 'api_key' }],
     [[`--url=https://mcp.test/sse?api_key=${SECRET}`], { position: 1, name: 'api_key' }],
@@ -39,6 +41,7 @@ describe('findCredentialArguments', () => {
     [['--no-auth', 'serve', '--token', '--verbose', '-e', 'GITHUB_TOKEN']],
     [['--header', 'Accept: application/json', '--header', `Authorization: Bearer ${REFERENCE}`]],
     [['--header', `Authorization:${REFERENCE}`, '--api-key=']],
+    [['--token', '$' + '{API_TOKEN:-}', '--api-key', '$' + '{env:API_KEY}']],
     [['https://mcp.test/sse?mode=auth&page=2', 'ssh://git@host.test/repo.git']],
   ])('leaves %j alone', (args) => {
     expect(findCredentialArguments(args)).toEqual([]);

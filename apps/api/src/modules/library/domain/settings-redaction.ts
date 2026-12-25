@@ -1,6 +1,7 @@
 import type { SettingsField } from '@mangostudio/shared/library';
 import { isTomlTable } from '@mangostudio/shared/library/machine';
 
+import { containsCredential, findCredentialArguments } from '../../../lib/credential-arguments';
 import { looksCredentialShaped } from '../../../lib/credential-policy';
 
 export interface SettingsRedactionOptions {
@@ -33,16 +34,28 @@ function collectFields(
   home: HomePattern,
   fieldName = '',
   /**
-   * True once any ancestor key was credential-shaped. Without it a credential
-   * name that maps to a table or array of leaves — `[auth]`, `token = { … }` —
-   * would publish every leaf under it verbatim, while the same name holding a
-   * single scalar is redacted.
+   * True once any ancestor key was credential-shaped, or a table whose values may
+   * all be credentials. Without it a credential name that maps to a table or array
+   * of leaves — `[auth]`, `token = { … }` — would publish every leaf under it
+   * verbatim, while the same name holding a single scalar is redacted.
    */
   inheritsCredential = false
 ): void {
   if (Array.isArray(value)) {
+    const credentialPositions = new Set(
+      findCredentialArguments(value.map((item) => (typeof item === 'string' ? item : ''))).map(
+        ({ position }) => position
+      )
+    );
     for (const [index, item] of value.entries()) {
-      collectFields(item, `${path}[${index}]`, fields, home, fieldName, inheritsCredential);
+      collectFields(
+        item,
+        `${path}[${index}]`,
+        fields,
+        home,
+        fieldName,
+        inheritsCredential || credentialPositions.has(index + 1)
+      );
     }
     return;
   }
@@ -64,7 +77,7 @@ function collectFields(
         fields,
         home,
         key,
-        inheritsCredential || isCredentialField(key, '')
+        inheritsCredential || isCredentialField(key, '') || holdsPrivateValues(childPath, item)
       );
     }
     return;
@@ -107,8 +120,20 @@ function renderScalarValue(value: unknown): string {
 function isCredentialField(name: string, value: string): boolean {
   const normalizedName = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2');
   return (
-    looksCredentialShaped(normalizedName, value) ||
+    looksCredentialShaped(normalizedName, '') ||
+    containsCredential(value) ||
     /(?:^|[_-])keys?(?:$|[_-])|^tokens$/i.test(normalizedName)
+  );
+}
+
+/**
+ * Environment variables and HTTP headers: any of them may be a credential, whatever
+ * its name (`GITHUB_PAT`, `X-Custom`), so only the names are shown.
+ */
+function holdsPrivateValues(path: string, value: unknown): boolean {
+  if (!isTomlTable(value) && !Array.isArray(value)) return false;
+  return /(?:^|\.)(?:env|environment|(?:http_?)?headers|shell_environment_policy\.set)$/i.test(
+    path
   );
 }
 
