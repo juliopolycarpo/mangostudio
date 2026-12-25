@@ -8,8 +8,10 @@
 
 import { extractUserArgs } from './cli/argv';
 import { dispatch } from './cli/dispatch';
+import { finishWithoutReader } from './cli/output';
 
 const { registerDevFrontend } = await import('./server/dev-frontend');
 await registerDevFrontend();
 
+finishWithoutReader();
 await dispatch(extractUserArgs(process.argv));

@@ -9,5 +9,7 @@
 
 import { extractUserArgs } from './cli/argv';
 import { dispatch } from './cli/dispatch';
+import { finishWithoutReader } from './cli/output';
 
+finishWithoutReader();
 await dispatch(extractUserArgs(process.argv));
