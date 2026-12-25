@@ -108,7 +108,7 @@ export async function prepareSubagentTurn(
   }
   const provider = await getProviderForResolvedModel(resolvedModel, input.userId);
   const [runtimeClient, environmentName] = await Promise.all([
-    getRuntimeClient(input.userId, input.environmentId),
+    getRuntimeClient(input.userId, input.environmentId, input.signal),
     resolveEnvironmentDisplayName(input.userId, input.environmentId),
   ]);
   const runtime = await resolveAgentRuntime({

@@ -105,7 +105,7 @@ export async function runGit(
 ): Promise<GitCommandResult> {
   let result: RuntimeGitExecResult;
   try {
-    const runtime = await getRuntimeClient(options.userId, options.environmentId);
+    const runtime = await getRuntimeClient(options.userId, options.environmentId, options.signal);
     result = await runtime.git.exec(
       {
         args: [...PARSEABLE_OUTPUT_CONFIG, ...args],
