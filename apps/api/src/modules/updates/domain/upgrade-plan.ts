@@ -11,6 +11,9 @@ import type {
   UpgradeRefusalReason,
 } from '@mangostudio/shared/updates';
 
+import { versionChannel } from './install-origin';
+import { stripLeadingV } from './version-compare';
+
 export const RELEASES_BASE_URL = 'https://github.com/juliopolycarpo/mangostudio/releases';
 export const IMAGE_REPOSITORY = 'ghcr.io/juliopolycarpo/mangostudio';
 const INSTALL_SH_URL = `${RELEASES_BASE_URL}/latest/download/install.sh`;
@@ -41,13 +44,30 @@ export type UpgradePlan =
       readonly message: string;
     };
 
-function shellInstaller(platform: NodeJS.Platform, channel: UpdateChannel): string {
-  if (platform === 'win32') {
-    const flag = channel === 'canary' ? ' -Canary' : '';
-    return `& ([scriptblock]::Create((irm ${INSTALL_PS1_URL})))${flag}`;
+/** The install script's one-liner: the exact version when one is asked for, else the channel's newest. */
+function shellInstaller(platform: NodeJS.Platform, request: UpgradeRequest): string {
+  const windows = platform === 'win32';
+  let flags = '';
+  if (request.version) flags = `${windows ? '-Version' : '--version'} ${request.version}`;
+  else if (request.channel === 'canary') flags = windows ? '-Canary' : '--canary';
+
+  if (windows) {
+    return `& ([scriptblock]::Create((irm ${INSTALL_PS1_URL})))${flags && ` ${flags}`}`;
   }
-  const flag = channel === 'canary' ? ' -s -- --canary' : '';
-  return `curl -fsSL ${INSTALL_SH_URL} | bash${flag}`;
+  return `curl -fsSL ${INSTALL_SH_URL} | bash${flags && ` -s -- ${flags}`}`;
+}
+
+/** The install scripts take no commit, so a refusal that prints one says how to get from there to it. */
+function commitNote(request: UpgradeRequest): string {
+  if (!request.sha || request.version) return '';
+  return ` It installs the newest canary; from that install, "mangostudio upgrade --canary ${request.sha}" installs the commit.`;
+}
+
+/** Every published version. A canary's root belongs to its commit, so only the registry can name it. */
+function listVersionsCommand(manager: 'npm' | 'bun' | 'pnpm'): string {
+  return manager === 'bun'
+    ? 'bun info mangostudio versions'
+    : `${manager} view mangostudio versions --json`;
 }
 
 /** The npm spec a request maps to: a dist-tag for "latest", else the exact version. */
@@ -75,29 +95,40 @@ function refused(reason: UpgradeRefusalReason, command: string, message: string)
   return { kind: 'refused', reason, command, message };
 }
 
-function imageTag(request: UpgradeRequest, currentRoot: string): string {
-  if (request.version) return request.version;
-  if (request.channel === 'canary')
-    return request.sha ? `${currentRoot}-canary.${request.sha}` : 'canary';
-  return 'latest';
-}
-
-/** `x.y.z` of a version, without any prerelease. // Usage: versionRoot('0.1.1-canary.abc') → '0.1.1' */
-export function versionRoot(version: string): string {
-  return version.split('-')[0] ?? version;
+/** Canary images stopped with the `canary-<sha7>` tags; npm is the channel that kept every build. */
+function dockerCanaryRefusal(request: UpgradeRequest): UpgradePlan {
+  const discontinued =
+    'Docker images are published for tagged releases only, and the existing canary tags are old builds.';
+  if (request.sha && !request.version) {
+    return refused(
+      'container',
+      listVersionsCommand('npm'),
+      `${discontinued} On a machine with npm, find the version that ends in ${request.sha.slice(0, 7)} in the published list and install it with "npm install -g mangostudio@<version>".`
+    );
+  }
+  return refused(
+    'container',
+    npmFamilyArgv('npm', npmSpec(request)).join(' '),
+    `${discontinued} Install the canary from npm outside the container, or download a pre-release archive from ${RELEASES_BASE_URL}.`
+  );
 }
 
 /**
  * Decide how a request is carried out for this origin.
- * // Usage: planUpgrade('bun', { channel: 'stable' }, { platform: 'linux', currentVersion: '0.1.1' })
+ * // Usage: planUpgrade('bun', { channel: 'stable' }, { platform: 'linux' })
  */
 export function planUpgrade(
   manager: InstallManager,
-  request: UpgradeRequest,
-  context: { readonly platform: NodeJS.Platform; readonly currentVersion: string }
+  requested: UpgradeRequest,
+  context: { readonly platform: NodeJS.Platform }
 ): UpgradePlan {
-  const canary = request.channel === 'canary';
-  const installer = shellInstaller(context.platform, request.channel);
+  // `--version` accepts a leading `v` and a canary version. No registry names a
+  // version with the `v`, and where canaries go does not depend on the flag used.
+  const version = requested.version && stripLeadingV(requested.version);
+  const request: UpgradeRequest = { ...requested, version };
+  const canary =
+    request.channel === 'canary' || (version !== undefined && versionChannel(version) === 'canary');
+  const installer = shellInstaller(context.platform, request);
   switch (manager) {
     case 'self-managed':
       return { kind: 'self' };
@@ -113,8 +144,8 @@ export function planUpgrade(
       if (request.sha !== undefined && request.version === undefined) {
         return refused(
           'channel-unsupported',
-          installer,
-          `${manager} installs a published version, not a commit. Pass --version <x.y.z-canary.${request.sha.slice(0, 7)}> if you know it, or use the shell installer to pin a commit.`
+          listVersionsCommand(manager),
+          `${manager} installs a published version, not a commit. Find the version that ends in ${request.sha.slice(0, 7)} in the published list and pass it to "mangostudio upgrade --version".`
         );
       }
       return delegate(npmFamilyArgv(manager, npmSpec(request)));
@@ -123,7 +154,7 @@ export function planUpgrade(
         return refused(
           'channel-unsupported',
           installer,
-          'Homebrew publishes stable releases only. Switch to the shell installer for canary.'
+          `Homebrew publishes stable releases only. Switch to the shell installer for canary.${commitNote(request)}`
         );
       }
       if (request.version !== undefined) {
@@ -139,7 +170,7 @@ export function planUpgrade(
         return refused(
           'channel-unsupported',
           installer,
-          'Scoop publishes stable releases only. Switch to the PowerShell installer for canary.'
+          `Scoop publishes stable releases only. Switch to the PowerShell installer for canary.${commitNote(request)}`
         );
       }
       if (request.version !== undefined) {
@@ -158,7 +189,7 @@ export function planUpgrade(
         return refused(
           'channel-unsupported',
           installer,
-          'crates.io no longer publishes canary builds. Switch to the shell installer for canary.'
+          `crates.io no longer publishes canary builds. Switch to the shell installer for canary.${commitNote(request)}`
         );
       }
       if (request.version !== undefined) {
@@ -172,14 +203,13 @@ export function planUpgrade(
         ]);
       }
       return delegate(['cargo', 'install', 'mangostudio', '--locked']);
-    case 'docker': {
-      const tag = imageTag(request, versionRoot(context.currentVersion));
+    case 'docker':
+      if (canary) return dockerCanaryRefusal(request);
       return refused(
         'container',
-        `docker pull ${IMAGE_REPOSITORY}:${tag}`,
+        `docker pull ${IMAGE_REPOSITORY}:${version ?? 'latest'}`,
         'A container is replaced by pulling the image, not upgraded in place.'
       );
-    }
     case 'source':
       return refused(
         'source-checkout',
@@ -190,7 +220,7 @@ export function planUpgrade(
       return refused(
         'unknown-origin',
         installer,
-        'Could not tell how this binary was installed. Reinstall with the install script, which records its origin.'
+        `Could not tell how this binary was installed. Reinstall with the install script, which records its origin.${commitNote(request)}`
       );
   }
 }

@@ -38,12 +38,11 @@ export interface UpgradeStatusRequest {
  * /machine/update`) wants. The upgrade engine and the machine route's
  * pre-flight guard both pass `request`, so neither resolves a plan a second,
  * possibly different way.
- * // Usage: resolveInstallStatus(probe, config.updates.channel, getVersion())
+ * // Usage: resolveInstallStatus(probe, config.updates.channel)
  */
 export function resolveInstallStatus(
   probe: InstallOriginProbe,
   configuredChannel: UpdateChannel | null,
-  currentVersion: string,
   request: UpgradeStatusRequest = {}
 ): InstallStatus {
   const installedVia = detectInstallOrigin(probe);
@@ -51,7 +50,7 @@ export function resolveInstallStatus(
   const plan = planUpgrade(
     installedVia.manager,
     { channel, version: request.version, sha: request.sha },
-    { platform: probe.platform, currentVersion }
+    { platform: probe.platform }
   );
   return { installedVia, channel, plan, command: upgradeCommandFor(plan, channel) };
 }

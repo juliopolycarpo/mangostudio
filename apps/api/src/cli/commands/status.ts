@@ -7,7 +7,7 @@ import type { HubHealth } from '@mangostudio/shared/machine';
 import type { UpdateCheck } from '@mangostudio/shared/updates';
 
 import { formatBuildInfo, formatBuildSha } from '../../lib/build-info';
-import { getConfig, getVersion } from '../../lib/config';
+import { getConfig } from '../../lib/config';
 import { isStateLive, readState, removeState, type ServerState } from '../../lib/server-state';
 import { currentInstallOriginProbe } from '../../modules/machine/application/hub-service';
 import { describeHubProcess } from '../../modules/machine/domain/hub-process';
@@ -111,12 +111,7 @@ function resolveDeps(deps: Partial<StatusDeps>): Required<StatusDeps> {
     now: deps.now ?? Date.now,
     installStatus:
       deps.installStatus ??
-      (() =>
-        resolveInstallStatus(
-          currentInstallOriginProbe(),
-          getConfig().updates.channel,
-          getVersion()
-        )),
+      (() => resolveInstallStatus(currentInstallOriginProbe(), getConfig().updates.channel)),
     readCachedUpdate: deps.readCachedUpdate ?? (() => updateChecker.readCached()),
   };
 }

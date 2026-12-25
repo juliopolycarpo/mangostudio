@@ -1,6 +1,5 @@
 /** The command that installs one exact version on this machine, for a message to print. */
 
-import { getVersion } from '../../../lib/config';
 import { currentInstallOriginProbe } from '../../machine/application/hub-service';
 import {
   detectInstallOrigin,
@@ -22,7 +21,7 @@ export function installVersionCommand(
 ): string {
   const { manager } = detectInstallOrigin(probe);
   const channel = versionChannel(version);
-  const context = { platform: probe.platform, currentVersion: getVersion() };
+  const context = { platform: probe.platform };
   const pinned = planUpgrade(manager, { channel, version }, context);
   if (pinned.kind === 'self') {
     if (channel === 'stable') return `mangostudio upgrade --version ${version}`;

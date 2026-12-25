@@ -448,7 +448,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
       // `MachineEnvironment` (config, home/logs dirs, runtime slot dir) to read
       // one string off it is work this request has no other use for.
       const probe = d.installOriginProbe();
-      const status = resolveInstallStatus(probe, configuredChannel, probe.version);
+      const status = resolveInstallStatus(probe, configuredChannel);
       if (checksEnabled) {
         // The cache the response reads below; the checker itself decides
         // whether it is still fresh enough to skip the network.
@@ -496,7 +496,7 @@ export function createMachineService(deps: Partial<MachineServiceDeps> = {}): Ma
 
     const { channel: configuredChannel } = d.updatesConfig();
     const probe = d.installOriginProbe();
-    const status = resolveInstallStatus(probe, configuredChannel, probe.version, {
+    const status = resolveInstallStatus(probe, configuredChannel, {
       channel: body.channel,
       version: body.version,
       sha: body.sha,

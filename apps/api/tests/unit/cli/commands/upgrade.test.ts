@@ -188,6 +188,24 @@ describe('runUpgrade --yes', () => {
     expect(lines.at(-1)).not.toContain('the requested version');
   });
 
+  it('does not claim an upgrade that a Windows package manager has yet to start', async () => {
+    const service = new QueueUpgradeService([
+      upgradedReport('not-running', {
+        installedVia: { ...INSTALLED_VIA, manager: 'npm' },
+        target: undefined,
+        logFile: 'C:\\Users\\j\\.mango\\logs\\upgrade-1.log',
+        message: 'The package manager runs after this process exits.',
+      }),
+    ]);
+    const { deps, lines } = baseDeps(service);
+
+    await runUpgrade(baseArgs({ yes: true }), deps);
+
+    expect(lines.at(-1)).toBe(
+      'Handed the upgrade to npm. The package manager runs after this process exits.'
+    );
+  });
+
   it('honors --no-restart', async () => {
     const service = new QueueUpgradeService([upgradedReport('skipped')]);
     const { deps } = baseDeps(service, {});

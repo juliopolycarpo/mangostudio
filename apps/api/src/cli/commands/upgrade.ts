@@ -169,12 +169,16 @@ function outcomeSentence(report: UpgradeReport, rollback: boolean): string {
       // neither does a delegate, which resolves its own version inside the
       // package manager. Claiming "the requested version" there states
       // something this process never learned — and, when the request carried
-      // a pin the manager cannot honour, something untrue.
+      // a pin the manager cannot honour, something untrue. A delegate with a
+      // log file has not even started: on Windows it waits for this process
+      // to exit.
       const headline = rollback
         ? 'Rolled back to the previous version.'
         : report.target?.version
           ? `Upgraded to ${report.target.version}.`
-          : `Upgraded through ${report.installedVia.manager}.`;
+          : report.logFile !== undefined
+            ? `Handed the upgrade to ${report.installedVia.manager}.`
+            : `Upgraded through ${report.installedVia.manager}.`;
       const restartNote = restartSentence(report);
       return `${headline}${restartNote ? ` ${restartNote}` : ''}${report.message ? ` ${report.message}` : ''}`;
     }

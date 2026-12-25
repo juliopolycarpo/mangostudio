@@ -731,12 +731,11 @@ async function runInner(
   installedViaRef: { current: InstallOrigin }
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
-  const { installedVia, channel, plan } = resolveInstallStatus(
-    d.probe(),
-    d.configuredChannel(),
-    d.getVersion(),
-    { channel: request.channel, version: request.version, sha: request.sha }
-  );
+  const { installedVia, channel, plan } = resolveInstallStatus(d.probe(), d.configuredChannel(), {
+    channel: request.channel,
+    version: request.version,
+    sha: request.sha,
+  });
   installedViaRef.current = installedVia;
 
   if (plan.kind === 'refused') {
@@ -757,11 +756,7 @@ async function rollbackInner(
   restart: boolean
 ): Promise<UpgradeReport> {
   emit(stageEvent('resolve'));
-  const { installedVia, plan } = resolveInstallStatus(
-    d.probe(),
-    d.configuredChannel(),
-    d.getVersion()
-  );
+  const { installedVia, plan } = resolveInstallStatus(d.probe(), d.configuredChannel());
   installedViaRef.current = installedVia;
 
   if (plan.kind !== 'self') {
