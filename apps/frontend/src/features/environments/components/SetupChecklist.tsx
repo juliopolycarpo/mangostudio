@@ -33,6 +33,8 @@ interface SetupChecklistProps {
   readonly agents: readonly AgentCliStatus[] | undefined;
   readonly recipes: readonly InstallRecipePreview[];
   readonly machine: MachineStatus | undefined;
+  /** Whether MangoStudio has a text model of its own to answer with. */
+  readonly hasModel: boolean | undefined;
 }
 
 const STATUS_VARIANT: Record<SetupRowStatus, 'success' | 'warning' | 'neutral'> = {
@@ -42,10 +44,16 @@ const STATUS_VARIANT: Record<SetupRowStatus, 'success' | 'warning' | 'neutral'> 
   unknown: 'neutral',
 };
 
-export function SetupChecklist({ runtimes, agents, recipes, machine }: SetupChecklistProps) {
+export function SetupChecklist({
+  runtimes,
+  agents,
+  recipes,
+  machine,
+  hasModel,
+}: SetupChecklistProps) {
   const { t } = useI18n(environmentsMessages);
   const s = t.environments.overview.setup;
-  const rows = buildSetupRows(t, runtimes, agents, recipes, machine);
+  const rows = buildSetupRows(t, runtimes, agents, recipes, machine, hasModel);
 
   return (
     <section className="space-y-3" data-testid="setup-checklist">

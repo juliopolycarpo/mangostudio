@@ -236,9 +236,9 @@ export const messages: FeatureMessages<'environments'> = {
             'MangoStudio itself runs on Bun. Optional here unless one of your agents needs it too.',
         },
         agent: {
-          label: 'An agent CLI, signed in',
+          label: 'A model or an agent CLI',
           explanation:
-            'At least one agent CLI must be installed and signed in before you can chat.',
+            'Either one is enough to chat: a model key, added in Settings → Connectors, or an agent CLI that is installed and signed in.',
         },
         hubService: {
           label: 'MangoStudio running as a service',

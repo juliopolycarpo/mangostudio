@@ -35,6 +35,12 @@ describe.each(Object.entries(dictionaries))('%s copy rules', (_locale, messages)
     expect(offenders).toEqual([]);
   });
 
+  it('names the settings page that adds a model key wherever it says to add one', () => {
+    const page = `→ ${messages.settings.tabs.connectors}`;
+    expect(messages.onboarding.agents.noModels).toContain(page);
+    expect(messages.environments.overview.setup.agent.explanation).toContain(page);
+  });
+
   it('capitalises the file change badges, which render exactly as written', () => {
     const { opCreate, opOverwrite, opUpdate, opDelete, opMove } = messages.tools.diff;
     for (const badge of [opCreate, opOverwrite, opUpdate, opDelete, opMove]) {

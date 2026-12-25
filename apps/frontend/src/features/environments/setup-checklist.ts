@@ -195,25 +195,40 @@ function bunRow(t: LoadedMessages<'environments'>, runtimes: readonly RuntimeSta
   };
 }
 
-function agentRow(t: LoadedMessages<'environments'>, agents: readonly AgentCliStatus[]): SetupRow {
+/** Who answers a chat: one of MangoStudio's own models, or an agent CLI. Either is enough. */
+function agentRow(
+  t: LoadedMessages<'environments'>,
+  agents: readonly AgentCliStatus[] | undefined,
+  hasModel: boolean | undefined
+): SetupRow {
+  const label = t.environments.overview.setup.agent.label;
+  const explanation = t.environments.overview.setup.agent.explanation;
+  // The hub lists MangoStudio among the agents, always installed and signed in. It
+  // has no CLI: it answers with a model, which is `hasModel`.
+  const clis = agents?.filter((agent) => agent.targetId !== 'mangostudio');
   // An installed CLI whose sign-in the probe cannot see (`unknown`, e.g. a
   // keychain) counts as ready: the user cannot be told to sign in to a state
   // we cannot read. Only a CLI seen to be signed out stays a todo.
-  const ready = agents.some(
+  const hasCli = clis?.some(
     (agent) => agent.effective && (agent.authenticated || agent.authSignal === 'unknown')
   );
+  if (hasCli || hasModel) {
+    return { id: 'agent', status: 'done', label, explanation, remedy: { kind: 'none' } };
+  }
+  // One answer settles the row, but "neither" takes both.
+  if (!clis || hasModel === undefined) {
+    return { id: 'agent', status: 'unknown', label, explanation, remedy: { kind: 'none' } };
+  }
   return {
     id: 'agent',
-    status: ready ? 'done' : 'todo',
-    label: t.environments.overview.setup.agent.label,
-    explanation: t.environments.overview.setup.agent.explanation,
-    remedy: ready
-      ? { kind: 'none' }
-      : {
-          kind: 'link',
-          to: '/environments/agents',
-          label: t.environments.overview.open.agents,
-        },
+    status: 'todo',
+    label,
+    explanation,
+    remedy: {
+      kind: 'link',
+      to: '/environments/agents',
+      label: t.environments.overview.open.agents,
+    },
   };
 }
 
@@ -240,7 +255,8 @@ function hubServiceRow(
 /**
  * Every row of the Overview's setup checklist, in the order a newcomer would
  * clear them. An `undefined` source is a check without an answer, and its rows
- * are `unknown`. `platform` decides the Git remedy's shape and defaults to the
+ * are `unknown`; the agent row has two sources and needs only one of them to
+ * be done. `platform` decides the Git remedy's shape and defaults to the
  * machine status's own report — its absence (a still-loading query) reads as
  * an unknown platform, which degrades to the Linux "your package manager"
  * text rather than guessing.
@@ -250,7 +266,8 @@ export function buildSetupRows(
   runtimes: readonly RuntimeStatus[] | undefined,
   agents: readonly AgentCliStatus[] | undefined,
   recipes: readonly InstallRecipePreview[],
-  machine: MachineStatus | undefined
+  machine: MachineStatus | undefined,
+  hasModel: boolean | undefined
 ): readonly SetupRow[] {
   const platform = machine?.platform ?? '';
   const detected = runtimes ?? [];
@@ -258,7 +275,7 @@ export function buildSetupRows(
     onceAnswered(runtimes, gitRow(t, detected, recipes, platform)),
     onceAnswered(runtimes, nodeRow(t, detected, recipes)),
     onceAnswered(runtimes, bunRow(t, detected)),
-    onceAnswered(agents, agentRow(t, agents ?? [])),
+    agentRow(t, agents, hasModel),
     onceAnswered(machine, hubServiceRow(t, machine)),
   ];
 }

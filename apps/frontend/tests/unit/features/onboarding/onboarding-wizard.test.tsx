@@ -359,6 +359,37 @@ describe('OnboardingWizard', () => {
     expect(screen.queryByText(en.onboarding.agents.noneFound)).not.toBeInTheDocument();
   });
 
+  it('lists only the agent CLIs that are installed, and says so when none is', async () => {
+    // The hub describes every CLI it knows, so its answer is never an empty list.
+    const notInstalled = (['claude', 'cursor'] as const).map((targetId) =>
+      externalAgentDescriptor({
+        targetId,
+        installed: false,
+        authState: 'signed-out',
+        unavailableReason: 'not-installed',
+      })
+    );
+    const respondWith = (agents: unknown[]) =>
+      scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
+        body: { environmentId: 'local', agents },
+      });
+    respondWith(notInstalled);
+
+    const view = render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-agents'));
+
+    expect(await screen.findByText(en.onboarding.agents.noneFound)).toBeInTheDocument();
+    expect(screen.queryByTestId('onboarding-runner-claude')).not.toBeInTheDocument();
+    view.unmount();
+
+    respondWith([externalAgentDescriptor(), ...notInstalled]);
+    render(<OnboardingWizard onDone={() => undefined} />);
+    await userEvent.click(await screen.findByTestId('onboarding-step-agents'));
+
+    expect(await screen.findByTestId('onboarding-runner-codex')).toBeInTheDocument();
+    expect(screen.queryByTestId('onboarding-runner-claude')).not.toBeInTheDocument();
+  });
+
   it('keeps an unusable runner readable instead of fading the row, with a warning that says why', async () => {
     scenario.respondWithJson('GET', '/api/external-agents?environmentId=local', {
       body: {

@@ -354,7 +354,7 @@ export const messages: FeatureMessages<'settings'> = {
         configFile: 'config.toml',
         configFileDesc: '~/.mango/config.toml',
         envFile: '.env file',
-        envFileDesc: 'App root .env',
+        envFileDesc: '~/.mango/.env',
         none: 'No stored key',
       },
       cancelButton: 'Cancel',

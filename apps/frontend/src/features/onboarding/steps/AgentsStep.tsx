@@ -79,6 +79,8 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
   const s = t.onboarding.agents;
   const groupName = useId();
   const external = useExternalAgents(environmentId);
+  // The hub describes every CLI it knows, whether or not it is on the machine.
+  const installedAgents = external.agents.filter((agent) => agent.installed);
   // Loaded here rather than by the route: a catalog that cannot be read is one
   // of the things setup exists to fix, so it must not be able to stop this page
   // from rendering. A failure reads as "no model", which is what it means for
@@ -132,14 +134,14 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
             <div className="flex justify-center py-4">
               <Spinner size="md" label={t.common.loading} />
             </div>
-          ) : external.agents.length === 0 ? (
-            // A refused probe and a machine with no CLIs on it both arrive as an
+          ) : installedAgents.length === 0 ? (
+            // A refused probe and a machine with no CLIs on it both end as an
             // empty list. Only one of them is an answer, and telling the person
             // "none found" about the other sends them to install what they have.
             external.isError ? null : (
               <p className="text-sm text-fg-muted">{s.noneFound}</p>
             )
-          ) : isolationWithdrawn(external.agents) ? (
+          ) : isolationWithdrawn(installedAgents) ? (
             // Local's agent sign-ins belong to the OS account the hub runs as.
             // Once a second person has an account here they are no longer this
             // person's to use, and pretending otherwise would offer a runner
@@ -149,7 +151,7 @@ export function AgentsStep({ environmentId, state, onChange, isSaving }: AgentsS
             </Callout>
           ) : (
             <ul className="space-y-2">
-              {external.agents.map((agent) => (
+              {installedAgents.map((agent) => (
                 <AgentOption
                   key={agent.targetId}
                   agent={agent}

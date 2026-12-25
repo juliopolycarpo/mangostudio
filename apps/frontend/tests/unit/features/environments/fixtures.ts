@@ -64,6 +64,23 @@ export function agentCliStatus(overrides: Partial<AgentCliStatus> = {}): AgentCl
   };
 }
 
+/**
+ * MangoStudio as the hub lists it among the agents on every machine: installed
+ * and signed in, whatever else is there.
+ *
+ * @example
+ * const nothingInstalled = [mangostudioStatus()];
+ */
+export function mangostudioStatus(): AgentCliStatus {
+  return agentCliStatus({
+    id: 'mangostudio',
+    targetId: 'mangostudio',
+    effective: installation({ path: '/usr/local/bin/mangostudio', version: '0.1.1' }),
+    authenticated: true,
+    authSignal: 'session',
+  });
+}
+
 export function installRecipe(overrides: Partial<InstallRecipePreview> = {}): InstallRecipePreview {
   return {
     id: 'bun.install.official',

@@ -43,7 +43,11 @@ export function ToolsStep({ environment, onContinue }: ToolsStepProps) {
 
   // The version shown is the effective one — the binary a shell over there
   // would actually reach — for the same reason the overview strip shows it.
-  const found = [...(runtimes.data ?? []), ...(agents.data ?? [])]
+  // MangoStudio is in the agents answer whatever the machine has, so it is not a find.
+  const found = [
+    ...(runtimes.data ?? []),
+    ...(agents.data ?? []).filter((agent) => agent.targetId !== 'mangostudio'),
+  ]
     .filter((entry) => entry.health !== 'missing')
     .map((entry: RuntimeStatus) => {
       const { installation } = effectiveInstallation(entry);

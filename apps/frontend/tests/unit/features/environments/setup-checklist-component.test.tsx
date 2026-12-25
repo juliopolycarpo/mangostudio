@@ -52,6 +52,7 @@ describe('SetupChecklist', () => {
         agents={agents}
         recipes={recipes}
         machine={machineStatus()}
+        hasModel={false}
       />
     );
 

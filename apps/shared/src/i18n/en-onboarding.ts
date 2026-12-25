@@ -73,7 +73,7 @@ export const messages: FeatureMessages<'onboarding'> = {
       probeFailed:
         'This machine could not be asked which agent CLIs it has. That is not the same as having none \u2014 try again, or skip this step and pick a runner later.',
       noModels:
-        'No model provider is configured yet, so MangoStudio cannot answer on its own. Add a key under Settings \u2192 Providers once setup is done, or pick an agent CLI below.',
+        'No model provider is configured yet, so MangoStudio cannot answer on its own. Add a key under Settings \u2192 Connectors once setup is done, or pick an agent CLI below.',
       signedIn: 'Signed in',
       signedOut: 'Not signed in',
       signInUnknown: 'Sign-in state unknown',
