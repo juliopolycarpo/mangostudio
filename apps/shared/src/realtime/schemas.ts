@@ -66,7 +66,9 @@ export const EXTERNAL_AGENTS_TOPIC = 'external-agents' as const;
 export const ACTIVITY_TOPIC = 'activity' as const;
 /**
  * "A chat this account can see changed": a row was created, edited, deleted, or
- * moved in the list by a turn, a compaction, or a message written through the API.
+ * moved in the list by a turn, a compaction, or a message written through the API,
+ * or a turn started in it. The two frames of a turn are what a tab that did not
+ * start it follows it by.
  *
  * Separate from {@link ACTIVITY_TOPIC} because the two readers disagree about
  * what a frame means. The chat list refetches on every frame, and the feed

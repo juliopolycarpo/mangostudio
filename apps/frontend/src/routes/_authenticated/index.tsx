@@ -43,6 +43,7 @@ function ChatRoute() {
       onSubmit={(prompt, attachmentIds) => app.handleSubmit(prompt, attachmentIds)}
       disabled={app.isGenerating}
       isGenerating={app.isGenerating}
+      isReplyStreamedHere={app.isReplyStreamedHere}
       onStop={app.handleStop}
       thinking={reasoningVisible ? app.thinking : null}
       contextInfo={app.contextInfo}

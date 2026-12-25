@@ -116,8 +116,22 @@ export interface PersistTextTurnStartInput {
   assistantParts: MessagePart[];
 }
 
-/** Inserts the user message and durable assistant placeholder atomically. */
-export function persistTextTurnStart(
+/**
+ * Inserts the user message and durable assistant placeholder atomically, then tells every
+ * tab of the user, so one that did not send the message shows the question and that the
+ * chat is answering. Pass a connection, not an open transaction: the frame must not outrun
+ * the commit.
+ */
+export async function persistTextTurnStart(
+  input: PersistTextTurnStartInput,
+  db: Kysely<Database>
+): Promise<ChatAttachment[]> {
+  const attachments = await insertTextTurnStart(input, db);
+  publishChatListInvalidation(input.userId);
+  return attachments;
+}
+
+function insertTextTurnStart(
   input: PersistTextTurnStartInput,
   db: Kysely<Database>
 ): Promise<ChatAttachment[]> {

@@ -115,18 +115,24 @@ the same invalidation. It is published from the activity recorder
 seven emission seams, so a new kind cannot ship a row nobody is told about.
 
 `chats` means a chat the account can see changed: it was created, edited,
-deleted, or moved in the list because `chats.updatedAt` advanced. The chat list is its only
-data reader (the transcript-reconcile wait also listens, to learn that a turn
-finalized). It is a separate topic because both the list and the feed refetch on
+deleted, moved in the list because `chats.updatedAt` advanced, or started to
+answer. It has two readers. The chat list is one. The open transcript is the
+other: a page that did not start a turn (a reload, a second tab, another device)
+reads the question and the unfinished reply on the frame of the start, and the
+finished reply on the frame of the end. While a reply it does not stream is
+unfinished, that page also reads the transcript every 15 seconds, so a dead
+socket delays the answer and cannot lose it. No frame is sent per streamed
+piece. It is a separate topic because both the list and the feed refetch on
 every frame they receive; on one shared topic a git commit refetched the chat
 list and a cancelled turn refetched the feed, each answered with what the tab
 already had. The API publishes it through `publishChatListInvalidation`
 (`apps/api/src/services/realtime/chat-list-invalidation.ts`). Whoever moves
 `chats.updatedAt` announces it from the same place, `updateChatAfterTurn` and
 `persistImageTurn` in
-`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`;
-only chat create, update and delete, which do not move that column, publish on
-their own. `chat-list-signal-boundary.test.ts` enforces both.
+`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
+`persistTextTurnStart` and the turn resume announce a start; chat create, update
+and delete, which do not move that column, publish on their own.
+`chat-list-signal-boundary.test.ts` enforces both.
 
 `repo:<key>` is the repository-wide counterpart of `git:<chatId>`. A git or
 GitHub write publishes the same scopes on both: the per-chat frame reaches the

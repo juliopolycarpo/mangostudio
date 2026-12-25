@@ -37,6 +37,8 @@ import {
   removeChatFromPages,
 } from './chat-list-pages';
 import { invalidateChatCapabilities } from './hooks/capability-invalidation';
+import { withRefusedSend } from './lib/refused-sends';
+import { selectRunningReplyId } from './lib/running-reply';
 import { catchUpNewestPages, loadOlderPage, type MessagesCache } from './transcript-pages';
 import { takeBackgroundRun } from './transcript-read-ahead';
 
@@ -369,27 +371,41 @@ async function fetchMessagesPage(
  * describes a single-page query, but for an infinite one it is handed the
  * stock fetch of every page and returns the whole cache entry, hence the cast.
  */
+async function readTranscript(
+  chatId: string,
+  fetchEveryPage: () => Promise<MessagesCache>,
+  query: Query
+): Promise<MessagesCache> {
+  const readCache = () => query.state.data as MessagesCache | undefined;
+  const loadingOlder = query.state.fetchMeta?.fetchMore !== undefined;
+  if (loadingOlder) {
+    const background = takeBackgroundRun(query);
+    return await loadOlderPage(
+      readCache,
+      (cursor, signal) => fetchMessagesPage(chatId, cursor, signal),
+      background && {
+        signal: background.controller.signal,
+        isReaderWaiting: () => background.readerWaiting,
+        onFailure: () => {
+          background.failed = true;
+        },
+      }
+    );
+  }
+  const current = readCache();
+  if (!current || current.pages.length < 2) return fetchEveryPage();
+  // A retried tool call reopens an old row, which the bounded read would never see settle.
+  const hasRunningOlderRow =
+    selectRunningReplyId({ ...current, pages: current.pages.slice(1) }) !== null;
+  if (hasRunningOlderRow) return fetchEveryPage();
+  return await catchUpNewestPages(current, (cursor) => fetchMessagesPage(chatId, cursor));
+}
+
+/** Every read of the transcript: bounded, and keeping the rows only this tab holds. */
 const boundedTranscriptRefetch = (chatId: string) =>
   (async (fetchEveryPage: () => Promise<MessagesCache>, _context: unknown, query: Query) => {
-    const readCache = () => query.state.data as MessagesCache | undefined;
-    const loadingOlder = query.state.fetchMeta?.fetchMore !== undefined;
-    if (loadingOlder) {
-      const background = takeBackgroundRun(query);
-      return await loadOlderPage(
-        readCache,
-        (cursor, signal) => fetchMessagesPage(chatId, cursor, signal),
-        background && {
-          signal: background.controller.signal,
-          isReaderWaiting: () => background.readerWaiting,
-          onFailure: () => {
-            background.failed = true;
-          },
-        }
-      );
-    }
-    const current = readCache();
-    if (!current || current.pages.length < 2) return fetchEveryPage();
-    return await catchUpNewestPages(current, (cursor) => fetchMessagesPage(chatId, cursor));
+    const transcript = await readTranscript(chatId, fetchEveryPage, query);
+    return withRefusedSend(chatId, transcript);
   }) as unknown as QueryPersister<MessagesPage, ReturnType<typeof messageKeys.list>, string | null>;
 
 /**
@@ -427,4 +443,33 @@ export function useMessagesQuery(chatId: string | null, select?: (data: Messages
   // An absent `select` is the query's own identity default, so the unselected
   // overload returns the cache exactly as before.
   return useInfiniteQuery({ ...messagesQueryOptions(id), enabled: !!chatId, select });
+}
+
+/** How long a missed event can keep a reply another page started looking unfinished. */
+const FOLLOW_REFETCH_INTERVAL_MS = 15_000;
+
+/**
+ * The id of the reply `chatId` is writing, or null; see {@link selectRunningReplyId}.
+ *
+ * Unless this page streams that reply itself (`isStreamedHere`), it follows the
+ * reply through the transcript. The `chats` topic says when to read it again, and
+ * the interval here covers a lost socket. A hidden page does not poll; it reads
+ * once when it is shown again.
+ *
+ * @example
+ * const runningReplyId = useRunningReplyId(chatId, streamingChatId === chatId);
+ */
+export function useRunningReplyId(chatId: string | null, isStreamedHere: boolean): string | null {
+  const isFollowing = (query: { readonly state: { readonly data?: MessagesCache } }) =>
+    !isStreamedHere &&
+    query.state.data !== undefined &&
+    selectRunningReplyId(query.state.data) !== null;
+  const { data } = useInfiniteQuery({
+    ...messagesQueryOptions(chatId ?? ''),
+    enabled: !!chatId,
+    select: selectRunningReplyId,
+    refetchInterval: (query) => (isFollowing(query) ? FOLLOW_REFETCH_INTERVAL_MS : false),
+    refetchOnWindowFocus: (query) => (isFollowing(query) ? 'always' : false),
+  });
+  return chatId ? (data ?? null) : null;
 }

@@ -120,6 +120,7 @@ export function useAppState() {
     currentWorkdir: runnerSelection.currentWorkdir,
     isWorkdirPickerOpen: runnerSelection.isWorkdirPickerOpen,
     isGenerating: textGen.isGenerating,
+    isReplyStreamedHere: textGen.isReplyStreamedHere,
     chats: chats.chats,
     chatPaging: chats.chatPaging,
     chatSearch: chats.chatSearch,

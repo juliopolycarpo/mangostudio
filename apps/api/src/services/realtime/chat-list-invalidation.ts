@@ -4,7 +4,8 @@ import { getRealtimeBus } from './realtime-bus';
 
 /**
  * Announces that a chat this account can see changed: created, edited, deleted,
- * or moved in the list because `chats.updatedAt` advanced.
+ * moved in the list because `chats.updatedAt` advanced, or answering because a
+ * turn started.
  *
  * Signal-only, like every other topic: the frame says "the list is stale", and
  * the tab refetches to learn how. It is not an activity-feed signal. A turn that

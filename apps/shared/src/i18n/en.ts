@@ -43,6 +43,7 @@ export const messages: CoreMessages = {
     untitled: 'New chat',
     empty: 'Start a chat',
     deleted: 'Chat deleted',
+    stopFailed: 'Could not stop the reply. Try again.',
     newChatFailed: 'Could not start the chat. Your message is back in the composer.',
     createFailed: 'Could not start a new chat. Try again.',
     newChatRunnerFailed: 'Could not start the chat on that runner. Try again.',

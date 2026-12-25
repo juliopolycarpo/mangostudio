@@ -33,6 +33,11 @@ interface ChatPageProps {
   onSubmit: ComponentProps<typeof InputBar>['onSubmit'];
   disabled: boolean;
   isGenerating: boolean;
+  /**
+   * This page is reading the open chat's reply as it is written. False for a reply
+   * it only follows, which another tab, or this one before a reload, started.
+   */
+  isReplyStreamedHere: boolean;
   onStop: () => void;
   /** Null when the active model has no thinking to configure. */
   thinking: ComposerThinking | null;
@@ -122,6 +127,7 @@ export function ChatPage({
   onSubmit,
   disabled,
   isGenerating,
+  isReplyStreamedHere,
   onStop,
   thinking,
   contextInfo,
@@ -200,9 +206,9 @@ export function ChatPage({
     chatId,
     contextInfo,
     contextSettings,
-    // Only the rows name the chat: `isGenerating` is also true here while a reply
-    // runs in the chat the user just left. Rows being fetched may be old ones.
-    isReplyInProgress: replyInTranscript && !older.ahead?.busy,
+    // Not a reply this page only follows: every open page would then summarize
+    // the chat. Those ask instead, until the page that acts has done it.
+    isReplyInProgress: isReplyStreamedHere,
     isContextActionBlocked: isContextActionPending || contextActionUnavailable,
     onCompactCurrentChat,
     onStartSummarizedChat,

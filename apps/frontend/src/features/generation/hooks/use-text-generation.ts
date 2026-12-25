@@ -23,7 +23,7 @@ import type { PromptSettings } from '@mangostudio/shared/prompt-rules';
 import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
 import type { MessagePart, ReasoningEffort } from '@mangostudio/shared/types';
-import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
@@ -32,7 +32,8 @@ import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
 import { setChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import type { useChats } from '@/features/chat/hooks/use-chats';
 import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
-import { chatKeys, messageKeys } from '@/features/chat/queries';
+import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
+import { chatKeys, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
 import { compactChat, summarizeToNewChat } from '@/features/chat/services/context-compaction';
 import { publishExternalCommands } from '@/features/external-agents/command-catalog';
@@ -53,6 +54,7 @@ import {
 } from '@/features/generation/text-generation-stream-reducer';
 import { invalidateGitState } from '@/features/workspace/hooks/use-git-state';
 import { useI18n } from '@/hooks/use-i18n';
+import { invalidateForSignal } from '@/lib/realtime/read-after-subscribe';
 import { useRealtimeInvalidation } from '@/lib/realtime/use-realtime-invalidation';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 import {
@@ -147,36 +149,6 @@ type TranscriptListQueryData = {
 function returnToComposer(chatId: string | null, prompt: string): void {
   const typedSince = getComposerDraft(chatId);
   setComposerDraft(chatId, typedSince.trim() ? `${prompt}\n\n${typedSince}` : prompt);
-}
-
-/**
- * Puts back the rows of a refused send that a re-read replaced, at the end of the newest page.
- *
- * A row the re-read already holds is left alone, so a server that does store one wins.
- *
- * @example
- * restoreRefusalRows(queryClient, ['messages', 'chat-1'], rowsOfTheRefusedSend);
- */
-function restoreRefusalRows(
-  queryClient: QueryClient,
-  queryKey: readonly unknown[],
-  rows: Message[] | undefined
-): void {
-  if (!rows?.length) return;
-  queryClient.setQueryData<TranscriptListQueryData>(queryKey, (data) => {
-    const firstPage = data?.pages[0];
-    if (!data || !firstPage) return data;
-    const held = new Set(data.pages.flatMap((page) => page.messages.map((row) => row.id)));
-    const missing = rows.filter((row) => !held.has(row.id));
-    if (missing.length === 0) return data;
-    return {
-      ...data,
-      pages: [
-        { ...firstPage, messages: [...firstPage.messages, ...missing] },
-        ...data.pages.slice(1),
-      ],
-    };
-  });
 }
 
 /**
@@ -319,45 +291,8 @@ export function useTextGeneration({
   const chatCreationRef = useRef<AbortController | null>(null);
   /** The turn a stop has already been handed to the server for — see `handleStop`. */
   const stopRequestedRef = useRef<string | null>(null);
-  /**
-   * Chats whose transcripts still owe a re-read of the server's truth.
-   *
-   * Armed when a stream ends by throwing — a dropped socket, a hard kill — and
-   * the server may still be unwinding the turn: it only learns the reader is
-   * gone at its next write, so for up to the length of an in-flight tool call
-   * the persisted row still says `isGenerating`. Refetching right then would
-   * replace the terminal error row with one that reads as working forever.
-   * Instead the refetch waits for the signal below, or for the next turn's
-   * `finally`, whichever comes first — and an entry leaves the set only once
-   * the re-read shows the row settled, because the chats topic is
-   * user-scoped: a reconnect ack or a turn in another chat also lands here,
-   * and treating any signal as the finalize would end the wait early and pin
-   * the mid-unwind row. A signal that arrives while the wait is gated off
-   * (see `signalDuringReadRef`) is not lost either — it is redeemed the
-   * moment the gate opens.
-   */
-  const pendingTranscriptReconciles = useRef<Set<string>>(new Set());
-  /**
-   * Set when a chats signal arrives while a stream is still being read.
-   *
-   * The gate below skips reconciling mid-turn, but the server may have
-   * finished and published exactly then — a persisted turn whose final SSE
-   * frame or connection close never reaches this tab. If that was the only
-   * finalize this turn was ever going to get, the chat it just armed above
-   * would wait on a signal that has already happened and will not repeat.
-   * Read once and cleared unconditionally in the turn's `finally`, so it
-   * never leaks into a later turn's decision.
-   */
-  const signalDuringReadRef = useRef(false);
-  /**
-   * The rows of a send the hub refused before it stored anything, by chat.
-   *
-   * The refusal card exists only in those optimistic rows, and a re-read an earlier dropped stream
-   * armed would replace them with rows that hold none of it. The re-read puts back the ones the
-   * server does not have, after the rows it needs from the earlier turn. Forgotten when the chat's
-   * next send starts, so a card never outlives the turn that follows it.
-   */
-  const refusalRows = useRef<Map<string, Message[]>>(new Map());
+  const isStreamedHere = currentChatId !== null && stream.streamingChatId === currentChatId;
+  const runningReplyId = useRunningReplyId(currentChatId, isStreamedHere);
   const [pendingContextAction, setPendingContextAction] = useState<'compact' | 'new-chat' | null>(
     null
   );
@@ -374,60 +309,19 @@ export function useTextGeneration({
     details: ModelUnavailableDetails;
   } | null>(null);
 
-  /**
-   * Re-reads each pending transcript and retires only the ones the server
-   * shows settled.
-   *
-   * A chat with a row still at `isGenerating` stays pending: the signal that
-   * triggered this read was not the finalize, and the next one gets another
-   * chance. An evicted query is retired — with nothing cached there is nothing
-   * stale, and the next mount fetches fresh anyway.
-   *
-   * The refetch this triggers can land mid-unwind and write a server row that
-   * still reads `isGenerating` over a terminal optimistic row the client
-   * already painted (e.g. the error state a dropped socket produced). That
-   * would undo the client's own settled state until the next signal arrives.
-   * Snapshot before refetching and restore it whenever the re-read is not
-   * actually settled — only an unsettled snapshot has anything worth undoing.
-   *
-   * @example
-   * await reconcilePendingTranscripts((chatId) => chatId !== justArmedChatId);
-   */
-  const reconcilePendingTranscripts = useCallback(
-    async (include: (chatId: string) => boolean = () => true) => {
-      for (const chatId of [...pendingTranscriptReconciles.current].filter(include)) {
-        const queryKey = messageKeys.list(chatId);
-        const snapshot = queryClient.getQueryData<TranscriptListQueryData>(queryKey);
-        await queryClient.invalidateQueries({ queryKey });
-        restoreRefusalRows(queryClient, queryKey, refusalRows.current.get(chatId));
-        const data = queryClient.getQueryData<TranscriptListQueryData>(queryKey);
-        const settled = !data?.pages.some((page) =>
-          page.messages.some((message) => message.isGenerating)
-        );
-        if (settled) {
-          pendingTranscriptReconciles.current.delete(chatId);
-          continue;
-        }
-        if (snapshot !== undefined) queryClient.setQueryData(queryKey, snapshot);
-      }
-    },
-    [queryClient]
-  );
-
-  // Every turn finalizer — success, interrupt, error, exhausted — publishes on
-  // the chats topic once the row is persisted, and the subscription's
-  // `subscribed` ack fires on reconnect, so a finalize published while the
-  // socket was down is not lost. That makes this the signal that can end the
-  // wait armed above. Gated off while a stream is being read: mid-turn the
-  // optimistic state is fresher than the database, and the turn's own end
-  // paths decide what reconciliation it needs. A signal that lands during
-  // that gate is deferred, not dropped — the read's own `finally` redeems it.
-  useRealtimeInvalidation(CHATS_TOPIC, 'transcript-reconcile', async () => {
-    if (stream.abortControllerRef.current) {
-      signalDuringReadRef.current = true;
-      return;
-    }
-    await reconcilePendingTranscripts();
+  // The hub publishes on the chats topic when a turn starts, when it ends, and the
+  // subscription's ack covers what was published while the socket was down. That is
+  // how a page follows a turn it does not stream: one it lost the stream of, or one
+  // another tab or device started. A chat streamed here is left alone, because its
+  // rows are newer than the hub's and the end of the stream decides what to read.
+  // Chats that are not open are only marked stale, and read when they are opened.
+  useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', (signal) => {
+    const streamingChatId = stream.streamingChatIdRef.current;
+    const streamedHash = streamingChatId && hashKey(messageKeys.list(streamingChatId));
+    return invalidateForSignal(queryClient, signal, {
+      queryKey: messageKeys.lists(),
+      predicate: (query) => query.queryHash !== streamedHash,
+    });
   });
 
   const syncContextInfo = useCallback(
@@ -562,11 +456,14 @@ export function useTextGeneration({
         agentName: agentSelection.agentName,
       };
 
-      refusalRows.current.delete(activeChatId);
-      appendOptimisticMessages(activeChatId, [optimisticUserMsg, optimisticAiMsg]);
+      forgetRefusedSend(activeChatId);
+      const interruptedRead = appendOptimisticMessages(activeChatId, [
+        optimisticUserMsg,
+        optimisticAiMsg,
+      ]);
 
       const controller = new AbortController();
-      stream.setAbortController(controller);
+      stream.beginStream(activeChatId, controller);
       let streamState = createTextGenerationStreamState({
         userMessageId: optimisticUserMsgId,
         aiMessageId: optimisticAiMsgId,
@@ -846,7 +743,7 @@ export function useTextGeneration({
         streamUpdates.dispose();
         activeTurnRef.current = null;
         stopRequestedRef.current = null;
-        stream.setAbortController(null);
+        stream.endStream();
         stream.setIsGenerating(false);
         // Realtime normally refreshes mounted Git panels; keep this as the
         // degradation path when the socket is unavailable or reconnecting.
@@ -868,39 +765,25 @@ export function useTextGeneration({
             .getQueryData<TranscriptListQueryData>(messageKeys.list(activeChatId))
             ?.pages.flatMap((page) => page.messages)
             .filter((row) => row.id === optimisticUserMsgId || row.id === optimisticAiMsgId);
-          if (rows?.length) refusalRows.current.set(activeChatId, rows);
+          if (rows?.length) keepRefusedSend(activeChatId, rows);
           giveMessageBack();
         }
-        if (streamThrew && !refusalIsOnlyCopy) {
-          pendingTranscriptReconciles.current.add(activeChatId);
-        }
-        // Reconciles an earlier turn armed must not wait forever on a signal
-        // that may never come — retry them here. The one this turn just armed
-        // is excluded: its server may still be mid-unwind, which is the whole
-        // reason it went into the set instead of the branch below. Unless a
-        // signal already landed mid-read (see `signalDuringReadRef`) — that may
-        // have been this chat's only finalize, so it is worth an immediate
-        // look instead of waiting on a signal that will not repeat.
-        const missedSignalDuringRead = signalDuringReadRef.current;
-        signalDuringReadRef.current = false;
-        void reconcilePendingTranscripts(
-          (chatId) => missedSignalDuringRead || !(streamThrew && chatId === activeChatId)
-        );
         // A clean close is the server's word that the turn was finalized: the
         // route closes the stream only after the generator — finalizers
         // included — has returned. So a clean close without `done` (a stopped
         // turn, a terminal error chunk) re-reads now, which is what puts the
         // persisted checkpoint's resume affordance on screen without a reload.
-        // A thrown end gets no immediate re-read (see the pending set) unless
-        // the server ids never arrived, where the optimistic rows are
-        // provisional and the persisted user message is worth having even
-        // mid-unwind.
+        // After a thrown end the turn may still be running on the hub: the row
+        // then reads as unfinished, and this page follows it like one it never
+        // streamed, Stop included.
         if (
           !refusalIsOnlyCopy &&
           (recovery ||
             !streamState.receivedServerUserMessageId ||
             !streamState.receivedServerAiMessageId ||
-            (!streamThrew && !sawDoneChunk))
+            interruptedRead ||
+            streamThrew ||
+            !sawDoneChunk)
         ) {
           void queryClient.invalidateQueries({ queryKey: messageKeys.list(activeChatId) });
         }
@@ -928,7 +811,6 @@ export function useTextGeneration({
       onChatCreated,
       stream,
       pendingSubagentName,
-      reconcilePendingTranscripts,
       toast,
     ]
   );
@@ -960,7 +842,30 @@ export function useTextGeneration({
     });
   }, [chats.currentChatId, runTurn, t.externalAgents.review.userMessage]);
 
+  /** Stops a reply this page does not stream. The chats signal then brings its end. */
+  const stopFollowedReply = useCallback(
+    async (chatId: string, messageId: string) => {
+      try {
+        await cancelInterruptedTurn(chatId, messageId);
+      } catch (error) {
+        // A conflict says the reply ended first; the read below shows it.
+        if (!(error instanceof ApiError && error.code === ERROR_CODES.CONFLICT)) {
+          console.warn('[turn-recovery] Failed to stop a followed reply', error);
+          toast(resolveApiErrorMessage(error, t.chat.stopFailed), 'error');
+        }
+      }
+      await queryClient.invalidateQueries({ queryKey: messageKeys.list(chatId) });
+    },
+    [queryClient, t, toast]
+  );
+
   const handleStop = useCallback(() => {
+    const isOpenChatStreamed = stream.streamingChatIdRef.current === currentChatId;
+    if (currentChatId && runningReplyId && !isOpenChatStreamed) {
+      void stopFollowedReply(currentChatId, runningReplyId);
+      return;
+    }
+
     const activeTurn = activeTurnRef.current;
     if (!activeTurn) {
       chatCreationRef.current?.abort();
@@ -1000,7 +905,7 @@ export function useTextGeneration({
       // stream. Tearing the reader down is the only stop left.
       cancelledStream?.abort();
     });
-  }, [stream]);
+  }, [currentChatId, runningReplyId, stopFollowedReply, stream]);
 
   const handleResumeInterruptedTurn = useCallback(
     async (messageId: string, retryCallIds: string[]) => {
@@ -1058,7 +963,10 @@ export function useTextGeneration({
   }, [chats, contextSettings, getActiveModel, queryClient, syncContextInfo]);
 
   return {
-    isGenerating: stream.isGenerating,
+    /** This page is sending or reading a turn, or the open chat is answering one started elsewhere. */
+    isGenerating: stream.isGenerating || runningReplyId !== null,
+    /** The open chat's reply is being read here as it is written, not followed. */
+    isReplyStreamedHere: isStreamedHere,
     handleRespond,
     handleReviewChanges,
     handleCompactCurrentChat,
