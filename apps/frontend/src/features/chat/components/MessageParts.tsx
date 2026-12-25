@@ -228,7 +228,11 @@ export function MessageParts({
             case 'question':
               return (
                 <TimelineItem key={`${part.toolCallId}-question`} variant="card" tone="active">
-                  <QuestionCard part={part} onSubmit={isStreaming ? undefined : onQuestionSubmit} />
+                  <QuestionCard
+                    messageId={messageId}
+                    part={part}
+                    onSubmit={isStreaming ? undefined : onQuestionSubmit}
+                  />
                 </TimelineItem>
               );
             case 'mcp_elicitation':

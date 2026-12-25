@@ -298,4 +298,27 @@ describe('ElicitationCard', () => {
       expect(screen.getByText('Number of options to select: 2')).toBeInTheDocument();
     });
   });
+
+  it('keeps a typed answer while the row is unmounted, never in browser storage, until sent', async () => {
+    respondMock.mockResolvedValue({ ok: true, status: 'accepted' });
+    const part = makePart({
+      elicitationId: 'elicit-draft',
+      fields: [{ name: 'token', title: 'Token', required: true, kind: 'string' }],
+    });
+    const token = () => screen.getByRole('textbox', { name: 'Token' });
+
+    const first = render(<ElicitationCard part={part} />);
+    fireEvent.change(token(), { target: { value: 'sk-secret' } });
+    first.unmount();
+
+    const again = render(<ElicitationCard part={part} />);
+    expect(token()).toHaveValue('sk-secret');
+    expect(JSON.stringify([{ ...sessionStorage }, { ...localStorage }])).not.toContain('sk-secret');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull());
+    again.unmount();
+    render(<ElicitationCard part={part} />);
+    expect(token()).toHaveValue('');
+  });
 });

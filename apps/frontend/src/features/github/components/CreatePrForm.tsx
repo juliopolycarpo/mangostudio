@@ -13,14 +13,26 @@ import { githubMessages } from '@/features/github/github-i18n';
 import { remoteFailureGuidance } from '@/features/workspace/remote-failure-guidance';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { discardUnsentDraft, useUnsentDraft } from '@/lib/unsent-drafts';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { createPullRequest } from '../api';
 import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubKeys } from '../queries';
 
+/** `title` is absent until typed, so an untouched one follows the branch. */
+interface PullRequestDraft {
+  readonly title?: string;
+  readonly body: string;
+  readonly draft: boolean;
+}
+
+const EMPTY_DRAFT: PullRequestDraft = { body: '', draft: false };
+
 interface CreatePrFormProps {
   readonly chatId: string;
+  /** Names the chat, repository and branch the typed text belongs to. */
+  readonly draftKey: string;
   /**
    * True when the current branch has commits its upstream lacks, or no upstream.
    * Not a convenience flag: it decides whether the branch is pushed first, and
@@ -41,15 +53,24 @@ interface CreatePrFormProps {
  * One button, because "push" and "create the pull request" are one intention.
  *
  * @example
- * <CreatePrForm chatId={chatId} needsPush defaultTitle="Fix the rail" onDone={close} />
+ * <CreatePrForm chatId={chatId} draftKey={key} needsPush defaultTitle="Fix the rail" onDone={close} />
  */
-export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: CreatePrFormProps) {
+export function CreatePrForm({
+  chatId,
+  draftKey,
+  needsPush,
+  defaultTitle,
+  onDone,
+}: CreatePrFormProps) {
   const { t } = useI18n(githubMessages);
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState(defaultTitle);
-  const [body, setBody] = useState('');
-  const [draft, setDraft] = useState(false);
+  const [typed, editDraft] = useUnsentDraft(draftKey, EMPTY_DRAFT);
+  const { title = defaultTitle, body, draft } = typed;
+  const discardAndClose = () => {
+    discardUnsentDraft(draftKey);
+    onDone();
+  };
   // Set once the server says the pull request was created but could not be
   // read back; `url` is the link it recovered, if any.
   const [unreadable, setUnreadable] = useState<{ readonly url: string | null } | null>(null);
@@ -71,6 +92,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
         // The form is replaced rather than left open with the draft in it,
         // because the obvious next click would open a duplicate.
         setUnreadable({ url: result.url });
+        discardUnsentDraft(draftKey);
         await queryClient.invalidateQueries({ queryKey: githubKeys.all });
         return;
       }
@@ -82,6 +104,8 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
         formatMessage(t.github.createPr.success, { number: String(result.pr.number) }),
         'success'
       );
+      // Before the await: the form may be unmounted by the time it returns.
+      discardUnsentDraft(draftKey);
       // Every list this could appear in, and the branch context that now has a
       // pull request where a moment ago it had none.
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
@@ -141,7 +165,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
           id={titleId}
           label={t.github.createPr.titleLabel}
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => editDraft({ title: event.target.value })}
           placeholder={t.github.createPr.titlePlaceholder}
           maxLength={256}
         />
@@ -152,13 +176,16 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
           <Textarea
             id={bodyId}
             value={body}
-            onChange={(event) => setBody(event.target.value)}
+            onChange={(event) => editDraft({ body: event.target.value })}
             placeholder={t.github.createPr.bodyPlaceholder}
             rows={4}
           />
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
-          <Checkbox checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+          <Checkbox
+            checked={draft}
+            onChange={(event) => editDraft({ draft: event.target.checked })}
+          />
           {t.github.createPr.draftLabel}
         </label>
         {needsPush ? <Callout tone="warning">{t.github.createPr.pushHint}</Callout> : null}
@@ -170,7 +197,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
             type="button"
             variant="secondary"
             size="sm"
-            onClick={onDone}
+            onClick={discardAndClose}
             disabled={mutation.isPending}
           >
             {t.github.createPr.cancel}
