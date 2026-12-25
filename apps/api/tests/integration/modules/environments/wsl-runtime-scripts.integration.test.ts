@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { mkdir, readlink, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readlink, stat, writeFile } from 'node:fs/promises';
 import { type } from 'node:os';
 import { join } from 'node:path';
 
@@ -106,6 +106,31 @@ describe.skipIf(!hasPosixShell)('WSL install scripts against a real shell', () =
     // Bytes live under their version, so the upgrade replaced neither the old
     // install nor anything at the slot root.
     expect(await Bun.file(slotPath(home, '1.2.3', 'mangostudio-runtime')).exists()).toBe(true);
+  });
+
+  // `external-agents` is where a serving runtime runs its agent probes; `1.0.9` is a push that was
+  // cut off before it published.
+  it('prunes old and unfinished versions, and keeps folders that are not versions', async () => {
+    const home = distroHome();
+    await Bun.write(slotPath(home, 'external-agents', 'probe', 'state'), 'in use');
+    await Bun.write(slotPath(home, '1.0.9', 'mangostudio-runtime.incoming'), 'half');
+    for (const version of ['1.2.3', '1.2.4', '1.2.5']) {
+      const run = await runScript(home, INSTALL_BINARY_SCRIPT, {
+        stdin: new TextEncoder().encode('runtime'),
+        args: [version],
+      });
+      expect(run.exitCode).toBe(0);
+    }
+
+    expect((await readdir(slotPath(home))).sort()).toEqual([
+      '1.2.4',
+      '1.2.5',
+      'current',
+      'external-agents',
+    ]);
+    expect(await Bun.file(slotPath(home, 'external-agents', 'probe', 'state')).text()).toBe(
+      'in use'
+    );
   });
 
   it('leaves nothing staged behind under the version directory', async () => {

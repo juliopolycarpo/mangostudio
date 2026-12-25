@@ -65,8 +65,10 @@ function installScript(slot: RuntimeSlot, stage: string): string {
   const slotDir = runtimeSlotShellPath(slot);
 
   // Capture the previous `current` target before the swap so prune can keep it.
-  // `$1` is the version being published; everything else under the slot that
-  // looks like a version directory is dropped — current + previous only.
+  // `$1` is the version being published; every other version directory under the
+  // slot is dropped — current + previous only. A version directory is one that
+  // holds a runtime, or the stage of a push that was cut off: a serving runtime
+  // keeps others here, such as `external-agents` (`prune_slot_versions` in Rust).
   // Skip symlinks (`current`) so we never follow them into the live version.
   // Compare with path prefixes so a version string that happens to contain `/`
   // still keeps the directories mkdir created for it.
@@ -83,6 +85,7 @@ function installScript(slot: RuntimeSlot, stage: string): string {
     `for d in ${slotDir}/*; do ` +
     '[ -d "$d" ] || continue; ' +
     '[ -L "$d" ] && continue; ' +
+    `[ -e "$d/${RUNTIME_BINARY_BASENAME}" ] || [ -e "$d/${RUNTIME_BINARY_BASENAME}.incoming" ] || continue; ` +
     'case "$keep" in "$d"|"$d"/*) continue ;; esac; ' +
     'if [ -n "$prev" ]; then case "$keep_prev" in "$d"|"$d"/*) continue ;; esac; fi; ' +
     'rm -rf "$d"; ' +
