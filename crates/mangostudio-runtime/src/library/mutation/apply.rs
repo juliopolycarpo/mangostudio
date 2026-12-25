@@ -6,7 +6,8 @@
 //! first failure — including an interruption (cancellation or withdrawn
 //! consent) observed at the boundary *between* operations — and rolls back
 //! what it wrote, newest first. `partial` is true only when that rollback
-//! itself failed, and then the backup set is kept and named.
+//! itself failed, or when a failed swap could not put the previous content
+//! back, and then the backup set is kept and named.
 //!
 //! When every write landed but recording the manifest failed and the rollback
 //! succeeded, the result carries a `write-failed` row: without it,
@@ -139,6 +140,12 @@ enum OpError {
     Verification { message: String, observed: String },
     /// Anything else: `write-failed`.
     Failed(String),
+    /// `write-failed` as well: neither the new nor the previous content is in
+    /// place.
+    Stranded {
+        message: String,
+        write: Box<WriteResult>,
+    },
 }
 
 impl OpError {
@@ -146,14 +153,14 @@ impl OpError {
         match self {
             Self::Guard(_) => "guard-rejected",
             Self::Verification { .. } => "verification-failed",
-            Self::Failed(_) => "write-failed",
+            Self::Failed(_) | Self::Stranded { .. } => "write-failed",
         }
     }
 
     fn message(&self) -> String {
         match self {
             Self::Guard(message) | Self::Failed(message) => message.clone(),
-            Self::Verification { message, .. } => message.clone(),
+            Self::Verification { message, .. } | Self::Stranded { message, .. } => message.clone(),
         }
     }
 }
@@ -163,6 +170,7 @@ impl From<WriterError> for OpError {
         match error {
             WriterError::Policy(error) => Self::Guard(error.message),
             WriterError::Failed(message) => Self::Failed(message),
+            WriterError::Stranded { message, write } => Self::Stranded { message, write },
         }
     }
 }
@@ -172,6 +180,9 @@ impl From<WriterError> for OpError {
 struct OpFailure {
     error: OpError,
     uncompensated: Option<Box<BackupEntry>>,
+    /// The entry of a write whose place something else took. Rolling it back
+    /// would delete that, so only its backup is kept.
+    stranded: Option<Box<BackupEntry>>,
 }
 
 /// `executePropagationWrites`.
@@ -193,6 +204,7 @@ pub(crate) fn execute_apply(
     let mut written: Vec<BackupEntry> = Vec::new();
     let mut applied: Vec<Applied> = Vec::new();
     let mut failed: Vec<Failure> = Vec::new();
+    let mut stranded: Option<Box<BackupEntry>> = None;
     // Before the first write: a link made during the apply is one that undo has
     // to notice.
     let shared_with = shared_with(operations, context.env);
@@ -202,6 +214,7 @@ pub(crate) fn execute_apply(
             Some(interrupt) => Err(OpFailure {
                 error: OpError::Failed(interrupt.message().to_string()),
                 uncompensated: None,
+                stranded: None,
             }),
             None => execute_operation(operation, &backup_id, environment_id, context),
         };
@@ -212,6 +225,7 @@ pub(crate) fn execute_apply(
             }
             Err(failure) => {
                 written.extend(failure.uncompensated.map(|entry| *entry));
+                stranded = failure.stranded;
                 failed.push(describe(operation, environment_id, &failure.error));
                 break;
             }
@@ -220,8 +234,13 @@ pub(crate) fn execute_apply(
 
     if !failed.is_empty() {
         if rollback(&written, context.store) {
+            written.clear();
+            applied.clear();
+        }
+        written.extend(stranded.map(|entry| *entry));
+        if written.is_empty() {
             let _ = context.store.discard_set(&backup_id);
-            return ApplyResult::settled(Vec::new(), failed);
+            return ApplyResult::settled(applied, failed);
         }
         if let Err(message) = persist(&backup_id, &written, shared_with, context) {
             failed.push(manifest_failure(
@@ -329,6 +348,13 @@ fn execute_operation(
     context: &ApplyContext<'_>,
 ) -> Result<(BackupEntry, Applied), OpFailure> {
     let fail = |error: OpError| OpFailure {
+        // No hash: what is there now is not this write, so undo spares it.
+        stranded: match &error {
+            OpError::Stranded { write, .. } => {
+                Some(Box::new(entry_from(operation, write, String::new())))
+            }
+            _ => None,
+        },
         error,
         uncompensated: None,
     };
@@ -363,6 +389,7 @@ fn execute_operation(
             Err(OpFailure {
                 error,
                 uncompensated: (!rolled_back).then(|| Box::new(entry)),
+                stranded: None,
             })
         }
     }

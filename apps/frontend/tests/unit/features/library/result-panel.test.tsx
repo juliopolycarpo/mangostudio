@@ -116,6 +116,9 @@ describe('ResultPanel', () => {
     expect(screen.getByTestId('failed-row')).toHaveTextContent(
       en.library.failureReason['write-failed']
     );
+    // The machine names what it could not put back, such as the folder that
+    // still holds the previous copy.
+    expect(screen.getByTestId('failed-row')).toHaveTextContent('EACCES');
   });
 
   it('says nothing was written when a failure rolled back cleanly', () => {

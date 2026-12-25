@@ -1242,3 +1242,78 @@ fn replacing_a_skill_with_a_read_only_folder_leaves_nothing_beside_it() {
     assert_eq!(names, ["gh"], "expected only the new skill");
     assert_eq!(purged, Ok(true), "expected its backup to be deletable");
 }
+
+/// Another program recreates the skill folder between the two renames of a
+/// swap, so neither the new copy nor the old one can take its place.
+#[test]
+fn a_swap_that_cannot_be_undone_keeps_the_backup_and_names_the_old_folder() {
+    let home = Home::new("apply-swap-stranded");
+    let destination = home.skill(&skills(&home, "gh"), "mine");
+    let first = home.path(&[".claude", "skills", "first"]);
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let moves = AtomicUsize::new(0);
+    let taken = destination.clone();
+    home.fs.before(
+        FsOp::Rename,
+        &format!("skills{}gh", std::path::MAIN_SEPARATOR),
+        move |_| {
+            if moves.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::fs::create_dir(&taken).unwrap();
+                std::fs::write(taken.join("SKILL.md"), "from another program").unwrap();
+            }
+        },
+    );
+    let operation = |slug: &str| {
+        let mut operation = skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        );
+        operation.slug = slug.into();
+        operation
+    };
+    let result = run(&home, &[operation("first"), operation("gh")]);
+
+    let previous = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().ends_with(".previous"))
+        .expect("expected the old skill to be in a .previous folder");
+    assert!(
+        result.partial && result.applied.is_empty(),
+        "expected a partial result without copies | received {result:?}"
+    );
+    assert!(
+        result.failed[0]
+            .message
+            .contains(previous.to_str().unwrap()),
+        "expected the message to name {previous:?} | received {:?}",
+        result.failed[0].message
+    );
+    assert!(!first.exists(), "the copy that did land is rolled back");
+    let theirs = || std::fs::read_to_string(destination.join("SKILL.md")).unwrap();
+    assert_eq!(theirs(), "from another program");
+
+    let backup_id = result.backup_id.expect("expected the backup to be kept");
+    assert_eq!(
+        home.manifest(&backup_id)["entries"]
+            .as_array()
+            .map(Vec::len),
+        Some(1),
+        "only the stranded skill is left to restore"
+    );
+    let spared = undo(&home, &backup_id);
+    assert_eq!(
+        spared.skipped.first().map(|skipped| skipped.reason),
+        Some("changed-since-apply"),
+        "received {spared:?}"
+    );
+    assert_eq!(theirs(), "from another program");
+    std::fs::remove_dir_all(&destination).unwrap();
+    let restored = undo(&home, &backup_id);
+    assert_eq!(restored.restored.len(), 1, "received {restored:?}");
+    assert!(theirs().contains("mine"));
+}

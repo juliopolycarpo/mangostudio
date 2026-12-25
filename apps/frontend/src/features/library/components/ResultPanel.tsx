@@ -99,6 +99,9 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
               <span className="block text-fg-muted text-xs">
                 {environmentName(failure.environmentId)} — {l.failureReason[failure.reason]}
               </span>
+              {result.partial && (
+                <span className="block break-words text-fg-muted text-xs">{failure.message}</span>
+              )}
             </ResultRow>
           ))}
         </ResultSection>
