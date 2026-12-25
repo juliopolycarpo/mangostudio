@@ -16,7 +16,11 @@ import type {
 } from '../types';
 import { streamDeepSeekAgentTurn } from './agent-stream';
 import { createDeepSeekClient, validateDeepSeekApiKey } from './client';
-import { fetchDeepSeekModels, getDeepSeekFallbackModels } from './model-catalog';
+import {
+  fetchDeepSeekModels,
+  getDeepSeekFallbackModels,
+  toDeepSeekModelInfo,
+} from './model-catalog';
 import { normalizeDeepSeekBaseUrl } from './options';
 import { generateDeepSeekText, streamDeepSeekText } from './text-stream';
 
@@ -121,6 +125,7 @@ const deepSeekProvider: AIProvider = {
   },
 
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: toDeepSeekModelInfo,
 
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,

@@ -58,7 +58,7 @@ export function getGeminiFamily(modelId: string): GeminiFamily {
 
 /**
  * Reasoning-capable model families. Gemini has its own rule, {@link getGeminiFamily}.
- * Covers: o1/o3/o4-series, gpt-5+, Claude 3.5 Sonnet+, DeepSeek V4/R1/Reasoner.
+ * Covers: o1/o3/o4-series, gpt-5+, Claude 3.5 Sonnet+, DeepSeek Flash/V4/R1/Reasoner.
  * Version-gated families match the major version and up, so a new major release
  * (`gpt-6-*`, `claude-opus-5-*`) keeps its effort control without a code change.
  */
@@ -69,7 +69,7 @@ const REASONING_MODEL_PATTERNS: RegExp[] = [
   /^codex-/, // OpenAI Codex models (codex-mini-latest, ...)
   /^claude-3-[57]-sonnet/, // Anthropic Claude 3.5 / 3.7 Sonnet (extended thinking)
   /^claude-(?:sonnet|opus|haiku|fable|mythos)-(?:[4-9]|\d{2,})/, // Anthropic named families 4+
-  /^deepseek-v4/, // DeepSeek V4 thinking-capable models
+  /^deepseek-(?:flash|v4)/, // DeepSeek's unversioned Flash name and V4 models
   /^deepseek-r1/, // DeepSeek R1
   /^deepseek-reasoner/, // DeepSeek Reasoner
 ];

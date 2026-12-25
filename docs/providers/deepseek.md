@@ -20,7 +20,7 @@ DeepSeek uses **turn-local** continuation (no durable cursor):
 
 ## Reasoning / Thinking
 
-DeepSeek supports thinking modes via the `deepseek-reasoner` and `deepseek-v4-*` models.
+DeepSeek supports thinking modes via the `deepseek-flash` and `deepseek-v4-*` models.
 
 ### `reasoning_content` Lifecycle
 
@@ -57,7 +57,7 @@ DeepSeek [caches every request by itself](https://api-docs.deepseek.com/guides/k
 
 ## Tool Calling
 
-Tool calling is supported on `deepseek-v4-flash` and `deepseek-v4-pro` models only.
+Tool calling is supported on the `deepseek-flash` and `deepseek-v4-*` models only.
 
 - Tools are mapped to `ChatCompletionTool[]` format.
 - Tool definitions include `tool_choice: 'auto'` when tools are provided.
@@ -69,21 +69,20 @@ Tool calling is supported on `deepseek-v4-flash` and `deepseek-v4-pro` models on
 
 **Fallback** (when API is unreachable):
 
-- `deepseek-v4-flash`
+- `deepseek-flash`
 - `deepseek-v4-pro`
-- `deepseek-chat` (legacy)
-- `deepseek-reasoner` (legacy)
 
 Models are filtered to exclude embeddings, TTS, and whisper models.
 
 ### Model Capabilities
 
-| Model               | Tools | Reasoning | Prompt Caching |
-| ------------------- | ----- | --------- | -------------- |
-| `deepseek-v4-flash` | Yes   | Yes       | Yes            |
-| `deepseek-v4-pro`   | Yes   | Yes       | Yes            |
-| `deepseek-chat`     | No    | No        | Yes            |
-| `deepseek-reasoner` | No    | Yes       | Yes            |
+| Model               | Tools | Reasoning | Prompt Caching | Context   |
+| ------------------- | ----- | --------- | -------------- | --------- |
+| `deepseek-flash`    | Yes   | Yes       | Yes            | 1,048,576 |
+| `deepseek-v4-pro`   | Yes   | Yes       | Yes            | 1,048,576 |
+| `deepseek-v4-flash` | Yes   | Yes       | Yes            | 1,048,576 |
+
+DeepSeek [still accepts](https://api-docs.deepseek.com/quick_start/pricing) `deepseek-v4-flash` and serves it with the `deepseek-flash` model. It [announced](https://api-docs.deepseek.com/updates/) the end of `deepseek-chat` and `deepseek-reasoner` for 2026-07-24. A chat on one of them keeps it; when DeepSeek refuses the request, the error says to choose another model.
 
 ## Base URL Validation
 
@@ -98,4 +97,4 @@ Before any API call, the base URL is validated against private/loopback addresse
 | Prompt caching   | Native, automatic         | Depends on endpoint         |
 | Continuation     | Turn-local                | Turn-local                  |
 | Model catalog    | DeepSeek API              | Per-endpoint                |
-| Tool support     | v4 models only            | Depends on endpoint         |
+| Tool support     | Flash and v4 models only  | Depends on endpoint         |

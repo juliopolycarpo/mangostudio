@@ -226,6 +226,84 @@ describe('createUnifiedModelCatalogService.getUnifiedModelCatalog', () => {
   });
 });
 
+describe('an enabled model its provider no longer lists', () => {
+  const USER = 'user-retired-model';
+
+  function modelOf(provider: ModelInfo['provider'], modelId: string): ModelInfo {
+    return {
+      modelId,
+      displayName: modelId,
+      provider,
+      capabilities: { text: true, image: false, streaming: true },
+    };
+  }
+
+  /** Named fake: each provider lists `listed`, and each connector enables `enabled`. */
+  function createCatalog(
+    providers: Partial<Record<ModelInfo['provider'], { listed: string[]; enabled: string[] }>>
+  ) {
+    const types = Object.keys(providers) as ModelInfo['provider'][];
+    return createUnifiedModelCatalogService({
+      listProviders: () => types,
+      getProviderFn: (type) =>
+        ({
+          listModels: () =>
+            Promise.resolve((providers[type]?.listed ?? []).map((id) => modelOf(type, id))),
+          describeUnlistedModel: (id: string) => modelOf(type, id),
+        }) as unknown as AIProvider,
+      listAllSecretMetadataFn: () =>
+        Promise.resolve(
+          types.map((provider) => ({
+            provider,
+            enabledModels: JSON.stringify(providers[provider]?.enabled ?? []),
+          })) as unknown as SecretMetadataRow[]
+        ),
+    });
+  }
+
+  it('stays selectable, after the listed ones, and out of the discovered models', async () => {
+    const service = createCatalog({
+      deepseek: {
+        listed: ['deepseek-flash', 'deepseek-v4-pro'],
+        enabled: ['deepseek-chat', 'deepseek-flash'],
+      },
+    });
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    expect(catalog.textModels.map((m) => m.modelId)).toEqual(['deepseek-flash', 'deepseek-chat']);
+    expect(catalog.discoveredTextModels.map((m) => m.modelId)).toEqual([
+      'deepseek-flash',
+      'deepseek-v4-pro',
+    ]);
+    expect(service.getCachedModelMetadata(USER, 'deepseek-chat')?.providerType).toBe('deepseek');
+  });
+
+  it('keeps running on the provider it is enabled for when another one lists its name', async () => {
+    const service = createCatalog({
+      chatgpt: { listed: ['gpt-6.2-sol'], enabled: ['gpt-5.5'] },
+      openai: { listed: ['gpt-5.5', 'gpt-6.2-sol'], enabled: ['gpt-6.2-sol'] },
+    });
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    const owners = catalog.textModels.filter((m) => m.modelId === 'gpt-5.5');
+    expect(owners.map((m) => m.provider)).toEqual(['chatgpt']);
+    expect(service.getCachedModelMetadata(USER, 'gpt-5.5')?.providerType).toBe('chatgpt');
+  });
+
+  it('is not offered when its provider lists nothing, as after a rejected sign-in', async () => {
+    const service = createCatalog({
+      chatgpt: { listed: [], enabled: ['gpt-6.2-sol'] },
+      gemini: { listed: ['gemini-4-carbon'], enabled: ['gemini-4-carbon'] },
+    });
+
+    const catalog = await service.getUnifiedModelCatalog(USER);
+
+    expect(catalog.textModels.map((m) => m.modelId)).toEqual(['gemini-4-carbon']);
+  });
+});
+
 describe('unified catalog after a provider fails', () => {
   const HOUR_MS = 60 * 60 * 1000;
   const RETRY_MS = 30_000;

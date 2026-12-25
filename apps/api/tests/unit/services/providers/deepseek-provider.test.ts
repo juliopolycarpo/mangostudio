@@ -186,15 +186,27 @@ describe('DeepSeek provider foundation', () => {
     });
   });
 
+  it.each(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash-vision-exp'])(
+    'gives %s tools, reasoning and the 1M window',
+    (modelId) => {
+      expect(toDeepSeekModelInfo(modelId)).toMatchObject({
+        inputTokenLimit: 1_048_576,
+        capabilities: { reasoning: true, tools: true, reasoningWithTools: true },
+      });
+    }
+  );
+
   it('marks compatibility aliases with safe capabilities', () => {
     expect(toDeepSeekModelInfo('deepseek-reasoner')).toMatchObject({
       capabilities: { reasoning: true, tools: false, reasoningWithTools: false },
     });
+  });
+
+  // https://api-docs.deepseek.com/quick_start/pricing
+  it('falls back to the models DeepSeek names today', () => {
     expect(getDeepSeekFallbackModels().map((model) => model.modelId)).toEqual([
-      'deepseek-v4-flash',
+      'deepseek-flash',
       'deepseek-v4-pro',
-      'deepseek-chat',
-      'deepseek-reasoner',
     ]);
   });
 });

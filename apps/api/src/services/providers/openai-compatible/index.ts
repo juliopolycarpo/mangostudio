@@ -143,6 +143,29 @@ async function listEndpointModels(baseUrl: string, apiKey: string): Promise<Mode
   return models;
 }
 
+/** A model known by id only; which endpoint serves it is not, so neither is structured output. */
+function describeUnlistedCompatibleModel(modelId: string): ModelInfo {
+  const isImage = isImageModelId(modelId);
+  const reasoning = isReasoningModel(modelId);
+  return {
+    modelId,
+    displayName: modelId,
+    provider: 'openai-compatible',
+    capabilities: {
+      text: !isImage,
+      image: isImage,
+      streaming: !isImage,
+      reasoning,
+      tools: !isImage,
+      statefulContinuation: false,
+      promptCaching: false,
+      parallelToolCalls: !isImage,
+      reasoningWithTools: reasoning && !isImage,
+      structuredOutput: false,
+    },
+  };
+}
+
 const lifecycle = createProviderLifecycle<PreparedCompatibleRuntime>({
   provider: 'openai-compatible',
   loadPreparedRuntime,
@@ -179,6 +202,7 @@ const openAICompatibleProvider: AIProvider = {
 
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: describeUnlistedCompatibleModel,
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
   syncConfigFileConnectors: secretService.syncConfigFileConnectors,

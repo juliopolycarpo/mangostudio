@@ -18,7 +18,7 @@ import type {
 import { createGeminiClient } from './client';
 import { GEMINI_REFERENCE_IMAGE_TYPES, generateGeminiImage } from './image-generation';
 import { streamGeminiAgentTurn } from './interactions-stream';
-import { listModelsWithCache } from './model-catalog';
+import { listModelsWithCache, toGeminiModelInfo } from './model-catalog';
 import {
   getResolvedGeminiApiKey,
   syncGeminiConfigFileConnectors,
@@ -85,6 +85,8 @@ const geminiProvider: AIProvider = {
 
   listModels: listModelsWithCache,
   isModelListIncomplete: listModelsWithCache.isIncomplete,
+  describeUnlistedModel: (modelId) =>
+    toGeminiModelInfo({ name: modelId, supportedActions: ['generateContent'] }),
   invalidateModelCache: lifecycle.invalidateModelCache,
   invalidatePreparedRuntime: lifecycle.invalidatePreparedRuntime,
   syncConfigFileConnectors: syncGeminiConfigFileConnectors,

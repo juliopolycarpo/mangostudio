@@ -92,6 +92,7 @@ describe('isReasoningModel', () => {
     'gemini-4-carbon',
     'gemini-helium',
     'gemini-flash-latest',
+    'deepseek-flash',
     'deepseek-v4',
     'deepseek-r1',
     'deepseek-reasoner',

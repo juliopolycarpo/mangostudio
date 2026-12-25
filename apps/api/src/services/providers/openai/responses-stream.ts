@@ -5,6 +5,7 @@
 import type OpenAI from 'openai';
 
 import { OPENAI_IMAGE_TYPES } from '../core/attachment-content';
+import { explainUnknownModel } from '../core/model-not-offered';
 import { rejectCredentialFailures } from '../core/provider-credential-rejected';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
@@ -36,6 +37,9 @@ export async function* streamAgentTurnWithResponsesAPI(
   // error to refresh its token, so the rejection is raised here, per adapter.
   yield* rejectCredentialFailures(
     'openai',
-    streamAgentTurnWithResponses(client, req, OPENAI_RESPONSES_POLICY)
+    explainUnknownModel(
+      req.modelName,
+      streamAgentTurnWithResponses(client, req, OPENAI_RESPONSES_POLICY)
+    )
   );
 }

@@ -9,6 +9,7 @@ import {
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
+import { asModelNotOffered } from '../core/model-not-offered';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../types';
 
 interface OpenAIClientRuntimeLike {
@@ -45,7 +46,11 @@ export async function generateOpenAIImage(
         response_format: 'url',
       };
 
-  const response = await client.images.generate(params, { signal: req.signal });
+  const response = await client.images
+    .generate(params, { signal: req.signal })
+    .catch((error: unknown) => {
+      throw asModelNotOffered(req.modelName, error) ?? error;
+    });
 
   const data = response.data?.[0];
 

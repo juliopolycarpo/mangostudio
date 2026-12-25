@@ -18,6 +18,7 @@ import {
   serializeContinuationEnvelope,
 } from '../core/continuation-envelope';
 import { logProviderDegrade } from '../core/continuation-logger';
+import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import { buildGeminiInteractionsReplay } from '../core/replay-builder';
 import { toolDefsToGeminiInteractions } from '../core/tool-mapper';
@@ -270,12 +271,15 @@ export async function* streamGeminiAgentTurn(
       } catch (retryErr) {
         yield {
           type: 'turn_error',
-          error:
-            retryErr instanceof Error ? retryErr.message : 'Gemini retry after cursor loss failed',
+          error: describeProviderFailure(
+            req.modelName,
+            retryErr,
+            'Gemini retry after cursor loss failed'
+          ),
         };
       }
     } else {
-      yield { type: 'turn_error', error: errMsg };
+      yield { type: 'turn_error', error: describeProviderFailure(req.modelName, err, errMsg) };
     }
   }
 }

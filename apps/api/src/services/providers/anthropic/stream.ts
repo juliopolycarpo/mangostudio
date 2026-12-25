@@ -5,6 +5,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { describeProviderFailure } from '../core/model-not-offered';
 import { asCredentialRejection } from '../core/provider-credential-rejected';
 import type { AgentEvent, AgentTurnRequest } from '../types';
 import { buildCachedAnthropicRequest } from './cached-request';
@@ -99,7 +100,7 @@ export async function* streamAnthropicAgentTurn(
     if (rejection) throw rejection;
     yield {
       type: 'turn_error',
-      error: err instanceof Error ? err.message : 'Anthropic request failed',
+      error: describeProviderFailure(req.modelName, err, 'Anthropic request failed'),
     };
   }
 }

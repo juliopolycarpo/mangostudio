@@ -22,6 +22,7 @@ import {
   ChatGptBackendAuthError,
   fetchChatGptModelIds,
   listChatGptModels,
+  toChatGptModelInfo,
 } from '../../../../src/services/providers/chatgpt/model-catalog';
 import { parseResponsesLoopState } from '../../../../src/services/providers/core/responses-protocol/loop-state';
 import { resolveResponsesContextLimit } from '../../../../src/services/providers/core/responses-protocol/request-builder';
@@ -284,6 +285,9 @@ describe('chatgpt model catalog', () => {
     getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
     const models = await listChatGptModels(bundle);
     expect(models.map((m) => m.modelId)).toEqual([...CHATGPT_STATIC_MODEL_IDS]);
+    // https://learn.chatgpt.com/docs/models: retired for ChatGPT sign-in.
+    const retired = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'];
+    expect(models.filter((m) => retired.includes(m.modelId)).map((m) => m.modelId)).toEqual([]);
     expect(models[0]?.capabilities).toMatchObject({
       reasoning: true,
       tools: true,
@@ -306,14 +310,12 @@ describe('chatgpt attachments', () => {
   };
 
   async function sentUserContent(modelName: string): Promise<unknown> {
-    getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
-    const models = await listChatGptModels(makeTokenBundle());
     const calls: CapturedCall[] = [];
     const request = agentRequest({
       modelName,
       prompt: 'What is this?',
       attachments: [PNG],
-      modelCapabilities: models.find((model) => model.modelId === modelName)?.capabilities,
+      modelCapabilities: toChatGptModelInfo(modelName).capabilities,
     });
     const events = streamAgentTurnWithResponses(
       fakeClient([FUNCTION_CALL_STREAM], calls),
@@ -326,7 +328,7 @@ describe('chatgpt attachments', () => {
   }
 
   it('sends an image to a model the catalog lists with image input', async () => {
-    expect(await sentUserContent('gpt-5.5')).toEqual([
+    expect(await sentUserContent('gpt-6.2-sol')).toEqual([
       { type: 'input_text', text: 'What is this?' },
       { type: 'input_image', image_url: 'data:image/png;base64,AQID' },
     ]);
@@ -349,10 +351,15 @@ describe('chatgpt context limit', () => {
     const models = await listChatGptModels(makeTokenBundle());
     const limits = Object.fromEntries(models.map((m) => [m.modelId, m.inputTokenLimit]));
     expect(limits).toEqual({
-      'gpt-5.5': 272_000,
-      'gpt-5.4': 272_000,
-      'gpt-5.4-mini': 272_000,
-      'gpt-5.3-codex-spark': 128_000,
+      'gpt-6.3-astra': 272_000,
+      'gpt-6.2-sol': 500_000,
+      'gpt-6.2-astra': 272_000,
+      'gpt-6.1-terra': 500_000,
+      'gpt-6.1-sol': 500_000,
+      'gpt-6-astra': 272_000,
+      'gpt-6-sol': 272_000,
+      'gpt-6-luna': 272_000,
+      'gpt-5.6-luna': 272_000,
     });
   });
 
@@ -492,6 +499,25 @@ describe('chatgpt provider — 401 refresh/retry policy', () => {
     expect(state.requests[0]?.authorization).toBe('Bearer stale-access-token');
     expect(state.requests[1]?.authorization).toBe('Bearer rotated-access-token');
     expect(state.requests[1]?.accountId).toBe(rotated.accountId);
+  });
+
+  it('names a retired model and what to do when the backend refuses it', async () => {
+    const bundle = makeTokenBundle({ accessToken: 'current-access-token' });
+    installTokenService({ fresh: bundle, rotated: bundle });
+    const refusal = "The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account.";
+    state.behavior = () => Response.json({ detail: refusal }, { status: 400 });
+
+    const turn = chatGptProvider.generateAgentTurnStream(
+      agentRequest({ modelName: 'gpt-5.4', prompt: 'Hi' })
+    );
+    const failure = await (async () => {
+      for await (const _event of turn) void _event;
+      return 'the turn did not fail';
+    })().catch((error: Error) => error.message);
+
+    expect(failure).toContain('The model "gpt-5.4" is not available');
+    expect(failure).toContain('Choose another model');
+    expect(failure).toContain(refusal);
   });
 
   it('surfaces ChatGptReauthRequiredError when the retry is rejected too', async () => {

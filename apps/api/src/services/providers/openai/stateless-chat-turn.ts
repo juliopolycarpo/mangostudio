@@ -48,6 +48,7 @@ export async function* streamStatelessChatTurn(turn: StatelessChatTurn): AsyncIt
 
   yield* streamChatCompletionsAgentTurnLoop({
     provider,
+    modelName: req.modelName,
     signal: req.signal,
     openStream: () =>
       client.chat.completions.create(

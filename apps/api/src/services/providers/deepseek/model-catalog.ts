@@ -11,12 +11,11 @@ import { normalizeDeepSeekBaseUrl } from './options';
 const MODELS_REQUEST_TIMEOUT_MS = 5_000;
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
-const DEEPSEEK_FALLBACK_MODELS = [
-  'deepseek-v4-flash',
-  'deepseek-v4-pro',
-  'deepseek-chat',
-  'deepseek-reasoner',
-] as const;
+/**
+ * Models offered when the vendor's list cannot be read, so each must still be
+ * served: https://api-docs.deepseek.com/quick_start/pricing
+ */
+const DEEPSEEK_FALLBACK_MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
 
 interface DeepSeekModelListResponse {
   data?: Array<{ id?: string }>;
@@ -26,14 +25,18 @@ function isTextModel(modelId: string): boolean {
   return !modelId.includes('embedding') && !modelId.includes('tts') && !modelId.includes('whisper');
 }
 
+/**
+ * `deepseek-flash` and the V4 names. The V4 Flash names, `deepseek-v4-flash` and
+ * `deepseek-v4-flash-vision-exp`, are still accepted and served by the same model.
+ */
 function hasToolSupport(modelId: string): boolean {
-  return modelId === 'deepseek-v4-flash' || modelId === 'deepseek-v4-pro';
+  return /^deepseek-(?:flash|v4)/.test(modelId);
 }
 
 export function toDeepSeekModelInfo(modelId: string): ModelInfo {
   const text = isTextModel(modelId);
   const reasoning = isReasoningModel(modelId);
-  const v4Tools = hasToolSupport(modelId);
+  const tools = hasToolSupport(modelId);
 
   return {
     modelId,
@@ -45,11 +48,11 @@ export function toDeepSeekModelInfo(modelId: string): ModelInfo {
       image: false,
       streaming: text,
       reasoning,
-      tools: v4Tools,
+      tools,
       statefulContinuation: false,
       promptCaching: true,
       parallelToolCalls: false,
-      reasoningWithTools: reasoning && v4Tools,
+      reasoningWithTools: reasoning && tools,
       structuredOutput: text,
       imageInput: acceptsDeepSeekImages(modelId),
     },
