@@ -205,6 +205,17 @@ describe('transactional SQLite migrations', () => {
   });
 });
 
+/** `migrate` reports success over a file that `index.ts` does not name: it never sees it. */
+it('registers every migration file in migrations/index.ts', () => {
+  const files = [
+    ...new Bun.Glob('[0-9]*.ts').scanSync(join(import.meta.dir, '../../../src/db/migrations')),
+  ];
+  expect(
+    Object.keys(allMigrations).sort(),
+    'expected migrations/index.ts to import and list each file of its folder under the file name'
+  ).toEqual(files.map((file) => file.replace(/\.ts$/, '')).sort());
+});
+
 describe('migration sources inside the batch transaction', () => {
   it('import nothing that could open a second connection to the hub database', async () => {
     const migrationsDirectory = join(import.meta.dir, '../../../src/db/migrations');

@@ -35,13 +35,15 @@ const INJECTED_VERSION_VARIABLE: &str = "MANGOSTUDIO_TEST_INJECTED_VERSION";
 
 /// Where cargo built the fixture, or a failure saying how to build it.
 fn fixture_path() -> PathBuf {
-    let Some(path) = option_env!("CARGO_BIN_EXE_injected-version-runtime") else {
-        panic!(
-            "expected the injected-version fixture binary | received: not built; pass `--features \
-             injected-version-fixture` (every lane passes `--all-features`)"
-        );
-    };
-    PathBuf::from(path)
+    // Cargo names the path even when the feature is off and nothing was built there.
+    let path = PathBuf::from(env!("CARGO_BIN_EXE_injected-version-runtime"));
+    assert!(
+        path.is_file(),
+        "expected the injected-version fixture binary at {} | received: not built; pass \
+         `--features injected-version-fixture` (every lane passes `--all-features`)",
+        path.display()
+    );
+    path
 }
 
 /// A fresh `MANGO_HOME` for `name`.
