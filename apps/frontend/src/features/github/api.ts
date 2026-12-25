@@ -12,6 +12,7 @@ import type {
   GithubCreatePrResponse,
   GithubPrActionBody,
   GithubPrActionResponse,
+  GithubPrCheckoutBody,
 } from '@mangostudio/shared/github';
 
 import { client } from '@/lib/api-client';
@@ -47,7 +48,7 @@ export function markPullRequestReady(body: GithubPrActionBody): Promise<GithubPr
  * @example
  * await checkoutPullRequest({ chatId, number: 942 });
  */
-export function checkoutPullRequest(body: GithubPrActionBody): Promise<GithubPrActionResponse> {
+export function checkoutPullRequest(body: GithubPrCheckoutBody): Promise<GithubPrActionResponse> {
   return unwrapApi(client.api.github.pr.checkout.post(body));
 }
 

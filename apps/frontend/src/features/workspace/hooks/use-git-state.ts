@@ -1,5 +1,7 @@
 import {
   type AddWorktreeBody,
+  type CheckoutRemoteBranchBody,
+  type CreateBranchBody,
   type DiscardPathsBody,
   type GenerateCommitMessageResponse,
   type GitBranchesResponse,
@@ -13,6 +15,7 @@ import {
   type GitWorktreeListResponse,
   type RemoveWorktreeBody,
   type StashListResponse,
+  type SwitchBranchBody,
 } from '@mangostudio/shared/git';
 import {
   GIT_SCOPES,
@@ -645,14 +648,14 @@ export function useGitBranches(chatId: string) {
 }
 
 export function useSwitchBranch(chatId: string) {
-  return useGitWrite(chatId, 'switchBranch', (name: string) =>
-    unwrapApi(client.api.git.branches.switch.post({ chatId, name }))
+  return useGitWrite(chatId, 'switchBranch', (input: Omit<SwitchBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches.switch.post({ chatId, ...input }))
   );
 }
 
 export function useCreateBranch(chatId: string) {
-  return useGitWrite(chatId, 'createBranch', (name: string) =>
-    unwrapApi(client.api.git.branches.post({ chatId, name }))
+  return useGitWrite(chatId, 'createBranch', (input: Omit<CreateBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches.post({ chatId, ...input }))
   );
 }
 
@@ -669,13 +672,8 @@ export function useRenameBranch(chatId: string) {
 }
 
 export function useCheckoutRemoteBranch(chatId: string) {
-  return useGitWrite(chatId, 'checkoutRemote', (remoteRef: string) =>
-    unwrapApi(
-      client.api.git.branches['checkout-remote'].post({
-        chatId,
-        remoteRef,
-      })
-    )
+  return useGitWrite(chatId, 'checkoutRemote', (input: Omit<CheckoutRemoteBranchBody, 'chatId'>) =>
+    unwrapApi(client.api.git.branches['checkout-remote'].post({ chatId, ...input }))
   );
 }
 

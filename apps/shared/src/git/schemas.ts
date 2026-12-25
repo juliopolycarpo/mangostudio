@@ -149,6 +149,13 @@ const CommitTitleSchema = Type.String({
 /** The full object name Git prints for `%H`: SHA-1 or SHA-256, never abbreviated. */
 const GitFullHashSchema = Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' });
 
+/**
+ * The detached commit the user agreed to leave behind without a branch, as the
+ * `DETACHED_COMMITS` refusal reports it in `details.tip`. Refused again when
+ * HEAD has moved to another such commit.
+ */
+export const GitAbandonCommitSchema = Type.Optional(GitFullHashSchema);
+
 export const CommitBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   title: CommitTitleSchema,
@@ -233,16 +240,20 @@ export const GitBranchesResponseSchema = Type.Object({
 export const SwitchBranchBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   name: GitBranchNameSchema,
+  abandonCommit: GitAbandonCommitSchema,
 });
 
 export const CheckoutRemoteBranchBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   remoteRef: Type.String({ minLength: 1, maxLength: 512 }),
+  abandonCommit: GitAbandonCommitSchema,
 });
 
 export const CreateBranchBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   name: GitBranchNameSchema,
+  /** Creates the branch at this commit and stays where HEAD is, instead of switching to it. */
+  at: Type.Optional(GitFullHashSchema),
 });
 
 export const DeleteBranchBodySchema = Type.Object({
@@ -418,6 +429,7 @@ export const RemoveWorktreeBodySchema = Type.Object({
   /** The entry's `head` as the client lists it; refused when the worktree has moved. */
   head: Type.Union([GitFullHashSchema, Type.Null()]),
   force: Type.Optional(Type.Boolean()),
+  abandonCommit: GitAbandonCommitSchema,
 });
 
 export type GitFileStatus = Static<typeof GitFileStatusSchema>;

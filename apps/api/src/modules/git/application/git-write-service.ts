@@ -1,8 +1,10 @@
 import type { GitSettings } from '@mangostudio/shared/app-settings';
 import { ERROR_CODES, type ErrorCode } from '@mangostudio/shared/errors';
 import type {
+  CheckoutRemoteBranchBody,
   CommitBody,
   CommitResponse,
+  CreateBranchBody,
   DeleteBranchBody,
   DiscardPathsBody,
   GitBranchesResponse,
@@ -18,6 +20,7 @@ import type {
   StashListResponse,
   StashPopBody,
   StashSaveBody,
+  SwitchBranchBody,
   UnstagePathsBody,
 } from '@mangostudio/shared/git';
 import type { GitWriteOperation } from '@mangostudio/shared/realtime';
@@ -134,6 +137,63 @@ async function readHeadHash(repo: LockedRepo): Promise<string | undefined> {
     if (error instanceof GitCliError && error.exitCode === 128) return undefined;
     throw error;
   }
+}
+
+/**
+ * Refuses to leave `commit` behind when no branch, remote branch or tag has it:
+ * the reflog that still names it is the leaving worktree's own, so Git deletes
+ * the commit sooner or later. Git itself only prints a warning and goes on.
+ * `abandonCommit` is the commit the user agreed to lose.
+ */
+export async function refuseToLoseCommit(
+  git: LockedRepo['git'],
+  commit: string,
+  abandonCommit: string | undefined
+): Promise<void> {
+  if (commit === abandonCommit) return;
+  const holder = await git([
+    'for-each-ref',
+    '--count=1',
+    '--format=%(refname)',
+    '--contains',
+    commit,
+    'refs/heads',
+    'refs/remotes',
+    'refs/tags',
+  ]);
+  if (holder.stdout.trim()) return;
+  throw new GitWriteError(
+    `No branch or tag has the commits up to ${commit}. Create a branch there to keep them.`,
+    409,
+    ERROR_CODES.DETACHED_COMMITS,
+    { tip: commit }
+  );
+}
+
+/** {@link refuseToLoseCommit} for the commit a detached HEAD is about to move away from. */
+async function refuseToLoseHead(
+  git: LockedRepo['git'],
+  abandonCommit: string | undefined
+): Promise<void> {
+  const onBranch = await git(['symbolic-ref', '--quiet', 'HEAD'], { acceptedExitCodes: [1] });
+  if (onBranch.exitCode === 0) return;
+  const head = await git(['rev-parse', '--verify', 'HEAD']);
+  await refuseToLoseCommit(git, head.stdout.trim(), abandonCommit);
+}
+
+/**
+ * The check every switch here runs, for a checkout another tool makes
+ * (`gh pr checkout`). Call it under the repository's lock, right before.
+ *
+ * @example
+ * await refuseToLoseDetachedHead(root, selection, body.abandonCommit);
+ */
+export async function refuseToLoseDetachedHead(
+  root: string,
+  selection: GitRuntimeSelection,
+  abandonCommit: string | undefined
+): Promise<void> {
+  await refuseToLoseHead(bindRepo(root, root, selection).git, abandonCommit);
 }
 
 function mapCommitFailure(error: unknown, operation: string): never {
@@ -712,7 +772,7 @@ async function readBranches(
 
 export function switchBranch(
   workdir: string,
-  name: string,
+  input: Pick<SwitchBranchBody, 'name' | 'abandonCommit'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
@@ -722,8 +782,9 @@ export function switchBranch(
     signal,
     { label: 'Switching branches', publishes: 'switchBranch' },
     async (repo) => {
+      await refuseToLoseHead(repo.git, input.abandonCommit);
       try {
-        await repo.git(['switch', '--', name]);
+        await repo.git(['switch', '--', input.name]);
       } catch (error) {
         mapBranchSwitchFailure(error);
       }
@@ -738,7 +799,7 @@ export function switchBranch(
  */
 export function checkoutRemoteBranch(
   workdir: string,
-  remoteRef: string,
+  { remoteRef, abandonCommit }: Pick<CheckoutRemoteBranchBody, 'remoteRef' | 'abandonCommit'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
@@ -769,6 +830,7 @@ export function checkoutRemoteBranch(
         );
       }
 
+      await refuseToLoseHead(repo.git, abandonCommit);
       try {
         if (await hasLocalBranch(repo, localName)) {
           await repo.git(['switch', '--', localName]);
@@ -790,9 +852,10 @@ async function hasLocalBranch(repo: LockedRepo, name: string): Promise<boolean> 
   return result.exitCode === 0;
 }
 
+/** Creates a branch and switches to it, or with `at` only creates it on that commit. */
 export function createBranch(
   workdir: string,
-  name: string,
+  { name, at }: Pick<CreateBranchBody, 'name' | 'at'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitRepoState> {
@@ -803,7 +866,7 @@ export function createBranch(
     { label: 'Creating branch', publishes: 'createBranch' },
     async (repo) => {
       await repo.git(['check-ref-format', '--branch', name]);
-      await repo.git(['switch', '-c', name]);
+      await repo.git(at ? ['branch', '--', name, at] : ['switch', '-c', name]);
       return await repo.state();
     }
   );

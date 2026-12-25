@@ -23,6 +23,7 @@ import {
   GIT_MUTATION_TIMEOUT_MS,
   GitWriteError,
   mapWriteFailure,
+  refuseToLoseCommit,
   requireRepoRoot,
 } from './git-write-service';
 import {
@@ -113,9 +114,10 @@ export function addWorktree(
  * from the very list built here, so a row the panel offers to delete is one the
  * guard lets through for those reasons.
  *
- * The worktree must still be on the commit the client listed (`head`): commits
- * made on a detached HEAD since then have no branch, so removing the worktree
- * would lose them. Git has no removal that checks this itself, so a commit made
+ * The worktree must still be on the commit the client listed (`head`), and a
+ * detached one is removed only when a branch, remote branch or tag has that
+ * commit or `abandonCommit` names it: the only reflog that knows the commit goes
+ * with the worktree. Git has no removal that checks this itself, so a commit made
  * in the milliseconds before the removal is not seen.
  *
  * There is another window this does not close: a chat can be pointed at the worktree
@@ -134,7 +136,7 @@ export function addWorktree(
  */
 export function removeWorktree(
   workdir: string,
-  input: Pick<RemoveWorktreeBody, 'path' | 'head' | 'force'>,
+  input: Pick<RemoveWorktreeBody, 'path' | 'head' | 'force' | 'abandonCommit'>,
   invalidationTarget: GitInvalidationTarget,
   signal: AbortSignal | undefined,
   otherChatWorkdirs: OtherChatWorkdirs
@@ -167,6 +169,13 @@ export function removeWorktree(
           `The worktree is at ${worktree.head ?? 'no commit'}, expected ${input.head ?? 'no commit'}.`,
           409,
           ERROR_CODES.WORKTREE_CHANGED
+        );
+      }
+      if (worktree.isDetached && worktree.head) {
+        await refuseToLoseCommit(
+          (args) => runGit(args, { cwd: root, timeoutMs: GIT_MUTATION_TIMEOUT_MS, ...selection }),
+          worktree.head,
+          input.abandonCommit
         );
       }
       // Git's own canonical path goes on the command line, not the caller's

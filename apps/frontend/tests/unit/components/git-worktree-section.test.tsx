@@ -17,6 +17,7 @@ const hooks = {
   add: jest.fn(),
   addPending: false,
   remove: jest.fn(),
+  createBranch: jest.fn(),
   removePending: false,
 };
 
@@ -30,6 +31,7 @@ void mock.module('../../../src/features/workspace/hooks/use-git-state', () => ({
   }),
   useAddWorktree: () => ({ mutateAsync: hooks.add, isPending: hooks.addPending }),
   useRemoveWorktree: () => ({ mutateAsync: hooks.remove, isPending: hooks.removePending }),
+  useCreateBranch: () => ({ mutateAsync: hooks.createBranch, isPending: false }),
 }));
 
 // Below the mock, never as a static import: those are evaluated first and the
@@ -67,6 +69,7 @@ beforeEach(() => {
   hooks.refetch.mockReset();
   hooks.add.mockReset();
   hooks.remove.mockReset();
+  hooks.createBranch.mockReset();
 });
 
 function renderSection() {
@@ -292,6 +295,60 @@ describe('WorktreeSection', () => {
 
     expect(await screen.findByText(labels.changedError)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: labels.removeConfirm })).not.toBeInTheDocument();
+  });
+
+  describe('when the removal would lose commits that no branch has', () => {
+    const TIP = 'e'.repeat(40);
+    const detached = worktree('/work/detached', { branch: null, head: TIP, isDetached: true });
+
+    async function removeDetached() {
+      const user = userEvent.setup();
+      hooks.data = { worktrees: [mainWorktree, detached] };
+      hooks.remove
+        .mockRejectedValueOnce(
+          new ApiError({ error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip: TIP } })
+        )
+        .mockResolvedValueOnce({ worktrees: [mainWorktree] });
+      renderSection();
+      await user.click(
+        screen.getByRole('button', { name: labels.removeLabel.replace('{path}', '/work/detached') })
+      );
+      expect(screen.getByText(labels.removeDetachedHint)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: labels.removeConfirm }));
+      const dialog = await screen.findByRole('dialog', { name: en.git.keepCommits.title });
+      expect(dialog).toHaveTextContent('eeeeeee');
+      return user;
+    }
+
+    it('creates a branch at the commit and then removes the worktree', async () => {
+      const user = await removeDetached();
+
+      await user.type(screen.getByLabelText(en.git.keepCommits.nameLabel), 'rescue');
+      await user.click(screen.getByRole('button', { name: en.git.keepCommits.create }));
+
+      expect(await screen.findByText(labels.removed)).toBeInTheDocument();
+      expect(hooks.createBranch).toHaveBeenCalledWith({ name: 'rescue', at: TIP });
+      expect(hooks.remove).toHaveBeenLastCalledWith({
+        path: '/work/detached',
+        head: TIP,
+        force: false,
+      });
+    });
+
+    it('removes it without a branch only when asked to', async () => {
+      const user = await removeDetached();
+
+      await user.click(screen.getByRole('button', { name: en.git.keepCommits.abandon }));
+
+      expect(await screen.findByText(labels.removed)).toBeInTheDocument();
+      expect(hooks.createBranch).not.toHaveBeenCalled();
+      expect(hooks.remove).toHaveBeenLastCalledWith({
+        path: '/work/detached',
+        head: TIP,
+        force: false,
+        abandonCommit: TIP,
+      });
+    });
   });
 
   // The Repository panel's header has the one refresh, and it refetches this

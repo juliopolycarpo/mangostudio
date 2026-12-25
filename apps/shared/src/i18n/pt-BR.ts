@@ -1830,6 +1830,16 @@ export const messages = {
       deleteChanged:
         'Nada foi excluído: {branch} mudou depois da confirmação. Exclua de novo para ver onde ela está agora.',
     },
+    keepCommits: {
+      title: 'Estes commits não estão em nenhuma branch',
+      hint: 'O HEAD está destacado, e nenhuma branch ou tag tem os commits até este. Se você continuar sem uma branch, não poderá mais chegar a eles por aqui, e o Git os exclui com o tempo.',
+      nameLabel: 'Nome da branch que os mantém',
+      create: 'Criar branch e continuar',
+      created: 'Branch {branch} criada para manter os commits.',
+      createFailed: 'Não foi possível criar a branch.',
+      abandon: 'Continuar sem uma branch',
+      cancel: 'Cancelar',
+    },
     remote: {
       fetch: 'Buscar',
       pull: 'Baixar {count} commits',
@@ -2037,6 +2047,8 @@ export const messages = {
       removeTitle: 'Remover esta worktree?',
       removeHint:
         'Exclui o diretório de trabalho do disco. A branch e seus commits permanecem no repositório.',
+      removeDetachedHint:
+        'Exclui o diretório de trabalho do disco. Se ela tiver commits que nenhuma branch ou tag tem, você será consultado antes.',
       removeConfirm: 'Remover worktree',
       removeCancel: 'Manter worktree',
       removed: 'Worktree removida.',

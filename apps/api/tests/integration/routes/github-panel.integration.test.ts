@@ -180,6 +180,7 @@ function createPanelPlugin(
         // itself is `git-write-service.test.ts`'s job, not this file's.
         requireRepoRoot: () => Promise.resolve('/remote/repo'),
         withRepoMutationLock: (_selection, _root, mutation) => mutation(),
+        refuseToLoseDetachedHead: () => Promise.resolve(),
       }),
     }),
   };

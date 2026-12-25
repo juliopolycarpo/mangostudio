@@ -75,6 +75,7 @@ const noopRepoRootDeps = {
     _root: string,
     mutation: () => Promise<T>
   ) => mutation(),
+  refuseToLoseDetachedHead: () => Promise.resolve(),
 };
 
 function createService(client: FakeGithubCli, published: Published[] = []) {
@@ -398,6 +399,7 @@ describe('GitHub write service', () => {
         lockCalls.push({ environmentId: selection.environmentId, root });
         return mutation();
       },
+      refuseToLoseDetachedHead: () => Promise.resolve(),
     });
 
     await writes.checkoutPullRequest(REQUEST, { chatId: 'chat-1', number: 7 });

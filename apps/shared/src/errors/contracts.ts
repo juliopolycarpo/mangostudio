@@ -57,6 +57,11 @@ export const ERROR_CODES = {
   BRANCH_CHANGED: 'BRANCH_CHANGED',
   /** A worktree removal names a commit that worktree no longer has checked out. */
   WORKTREE_CHANGED: 'WORKTREE_CHANGED',
+  /**
+   * The step would leave a detached HEAD whose commits no branch, remote branch
+   * or tag has. `details.tip` is the commit to name in `abandonCommit` to go on.
+   */
+  DETACHED_COMMITS: 'DETACHED_COMMITS',
   AUTH_REQUIRED: 'AUTH_REQUIRED',
   NON_FAST_FORWARD: 'NON_FAST_FORWARD',
   /** On a refused push, `details.tip` is the remote commit a forced push has to name. */

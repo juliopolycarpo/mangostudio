@@ -102,7 +102,86 @@ describe('GitPanel', () => {
       message: 'Before switching to feat/history',
       includeUntracked: true,
     });
-    expect(hooks.branchSwitch).toHaveBeenLastCalledWith('feat/history');
+    expect(hooks.branchSwitch).toHaveBeenLastCalledWith({ name: 'feat/history' });
+  });
+
+  describe('when a switch would lose commits that no branch has', () => {
+    const TIP = 'e'.repeat(40);
+    const losesCommits = () =>
+      new ApiError({ error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip: TIP } });
+    const blocked = () => new ApiError({ error: 'Blocked.', code: 'CHECKOUT_BLOCKED' });
+    const dialog = () => screen.findByRole('dialog', { name: 'These commits are on no branch' });
+
+    beforeEach(() => {
+      hooks.data = repoState();
+      hooks.branches = {
+        branches: [{ name: 'main', current: false, ahead: 0, behind: 0 }],
+        remotes: [{ name: 'next', remote: 'origin', ref: 'origin/next' }],
+      };
+    });
+
+    it('names the commit, and switches once a branch holds it', async () => {
+      const user = userEvent.setup();
+      hooks.branchSwitch.mockRejectedValueOnce(losesCommits()).mockResolvedValueOnce(undefined);
+      hooks.data = repoState({
+        status: {
+          branch: { name: null, detachedAt: TIP, ahead: 0, behind: 0 },
+          staged: [],
+          unstaged: [],
+          untracked: [],
+          conflicted: [],
+          clean: true,
+        },
+      });
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Switch to main' }));
+      expect(await dialog()).toHaveTextContent('eeeeeee');
+      expect(screen.getByLabelText('Name of the branch that keeps them')).toHaveFocus();
+      await user.keyboard('rescue{Enter}');
+
+      expect(await screen.findByText('Switched to main.')).toBeInTheDocument();
+      expect(hooks.branchCreate).toHaveBeenCalledWith({ name: 'rescue', at: TIP });
+      expect(hooks.branchSwitch).toHaveBeenLastCalledWith({ name: 'main' });
+    });
+
+    it('stays when the branch cannot be created', async () => {
+      const user = userEvent.setup();
+      hooks.branchSwitch.mockRejectedValueOnce(losesCommits());
+      hooks.branchCreate.mockRejectedValueOnce(new ApiError({ error: 'It exists.' }));
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Switch to main' }));
+      await dialog();
+      await user.type(screen.getByLabelText('Name of the branch that keeps them'), 'taken{Enter}');
+
+      expect(await screen.findByText('It exists.')).toBeInTheDocument();
+      expect(await dialog()).toBeInTheDocument();
+      expect(hooks.branchSwitch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the consent through "Stash and switch" of a remote branch', async () => {
+      const user = userEvent.setup();
+      hooks.checkoutRemote
+        .mockRejectedValueOnce(losesCommits())
+        .mockRejectedValueOnce(blocked())
+        .mockResolvedValueOnce(undefined);
+      render(<Panel />);
+
+      await user.click(screen.getByLabelText('Change branch'));
+      await user.click(screen.getByRole('button', { name: 'Check out origin/next' }));
+      await dialog();
+      await user.click(screen.getByRole('button', { name: 'Go on without a branch' }));
+      await user.click(await screen.findByRole('button', { name: 'Stash and switch' }));
+
+      expect(await screen.findByText('Switched to next.')).toBeInTheDocument();
+      expect(hooks.checkoutRemote).toHaveBeenLastCalledWith({
+        remoteRef: 'origin/next',
+        abandonCommit: TIP,
+      });
+    });
   });
 
   // Git allows `$` in a branch name, and `String.replace` reads `$$` and `$&` in
@@ -180,7 +259,7 @@ describe('GitPanel', () => {
     await user.type(screen.getByPlaceholderText('feat/branch-name'), 'feat/navigation');
     await user.click(screen.getByRole('button', { name: 'Create branch' }));
 
-    expect(hooks.branchCreate).toHaveBeenCalledWith('feat/navigation');
+    expect(hooks.branchCreate).toHaveBeenCalledWith({ name: 'feat/navigation' });
   });
 
   it('renames a branch from its row menu', async () => {
@@ -1577,6 +1656,6 @@ describe('GitPanel', () => {
 
     await user.click(screen.getByLabelText('Change branch'));
     await user.click(screen.getByRole('button', { name: 'Check out origin/feat/remote' }));
-    expect(hooks.checkoutRemote).toHaveBeenCalledWith('origin/feat/remote');
+    expect(hooks.checkoutRemote).toHaveBeenCalledWith({ remoteRef: 'origin/feat/remote' });
   });
 });

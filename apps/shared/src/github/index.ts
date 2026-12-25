@@ -49,6 +49,8 @@ export {
   type GithubPr,
   type GithubPrActionBody,
   GithubPrActionBodySchema,
+  type GithubPrCheckoutBody,
+  GithubPrCheckoutBodySchema,
   type GithubPrActionResponse,
   GithubPrActionResponseSchema,
   type GithubPrChecksResponse,
