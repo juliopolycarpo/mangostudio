@@ -12,8 +12,6 @@ function GeneralSettingsRoute() {
 
   return (
     <GeneralSettings
-      imageQuality={app.settings.globalImageQuality}
-      setImageQuality={app.settings.setGlobalImageQuality}
       chatTitleSettings={app.settings.chatTitleSettings}
       availableTitleModels={app.catalog.textModels}
       setChatAutoRenameEnabled={app.settings.setChatAutoRenameEnabled}

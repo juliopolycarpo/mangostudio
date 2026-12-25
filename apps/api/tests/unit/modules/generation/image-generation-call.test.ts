@@ -43,6 +43,7 @@ class TruncatingImageGenerator {
         modelName: 'test-image-model',
         generationTime: '1.0s',
         createdAt: Date.now(),
+        quality: '1K',
       };
     }
     if (this.reachedCount < plan.imageIds.length) this.stopTurn();

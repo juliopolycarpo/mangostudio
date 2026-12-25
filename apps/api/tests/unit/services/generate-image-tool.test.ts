@@ -30,6 +30,7 @@ describe('generate_image tool planning', () => {
       quality: GENERATE_IMAGE_DEFAULT_QUALITY,
       requestedModel: undefined,
       imageIds: ['image-1'],
+      notes: [],
     });
   });
 
@@ -52,6 +53,7 @@ describe('generate_image tool planning', () => {
       quality: '2K',
       requestedModel: 'gemini-image-model',
       imageIds: ['image-a', 'image-b'],
+      notes: ['8 images were requested, but one call makes at most 2 (a setting of the user).'],
     });
   });
 
@@ -96,6 +98,7 @@ describe('generate_image tool planning', () => {
     expect(plan).toMatchObject({
       count: 3,
       quality: '2K',
+      notes: ['The requested quality "4K" was not used: the user\'s settings fix it at "2K".'],
     });
   });
 
@@ -208,6 +211,19 @@ describe('generate_image provider definition', () => {
 
     expect(parameters.properties.count.maximum).toBe(2);
   });
+
+  it('offers quality only when the user lets the model choose, and names the configured default', () => {
+    const qualityOf = (letAiDecideQuality: boolean) =>
+      (
+        buildGenerateImageToolDefinition({
+          enabled: true,
+          parameters: { letAiDecideQuality, defaultQuality: '2K' },
+        }).parameters as { properties: { quality?: { description: string } } }
+      ).properties.quality;
+
+    expect(qualityOf(false)).toBeUndefined();
+    expect(qualityOf(true)?.description).toContain('configured default of 2K');
+  });
 });
 
 describe('generate_image tool result summary', () => {
@@ -221,6 +237,7 @@ describe('generate_image tool result summary', () => {
         modelName: 'gemini-image-model',
         generationTime: '1.2s',
         createdAt: 10,
+        quality: '1K',
       },
       {
         type: 'failed',
@@ -233,7 +250,7 @@ describe('generate_image tool result summary', () => {
       },
     ];
 
-    expect(summarizeGenerateImageToolResult(outcomes)).toEqual({
+    expect(summarizeGenerateImageToolResult({ quality: '4K', notes: [] }, outcomes)).toEqual({
       images: [
         {
           imageId: 'image-1',
@@ -252,6 +269,7 @@ describe('generate_image tool result summary', () => {
       ],
       count: 1,
       message: expect.stringMatching(/^Made 1 of 2 images; 1 failed\./),
+      notes: ['Made at quality "1K", not "4K": "gemini-image-model" is not offered at "4K" here.'],
     });
   });
 });

@@ -197,6 +197,7 @@ const openAICompatibleProvider: AIProvider = {
   generateImage(req: ImageGenerationRequest): Promise<ImageGenerationResult> {
     return generateImageWithOpenAIClient(lifecycle.prepareRuntime, req, {
       validateModelBeforeRuntime: true,
+      onlyStandardSize: true,
     });
   },
 

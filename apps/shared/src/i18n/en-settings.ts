@@ -107,6 +107,7 @@ export const messages: FeatureMessages<'settings'> = {
       textSystemPromptPlaceholder:
         'e.g. You are a helpful creative partner. Be concise and insightful…',
       imageSystemPromptLabel: 'Default image system prompt',
+      imageSystemPromptHint: 'Sent before the prompt of every image a chat makes.',
       imageSystemPromptPlaceholder:
         'e.g. Always generate images in a cinematic style with dramatic lighting…',
       enabledLabel: 'Enabled',
@@ -289,7 +290,6 @@ export const messages: FeatureMessages<'settings'> = {
     general: {
       languageLabel: 'Language',
       languageDescription: 'User interface language',
-      imageQualityLabel: 'Default image quality',
       chatTitlesLabel: 'Chat titles',
       chatTitlesDescription: 'Name each new chat from its first prompt.',
       chatTitlesToggleLabel: 'Auto rename new chats',

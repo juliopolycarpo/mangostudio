@@ -155,7 +155,7 @@ describe('patch builders', () => {
     const patch = appSettingsPatchExcludingProfiles(DEFAULT_APP_SETTINGS);
 
     expect(patch).not.toHaveProperty('profileSettings');
-    expect(patch.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
+    expect(patch.chatTitleSettings).toEqual(DEFAULT_APP_SETTINGS.chatTitleSettings);
   });
 });
 

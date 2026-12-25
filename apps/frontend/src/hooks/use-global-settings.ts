@@ -9,7 +9,6 @@ import {
   DEFAULT_CHAT_TITLE_SETTINGS,
   DEFAULT_CONTEXT_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
-  type ImageQuality,
   mergeAppSettingsPatch,
   type MultiAgentSettings,
   normalizeAppSettings,
@@ -672,13 +671,6 @@ export function useGlobalSettings() {
     updateRuleFileSetting,
     addCustomRule,
     removeCustomRule,
-    globalImageQuality: settings.globalImageQuality,
-    setGlobalImageQuality: (value: string) => {
-      saveSettings((current) => ({
-        ...current,
-        globalImageQuality: value as ImageQuality,
-      }));
-    },
     contextSettings: settings.contextSettings,
     multiAgentSettings: settings.multiAgentSettings,
     workspaceSettings: settings.workspaceSettings,

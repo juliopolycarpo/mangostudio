@@ -21,6 +21,11 @@ import { holdFirstAppSettingsRead } from '../../../support/app-settings-read-bar
 import { makeTestIdentity } from '../../../support/factories';
 
 /** A stored preference no write in these cases touches. */
+const LONGER_TITLES = {
+  ...DEFAULT_APP_SETTINGS.chatTitleSettings,
+  promptPrefixLength: 44,
+};
+
 const COMPACT_DISPLAY = { diffPreviewsEnabled: false, diffPreviewMode: 'collapsed' } as const;
 
 describe('atomic app-settings patches', () => {
@@ -40,7 +45,7 @@ describe('atomic app-settings patches', () => {
       patchAppSettingsSnapshot(
         db,
         user.id,
-        { globalImageQuality: '4K' },
+        { chatTitleSettings: LONGER_TITLES },
         undefined,
         initial.revision
       )
@@ -85,13 +90,13 @@ describe('atomic app-settings patches', () => {
       patchAppSettingsSnapshot(
         db,
         user.id,
-        { globalImageQuality: '4K' },
+        { chatTitleSettings: LONGER_TITLES },
         undefined,
         initial.revision
       )
     ).rejects.toMatchObject({ name: 'AppSettingsConflict' });
-    expect((await getSavedAppSettings(db, user.id)).globalImageQuality).toBe(
-      DEFAULT_APP_SETTINGS.globalImageQuality
+    expect((await getSavedAppSettings(db, user.id)).chatTitleSettings).toEqual(
+      DEFAULT_APP_SETTINGS.chatTitleSettings
     );
   });
 
@@ -133,14 +138,14 @@ describe('atomic app-settings patches', () => {
       );
       try {
         await barrier.read;
-        await patchAppSettings(db, user.id, { globalImageQuality: '4K' });
+        await patchAppSettings(db, user.id, { chatTitleSettings: LONGER_TITLES });
       } finally {
         barrier.release();
       }
       expect(await stale).toBeInstanceOf(Error);
       expect(await stale).toMatchObject({ message: expect.stringContaining('Settings changed') });
       const winner = await getSavedAppSettings(db, user.id);
-      expect(winner.globalImageQuality).toBe('4K');
+      expect(winner.chatTitleSettings).toEqual(LONGER_TITLES);
       expect(winner.externalApiSettings.enabled).toBe(false);
 
       // A new invocation re-reads the winner and applies only the requested
@@ -148,7 +153,7 @@ describe('atomic app-settings patches', () => {
       const retried = await patchAppSettings(db, user.id, {
         externalApiSettings: { enabled: true },
       });
-      expect(retried.globalImageQuality).toBe('4K');
+      expect(retried.chatTitleSettings).toEqual(LONGER_TITLES);
       expect(retried.externalApiSettings.enabled).toBe(true);
       expect(retried.chatDisplaySettings).toEqual(
         existing ? COMPACT_DISPLAY : DEFAULT_APP_SETTINGS.chatDisplaySettings
@@ -213,7 +218,7 @@ describe('atomic app-settings patches', () => {
     try {
       await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
       stale = patchAppSettings(db.withPlugin(barrier.plugin), user.id, {
-        globalImageQuality: '4K',
+        chatTitleSettings: LONGER_TITLES,
       }).then(
         () => null,
         (error: unknown) => error
@@ -226,8 +231,8 @@ describe('atomic app-settings patches', () => {
       clock.mockRestore();
     }
     expect(await stale).toMatchObject({ name: 'AppSettingsConflict' });
-    expect((await getSavedAppSettings(db, user.id)).globalImageQuality).toBe(
-      DEFAULT_APP_SETTINGS.globalImageQuality
+    expect((await getSavedAppSettings(db, user.id)).chatTitleSettings).toEqual(
+      DEFAULT_APP_SETTINGS.chatTitleSettings
     );
   });
 
@@ -323,7 +328,7 @@ describe('atomic app-settings patches', () => {
     try {
       await barrier.read;
       await patchAppSettings(db, user.id, {
-        globalImageQuality: '4K',
+        chatTitleSettings: LONGER_TITLES,
         ...onboardingPatch({ ...onboardingFor(DEFAULT_APP_SETTINGS), completedAt: 1234 }),
       });
     } finally {
@@ -335,7 +340,7 @@ describe('atomic app-settings patches', () => {
       db
     );
     const saved = await getSavedAppSettings(db, user.id);
-    expect(saved.globalImageQuality).toBe('4K');
+    expect(saved.chatTitleSettings).toEqual(LONGER_TITLES);
     expect(onboardingFor(saved).completedAt).toBe(1234);
     expect(saved.externalAgentSettings.workspaceTrust).toHaveLength(1);
   });

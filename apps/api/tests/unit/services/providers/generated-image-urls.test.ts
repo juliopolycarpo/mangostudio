@@ -56,6 +56,70 @@ describe('generated image provider URLs', () => {
     });
   });
 
+  describe('the size and instructions sent to an images endpoint', () => {
+    class RecordingImagesClient {
+      sent: OpenAI.Images.ImageGenerateParamsNonStreaming[] = [];
+      images = {
+        generate: (params: OpenAI.Images.ImageGenerateParamsNonStreaming) => {
+          this.sent.push(params);
+          return Promise.resolve({ data: [{ b64_json: 'QUJD' }] });
+        },
+      };
+    }
+
+    async function send(request: { modelName: string; imageSize: string; systemPrompt?: string }) {
+      configureImageDirs();
+      const { generateOpenAIImage } =
+        await import('../../../../src/services/providers/openai/image-generation');
+      const client = new RecordingImagesClient();
+      const result = await generateOpenAIImage(client as unknown as OpenAI, {
+        userId: 'user-openai',
+        prompt: 'make an image',
+        ...request,
+      });
+      return { params: client.sent[0], result };
+    }
+
+    it.each([
+      ['gpt-image-2', '1K', '1024x1024', undefined],
+      ['gpt-image-2', '2K', '2048x2048', undefined],
+      ['gpt-image-2.6-flare', '4K', '2880x2880', undefined],
+      ['gpt-image-2', '512px', '1024x1024', '1K'],
+      ['gpt-image-1.5', '4K', '1024x1024', '1K'],
+    ])('asks %s at %s for %s', async (modelName, imageSize, size, usedImageSize) => {
+      const { params, result } = await send({ modelName, imageSize });
+
+      expect(params?.size).toBe(size);
+      expect(result.usedImageSize).toBe(usedImageSize);
+    });
+
+    it('puts the image system prompt before the prompt', async () => {
+      const { params } = await send({
+        modelName: 'gpt-image-2',
+        imageSize: '1K',
+        systemPrompt: ' Watercolour only. ',
+      });
+
+      expect(params?.prompt).toBe('Watercolour only.\n\nmake an image');
+    });
+
+    it('asks a compatible server for 1024x1024 whatever the model is called', async () => {
+      configureImageDirs();
+      const { generateImageWithOpenAIClient } =
+        await import('../../../../src/services/providers/openai/image-generation');
+      const client = new RecordingImagesClient();
+
+      const result = await generateImageWithOpenAIClient(
+        () => Promise.resolve({ client: client as unknown as OpenAI }),
+        { userId: 'user-openai', prompt: 'x', modelName: 'gpt-image-2', imageSize: '4K' },
+        { onlyStandardSize: true }
+      );
+
+      expect(client.sent[0]?.size).toBe('1024x1024');
+      expect(result.usedImageSize).toBe('1K');
+    });
+  });
+
   // Bun ends a quiet connection after 5 minutes, and the SDK then repeats the paid request.
   it('lets an image request stay quiet for longer than the fetch and SDK defaults', async () => {
     configureImageDirs();

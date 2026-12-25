@@ -64,6 +64,19 @@ Choose from the image models offered by the configured connector catalog. A cata
 
 Image classification uses ID patterns in [`isImageModelId`](../../apps/shared/src/utils/model-detection.ts) (including image-family prefixes and `-image` patterns), not an `imageGeneration` capability flag. The catalog-backed selector filters by the resulting image model type. Consult the current helper when adding a model family.
 
+## Image Sizes
+
+The quality presets `512px`, `1K`, `2K` and `4K` become a size per provider:
+
+| Provider          | Models               | Size sent                                                    |
+| ----------------- | -------------------- | ------------------------------------------------------------ |
+| OpenAI            | `gpt-image-2` family | `1K` 1024x1024, `2K` 2048x2048, `4K` 2880x2880               |
+| OpenAI            | other image models   | 1024x1024                                                    |
+| OpenAI-compatible | all                  | 1024x1024, the one size self-hosted servers can be relied on |
+| Gemini            | per family           | the preset where the family offers it, else its own default  |
+
+When the size differs from the preset asked for, the tool result says so and the stored image carries the preset that was used. The OpenAI Images API has no field for instructions, so a system prompt is sent at the start of the prompt.
+
 ## Generated Image Storage
 
 Images are stored on the filesystem under the configured `images.dir` directory (defaults to `~/.mango/images/`).

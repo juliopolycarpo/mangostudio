@@ -594,7 +594,11 @@ describe('non-Responses providers keep genuine optionals and length bounds', () 
     const glob = getTool('glob')?.definition;
     const grep = getTool('grep')?.definition;
     const bash = getTool('bash')?.definition;
-    const image = getTool('generate_image')?.definition;
+    // It offers `quality`, its enum, only while the model may choose it.
+    const image = getTool('generate_image')?.buildDefinition?.({
+      enabled: true,
+      parameters: { letAiDecideQuality: true },
+    });
     const todo = getTool('todo_write')?.definition;
     if (!glob || !grep || !bash || !image || !todo) {
       throw new Error('Expected bound-bearing tools to be registered.');

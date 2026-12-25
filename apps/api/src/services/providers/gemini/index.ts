@@ -16,7 +16,11 @@ import type {
   TextGenerationResult,
 } from '../types';
 import { createGeminiClient } from './client';
-import { GEMINI_REFERENCE_IMAGE_TYPES, generateGeminiImage } from './image-generation';
+import {
+  fallbackGeminiImageSize,
+  GEMINI_REFERENCE_IMAGE_TYPES,
+  generateGeminiImage,
+} from './image-generation';
 import { streamGeminiAgentTurn } from './interactions-stream';
 import { listModelsWithCache, toGeminiModelInfo } from './model-catalog';
 import {
@@ -70,17 +74,19 @@ const geminiProvider: AIProvider = {
 
   async generateImage(req: ImageGenerationRequest): Promise<ImageGenerationResult> {
     const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
+    const imageSize = req.imageSize ?? '1K';
     const imageUrl = await generateGeminiImage(
       req.userId,
       req.prompt,
       req.systemPrompt,
       req.referenceImage,
-      req.imageSize ?? '1K',
+      imageSize,
       req.modelName,
       client,
       req.signal
     );
-    return { imageUrl };
+    const usedImageSize = fallbackGeminiImageSize(req.modelName, imageSize);
+    return { imageUrl, ...(usedImageSize ? { usedImageSize } : {}) };
   },
 
   listModels: listModelsWithCache,

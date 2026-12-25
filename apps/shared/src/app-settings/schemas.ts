@@ -23,13 +23,6 @@ import { ReasoningEffortSchema } from '../provider-settings';
 import { RevisionedWriteHeadersSchema } from '../realtime/schemas';
 import { WorkspaceSettingsSchema } from '../workspaces';
 
-export const ImageQualitySchema = Type.Union([
-  Type.Literal('512px'),
-  Type.Literal('1K'),
-  Type.Literal('2K'),
-  Type.Literal('4K'),
-]);
-
 export const ChatTitleSettingsSchema = Type.Object({
   autoRenameEnabled: Type.Boolean(),
   strategy: Type.Union([Type.Literal('prompt_prefix'), Type.Literal('model')]),
@@ -150,7 +143,6 @@ const ExternalAgentSettingsPutSchema = Type.Object({
 
 const AppSettingsFieldsSchema = {
   promptSettings: PromptSettingsSchema,
-  globalImageQuality: ImageQualitySchema,
   multiAgentSettings: MultiAgentSettingsSchema,
   contextSettings: ContextSettingsSchema,
   chatTitleSettings: ChatTitleSettingsSchema,
@@ -162,9 +154,10 @@ const AppSettingsFieldsSchema = {
 } as const;
 
 /**
- * Fields no turn reads any more: the agent, the request and the provider's
- * setting decide them. A tab opened before they were removed still sends all
- * three with every save, so the body accepts them and nothing stores them.
+ * Fields no turn reads any more. The agent, the request and the provider's
+ * setting decide the first three, and the image tool's own setting the image
+ * quality. A tab opened before they were removed still sends them with every
+ * save, so the body accepts them and nothing stores them.
  */
 const RetiredAppSettingsFieldsSchema = {
   thinkingEnabled: Type.Boolean(),
@@ -173,6 +166,12 @@ const RetiredAppSettingsFieldsSchema = {
     minimum: MAX_TOOL_ITERATIONS_MIN,
     maximum: MAX_TOOL_ITERATIONS_MAX,
   }),
+  globalImageQuality: Type.Union([
+    Type.Literal('512px'),
+    Type.Literal('1K'),
+    Type.Literal('2K'),
+    Type.Literal('4K'),
+  ]),
 } as const;
 
 export const AppSettingsSchema = Type.Object({
@@ -238,7 +237,6 @@ export const AppSettingsPutBodySchema = Type.Partial(
 /** Optional headers on a settings patch: the precondition for one built from a prior response. */
 export const AppSettingsPutHeadersSchema = RevisionedWriteHeadersSchema;
 
-export type ImageQuality = Static<typeof ImageQualitySchema>;
 export type DiffPreviewMode = Static<typeof DiffPreviewModeSchema>;
 export type ChatDisplaySettings = Static<typeof ChatDisplaySettingsSchema>;
 export type ChatTitleSettings = Static<typeof ChatTitleSettingsSchema>;

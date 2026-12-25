@@ -719,6 +719,7 @@ export const messages = {
       textSystemPromptPlaceholder:
         'ex. Você é um parceiro criativo útil. Seja conciso e perspicaz…',
       imageSystemPromptLabel: 'System prompt de imagem padrão',
+      imageSystemPromptHint: 'Enviado antes do prompt de cada imagem que um chat gera.',
       imageSystemPromptPlaceholder:
         'ex. Sempre gere imagens em estilo cinemático com iluminação dramática…',
       enabledLabel: 'Ativado',
@@ -901,7 +902,6 @@ export const messages = {
     general: {
       languageLabel: 'Idioma',
       languageDescription: 'Idioma da interface do usuário',
-      imageQualityLabel: 'Qualidade de imagem padrão',
       chatTitlesLabel: 'Títulos dos chats',
       chatTitlesDescription: 'Dê a cada novo chat um nome a partir do primeiro prompt.',
       chatTitlesToggleLabel: 'Renomear novos chats automaticamente',

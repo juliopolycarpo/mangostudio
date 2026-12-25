@@ -59,7 +59,6 @@ import type {
   DiffPreviewMode,
   ExternalApiSettings,
   GitSettings,
-  ImageQuality,
   LibraryLocationSettings,
   LibraryLocationToggles,
   MultiAgentSettings,
@@ -67,8 +66,6 @@ import type {
 } from './schemas';
 
 const CURRENT_MODEL_SETTING = 'current_model';
-
-export const IMAGE_QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'] as const;
 
 export {
   MAX_SUBAGENT_CALLS_DEFAULT,
@@ -177,7 +174,6 @@ export const DEFAULT_EXTERNAL_API_SETTINGS: ExternalApiSettings = {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   promptSettings: DEFAULT_PROMPT_SETTINGS,
-  globalImageQuality: '1K',
   multiAgentSettings: DEFAULT_MULTI_AGENT_SETTINGS,
   contextSettings: DEFAULT_CONTEXT_SETTINGS,
   chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
@@ -204,10 +200,6 @@ function isContextCompactionBehavior(value: unknown): value is ContextCompaction
     value === 'continue_with_summary_new_chat' ||
     value === 'off'
   );
-}
-
-function isImageQuality(value: unknown): value is ImageQuality {
-  return typeof value === 'string' && IMAGE_QUALITY_OPTIONS.includes(value as ImageQuality);
 }
 
 function isChatTitleStrategy(value: unknown): value is ChatTitleSettings['strategy'] {
@@ -737,9 +729,6 @@ export function normalizeAppSettings(
 
   return {
     promptSettings: normalizePromptSettings(value.promptSettings),
-    globalImageQuality: isImageQuality(value.globalImageQuality)
-      ? value.globalImageQuality
-      : DEFAULT_APP_SETTINGS.globalImageQuality,
     multiAgentSettings: normalizeMultiAgentSettings(value.multiAgentSettings),
     contextSettings: normalizeContextSettings(value.contextSettings),
     chatTitleSettings: normalizeChatTitleSettings(value.chatTitleSettings),

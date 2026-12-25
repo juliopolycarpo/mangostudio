@@ -198,6 +198,11 @@ export interface ImageGenerationRequest {
 /** Output from image generation. */
 export interface ImageGenerationResult {
   imageUrl: string;
+  /**
+   * The size preset the image was asked for from the vendor, when it is not the
+   * `imageSize` of the request because the model does not offer that one.
+   */
+  usedImageSize?: string;
 }
 
 /** Declared model parameter with allowed values (from provider discovery). */

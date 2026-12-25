@@ -44,8 +44,6 @@ function GeneralSettingsHarness() {
 
   return (
     <GeneralSettings
-      imageQuality={settings.globalImageQuality}
-      setImageQuality={settings.setGlobalImageQuality}
       chatTitleSettings={settings.chatTitleSettings}
       availableTitleModels={TITLE_MODELS}
       setChatAutoRenameEnabled={settings.setChatAutoRenameEnabled}
@@ -151,7 +149,7 @@ describe('app settings pages integration', () => {
       );
 
       expect(body.promptSettings.textSystemPrompt).toBe('Updated prompt from UI');
-      expect(body.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
+      expect(body.chatTitleSettings).toEqual(DEFAULT_APP_SETTINGS.chatTitleSettings);
     });
 
     const persistedSettings = getLatestRequestBody(
@@ -174,39 +172,14 @@ describe('app settings pages integration', () => {
     });
   });
 
-  it('loads general settings from /api/settings/app and persists image quality changes', async () => {
-    const user = userEvent.setup();
-    const initialSettings: AppSettings = {
-      ...DEFAULT_APP_SETTINGS,
-      globalImageQuality: '2K',
-    };
-
-    fetchScenario.respondWithJson('GET', '/api/settings/app', {
-      body: initialSettings,
-    });
-    fetchScenario.respondWithJson('PUT', '/api/settings/app', {
-      body: {
-        ...initialSettings,
-        globalImageQuality: '4K',
-      },
-    });
-
+  // The image tool has its own default under Settings > Tools, and that one acts.
+  it('offers no second image quality default on general settings', async () => {
     render(<GeneralSettingsHarness />);
 
-    await screen.findByText('Default image quality');
+    await screen.findByLabelText('Language');
 
-    await user.click(screen.getByRole('button', { name: '4K' }));
-
-    await waitFor(() => {
-      const body = getLatestRequestBody(
-        fetchScenario.fetchMock.mock.calls,
-        '/api/settings/app',
-        'PUT'
-      );
-
-      expect(body.globalImageQuality).toBe('4K');
-      expect(body.promptSettings).toEqual(DEFAULT_APP_SETTINGS.promptSettings);
-    });
+    expect(screen.queryByText(/image quality/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: '4K' })).toBeNull();
   });
 
   it('persists chat title auto rename decisions from general settings', async () => {

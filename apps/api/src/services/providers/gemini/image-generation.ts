@@ -96,6 +96,24 @@ export function buildGeminiImageConfig(
   return { aspectRatio: '1:1', imageSize: sizes.includes(requested) ? requested : '1K' };
 }
 
+/**
+ * The preset {@link buildGeminiImageConfig} falls back to when the model does not
+ * offer the requested one, or undefined when it does. A family whose sizes are not
+ * known makes its own `default`, taken to be the API's 1K.
+ *
+ * @example
+ * fallbackGeminiImageSize('gemini-3-pro-image', '512px'); // '1K'
+ */
+export function fallbackGeminiImageSize(
+  modelName: string,
+  imageQuality: string
+): string | undefined {
+  const config = buildGeminiImageConfig(modelName, imageQuality);
+  if (!config) return imageQuality === '1K' ? undefined : 'default';
+  const used = config.imageSize === '512' ? '512px' : (config.imageSize ?? '1K');
+  return used === imageQuality ? undefined : used;
+}
+
 /** `fetch` for an image request, with {@link IMAGE_REQUEST_TIMEOUT_MS} in place of Bun's own limit. */
 function fetchGeminiImage(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const deadline = AbortSignal.timeout(IMAGE_REQUEST_TIMEOUT_MS);
