@@ -6,6 +6,7 @@
 import type { ImageGenerationErrorCode } from '@mangostudio/shared/generation';
 
 import { getDb } from '../../../db/database';
+import { vendorErrorText } from '../../../lib/vendor-error-text';
 import { getSavedAppSettings } from '../../../modules/app-settings/infrastructure/app-settings-repository';
 import {
   IMAGE_ABANDONED_ERROR,
@@ -575,5 +576,5 @@ function formatDurationSince(startedAt: number): string {
 }
 
 function errorToMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Image generation failed';
+  return error instanceof Error ? vendorErrorText(error.message) : 'Image generation failed';
 }

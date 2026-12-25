@@ -15,6 +15,7 @@ import { persistImageTurn } from '../infrastructure/conversation-persistence';
 import { loadReferenceImage } from './reference-image';
 import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
+import { ProviderReplyError } from './turn-failure';
 
 export interface GenerateImageInput {
   chatId: string;
@@ -107,15 +108,19 @@ async function writeImageReply(
 
   await warmupPromise;
   const imageSize = input.imageQuality ?? '1K';
-  const { imageUrl, usedImageSize = imageSize } = await provider.generateImage({
-    userId: input.userId,
-    prompt: composition.effectivePrompt,
-    systemPrompt: composition.effectiveSystemPrompt || undefined,
-    referenceImage,
-    imageSize,
-    modelName: modelId,
-    signal,
-  });
+  const { imageUrl, usedImageSize = imageSize } = await provider
+    .generateImage({
+      userId: input.userId,
+      prompt: composition.effectivePrompt,
+      systemPrompt: composition.effectiveSystemPrompt || undefined,
+      referenceImage,
+      imageSize,
+      modelName: modelId,
+      signal,
+    })
+    .catch((error: unknown) => {
+      throw new ProviderReplyError(error);
+    });
 
   recordProviderTurn({ userId: input.userId, provider: provider.providerType, kind: 'image' });
 

@@ -7,7 +7,7 @@ import {
 } from '../../../lib/environment-unavailable';
 import { getErrorCode } from '../../../lib/error-code';
 import { GENERATION_DEADLINE_MESSAGE } from '../../../lib/generation-deadline-response';
-import { withoutKeys } from '../../../lib/without-keys';
+import { vendorErrorText } from '../../../lib/vendor-error-text';
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 
 export interface TurnFailureDescription {
@@ -33,7 +33,7 @@ export function describeTurnFailure(error: unknown): TurnFailureDescription {
     ? environmentUnavailableText(unavailable)
     : error instanceof GenerationDeadlineError
       ? GENERATION_DEADLINE_MESSAGE
-      : withoutKeys(rawMessage);
+      : vendorErrorText(rawMessage);
   const code = unavailable ? ERROR_CODES.ENVIRONMENT_UNAVAILABLE : getErrorCode(error);
   return { rawMessage, message, ...(code ? { code } : {}) };
 }
