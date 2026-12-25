@@ -56,12 +56,12 @@ afterAll(() => {
 
 /**
  * Unpacks the archive with the system's own tar and checks every hash, the way
- * docs/operations/backup.md tells a user to.
+ * docs/operations/backup.md tells a user to. Returns the folder it unpacked into.
  */
 async function expectVerifiedByTar(
   archive: string,
   files: readonly { path: string; sizeBytes: number; sha256: string }[]
-): Promise<void> {
+): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'mango-capture-unpacked-'));
   captureRoots.push({ role: 'capture-unpacked', path: directory });
   const tar = Bun.spawnSync(['tar', '-xzf', basename(archive), '-C', directory], {
@@ -75,6 +75,7 @@ async function expectVerifiedByTar(
     for await (const chunk of unpacked.stream()) hash.update(chunk);
     expect(hash.digest('hex'), path).toBe(sha256);
   }
+  return directory;
 }
 
 async function capturePaths() {
@@ -1217,3 +1218,28 @@ it('prints no skipped paths when there are none, and shortens a long list', () =
   expect(lines).toHaveLength(22);
   expect(lines.at(-1)).toBe("  and 3 more, listed in the archive's manifest.json");
 });
+
+it.skipIf(process.platform === 'win32')(
+  'unpacks the scripts of a skill as executable, and only those',
+  async () => {
+    const { config, output } = await fixture();
+    const skill = join(config.skills.dir, 'gh');
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), 'body', { mode: 0o644 });
+    await writeFile(join(skill, 'run.sh'), '#!/bin/sh', { mode: 0o755 });
+
+    const manifest = await captureBackup(
+      config,
+      { output, checkpoints: false, includeSecrets: false },
+      '1.0.0'
+    );
+
+    const unpacked = await expectVerifiedByTar(output, manifest.files);
+    const mode = async (path: string) =>
+      ((await lstat(join(unpacked, path))).mode & 0o777).toString(8);
+    expect({
+      'run.sh': await mode('skills/gh/run.sh'),
+      'SKILL.md': await mode('skills/gh/SKILL.md'),
+    }).toEqual({ 'run.sh': '700', 'SKILL.md': '600' });
+  }
+);

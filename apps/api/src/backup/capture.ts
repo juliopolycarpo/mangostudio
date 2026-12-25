@@ -492,7 +492,12 @@ export async function captureBackup(
       return `${value.dev}:${value.ino}:${value.mode}:${value.size}:${value.mtimeNs}:${value.ctimeNs}`;
     };
     /** Adds one file to the manifest while the archive reads it. */
-    const member = (name: string, path: string, size: number): ArchiveMember => {
+    const member = (
+      name: string,
+      path: string,
+      size: number,
+      executable = false
+    ): ArchiveMember => {
       check(options.signal);
       if (size > limits.fileBytes) throw overFileLimit(name, size, limits.fileBytes);
       if (totalBytes + size > limits.totalBytes) throw overTotalLimit(name, limits.totalBytes);
@@ -507,7 +512,7 @@ export async function captureBackup(
         }
         manifest.files.push({ path: name, sizeBytes: size, sha256: hash.digest('hex') });
       }
-      return { name, size, content: hashedContent() };
+      return { name, size, executable, content: hashedContent() };
     };
     const walk = async function* (
       root: string,
@@ -543,7 +548,9 @@ export async function captureBackup(
       }
       fingerprints.set(prefix, { source: path, seen: await fingerprint(path) });
       if (meta.isFile()) {
-        yield member(prefix, path, meta.size);
+        // Windows has no execute bit; Node derives one there from the file name.
+        const executable = process.platform !== 'win32' && (meta.mode & 0o100) !== 0;
+        yield member(prefix, path, meta.size, executable);
         return;
       }
       const names: string[] = [];
