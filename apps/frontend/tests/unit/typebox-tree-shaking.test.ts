@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 import { createTypeBoxTreeShakingPlugin } from '../../build';
 
@@ -28,6 +29,7 @@ async function bundleCheck(plugins: Bun.BunPlugin[]) {
     entrypoints: [ENTRY],
     files: { [ENTRY]: SOURCE },
     target: 'browser',
+    format: 'cjs',
     minify: true,
     metafile: true,
     plugins,
@@ -51,13 +53,10 @@ describe('TypeBox in the frontend bundle', () => {
       `typebox/value features in the bundle: expected only check | received ${features.join(', ')}`
     ).toEqual(['check']);
 
-    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-    try {
-      const { answers } = (await import(url)) as { answers: boolean[] };
-      expect(answers).toEqual([true, false]);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    // Not `import()` of a blob: the coverage report would list it as a source file that is missing.
+    const module: { exports: { answers?: boolean[] } } = { exports: {} };
+    runInNewContext(code, { module, exports: module.exports, URL, TextEncoder });
+    expect([...(module.exports.answers ?? [])]).toEqual([true, false]);
   });
 
   it('needs the plugin, or TypeBox brings the features nobody calls', async () => {
