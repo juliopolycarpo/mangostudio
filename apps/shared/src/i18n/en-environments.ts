@@ -426,7 +426,14 @@ export const messages: FeatureMessages<'environments'> = {
       removeConfirm: 'Remove {name}? Chats using it must be moved first.',
       removeDialogTitle: 'Remove environment',
       removeRuntimeBytes:
-        'Also delete the runtime binary on that machine ({bytes}). Consent in runtime.json is left alone.',
+        'Also delete the runtime binary on that machine ({bytes}). The answers in runtime.json and the audit log stay.',
+      runtimeKeptCustomPath:
+        'The runtime stays on that machine. This environment starts {path}, which MangoStudio did not put there, so delete it there yourself if you no longer need it.',
+      runtimeKeptShared:
+        'The runtime stays on that machine, because it is also used by: {environments}. You can delete it when you remove the last one.',
+      runtimeKeptOtherAccounts: 'environments of other accounts',
+      runtimeNoLongerRemovable:
+        'Nothing was removed, because another environment now uses the runtime on that machine. You can still remove this one; the runtime stays.',
       actionFailed: 'The environment action failed.',
       updateFailed: 'The environment could not be updated.',
       removeFailed: 'The environment could not be removed.',

@@ -12,7 +12,11 @@
 
 import {
   mangoHomeDir,
+  RUNTIME_AUDIT_LOG_FILE_NAME,
   RUNTIME_BINARY_BASENAME,
+  RUNTIME_CONFIG_FILE_NAME,
+  RUNTIME_CONFIG_LOCK_FILE_NAME,
+  RUNTIME_CREDENTIALS_FILE_NAME,
   RUNTIME_CURRENT_LINK_NAME,
   type RuntimeSlot,
   runtimeSlotDir,
@@ -122,8 +126,32 @@ export function runtimeVersionScript(slot: RuntimeSlot): string {
 }
 
 /**
+ * What stays in a slot when its runtime is removed: the consent the machine gave, and the
+ * record of what hubs did there (`audit.log` with its rotated files).
+ */
+const KEPT_SLOT_ENTRIES = [
+  RUNTIME_CONFIG_FILE_NAME,
+  RUNTIME_CONFIG_LOCK_FILE_NAME,
+  RUNTIME_CREDENTIALS_FILE_NAME,
+  RUNTIME_AUDIT_LOG_FILE_NAME,
+  `${RUNTIME_AUDIT_LOG_FILE_NAME}.*`,
+].join('|');
+
+/** Runs `body` for every entry `$d` a removal deletes. */
+function forEachRemovedSlotEntry(slot: RuntimeSlot, body: string): string {
+  return (
+    `for d in ${runtimeSlotShellPath(slot)}/*; do ` +
+    '[ -e "$d" ] || [ -L "$d" ] || continue; ' +
+    'base=$(basename "$d"); ' +
+    `case "$base" in ${KEPT_SLOT_ENTRIES}) continue ;; esac; ` +
+    `${body}; ` +
+    'done'
+  );
+}
+
+/**
  * Removes version directories and the `current` link from a slot, leaving
- * `runtime.json` (and lock/credentials) so consent survives reinstall.
+ * {@link KEPT_SLOT_ENTRIES}.
  *
  * The `-L` test is why `current` actually goes: glob order reaches the version
  * directories first (digits sort before letters), so by the time the loop sees
@@ -131,30 +159,22 @@ export function runtimeVersionScript(slot: RuntimeSlot): string {
  * slot that `doctor` reads as installed-but-broken rather than absent.
  */
 export function runtimeRemoveSlotBytesScript(slot: RuntimeSlot): string {
-  const slotDir = runtimeSlotShellPath(slot);
-  return (
-    'set -e; ' +
-    `for d in ${slotDir}/*; do ` +
-    '[ -e "$d" ] || [ -L "$d" ] || continue; ' +
-    'base=$(basename "$d"); ' +
-    'case "$base" in runtime.json|runtime.lock|credentials.json) continue ;; esac; ' +
-    'rm -rf "$d"; ' +
-    'done'
-  );
+  return `set -e; ${forEachRemovedSlotEntry(slot, 'rm -rf "$d"')}`;
 }
 
 /**
- * Reports approximate byte size of version dirs in the slot (excludes config).
+ * Reports the approximate byte size of what {@link runtimeRemoveSlotBytesScript} deletes.
  *
  * GNU `du -sb` is preferred; the `-sk` fallback must run when `-b` fails.
  * Piping `du | awk` alone cannot fall through — awk exits 0 on empty stdin —
  * so each attempt captures `du`'s status in a command substitution first.
  */
 export function runtimeSlotBytesScript(slot: RuntimeSlot): string {
-  const slotDir = runtimeSlotShellPath(slot);
   return (
-    `if out=$(du -sb ${slotDir} 2>/dev/null); then echo "$out" | awk '{print $1}'; ` +
-    `elif out=$(du -sk ${slotDir} 2>/dev/null); then echo "$out" | awk '{print $1*1024}'; ` +
+    `set --; ${forEachRemovedSlotEntry(slot, 'set -- "$@" "$d"')}; ` +
+    '[ $# -gt 0 ] || { echo 0; exit 0; }; ' +
+    `if out=$(du -sb "$@" 2>/dev/null); then echo "$out" | awk '{s+=$1} END {print s}'; ` +
+    `elif out=$(du -sk "$@" 2>/dev/null); then echo "$out" | awk '{s+=$1} END {print s*1024}'; ` +
     `else echo 0; fi`
   );
 }

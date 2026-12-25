@@ -89,6 +89,7 @@ import {
   RuntimeAssetLoadError,
   runtimeDigestSidecarPath,
 } from '../domain/runtime-release-fetch';
+import { runtimeRemovalFor } from '../domain/runtime-removal';
 import { classifySshFailure, describeSshFailure } from '../domain/ssh-failure';
 import { localRuntimeBuildCommand, localRuntimeBuildPath } from '../domain/wsl-runtime-release';
 import {
@@ -584,6 +585,9 @@ export function createRuntimeLifecycleService(
         nowMs: now(),
         platformHint,
         slotBytes,
+        runtimeRemoval: record
+          ? runtimeRemovalFor(record, await environmentRepository.listOfKind(record.transportKind))
+          : undefined,
         managedPush,
         stagedRuntime: await resolveStagedRuntime(transportKind, cached?.health ?? null),
         ...(status.state === 'connected'

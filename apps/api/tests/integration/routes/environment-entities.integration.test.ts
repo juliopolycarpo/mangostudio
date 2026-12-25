@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -2523,6 +2523,67 @@ describe('environment entity routes', () => {
     expect(missing.status).toBe(404);
     expect(removed).toEqual(['wsl-wipe']);
   });
+
+  it.each([
+    [
+      'wsl',
+      { distro: 'Ubuntu' },
+      { distro: 'ubuntu' },
+      { allowed: false, reason: 'shared', environments: ['Second'], otherAccounts: false },
+    ],
+    [
+      'ssh',
+      { host: 'box.test', user: 'deploy' },
+      { host: 'box.test' },
+      { allowed: false, reason: 'shared', environments: ['Second'], otherAccounts: false },
+    ],
+    [
+      'ssh',
+      { host: 'box.test', remoteRuntimePath: '/opt/runtime' },
+      { host: 'other.test' },
+      { allowed: false, reason: 'custom-path', runtimePath: '/opt/runtime' },
+    ],
+  ] as const)(
+    'keeps a %s runtime that %p does not own alone',
+    async (transportKind, config, secondConfig, runtimeRemoval) => {
+      const removed: string[] = [];
+      const { app, repository, manager } = createTestApp({}, undefined, {
+        removeRuntimeBytes: (record) => {
+          removed.push(record.id);
+          return Promise.resolve();
+        },
+      });
+      const create = (id: string, name: string, own: typeof config | typeof secondConfig) =>
+        repository.create({
+          id,
+          userId: TEST_USER.id,
+          name,
+          transportKind,
+          config: own,
+          enabled: true,
+        });
+      await create('first', 'First', config);
+      await create('second', 'Second', secondConfig);
+      const disconnect = spyOn(manager, 'disconnect');
+
+      const view = await app.handle(jsonRequest('/environments/first/runtime', 'GET'));
+      const refused = await app.handle(
+        jsonRequest('/environments/first?removeRuntime=true', 'DELETE')
+      );
+
+      expect({ status: refused.status, removed }).toEqual({ status: 409, removed: [] });
+      expect(await refused.json()).toMatchObject({ details: { reason: 'runtime-not-removable' } });
+      expect(disconnect).not.toHaveBeenCalled();
+      expect(await view.json()).toMatchObject({ runtimeRemoval });
+
+      // Without the runtime it goes, and then the runtime is the other one's alone.
+      expect((await app.handle(jsonRequest('/environments/first', 'DELETE'))).status).toBe(200);
+      const last = await app.handle(
+        jsonRequest('/environments/second?removeRuntime=true', 'DELETE')
+      );
+      expect({ status: last.status, removed }).toEqual({ status: 200, removed: ['second'] });
+    }
+  );
 
   it('surfaces a failed byte removal as 503 and keeps the environment', async () => {
     const { app, repository } = createTestApp({}, undefined, {

@@ -1210,6 +1210,30 @@ export const RuntimeManualCommandsSchema = Type.Object(
 export type RuntimeManualCommands = Static<typeof RuntimeManualCommandsSchema>;
 
 /**
+ * Whether removing the environment can also delete the runtime the hub placed on its machine,
+ * and if not, why it stays.
+ */
+export const RuntimeRemovalSchema = Type.Union([
+  Type.Object({ allowed: Type.Literal(true) }),
+  /** The environment starts a runtime somebody else placed at this path. */
+  Type.Object({
+    allowed: Type.Literal(false),
+    reason: Type.Literal('custom-path'),
+    runtimePath: Type.String({ minLength: 1 }),
+  }),
+  /** Other environments start the same runtime. */
+  Type.Object({
+    allowed: Type.Literal(false),
+    reason: Type.Literal('shared'),
+    /** Names of the reader's own ones; empty when only other accounts have them. */
+    environments: ReadonlyArraySchema(Type.String()),
+    /** Some of them belong to other accounts of this hub. */
+    otherAccounts: Type.Boolean(),
+  }),
+]);
+export type RuntimeRemoval = Static<typeof RuntimeRemovalSchema>;
+
+/**
  * What the environment card needs to render runtime install/upgrade/setup/
  * removal without re-deriving transport rules or inventing a second health
  * payload. `health` is the last `runtime.health` the hub saw; a disconnected
@@ -1222,6 +1246,8 @@ export const RuntimeLifecycleViewSchema = Type.Object({
   slotBytes: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   actions: ReadonlyArraySchema(RuntimeLifecycleActionSchema),
   manualCommands: Type.Optional(RuntimeManualCommandsSchema),
+  /** Present for a machine the hub places runtimes on (SSH and WSL). */
+  runtimeRemoval: Type.Optional(RuntimeRemovalSchema),
   /**
    * The runtime this hub would install, and whether a verified copy is already
    * staged. Absent when the hub cannot name one — a dev checkout, or a machine

@@ -2,6 +2,7 @@ import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   CreateEnvironmentBody,
   Environment,
+  RuntimeRemoval,
   ToolchainSelection,
   UpdateEnvironmentBody,
 } from '@mangostudio/shared/environments';
@@ -32,6 +33,7 @@ import { assertEnvironmentConfig, environmentConfigFor } from '../domain/environ
 import { diagnosticOf, EnvironmentServiceError } from '../domain/environment-error';
 import { classifyRemoteFailure } from '../domain/remote-failure';
 import { type RuntimeCommandRunner, runtimeRemoveSlotBytesScript } from '../domain/runtime-push';
+import { runtimeRemovalFor } from '../domain/runtime-removal';
 import {
   type EnvironmentRecord,
   type EnvironmentRepository,
@@ -483,6 +485,12 @@ export function createEnvironmentService(
       // runtime or wipe remote bytes on its way to a 409. Byte cleanup then
       // stays before the DB delete so a failed cleanup remains retriable.
       refuseUnremovable(id, await repository.removable(userId, id));
+      if (options.removeRuntime) {
+        refuseRuntimeRemoval(
+          id,
+          runtimeRemovalFor(existing, await repository.listOfKind(existing.transportKind))
+        );
+      }
 
       // Only now: disconnect before byte cleanup so a live spawn is not holding
       // the binary being deleted.
@@ -563,6 +571,23 @@ export function createEnvironmentService(
       return await toEnvironment(record, manager, secretStore, toolchain);
     },
   };
+}
+
+/** Throws when the runtime has to stay on the machine although its removal was asked for. */
+function refuseRuntimeRemoval(id: string, removal: RuntimeRemoval | undefined): void {
+  if (!removal || removal.allowed) return;
+  const why =
+    removal.reason === 'custom-path'
+      ? `it runs ${removal.runtimePath}, which the hub did not place`
+      : `other environments use the same one: ${[
+          ...removal.environments.map((name) => `"${name}"`),
+          ...(removal.otherAccounts ? ['environments of other accounts'] : []),
+        ].join(', ')}`;
+  throw new EnvironmentServiceError(
+    `Environment "${id}" was not removed, because its runtime cannot be deleted: ${why}. Remove the environment without deleting the runtime.`,
+    409,
+    { reason: 'runtime-not-removable', environmentId: id }
+  );
 }
 
 /** Throws the refusal for an environment the repository would not remove. */

@@ -45,7 +45,7 @@ describe('runtime push scripts', () => {
     const script = runtimeSlotBytesScript('remote');
     expect(script).toContain('if out=$(du -sb');
     expect(script).toContain('elif out=$(du -sk');
-    expect(script).toContain("awk '{print $1*1024}'");
+    expect(script).toContain("awk '{s+=$1} END {print s*1024}'");
     expect(script).toContain('else echo 0; fi');
     // Pipeline-only fallback would never run: awk exits 0 on empty stdin.
     expect(script).not.toMatch(/du -sb[^|]*\|[^|]*awk[^|]*\|\|\s*du -sk/);
