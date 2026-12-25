@@ -141,6 +141,7 @@ export function GithubRepoSection({
           {tab === 'prs' ? (
             <PrsPane
               chatId={chatId}
+              workdir={workdir}
               branchName={branchName}
               branchLoading={branchLoading}
               needsPush={needsPush}
@@ -213,6 +214,7 @@ function FilterBar<T extends string>({
 
 function PrsPane({
   chatId,
+  workdir,
   branchName,
   branchLoading,
   needsPush,
@@ -225,6 +227,7 @@ function PrsPane({
   onCreateFormOpened,
 }: {
   readonly chatId: string;
+  readonly workdir: string;
   readonly branchName: string | null;
   readonly branchLoading: boolean;
   readonly needsPush: boolean;
@@ -241,9 +244,7 @@ function PrsPane({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   // Owned here rather than by the section above, so leaving the tab closes the
-  // form. `CreatePrForm` holds the typed title and body in its own state and
-  // unmounts with this pane either way; a flag that outlived it brought the
-  // form back empty, discarding the draft while still looking like it was open.
+  // form. What was typed is kept in `unsent-drafts` and is there when it reopens.
   const [creating, setCreating] = useState(false);
   // Read from the list because that is the response the write controls sit
   // under. See `writeAccessOf` for the four answers it can give.
@@ -324,6 +325,7 @@ function PrsPane({
           />
           <CreatePrControl
             chatId={chatId}
+            workdir={workdir}
             writeAccess={writeAccess}
             creating={creating}
             onCreatingChange={setCreating}
@@ -391,6 +393,7 @@ function PrsPane({
  */
 function CreatePrControl({
   chatId,
+  workdir,
   writeAccess,
   creating,
   onCreatingChange,
@@ -399,6 +402,7 @@ function CreatePrControl({
   onBaseBranch,
 }: {
   readonly chatId: string;
+  readonly workdir: string;
   readonly writeAccess: WriteAccess;
   readonly creating: boolean;
   readonly onCreatingChange: (creating: boolean) => void;
@@ -415,6 +419,7 @@ function CreatePrControl({
     return (
       <CreatePrForm
         chatId={chatId}
+        draftKey={`pull-request:${chatId}:${workdir}:${branchName}`}
         needsPush={needsPush}
         defaultTitle={branchName ?? ''}
         onDone={() => onCreatingChange(false)}

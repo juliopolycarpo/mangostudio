@@ -13,7 +13,7 @@ import type {
 } from '@mangostudio/shared/mcp';
 import type { MessagePart } from '@mangostudio/shared/types';
 import { useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -22,6 +22,7 @@ import { SectionCard } from '@/components/ui/SectionCard';
 import { messageKeys } from '@/features/chat/queries';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { discardUnsentDraft, keepUnsentDraft, readUnsentDraft } from '@/lib/unsent-drafts';
 import { resolveApiErrorMessage } from '@/lib/utils';
 import { McpElicitationGoneError, respondMcpElicitation } from '@/services/mcp-elicitation-service';
 
@@ -42,8 +43,11 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
   const { t } = useI18n();
   const labels = t.chat.elicitation;
   const queryClient = useQueryClient();
-  const [values, setValues] = useState<Record<string, FieldValue>>(() =>
-    initialValues(part.fields)
+  // Kept outside the row, which unmounts when it scrolls away. Memory only: a field may
+  // hold a secret.
+  const draftKey = `elicitation:${part.elicitationId}`;
+  const [values, setValues] = useState<Record<string, FieldValue>>(
+    () => readUnsentDraft(draftKey) ?? initialValues(part.fields)
   );
   const [optimisticStatus, setOptimisticStatus] = useState<McpElicitationStatus | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -52,9 +56,15 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
   // refetched into the prop wins over local submission state.
   const status = part.status !== 'pending' ? part.status : (optimisticStatus ?? 'pending');
   const interactive = status === 'pending';
+  // Answered, declined or cancelled, here or elsewhere: the typed values are spent.
+  useEffect(() => {
+    if (!interactive) discardUnsentDraft(draftKey);
+  }, [interactive, draftKey]);
 
   const setField = (name: string, value: FieldValue) => {
-    setValues((current) => ({ ...current, [name]: value }));
+    const next = { ...values, [name]: value };
+    setValues(next);
+    keepUnsentDraft(draftKey, next);
   };
 
   // What the browser cannot check: blank text, and options that are buttons.
@@ -79,6 +89,8 @@ export function ElicitationCard({ part }: ElicitationCardProps) {
     setError(null);
     try {
       const result = await respondMcpElicitation(part.elicitationId, body);
+      // Also here: the card may be gone, and its effect with it.
+      discardUnsentDraft(draftKey);
       setOptimisticStatus(result.status);
     } catch (respondError) {
       if (respondError instanceof McpElicitationGoneError) {

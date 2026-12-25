@@ -237,7 +237,7 @@ describe('a question card', () => {
 
   it('tells a screen reader which answer is picked', async () => {
     const user = userEvent.setup();
-    render(<QuestionCard part={part} onSubmit={jest.fn()} />);
+    render(<QuestionCard messageId="msg-1" part={part} onSubmit={jest.fn()} />);
 
     const postgres = screen.getByRole('button', { name: /Postgres/ });
     expect(postgres).toHaveAttribute('aria-pressed', 'false');
@@ -249,7 +249,7 @@ describe('a question card', () => {
   // Lettered tiles looked the same whether a pick replaced the answer or added
   // to it; the face is now the radio's circle or the checkbox's square.
   it('draws a pick-one question round and a pick-several question square', () => {
-    render(<QuestionCard part={part} onSubmit={jest.fn()} />);
+    render(<QuestionCard messageId="msg-1" part={part} onSubmit={jest.fn()} />);
 
     const faceOf = (name: RegExp) =>
       screen.getByRole('button', { name }).querySelector('[data-choice-kind]');
@@ -261,7 +261,7 @@ describe('a question card', () => {
   });
 
   it('groups each question’s options under the question’s own words', () => {
-    render(<QuestionCard part={part} onSubmit={jest.fn()} />);
+    render(<QuestionCard messageId="msg-1" part={part} onSubmit={jest.fn()} />);
 
     const databases = screen.getByRole('group', { name: 'Which databases?' });
     expect(within(databases).getAllByRole('button')).toHaveLength(2);

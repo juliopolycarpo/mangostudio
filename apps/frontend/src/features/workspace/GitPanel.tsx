@@ -296,6 +296,7 @@ function GitPanelContent({
         <RepositoryStatus
           key={chatId}
           chatId={chatId}
+          repositoryRoot={state.root}
           status={state.status}
           githubContext={githubContext}
           amend={amend}
@@ -306,11 +307,13 @@ function GitPanelContent({
 
 function RepositoryStatus({
   chatId,
+  repositoryRoot,
   status,
   githubContext,
   amend,
 }: {
   readonly chatId: string;
+  readonly repositoryRoot: string;
   readonly status: GitStatus;
   readonly githubContext: GithubContext | undefined;
   readonly amend: AmendMode;
@@ -468,8 +471,8 @@ function RepositoryStatus({
           <RepositoryHistory chatId={chatId} onOpenDiff={setDiffSelection} />
         )
       ) : (
-        // CommitForm stays mounted while a diff is open: it holds the in-progress
-        // commit message in local state, and unmounting it would discard the draft.
+        // CommitForm stays mounted while a diff is open, so reading one does not
+        // drop its overwrite question or a generation in flight.
         // A clean tree has nothing to commit, so it draws no form: an empty
         // summary and a dead "Commit changes" above "Working tree clean" read as
         // an invitation. Amending needs no changes, so amend mode brings it back, and
@@ -484,6 +487,7 @@ function RepositoryStatus({
           {status.clean && !amend.active && !status.mergePending ? null : (
             <CommitForm
               chatId={chatId}
+              repositoryRoot={repositoryRoot}
               branch={status.branch}
               hasChanges={!status.clean}
               hasStagedChanges={status.staged.length > 0 || status.mergePending === true}

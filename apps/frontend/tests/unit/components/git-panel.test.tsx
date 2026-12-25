@@ -1795,3 +1795,112 @@ describe('GitPanel', () => {
     expect(hooks.checkoutRemote).toHaveBeenCalledWith({ remoteRef: 'origin/feat/remote' });
   });
 });
+
+/** The commit form unmounts with the History tab, the rail and the chat; its text must not. */
+describe('GitPanel: an unsent commit message', () => {
+  const dirty = () =>
+    repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [{ path: 'a.txt', status: 'modified' }],
+        unstaged: [],
+        untracked: [],
+        conflicted: [],
+        clean: false,
+      },
+    });
+  const summary = () => screen.getByRole('textbox', { name: 'Summary' });
+  const description = () => screen.getByRole('textbox', { name: 'Description (optional)' });
+
+  async function typeMessage(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(summary(), 'fix: keep it');
+    await user.type(description(), 'why it matters');
+  }
+
+  it('survives the History tab and the panel unmounting', async () => {
+    const user = userEvent.setup();
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+    expect(summary()).toHaveValue('fix: keep it');
+
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('fix: keep it');
+    expect(description()).toHaveValue('why it matters');
+  });
+
+  it('stays with its chat and repository', async () => {
+    const user = userEvent.setup();
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+    first.unmount();
+
+    const otherChat = render(<Panel chatId="chat-2" />);
+    expect(summary()).toHaveValue('');
+    otherChat.unmount();
+
+    hooks.data = { ...dirty(), workdir: '/srv/other', root: '/srv/other' } as ReturnType<
+      typeof repoState
+    >;
+    const otherRepository = render(<Panel />);
+    expect(summary()).toHaveValue('');
+    otherRepository.unmount();
+
+    hooks.data = dirty();
+    render(<Panel />);
+    expect(summary()).toHaveValue('fix: keep it');
+  });
+
+  it('is gone once committed', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'fix: keep it' });
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await typeMessage(user);
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+    await waitFor(() => expect(summary()).toHaveValue(''));
+
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('');
+    expect(description()).toHaveValue('');
+  });
+
+  it('does not keep the untouched HEAD message once amend mode is gone', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = dirty();
+    const first = render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await waitFor(() => expect(summary()).toHaveValue('previous title'));
+
+    // Unmounting loses amend mode, as collapsing the rail does.
+    first.unmount();
+    render(<Panel />);
+    expect(summary()).toHaveValue('');
+  });
+
+  it('keeps an edited amend message over a visit to History without asking again', async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem('mangostudio.git.amend-confirmed', 'true');
+    hooks.headMessage = { hash: 'abcdef1234567890', title: 'previous title', body: '' };
+    hooks.data = dirty();
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Amend latest commit…' }));
+    await user.type(summary(), ' reworded');
+
+    await user.click(screen.getByRole('tab', { name: 'History' }));
+    await user.click(screen.getByRole('tab', { name: 'Changes' }));
+
+    expect(summary()).toHaveValue('previous title reworded');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
