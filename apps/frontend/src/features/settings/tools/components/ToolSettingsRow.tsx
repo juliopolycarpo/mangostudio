@@ -16,6 +16,7 @@ import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSendOnLeave } from '@/lib/page-leave';
 import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -127,7 +128,18 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     }
   }, [enabled, writeSetting, descriptor.enabled, toast, s.saveError]);
 
+  // Read by the leave flush, which may run before the next render.
+  const flushInputsRef = useRef({
+    canSave: false,
+    params,
+    saved: parameterState.saved,
+    persistParameters: (_overtaken?: Record<string, unknown>, _params?: typeof params) =>
+      Promise.resolve(),
+  });
+
   const handleParamChange = useCallback((name: string, value: unknown) => {
+    const latestInputs = flushInputsRef.current;
+    flushInputsRef.current = { ...latestInputs, params: { ...latestInputs.params, [name]: value } };
     const saving = activeParameterSaveRef.current !== null;
     setParameterState((current) => {
       const next = { ...current.value, [name]: value };
@@ -139,9 +151,8 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
   }, []);
 
   const persistParameters = useCallback(
-    async (overtaken?: Record<string, unknown>) => {
+    async (overtaken?: Record<string, unknown>, requestedParams = params) => {
       if (activeParameterSaveRef.current !== null) return;
-      const requestedParams = params;
       // Only the edited parameters: the hub merges them, so a parameter another tab changed
       // since stays as that tab saved it. `overtaken` is a save that was open during the edit.
       const parameters = changedFields(parameterState.saved, requestedParams, overtaken);
@@ -207,33 +218,31 @@ export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
     };
   }, [hasUnsavedParams, isPending, persistParameters]);
 
-  // Hold the latest flush inputs in a ref so the unmount effect can stay
-  // subscribed to nothing ([] deps). Depending on persistParameters/params here
-  // would re-run this cleanup on every keystroke and fire an immediate,
-  // non-debounced save of the previous value, defeating the autosave debounce.
-  const flushInputs = {
+  // Hold the latest flush inputs in a ref so the leave flush can stay subscribed
+  // to nothing. An effect that depended on persistParameters/params would re-run
+  // its cleanup on every keystroke and fire an immediate, non-debounced save of
+  // the previous value, defeating the autosave debounce.
+  flushInputsRef.current = {
     canSave: enabled && hasParameters,
     params,
     saved: parameterState.saved,
     persistParameters,
   };
-  const flushInputsRef = useRef(flushInputs);
-  flushInputsRef.current = flushInputs;
 
-  useEffect(
-    () => () => {
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-      }
-      const latest = flushInputsRef.current;
-      // What the hub will hold once an open save lands, not what it held before.
-      const openSave = activeParameterSaveRef.current ?? undefined;
-      const stored = openSave ?? latest.saved;
-      if (!latest.canSave || areToolParametersEqual(latest.params, stored)) return;
-      void Promise.allSettled(openWritesRef.current).then(() => latest.persistParameters(openSave));
-    },
-    []
-  );
+  useSendOnLeave(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+    }
+    const latest = flushInputsRef.current;
+    // What the hub will hold once an open save lands, not what it held before.
+    const openSave = activeParameterSaveRef.current ?? undefined;
+    const stored = openSave ?? latest.saved;
+    if (!latest.canSave || areToolParametersEqual(latest.params, stored)) return;
+    const send = () => void latest.persistParameters(openSave, latest.params);
+    // At once when nothing is open: a page being unloaded runs nothing later.
+    if (openWritesRef.current.size === 0) send();
+    else void Promise.allSettled(openWritesRef.current).then(send);
+  });
 
   return (
     <div>

@@ -11,6 +11,7 @@ export const messages: FeatureMessages<'settings'> = {
       saving: 'Saving…',
       saved: 'Saved',
       error: 'Not saved',
+      textKept: 'Not saved. Your text is still here, and editing it sends it again.',
     },
     groups: {
       general: 'Preferences',

@@ -16,7 +16,7 @@ function GitSettingsRoute() {
       setSignCommits={app.settings.setSignCommits}
       setSignOff={app.settings.setSignOff}
       setPreferredCommitMessageModel={app.settings.setPreferredCommitMessageModel}
-      setCommitMessageSystemPrompt={app.settings.setCommitMessageSystemPrompt}
+      saveCommitMessageSystemPrompt={app.settings.saveCommitMessageSystemPrompt}
       resetCommitMessageSystemPrompt={app.settings.resetCommitMessageSystemPrompt}
       setCommitMessageMaxDiffKb={app.settings.setCommitMessageMaxDiffKb}
     />

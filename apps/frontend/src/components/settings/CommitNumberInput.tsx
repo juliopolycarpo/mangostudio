@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { Input } from '@/components/ui/Input';
 import { isComposingKey } from '@/lib/keyboard';
+import { useCommitOnLeave } from '@/lib/page-leave';
 
 interface CommitNumberInputProps {
   id: string;
@@ -53,6 +54,7 @@ export function CommitNumberInput({
     if (max !== undefined && next > max) return;
     if (next !== value) onCommit(next);
   };
+  useCommitOnLeave(commit);
 
   return (
     <Input

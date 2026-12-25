@@ -10,20 +10,24 @@ import { RuleFileRows } from '@/components/settings/RuleFileRows';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
+import { UnsavedTextNote } from '@/components/settings/UnsavedTextNote';
 import { Button, buttonClassName } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Textarea } from '@/components/ui/Textarea';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
+import { useSavedTextDraft } from '@/hooks/use-saved-text-draft';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
 interface PromptSettingsProps {
   promptSettings: PromptSettingsData;
   /** The Default agent's own prompt replaces the text system prompt, so the page says so. */
   defaultAgentHasOwnPrompt?: boolean;
-  onTextSystemPromptChange: (value: string) => void;
-  onImageSystemPromptChange: (value: string) => void;
+  /** The text writes reject when the text was not stored, so the field can keep it. */
+  onTextSystemPromptSave: (value: string) => unknown;
+  onImageSystemPromptSave: (value: string) => unknown;
+  onRuleFilePathSave: (id: string, path: string) => unknown;
   onUpdateRuleFile: (id: string, updates: Partial<RuleFileSetting>) => void;
   onAddCustomRule: () => void;
   onRemoveCustomRule: (id: string) => void;
@@ -32,14 +36,17 @@ interface PromptSettingsProps {
 export function PromptSettings({
   promptSettings,
   defaultAgentHasOwnPrompt = false,
-  onTextSystemPromptChange,
-  onImageSystemPromptChange,
+  onTextSystemPromptSave,
+  onImageSystemPromptSave,
+  onRuleFilePathSave,
   onUpdateRuleFile,
   onAddCustomRule,
   onRemoveCustomRule,
 }: PromptSettingsProps) {
   const { t } = useI18n(settingsMessages);
   const s = t.settings.prompts;
+  const textPrompt = useSavedTextDraft(promptSettings.textSystemPrompt, onTextSystemPromptSave);
+  const imagePrompt = useSavedTextDraft(promptSettings.imageSystemPrompt, onImageSystemPromptSave);
 
   const handleUpdateAgentsMd = useCallback(
     (updates: Partial<RuleFileSetting>) => onUpdateRuleFile('agentsMd', updates),
@@ -83,11 +90,11 @@ export function PromptSettings({
         >
           <Textarea
             id="text-system-prompt"
-            value={promptSettings.textSystemPrompt}
-            onChange={(e) => onTextSystemPromptChange(e.target.value)}
+            {...textPrompt.props}
             placeholder={s.textSystemPromptPlaceholder}
             rows={4}
           />
+          <UnsavedTextNote shown={textPrompt.failed} />
           {defaultAgentHasOwnPrompt ? (
             <Callout
               tone="info"
@@ -111,11 +118,11 @@ export function PromptSettings({
         >
           <Textarea
             id="image-system-prompt"
-            value={promptSettings.imageSystemPrompt}
-            onChange={(e) => onImageSystemPromptChange(e.target.value)}
+            {...imagePrompt.props}
             placeholder={s.imageSystemPromptPlaceholder}
             rows={4}
           />
+          <UnsavedTextNote shown={imagePrompt.failed} />
         </SettingsRow>
       </SettingsSection>
 
@@ -147,6 +154,7 @@ export function PromptSettings({
             setting={rule}
             onUpdate={(updates) => onUpdateRuleFile(rule.id, updates)}
             onRemove={() => onRemoveCustomRule(rule.id)}
+            onSavePath={(path) => onRuleFilePathSave(rule.id, path)}
             labels={ruleLabels}
           />
         ))}

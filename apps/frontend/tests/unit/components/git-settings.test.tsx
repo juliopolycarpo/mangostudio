@@ -2,7 +2,7 @@ import { describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_GIT_SETTINGS } from '@mangostudio/shared/app-settings';
 import { COMMIT_MESSAGE_MAX_DIFF_KB_MIN } from '@mangostudio/shared/git';
-import { fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { render } from '../../support/harness/render';
@@ -34,7 +34,7 @@ describe('GitSettingsPage', () => {
     const setSignCommits = jest.fn();
     const setSignOff = jest.fn();
     const setPreferredCommitMessageModel = jest.fn();
-    const setCommitMessageSystemPrompt = jest.fn();
+    const saveCommitMessageSystemPrompt = jest.fn();
     const resetCommitMessageSystemPrompt = jest.fn();
     const setCommitMessageMaxDiffKb = jest.fn();
 
@@ -44,7 +44,7 @@ describe('GitSettingsPage', () => {
         setSignCommits={setSignCommits}
         setSignOff={setSignOff}
         setPreferredCommitMessageModel={setPreferredCommitMessageModel}
-        setCommitMessageSystemPrompt={setCommitMessageSystemPrompt}
+        saveCommitMessageSystemPrompt={saveCommitMessageSystemPrompt}
         resetCommitMessageSystemPrompt={resetCommitMessageSystemPrompt}
         setCommitMessageMaxDiffKb={setCommitMessageMaxDiffKb}
       />
@@ -63,7 +63,7 @@ describe('GitSettingsPage', () => {
     const prompt = screen.getByRole('textbox', { name: 'System prompt' });
     fireEvent.change(prompt, { target: { value: 'Custom prompt' } });
     fireEvent.blur(prompt);
-    expect(setCommitMessageSystemPrompt).toHaveBeenLastCalledWith('Custom prompt');
+    expect(saveCommitMessageSystemPrompt).toHaveBeenLastCalledWith('Custom prompt');
 
     const maxDiff = screen.getByRole('spinbutton', { name: 'Maximum diff size' });
     fireEvent.change(maxDiff, { target: { value: '200' } });
@@ -83,7 +83,7 @@ describe('GitSettingsPage', () => {
         setSignCommits={jest.fn()}
         setSignOff={jest.fn()}
         setPreferredCommitMessageModel={jest.fn()}
-        setCommitMessageSystemPrompt={jest.fn()}
+        saveCommitMessageSystemPrompt={jest.fn()}
         resetCommitMessageSystemPrompt={jest.fn()}
         setCommitMessageMaxDiffKb={setCommitMessageMaxDiffKb}
       />
@@ -111,8 +111,8 @@ describe('GitSettingsPage', () => {
     expect(setCommitMessageMaxDiffKb).toHaveBeenLastCalledWith(COMMIT_MESSAGE_MAX_DIFF_KB_MIN);
   });
 
-  it('allows replacing the full prompt and restores the default for blank input', () => {
-    const setCommitMessageSystemPrompt = jest.fn();
+  it('allows replacing the full prompt and restores the default for blank input', async () => {
+    const saveCommitMessageSystemPrompt = jest.fn();
 
     render(
       <GitSettingsPage
@@ -120,19 +120,21 @@ describe('GitSettingsPage', () => {
         setSignCommits={jest.fn()}
         setSignOff={jest.fn()}
         setPreferredCommitMessageModel={jest.fn()}
-        setCommitMessageSystemPrompt={setCommitMessageSystemPrompt}
+        saveCommitMessageSystemPrompt={saveCommitMessageSystemPrompt}
         resetCommitMessageSystemPrompt={jest.fn()}
         setCommitMessageMaxDiffKb={jest.fn()}
       />
     );
 
     const prompt = screen.getByRole('textbox', { name: 'System prompt' });
+    fireEvent.focus(prompt);
     fireEvent.change(prompt, { target: { value: '' } });
     expect(prompt).toHaveValue('');
     fireEvent.blur(prompt);
+    await act(() => Promise.resolve());
 
     expect(prompt).toHaveValue(DEFAULT_GIT_SETTINGS.commitMessage.systemPrompt);
-    expect(setCommitMessageSystemPrompt).toHaveBeenLastCalledWith(
+    expect(saveCommitMessageSystemPrompt).toHaveBeenLastCalledWith(
       DEFAULT_GIT_SETTINGS.commitMessage.systemPrompt
     );
   });

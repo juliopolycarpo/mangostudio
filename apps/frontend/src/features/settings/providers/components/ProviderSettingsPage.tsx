@@ -20,6 +20,7 @@ import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
+import { useSendOnLeave } from '@/lib/page-leave';
 import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -196,26 +197,33 @@ function ProviderSettingsEditor({
     };
   }, [dirty, form, isPending, persistForm]);
 
-  // The unmount effect reads its inputs from a ref so it can depend on nothing.
-  // Depending on them would run this cleanup on every render and save each edit
-  // at once, before the debounced save of the same edit.
+  // The leave flush reads its inputs from a ref so it can stay subscribed to
+  // nothing. Depending on them would run the cleanup on every render and save
+  // each edit at once, before the debounced save of the same edit.
   const flushInputsRef = useRef({ dirty, form, persistForm });
   flushInputsRef.current = { dirty, form, persistForm };
 
-  useEffect(
-    () => () => {
-      const flush = flushInputsRef.current;
-      const activeSave = activeSaveRef.current;
-      if (!activeSave) {
-        if (flush.dirty) flush.persistForm(flush.form);
-        return;
-      }
-      if (areProviderSettingsEqual(activeSave.form, flush.form)) return;
-      // An edit made during a save follows it, so the older form cannot land last.
-      void activeSave.settled.then(() => flush.persistForm(flush.form, activeSave.form));
-    },
-    []
-  );
+  /** A field that commits while the page is left has no later render to show it. */
+  const changeForm = (next: UpdateProviderRuntimeSettingsBody) => {
+    flushInputsRef.current = {
+      ...flushInputsRef.current,
+      form: next,
+      dirty: !areProviderSettingsEqual(next, committedForm),
+    };
+    setForm(next);
+  };
+
+  useSendOnLeave(() => {
+    const flush = flushInputsRef.current;
+    const activeSave = activeSaveRef.current;
+    if (!activeSave) {
+      if (flush.dirty) flush.persistForm(flush.form);
+      return;
+    }
+    if (areProviderSettingsEqual(activeSave.form, flush.form)) return;
+    // An edit made during a save follows it, so the older form cannot land last.
+    void activeSave.settled.then(() => flush.persistForm(flush.form, activeSave.form));
+  });
 
   return (
     <div className="space-y-6">
@@ -237,18 +245,18 @@ function ProviderSettingsEditor({
           ) : null
         }
       >
-        <ReasoningSettingsSection policy={descriptor.reasoning} form={form} onChange={setForm} />
+        <ReasoningSettingsSection policy={descriptor.reasoning} form={form} onChange={changeForm} />
         <ToolSettingsSection
           maxOutputTokensLimit={descriptor.maxOutputTokensLimit}
           toolUseSupported={descriptor.toolUseSupported}
           form={form}
-          onChange={setForm}
+          onChange={changeForm}
         />
         <CacheSettingsSection
           preferences={descriptor.promptCachePreferences}
           alwaysOnForSomeModels={descriptor.promptCacheAlwaysOnForSomeModels}
           form={form}
-          onChange={setForm}
+          onChange={changeForm}
         />
       </SettingsPage>
     </div>

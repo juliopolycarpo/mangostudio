@@ -26,8 +26,9 @@ const fetchScenario = installFetchScenario();
 const app = {
   settings: {
     promptSettings: DEFAULT_PROMPT_SETTINGS,
-    setTextSystemPrompt: jest.fn(),
-    setImageSystemPrompt: jest.fn(),
+    saveTextSystemPrompt: jest.fn(),
+    saveImageSystemPrompt: jest.fn(),
+    saveRuleFilePath: jest.fn(),
     updateRuleFileSetting: jest.fn(),
     addCustomRule: jest.fn(),
     removeCustomRule: jest.fn(),

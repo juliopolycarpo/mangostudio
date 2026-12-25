@@ -625,6 +625,7 @@ export const messages = {
       saving: 'Salvando…',
       saved: 'Salvo',
       error: 'Não salvo',
+      textKept: 'Não foi salvo. Seu texto continua aqui, e editá-lo o envia de novo.',
     },
     groups: {
       general: 'Preferências',

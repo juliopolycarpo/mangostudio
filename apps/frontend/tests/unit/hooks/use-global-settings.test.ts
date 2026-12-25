@@ -31,7 +31,10 @@ const mockPut = jest.fn();
 
 /** Every save names this tab as the writer next to its precondition. */
 function putOptions(revision: string) {
-  return { headers: { 'x-mangostudio-writer-id': getTabWriterId(), 'if-match': revision } };
+  return {
+    headers: { 'x-mangostudio-writer-id': getTabWriterId(), 'if-match': revision },
+    fetch: { keepalive: true },
+  };
 }
 
 void mock.module('../../../src/lib/api-client', () => ({
@@ -192,8 +195,9 @@ describe('useGlobalSettings', () => {
 
     act(() => {
       result.current.setPreferredCommitMessageModel('fast-model');
-      result.current.setCommitMessageSystemPrompt('Write a focused message.');
       result.current.setCommitMessageMaxDiffKb(200);
+      // Last: a text write sends at once, and takes the queued edits with it.
+      void result.current.saveCommitMessageSystemPrompt('Write a focused message.');
     });
 
     await waitFor(() =>

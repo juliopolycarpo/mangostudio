@@ -30,8 +30,9 @@ function PromptSettingsHarness() {
   return (
     <PromptSettings
       promptSettings={settings.promptSettings}
-      onTextSystemPromptChange={settings.setTextSystemPrompt}
-      onImageSystemPromptChange={settings.setImageSystemPrompt}
+      onTextSystemPromptSave={settings.saveTextSystemPrompt}
+      onImageSystemPromptSave={settings.saveImageSystemPrompt}
+      onRuleFilePathSave={settings.saveRuleFilePath}
       onUpdateRuleFile={settings.updateRuleFileSetting}
       onAddCustomRule={settings.addCustomRule}
       onRemoveCustomRule={settings.removeCustomRule}

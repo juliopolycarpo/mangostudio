@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { Input } from '@/components/ui/Input';
 import { isComposingKey } from '@/lib/keyboard';
+import { useCommitOnLeave } from '@/lib/page-leave';
 
 interface CommitTextInputProps {
   id: string;
@@ -43,6 +44,7 @@ export function CommitTextInput({
     setDraft(undefined);
     if (next !== value) onCommit(next);
   };
+  useCommitOnLeave(commit);
 
   return (
     <Input

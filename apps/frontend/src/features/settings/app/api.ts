@@ -1,6 +1,7 @@
 import type { AppSettingsPutBody, AppSettingsResponse } from '@mangostudio/shared/app-settings';
 
 import { client } from '@/lib/api-client';
+import { keepaliveFor } from '@/lib/page-leave';
 import { revisionedWriteHeaders } from '@/lib/realtime/writer-id';
 import { unwrapApi } from '@/lib/utils';
 
@@ -22,6 +23,8 @@ export function updateAppSettings(
     client.api.settings.app.put(patch, {
       // The writer id lets this tab recognise the realtime echo of this very write.
       headers: revisionedWriteHeaders(revision),
+      // A save sent while the page is being closed or reloaded still arrives.
+      fetch: keepaliveFor(patch),
     })
   );
 }

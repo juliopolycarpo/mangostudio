@@ -32,8 +32,9 @@ function renderPromptSettings(
 ) {
   const props: React.ComponentProps<typeof PromptSettings> = {
     promptSettings: createPromptSettings(),
-    onTextSystemPromptChange: jest.fn(),
-    onImageSystemPromptChange: jest.fn(),
+    onTextSystemPromptSave: jest.fn(),
+    onImageSystemPromptSave: jest.fn(),
+    onRuleFilePathSave: jest.fn(),
     onUpdateRuleFile: jest.fn(),
     onAddCustomRule: jest.fn(),
     onRemoveCustomRule: jest.fn(),
@@ -107,24 +108,28 @@ describe('PromptSettings', () => {
     expect(screen.getByText('Project guidance')).toBeInTheDocument();
   });
 
-  it('calls onTextSystemPromptChange when text prompt changes', () => {
+  it('saves the text prompt that was typed, on leaving the field', () => {
     const props = renderPromptSettings();
 
     fireEvent.change(screen.getByLabelText('Default text system prompt'), {
       target: { value: 'You are a helpful assistant.' },
     });
 
-    expect(props.onTextSystemPromptChange).toHaveBeenCalledWith('You are a helpful assistant.');
+    fireEvent.blur(screen.getByLabelText('Default text system prompt'));
+
+    expect(props.onTextSystemPromptSave).toHaveBeenCalledWith('You are a helpful assistant.');
   });
 
-  it('calls onImageSystemPromptChange when image prompt changes', () => {
+  it('saves the image prompt that was typed, on leaving the field', () => {
     const props = renderPromptSettings();
 
     fireEvent.change(screen.getByLabelText('Default image system prompt'), {
       target: { value: 'Generate cinematic images.' },
     });
 
-    expect(props.onImageSystemPromptChange).toHaveBeenCalledWith('Generate cinematic images.');
+    fireEvent.blur(screen.getByLabelText('Default image system prompt'));
+
+    expect(props.onImageSystemPromptSave).toHaveBeenCalledWith('Generate cinematic images.');
   });
 
   it('displays the rule file cards with toggles and radio groups', () => {
