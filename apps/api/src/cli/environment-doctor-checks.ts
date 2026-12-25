@@ -1,5 +1,9 @@
 /**
  * Environments section for `mango doctor`.
+ *
+ * The hub runs without every tool listed here, so none of these rows fails: a
+ * missing or broken one is a warning, as for the ssh client, and leaves the
+ * exit code of the command alone.
  */
 
 import type {
@@ -168,6 +172,11 @@ function wslExecutableRow(executable: WslExecutable): CheckResult {
   });
 }
 
+/** A row of this section, with a failure lowered to a warning. */
+function optionalToolRow(row: CheckResult): CheckResult {
+  return row.status === 'fail' ? { ...row, status: 'warn' } : row;
+}
+
 export async function collectEnvironmentDoctorSection(
   deps: Partial<EnvironmentDoctorDeps> = {}
 ): Promise<CheckResult[]> {
@@ -181,6 +190,8 @@ export async function collectEnvironmentDoctorSection(
   const rows: CheckResult[] = [];
   for (const runtime of runtimes) {
     if (runtime.id === 'mangostudio') continue;
+    // fnm is both a runtime and a version manager; its manager row says more.
+    if (versionManagers.some((manager) => manager.id === runtime.id)) continue;
     rows.push(runtimeRow(runtime));
   }
   for (const manager of versionManagers) {
@@ -192,7 +203,7 @@ export async function collectEnvironmentDoctorSection(
   if (d.platform === 'win32') {
     rows.push(wslExecutableRow(d.resolveWslExecutable()));
   }
-  return rows;
+  return rows.map(optionalToolRow);
 }
 
 function resolveDeps(deps: Partial<EnvironmentDoctorDeps>): EnvironmentDoctorDeps {

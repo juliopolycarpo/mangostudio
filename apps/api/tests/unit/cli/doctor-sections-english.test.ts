@@ -1012,7 +1012,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
     expected: [
       {
         label: 'Node.js',
-        status: 'fail',
+        status: 'warn',
         detail: 'Node.js was not found on PATH or in any well-known location.',
       },
       {
@@ -1020,7 +1020,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
         status: 'warn',
         detail: 'Typing the command runs /a/bun (PATH #1), not /b/bun (PATH #4).',
       },
-      { label: 'Git', status: 'fail', detail: 'not detected' },
+      { label: 'Git', status: 'warn', detail: 'not detected' },
       { label: 'Volta', status: 'warn', detail: 'needs attention' },
       { label: 'Codex', status: 'ok', detail: 'detected' },
     ],
@@ -1050,7 +1050,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       { label: 'fnm', status: 'warn', detail: 'not installed' },
       {
         label: 'Volta',
-        status: 'fail',
+        status: 'warn',
         detail: 'Volta was not found on PATH or in any well-known location.',
       },
       { label: 'nvm', status: 'ok', detail: '0.40.1' },
@@ -1087,7 +1087,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       },
       {
         label: 'fnm',
-        status: 'fail',
+        status: 'warn',
         detail: '/home/u/.fnm/fnm exists but did not answer a version query.',
       },
     ],
@@ -1114,12 +1114,12 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
       { label: 'Claude Code', status: 'ok', detail: '2.1.0  /usr/bin/claude' },
       {
         label: 'Codex',
-        status: 'fail',
+        status: 'warn',
         detail: 'No command for Codex was found, so MangoStudio cannot invoke it.',
       },
       {
         label: 'Antigravity CLI',
-        status: 'fail',
+        status: 'warn',
         detail: 'No command for Antigravity CLI was found, so MangoStudio cannot invoke it.',
       },
       {
@@ -1127,7 +1127,7 @@ const ENVIRONMENT_CASES: readonly SectionCase[] = [
         status: 'warn',
         detail: 'Cursor is not signed in, so its calls will be rejected.',
       },
-      { label: 'Cursor', status: 'fail', detail: 'not installed' },
+      { label: 'Cursor', status: 'warn', detail: 'not installed' },
     ],
   },
   {
@@ -1228,7 +1228,7 @@ const LIBRARY_CASES: readonly SectionCase[] = [
     name: 'no location present',
     rows: libraryRows([libraryLocation('mango-skills', { exists: false, writable: false })]),
     expected: [
-      { label: 'locations', status: 'fail', detail: '0 of 1 present, 0 writable' },
+      { label: 'locations', status: 'warn', detail: '0 of 1 present, 0 writable' },
       DIVERGENCE,
     ],
   },

@@ -28,6 +28,27 @@ describe('collectLibraryDoctorSection', () => {
     expect(rows.filter((row) => row.status === 'warn')).toHaveLength(0);
   });
 
+  it('warns, and does not fail, on a machine that has none of the folders yet', async () => {
+    const rows = await collectLibraryDoctorSection({
+      listStagedRemovals: () => Promise.resolve([]),
+      listLocations: () => [
+        {
+          id: 'claude-skills',
+          kind: 'skill',
+          scope: 'home',
+          path: '/home/test/.claude/skills',
+          access: 'read-write',
+          exists: false,
+          readable: false,
+          writable: false,
+          targetIds: ['claude'],
+        },
+      ],
+    });
+
+    expect(rows.find((row) => row.label === 'locations')?.status).toBe('warn');
+  });
+
   it('warns about a temp tree an interrupted removal left behind, and says where', async () => {
     const rows = await collectLibraryDoctorSection({
       listLocations: () => [],
