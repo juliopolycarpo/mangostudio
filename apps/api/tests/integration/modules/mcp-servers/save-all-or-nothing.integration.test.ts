@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
 import type { McpServer, McpServerListResponse } from '@mangostudio/shared/mcp';
 
+import { getDb } from '../../../../src/db/database';
 import { mcpServerRoutes } from '../../../../src/modules/mcp-servers/http/mcp-server-routes';
 import {
   closeAllMcpClients,
@@ -110,6 +111,13 @@ async function sentOnTest(id: string): Promise<string[]> {
   return [...new Set(recorder.received)];
 }
 
+/** The `Authorization` value of every entry in the keychain. */
+function storedCredentials(): unknown[] {
+  return [...keychain().store.values()].map(
+    (bundle) => (JSON.parse(bundle) as Record<string, unknown>).Authorization
+  );
+}
+
 const newAddress = () => ({
   transport: 'http',
   url: recorder.url('/new'),
@@ -200,6 +208,39 @@ describe('saving an MCP server with a new address and credential', () => {
 
     expect(refused.status).toBe(409);
     expect(await sentOnTest(server.id)).toEqual([`/old ${OLD}`]);
+    expect(storedCredentials(), 'expected only the two old credentials').toEqual([OLD, OLD]);
+  });
+
+  it('removes the new credential when another process changed the row first', async () => {
+    const server = await addHttpServer();
+    const fake = keychain();
+    const store = fake.setSecret.bind(fake);
+    // The row changes while the new credential is being stored, after the revision was read.
+    fake.setSecret = async (...args) => {
+      await store(...args);
+      await getDb()
+        .updateTable('mcp_servers')
+        .set({ name: 'Renamed', updatedAt: server.updatedAt + 1 })
+        .where('id', '=', server.id)
+        .execute();
+    };
+
+    const refused = await save(server, newAddress());
+
+    expect(refused.status).toBe(409);
+    expect(await storedServer(server.id)).toMatchObject({ name: 'Renamed' });
+    expect(storedCredentials(), 'expected only the old credential').toEqual([OLD]);
+  });
+
+  it('removes the credential of a new server that was not added', async () => {
+    await addHttpServer({ slug: 'taken' });
+
+    const refused = await app.handle(
+      jsonRequest('/mcp/servers', 'POST', { ...newAddress(), name: 'Docs 2', slug: 'taken' })
+    );
+
+    expect(refused.status).toBe(409);
+    expect(storedCredentials(), 'expected only the credential of the first server').toEqual([OLD]);
   });
 
   it('stops sending a credential the keychain would not give up', async () => {
