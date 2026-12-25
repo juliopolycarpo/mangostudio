@@ -4,10 +4,10 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { DETACH_ENV_ALLOWLIST } from '../../apps/api/src/cli/detach';
+import { BACKGROUND_HUB_ENV_KEYS, DETACH_ENV_ALLOWLIST } from '../../apps/api/src/cli/detach';
 
 const REPO_ROOT = join(import.meta.dir, '../..');
 
@@ -24,6 +24,50 @@ function rustList(path: string, name: string): string[] {
 
 const GIT_LISTS = 'crates/mangostudio-runtime-cold/src/commands/environment.rs';
 const INSTALL_LISTS = 'crates/mangostudio-runtime/src/install/environment.rs';
+
+/** Where the runtime looks up the user's agents, version managers and its own home. */
+const LOOKUP_SOURCES = [
+  'crates/mangostudio-runtime-cold/src/probing',
+  'crates/mangostudio-runtime-cold/src/external_agents',
+  'crates/mangostudio-runtime-core/src/config.rs',
+];
+
+/** Not from the user's shell: set by the hub or by Cargo, or gone when the login ends. */
+const NOT_FROM_THE_USER = new Set([
+  'SKILLS_DIR',
+  'AGENTS_DIR',
+  'MANGOSTUDIO_CONFIG_HOME',
+  'CARGO_MANIFEST_DIR',
+  'XDG_RUNTIME_DIR',
+]);
+
+/** Names of directories, such as `CODEX_HOME`, in the string literals of these sources. */
+function lookedUpDirectories(): string[] {
+  const names = LOOKUP_SOURCES.flatMap((path) => {
+    const files = path.endsWith('.rs')
+      ? [path]
+      : readdirSync(join(REPO_ROOT, path), { recursive: true, encoding: 'utf8' })
+          .filter((file) => file.endsWith('.rs'))
+          .map((file) => join(path, file));
+    return files.flatMap((file) =>
+      [
+        ...readFileSync(join(REPO_ROOT, file), 'utf8').matchAll(
+          /"([A-Z][A-Z0-9_]*_(?:HOME|DIR|SYMLINK|INSTALL))"/g
+        ),
+      ].map((match) => match[1] ?? '')
+    );
+  });
+  return [...new Set(names)].filter((name) => !NOT_FROM_THE_USER.has(name)).sort();
+}
+
+describe('a hub in the background', () => {
+  it('keeps every directory variable that the runtime looks things up with', () => {
+    const names = lookedUpDirectories();
+    expect(names).toEqual(expect.arrayContaining(['CODEX_HOME', 'MANGO_HOME', 'NVM_SYMLINK']));
+    const dropped = names.filter((name) => !BACKGROUND_HUB_ENV_KEYS.includes(name));
+    expect(dropped, 'variables that neither serve -d nor a service passes on').toEqual([]);
+  });
+});
 
 describe('a hub started with serve -d', () => {
   // Windows variable names are case-insensitive, and the lists spell some differently.

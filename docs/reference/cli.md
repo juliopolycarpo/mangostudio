@@ -140,7 +140,7 @@ same set a detached start forwards: `DATABASE_PATH`, `PUBLIC_URL`,
 inherits the logon session's), `MANGO_HOME`, `TZ`, `LANG`, `LC_ALL`,
 `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the proxy variables
 with any `user:password@` stripped, and where your tools keep their files
-(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `NVM_DIR`, the `XDG_*_HOME` directories,
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CURSOR_CONFIG_DIR`, `NVM_DIR`, the `XDG_*_HOME` directories,
 Git's certificate files and the like) — plus `MANGO_LOG_FILE` and
 `MANGOSTUDIO_SERVICE_UNIT`, and `API_HOST`/`API_PORT` when `install` was given a
 target. Everything else, the
