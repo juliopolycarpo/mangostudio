@@ -84,6 +84,10 @@ chat the user may only want to read. The callout still keeps the next message fr
 4. Persists the summary as a `summary_handoff` event in the new chat.
 5. The new chat starts with a clean context window.
 
+When the provider refuses to write the summary, for a full context or an exhausted quota, both routes
+answer 502 with its reason, API keys replaced, and leave the chats as they were. The page shows that
+reason in a notice.
+
 ## Provider-Side Compaction
 
 Stateful providers (OpenAI, Gemini) support server-side compaction:

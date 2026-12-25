@@ -1061,3 +1061,56 @@ describe('GET /chats/:id/messages', () => {
     expect(body.nextCursor).not.toBeNull();
   });
 });
+
+describe('compaction when the provider refuses', () => {
+  const refusals: ReadonlyArray<[string, string, string]> = [
+    [
+      'a full context',
+      '400 Maximum context length is 8192 tokens. However, you requested 9000 tokens.',
+      'Maximum context length is 8192 tokens',
+    ],
+    [
+      'a quota that quotes a key',
+      '429 {"error":{"message":"You exceeded your current quota for sk-revoked-0000."}}',
+      'You exceeded your current quota for [key].',
+    ],
+  ];
+
+  function registerRefusingProvider(error: Error) {
+    installProvider({
+      providerType: 'openai-compatible',
+      generateText: () => Promise.reject(error),
+      listModels: () => Promise.resolve([]),
+      generateAgentTurnStream: refuseAgentTurn,
+      healthcheck: () => Promise.resolve(),
+    });
+  }
+
+  for (const route of ['compact', 'summarize-to-new-chat']) {
+    it.each(refusals)(`POST /:id/${route} answers 502 with the reason for %s`, async (...args) => {
+      const [, vendorText, shown] = args;
+      registerRefusingProvider(new Error(vendorText));
+      await insertSummaryConnector('refused-model');
+      const { id: chatId } = await insertTestChat(TEST_USER.id);
+      await insertTestMessage(chatId, { text: 'Where did we leave off?' });
+      const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, chatRoutes);
+      restoreAuth = restore;
+
+      const response = await app.handle(
+        new Request(`http://localhost/chats/${chatId}/${route}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: 'refused-model' }),
+        })
+      );
+      const body = (await response.json()) as { error: string; code: string };
+
+      expect(response.status, `expected 502 | received ${response.status}: ${body.error}`).toBe(
+        502
+      );
+      expect(body.code).toBe('PROVIDER_ERROR');
+      expect(body.error).toContain(shown);
+      expect(body.error).not.toContain('sk-revoked');
+    });
+  }
+});
