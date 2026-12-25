@@ -1,6 +1,9 @@
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import type { RevertChatFileCheckpointsResponse } from '@mangostudio/shared/file-checkpoints';
+import type {
+  RevertChatFileCheckpointsResponse,
+  RevertConflictReason,
+} from '@mangostudio/shared/file-checkpoints';
 import {
   RUNTIME_ABSENT_HASH,
   RuntimeSnapshotConflictError,
@@ -35,7 +38,9 @@ import { stateLeftBefore } from './outside-changes';
 export class FileCheckpointConflictError extends Error {
   constructor(
     readonly resolvedPath: string,
-    message = `Cannot revert "${resolvedPath}": the file changed on disk since this assistant message completed.`
+    message = `Cannot revert "${resolvedPath}": the file changed on disk since this assistant message completed.`,
+    /** Set when what is on disk at `resolvedPath` stopped the revert. */
+    readonly reason?: RevertConflictReason
   ) {
     super(message);
     this.name = 'FileCheckpointConflictError';
@@ -95,7 +100,7 @@ export async function revertMessageFileCheckpoints(
     });
   } catch (error) {
     if (error instanceof RuntimeSnapshotConflictError) {
-      throw new FileCheckpointConflictError(error.resolvedPath);
+      throw diskConflictError(error.resolvedPath, expected);
     }
     throw error;
   } finally {
@@ -106,6 +111,25 @@ export async function revertMessageFileCheckpoints(
 
   await markCheckpointsReverted(db, rows, Date.now());
   return { ...result, uncheckpointedSources };
+}
+
+/**
+ * Where the turn left a file, that file is no longer the one it left. Anywhere
+ * else, whatever stands there keeps the revert from using the name.
+ */
+function diskConflictError(
+  path: string,
+  expected: RuntimeSnapshotRevertParams['expected']
+): FileCheckpointConflictError {
+  const left = expected.find((entry) => entry.path === path)?.afterHash ?? RUNTIME_ABSENT_HASH;
+  if (left !== RUNTIME_ABSENT_HASH) {
+    return new FileCheckpointConflictError(path, undefined, 'changed');
+  }
+  return new FileCheckpointConflictError(
+    path,
+    `Cannot revert: "${path}" is in the way. Move it somewhere else, then revert again.`,
+    'in-the-way'
+  );
 }
 
 /**

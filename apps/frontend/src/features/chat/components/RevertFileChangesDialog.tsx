@@ -2,7 +2,10 @@
  * Confirmation dialog for reverting one assistant message's file mutations.
  */
 
-import type { UncheckpointedWriteSource } from '@mangostudio/shared/file-checkpoints';
+import type {
+  RevertConflictDetails,
+  UncheckpointedWriteSource,
+} from '@mangostudio/shared/file-checkpoints';
 
 import { Callout } from '@/components/ui/Callout';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -22,6 +25,8 @@ interface RevertFileChangesDialogProps {
   includesShellCapture?: boolean;
   /** Files whose changes by the user or another program the revert removes too. */
   pathsChangedByOthers?: ReadonlyArray<string>;
+  /** What stopped the last attempt; the person clears it and confirms again. */
+  conflict?: RevertConflictDetails | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -31,6 +36,7 @@ export function RevertFileChangesDialog({
   uncheckpointedSources,
   includesShellCapture,
   pathsChangedByOthers = [],
+  conflict,
   onConfirm,
   onCancel,
 }: RevertFileChangesDialogProps) {
@@ -48,6 +54,16 @@ export function RevertFileChangesDialog({
       onConfirm={onConfirm}
       onCancel={onCancel}
     >
+      {conflict && (
+        <Callout
+          role="alert"
+          tone="danger"
+          title={conflict.reason === 'in-the-way' ? labels.inTheWayTitle : labels.changedTitle}
+        >
+          <p className="break-all font-mono text-xs">{conflict.path}</p>
+          <p>{conflict.reason === 'in-the-way' ? labels.inTheWayHint : labels.changedHint}</p>
+        </Callout>
+      )}
       {pathsChangedByOthers.length > 0 && (
         <Callout tone="warning" title={labels.changedByOthersNote}>
           <ul className="max-h-32 overflow-y-auto font-mono text-xs">

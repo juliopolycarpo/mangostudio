@@ -554,6 +554,12 @@ process buffer grows with the file:
   staged upload against its hash before the first file changes, then streams each one through
   the same temporary-file-and-rename write a small restore uses, checking the digest again as
   it writes. A missing or corrupt upload therefore refuses the whole revert untouched.
+- **A file where a revert needs a folder.** Before the first change the runtime follows the
+  steps and looks at what stands above every path that gets a file back. A file or a broken link
+  there refuses the whole revert with a `snapshot_conflict` that names it, unless an earlier step
+  moves or removes that file. The hub answers 409 with the path and a `reason` in `details`:
+  `in-the-way` where the turn had left nothing, `changed` where it had left a file. The dialog
+  stays open, names the path and offers the revert again.
 - **Files saved during a revert.** The runtime checks every path before the first change and
   each file again right before it replaces or removes it. A file saved in between stops the
   revert with the same `snapshot_conflict` as a file changed earlier; the files before it are

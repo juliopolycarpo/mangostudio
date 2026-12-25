@@ -67,6 +67,29 @@ export const ChatFileCheckpointsResponseSchema = Type.Object({
 
 export type ChatFileCheckpointsResponse = Static<typeof ChatFileCheckpointsResponseSchema>;
 
+/**
+ * Why a revert stopped at one path. `in-the-way`: the turn left nothing there, and
+ * the file or folder that stands there now has to move first. `changed`: a file of
+ * the turn no longer holds what the turn left.
+ */
+export const RevertConflictReasonSchema = Type.Union([
+  Type.Literal('changed'),
+  Type.Literal('in-the-way'),
+]);
+
+export type RevertConflictReason = Static<typeof RevertConflictReasonSchema>;
+
+/**
+ * The `details` of the 409 a revert answers when one path stopped it. A 409 for
+ * another cause, such as a stored copy that is gone, has none.
+ */
+export const RevertConflictDetailsSchema = Type.Object({
+  path: Type.String(),
+  reason: RevertConflictReasonSchema,
+});
+
+export type RevertConflictDetails = Static<typeof RevertConflictDetailsSchema>;
+
 export const RevertChatFileCheckpointsResponseSchema = Type.Object({
   revertedFiles: Type.Integer({ minimum: 0 }),
   /**

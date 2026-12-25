@@ -391,6 +391,10 @@ export const messages: CoreMessages = {
       revertedWithBothOther:
         'Reverted {count} files. Any changes made by shell commands or MCP tools were not reverted.',
       conflict: 'Could not revert: one or more files changed on disk since this message completed.',
+      changedTitle: 'Could not revert: this file changed after the message',
+      changedHint: 'Undo that change, then revert again.',
+      inTheWayTitle: 'Could not revert: this is in the way',
+      inTheWayHint: 'Move it somewhere else, then revert again.',
       outsideWorkdir:
         'Could not revert: this message touched files outside the working directory, and tools are restricted to it.',
       failed: 'Could not revert file changes.',

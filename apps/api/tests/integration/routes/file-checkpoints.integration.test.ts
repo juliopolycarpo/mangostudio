@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,6 +16,7 @@ import Value from 'typebox/value';
 import { getDb } from '../../../src/db/database';
 import { fileCheckpointRoutes } from '../../../src/modules/file-checkpoints/http/file-checkpoint-routes';
 import { executeCreateFile } from '../../../src/services/tools/builtin/create-file';
+import { executeMoveFile } from '../../../src/services/tools/builtin/move-file';
 import type { ToolContext } from '../../../src/services/tools/types';
 import {
   type ChatFixture,
@@ -92,6 +93,42 @@ describe('POST /chats/:id/checkpoints/:messageId/revert', () => {
     const body = (await response.json()) as unknown;
     expect(Value.Check(ApiErrorResponseSchema, body)).toBe(true);
     expect(body).toMatchObject({ code: ERROR_CODES.PERMISSION_DENIED });
+  });
+
+  it('returns 409 and names a file that stands where the revert needs a folder', async () => {
+    const moved = join(workdir, 'x.md');
+    const folder = join(workdir, 'notes');
+    await Bun.write(join(folder, 'x.md'), 'moved\n');
+    await executeMoveFile({ from: join(folder, 'x.md'), to: moved }, turnContext());
+    await executeCreateFile({ path: join(workdir, 'z.md'), content: 'created\n' }, turnContext());
+    rmdirSync(folder);
+    writeFileSync(folder, 'not part of the turn\n');
+
+    const response = await revert();
+
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as unknown;
+    expect(Value.Check(ApiErrorResponseSchema, body)).toBe(true);
+    expect(body).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      details: { path: folder, reason: 'in-the-way' },
+    });
+    expect(readdirSync(workdir).sort()).toEqual(['notes', 'x.md', 'z.md']);
+    expect(readFileSync(moved, 'utf8')).toBe('moved\n');
+  });
+
+  it('returns 409 and names a file that changed after the turn', async () => {
+    const path = join(workdir, 'z.md');
+    await executeCreateFile({ path, content: 'created\n' }, turnContext());
+    writeFileSync(path, 'edited later\n');
+
+    const response = await revert();
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: ERROR_CODES.CONFLICT,
+      details: { path, reason: 'changed' },
+    });
   });
 
   it('returns 200 for the same checkpoint when the chat is unrestricted', async () => {

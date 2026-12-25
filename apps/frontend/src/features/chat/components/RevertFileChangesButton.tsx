@@ -1,5 +1,8 @@
 import { ERROR_CODES } from '@mangostudio/shared/errors';
-import type { UncheckpointedWriteSource } from '@mangostudio/shared/file-checkpoints';
+import type {
+  RevertConflictDetails,
+  UncheckpointedWriteSource,
+} from '@mangostudio/shared/file-checkpoints';
 import { useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
@@ -42,6 +45,14 @@ export function revertErrorMessage(error: unknown, labels: RevertErrorMessages):
   }
 }
 
+/** The path that stopped a revert, or null when the failure names none. */
+function revertConflict(error: unknown): RevertConflictDetails | null {
+  if (!(error instanceof ApiError) || error.code !== ERROR_CODES.CONFLICT) return null;
+  const { path, reason } = error.details ?? {};
+  if (!path || (reason !== 'changed' && reason !== 'in-the-way')) return null;
+  return { path, reason };
+}
+
 /** Reverts filesystem mutations recorded for one assistant message. */
 export function RevertFileChangesButton({
   chatId,
@@ -73,6 +84,9 @@ export function RevertFileChangesButton({
         );
       },
       onError: (error) => {
+        // The dialog stays open to name the path: a toast is gone before the
+        // person has found the file.
+        if (revertConflict(error)) return;
         setIsConfirming(false);
         // The code is the contract; the server's own message is English-only and
         // must not reach the UI.
@@ -101,8 +115,12 @@ export function RevertFileChangesButton({
           uncheckpointedSources={uncheckpointedSources}
           includesShellCapture={includesShellCapture}
           pathsChangedByOthers={pathsChangedByOthers}
+          conflict={revertConflict(revert.error)}
           onConfirm={handleConfirm}
-          onCancel={() => setIsConfirming(false)}
+          onCancel={() => {
+            setIsConfirming(false);
+            revert.reset();
+          }}
         />
       )}
     </>

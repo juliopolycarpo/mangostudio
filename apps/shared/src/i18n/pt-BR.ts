@@ -386,6 +386,10 @@ export const messages = {
         '{count} arquivos revertidos. Quaisquer alterações feitas por comandos de shell ou ferramentas MCP não foram revertidas.',
       conflict:
         'Não foi possível reverter: um ou mais arquivos mudaram no disco desde que esta mensagem foi concluída.',
+      changedTitle: 'Não foi possível reverter: este arquivo mudou depois da mensagem',
+      changedHint: 'Desfaça essa mudança e reverta de novo.',
+      inTheWayTitle: 'Não foi possível reverter: isto está no caminho',
+      inTheWayHint: 'Mova para outro lugar e reverta de novo.',
       outsideWorkdir:
         'Não foi possível reverter: esta mensagem alterou arquivos fora do diretório de trabalho, e as ferramentas estão restritas a ele.',
       failed: 'Não foi possível reverter as alterações em arquivos.',
