@@ -177,3 +177,8 @@ export function preview(entries: PropagationPreviewEntry[] = [previewEntry()]): 
 export function backupUndoIn(states: Record<string, BackupUndoState> = {}): BackupUndoController {
   return { undo: () => undefined, stateOf: ({ environmentId }) => states[environmentId] };
 }
+
+/** Sorts elements into the order the page shows them. */
+export function byPosition(left: Element, right: Element): number {
+  return left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+}

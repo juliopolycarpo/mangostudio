@@ -3007,6 +3007,7 @@ export const messages = {
       staleStaged:
         'Uma remoção interrompida deixou uma cópia temporária para trás. Nada foi apagado; confira estes caminhos e remova você mesmo.',
       applyError: 'A remoção falhou.',
+      removedCount: 'Cópias removidas: {count}',
       resultRemovedHeading: 'Removido',
       resultLastCopy: 'Esta era a última cópia.',
       resultPartial:
@@ -3017,6 +3018,7 @@ export const messages = {
       restore: 'Devolver estas cópias',
     },
     result: {
+      writtenCount: 'Cópias escritas: {count}',
       appliedHeading: 'Escrito',
       skippedHeading: 'Ignorado',
       failedHeading: 'Falhou',
