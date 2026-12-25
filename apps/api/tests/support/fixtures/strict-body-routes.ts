@@ -1,6 +1,7 @@
 /**
- * Inputs for `strict-body-contract.integration.test.ts`, which walks the real
- * route table. Keys are `METHOD /full/path/:pattern`, as Elysia lists a route.
+ * Inputs for the tests that walk the real route table:
+ * `strict-body-contract.integration.test.ts` and
+ * `routes-need-sign-in.integration.test.ts`. Keys are `METHOD /full/path/:pattern`, as Elysia lists a route.
  */
 
 /**
@@ -42,6 +43,16 @@ export const BASELINE_BODIES: Readonly<Record<string, unknown>> = {
     previewToken: 'a'.repeat(64),
     decisions: [{ key: 'k', decision: 'add' }],
   },
+};
+
+/** Path parameters whose schema TypeBox cannot create a value for, by name. */
+export const BASELINE_PARAMS: Readonly<Record<string, string>> = {
+  subjectKey: 'agent:contract',
+};
+
+/** Query strings valid for a schema TypeBox cannot create a value for, by route. */
+export const BASELINE_QUERIES: Readonly<Record<string, Record<string, string>>> = {
+  'GET /api/git/commit': { chatId: 'chat-1', hash: '0'.repeat(40) },
 };
 
 /**
