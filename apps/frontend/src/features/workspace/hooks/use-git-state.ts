@@ -105,6 +105,7 @@ const gitDiffKeys = {
 };
 
 type GitPathSelection = { paths: string[] } | { all: true };
+type GitStageInput = GitPathSelection & { withConflictMarkers?: true };
 export type GitDiscardSelection = Pick<DiscardPathsBody, 'paths' | 'mode'>;
 interface CommitInput {
   title: string;
@@ -575,7 +576,7 @@ export function useInitRepo(chatId: string) {
 }
 
 export function useStagePaths(chatId: string) {
-  return useGitWrite(chatId, 'stage', (selection: GitPathSelection) =>
+  return useGitWrite(chatId, 'stage', (selection: GitStageInput) =>
     unwrapApi(client.api.git.stage.post({ chatId, ...selection }))
   );
 }

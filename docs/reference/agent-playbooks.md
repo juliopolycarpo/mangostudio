@@ -701,6 +701,10 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
 - A write that discards something names what the user was shown: a stash or amend its commit, a
   forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
   the listed `head`. A mismatch is a 409, never a silent overwrite.
+- Staging tells Git that a conflict is resolved, so `/stage` answers `CONFLICT_MARKERS` for a
+  conflicted file that still has markers unless the body says `withConflictMarkers`. A stash is
+  refused with `GIT_OPERATION_UNFINISHED` while a merge, cherry-pick or revert waits for its
+  commit, because `git stash push` would drop it.
 - `/push` takes `GitPushBodySchema`, whose `force` is the remote commit the user agreed to
   replace, reported by the refused push. It becomes `--force-with-lease=<ref>:<commit>`; a
   plain `--force` is not expressible on the wire and is never constructed.

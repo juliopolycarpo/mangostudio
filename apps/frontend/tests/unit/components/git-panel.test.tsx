@@ -1306,6 +1306,96 @@ describe('GitPanel', () => {
     );
   });
 
+  it('offers the merge commit beside changes that are not part of it', async () => {
+    const user = userEvent.setup();
+    hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Merge topic' });
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [{ path: 'notes.txt', status: 'untracked' }],
+        conflicted: [],
+        clean: false,
+        mergePending: true,
+      },
+    });
+
+    render(<Panel />);
+
+    expect(screen.getByText('Merge not finished')).toBeInTheDocument();
+    expect(screen.getByTitle('notes.txt')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Summary' }), 'Merge topic');
+    await user.click(screen.getByRole('button', { name: 'Commit changes' }));
+
+    await waitFor(() =>
+      expect(hooks.commit).toHaveBeenCalledWith({ title: 'Merge topic', body: '' })
+    );
+    expect(hooks.stage).not.toHaveBeenCalled();
+  });
+
+  it('asks before it stages conflicted files that still have markers', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState({
+      status: {
+        branch: { name: 'main', ahead: 0, behind: 0 },
+        staged: [],
+        unstaged: [],
+        untracked: [],
+        conflicted: [
+          { path: 'fixed.ts', status: 'conflicted' },
+          { path: 'open.ts', status: 'conflicted' },
+        ],
+        clean: false,
+      },
+    });
+    hooks.stage
+      .mockRejectedValueOnce(
+        new ApiError({
+          error: 'Markers.',
+          code: 'CONFLICT_MARKERS',
+          details: { paths: 'open.ts' },
+        })
+      )
+      .mockResolvedValueOnce(undefined);
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'Stage all Conflicts' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Conflict markers are still there' });
+    expect(dialog).toHaveTextContent('open.ts');
+    expect(dialog).not.toHaveTextContent('fixed.ts');
+    await user.click(within(dialog).getByRole('button', { name: 'Stage anyway' }));
+
+    await waitFor(() =>
+      expect(hooks.stage).toHaveBeenLastCalledWith({
+        paths: ['fixed.ts', 'open.ts'],
+        withConflictMarkers: true,
+      })
+    );
+  });
+
+  it('says which unfinished operation a stash would have dropped', async () => {
+    const user = userEvent.setup();
+    hooks.data = repoState();
+    hooks.stashSave.mockRejectedValue(
+      new ApiError({
+        error: 'Nothing was stashed.',
+        code: 'GIT_OPERATION_UNFINISHED',
+        details: { operation: 'cherry-pick' },
+      })
+    );
+
+    render(<Panel />);
+    await user.click(screen.getByRole('button', { name: 'More repository actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stashes…' }));
+    await user.click(screen.getByRole('button', { name: 'Save stash' }));
+
+    expect(
+      await screen.findByText(/a cherry-pick is not finished, .*"git cherry-pick --abort"/)
+    ).toBeInTheDocument();
+  });
+
   it('confirms amend once per session, then prefills the HEAD message', async () => {
     const user = userEvent.setup();
     hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'previous title' });

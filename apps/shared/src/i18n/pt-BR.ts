@@ -1779,6 +1779,8 @@ export const messages = {
     mergePendingTitle: 'Merge não concluído',
     mergePendingHint:
       'Os arquivos do merge são iguais aos deste branch, por isso nenhum aparece na lista. Escreva um resumo e faça o commit para concluir o merge.',
+    mergePendingChangesHint:
+      'Nada está preparado para o merge. Se você fizer o commit agora, ele termina com os arquivos como estão neste branch. Se uma alteração abaixo faz parte do merge, prepare-a antes.',
     detachedAt: 'HEAD destacado em {commit}',
     navigation: {
       changes: 'Alterações',
@@ -1938,6 +1940,11 @@ export const messages = {
     },
     conflicts: {
       hint: 'Resolva os marcadores de conflito na árvore de trabalho e prepare os arquivos corrigidos. Merge e rebase continuam no terminal por enquanto.',
+      markersTitle: 'Ainda há marcadores de conflito',
+      markersHint:
+        'Estes arquivos ainda têm linhas como <<<<<<< ou =======. Preparar marca o conflito como resolvido, e um commit incluiria essas linhas.',
+      markersConfirm: 'Preparar mesmo assim',
+      markersCancel: 'Continuar resolvendo',
     },
     commit: {
       titleLabel: 'Resumo',
@@ -2015,6 +2022,8 @@ export const messages = {
       nothingSaved: 'Nada foi salvo no stash: não há alterações.',
       nothingSavedTracked:
         'Nada foi salvo no stash: os arquivos rastreados não têm alterações. Para salvar arquivos novos, ative "{option}".',
+      operationUnfinished:
+        'Nada foi salvo no stash: há um {operation} não concluído, e o stash o descartaria. Faça o commit para concluí-lo ou desista dele com "git {operation} --abort" no terminal.',
       popSuccess: 'Stash restaurado e removido.',
       applySuccess: 'Stash aplicado. A entrada continua salva.',
       dropSuccess: 'Stash descartado.',

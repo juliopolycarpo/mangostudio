@@ -79,7 +79,13 @@ export function useCommitActions({
       try {
         await stageMutation.mutateAsync({ all: true });
       } catch (error) {
-        toast(resolveApiErrorMessage(error, labels.stageFailed), 'error');
+        const marked = error instanceof ApiError && error.code === ERROR_CODES.CONFLICT_MARKERS;
+        toast(
+          marked
+            ? `${labels.stageFailed}\n${t.git.conflicts.markersTitle}`
+            : resolveApiErrorMessage(error, labels.stageFailed),
+          'error'
+        );
         return;
       }
     }

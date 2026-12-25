@@ -48,6 +48,13 @@ export const ERROR_CODES = {
   /** `git stash push` found no changes it may save, so no entry was made. */
   NOTHING_TO_STASH: 'NOTHING_TO_STASH',
   STASH_CONFLICT: 'STASH_CONFLICT',
+  /**
+   * The step would drop, or cannot run during, a merge, cherry-pick or revert
+   * that waits for its commit. `details.operation` is that Git command.
+   */
+  GIT_OPERATION_UNFINISHED: 'GIT_OPERATION_UNFINISHED',
+  /** Conflicted files to stage still have conflict markers; `details.paths` lists them, one per line. */
+  CONFLICT_MARKERS: 'CONFLICT_MARKERS',
   /** The stash a request names is gone from the list, or the list has it more than once. */
   STASH_CHANGED: 'STASH_CHANGED',
   CHECKOUT_BLOCKED: 'CHECKOUT_BLOCKED',

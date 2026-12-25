@@ -79,6 +79,8 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   SIGNING_FAILED: 'Commit signing failed',
   NOTHING_TO_STASH: 'Nothing to stash',
   STASH_CONFLICT: 'Stash conflict',
+  GIT_OPERATION_UNFINISHED: 'Git operation not finished',
+  CONFLICT_MARKERS: 'Conflict markers left',
   STASH_CHANGED: 'Stash list changed',
   CHECKOUT_BLOCKED: 'Checkout blocked',
   BRANCH_NOT_MERGED: 'Branch not merged',
