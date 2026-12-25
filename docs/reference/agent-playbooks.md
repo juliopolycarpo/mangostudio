@@ -398,8 +398,8 @@ fails silently:
 Propagated file bytes travel once per distinct payload in a `contents` map
 keyed by content hash, because fanning one resource across destinations used to
 put one base64 copy per destination in a single frame. An apply whose content
-still will not fit is refused hub-side with a 422 rather than left to throw in
-the codec, which only validates outside production.
+still will not fit is refused hub-side with a 422 rather than left to fail when
+the session measures the frame against the limit both ends announced.
 
 Two discovery caches coexist: the matrix reads through
 `environmentLibraryService`, while `discoverLibraryResourcesFromSettings` still

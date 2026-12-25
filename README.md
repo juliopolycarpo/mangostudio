@@ -392,7 +392,7 @@ function MyComponent() {
 }
 ```
 
-The `Messages` type is inferred directly from the `pt-BR.ts` dictionary (`as const`). Adding a key without translating it in `en.ts` is a compile-time error.
+The `Messages` type is inferred directly from the `pt-BR.ts` dictionary (`as const`). Adding a key without an English translation (`en.ts`, or `en-<name>.ts` for a feature's own keys) is a compile-time error.
 
 ## Documentation
 

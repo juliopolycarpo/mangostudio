@@ -28,24 +28,25 @@ O `ContextSnapshot` calculado acima pertence a `context-policy.ts`. `buildPersis
 
 ## Limiares De Severidade
 
-| Razão  | Severidade | Ação                                  |
-| ------ | ---------- | ------------------------------------- |
-| 0–69%  | `normal`   | Sem aviso                             |
-| 70–84% | `info`     | Indicador sutil                       |
-| 85–91% | `warning`  | Anel amarelo + callout opcional       |
-| 92–96% | `danger`   | Anel laranja + callout de compactação |
-| 97%+   | `critical` | Anel vermelho + callout imediato      |
+| Razão  | Severidade | Ação                                   |
+| ------ | ---------- | -------------------------------------- |
+| 0–69%  | `normal`   | Sem aviso                              |
+| 70–84% | `info`     | Anel neutro, sem aviso                 |
+| 85–91% | `warning`  | Anel `warning` + callout opcional      |
+| 92–96% | `danger`   | Anel `danger` + callout de compactação |
+| 97%+   | `critical` | Anel `danger` + callout imediato       |
 
 Os limiares de exibição são definidos em [`chat/context-severity.ts`](../../../apps/shared/src/chat/context-severity.ts) e reexportados por `context-policy.ts`. São separados dos limiares configuráveis de compactação.
 
 ## Context Ring
 
-O componente `ContextRing` na sidebar exibe um indicador circular SVG de progresso:
+O componente `ContextRing` desenha a razão de uso como um anel SVG parcialmente preenchido, nas
+linhas de chat da sidebar e no composer:
 
-- **Tamanho:** 20×20px
-- **Cores:** Verde (`normal`) → Amarelo (`warning`) → Laranja (`danger`) → Vermelho (`critical`)
-- **Arco:** Mostra a razão de uso como um anel parcialmente preenchido.
-- **Número:** Percentual exibido no centro com fonte de 7px.
+- **Tamanho:** 20×20px na sidebar, com o percentual dentro em 8px. 16×16px no composer, que mostra
+  o percentual ao lado do anel em tamanho legível (`showValue={false}`).
+- **Cores:** `normal` e `info` usam o token neutro `fg`, `warning` usa `warning`, e `danger` e
+  `critical` compartilham `danger`.
 
 ## Callout De Compactação
 

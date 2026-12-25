@@ -161,8 +161,9 @@ independent of the protocol version, and neither has to move for an additive met
   under result validation that reads as an `INTERNAL` fault rather than the bad argument it
   was. `library.apply`/`library.remove` take `environmentId` on the same
   `LibraryEnvironmentIdSchema` their result rows echo it into, for that reason.
-- **Results are validated outside production.** `serve` checks every handler's return value
-  against its result schema when `validateHandlerResults` is on (everywhere but production).
+- **Results are always validated.** The runtime's method registry checks every handler's return
+  value against its result schema (`Contract::check_result`) in every build, before it answers or
+  records the call in the audit log. A result that does not match answers `INTERNAL`.
   Parameters are what a peer owes this one; results are what this build owes a peer that was
   generated from the same catalog and has only the schema to go on.
 - **Tolerant manifest.** Feature keys beyond the original six are optional. An absent value

@@ -395,7 +395,7 @@ function MyComponent() {
 }
 ```
 
-O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`). Adicionar uma chave sem traduzir em `en.ts` gera erro de compilação imediatamente.
+O tipo `Messages` é inferido diretamente do dicionário `pt-BR.ts` (`as const`). Adicionar uma chave sem tradução em inglês (`en.ts`, ou `en-<nome>.ts` para as chaves próprias de uma feature) gera erro de compilação.
 
 ## Documentação
 

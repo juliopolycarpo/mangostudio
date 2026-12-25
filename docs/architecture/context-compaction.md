@@ -28,24 +28,25 @@ The computed `ContextSnapshot` above belongs to `context-policy.ts`. `buildPersi
 
 ## Severity Thresholds
 
-| Ratio  | Severity   | Action                                  |
-| ------ | ---------- | --------------------------------------- |
-| 0–69%  | `normal`   | No warning                              |
-| 70–84% | `info`     | Subtle indicator                        |
-| 85–91% | `warning`  | Yellow ring + optional callout          |
-| 92–96% | `danger`   | Orange ring + compaction callout        |
-| 97%+   | `critical` | Red ring + immediate compaction callout |
+| Ratio  | Severity   | Action                             |
+| ------ | ---------- | ---------------------------------- |
+| 0–69%  | `normal`   | No warning                         |
+| 70–84% | `info`     | Neutral ring, no warning           |
+| 85–91% | `warning`  | `warning` ring + optional callout  |
+| 92–96% | `danger`   | `danger` ring + compaction callout |
+| 97%+   | `critical` | `danger` ring + immediate callout  |
 
 Display thresholds are defined in [`chat/context-severity.ts`](../../apps/shared/src/chat/context-severity.ts) and re-exported by `context-policy.ts`. They are separate from configurable compaction thresholds.
 
 ## Context Ring
 
-The sidebar `ContextRing` component displays a circular SVG progress indicator:
+The `ContextRing` component draws the usage ratio as a partially filled SVG ring, in the sidebar's
+chat rows and in the composer:
 
-- **Size:** 20×20px
-- **Colors:** Green (normal) → Yellow (warning) → Orange (danger) → Red (critical)
-- **Arc:** Shows the usage ratio as a partially filled ring.
-- **Number:** Percentage displayed in the center at 7px font size.
+- **Size:** 20×20px in the sidebar, with the percentage inside at 8px. 16×16px in the composer,
+  which prints the percentage beside the ring at a readable size (`showValue={false}`).
+- **Colors:** `normal` and `info` use the neutral `fg` token, `warning` uses `warning`, and `danger`
+  and `critical` share `danger`.
 
 ## Compaction Callout
 
