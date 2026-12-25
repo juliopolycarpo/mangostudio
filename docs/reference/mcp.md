@@ -194,7 +194,9 @@ environment, so that pair stays unique: the first use connects, concurrent calle
 in-flight connect, and idle sessions are kept alive until the server row changes or the app
 shuts down (`apps/api/src/services/mcp/connection-manager.ts`). There is no background
 retry loop: the settings page reads a server's tools once after it was added, edited, enabled or
-imported, and nothing repeats a failed connect. Every change of a status is published on the
+imported, and nothing repeats a failed connect. The page keeps at most three such reads open,
+counting the prompts and resources the chat's MCP menu asks for, because a browser opens six
+connections per host and a slow server holds its read until it times out. Every change of a status is published on the
 `settings` topic (scope `mcp`), so an open page follows it. A dropped or crashed session (status falls to `disconnected`) simply reconnects on
 next use. An HTTP server that restarted answers 404, or a 400 that does not name the request; the
 runtime then drops the session and publishes `closed`. A listing or another read is repeated once on
