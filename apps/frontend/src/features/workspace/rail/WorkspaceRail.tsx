@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { useResizableWidth } from '@/hooks/use-resizable-width';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -95,7 +96,7 @@ export function WorkspaceRail({
   const { width, onResize, onResizeEnd } = useResizableWidth(settings.width, onWidthChange);
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
-  const isDesktop = useDesktopRail();
+  const isDesktop = useMediaQuery(DESKTOP_RAIL_QUERY);
 
   useEffect(() => {
     if (!availablePanels.some((panel) => panel.id === activePanelId)) {
@@ -392,18 +393,4 @@ function PanelDock({
       })}
     </nav>
   );
-}
-
-function useDesktopRail(): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(DESKTOP_RAIL_QUERY).matches);
-
-  useEffect(() => {
-    const mediaQuery = window.matchMedia(DESKTOP_RAIL_QUERY);
-    const handleChange = () => setMatches(mediaQuery.matches);
-    mediaQuery.addEventListener('change', handleChange);
-    handleChange();
-    return () => mediaQuery.removeEventListener('change', handleChange);
-  }, []);
-
-  return matches;
 }

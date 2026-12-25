@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import type { Chat } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 
 import { Sidebar } from '../../../src/features/sidebar/components/Sidebar';
 import { flushAsyncRender, render } from '../../support/harness/render';
@@ -66,6 +68,14 @@ function renderSidebar(overrides: Partial<React.ComponentProps<typeof Sidebar>> 
   };
   const result = render(<Sidebar {...props} />);
   return { ...result, props };
+}
+
+function setDockedWindow(docked: boolean) {
+  globalThis.matchMedia = (() => ({
+    matches: docked,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })) as unknown as typeof globalThis.matchMedia;
 }
 
 beforeEach(() => {
@@ -578,6 +588,86 @@ describe('sidebar shell', () => {
   it('is hidden on mobile when isMobileOpen is false', () => {
     const { container } = renderSidebar({ isMobileOpen: false });
     expect(container.querySelector('aside')?.className).toContain('hidden');
+  });
+
+  describe('the open drawer on a phone', () => {
+    const harnessMatchMedia = globalThis.matchMedia;
+
+    beforeEach(() => {
+      setDockedWindow(false);
+    });
+
+    afterEach(() => {
+      globalThis.matchMedia = harnessMatchMedia;
+    });
+
+    function PhoneShell() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            menu
+          </button>
+          <Sidebar
+            currentPage="chat"
+            onNavigate={jest.fn()}
+            chats={CHATS}
+            currentChatId="c1"
+            onSelectChat={jest.fn()}
+            onUpdateChatTitle={jest.fn()}
+            onDeleteChat={jest.fn()}
+            onNewChat={jest.fn()}
+            isMobileOpen={open}
+            onMobileClose={() => setOpen(false)}
+            width={256}
+            onResize={jest.fn()}
+            onResizeEnd={jest.fn()}
+          />
+        </>
+      );
+    }
+
+    async function openDrawer() {
+      const user = userEvent.setup();
+      render(<PhoneShell />);
+      await user.click(screen.getByRole('button', { name: 'menu' }));
+      return user;
+    }
+
+    it('takes the focus, keeps Tab inside, and gives the focus back on Escape', async () => {
+      const user = await openDrawer();
+      const drawer = screen.getByRole('dialog', { name: en.common.appName });
+      expect(drawer).toHaveFocus();
+
+      await user.tab();
+      expect(screen.getByRole('button', { name: en.common.closeMenu })).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(drawer.contains(document.activeElement)).toBe(true);
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('button', { name: 'menu' })).toHaveFocus();
+    });
+
+    it('stays open when Escape only cancels a rename', async () => {
+      const user = await openDrawer();
+      const row = screen.getByText('Plugin LSP TypeScript').closest('li') as HTMLElement;
+      await user.click(within(row).getByTitle(en.chat.editTitle));
+      await user.keyboard('{Escape}');
+      expect(screen.queryByLabelText(en.chat.editTitle, { selector: 'input' })).toBeNull();
+      expect(screen.getByRole('dialog', { name: en.common.appName })).toBeInTheDocument();
+    });
+  });
+
+  it('is part of the page, not a dialog, where it is docked', () => {
+    const harnessMatchMedia = globalThis.matchMedia;
+    setDockedWindow(true);
+    try {
+      renderSidebar({ isMobileOpen: true });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      globalThis.matchMedia = harnessMatchMedia;
+    }
   });
 
   // The stored width is a desktop preference. Applied inline at every width it

@@ -33,7 +33,9 @@ import { chatTitleLabel } from '@/features/chat/lib/chat-title';
 import type { ChatSearchResult } from '@/features/chat/queries';
 import type { ContextInfo } from '@/features/generation/types';
 import type { AppPage } from '@/hooks/use-chat-route-actions';
+import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useI18n } from '@/hooks/use-i18n';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePlural } from '@/hooks/use-plural';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -59,6 +61,9 @@ import { NavItem } from './NavItem';
  * stay in the document at every width, so search and screen readers read them.
  */
 const GIT_DETAIL_MIN_WIDTH = 320;
+
+/** Tailwind's `md`: from here up the sidebar is part of the page, below it a drawer over the page. */
+const DOCKED_SIDEBAR_QUERY = '(min-width: 768px)';
 
 export interface SidebarProps {
   currentPage: AppPage;
@@ -158,6 +163,11 @@ export function Sidebar({
   const { toast } = useToast();
   const { t, locale } = useI18n();
   const plural = usePlural();
+  const isDocked = useMediaQuery(DOCKED_SIDEBAR_QUERY);
+  // The open drawer covers the page, so it takes the keyboard the way a dialog does. The trap
+  // sits on an element that is always mounted: it engages when the ref is handed over.
+  const isDrawerOpen = isMobileOpen && !isDocked;
+  const drawerRef = useFocusTrap(() => onMobileClose?.());
 
   useEffect(() => {
     const field = editInputRef.current;
@@ -220,6 +230,8 @@ export function Sidebar({
     if (e.key === 'Enter') {
       handleSaveEdit(chatId);
     } else if (e.key === 'Escape') {
+      // Taken here, or the open drawer would close with the field.
+      e.preventDefault();
       handleCancelEdit();
     }
   };
@@ -339,8 +351,17 @@ export function Sidebar({
           screen instead (`85vw`, capped at `max-w-sm`), so a phone's chat titles
           get the room the 256px preference would have taken from them. */}
       <aside
+        {...(isDrawerOpen
+          ? {
+              ref: drawerRef,
+              role: 'dialog',
+              'aria-modal': true,
+              'aria-label': t.common.appName,
+              tabIndex: -1,
+            }
+          : {})}
         style={{ ['--chat-sidebar-width' as string]: `${width}px` }}
-        className={`bg-sidebar flex-col h-full w-[85vw] max-w-sm md:w-(--chat-sidebar-width) md:max-w-none border-r border-stroke fixed left-0 top-0 z-50 transition-transform duration-(--duration-slow) ease-standard
+        className={`bg-sidebar outline-none flex-col h-full w-[85vw] max-w-sm md:w-(--chat-sidebar-width) md:max-w-none border-r border-stroke fixed left-0 top-0 z-50 transition-transform duration-(--duration-slow) ease-standard
           ${isMobileOpen ? 'flex translate-x-0' : 'hidden -translate-x-full'} md:flex md:translate-x-0
         `}
       >
