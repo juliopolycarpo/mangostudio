@@ -165,7 +165,7 @@ macOS e Windows. Cada produtor nativo começa quando o frontend preparado e os
 runtimes Linux estão prontos, então executa:
 
 ```bash
-bun run build:binary --platform <host-correspondente> --runtime-dir .mango/runtime-prebuilt --reuse-frontend
+bun run build:binary --hub-only --platform <host-correspondente> --reuse-frontend
 ```
 
 Seis produtores executam diretamente em runners Linux glibc, macOS e Windows

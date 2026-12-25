@@ -1417,10 +1417,10 @@ Add a runtime operation as one coherent change:
    response includes the previous file bytes. The Rust host rechecks that consent under the
    mutation lock before committing effects. Other read/write splits need separate methods.
 3. Register the handler through `Registry::implement` (`crates/mangostudio-runtime-core/src/registry.rs`)
-   from its family's registration function, and add the method to
-   `build_host_implements_exactly_the_current_method_families` in
-   `crates/mangostudio-runtime/src/transport/mod.rs`. A declared method that is never registered
-   answers `METHOD_UNSUPPORTED`, not a compile error, so that test is the check.
+   from its family's registration function. A declared method that is never registered answers
+   `METHOD_UNSUPPORTED`, not a compile error;
+   `build_host_implements_every_method_the_contract_declares` in
+   `crates/mangostudio-runtime/src/transport/mod.rs` fails on it.
 4. Expose the typed call through the `RuntimeClient` facade in
    `apps/api/src/services/runtime-client/`.
 5. Keep authorization, product policy, and durable persistence in the API.

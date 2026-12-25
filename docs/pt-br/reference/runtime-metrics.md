@@ -17,6 +17,14 @@ usam `opt-level = "s"`. As medições abaixo antecedem esses ajustes. A compara�
 Linux x64 sem símbolos e a repetição das validações do corpus estão registradas no
 [#2126](https://github.com/juliopolycarpo/mangostudio/pull/2126).
 
+Outros vinte e oito pacotes também usam `opt-level = "s"`: os clientes MCP, HTTP, TLS e WebSocket,
+a leitura de URL, TOML, ordenação de texto e datas, os três adaptadores de agentes externos com o
+esquema do protocolo deles, o contrato do runtime, `cap-std` e `cap-primitives`, `globset` e os
+crates do motor de regex. O código frio do próprio host fica em mais um, `mangostudio-runtime-cold`.
+Os pacotes que rodam a cada requisição ou a cada linha continuam em 3.
+`crates/mangostudio-runtime/tests/it/release_profile.rs` fixa as duas listas. As medições e o que
+foi rejeitado estão na [página em inglês](../../reference/runtime-metrics.md#size-optimised-dependencies).
+
 Comparação local em linux-x64 (`cargo build --release --locked -p mangostudio-runtime`, rebuild
 completo a cada vez numa máquina compartilhada de 28 threads com `CARGO_BUILD_JOBS=8`; leia os
 tempos como relativos):

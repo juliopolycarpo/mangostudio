@@ -181,7 +181,7 @@ It registers health, workspace, probing, filesystem/snapshots, commands (`shell.
 `git.exec`, `gh.exec`, `gh.mutate`), terminal, install, library reads/mutations/backups,
 MCP sessions/tools/resources/prompts/elicitation, external-agent sessions/turns/discovery,
 runtime update, and runtime surface discovery. The test
-`build_host_implements_exactly_the_current_method_families` pins the concrete method list.
+`build_host_implements_every_method_the_contract_declares` compares it with the method catalog.
 
 These delivered families participate in implementation gating; a shell feature is no longer
 held false waiting for terminal/install ports. Features still require the corresponding consent:
