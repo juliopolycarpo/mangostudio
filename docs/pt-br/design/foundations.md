@@ -377,7 +377,14 @@ escritas `duration-(--duration-base)` numa classe ou `var(--duration-base)` no C
 `--default-transition-timing-function` para `--duration-quick` e `ease-standard`, o que
 reajusta de uma vez todo `transition-colors` puro.
 
-A animação em JavaScript (`motion/react`) lê os mesmos valores de
+A raiz do app carrega `domAnimation` de forma síncrona por um `LazyMotion` estrito.
+Os componentes importam seus componentes DOM pequenos de `motion/react-m`; `motion/react`
+fornece `AnimatePresence` e o pacote de recursos da raiz. Isso cobre animações, variantes,
+saída, foco, hover e toque. Arrastar e projeção de layout pedem uma decisão própria e uma
+medição do bundle. `ComposerPopover` aceita atributos nativos de painel e é dono do seu
+preset, então quem o usa não consegue pedir recursos sem suporte.
+
+A animação em JavaScript lê os mesmos valores de
 `lib/motion/tokens.ts`, que `tests/unit/lib/motion/tokens.test.ts` mantém igual à folha
 de estilo. Componentes pegam um preset de `useMotionPresets()` em vez de escrever uma
 transição (`lib/motion/variants.ts` os define): menus, Select e `ChipSelect` descem 6px a
