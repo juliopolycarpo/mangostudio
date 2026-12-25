@@ -367,7 +367,9 @@ jobs:
         env:
           DOCKER_BUILDKIT: "1"
         run: |
-          docker build \
+          # Docker Hub answers with a 5xx now and then.
+          source scripts/release/retry.sh
+          retry_command 3 20 docker build \
             --platform linux/amd64 \
             --build-arg VERSION="${DRY_RUN_VERSION}" \
             -f Dockerfile \

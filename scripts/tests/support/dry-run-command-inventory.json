@@ -64,7 +64,7 @@
       },
       {
         "name": "Build Bookworm Docker image",
-        "run": "docker build \\\n  --platform linux/amd64 \\\n  --build-arg VERSION=\"${DRY_RUN_VERSION}\" \\\n  -f Dockerfile \\\n  -t mangostudio:dryrun-bookworm-amd64 ."
+        "run": "# Docker Hub answers with a 5xx now and then.\nsource scripts/release/retry.sh\nretry_command 3 20 docker build \\\n  --platform linux/amd64 \\\n  --build-arg VERSION=\"${DRY_RUN_VERSION}\" \\\n  -f Dockerfile \\\n  -t mangostudio:dryrun-bookworm-amd64 ."
       },
       {
         "name": "Verify Docker image serves health",
