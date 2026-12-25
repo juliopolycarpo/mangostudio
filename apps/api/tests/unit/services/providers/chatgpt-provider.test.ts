@@ -344,22 +344,30 @@ describe('chatgpt attachments', () => {
 });
 
 describe('chatgpt context limit', () => {
-  // The ChatGPT-plan backend serves a 272k window even where the public API
-  // serves ~1M, so the shared per-model table must not be used unmodified.
-  const CHATGPT_WINDOW = 272_000;
-
-  it('caps every catalog model at the ChatGPT-plan window', async () => {
+  it('gives every catalog model its ChatGPT-plan window', async () => {
     getConfig().chatgpt.apiBaseUrl = 'http://127.0.0.1:1';
     const models = await listChatGptModels(makeTokenBundle());
     const limits = Object.fromEntries(models.map((m) => [m.modelId, m.inputTokenLimit]));
-    expect(limits).toEqual(Object.fromEntries(models.map((m) => [m.modelId, CHATGPT_WINDOW])));
+    expect(limits).toEqual({
+      'gpt-5.5': 272_000,
+      'gpt-5.4': 272_000,
+      'gpt-5.4-mini': 272_000,
+      'gpt-5.3-codex-spark': 128_000,
+    });
   });
 
-  it('applies the ChatGPT-plan window to the stream policy, including newer families', () => {
-    const limits = ['gpt-5.5', 'gpt-6-sol', 'gpt-5.3-codex-spark'].map((modelId) =>
-      resolveResponsesContextLimit(CHATGPT_RESPONSES_POLICY, modelId)
-    );
-    expect(limits).toEqual([CHATGPT_WINDOW, CHATGPT_WINDOW, CHATGPT_WINDOW]);
+  // The public API serves ~1M for most of these, so the shared per-model table
+  // must not be used unmodified.
+  it.each([
+    { modelId: 'gpt-5.3-codex-spark', expected: 128_000 },
+    { modelId: 'gpt-6-sol', expected: 272_000 },
+    { modelId: 'gpt-6.1-sol', expected: 500_000 },
+    { modelId: 'gpt-6.2-sol', expected: 500_000 },
+    { modelId: 'gpt-6.2-astra', expected: 272_000 },
+    { modelId: 'gpt-daybreak-red-latest', expected: 372_000 },
+    { modelId: 'gpt-9-not-listed-yet', expected: 272_000 },
+  ])('a turn on $modelId has $expected tokens', ({ modelId, expected }) => {
+    expect(resolveResponsesContextLimit(CHATGPT_RESPONSES_POLICY, modelId)).toBe(expected);
   });
 
   it('keeps a smaller curated limit instead of raising it to the ChatGPT window', () => {

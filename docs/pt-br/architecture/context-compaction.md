@@ -111,6 +111,9 @@ A tabela curada de modelos usa esta prioridade de lookup:
 3. Heurísticas legadas por família após os matches exatos/por prefixo.
 4. Fallback: 128.000 tokens.
 
+Conectores ChatGPT usam as janelas do backend do Codex, menores que as da API pública:
+`getChatGptContextLimit()` as define por modelo, com no máximo 272.000 tokens para um modelo fora da lista.
+
 ## Configurações De Contexto (Configuráveis Pelo Usuário)
 
 Usuários podem configurar o comportamento de compactação em Settings → Context:

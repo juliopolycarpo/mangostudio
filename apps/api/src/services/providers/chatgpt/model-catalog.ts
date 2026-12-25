@@ -42,21 +42,42 @@ const TEXT_ONLY_MODEL_IDS: ReadonlySet<string> = new Set(['gpt-5.3-codex-spark']
 
 /**
  * Default context window of the ChatGPT-plan (Codex) backend. It serves 272k
- * for the GPT-5.x/6 families even where the public API documents ~1M, so the
- * shared per-model table over-reports here. Source: openai/codex
- * `codex-rs/models-manager/models.json` (`context_window`).
+ * for most GPT-5.x/6 models even where the public API documents ~1M, so the
+ * shared per-model table over-reports here. Too low for a model only warns
+ * early; too high lets a chat run into the backend's limit.
  */
-const CHATGPT_CONTEXT_WINDOW = 272_000;
+const CHATGPT_DEFAULT_CONTEXT_WINDOW = 272_000;
 
 /**
- * Input context limit for a model served by the ChatGPT-plan backend: the
- * smaller of the shared per-model limit and the backend window.
+ * Windows of the models that {@link getChatGptContextLimit} would otherwise get
+ * wrong. Source: `context_window` in openai/codex
+ * `codex-rs/models-manager/models.json` (2026-12-11), the window Codex itself
+ * uses. Its `max_context_window` is only a bound for a user's override.
+ */
+const CHATGPT_CONTEXT_WINDOWS: ReadonlyMap<string, number> = new Map([
+  ['gpt-6.2-sol', 500_000],
+  ['gpt-6.1-sol', 500_000],
+  ['gpt-6.1-terra', 500_000],
+  ['gpt-daybreak-red-latest', 372_000],
+  ['gpt-daybreak-blue-latest', 272_000],
+  ['codex-auto-review', 272_000],
+  // Not in that list: https://openai.com/index/introducing-gpt-5-3-codex-spark/
+  ['gpt-5.3-codex-spark', 128_000],
+]);
+
+/**
+ * Input context limit for a model served by the ChatGPT-plan backend: its own
+ * window, else the smaller of the shared per-model limit and the default one.
  *
  * @example
+ * getChatGptContextLimit('gpt-6.2-sol'); // 500000
  * getChatGptContextLimit('gpt-6-sol'); // 272000
  */
 export function getChatGptContextLimit(modelId: string): number {
-  return Math.min(getModelContextLimit(modelId), CHATGPT_CONTEXT_WINDOW);
+  return (
+    CHATGPT_CONTEXT_WINDOWS.get(modelId) ??
+    Math.min(getModelContextLimit(modelId), CHATGPT_DEFAULT_CONTEXT_WINDOW)
+  );
 }
 
 function toChatGptModelInfo(modelId: string): ModelInfo {
