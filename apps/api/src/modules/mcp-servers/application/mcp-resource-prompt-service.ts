@@ -19,13 +19,11 @@ import { capMcpResultText } from '@mangostudio/shared/mcp/content-mapping';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
-import { readFromMcpServer } from '../../../services/mcp/connection-manager';
 import { persistMcpResourceAttachments } from '../../../services/mcp/rich-content';
-import { toMcpRuntimeConfig } from '../../../services/mcp/runtime-config';
 import type { McpClientHandle, McpServerCapabilities } from '../../../services/mcp/types';
 import { getById as getChatById } from '../../chats/infrastructure/chat-repository';
 import { McpServerError } from '../domain/mcp-server';
-import { requireMcpServerRow } from './mcp-server-service';
+import { readFromServerRow, requireMcpServerRow } from './mcp-server-service';
 
 type GatedCapability = Exclude<keyof McpServerCapabilities, 'tools'>;
 
@@ -111,7 +109,7 @@ async function readGated<T>(
 ): Promise<T> {
   const row = await requireMcpServerRow(db, userId, id);
   return await wrapProviderError(() =>
-    readFromMcpServer(userId, toMcpRuntimeConfig(row), (handle) => {
+    readFromServerRow(db, row, (handle) => {
       if (!handle.getCapabilities()[capability]) {
         throw new McpServerError(
           `MCP server "${row.slug}" does not support ${capability}.`,

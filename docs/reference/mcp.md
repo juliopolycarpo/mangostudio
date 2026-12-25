@@ -287,7 +287,8 @@ command runs there, with that machine's access, and any stored credentials are d
 
 - **A server's tools don't appear.** Confirm the server is enabled and that the agent's
   allowlist admits its tools (`*`, `mcp__<slug>__*`, or the exact name). Use the **Test** action
-  on the settings page to probe the connection and list tools without running a turn.
+  on the settings page to probe the connection and list tools without running a turn. A disabled
+  server can be tested too; its session ends with the test.
 - **`status: error` after Test.** The `statusError` detail carries the connection or handshake
   failure (bad command, unreachable URL, rejected headers).
 - **stdio server can't find a binary or config.** The child env is allowlisted; pass public

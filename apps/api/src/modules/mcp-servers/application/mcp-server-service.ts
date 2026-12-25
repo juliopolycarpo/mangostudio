@@ -31,6 +31,7 @@ import {
   parseJsonStringRecord,
   toMcpRuntimeConfig,
 } from '../../../services/mcp/runtime-config';
+import type { McpClientHandle } from '../../../services/mcp/types';
 import { withPromiseTimeout } from '../../../services/providers/core/probe-timeout';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { generateId } from '../../../utils/id';
@@ -267,7 +268,7 @@ export async function testMcpServer(
   try {
     const tools = await withPromiseTimeout(
       () =>
-        readFromMcpServer(userId, toMcpRuntimeConfig(row), (handle) =>
+        readFromServerRow(db, row, (handle) =>
           handle.listTools({ timeoutMs: TEST_MCP_SERVER_TIMEOUT_MS })
         ),
       `MCP server did not respond within ${TEST_MCP_SERVER_TIMEOUT_MS / 1000}s.`,
@@ -293,13 +294,41 @@ export async function listMcpServerTools(
   const row = await requireMcpServerRow(db, userId, id);
 
   try {
-    const tools = await readFromMcpServer(userId, toMcpRuntimeConfig(row), (handle) =>
-      handle.listTools()
-    );
+    const tools = await readFromServerRow(db, row, (handle) => handle.listTools());
     return { tools };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new McpServerError(detail, 502, ERROR_CODES.PROVIDER_ERROR);
+  }
+}
+
+/** Settings reads in progress per server, so the last one to end closes a session nobody keeps. */
+const openServerReads = new Map<string, number>();
+
+/**
+ * Reads from a server for a person who looks at it. Chats do not use a disabled server, so its
+ * session, and the process behind it, ends with the read. The row is read again at the end
+ * because the switch can change meanwhile.
+ *
+ * @example const tools = await readFromServerRow(db, row, (handle) => handle.listTools());
+ */
+export async function readFromServerRow<T>(
+  db: Kysely<Database>,
+  row: McpServerSelect,
+  read: (handle: McpClientHandle) => Promise<T>
+): Promise<T> {
+  openServerReads.set(row.id, (openServerReads.get(row.id) ?? 0) + 1);
+  try {
+    return await readFromMcpServer(row.userId, toMcpRuntimeConfig(row), read);
+  } finally {
+    const remaining = (openServerReads.get(row.id) ?? 1) - 1;
+    if (remaining > 0) {
+      openServerReads.set(row.id, remaining);
+    } else {
+      openServerReads.delete(row.id);
+      const current = await getMcpServerRow(db, row.userId, row.id);
+      if (!current?.enabled) await disposeMcpServer(row.userId, row.id);
+    }
   }
 }
 
