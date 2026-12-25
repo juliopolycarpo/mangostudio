@@ -41,6 +41,8 @@ export function applyConnectionPragmas(sqlite: SQLiteDatabase, dbPath: string): 
   if (dbPath !== ':memory:') sqlite.exec('PRAGMA journal_mode = WAL;');
   sqlite.exec('PRAGMA synchronous = FULL;');
   sqlite.exec('PRAGMA foreign_keys = ON;');
+  // Zeroes a deleted row where that costs no extra write; see `erase-deleted-text.ts`.
+  sqlite.exec('PRAGMA secure_delete = FAST;');
 }
 
 /**
