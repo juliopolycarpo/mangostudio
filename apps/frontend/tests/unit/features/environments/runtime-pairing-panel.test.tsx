@@ -126,6 +126,28 @@ describe('RuntimePairingPanel', () => {
     }
   });
 
+  it('offers no Connect or Disconnect, which a runtime that dials in would undo', async () => {
+    scenario
+      .respondWithJson('GET', '/api/environments', {
+        body: [{ ...PAIRED, status: { state: 'connected' } }],
+      })
+      .respondWithJson('GET', '/api/environments/workshop/pairing', {
+        body: {
+          endpoint: ENDPOINT,
+          token: { environmentId: 'workshop', createdAt: 1, lastSeenAt: null },
+        },
+      });
+    render(<EnvironmentEntitiesOverview />);
+
+    const card = await screen.findByTestId('environment-entity-card');
+    // Revoking the token is the control that does end the connection.
+    expect(await within(card).findByRole('button', { name: labels.revoke })).toBeEnabled();
+    const { connect, disconnect } = en.environments.entities;
+    for (const name of [connect, disconnect]) {
+      expect(within(card).queryByRole('button', { name }), `button "${name}"`).toBeNull();
+    }
+  });
+
   it('offers rotation and revocation once a token exists', async () => {
     scenario.respondWithJson('GET', '/api/environments/workshop/pairing', {
       body: {

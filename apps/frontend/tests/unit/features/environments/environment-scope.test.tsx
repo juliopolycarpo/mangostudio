@@ -301,4 +301,22 @@ describe('environment-scoped toolchains', () => {
     expect(screen.getByText(en.environments.scope.connect)).toBeInTheDocument();
     scenario.restore();
   });
+
+  it('offers no Connect for a paired machine, which only its own runtime can connect', async () => {
+    const offline = environment({
+      id: 'ubuntu',
+      name: 'Ubuntu',
+      transportKind: 'websocket',
+      status: { state: 'disconnected' },
+    });
+    const scenario = scenarioFor([LOCAL, offline]);
+    scenario.respondWithJson('GET', '/api/environments/runtimes', { body: [] });
+
+    await renderRuntimesPage('/environments/runtimes?environmentId=ubuntu');
+
+    const notice = await screen.findByTestId('environment-scope-notice');
+    expect(notice.dataset.reason).toBe('disconnected');
+    expect(screen.queryByText(en.environments.scope.connect)).toBeNull();
+    scenario.restore();
+  });
 });
