@@ -615,6 +615,8 @@ export const messages: FeatureMessages<'settings'> = {
         keychain:
           'Server deleted, but the keychain on the hub\'s machine did not remove its saved credentials, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
         file: 'Server deleted, but the hub could not remove its saved credentials from its secrets.json file. To finish, delete these entries in that file: {entries}',
+        unconfirmed:
+          "Server deleted. The hub could not check whether it had saved credentials. If it did, delete these entries from the hub's keychain or secrets.json: {entries}",
       },
       failedToAdd: 'Failed to add server',
       failedToUpdate: 'Failed to update server',
@@ -796,6 +798,8 @@ export const messages: FeatureMessages<'settings'> = {
           keychain:
             'The keychain on the hub\'s machine did not remove the credentials of the replaced servers, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
           file: 'The hub could not remove the credentials of the replaced servers from its secrets.json file. To finish, delete these entries in that file: {entries}',
+          unconfirmed:
+            "The hub could not check whether the replaced servers had saved credentials. If they did, delete these entries from the hub's keychain or secrets.json: {entries}",
         },
         summaryTitle: 'Import complete',
         summaryAdded: 'Added: {count}',

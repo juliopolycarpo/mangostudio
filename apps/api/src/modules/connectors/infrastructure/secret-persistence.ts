@@ -193,7 +193,7 @@ export async function removeSecret(
   switch (source) {
     case 'bun-secrets':
       return await removeStoredSecrets([
-        { ...connectorSecretDescriptor(provider, id), expected: true },
+        { ...connectorSecretDescriptor(provider, id), recorded: 'stored' },
       ]);
 
     case 'config-file': {

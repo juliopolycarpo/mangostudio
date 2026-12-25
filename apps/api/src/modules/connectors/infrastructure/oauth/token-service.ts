@@ -110,7 +110,7 @@ export function createOAuthTokenService<TIdentity extends object>(
 
   const deleteBundle = (connectorId: string): Promise<StoredSecretsLeft | undefined> =>
     removeStoredSecrets(
-      [{ service: 'mangostudio', name: config.secretName(connectorId), expected: true }],
+      [{ service: 'mangostudio', name: config.secretName(connectorId), recorded: 'stored' }],
       secretStore
     );
 

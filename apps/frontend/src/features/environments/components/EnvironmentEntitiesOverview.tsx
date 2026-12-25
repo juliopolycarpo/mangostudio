@@ -17,7 +17,7 @@ import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
-import { secretsLeftMessage } from '@/lib/secrets-left-message';
+import { secretsLeftMessage, secretsLeftTone } from '@/lib/secrets-left-message';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { formatBytes, toolchainSummary } from '../format';
@@ -172,7 +172,9 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
     try {
       const { secretsLeft } = await remove.mutateAsync({ id: environment.id, removeRuntime });
       setRemoving(false);
-      if (secretsLeft) toast(secretsLeftMessage(secretsLeft, labels.tokenLeft), 'error');
+      if (secretsLeft) {
+        toast(secretsLeftMessage(secretsLeft, labels.tokenLeft), secretsLeftTone(secretsLeft));
+      }
     } catch (error) {
       if (error instanceof ApiError && error.details?.reason === 'runtime-not-removable') {
         setRemoveRuntime(false);

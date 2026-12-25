@@ -8,6 +8,11 @@ export const StoredSecretsLeftSchema = Type.Object({
   place: SecretPlaceSchema,
   /** The names to look for there. */
   entries: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
+  /**
+   * The hub has no record that there was a credential under every name, and the place did not
+   * answer, so there may never have been one.
+   */
+  unconfirmed: Type.Optional(Type.Literal(true)),
 });
 export type StoredSecretsLeft = Static<typeof StoredSecretsLeftSchema>;
 
