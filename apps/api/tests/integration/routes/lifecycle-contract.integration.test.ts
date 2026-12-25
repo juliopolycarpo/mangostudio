@@ -29,6 +29,7 @@ import { rateLimit } from '../../../src/plugins/rate-limit';
 import { classifyRateLimit, RATE_LIMIT_BUCKETS } from '../../../src/plugins/rate-limit-policy';
 import { insertTestUser } from '../../support/factories';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
+import { fakeGetSession } from '../../support/harness/fake-get-session';
 
 const CALLER = { 'x-forwarded-for': '203.0.113.9' };
 
@@ -55,9 +56,10 @@ function spyOnGetSession(session: unknown): SessionSpy {
     },
   };
 
-  api.getSession = () => {
+  const getSession = fakeGetSession(session);
+  api.getSession = (request?: { returnHeaders?: boolean }) => {
     spy.calls += 1;
-    return Promise.resolve(session);
+    return getSession(request);
   };
 
   return spy;

@@ -1,6 +1,6 @@
 import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
-import { Elysia, status } from 'elysia';
+import { type Context, Elysia, status } from 'elysia';
 
 import { getAuth, sessionConnections } from '../auth';
 import { apiKeyVerifier } from './api-key-verification';
@@ -60,6 +60,25 @@ async function resolveApiKeySession(request: Request, rawKey: string): Promise<A
 }
 
 /**
+ * Reads the session of the request's cookie. Once a day Better Auth extends a session that is in
+ * use and renews its cookie. The cookie has to reach the browser from whichever request that was:
+ * the next ones find the session extended already, and the browser would drop its old cookie a
+ * week after the sign-in, in the middle of work.
+ *
+ * Only for a session that exists. Without one Better Auth deletes the cookie, and an answer that
+ * arrives late could delete the cookie of a new sign-in.
+ */
+async function resolveCookieSession(request: Request, set: Context['set']) {
+  const { headers, response } = await getAuth().api.getSession({
+    headers: request.headers,
+    returnHeaders: true,
+  });
+  const cookies = headers.getSetCookie();
+  if (response && cookies.length > 0) set.headers['set-cookie'] = cookies;
+  return response;
+}
+
+/**
  * Plugin Elysia que resolve a sessão do usuário a partir dos cookies, ou, num
  * request com `x-api-key`, a partir da chave (ver resolveApiKeySession).
  * Disponibiliza `user` e `session` no contexto de todas as rotas descendentes.
@@ -70,11 +89,11 @@ async function resolveApiKeySession(request: Request, rawKey: string): Promise<A
  */
 const authMiddleware = new Elysia({ name: 'auth-middleware' }).derive(
   'plugin',
-  async ({ request }) => {
+  async ({ request, set }) => {
     const apiKey = request.headers.get(API_KEY_HEADER);
     const session = apiKey
       ? await resolveApiKeySession(request, apiKey)
-      : await getAuth().api.getSession({ headers: request.headers });
+      : await resolveCookieSession(request, set);
 
     return {
       user: session?.user ?? null,

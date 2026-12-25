@@ -30,6 +30,7 @@ import { waitUntil } from '../../support/wait-until';
 
 const PASSWORD = 'correct-horse-battery-staple';
 const STREAM_TICK_MS = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 let stopServer: (() => void) | undefined;
 const cleanups: (() => void)[] = [];
@@ -312,6 +313,59 @@ describe('a session ended by', () => {
       );
     });
   }
+});
+
+describe('a session that is due for its daily renewal', () => {
+  /** Leaves the session five of its seven days, as after two days without a renewal. */
+  async function makeRenewalDue({ token }: SignedIn): Promise<string> {
+    const expiresAt = new Date(Date.now() + 5 * DAY_MS).toISOString();
+    await getDb().updateTable('session').set({ expiresAt }).where('token', '=', token).execute();
+    return expiresAt;
+  }
+
+  for (const path of ['/probe', '/stream']) {
+    it(`gives the browser its new cookie with the answer of ${path}`, async () => {
+      const hub = await startHub();
+      const signedIn = await signUp(hub);
+      await makeRenewalDue(signedIn);
+      const abort = new AbortController();
+      cleanups.push(() => abort.abort());
+
+      const response = await fetch(`${hub.url}${path}`, {
+        headers: { Cookie: signedIn.cookie },
+        signal: abort.signal,
+      });
+
+      expect(response.status).toBe(200);
+      const [cookie = '', ...others] = response.headers.getSetCookie();
+      expect(others).toEqual([]);
+      expect(cookie).toContain(signedIn.token);
+      expect(cookie).toContain(`Max-Age=${(7 * DAY_MS) / 1000}`);
+    });
+  }
+
+  it('is not renewed by a socket, which has no way to hand over the cookie', async () => {
+    const hub = await startHub();
+    const signedIn = await signUp(hub);
+    const expiresAt = await makeRenewalDue(signedIn);
+
+    await openSocket(hub, '/ws', signedIn.cookie);
+
+    const { rows } = await sql<{ expiresAt: string }>`
+      SELECT expiresAt FROM session WHERE token = ${signedIn.token}`.execute(getDb());
+    expect(rows).toEqual([{ expiresAt }]);
+  });
+});
+
+it('sends no cookie with a refusal, which could delete the one of a new sign-in', async () => {
+  const hub = await startHub();
+  const signedIn = await signUp(hub);
+  await post(hub, 'sign-out', {}, signedIn.cookie);
+
+  const response = await fetch(`${hub.url}/probe`, { headers: { Cookie: signedIn.cookie } });
+
+  expect(response.status).toBe(401);
+  expect(response.headers.getSetCookie()).toEqual([]);
 });
 
 it('deletes the expired sessions and keeps the others', async () => {

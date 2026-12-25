@@ -13,6 +13,7 @@ import type { AgentEvent } from '../../../src/services/providers/types';
 import { RuntimeConnectionManager } from '../../../src/services/runtime-client/runtime-connection-manager';
 import { fixtureBrowserSession } from '../browser-session-fixture';
 import { insertTestChat, insertTestConnector, insertTestUser } from '../factories';
+import { fakeGetSession } from '../harness/fake-get-session';
 import { FakeAgentProvider } from '../providers/fake-agent-provider';
 
 export const SLOW_REPLY_MODEL = 'slow-reply-model';
@@ -39,7 +40,7 @@ fixtureApp.post('/__seed', async ({ request }: { request: Request }) => {
   const chat = await insertTestChat(user.id);
   registerProvider(new FakeAgentProvider((turn) => slowReply(words, turn.signal)));
   const session = { user, session: fixtureBrowserSession(user.id) };
-  Object.assign(getAuth().api, { getSession: () => Promise.resolve(session) });
+  Object.assign(getAuth().api, { getSession: fakeGetSession(session) });
   return { chatId: chat.id };
 });
 

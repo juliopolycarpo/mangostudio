@@ -9,6 +9,7 @@ import { closedBodies } from '../../../src/plugins/closed-bodies';
 import { assertTestEnvironmentReady } from '../setup/test-environment';
 import { useAuthStartupTracking } from './auth-startup';
 import { closedResponses } from './closed-responses';
+import { fakeGetSession } from './fake-get-session';
 type ApiTestPlugin = Parameters<Elysia['use']>[0];
 
 // Belongs to the file that imports this module first. A lane without module isolation shares it
@@ -116,28 +117,27 @@ export function createAuthenticatedApiTestApp(
   const originalGetSession = realGetSessions.get(api) ?? auth.api.getSession;
   realGetSessions.set(api, originalGetSession);
 
-  api.getSession = () =>
-    Promise.resolve({
-      user: {
-        id: mockUser.id,
-        name: mockUser.name,
-        email: mockUser.email,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        image: null,
-        emailVerified: false,
-      },
-      session: {
-        id: 'test-session-id',
-        userId: mockUser.id,
-        token: 'test-token',
-        expiresAt: new Date(Date.now() + 86_400_000),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        ipAddress: null,
-        userAgent: null,
-      },
-    });
+  api.getSession = fakeGetSession({
+    user: {
+      id: mockUser.id,
+      name: mockUser.name,
+      email: mockUser.email,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      image: null,
+      emailVerified: false,
+    },
+    session: {
+      id: 'test-session-id',
+      userId: mockUser.id,
+      token: 'test-token',
+      expiresAt: new Date(Date.now() + 86_400_000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ipAddress: null,
+      userAgent: null,
+    },
+  });
 
   const app = createApiTestApp(...plugins);
 
