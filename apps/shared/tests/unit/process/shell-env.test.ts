@@ -39,6 +39,13 @@ describe('isSecretEnvValue', () => {
     // A path, not a URL, even though it contains a colon and an at sign.
     expect(isSecretEnvValue('/usr/bin:/opt/a@b/bin')).toBe(false);
   });
+
+  it('checks a long value full of colons without trying every way to split it', () => {
+    const startedAt = performance.now();
+    expect(isSecretEnvValue(`a://${':'.repeat(200_000)}`)).toBe(false);
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs, 'milliseconds for a value of 200,000 colons').toBeLessThan(1_000);
+  });
 });
 
 describe('sanitizeShellEnv', () => {
