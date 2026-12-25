@@ -9,6 +9,7 @@ import {
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
 } from '../../generated-images/generated-image-storage';
+import { IMAGE_REQUEST_TIMEOUT_MS } from '../core/generation-deadline';
 import { asModelNotOffered } from '../core/model-not-offered';
 import type { ImageGenerationRequest, ImageGenerationResult } from '../types';
 
@@ -47,7 +48,12 @@ export async function generateOpenAIImage(
       };
 
   const response = await client.images
-    .generate(params, { signal: req.signal })
+    .generate(params, {
+      signal: req.signal,
+      timeout: IMAGE_REQUEST_TIMEOUT_MS,
+      // Without this Bun ends the quiet connection, and the SDK repeats the paid request.
+      fetchOptions: { timeout: false },
+    })
     .catch((error: unknown) => {
       throw asModelNotOffered(req.modelName, error) ?? error;
     });

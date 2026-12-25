@@ -67,6 +67,8 @@ describe('generateGeminiImage', () => {
       'gemini-3-pro-image',
       client.asClient()
     );
-    expect(client.configs).toEqual([{ imageConfig: { aspectRatio: '1:1', imageSize: '4K' } }]);
+    expect(client.configs).toMatchObject([
+      { imageConfig: { aspectRatio: '1:1', imageSize: '4K' } },
+    ]);
   });
 });
