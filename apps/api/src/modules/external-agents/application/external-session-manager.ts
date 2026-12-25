@@ -75,6 +75,7 @@ import {
   continuationMatches,
   deleteContinuation,
   readContinuation,
+  setContinuationAccount,
   setContinuationUnresumable,
   UNVERIFIED_VENDOR_ACCOUNT,
   writeContinuation,
@@ -464,7 +465,8 @@ interface OpenedSession {
 
 interface SessionRecord {
   readonly sessionId: string;
-  readonly binding: ExternalSessionBinding;
+  /** Replaced once, when a session that began with a failed account check learns its account. */
+  binding: ExternalSessionBinding;
   readonly client: RuntimeClient;
   readonly sequencer: ExternalEventSequencer;
   readonly open: OpenedSession;
@@ -890,10 +892,16 @@ export function createExternalSessionManager(
       throw new ExternalSessionOpenStoppedError(input.chatId);
     }
 
+    // The last account that was verified stays on record through a failed check, in the live session
+    // and in its row, so a later answer that names a different one is still recognised as a change.
+    const recordedBinding: ExternalSessionBinding =
+      binding.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT && resumable
+        ? { ...binding, vendorAccountFingerprint: resumable.vendorAccountFingerprint }
+        : binding;
     const sequencer = new ExternalEventSequencer();
     const record: SessionRecord = {
       sessionId,
-      binding,
+      binding: recordedBinding,
       client,
       sequencer,
       open: {
@@ -934,12 +942,7 @@ export function createExternalSessionManager(
     try {
       await writeContinuation(
         {
-          ...binding,
-          // The last account that was verified stays on record through a failed check, so a later
-          // answer that names a different one is still recognised as a change.
-          ...(binding.vendorAccountFingerprint === UNVERIFIED_VENDOR_ACCOUNT && resumable
-            ? { vendorAccountFingerprint: resumable.vendorAccountFingerprint }
-            : {}),
+          ...recordedBinding,
           chatId: input.chatId,
           runtimeSessionId: sessionId,
           nativeSessionId: opened.nativeSessionId,
@@ -990,11 +993,23 @@ export function createExternalSessionManager(
     return handleFor(record);
   }
 
+  /** Gives a live session that began with a failed account check the account a later one names. */
+  async function learnAccount(live: SessionRecord, account: string | null): Promise<void> {
+    const { chatId, vendorAccountFingerprint } = live.binding;
+    if (vendorAccountFingerprint !== UNVERIFIED_VENDOR_ACCOUNT) return;
+    if (account === UNVERIFIED_VENDOR_ACCOUNT) return;
+    live.binding = { ...live.binding, vendorAccountFingerprint: account };
+    await setContinuationAccount(chatId, live.sessionId, account, resolveDb());
+  }
+
   async function ensureSession(input: EnsureExternalSessionInput): Promise<ExternalSessionHandle> {
     if (shuttingDown) throw new ExternalSessionReapedError(input.chatId);
     const live = sessions.get(input.chatId);
     if (live && !live.closing) {
-      if (continuationMatches(live.binding, input)) return handleFor(live);
+      if (continuationMatches(live.binding, input)) {
+        await learnAccount(live, input.vendorAccountFingerprint);
+        return handleFor(live);
+      }
       // The live session belongs to a binding this chat no longer has. Closing
       // it here is what keeps a vendor process from outliving the environment,
       // workspace or account that justified it. The stored row is the open's to replace, and what
