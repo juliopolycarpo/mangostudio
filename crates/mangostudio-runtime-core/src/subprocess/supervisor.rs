@@ -681,10 +681,38 @@ async fn supervise_start(
         ProcessStdin::Null => None,
         ProcessStdin::Bytes(bytes) => Some(std::mem::take(bytes)),
     };
-    let mut child = match launch_child(request, check, cancel.clone(), deadline).await {
-        Ok(child) => child,
+    // The launch blocks a thread, and neither its check of the working directory nor the creation
+    // of the process has a limit of its own: a lost network drive or a virus scanner can hold
+    // them. The caller stops waiting at the deadline. The launch keeps its slots until it returns,
+    // and a child it still produces is ended before its target was released.
+    let (launched_tx, mut launched_rx) = oneshot::channel();
+    let launch = launch_child(request, check, cancel.clone(), deadline);
+    tokio::spawn(async move {
+        let launched = launch.await;
+        if let Err((Ok(mut late_child), _permit, _admission)) =
+            launched_tx.send((launched, permit, admission))
+        {
+            cleanup_failed_start(&mut late_child).await;
+        }
+    });
+    let launched = tokio::select! {
+        biased;
+        launched = &mut launched_rx => match launched {
+            Ok((child, permit, admission)) => child.map(|child| (child, permit, admission)),
+            Err(_) => Err(ProcessStartError::SupervisorUnavailable),
+        },
+        () = cancel.cancelled() => Err(ProcessStartError::CancelledBeforeStart),
+        () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => Err(ProcessStartError::TimedOutBeforeStart),
+    };
+    let (mut child, permit, admission) = match launched {
+        Ok(launched) => launched,
         Err(error) => {
             let _ = result_tx.send(Err(error));
+            // The launch may have delivered its child in the moment the wait ended.
+            launched_rx.close();
+            if let Ok((Ok(mut late_child), _permit, _admission)) = launched_rx.try_recv() {
+                cleanup_failed_start(&mut late_child).await;
+            }
             return;
         }
     };
@@ -1920,6 +1948,64 @@ mod tests {
             ProcessTerminalCause::Exited,
             "expected the command to run to its end | received {terminal:?}"
         );
+    }
+
+    /// A launch check on a lost network drive: it returns only when the test lets it. It cancels
+    /// `cancel` once it hangs.
+    struct StuckCheck {
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        cancel: Option<CancellationToken>,
+    }
+
+    impl LaunchCheck for StuckCheck {
+        fn check(&self) -> Result<(), super::LaunchCheckError> {
+            if let Some(cancel) = &self.cancel {
+                cancel.cancel();
+            }
+            let _ = self.release.lock().unwrap().recv();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_launch_that_hangs_ends_at_the_deadline_or_a_cancel() {
+        let _guard = process_test_guard().await;
+        let dir = scratch_dir("process-stuck-launch");
+        for cancelled in [false, true] {
+            let ran = dir.path().join(format!("ran-{cancelled}"));
+            let deadline = Duration::from_secs(if cancelled { 60 } else { 1 });
+            let request = ProcessRequest::new(
+                "/bin/sh",
+                ["-c".to_string(), format!("> {}", ran.display())],
+            )
+            .with_budget(ProcessBudget::new(deadline, 1_024, 1_024));
+            let (release, stuck) = std::sync::mpsc::channel();
+            let cancel = CancellationToken::new();
+            let check = StuckCheck {
+                release: std::sync::Mutex::new(stuck),
+                cancel: cancelled.then(|| cancel.clone()),
+            };
+            let start = DefaultProcessSpawner.start(request, Arc::new(check), cancel);
+            let started = tokio::time::timeout(Duration::from_secs(10), start).await;
+            drop(release);
+            let error = started
+                .expect("expected an answer while the launch hangs | received: none within 10 s")
+                .expect_err("expected a start error | received a running command");
+            assert!(
+                matches!(
+                    (cancelled, &error),
+                    (false, ProcessStartError::TimedOutBeforeStart)
+                        | (true, ProcessStartError::CancelledBeforeStart)
+                ),
+                "expected a timeout, or a cancel when cancelled={cancelled} | received {error:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                !ran.exists(),
+                "expected the late command never to run | received {}",
+                ran.display()
+            );
+        }
     }
 
     #[tokio::test]
