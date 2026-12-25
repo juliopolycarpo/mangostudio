@@ -1,5 +1,5 @@
-// Stage one canary pre-release's asset set: every platform archive plus a
-// curated set of raw hub+runtime pairs, under their built sha-stamped names.
+// Stage one canary pre-release's asset set: every platform archive, every raw
+// runtime and a curated set of raw hubs, under their built sha-stamped names.
 // `scripts/ci/stage-approved-canary.ts` is the command that runs it.
 
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
