@@ -60,7 +60,7 @@ zero or multiple `type:` labels. Closed issues are left alone so label cleanup d
 ## `type:` (what)
 
 - `type: ci` — `.github/{workflows,actions,labeler.yml,dependabot.yml}`
-- `type: dependencies` — `package.json`, `bun.lock` (also auto-applied by Dependabot for the `bun`, `github-actions`, `cargo`, and `docker` ecosystems)
+- `type: dependencies` — `package.json`, `bun.lock`, `deny.toml` (also auto-applied by Dependabot for the `bun`, `github-actions`, `cargo`, and `docker` ecosystems)
 - `type: test` — `**/*.{test,spec}.{ts,tsx}`, `scripts/tests/**`, `tests/**`, `playwright.config.ts`
 - `type: refactor` — manual, mirrors the `refactor` Conventional Commit type
 - `type: perf` — manual, mirrors the `perf` Conventional Commit type

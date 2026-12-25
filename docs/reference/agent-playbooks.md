@@ -848,7 +848,7 @@ Open these first:
 ## Activity Feed
 
 The account-wide "what changed since your last session" log. Emission is
-fan-in: seven modules append, one module reads.
+fan-in: several modules append, one module reads.
 
 Open these first:
 

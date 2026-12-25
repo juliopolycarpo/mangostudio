@@ -26,8 +26,9 @@ each session's last 256 KiB of output so a viewer that comes back sees where it 
 
 Eight runtime methods carry the session — `terminal.open`, `attach`, `detach`, `write`,
 `resize`, `ack`, `close`, `list` — and one event topic, `terminal.output`, streams bytes up
-to the hub keyed by the hub-minted session id. Every method needs the `shell` capability; a
-`readonly` machine refuses all of them, listing included. The runtime announces
+to the hub keyed by the hub-minted session id. Every method except
+`close` needs the `shell` capability, so a `readonly` machine refuses them, listing included.
+`close` needs nothing, so a session can still be ended after `shell` is withdrawn. The runtime announces
 `terminal: true` on its manifest and health report only when the owner granted `shell`, a
 shell is present, and the build can open a PTY. Absent means unavailable.
 

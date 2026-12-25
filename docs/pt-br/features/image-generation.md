@@ -37,7 +37,7 @@ Repository (generated-image-repository.ts)
 Quando a tool `generate_image` é invocada em um turno de chat de texto:
 
 1. **Detecção da tool** — `stream-text-turn.ts` detecta a tool call `generate_image`.
-2. **Tools padrão primeiro** — Tools não relacionadas a imagem são executadas em paralelo com `Promise.all`.
+2. **Tools padrão ao mesmo tempo** — Tools não relacionadas a imagem rodam junto com as imagens, para que uma tool que pergunta algo ao usuário não espere por elas.
 3. **Planejamento da imagem** — `createGenerateImageToolPlan()` interpreta os argumentos do LLM, como prompt, quantidade, qualidade e modelo, junto com as configurações do usuário.
 4. **Streaming por imagem** — `generateImagesForToolPlan()` produz resultados por imagem:
    - evento SSE `image_generation_started` para cada imagem planejada
@@ -90,14 +90,14 @@ As imagens são armazenadas no sistema de arquivos sob o diretório configurado 
 
 Nada procura arquivos que nenhuma linha cita. Um arquivo assim pode vir de um turno que morreu entre gravar a imagem e registrá-la, mas também pode pertencer a um banco mais novo que você guardou para voltar uma versão (veja [backup](../backup.md)). A API não consegue distinguir os dois casos, então mantém ambos.
 
-Um arquivo conta como referenciado quando uma URL `/images/<nome>` aparece em uma das colunas listadas em `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `parts` e `providerState`; o `delta` das linhas de `message_checkpoint_deltas` de um turno em streaming; e `chats.lastProviderState` e `lastContextState`. Um teste de esquema falha quando uma coluna de texto é adicionada sem ser registrada ali ou classificada como sem URL de imagem.
+Um arquivo conta como referenciado quando uma URL `/images/<nome>` aparece em uma das colunas listadas em `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `expandedText`, `parts` e `providerState`; o `delta` das linhas de `message_checkpoint_deltas` de um turno em streaming; e `chats.lastProviderState` e `lastContextState`. Um teste de esquema falha quando uma coluna de texto é adicionada sem ser registrada ali ou classificada como sem URL de imagem.
 
 ## Galeria
 
 A galeria em `apps/frontend/src/features/gallery/GalleryPage.tsx` oferece:
 
 - **Infinite scroll** — paginação por cursor com `IntersectionObserver`
-- **Grid responsivo** — de 1 a 4 colunas, dependendo da largura da viewport
+- **Grid responsivo** — de 2 a 4 colunas, dependendo da largura da viewport
 - **Cards de imagem** — imagens lazy-loaded com overlay gradiente ao passar o mouse, exibindo o prompt
 - **Modal view** — clique para ampliar, com opção de download
 - **Filtragem** — consultas por `userId`, ordenadas por data de criação decrescente

@@ -40,10 +40,6 @@ O [quickstart de contribuição](./guides/contributor-quickstart.md) traz os mes
 ```bash
 # Inicia o servidor de dev (API e frontend em :3001)
 bun run dev
-
-# Ou inicie cada workspace individualmente
-bun run dev --api
-bun run dev --frontend
 ```
 
 ## Mapa da Documentação

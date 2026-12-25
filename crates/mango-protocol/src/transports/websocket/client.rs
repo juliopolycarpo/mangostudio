@@ -312,9 +312,8 @@ mod tests {
 
     #[test]
     fn an_address_that_is_not_a_url_is_refused_before_anything_opens() {
-        // A scheme of `http`/`https` is not refused here: tungstenite reads
-        // those as the `ws`/`wss` they stand for. What cannot be read as a URL
-        // at all is refused before a socket is opened.
+        // Only what is no URL at all is refused here. A URL with another scheme,
+        // `http` included, is refused by tungstenite when it dials.
         let error = build_request("hub.example/runtime", &WebSocketConnectOptions::default())
             .expect_err("an address with no scheme is not a URL");
         match error {

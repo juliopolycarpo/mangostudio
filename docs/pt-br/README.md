@@ -202,6 +202,12 @@ trabalho = "outra-chave-aqui"
 
 O MangoStudio sincroniza essas chaves automaticamente ao carregar a página de Configurações ou ao iniciar uma geração.
 
+As chaves que você escreve à mão são compartilhadas por todos os usuários do hub. Uma chave que um
+usuário adiciona nas Configurações com o método `config.toml` pertence só a ele: o hub também anota o
+nome dela em uma segunda tabela, por exemplo `[gemini_api_keys_private]`, e nunca compartilha uma
+chave listada ali, mesmo depois que o conector ou a conta do dono deixa de existir. Para compartilhar
+uma chave assim, apague a linha dela nessa tabela quando o conector não existir mais.
+
 ### Cursor
 
 O Cursor **não** é um conector. Ele roda como agente externo — escolha-o no seletor de
@@ -375,16 +381,16 @@ Verificada via `jscpd` durante CI (qa-gate). A configuração é definida direta
 
 O frontend usa um design system próprio em `apps/frontend/src/components/ui/`:
 
-- **`Button`** — variantes `primary`, `secondary`, `ghost`; prop `loading`
+- **`Button`** — variantes `primary`, `secondary`, `subtle`, `subtle-danger`, `danger`; prop `loading`
 - **`Input`** — label, mensagem de erro, spread de `InputHTMLAttributes`
-- **`Card`** — variantes `glass` (glassmorphism) e `solid`
+- **`Card`** — superfície plana com borda fina
 - **`Spinner`** — indicador de carregamento com tamanhos `sm`, `md`, `lg`
 - **`Toast`** — notificações não-bloqueantes via hook `useToast()`
 - **`Toggle`** — interruptor com foco em acessibilidade
 
 ## Internacionalização (i18n)
 
-Strings de UI centralizadas em `@mangostudio/shared/i18n`. Suporte a pt-BR (padrão) e en, com detecção automática via `navigator.language`.
+Strings de UI centralizadas em `@mangostudio/shared/i18n`. Suporte a en (padrão) e pt-BR, com detecção automática via `navigator.language`.
 
 ```tsx
 import { useI18n } from '@/hooks/use-i18n';

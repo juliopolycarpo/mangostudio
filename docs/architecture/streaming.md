@@ -41,7 +41,7 @@ External turns use `external_session_started`, `external_text`,
 `external_activity_started`, `external_activity_updated`, `external_activity_completed`,
 `external_approval_request`, `external_approval_status`, `external_usage`,
 `external_thread_usage`, `external_commands`, `external_account_limits`, `external_steer`,
-`external_error`, `external_notice` and `external_turn_completed`. Their payloads and bounds live in the same schema. `external_turn_completed` and `external_error` have `done: false`; the enclosing stream still ends with `done` or terminal `error`.
+`external_error`, `external_notice`, `external_turn_waiting` and `external_turn_completed`. Their payloads and bounds live in the same schema. `external_turn_completed` and `external_error` have `done: false`; the enclosing stream still ends with `done` or terminal `error`.
 
 ## Event Lifecycle
 

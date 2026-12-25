@@ -59,7 +59,7 @@ In-memory rate limiter with configurable window and max requests per window. Pro
 
 ### Build Security
 
-- `bun build --compile` packages the hub as a standalone executable; compilation is not a confidentiality boundary. Bundled JavaScript and function bodies may remain inspectable. Do not embed secrets or rely on packaging to keep source private. The shipping flags in `scripts/lib/build.ts` include bytecode, ESM and external source maps, plus minification for production.
+- `bun build --compile` packages the hub as a standalone executable; compilation is not a confidentiality boundary. Bundled JavaScript and function bodies may remain inspectable. Do not embed secrets or rely on packaging to keep source private. The shipping flags in `scripts/lib/build.ts` include ESM and external source maps, plus minification for production. The native compiler is the default; bytecode is only for cross-compiling.
 - Frontend assets are minified and tree-shaken.
 - Environment variables are not bundled into the binary.
 

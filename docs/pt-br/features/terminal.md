@@ -28,8 +28,9 @@ estava.
 
 Oito métodos do runtime carregam a sessão — `terminal.open`, `attach`, `detach`, `write`,
 `resize`, `ack`, `close`, `list` — e um tópico de evento, `terminal.output`, transmite bytes ao
-hub chaveados pelo id de sessão cunhado pelo hub. Todo método exige a capacidade `shell`; uma
-máquina `readonly` recusa todos eles, inclusive a listagem. O runtime anuncia `terminal: true`
+hub chaveados pelo id de sessão cunhado pelo hub. Todo método, exceto `close`, exige a
+capacidade `shell`; uma máquina `readonly` os recusa, inclusive a listagem. `close` não exige nada,
+para que uma sessão ainda possa ser encerrada depois que `shell` é retirado. O runtime anuncia `terminal: true`
 no manifesto e no relatório de saúde apenas quando o dono concedeu `shell`, existe um shell e o
 build consegue abrir um PTY. Ausente significa indisponível.
 
