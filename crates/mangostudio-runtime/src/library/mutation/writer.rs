@@ -162,7 +162,7 @@ fn backup_resource(
 ) -> Result<String, WriterError> {
     let backup_path =
         store.backup_existing(resolved, target.location_id, target.slug, target.backup_id)?;
-    store.prune(Some(target.backup_id))?;
+    store.prune_after_change(target.backup_id);
     Ok(backup_path)
 }
 
@@ -273,7 +273,12 @@ fn swap_staged_directory(
         }
         return Err(failed(write_error));
     }
-    let _ = fs.remove_all(previous);
+    if let Err(error) = fs.remove_all(previous) {
+        eprintln!(
+            "[library] Could not clean up \"{}\": {error}",
+            previous.display()
+        );
+    }
     Ok(())
 }
 

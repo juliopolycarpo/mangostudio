@@ -1157,3 +1157,88 @@ fn copying_a_skill_that_is_itself_a_link_still_leads_to_its_content() {
         hash
     );
 }
+
+/// The store keeps one set, and `stuck` is an older one that cannot be deleted.
+#[test]
+fn a_backup_that_cannot_be_deleted_does_not_stop_a_copy() {
+    let mut home = Home::new("apply-stuck-backup");
+    home.store.retention_count = 1.0;
+    let stuck = home.backups.join("stuck");
+    home.skill(&stuck.join("claude-skills").join("gh"), "older");
+    home.store
+        .write_manifest(&crate::library::mutation::backup_store::BackupManifest {
+            version: 3,
+            backup_id: "stuck".into(),
+            created_at_ms: 0.0,
+            entries: Vec::new(),
+            operation: None,
+            environment_id: None,
+            pinned: None,
+            last_copy_resource_keys: None,
+            shared_with: None,
+        })
+        .unwrap();
+    home.fs.pin_mtime(&stuck, 0.0);
+    home.fs.fail(FsOp::Remove, "stuck", 0);
+    let destination = home.skill(&skills(&home, "gh"), "old");
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert_eq!(
+        (result.applied.len(), result.failed.len()),
+        (1, 0),
+        "expected the copy to succeed beside a stuck backup | received {result:?}"
+    );
+    assert!(home.fs.count(FsOp::Remove, "stuck") > 0);
+    assert_eq!(home.hash(&destination, ResourceKind::Directory), hash);
+}
+
+/// A skill with a read-only folder can be replaced, which moves it aside and
+/// deletes it, and so can the backup of it.
+#[cfg(unix)]
+#[test]
+fn replacing_a_skill_with_a_read_only_folder_leaves_nothing_beside_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new("apply-read-only-folder");
+    let destination = home.skill(&skills(&home, "gh"), "old");
+    let refs = destination.join("refs");
+    std::fs::create_dir(&refs).unwrap();
+    std::fs::write(refs.join("a.md"), "a").unwrap();
+    std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let source = home.skill(&home.scratch.join("source"), "new");
+    let hash = home.hash(&source, ResourceKind::Directory);
+    let result = run(
+        &home,
+        &[skill_op(
+            &home,
+            "claude-skills",
+            &[".claude", "skills"],
+            &source,
+            &hash,
+        )],
+    );
+    assert!(result.failed.is_empty(), "received {result:?}");
+    let names: Vec<_> = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let purged = home.store.purge_set(&result.backup_id.unwrap());
+    // The scratch folder has to be deletable whatever the outcome.
+    for entry in std::fs::read_dir(destination.parent().unwrap()).unwrap() {
+        let refs = entry.unwrap().path().join("refs");
+        if refs.exists() {
+            std::fs::set_permissions(refs, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    assert_eq!(names, ["gh"], "expected only the new skill");
+    assert_eq!(purged, Ok(true), "expected its backup to be deletable");
+}

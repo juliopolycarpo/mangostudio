@@ -8,10 +8,10 @@
 //! what it wrote, newest first. `partial` is true only when that rollback
 //! itself failed, and then the backup set is kept and named.
 //!
-//! When every write landed but recording the manifest (or the retention pass
-//! that follows it) failed and the rollback succeeded, the result carries a
-//! `write-failed` row: without it, `applied: []` and `failed: []` would read
-//! as an empty success.
+//! When every write landed but recording the manifest failed and the rollback
+//! succeeded, the result carries a `write-failed` row: without it,
+//! `applied: []` and `failed: []` would read as an empty success. A retention
+//! failure is logged and fails nothing: the copies are there.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -305,8 +305,9 @@ fn persist(
     context
         .store
         .write_manifest(&manifest)
-        .and_then(|()| context.store.prune(Some(backup_id)).map(drop))
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    context.store.prune_after_change(backup_id);
+    Ok(())
 }
 
 /// Every copy that will read one of the files about to be written; see
