@@ -92,8 +92,8 @@ A entrada segue no sentido contrário, sem essa janela. O hub envia `data` e `re
 por vez e guarda no máximo 256 deles por socket; passando disso, fecha o socket. As confirmações e o
 heartbeat não esperam nessa fila, então colar texto em um programa que não lê a entrada deixa a
 saída correndo. O Ctrl+C ultrapassa uma escrita sem resposta há um segundo e descarta o resto do
-texto colado. O runtime então descarta o que o programa não tinha lido, como o kernel faz no Ctrl+C,
-e nada do texto chega ao shell. Um programa em modo raw lê o Ctrl+C como um byte, então ali ele
+texto colado. A cada Ctrl+C o runtime primeiro descarta o que o programa não tinha lido, como o
+kernel faz quando vê o Ctrl+C, e nada do texto chega ao shell. Um programa em modo raw lê o Ctrl+C como um byte, então ali ele
 espera atrás do texto colado; fechar a aba sempre funciona.
 
 ## Sessões
