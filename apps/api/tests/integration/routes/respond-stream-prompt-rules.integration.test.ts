@@ -112,6 +112,25 @@ async function runTurn(
   return { request, events };
 }
 
+async function insertSummary(
+  summarizedChatId: string,
+  event: 'chat_compacted' | 'summary_handoff'
+): Promise<void> {
+  await getDb()
+    .insertInto('messages')
+    .values({
+      id: `${event}-${summarizedChatId}`,
+      chatId: summarizedChatId,
+      role: 'ai',
+      text: 'Summary',
+      timestamp: Date.now(),
+      isGenerating: 0,
+      interactionMode: 'chat',
+      parts: JSON.stringify([{ type: 'system_event', event }]),
+    })
+    .execute();
+}
+
 /** The cursor a request continues from, or null when it replays the history. */
 function cursorOf(request: AgentTurnRequest): string | null {
   if (!request.providerState) return null;
@@ -184,22 +203,21 @@ describe('rule files on text turns', () => {
     expect(cursorOf(second.request)).toBe('resp_1');
   });
 
+  it('sends a first-turn user rule once when another chat was summarized later', async () => {
+    const settings = settingsWith({ injectionRole: 'user', sendFrequency: 'first-turn' });
+    await runTurn('One', settings);
+    const otherChatId = (await insertTestChat(user.id)).id;
+    await insertSummary(otherChatId, 'chat_compacted');
+    await insertSummary(otherChatId, 'summary_handoff');
+    const second = await runTurn('Two', settings);
+
+    expect(second.request.prompt).toBe('Two');
+  });
+
   it('sends a first-turn user rule again once a compaction dropped it from the history', async () => {
     const settings = settingsWith({ injectionRole: 'user', sendFrequency: 'first-turn' });
     await runTurn('One', settings);
-    await getDb()
-      .insertInto('messages')
-      .values({
-        id: `summary-${chatId}`,
-        chatId,
-        role: 'ai',
-        text: 'Summary',
-        timestamp: Date.now(),
-        isGenerating: 0,
-        interactionMode: 'chat',
-        parts: JSON.stringify([{ type: 'system_event', event: 'chat_compacted' }]),
-      })
-      .execute();
+    await insertSummary(chatId, 'chat_compacted');
     await Bun.sleep(2);
     const second = await runTurn('Two', settings);
 

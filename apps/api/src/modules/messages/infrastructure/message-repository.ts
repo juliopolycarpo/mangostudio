@@ -462,13 +462,12 @@ export async function chatHasUserMessage(chatId: string, db: Kysely<Database>): 
     .selectFrom('messages')
     .select((eb) => eb.fn.max('timestamp').as('timestamp'))
     .where('chatId', '=', chatId)
-    .where(
-      sql<boolean>`${sql.join(
+    .where((eb) =>
+      eb.or(
         [...CONTEXT_BOUNDARY_EVENTS].map(
-          (event) => sql`instr(coalesce(parts, ''), ${`"event":"${event}"`}) > 0`
-        ),
-        sql` OR `
-      )}`
+          (event) => sql<boolean>`instr(coalesce(parts, ''), ${`"event":"${event}"`}) > 0`
+        )
+      )
     )
     .executeTakeFirst();
   const row = await db
