@@ -96,10 +96,13 @@ function ConflictEntry({
       <div className="space-y-1">
         <ContentGroupList
           groups={entry.sourceGroups}
-          selectedHash={choice.resolution === 'adopt-group' ? choice.winnerContentHash : undefined}
-          onSelect={(contentHash) =>
-            onResolve(entry.resourceKey, 'adopt-group', { winnerContentHash: contentHash })
-          }
+          choice={{
+            name: `resolution:${entry.resourceKey}`,
+            selectedHash:
+              choice.resolution === 'adopt-group' ? choice.winnerContentHash : undefined,
+            onSelect: (contentHash) =>
+              onResolve(entry.resourceKey, 'adopt-group', { winnerContentHash: contentHash }),
+          }}
         />
 
         {/*

@@ -20,17 +20,16 @@ import { ChoiceRow } from './ChoiceRow';
 
 interface ContentGroupListProps {
   readonly groups: readonly PropagationSourceGroup[];
-  readonly selectedHash?: string;
-  readonly onSelect?: (contentHash: string) => void;
+  /** Makes every version a choice, in the radio group `name` so other choices can join it. */
+  readonly choice?: {
+    readonly name: string;
+    readonly selectedHash?: string;
+    readonly onSelect: (contentHash: string) => void;
+  };
   readonly locationLabel?: (locationId: LibraryLocationId) => string;
 }
 
-export function ContentGroupList({
-  groups,
-  selectedHash,
-  onSelect,
-  locationLabel,
-}: ContentGroupListProps) {
+export function ContentGroupList({ groups, choice, locationLabel }: ContentGroupListProps) {
   const { t, locale } = useI18n(libraryMessages);
   const plural = usePlural();
   const l = t.library;
@@ -47,7 +46,7 @@ export function ContentGroupList({
     ].join(' · ');
 
   return (
-    <ul className={onSelect ? 'space-y-1' : 'space-y-2'} data-testid="content-group-list">
+    <ul className={choice ? 'space-y-1' : 'space-y-2'} data-testid="content-group-list">
       {groups.map((group) => {
         const locations = group.locationIds
           .map((locationId) => locationLabel?.(locationId) ?? locationId)
@@ -66,7 +65,7 @@ export function ContentGroupList({
           </>
         );
 
-        if (!onSelect) {
+        if (!choice) {
           return (
             <li
               key={group.contentHash}
@@ -88,10 +87,9 @@ export function ContentGroupList({
             <ChoiceRow
               control="radio"
               firstLine="xs"
-              name={`group:${group.locationIds.join('|')}`}
-              checked={selectedHash === group.contentHash}
-              onChange={() => onSelect(group.contentHash)}
-              aria-label={l.conflict.adopt}
+              name={choice.name}
+              checked={choice.selectedHash === group.contentHash}
+              onChange={() => choice.onSelect(group.contentHash)}
               data-testid="adopt-group"
             >
               {body}

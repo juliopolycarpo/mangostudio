@@ -80,6 +80,27 @@ describe('ConflictStep', () => {
     }
   });
 
+  it('offers every choice of a resource as one group, each version under its own name', async () => {
+    const draft = initialDraft(divergentPreview);
+    await renderWithRouter(
+      <ConflictStep
+        preview={divergentPreview}
+        draft={draft}
+        unresolved={unresolvedEntries(divergentPreview, draft)}
+        onResolve={() => undefined}
+      />
+    );
+
+    // Arrow keys move inside one group only, and a screen reader counts its members.
+    const groups = screen.getAllByRole<HTMLInputElement>('radio').map((radio) => radio.name);
+    expect(new Set(groups)).toEqual(new Set(['resolution:skill:gh']));
+    for (const { contentHash } of divergentPreview.entries[0]?.sourceGroups ?? []) {
+      expect(
+        screen.getByRole('radio', { name: new RegExp(`^${contentHash.slice(0, 6)}`) })
+      ).toBeInTheDocument();
+    }
+  });
+
   it('marks the resource resolved once a version is chosen', async () => {
     const draft = {
       ...initialDraft(divergentPreview),
