@@ -513,8 +513,8 @@ drops the caller's list and sends one entry, unless the caller is in its
 `trusted_proxies`. The hub does not read `X-Real-IP` or `CF-Connecting-IP`, because a
 caller can send those too.
 
-Sign-in and sign-up allow three attempts in ten seconds per address (per /64
-network for IPv6). Where the hub
+Every limit counts an IPv6 client by its /64 network, because one client usually has all
+of its addresses. Sign-in and sign-up allow three attempts in ten seconds. Where the hub
 sees one address for everybody, everybody shares those attempts, and anyone can
 lock the others out for as long as they keep trying. That is the case behind a
 proxy without `TRUST_PROXY=true`, behind a proxy that sets no

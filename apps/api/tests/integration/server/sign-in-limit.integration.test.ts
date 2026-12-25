@@ -146,4 +146,18 @@ describe('sign-in attempts', () => {
     },
     TEST_TIMEOUT_MS
   );
+
+  it(
+    'count per address behind a proxy that writes the port too',
+    async () => {
+      await startHub(true);
+
+      expect(await guess((attempt) => forwarded(`203.0.113.5:${50_000 + attempt}`))).toEqual([
+        401, 401, 401, 429,
+      ]);
+      expect(await signIn(forwarded('203.0.113.6:50000'))).toBe(200);
+      expect(await signIn(forwarded('[2001:db8::1]:50000'))).toBe(200);
+    },
+    TEST_TIMEOUT_MS
+  );
 });

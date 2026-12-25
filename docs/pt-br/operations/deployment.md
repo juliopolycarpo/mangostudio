@@ -431,8 +431,8 @@ Caddy descarta a lista do chamador e envia uma única entrada, a menos que o cha
 esteja em `trusted_proxies`. O hub não lê `X-Real-IP` nem `CF-Connecting-IP`, porque um
 chamador também pode mandá-los.
 
-Login e cadastro aceitam três tentativas em dez segundos por endereço (por rede
-/64 no IPv6). Quando o hub vê um único endereço para todos, todos dividem essas
+Todo limite conta um cliente IPv6 pela rede /64 dele, porque um só cliente costuma ter
+todos os endereços dela. Login e cadastro aceitam três tentativas em dez segundos. Quando o hub vê um único endereço para todos, todos dividem essas
 tentativas, e qualquer um pode bloquear os outros enquanto continuar tentando.
 Isso acontece atrás de um proxy sem `TRUST_PROXY=true`, atrás de um proxy que não
 define `X-Forwarded-For` e em um container cuja rede reescreve o endereço de

@@ -17,7 +17,7 @@ import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type Elysia, type ElysiaStatus, status } from 'elysia';
 import { ElysiaWS } from 'elysia/ws';
 
-import { type ClientIpPolicy, resolveClientIp } from '../lib/client-ip';
+import { type ClientIpPolicy, countedAddress, resolveClientIp } from '../lib/client-ip';
 import type { RateLimitClientIdResolver } from './rate-limit-client-id';
 import { type RateLimitEntry, RateLimitStore } from './rate-limit-store';
 import type { RateLimitBucket } from './rate-limit-types';
@@ -162,12 +162,12 @@ export function rateLimit(config: Partial<RateLimitConfig> = {}) {
         // is already counted; message limits belong to the socket route.
         if (context instanceof ElysiaWS) return;
         const ctx = context as RateLimitContext;
-        const { clientIp } = ctx;
 
         // Cannot identify the caller → cannot fairly rate limit.
-        if (!clientIp || clientIp === 'unknown') {
+        if (!ctx.clientIp || ctx.clientIp === 'unknown') {
           return;
         }
+        const clientIp = countedAddress(ctx.clientIp);
 
         const headers = ctx.request.headers;
         const path = resolvePath(ctx.path, ctx.request.url);

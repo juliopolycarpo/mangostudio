@@ -16,8 +16,24 @@
  * `CF-Connecting-IP` passes through both proxies untouched, and `X-Real-IP` through Caddy.
  */
 
+import { isIPv4, isIPv6 } from 'node:net';
+
 /** Upper bound on a plausible IP token (IPv6 + zone id ≈ 50 chars); reject longer. */
 const MAX_CLIENT_IP_LENGTH = 64;
+
+/**
+ * `value` without the port, or the brackets, that some proxies write around the address (Azure's
+ * do). A port changes with every connection, so a limit would count each one apart, and Better
+ * Auth reads no address at all and counts every caller together. An IPv6 address without
+ * brackets has no port that could be told from its last group, so it stays as it is.
+ * // Usage: withoutPort('203.0.113.5:4711') // → "203.0.113.5"
+ */
+function withoutPort(value: string): string {
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(value)?.[1];
+  if (bracketed !== undefined && isIPv6(bracketed)) return bracketed;
+  const ipv4 = /^([\d.]+):\d+$/.exec(value)?.[1];
+  return ipv4 !== undefined && isIPv4(ipv4) ? ipv4 : value;
+}
 
 /**
  * Trimmed IP candidate, or null when it is empty or implausibly long. Bounds the
@@ -28,7 +44,7 @@ function sanitizeClientIp(value: string | undefined | null): string | null {
   if (!value) return null;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > MAX_CLIENT_IP_LENGTH) return null;
-  return trimmed;
+  return withoutPort(trimmed);
 }
 
 /** The two `[security]` settings that say which evidence of an address counts. */
@@ -81,4 +97,33 @@ export function resolveClientIp(
   if (appended) return appended;
   if (!policy.allowDirectLoopback) return UNVERIFIED_CLIENT_IP;
   return sanitizeClientIp(peerIp) ?? 'unknown';
+}
+
+/**
+ * What a rate limit counts an address as: an IPv6 address by its /64 network, everything else by
+ * itself. A provider hands out at least a /64, so a client there has 2^64 addresses and would
+ * never reach a limit on one of them. Better Auth counts sign-ins the same way.
+ *
+ * An IPv4-mapped address is the IPv4 one, and a value that is no address stays as it is. The
+ * local-surface guard judges the exact address and never this.
+ *
+ * // Usage: countedAddress('2001:db8::1') // → "2001:db8:0:0::/64"
+ */
+export function countedAddress(clientIp: string): string {
+  const [address = ''] = clientIp.split('%'); // Without the zone id.
+  if (!isIPv6(address)) return clientIp;
+  // The URL parser spells every form of one address the same way: lower case, no leading
+  // zeros, no dotted tail.
+  const spelled = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  const [head = [], tail = []] = spelled.split('::').map((side) => side.split(':').filter(Boolean));
+  const omitted = Array<string>(8 - head.length - tail.length).fill('0');
+  const groups = [...head, ...omitted, ...tail];
+  if (groups.slice(0, 6).join(':') === '0:0:0:0:0:ffff') {
+    return groups
+      .slice(6)
+      .map((group) => Number.parseInt(group, 16))
+      .flatMap((value) => [value >> 8, value & 0xff])
+      .join('.');
+  }
+  return `${groups.slice(0, 4).join(':')}::/64`;
 }
