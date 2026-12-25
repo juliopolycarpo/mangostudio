@@ -132,15 +132,17 @@ export type ImageGenerationErrorCode = Static<typeof ImageGenerationErrorCodeSch
 /**
  * Why a turn could not resolve a model.
  *
- * A closed vocabulary rather than the server's sentence, because the two arms
- * lead somewhere different: `not-configured` is answered in Settings, and
- * `provider-deprecated` is answered by moving the work to the vendor's own CLI.
+ * A closed vocabulary rather than the server's sentence, because the arms lead
+ * somewhere different: `not-configured` is answered in Settings,
+ * `provider-deprecated` by moving the work to the vendor's own CLI, and
+ * `model-removed` (no connector serves the model any more) by picking another.
  * A client that only had prose would have to pattern-match English to tell them
  * apart.
  */
 export const ModelUnavailableReasonSchema = Type.Union([
   Type.Literal('not-configured'),
   Type.Literal('provider-deprecated'),
+  Type.Literal('model-removed'),
 ]);
 
 export type ModelUnavailableReason = Static<typeof ModelUnavailableReasonSchema>;
@@ -155,6 +157,7 @@ export type ModelUnavailableReason = Static<typeof ModelUnavailableReasonSchema>
 export const ModelUnavailableActionSchema = Type.Union([
   Type.Literal('configure-connector'),
   Type.Literal('fork-with-external-runner'),
+  Type.Literal('select-model'),
 ]);
 
 export type ModelUnavailableAction = Static<typeof ModelUnavailableActionSchema>;

@@ -106,7 +106,8 @@ export function ModelSelector({
       >
         <span className="composer-chip-key text-fg-muted">{`${t.chat.input.modelLabel}:`}</span>
         <span className="composer-chip-value composer-chip-runner">
-          {selectedModel?.displayName || placeholder}
+          {/* A chat's model that left the catalog is still the one it names. */}
+          {selectedModel?.displayName || activeModel || placeholder}
         </span>
         <ChevronDown size={ICON_SM} className="shrink-0" />
       </button>

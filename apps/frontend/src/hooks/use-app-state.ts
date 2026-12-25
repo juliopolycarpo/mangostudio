@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useRef } from 'react';
 
-import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
+import { useChatHasTurns, useChatLastUsedModel } from '@/features/chat/hooks/use-chat-has-turns';
 import { useChats } from '@/features/chat/hooks/use-chats';
 import { useComposerThinking } from '@/features/chat/hooks/use-composer-thinking';
 import { useOptimisticMessages } from '@/features/generation/hooks/use-optimistic-messages';
@@ -23,11 +23,6 @@ export function useAppState() {
   const navigate = useNavigate();
   const optimistic = useOptimisticMessages();
   const currentChat = chats.currentChat;
-  const modelState = useActiveChatModel({
-    catalog: catalog.catalog,
-    isCatalogResolved: catalog.isResolved,
-    currentTextModel: currentChat?.textModel,
-  });
   const runnerSelection = useRunnerSelection({
     currentChatId: chats.currentChatId,
     currentChat,
@@ -35,6 +30,17 @@ export function useAppState() {
     updateChat: chats.updateChat,
     defaultWorkdir: settings.workspaceSettings.defaultWorkdir,
     addRecentWorkdir: settings.addRecentWorkdir,
+  });
+
+  const lastUsed = useChatLastUsedModel(chats.currentChatId);
+  const modelState = useActiveChatModel({
+    catalog: catalog.catalog,
+    isCatalogResolved: catalog.isResolved,
+    currentTextModel: currentChat?.textModel,
+    currentChatModel: currentChat?.model,
+    agentModel: runnerSelection.selectedAgent?.model,
+    lastUsedModel: lastUsed.lastUsedModel,
+    isChoicePending: runnerSelection.isAgentListLoading || lastUsed.isPending,
   });
 
   // Unknown until the agents load: one of them may set the values itself.

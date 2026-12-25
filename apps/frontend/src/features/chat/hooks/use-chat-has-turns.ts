@@ -37,3 +37,30 @@ export function useChatHasTurns(chatId: string | null): boolean {
   const { data: transcriptIsEmpty } = useMessagesQuery(chatId, selectTranscriptIsEmpty);
   return chatId ? transcriptIsEmpty !== true : false;
 }
+
+/** The model of the newest text reply, by the rule `findLastUsedTextModel` applies in the hub. */
+export function selectLastUsedModel(data: MessagesCache): string | null {
+  // `pages[0]` is the newest page, and each page is oldest first.
+  for (const page of data.pages) {
+    for (let index = page.messages.length - 1; index >= 0; index--) {
+      const message = page.messages[index];
+      if (!message?.modelName || message.role !== 'ai' || message.interactionMode === 'image') {
+        continue;
+      }
+      if (isRefusedRow(message)) continue;
+      const isSummary = message.parts?.some(
+        (part) =>
+          part.type === 'system_event' &&
+          (part.event === 'chat_compacted' || part.event === 'summary_handoff')
+      );
+      if (!isSummary) return message.modelName;
+    }
+  }
+  return null;
+}
+
+/** The chat's newest reply model; `isPending` while the transcript has not arrived. */
+export function useChatLastUsedModel(chatId: string | null) {
+  const { data } = useMessagesQuery(chatId, selectLastUsedModel);
+  return { lastUsedModel: data ?? null, isPending: chatId !== null && data === undefined };
+}

@@ -113,6 +113,29 @@ interface ListGalleryOptions {
 
 const CONTEXT_BOUNDARY_EVENTS = new Set(['chat_compacted', 'summary_handoff']);
 
+/**
+ * The model of the chat's newest text reply, or undefined. Image turns name an
+ * image model and a compaction summary may name the summary model, so neither
+ * counts.
+ */
+export async function findLastUsedTextModel(
+  chatId: string,
+  db: Kysely<Database>
+): Promise<string | undefined> {
+  let query = db
+    .selectFrom('messages')
+    .select('modelName')
+    .where('chatId', '=', chatId)
+    .where('role', '=', 'ai')
+    .where('interactionMode', '!=', 'image')
+    .where('modelName', 'is not', null);
+  for (const event of CONTEXT_BOUNDARY_EVENTS) {
+    query = query.where(sql<boolean>`instr(coalesce(parts, ''), ${`"event":"${event}"`}) = 0`);
+  }
+  const row = await query.orderBy('timestamp', 'desc').limit(1).executeTakeFirst();
+  return row?.modelName ?? undefined;
+}
+
 function collectExcludedIds(opts: ListHistoryOptions): string[] {
   return [...new Set([...(opts.excludeIds ?? []), ...(opts.excludeId ? [opts.excludeId] : [])])];
 }

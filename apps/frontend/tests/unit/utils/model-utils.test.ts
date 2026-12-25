@@ -6,7 +6,6 @@ import {
   EMPTY_MODEL_CATALOG,
   getModelSelectorPlaceholder,
   hasModelOption,
-  resolveActiveModeModel,
   resolveSelectedModel,
 } from '@/utils/model-utils';
 
@@ -67,34 +66,6 @@ describe('resolveSelectedModel', () => {
 
   it('returns empty string when selected model undefined and options empty', () => {
     expect(resolveSelectedModel('any', [])).toBe('');
-  });
-});
-
-describe('resolveActiveModeModel', () => {
-  it('returns chatModel when it exists in options', () => {
-    expect(resolveActiveModeModel('gpt-4', 'gemini-pro', options)).toBe('gpt-4');
-  });
-
-  it('falls back to globalModel when chatModel is invalid', () => {
-    expect(resolveActiveModeModel('invalid', 'gemini-pro', options)).toBe('gemini-pro');
-  });
-
-  it('keeps a stored Cursor model that the catalog no longer lists', () => {
-    expect(resolveActiveModeModel('cursor/composer-2.5', 'gemini-pro', options)).toBe(
-      'cursor/composer-2.5'
-    );
-  });
-
-  it('falls back to first option when both are invalid', () => {
-    expect(resolveActiveModeModel('invalid', 'also-invalid', options)).toBe('gpt-4');
-  });
-
-  it('returns empty string when all inputs are undefined', () => {
-    expect(resolveActiveModeModel(undefined, undefined, options)).toBe('gpt-4');
-  });
-
-  it('returns empty string when all inputs and options are empty', () => {
-    expect(resolveActiveModeModel(undefined, undefined, [])).toBe('');
   });
 });
 

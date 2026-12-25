@@ -95,6 +95,8 @@ async function insertExternalChat(
 
 function chatRecord(overrides: Partial<OwnedChatRecord> = {}): OwnedChatRecord {
   return {
+    model: null,
+    textModel: null,
     runner: { kind: 'external', targetId: 'codex' },
     runnerPermissions: { level: 'default', routing: 'user' },
     runnerModelSelection: {},

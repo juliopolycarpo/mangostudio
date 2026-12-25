@@ -157,6 +157,24 @@ answers a refusal, such as one by a safety filter, the same way, and so do
 `POST /api/chats/:id/compact` and `POST /api/chats/:id/summarize-to-new-chat` when the provider refuses
 to write the summary.
 
+### Which model answers
+
+`model` is optional on both respond routes. The hub takes the first of these that is set, and the
+composer follows the same order (`selectChatTextModel` in `@mangostudio/shared/generation`):
+
+1. `model` in the request;
+2. the model chosen for the chat (`textModel`, else `model`);
+3. the model of the agent that runs the turn (the request's `agentId`, else the chat's agent);
+4. the model of the chat's newest text reply;
+5. the first available text model.
+
+Compaction, "continue in a new chat" and capability inspection resolve a missing `model` the same
+way. A subagent runs on its own agent's model, else on the model of the turn that delegated to it.
+
+A model that no connector serves any more is not replaced by the next in the list, because that
+would send the chat's history to another provider. The turn answers 503 with `code:
+"PROVIDER_ERROR"` and `details: { "reason": "model-removed", "action": "select-model", "modelId" }`.
+
 ### Streaming Request Body
 
 ```json
