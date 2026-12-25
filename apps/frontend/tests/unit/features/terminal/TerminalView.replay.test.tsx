@@ -30,7 +30,11 @@ const QUESTIONS = {
 /** Answers with fixed text and records what a program put on the clipboard. */
 class FakeClipboard {
   readonly written: string[] = [];
-  readText = () => Promise.resolve('clipboard-secret');
+  reads = 0;
+  readText = () => {
+    this.reads += 1;
+    return Promise.resolve('clipboard-secret');
+  };
   writeText = (text: string) => {
     this.written.push(text);
     return Promise.resolve();
@@ -183,5 +187,31 @@ describe('TerminalView over replayed output', () => {
       typed: [],
       written: ['new copy'],
     });
+  });
+});
+
+describe('TerminalView and the clipboard of the user', () => {
+  const copy = (payload: string) => `\x1b]52;c;${payload}\x07`;
+
+  it.each(['c', 'p', '', 'printed text'])('never answers a request to read %p', async (kind) => {
+    receive({ text: `before\x1b]52;${kind};?\x07after` });
+    await parsed();
+
+    expect({ typed: typed(), reads: clipboard.reads }).toEqual({ typed: [], reads: 0 });
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('beforeafter');
+  });
+
+  it('copies the text a program sends', async () => {
+    receive({ text: copy('b2zDoQ==') });
+    await parsed();
+
+    expect(clipboard.written).toEqual(['ol\u00e1']);
+  });
+
+  it.each(['', '!', 'not base64', 'b2zDoQ'])('keeps the clipboard for %p', async (payload) => {
+    receive({ text: copy(payload) });
+    await parsed();
+
+    expect(clipboard.written).toEqual([]);
   });
 });

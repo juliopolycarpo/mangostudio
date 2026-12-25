@@ -266,6 +266,16 @@ for (const dpr of [1, 2]) {
       ).toBe('11');
       expect(initial.emojiWidth, 'expected 🙂 to occupy two terminal cells').toBe(2);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('WEBGL-CLIPBOARD');
+      const answers = await page.evaluate(async () => {
+        const h = window.terminalHarness;
+        const input: string[] = [];
+        const listener = h.term.onData((data) => input.push(data));
+        // The status request shows that an answer would have arrived by now.
+        await h.write('\x1b]52;c;?\x07\x1b[5n');
+        listener.dispose();
+        return input;
+      });
+      expect(answers, 'expected no answer to a request to read the clipboard').toEqual(['\x1b[0n']);
 
       const screen = page.locator('.xterm-screen');
       const box = await screen.boundingBox();

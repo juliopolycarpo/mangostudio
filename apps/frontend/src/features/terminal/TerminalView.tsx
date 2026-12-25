@@ -4,7 +4,6 @@ import type {
   TerminalNotice,
   TerminalWriteError,
 } from '@mangostudio/shared/terminal';
-import { ClipboardAddon } from '@xterm/addon-clipboard';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -18,6 +17,7 @@ import { formatMessage } from '@/lib/i18n-format';
 
 import { createAckAccounting } from './ack-accounting';
 import { createReplayAnswers, type ReplayAnswers } from './replay-answers';
+import { allowClipboardWrites } from './terminal-clipboard';
 import { clampTerminalSize } from './terminal-fit';
 import { buildTerminalTheme, fontSizePx } from './terminal-theme';
 import { attachWebglRenderer } from './terminal-webgl';
@@ -173,7 +173,7 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
     term.loadAddon(new WebLinksAddon());
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = '11';
-    term.loadAddon(new ClipboardAddon());
+    allowClipboardWrites(term);
     // After the addons: xterm asks the latest handler of a sequence first.
     const replayAnswers = createReplayAnswers(term);
 
