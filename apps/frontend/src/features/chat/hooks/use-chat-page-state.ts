@@ -213,6 +213,8 @@ interface UseChatContextControlsParams {
   readonly chatId: string | null;
   readonly contextInfo?: ContextInfo | null;
   readonly contextSettings: ContextSettings;
+  /** This chat has a reply being written right now. Arms the automatic action. */
+  readonly isReplyInProgress: boolean;
   /** Holds the automatic action; it runs once this clears. */
   readonly isContextActionBlocked: boolean;
   readonly onCompactCurrentChat: () => Promise<void>;
@@ -223,6 +225,7 @@ export function useChatContextControls({
   chatId,
   contextInfo,
   contextSettings,
+  isReplyInProgress,
   isContextActionBlocked,
   onCompactCurrentChat,
   onStartSummarizedChat,
@@ -231,6 +234,12 @@ export function useChatContextControls({
   const { toast } = useToast();
   const [continuedWarningKey, setContinuedWarningKey] = useState<string | null>(null);
   const handledAutoWarningKeyRef = useRef<string | null>(null);
+  // The chat whose reply this page saw running, until another chat opens. The
+  // automatic action answers such a reply only: a chat that was already full when
+  // it was opened is there to be read, not to be summarized or left.
+  const [watchedChatId, setWatchedChatId] = useState<string | null>(null);
+  const nextWatchedChatId = isReplyInProgress || watchedChatId === chatId ? chatId : null;
+  if (nextWatchedChatId !== watchedChatId) setWatchedChatId(nextWatchedChatId);
 
   const warningKey = useMemo(() => {
     if (!chatId || !contextInfo) return null;
@@ -247,11 +256,14 @@ export function useChatContextControls({
     contextSettings.compactionBehavior === 'auto_compact_current_chat' ||
     contextSettings.compactionBehavior === 'continue_with_summary_new_chat';
   // A summary that alone fills the context would be summarized again without end.
-  const isAutoActionDue =
+  const isAutoActionWanted =
     isAutoBehavior && hasContextWarning && warningKey !== null && contextInfo.mode !== 'compacted';
+  const isAutoActionDue = isAutoActionWanted && nextWatchedChatId !== null;
+  // A full chat that was only opened gets the question instead, so its next turn
+  // does not run into the model's limit.
   const requiresDecision =
     hasContextWarning &&
-    contextSettings.compactionBehavior === 'ask' &&
+    (contextSettings.compactionBehavior === 'ask' || (isAutoActionWanted && !isAutoActionDue)) &&
     warningKey !== null &&
     warningKey !== continuedWarningKey;
   const warningMessage = isCritical
@@ -298,9 +310,10 @@ export function useChatContextControls({
   return {
     requiresDecision,
     /**
-     * The context warning is up and the settings answer it automatically. A
-     * caller holding the automatic action back (see `isContextActionBlocked`)
-     * reads this to hold turns too, so none starts before the action has run.
+     * The context warning is up after a reply this page saw, and the settings
+     * answer it automatically. A caller holding the automatic action back (see
+     * `isContextActionBlocked`) reads this to hold turns too, so none starts
+     * before the action has run.
      */
     isAutoActionDue,
     warningMessage,

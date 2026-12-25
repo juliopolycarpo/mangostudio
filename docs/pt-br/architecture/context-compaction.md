@@ -60,6 +60,11 @@ As duas primeiras esperam enquanto uma resposta está em andamento. A ação aut
 resposta termina, uma vez para aquele relatório de uso. Ela não inicia para um relatório com modo
 `compacted`, cujo contexto é o próprio resumo.
 
+As duas ações automáticas seguem apenas uma resposta que terminou enquanto a página mostrava o chat dela.
+Um chat que já está cheio ao ser aberto mostra o callout. Levar o usuário a um novo chat tornaria o antigo
+impossível de ler, e compactá-lo gastaria uma chamada de modelo e descartaria o estado do provedor de um
+chat que o usuário talvez só queira ler. O callout ainda impede que a próxima mensagem bata no limite.
+
 ### `compactChatUseCase`
 
 1. Recusa com 409 `CONFLICT` enquanto um turno está gerando no chat.
