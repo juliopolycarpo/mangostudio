@@ -655,6 +655,33 @@ describe('install.ps1 layout (hand-crafted state, no real exe needed)', () => {
       expect(existsSync(join(l.rootLinux, '1.2.3', 'other-program.exe'))).toBe(true);
     }, 30000);
 
+    test(`-Uninstall refuses while the hub runs and removes nothing (${powershell})`, () => {
+      const l = layout();
+      craftInstalledState(l, '0.2.0');
+      writeFileSync(
+        join(l.binLinux, 'mangostudio.cmd'),
+        `@echo off\r\n"${l.root}\\0.2.0\\mangostudio.exe" %*\r\n`
+      );
+      const before = readdirSync(l.rootLinux).sort();
+
+      const result = runDotSourced(
+        l.scriptPath,
+        [
+          // What Windows does to the file of a running program.
+          `$hub = [System.IO.File]::Open(${psQuote(`${l.root}\\0.2.0\\mangostudio.exe`)}, 'Open', 'Read', 'Read')`,
+          FAKE_REMOVE_USER_PATH,
+          `try { Invoke-Uninstall ${psQuote(l.root)} ${psQuote(l.bin)} } finally { $hub.Dispose() }`,
+        ].join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).not.toBe(0);
+      expect(result.stderr.replace(/\s+/g, ' ')).toContain("Run 'mangostudio stop'");
+      expect(result.stdout).not.toContain('fake Remove-UserPath');
+      expect(readdirSync(l.rootLinux).sort()).toEqual(before);
+      expect(existsSync(join(l.binLinux, 'mangostudio.cmd'))).toBe(true);
+    }, 30000);
+
     test(`-Uninstall removes the default layout, bin directory and PATH entry included (${powershell})`, () => {
       const l = layout();
       craftInstalledState(l, '0.2.0');
@@ -772,6 +799,63 @@ function runDotSourced(
     `. ${psQuote(scriptPath)}; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version Latest; ${script}`,
   ]);
 }
+
+describe('install.ps1 PATH value', () => {
+  const BIN = 'C:\\Users\\ada\\mangostudio\\bin';
+  const CASES = [
+    { name: 'no value', path: null, added: BIN, removed: '' },
+    // What a new Windows account has.
+    { name: 'one entry', path: 'C:\\Apps;', added: `C:\\Apps;${BIN}`, removed: 'C:\\Apps' },
+    {
+      name: 'two entries',
+      path: 'C:\\A;D:\\B',
+      added: `C:\\A;D:\\B;${BIN}`,
+      removed: 'C:\\A;D:\\B',
+    },
+    { name: 'only ours', path: BIN, added: BIN, removed: '' },
+    {
+      name: 'ours, written another way',
+      path: `C:\\A;${BIN.toUpperCase()}\\`,
+      added: `C:\\A;${BIN.toUpperCase()}\\`,
+      removed: 'C:\\A',
+    },
+    {
+      name: 'ours, glued to its neighbour by an older installer',
+      path: `C:\\Apps${BIN};D:\\B`,
+      added: `C:\\Apps;${BIN};D:\\B`,
+      removed: 'C:\\Apps;D:\\B',
+    },
+  ];
+
+  for (const powershell of POWERSHELLS) {
+    test(`gains and loses the bin directory as an entry of its own (${powershell})`, () => {
+      const l = layout();
+      const calls = CASES.flatMap(({ path }) => {
+        const value = path === null ? '$null' : psQuote(path);
+        return [
+          `Join-PathWith ${value} ${psQuote(BIN)}`,
+          `Join-PathWithout ${value} ${psQuote(BIN)}`,
+        ];
+      });
+
+      const result = runDotSourced(
+        l.scriptPath,
+        calls.map((call) => `Write-Output ('=' + (${call}))`).join('; '),
+        powershell
+      );
+
+      expect(result.exitCode, JSON.stringify(result)).toBe(0);
+      const values = result.stdout.split(/\r?\n/).filter((line) => line.startsWith('='));
+      expect(
+        CASES.map(({ name }, index) => ({
+          name,
+          added: values[index * 2]?.slice(1),
+          removed: values[index * 2 + 1]?.slice(1),
+        }))
+      ).toEqual(CASES.map(({ name, added, removed }) => ({ name, added, removed })));
+    }, 30000);
+  }
+});
 
 describe('install.ps1 session preferences', () => {
   // Refuses the host before any download, so Invoke-Main runs without the network.
