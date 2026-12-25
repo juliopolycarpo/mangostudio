@@ -121,11 +121,12 @@ jobs:
         env:
           CONTAINER_CLI: docker
           BASE_IMAGE: alpine:3
-          PACKAGES: "bash libstdc++"
+          PACKAGES: "bash"
           MANGO_CONTAINER_E2E_IMAGE: mango-container-smoke:musl
           MANGO_CONTAINER_E2E_RUNTIME: ${{ github.workspace }}/.mango/out/linux-x64-musl/mangostudio-runtime
         # Build before the suite, so registry failures cannot look like skipped
-        # transport coverage. Alpine needs bash and libstdc++ for this pairing.
+        # transport coverage. Alpine needs bash for the shell tool and no library:
+        # an extra one here would hide a runtime that stopped being static.
         run: ../../scripts/release/smoke-container-pairing.sh
 
       - name: Assert no docker container outlived the suite
@@ -158,11 +159,12 @@ jobs:
         env:
           CONTAINER_CLI: podman
           BASE_IMAGE: alpine:3
-          PACKAGES: "bash libstdc++"
+          PACKAGES: "bash"
           MANGO_CONTAINER_E2E_IMAGE: mango-container-smoke:musl
           MANGO_CONTAINER_E2E_RUNTIME: ${{ github.workspace }}/.mango/out/linux-x64-musl/mangostudio-runtime
         # Build before the suite, so registry failures cannot look like skipped
-        # transport coverage. Alpine needs bash and libstdc++ for this pairing.
+        # transport coverage. Alpine needs bash for the shell tool and no library:
+        # an extra one here would hide a runtime that stopped being static.
         run: ../../scripts/release/smoke-container-pairing.sh
 
       - name: Assert no podman container outlived the suite

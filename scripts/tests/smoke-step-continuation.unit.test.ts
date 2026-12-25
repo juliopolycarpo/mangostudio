@@ -631,7 +631,7 @@ describe.skipIf(process.platform === 'win32')('container smoke scripts', () => {
   const pairing = {
     CONTAINER_CLI: 'podman',
     BASE_IMAGE: 'alpine:3',
-    PACKAGES: 'bash libstdc++',
+    PACKAGES: 'bash',
     MANGO_CONTAINER_E2E_IMAGE: 'mango-container-smoke:musl',
   };
 
