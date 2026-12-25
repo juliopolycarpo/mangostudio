@@ -416,8 +416,9 @@ describe('a snapshot that fails its integrity check', () => {
       stubMutation(path, 'v1\n', 'v2\n', { hash: hashOf('something else\n') })
     );
 
-    await expect(revertMessageFileCheckpoints(getDb(), chat.id, messageId)).rejects.toThrow(
-      /was not captured/
-    );
+    await expect(revertMessageFileCheckpoints(getDb(), chat.id, messageId)).rejects.toMatchObject({
+      reason: 'no-copy',
+      message: expect.stringContaining('was not captured'),
+    });
   });
 });

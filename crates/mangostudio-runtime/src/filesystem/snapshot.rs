@@ -309,8 +309,10 @@ impl Service {
             // begin replay.
             io::check_cancel(&cancel)?;
             refuse_directories_that_stay(&policy, &params.operations, &steps, &current)?;
+            refuse_files_where_a_directory_goes(&steps, &current)?;
             for step in &steps {
                 if step.puts_back_a_file(&current) {
+                    refuse_file_above(step.path, &current)?;
                     remove_emptied_directory(&policy, step.path)?;
                 }
                 run_step(&self, &policy, &params.chat_id, step, &mut current)?;
@@ -864,6 +866,56 @@ fn refuse_directory_that_stays(
         }
     }
     Ok(())
+}
+
+/// Refuses the revert if a step puts a file back below a path that is itself a
+/// file by then. This follows the steps, because an earlier one may move or
+/// remove the file.
+fn refuse_files_where_a_directory_goes(
+    steps: &[Step<'_>],
+    current: &PathStates<'_>,
+) -> Result<(), RemoteError> {
+    let mut states = current.clone();
+    for step in steps {
+        if step.puts_back_a_file(&states) {
+            refuse_file_above(step.path, &states)?;
+        }
+        step.apply(&mut states);
+    }
+    Ok(())
+}
+
+/// Refuses the nearest thing above `path` that is not a directory. `states` says
+/// what the paths of the revert hold; the disk answers for any other.
+fn refuse_file_above(path: &Path, states: &PathStates<'_>) -> Result<(), RemoteError> {
+    for above in path.ancestors().skip(1) {
+        match states.get(above) {
+            Some(state) if state == ABSENT_HASH => continue,
+            Some(_) => return Err(snapshot_conflict(above)),
+            None => {}
+        }
+        match std::fs::symlink_metadata(above) {
+            // A link counts as what it leads to, and a broken one is in the way.
+            Ok(entry) if entry.is_dir() || above.is_dir() => return Ok(()),
+            Ok(entry) if !entry.is_symlink() && leaves_under_another_name(above, states) => {}
+            Ok(_) => return Err(snapshot_conflict(above)),
+            Err(error) if io::is_absent(&error) => {}
+            Err(error) => return Err(io::io_error(error)),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` is one of the revert's paths, gone by now, that is
+/// spelled differently: in other case, or through a linked directory.
+fn leaves_under_another_name(path: &Path, states: &PathStates<'_>) -> bool {
+    std::fs::canonicalize(path).is_ok_and(|file| {
+        states.iter().any(|(other, state)| {
+            state == ABSENT_HASH
+                && std::fs::symlink_metadata(other).is_ok_and(|entry| !entry.is_symlink())
+                && std::fs::canonicalize(other).is_ok_and(|other| other == file)
+        })
+    })
 }
 
 /// Removes the directory at `path`, if one is there, with the empty ones below
@@ -3265,6 +3317,152 @@ mod tests {
             assert_eq!(std::fs::read(file.join("b")).unwrap(), b"inner");
             assert_eq!(std::fs::read(file.join("sub/c")).unwrap(), b"nested");
         }
+    }
+
+    /// The turn moved `notes/x` to `x` and edited `z`, and `notes` was removed.
+    /// The undo puts `z` back first and needs the folder `notes` after that.
+    fn undo_that_needs_a_folder(files: &Path) -> SnapshotRevertParams {
+        std::fs::create_dir(files).unwrap();
+        std::fs::write(files.join("x"), "moved").unwrap();
+        std::fs::write(files.join("z"), "edited").unwrap();
+        revert_params(
+            Some(files),
+            vec![
+                state(&files.join("notes/x"), None),
+                state(&files.join("x"), Some(b"moved")),
+                state(&files.join("z"), Some(b"edited")),
+            ],
+            vec![
+                restore(files.join("z"), &STANDARD.encode("before")),
+                move_back(files, "notes/x", "x", "moved"),
+            ],
+        )
+    }
+
+    fn assert_conflict_at(error: &RemoteError, path: &Path) {
+        assert_eq!(
+            error.details,
+            snapshot_conflict(path).details,
+            "expected a conflict that names what is in the way | received: {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_where_a_folder_has_to_be_refuses_the_undo_before_any_change() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        std::fs::write(files.join("notes"), "not part of the turn").unwrap();
+        let before = contents(&files);
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("an undo cannot make a folder where a file is");
+
+        assert_conflict_at(&error, &files.join("notes"));
+        assert_eq!(contents(&files), before);
+    }
+
+    /// The check of the whole set has passed when the file appears.
+    #[tokio::test]
+    async fn a_file_saved_during_the_undo_where_a_folder_has_to_be_is_a_conflict() {
+        let (scratch, _home, service) =
+            SavingDuringReplayWriteIo::fixture("files/z", "files/notes");
+        let files = scratch.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        assert_conflict_on(revert(&service, params).await, &files.join("notes"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_broken_link_where_a_folder_has_to_be_refuses_the_undo_before_any_change() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let params = undo_that_needs_a_folder(&files);
+        let link = files.join("notes");
+        std::os::unix::fs::symlink(files.join("nowhere"), &link).unwrap();
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("an undo cannot make a folder where a broken link is");
+
+        assert_conflict_at(&error, &link);
+        assert_eq!(std::fs::read(files.join("z")).unwrap(), b"edited");
+    }
+
+    /// The turn deleted `notes/x`, then edited a file somebody else had put at
+    /// `notes`. The undo gives that file its content back, so it stays.
+    #[tokio::test]
+    async fn a_file_the_undo_keeps_refuses_the_undo_of_what_was_below_it() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        let [notes, inside] = ["notes", "notes/x"].map(|name| files.join(name));
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(&notes, "edited").unwrap();
+        let params = revert_params(
+            Some(&files),
+            vec![state(&notes, Some(b"edited")), state(&inside, None)],
+            vec![
+                restore(notes.clone(), &STANDARD.encode("theirs")),
+                restore(inside, &STANDARD.encode("before")),
+            ],
+        );
+
+        let error = revert(&service, params)
+            .await
+            .expect_err("the undo keeps the file that is in the way");
+
+        assert_conflict_at(&error, &notes);
+        assert_eq!(std::fs::read(&notes).unwrap(), b"edited");
+    }
+
+    #[tokio::test]
+    async fn a_file_the_undo_removes_or_moves_first_is_not_in_the_way() {
+        for moved in [false, true] {
+            let (home, service) = fixture();
+            let files = home.join("files");
+            let [notes, inside] = ["notes", "notes/x"].map(|name| files.join(name));
+            std::fs::create_dir(&files).unwrap();
+            std::fs::write(&notes, "other").unwrap();
+            let mut states = vec![state(&notes, Some(b"other")), state(&inside, None)];
+            let first = if moved {
+                states.push(state(&files.join("other"), None));
+                move_back(&files, "other", "notes", "other")
+            } else {
+                SnapshotRevertOperation::Create { path: notes }
+            };
+            let operations = vec![first, restore(inside.clone(), &STANDARD.encode("before"))];
+
+            let result = revert(&service, revert_params(Some(&files), states, operations)).await;
+
+            result.unwrap_or_else(|error| panic!("moved: {moved}: {error:?}"));
+            assert_eq!(std::fs::read(&inside).unwrap(), b"before", "moved: {moved}");
+        }
+    }
+
+    /// As on a disk that ignores case, one file has two spellings here.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_the_undo_removes_under_another_name_is_not_in_the_way() {
+        let (home, service) = fixture();
+        let files = home.join("files");
+        std::fs::create_dir(&files).unwrap();
+        std::fs::write(files.join("notes"), "created").unwrap();
+        std::os::unix::fs::symlink(&files, home.join("link")).unwrap();
+        let created = home.join("link/notes");
+        let inside = files.join("notes/x");
+        let params = revert_params(
+            None,
+            vec![state(&created, Some(b"created")), state(&inside, None)],
+            vec![
+                SnapshotRevertOperation::Create { path: created },
+                restore(inside.clone(), &STANDARD.encode("before")),
+            ],
+        );
+
+        revert(&service, params).await.unwrap();
+
+        assert_eq!(std::fs::read(&inside).unwrap(), b"before");
     }
 
     #[test]

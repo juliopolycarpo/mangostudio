@@ -1,6 +1,9 @@
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
-import type { RevertChatFileCheckpointsResponse } from '@mangostudio/shared/file-checkpoints';
+import type {
+  RevertChatFileCheckpointsResponse,
+  RevertConflictReason,
+} from '@mangostudio/shared/file-checkpoints';
 import {
   RUNTIME_ABSENT_HASH,
   RuntimeSnapshotConflictError,
@@ -35,7 +38,8 @@ import { stateLeftBefore } from './outside-changes';
 export class FileCheckpointConflictError extends Error {
   constructor(
     readonly resolvedPath: string,
-    message = `Cannot revert "${resolvedPath}": the file changed on disk since this assistant message completed.`
+    readonly reason: RevertConflictReason,
+    message: string
   ) {
     super(message);
     this.name = 'FileCheckpointConflictError';
@@ -95,7 +99,7 @@ export async function revertMessageFileCheckpoints(
     });
   } catch (error) {
     if (error instanceof RuntimeSnapshotConflictError) {
-      throw new FileCheckpointConflictError(error.resolvedPath);
+      throw diskConflictError(error.resolvedPath, expected);
     }
     throw error;
   } finally {
@@ -106,6 +110,29 @@ export async function revertMessageFileCheckpoints(
 
   await markCheckpointsReverted(db, rows, Date.now());
   return { ...result, uncheckpointedSources };
+}
+
+/**
+ * Where the turn left a file, that file is no longer the one it left. Anywhere
+ * else, whatever stands there keeps the revert from using the name.
+ */
+function diskConflictError(
+  path: string,
+  expected: RuntimeSnapshotRevertParams['expected']
+): FileCheckpointConflictError {
+  const left = expected.find((entry) => entry.path === path)?.afterHash ?? RUNTIME_ABSENT_HASH;
+  if (left !== RUNTIME_ABSENT_HASH) {
+    return new FileCheckpointConflictError(
+      path,
+      'changed',
+      `Cannot revert "${path}": the file changed on disk since this assistant message completed.`
+    );
+  }
+  return new FileCheckpointConflictError(
+    path,
+    'in-the-way',
+    `Cannot revert: "${path}" is in the way. Move it somewhere else, then revert again.`
+  );
 }
 
 /**
@@ -203,7 +230,7 @@ async function buildRevertOperations(
         });
         break;
       case 'move':
-        if (!row.movedTo) throw new FileCheckpointConflictError(row.path);
+        if (!row.movedTo) throw blobUnavailableError(row);
         operations.push({
           type: 'move',
           path: row.path,
@@ -251,6 +278,7 @@ async function restoreContent(
   if (!row.blobKey) {
     throw new FileCheckpointConflictError(
       row.path,
+      'no-copy',
       `Cannot revert "${row.path}": its content before this assistant message was not captured, ` +
         'so there is nothing to restore.'
     );
@@ -268,6 +296,7 @@ async function restoreContent(
     if (hashCheckpointBytes(bytes) !== row.blobKey) {
       throw new FileCheckpointConflictError(
         row.path,
+        'no-copy',
         `Cannot revert "${row.path}": its stored content from before this assistant message is ` +
           'damaged, so the file was left as it is.'
       );
@@ -277,6 +306,7 @@ async function restoreContent(
   if (!stagesSnapshots) {
     throw new FileCheckpointConflictError(
       row.path,
+      'runtime-too-old',
       `Cannot revert "${row.path}": its stored content is ${size} bytes, and the runtime on this ` +
         `environment accepts at most ${SNAPSHOT_LEGACY_INLINE_MAX_BYTES} bytes per file. ` +
         'Update that runtime to revert it.'
@@ -306,6 +336,7 @@ async function restoreContent(
 function blobUnavailableError(row: FileCheckpointSelect): FileCheckpointConflictError {
   return new FileCheckpointConflictError(
     row.path,
+    'no-copy',
     `Cannot revert "${row.path}": its stored content from before this assistant message is no ` +
       'longer available.'
   );

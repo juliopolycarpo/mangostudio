@@ -484,7 +484,7 @@ pub(super) fn remove_empty_directory(
 
 /// Whether nothing is at a path. That includes a path below a file, which Unix
 /// reports as "not a directory".
-fn is_absent(error: &std::io::Error) -> bool {
+pub(super) fn is_absent(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
