@@ -578,8 +578,11 @@ process buffer grows with the file:
   for a revert that recreates a deleted file. Only root may give a file away, and others only to
   a group they are in. If the group or the list cannot be kept, group and others get only the
   permissions that both, and everybody on the list, had: `660` becomes `600`, so an edit never
-  lets anyone in. Access lists on macOS and Windows and other extended attributes are not
-  copied: there the new file has the list its directory hands down.
+  lets anyone in. On Windows the new file gets the access list if the old one had entries of its
+  own or was closed to those of its directory (`filesystem/windows_access_list.rs`), before
+  anything is written to it; if that is refused, the change is too. Otherwise the directory hands
+  down the same list, and `before.owner` is absent. The owner on Windows, access lists on macOS
+  and other extended attributes are not copied.
 - **Limit.** `checkpoints.max_file_bytes` (env `MANGO_CHECKPOINTS_MAX_FILE_BYTES`, default
   128 MiB) is sent as `snapshotMaxBytes` with every checkpointed mutation, and the runtime
   clamps it to 1 GiB (`SNAPSHOT_HARD_MAX_BYTES`). A mutation of a bigger file is refused

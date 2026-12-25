@@ -318,7 +318,8 @@ interface FileCheckpointsTable {
   beforeMode: number | null;
   /**
    * Owner, group and access list before the mutation, in the runtime's own
-   * notation. NULL wherever `beforeMode` is, and for rows from before the column.
+   * notation. NULL for a file on Windows without a list of its own, and for rows
+   * from before the column.
    */
   beforeOwner: string | null;
   createdAt: number;

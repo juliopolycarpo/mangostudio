@@ -1625,7 +1625,7 @@ mod tests {
     /// A changed file keeps its group and access list, and so do a changed, a
     /// moved and a deleted one after the undo. Without them the file would be
     /// closed to a server that reads it through its group.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[tokio::test]
     async fn a_change_and_its_undo_keep_the_group_and_the_access_list() {
         let (home, service) = fixture();
@@ -1634,7 +1634,10 @@ mod tests {
         let access_of = |path: &Path| Access::of(&std::fs::File::open(path).unwrap()).unwrap();
         for path in [&edited, &moved, &deleted] {
             std::fs::write(path, b"old\n").unwrap();
+            #[cfg(target_os = "linux")]
             crate::filesystem::access::give_a_group_and_a_list(path);
+            #[cfg(windows)]
+            crate::filesystem::windows_access_list::give_an_own_list(path, false);
             lock(&service.state.ledger).record_read_digest(
                 "chat",
                 path,
