@@ -184,6 +184,11 @@ function resolveUnsafeFallbackPath(): string | null {
   return dir ? join(dir, 'secrets.json') : null;
 }
 
+/** Which of the two places of `StoredSecretsLeft` the hub uses. */
+export function secretStorePlace(): 'keychain' | 'file' {
+  return resolveUnsafeFallbackPath() ? 'file' : 'keychain';
+}
+
 function secretKey(secret: SecretDescriptor): string {
   return `${secret.service}:${secret.name}`;
 }

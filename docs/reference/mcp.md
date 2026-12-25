@@ -131,6 +131,11 @@ entry, then the row, then removes the old entry. The address and its credential 
 one row write: if the store refuses the values, the save answers 503 `SECRET_NOT_STORED` and nothing
 changed, and a hub that dies between the steps starts with the old pair or the new one.
 
+Deleting a server always removes its row. When the store refuses or does not answer, the response
+has `secretsLeft` with the names of the entries that may still be there, and Settings shows them
+once. Connectors and Direct URL environments answer the same way
+(`apps/api/src/services/secret-store/remove-stored-secrets.ts`).
+
 The spawned child does **not** inherit the runtime process environment wholesale. Only a small
 allowlist (`PATH`, `HOME`, `TERM`, … — see `child_env` in `crates/mangostudio-runtime-cold/src/mcp/stdio.rs`) plus
 the managed public and secret environment maps is forwarded, so connector API keys and the

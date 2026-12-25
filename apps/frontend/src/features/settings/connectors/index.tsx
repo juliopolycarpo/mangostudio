@@ -12,6 +12,7 @@ import { useToast } from '@/components/ui/Toast';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { deleteConnector } from './api';
@@ -67,9 +68,10 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
 
     setIsDeleting(true);
     try {
-      await deleteConnector(id);
+      const { secretsLeft } = await deleteConnector(id);
       await reloadModelCatalog();
-      toast(s.deleteSuccess, 'success');
+      if (secretsLeft) toast(secretsLeftMessage(secretsLeft, s.secretsLeft), 'error');
+      else toast(s.deleteSuccess, 'success');
     } catch (err) {
       console.error(err);
       const keyNotRemoved =

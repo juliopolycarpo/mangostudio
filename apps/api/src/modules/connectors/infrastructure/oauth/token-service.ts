@@ -7,9 +7,11 @@
  * per connector id, and the rotated bundle is persisted before it is returned.
  */
 
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { recordSecretValidation } from '../../../../services/secret-store/metadata';
+import { removeStoredSecrets } from '../../../../services/secret-store/remove-stored-secrets';
 import { bunSecretStore, type SecretStore } from '../../../../services/secret-store/store';
 import {
   type FetchLike,
@@ -51,8 +53,8 @@ export interface OAuthTokenService<TIdentity extends object> {
   readBundle(connectorId: string): Promise<OAuthTokenBundle<TIdentity>>;
   /** Persists a bundle for a connector id. */
   persistBundle(connectorId: string, bundle: OAuthTokenBundle<TIdentity>): Promise<void>;
-  /** Deletes the persisted bundle for a connector id. */
-  deleteBundle(connectorId: string): Promise<boolean>;
+  /** Deletes the persisted bundle for a connector id, and says what is left if that fails. */
+  deleteBundle(connectorId: string): Promise<StoredSecretsLeft | undefined>;
 }
 
 /** Flags the connector row so the UI can surface a "sign in again" state. */
@@ -106,12 +108,11 @@ export function createOAuthTokenService<TIdentity extends object>(
     );
   };
 
-  const deleteBundle = (connectorId: string): Promise<boolean> => {
-    return secretStore.deleteSecret({
-      service: 'mangostudio',
-      name: config.secretName(connectorId),
-    });
-  };
+  const deleteBundle = (connectorId: string): Promise<StoredSecretsLeft | undefined> =>
+    removeStoredSecrets(
+      [{ service: 'mangostudio', name: config.secretName(connectorId), expected: true }],
+      secretStore
+    );
 
   const refreshAndPersist = async (
     connector: SecretMetadataRow,

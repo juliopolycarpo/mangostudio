@@ -2,6 +2,7 @@
  * Use case: remove a connector and its stored secret.
  */
 
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { ProviderType, SecretMetadataRow } from '@mangostudio/shared/types';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -27,13 +28,23 @@ import {
 const connectorLogger = createDiagnosticLogger('connectors');
 
 /** Key first: when it cannot be removed, the connector stays and can be deleted later. */
-async function removeKeyAndRow(userId: string, meta: SecretMetadataRow): Promise<void> {
+async function removeKeyAndRow(
+  userId: string,
+  meta: SecretMetadataRow
+): Promise<StoredSecretsLeft | undefined> {
+  let secretsLeft: StoredSecretsLeft | undefined;
   try {
-    await removeSecret(meta.id, meta.name, meta.provider as ProviderType, meta.source);
+    secretsLeft = await removeSecret(
+      meta.id,
+      meta.name,
+      meta.provider as ProviderType,
+      meta.source
+    );
   } catch (error) {
     throw new ConnectorKeyNotRemovedError(meta.source, error);
   }
   await deleteSecretMetadata(meta.id, userId);
+  return secretsLeft;
 }
 
 /**
@@ -46,18 +57,21 @@ async function removeFileConnector(userId: string, id: string): Promise<void> {
   if (meta) await removeKeyAndRow(userId, meta);
 }
 
-export async function removeConnector(userId: string, id: string): Promise<void> {
+/** Removes a connector and returns what the keychain would not give up of its key. */
+export async function removeConnector(
+  userId: string,
+  id: string
+): Promise<StoredSecretsLeft | undefined> {
   const meta = await getSecretMetadataById(id, userId);
   if (!meta) throw new ConnectorNotFoundError();
   if (isReadOnlySharedConnector(meta)) throw new ConnectorOwnershipError();
 
+  let secretsLeft: StoredSecretsLeft | undefined;
   if (meta.provider === 'chatgpt') {
     // Row first: a token refresh in flight drops its token once the row is gone,
     // and one that still found the row stored its token before this deletion.
     await deleteSecretMetadata(meta.id, userId);
-    await getChatGptTokenService()
-      .deleteBundle(meta.id)
-      .catch(() => false);
+    secretsLeft = await getChatGptTokenService().deleteBundle(meta.id);
   } else if (meta.source === 'config-file') {
     await runExclusiveConfigFileWork(meta.provider as ProviderType, () =>
       removeFileConnector(userId, id)
@@ -65,7 +79,7 @@ export async function removeConnector(userId: string, id: string): Promise<void>
   } else if (meta.source === 'environment') {
     await runExclusiveEnvironmentKeyWork(() => removeFileConnector(userId, id));
   } else {
-    await removeKeyAndRow(userId, meta);
+    secretsLeft = await removeKeyAndRow(userId, meta);
   }
   // Every user runs on a shared connector (no owner), so its removal reaches all of them.
   const affectedUserId = meta.userId ?? undefined;
@@ -73,4 +87,5 @@ export async function removeConnector(userId: string, id: string): Promise<void>
   invalidateUnifiedCatalog(affectedUserId);
 
   connectorLogger.info('connector_deleted', { id, provider: meta.provider, source: meta.source });
+  return secretsLeft;
 }

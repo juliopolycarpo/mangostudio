@@ -22,6 +22,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useApplyPortableMcpImport, usePreviewPortableMcpImport } from '../hooks/use-mcp-servers';
@@ -543,12 +544,19 @@ function SummaryStep({ summary }: { summary: McpPortabilityApplyResponse }) {
     formatMessage(s.summaryInvalid, { count: String(summary.invalid) }),
   ];
   return (
-    <Callout tone="success" title={s.summaryTitle}>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {values.map((value) => (
-          <li key={value}>{value}</li>
-        ))}
-      </ul>
-    </Callout>
+    <>
+      <Callout tone="success" title={s.summaryTitle}>
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+          {values.map((value) => (
+            <li key={value}>{value}</li>
+          ))}
+        </ul>
+      </Callout>
+      {summary.secretsLeft && (
+        <Callout tone="warning" className="break-words">
+          {secretsLeftMessage(summary.secretsLeft, s.secretsLeft)}
+        </Callout>
+      )}
+    </>
   );
 }

@@ -122,8 +122,8 @@ export const connectorRoutes = new Elysia()
 
   .delete('/connectors/:id', { params: t.Object({ id: t.String() }) }, async ({ params, user }) => {
     try {
-      await removeConnector(user?.id ?? '', params.id);
-      return { success: true as const };
+      const secretsLeft = await removeConnector(user?.id ?? '', params.id);
+      return { success: true as const, ...(secretsLeft && { secretsLeft }) };
     } catch (error) {
       return handleConnectorError(error);
     }

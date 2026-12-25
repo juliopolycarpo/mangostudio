@@ -1095,6 +1095,11 @@ export const messages = {
       noModelsDiscovered: 'Nenhum modelo foi descoberto para este conector ainda.',
       addSuccess: 'Conector adicionado com sucesso!',
       deleteSuccess: 'Conector excluído com sucesso!',
+      secretsLeft: {
+        keychain:
+          'Conector excluído, mas o chaveiro da máquina do hub não removeu a chave salva, que ainda pode estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
+        file: 'Conector excluído, mas o hub não conseguiu remover a chave salva do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+      },
       errorRequired: 'Nome e chave de API são obrigatórios.',
       failedToLoad: 'Falha ao carregar conectores',
       failedToAdd: 'Falha ao adicionar conector',
@@ -1230,6 +1235,11 @@ export const messages = {
       addSuccess: 'Servidor adicionado',
       updateSuccess: 'Servidor atualizado',
       deleteSuccess: 'Servidor excluído',
+      secretsLeft: {
+        keychain:
+          'Servidor excluído, mas o chaveiro da máquina do hub não removeu as credenciais salvas, que ainda podem estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
+        file: 'Servidor excluído, mas o hub não conseguiu remover as credenciais salvas do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+      },
       failedToAdd: 'Falha ao adicionar servidor',
       failedToUpdate: 'Falha ao atualizar servidor',
       secretNotStored:
@@ -1408,6 +1418,11 @@ export const messages = {
         redactedValue: 'oculto',
         applyButton: 'Aplicar mudanças',
         applying: 'Aplicando…',
+        secretsLeft: {
+          keychain:
+            'O chaveiro da máquina do hub não removeu as credenciais dos servidores substituídos, que ainda podem estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
+          file: 'O hub não conseguiu remover as credenciais dos servidores substituídos do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+        },
         summaryTitle: 'Importação concluída',
         summaryAdded: 'Adicionados: {count}',
         summaryReplaced: 'Substituídos: {count}',
@@ -3623,6 +3638,11 @@ export const messages = {
       actionFailed: 'A ação do ambiente falhou.',
       updateFailed: 'Não foi possível atualizar o ambiente.',
       removeFailed: 'Não foi possível remover o ambiente.',
+      tokenLeft: {
+        keychain:
+          'Ambiente removido, mas o chaveiro da máquina do hub não removeu o token de conexão, que ainda pode estar lá. Para concluir, apague estas entradas de "mangostudio" nesse chaveiro: {entries}',
+        file: 'Ambiente removido, mas o hub não conseguiu remover o token de conexão do arquivo secrets.json. Para concluir, apague estas entradas nesse arquivo: {entries}',
+      },
       noManifest: 'Conecte para inspecionar as capacidades do runtime.',
       git: 'Git {version}',
       gitUnavailable: 'Git indisponível',

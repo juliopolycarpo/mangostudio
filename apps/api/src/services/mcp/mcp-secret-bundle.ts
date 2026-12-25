@@ -10,7 +10,10 @@
  * leaves the old pair, never the old credential with the new address.
  */
 
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
+
 import type { McpSecretSlot, McpServerSelect } from '../../db/types';
+import { removeStoredSecrets } from '../secret-store/remove-stored-secrets';
 import type { SecretDescriptor, SecretStore } from '../secret-store/store';
 import { bunSecretStore } from '../secret-store/store';
 import { parseJsonStringRecord } from './runtime-config';
@@ -19,7 +22,7 @@ import { parseJsonStringRecord } from './runtime-config';
 export type McpSecretOwner = Pick<McpServerSelect, 'id' | 'secretSlot'>;
 
 export interface McpSecretBundle {
-  /** Replaces the values in the entry `owner` names; an empty map removes that entry. */
+  /** Replaces the values in the entry `owner` names. */
   persist(
     owner: McpSecretOwner,
     values: Record<string, string>,
@@ -32,10 +35,8 @@ export interface McpSecretBundle {
    * and servers without secrets must stay reachable without OS secrets.
    */
   read(owner: McpSecretOwner, store?: SecretStore): Promise<Record<string, string>>;
-  /** Removes both entries of a server, or all but the one `keep` names. */
-  remove(serverId: string, keep?: McpSecretSlot, store?: SecretStore): Promise<void>;
-  /** Every place where a value of this server can be. */
-  descriptors(serverId: string): SecretDescriptor[];
+  /** Every place where a value of this server can be, with the entry each one is. */
+  descriptors(serverId: string): Array<SecretDescriptor & { readonly slot: McpSecretSlot }>;
   /** Sorted names for API responses; values stay in the store. */
   listNames(owner: McpSecretOwner, store?: SecretStore): Promise<string[]>;
 }
@@ -47,6 +48,11 @@ export function unusedSecretSlot(slot: McpSecretSlot): McpSecretSlot {
   return slot === 'primary' ? 'spare' : 'primary';
 }
 
+/** The entry of a server that is being added. */
+export function initialSecretSlot(values: Readonly<Record<string, string>>): McpSecretSlot {
+  return Object.keys(values).length > 0 ? 'primary' : 'none';
+}
+
 /** Bundles are stored under `<keyPrefix>:<serverId>`; changing a prefix loses them. */
 function createMcpSecretBundle(keyPrefix: string): McpSecretBundle {
   const descriptor = (serverId: string, slot: (typeof STORED_SLOTS)[number]): SecretDescriptor => ({
@@ -54,39 +60,21 @@ function createMcpSecretBundle(keyPrefix: string): McpSecretBundle {
     name: slot === 'primary' ? `${keyPrefix}:${serverId}` : `${keyPrefix}:${serverId}:${slot}`,
   });
 
-  const removeEntry = async (entry: SecretDescriptor, store: SecretStore): Promise<void> => {
-    try {
-      await store.deleteSecret(entry);
-    } catch {
-      // Already gone or store unavailable — nothing left to protect either way.
-    }
-  };
-
   const bundle: McpSecretBundle = {
-    descriptors: (serverId) => STORED_SLOTS.map((slot) => descriptor(serverId, slot)),
+    descriptors: (serverId) =>
+      STORED_SLOTS.map((slot) => ({ ...descriptor(serverId, slot), slot })),
 
     async persist({ id, secretSlot }, values, store = bunSecretStore) {
-      const isEmpty = Object.keys(values).length === 0;
       if (secretSlot === 'none') {
-        if (isEmpty) return;
         throw new Error(`MCP server "${id}" names no keychain entry to store its secrets in.`);
       }
-      const entry = descriptor(id, secretSlot);
-      if (isEmpty) await removeEntry(entry, store);
-      else await store.setSecret(entry, JSON.stringify(values));
+      await store.setSecret(descriptor(id, secretSlot), JSON.stringify(values));
     },
 
     async read({ id, secretSlot }, store = bunSecretStore) {
       if (secretSlot === 'none' || !(await store.isAvailable())) return {};
       const raw = await store.getSecret(descriptor(id, secretSlot));
       return raw ? parseJsonStringRecord(raw) : {};
-    },
-
-    async remove(serverId, keep, store = bunSecretStore) {
-      // One after the other: the file store rewrites one file for every removal.
-      for (const slot of STORED_SLOTS) {
-        if (slot !== keep) await removeEntry(descriptor(serverId, slot), store);
-      }
     },
 
     async listNames(owner, store = bunSecretStore) {
@@ -101,14 +89,23 @@ export const mcpHeaderSecrets = createMcpSecretBundle('mcp-headers');
 /** Secret environment variables of stdio MCP servers. */
 export const mcpEnvSecrets = createMcpSecretBundle('mcp-env');
 
-/** Removes the header and environment entries of a server, or all but the one in use. */
-export async function removeMcpSecrets(
-  serverId: string,
-  inUse?: { readonly transport: McpServerSelect['transport']; readonly secretSlot: McpSecretSlot },
-  store?: SecretStore
-): Promise<void> {
-  const keepFor = (transport: McpServerSelect['transport']) =>
-    inUse?.transport === transport ? inUse.secretSlot : undefined;
-  await mcpHeaderSecrets.remove(serverId, keepFor('http'), store);
-  await mcpEnvSecrets.remove(serverId, keepFor('stdio'), store);
+/**
+ * Removes the header and environment entries of a server and names those that may still be
+ * there. With `keepInUse` the entry its row names stays, which is the cleanup after an edit.
+ */
+export function removeMcpSecrets(
+  server: McpSecretOwner & Pick<McpServerSelect, 'transport'>,
+  options: { readonly keepInUse?: boolean; readonly store?: SecretStore } = {}
+): Promise<StoredSecretsLeft | undefined> {
+  const entries = [
+    ...mcpHeaderSecrets.descriptors(server.id).map((entry) => ({ ...entry, transport: 'http' })),
+    ...mcpEnvSecrets.descriptors(server.id).map((entry) => ({ ...entry, transport: 'stdio' })),
+  ].map(({ slot, transport, ...descriptor }) => ({
+    ...descriptor,
+    expected: transport === server.transport && slot === server.secretSlot,
+  }));
+  return removeStoredSecrets(
+    options.keepInUse ? entries.filter(({ expected }) => !expected) : entries,
+    options.store
+  );
 }

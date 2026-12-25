@@ -11,6 +11,7 @@ import {
   LOCAL_ENVIRONMENT_NAME,
   type SshEnvironmentConfig,
 } from '@mangostudio/shared/environments';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 
 import { acquireToolchainCredentialLock, CaptureLockError } from '../../../backup/capture-lock';
 import { getConfig } from '../../../lib/config';
@@ -53,7 +54,12 @@ export interface EnvironmentService {
   find(userId: string, id: string): Promise<Environment | null>;
   create(userId: string, input: CreateEnvironmentBody): Promise<Environment>;
   update(userId: string, id: string, input: UpdateEnvironmentBody): Promise<Environment>;
-  remove(userId: string, id: string, options?: { readonly removeRuntime?: boolean }): Promise<void>;
+  /** Removes an environment and returns what may be left of its token. */
+  remove(
+    userId: string,
+    id: string,
+    options?: { readonly removeRuntime?: boolean }
+  ): Promise<StoredSecretsLeft | undefined>;
   connect(userId: string, id: string): Promise<Environment>;
   disconnect(userId: string, id: string): Promise<Environment>;
 }
@@ -350,6 +356,18 @@ export function createEnvironmentService(
             await repository.remove(userId, record.id);
             throw tokenStorageFailure(record.id, error);
           }
+        } else if (input.transportKind === 'http') {
+          // The id is the person's choice, so an earlier environment can have had it. A token
+          // the keychain kept of that one must not go to this address.
+          await removeRuntimeToken(userId, record.id, secretStore);
+          if (await hasRuntimeToken(userId, record.id, secretStore)) {
+            await repository.remove(userId, record.id);
+            throw new EnvironmentServiceError(
+              `The hub still holds the token of an earlier environment "${record.id}" and could not remove it. Set a token, choose another id, or check the hub's keychain.`,
+              503,
+              { reason: 'token-storage-failed', environmentId: record.id }
+            );
+          }
         }
 
         publish(userId);
@@ -488,8 +506,13 @@ export function createEnvironmentService(
 
       refuseUnremovable(id, await repository.remove(userId, id));
 
-      await removeRuntimeToken(userId, id, secretStore);
+      // Only a Direct URL environment has a token, and an environment never changes its kind.
+      const secretsLeft =
+        existing.transportKind === 'http'
+          ? await removeRuntimeToken(userId, id, secretStore)
+          : undefined;
       publish(userId);
+      return secretsLeft;
     },
 
     async connect(userId, id) {

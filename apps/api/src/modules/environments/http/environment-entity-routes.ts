@@ -16,6 +16,7 @@ import {
   UpdateEnvironmentBodySchema,
 } from '@mangostudio/shared/environments';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
+import { RemovalResponseSchema } from '@mangostudio/shared/secrets';
 import { Elysia, status, t } from 'elysia';
 
 import { apiErrorStatus } from '../../../lib/api-error-status';
@@ -216,14 +217,14 @@ export function createEnvironmentEntityRoutes(
               t.Union([t.Boolean(), t.Literal('true'), t.Literal('false')])
             ),
           }),
-          response: { 200: t.Object({ success: t.Literal(true) }), ...ENVIRONMENT_ERRORS },
+          response: { 200: RemovalResponseSchema, ...ENVIRONMENT_ERRORS },
         },
         async ({ params, query, user, set }) => {
           try {
-            await service.remove(user?.id ?? '', params.id, {
+            const secretsLeft = await service.remove(user?.id ?? '', params.id, {
               removeRuntime: query.removeRuntime === true || query.removeRuntime === 'true',
             });
-            return { success: true as const };
+            return { success: true as const, ...(secretsLeft && { secretsLeft }) };
           } catch (error) {
             return environmentError(error, set);
           }

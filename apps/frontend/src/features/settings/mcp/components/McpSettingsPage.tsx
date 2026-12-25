@@ -17,6 +17,7 @@ import { useToast } from '@/components/ui/Toast';
 import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import {
@@ -84,7 +85,10 @@ export function McpSettingsPage() {
 
   const handleDelete = (server: McpServer) => {
     deleteMutation.mutate(server.id, {
-      onSuccess: () => toast(s.deleteSuccess, 'success'),
+      onSuccess: ({ secretsLeft }) =>
+        secretsLeft
+          ? toast(secretsLeftMessage(secretsLeft, s.secretsLeft), 'error')
+          : toast(s.deleteSuccess, 'success'),
       onError: (err) => toast(resolveApiErrorMessage(err, s.failedToDelete), 'error'),
       onSettled: () => setServerToDelete(null),
     });

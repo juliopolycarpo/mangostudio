@@ -1,6 +1,7 @@
 import Type, { type Static } from 'typebox';
 
 import { ChatAttachmentSchema } from '../chat/schemas';
+import { StoredSecretsLeftSchema } from '../secrets/schemas';
 
 /** Per-user unique server identifier; becomes the tool namespace prefix. */
 export const MCP_SERVER_SLUG_PATTERN = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
@@ -358,6 +359,8 @@ export const McpPortabilityApplyResponseSchema = Type.Object({
   skipped: Type.Number({ minimum: 0 }),
   invalid: Type.Number({ minimum: 0 }),
   results: Type.Array(McpPortabilityApplyResultSchema),
+  /** Credentials of replaced servers that may still be stored. */
+  secretsLeft: Type.Optional(StoredSecretsLeftSchema),
 });
 
 export const McpToolDescriptorSchema = Type.Object({
@@ -384,6 +387,7 @@ export const TestMcpServerResponseSchema = Type.Object({
 
 export const DeleteMcpServerResponseSchema = Type.Object({
   ok: Type.Boolean(),
+  secretsLeft: Type.Optional(StoredSecretsLeftSchema),
 });
 
 /** One resource advertised by a server's `resources/list`. */

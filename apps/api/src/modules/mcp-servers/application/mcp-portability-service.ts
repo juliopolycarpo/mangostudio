@@ -24,13 +24,15 @@ import type {
   PreviewMcpPortabilityImportBody,
 } from '@mangostudio/shared/mcp';
 import { MCP_SERVER_NAME_MAX_LENGTH, MCP_SERVER_SLUG_MAX_LENGTH } from '@mangostudio/shared/mcp';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { Kysely } from 'kysely';
 
-import type { Database, McpServerInsert, McpServerSelect } from '../../../db/types';
+import type { Database, McpSecretSlot, McpServerInsert, McpServerSelect } from '../../../db/types';
 import { compareText } from '../../../lib/compare-text';
 import { findCredentialArguments } from '../../../lib/credential-arguments';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import {
+  initialSecretSlot,
   mcpEnvSecrets,
   mcpHeaderSecrets,
   removeMcpSecrets,
@@ -93,8 +95,9 @@ interface SelectedOperation {
   server: NormalizedServer;
   newId: string;
   replaceId?: string;
-  secretEnv: Record<string, string>;
-  headers: Record<string, string>;
+  /** The values the server's transport uses. */
+  secrets: Record<string, string>;
+  secretSlot: McpSecretSlot;
 }
 
 const CONFLICT_KEY_ORDER: readonly McpPortabilityConflictKey[] = [
@@ -169,11 +172,14 @@ export async function applyMcpPortabilityImport(
 
   const decisions = validateDecisions(plan.entries, plan.existing, body.decisions);
   const operations = buildSelectedOperations(plan.entries, decisions);
-  const stagedIds: string[] = [];
+  const staged: SelectedOperation[] = [];
+
+  const replacedIds = new Set(operations.map(({ replaceId }) => replaceId));
+  let replacedRows: McpServerSelect[] = [];
 
   try {
     for (const operation of operations) {
-      stagedIds.push(operation.newId);
+      staged.push(operation);
       await stageSecrets(operation);
     }
 
@@ -181,32 +187,36 @@ export async function applyMcpPortabilityImport(
       const transactionRows = await listMcpServerRows(trx, userId);
       if (hashStateRows(transactionRows) !== plan.stateHash) throw stalePreviewError();
 
+      replacedRows = transactionRows.filter(({ id }) => replacedIds.has(id));
       for (const operation of operations) {
         if (operation.replaceId) {
           await deleteMcpServerRow(trx, userId, operation.replaceId);
         }
       }
       for (const operation of operations) {
-        await insertMcpServerRow(trx, toInsertRow(userId, operation.newId, operation.server));
+        await insertMcpServerRow(trx, toInsertRow(userId, operation));
       }
     });
   } catch (error) {
-    await Promise.all(stagedIds.map((id) => removeMcpSecrets(id)));
+    for (const { newId: id, server, secretSlot } of staged) {
+      await removeMcpSecrets({ id, transport: server.transport, secretSlot });
+    }
     throw error;
   }
 
-  const replacedIds = operations.flatMap((operation) =>
-    operation.replaceId ? [operation.replaceId] : []
-  );
-  await Promise.all(
-    replacedIds.map(async (id) => {
-      await disposeMcpServer(userId, id);
-      await removeMcpSecrets(id);
-    })
-  );
+  let secretsLeft: StoredSecretsLeft | undefined;
+  for (const row of replacedRows) {
+    await disposeMcpServer(userId, row.id);
+    const left = await removeMcpSecrets(row);
+    if (left)
+      secretsLeft = { ...left, entries: [...(secretsLeft?.entries ?? []), ...left.entries] };
+  }
 
   if (operations.length > 0) publishSettingsInvalidation(userId, 'mcp', writerId);
-  return summarizeApply(plan.entries, decisions, operations);
+  return {
+    ...summarizeApply(plan.entries, decisions, operations),
+    ...(secretsLeft && { secretsLeft }),
+  };
 }
 
 async function buildPortabilityPlan(
@@ -533,6 +543,10 @@ function buildSelectedOperations(
             slug: entry.preview.copySlug ?? entry.normalized.slug,
           })
         : entry.normalized;
+    const secrets =
+      server.transport === 'stdio'
+        ? { ...entry.parsed.secrets.secretEnv, ...(decision.secretEnv ?? {}) }
+        : { ...entry.parsed.secrets.headers, ...(decision.headers ?? {}) };
     return [
       {
         entry,
@@ -540,23 +554,22 @@ function buildSelectedOperations(
         server,
         newId: generateId(),
         ...(decision.decision === 'replace' && { replaceId: decision.targetServerId }),
-        secretEnv: { ...entry.parsed.secrets.secretEnv, ...(decision.secretEnv ?? {}) },
-        headers: { ...entry.parsed.secrets.headers, ...(decision.headers ?? {}) },
+        secrets,
+        secretSlot: initialSecretSlot(secrets),
       },
     ];
   });
 }
 
 async function stageSecrets(operation: SelectedOperation): Promise<void> {
-  const { transport } = operation.server;
-  await persistMcpSecrets(
-    { id: operation.newId, secretSlot: 'primary' },
-    transport,
-    transport === 'stdio' ? operation.secretEnv : operation.headers
-  );
+  const { newId: id, secretSlot, server, secrets } = operation;
+  if (secretSlot !== 'none') await persistMcpSecrets({ id, secretSlot }, server.transport, secrets);
 }
 
-function toInsertRow(userId: string, id: string, server: NormalizedServer): McpServerInsert {
+function toInsertRow(
+  userId: string,
+  { newId: id, server, secretSlot }: SelectedOperation
+): McpServerInsert {
   const now = Date.now();
   return {
     id,
@@ -574,6 +587,7 @@ function toInsertRow(userId: string, id: string, server: NormalizedServer): McpS
     url: server.url,
     enabled: server.enabled ? 1 : 0,
     timeoutMs: server.timeoutMs,
+    secretSlot,
     createdAt: now,
     updatedAt: now,
   };

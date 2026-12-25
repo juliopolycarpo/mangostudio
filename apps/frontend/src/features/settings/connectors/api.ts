@@ -12,6 +12,7 @@ import type {
   StartChatGptOAuthBody,
   StartChatGptOAuthResponse,
 } from '@mangostudio/shared/connectors';
+import type { RemovalResponse } from '@mangostudio/shared/secrets';
 
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
@@ -22,8 +23,8 @@ export function addConnector(
   return unwrapApi(client.api.settings.connectors.post(body));
 }
 
-export async function deleteConnector(id: string): Promise<void> {
-  await unwrapApi(client.api.settings.connectors({ id }).delete());
+export function deleteConnector(id: string): Promise<RemovalResponse> {
+  return unwrapApi(client.api.settings.connectors({ id }).delete());
 }
 
 export async function updateConnectorModels(id: string, enabledModels: string[]): Promise<void> {

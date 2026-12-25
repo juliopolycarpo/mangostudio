@@ -5,6 +5,7 @@
 import type {
   AddMcpServerBody,
   ApplyMcpPortabilityImportBody,
+  DeleteMcpServerResponse,
   ExportMcpServersBody,
   ExportMcpServersResponse,
   GetMcpPromptBody,
@@ -38,8 +39,8 @@ export function updateMcpServer(
   );
 }
 
-export async function deleteMcpServer(id: string): Promise<void> {
-  await unwrapApi(
+export function deleteMcpServer(id: string): Promise<DeleteMcpServerResponse> {
+  return unwrapApi(
     client.api.mcp.servers({ id }).delete(undefined, { headers: tabWriterHeaders() })
   );
 }

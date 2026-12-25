@@ -22,6 +22,21 @@ const CATALOG: ModelCatalogResponse = {
   discoveredImageModels: [],
 };
 
+const connector: Connector = {
+  id: 'c1',
+  name: 'work',
+  provider: 'openai',
+  configured: true,
+  source: 'environment',
+  maskedSuffix: '****9999',
+  updatedAt: 1,
+  lastValidatedAt: null,
+  lastValidationError: null,
+  enabledModels: [],
+  userId: 'u1',
+  baseUrl: null,
+};
+
 describe('ConnectorsSettings', () => {
   const scenario = installFetchScenario();
 
@@ -46,20 +61,6 @@ describe('ConnectorsSettings', () => {
   });
 
   it('says which file kept the key when a delete is refused', async () => {
-    const connector: Connector = {
-      id: 'c1',
-      name: 'work',
-      provider: 'openai',
-      configured: true,
-      source: 'environment',
-      maskedSuffix: '****9999',
-      updatedAt: 1,
-      lastValidatedAt: null,
-      lastValidationError: null,
-      enabledModels: [],
-      userId: 'u1',
-      baseUrl: null,
-    };
     scenario.respondWithJson('GET', '/api/settings/connectors', {
       body: { connectors: [connector] },
     });
@@ -79,5 +80,29 @@ describe('ConnectorsSettings', () => {
       await screen.findByText(labels.keyNotRemoved.replace('{file}', '.env'))
     ).toBeInTheDocument();
     expect(screen.getByText('work')).toBeInTheDocument();
+  });
+
+  it('says once which key the keychain kept after a delete', async () => {
+    scenario.respondWithJson('GET', '/api/settings/connectors', {
+      body: { connectors: [connector] },
+    });
+    scenario.respondWithJson('DELETE', '/api/settings/connectors/c1', {
+      body: {
+        success: true,
+        secretsLeft: { place: 'keychain', entries: ['openai-api-key:c1'] },
+      },
+    });
+    render(
+      <ConnectorsSettings modelCatalog={CATALOG} reloadModelCatalog={() => Promise.resolve()} />
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: labels.deleteConnector }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: labels.deleteConnector }));
+
+    expect(
+      await screen.findByText(labels.secretsLeft.keychain.replace('{entries}', 'openai-api-key:c1'))
+    ).toBeInTheDocument();
+    expect(screen.queryByText(labels.deleteSuccess)).not.toBeInTheDocument();
   });
 });

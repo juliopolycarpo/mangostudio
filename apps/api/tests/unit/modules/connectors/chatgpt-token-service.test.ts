@@ -175,7 +175,7 @@ describe('chatgpt token service', () => {
   it('deletes the stored bundle through the token service', async () => {
     const harness = makeHarness({ bundleExpiresAt: NOW + 120_000 });
 
-    await expect(harness.service.deleteBundle(harness.row.id)).resolves.toBe(true);
+    await expect(harness.service.deleteBundle(harness.row.id)).resolves.toBeUndefined();
 
     expect(
       harness.secretStore.store.get(`mangostudio:${chatGptSecretName(harness.row.id)}`)

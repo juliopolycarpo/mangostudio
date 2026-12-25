@@ -4,6 +4,7 @@ import {
   mcpEnvSecrets,
   mcpHeaderSecrets,
   type McpSecretOwner,
+  removeMcpSecrets,
 } from '../../../../src/services/mcp/mcp-secret-bundle';
 import { InMemorySecretStore } from '../../../support/mocks/mock-secret-store';
 
@@ -35,16 +36,6 @@ describe.each([
     expect(await bundle.read(inPrimary('server-2'), store)).toEqual({ TOKEN: 'two' });
   });
 
-  it('persisting an empty map removes the stored bundle', async () => {
-    const store = new InMemorySecretStore();
-    await bundle.persist(inPrimary('server-1'), { TOKEN: 'one' }, store);
-
-    await bundle.persist(inPrimary('server-1'), {}, store);
-
-    expect(store.store.size).toBe(0);
-    expect(await bundle.read(inPrimary('server-1'), store)).toEqual({});
-  });
-
   it('treats missing or malformed bundles as empty', async () => {
     const store = new InMemorySecretStore();
     expect(await bundle.read(inPrimary('missing'), store)).toEqual({});
@@ -67,19 +58,7 @@ describe.each([
     expect(await bundle.read(inPrimary('server-1'), store)).toEqual({});
   });
 
-  it('removal is idempotent and swallows store failures', async () => {
-    const store = new InMemorySecretStore();
-    await bundle.persist(inPrimary('server-1'), { TOKEN: 'one' }, store);
-
-    await bundle.remove('server-1', undefined, store);
-    await bundle.remove('server-1', undefined, store);
-    expect(store.store.size).toBe(0);
-
-    store.available = false;
-    await bundle.remove('server-1', undefined, store);
-  });
-
-  it('reads only the entry the server names and removes the one it does not', async () => {
+  it('reads only the entry the server names', async () => {
     const store = new InMemorySecretStore();
     await bundle.persist({ id: 'server-1', secretSlot: 'primary' }, { TOKEN: 'old' }, store);
     await bundle.persist({ id: 'server-1', secretSlot: 'spare' }, { TOKEN: 'new' }, store);
@@ -91,8 +70,26 @@ describe.each([
       TOKEN: 'new',
     });
     expect(await bundle.read({ id: 'server-1', secretSlot: 'none' }, store)).toEqual({});
+  });
+});
 
-    await bundle.remove('server-1', 'spare', store);
-    expect([...store.store.keys()]).toEqual([`${key}:server-1:spare`]);
+describe('removeMcpSecrets', () => {
+  it('removes every entry of a server, or all but the one in use after an edit', async () => {
+    const store = new InMemorySecretStore();
+    const server = { id: 'server-1', transport: 'http', secretSlot: 'spare' } as const;
+    const fill = async () => {
+      for (const secretSlot of ['primary', 'spare'] as const) {
+        await mcpHeaderSecrets.persist({ id: 'server-1', secretSlot }, { A: secretSlot }, store);
+        await mcpEnvSecrets.persist({ id: 'server-1', secretSlot }, { A: secretSlot }, store);
+      }
+    };
+
+    await fill();
+    expect(await removeMcpSecrets(server, { keepInUse: true, store })).toBeUndefined();
+    expect([...store.store.keys()]).toEqual(['mangostudio:mcp-headers:server-1:spare']);
+
+    await fill();
+    expect(await removeMcpSecrets(server, { store })).toBeUndefined();
+    expect(store.store.size).toBe(0);
   });
 });

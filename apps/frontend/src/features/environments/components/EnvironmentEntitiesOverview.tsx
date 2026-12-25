@@ -11,11 +11,13 @@ import { Chip } from '@/components/ui/Chip';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FIELD_CLASS } from '@/components/ui/Input';
 import { StatusDot } from '@/components/ui/StatusDot';
+import { useToast } from '@/components/ui/Toast';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
+import { secretsLeftMessage } from '@/lib/secrets-left-message';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { formatBytes, toolchainSummary } from '../format';
@@ -96,6 +98,7 @@ export function EnvironmentEntitiesOverview() {
 function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.entities;
+  const { toast } = useToast();
   const connect = useConnectEnvironmentMutation();
   const disconnect = useDisconnectEnvironmentMutation();
   const update = useUpdateEnvironmentMutation();
@@ -163,8 +166,9 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const removeEnvironment = async () => {
     setRemoveError(null);
     try {
-      await remove.mutateAsync({ id: environment.id, removeRuntime });
+      const { secretsLeft } = await remove.mutateAsync({ id: environment.id, removeRuntime });
       setRemoving(false);
+      if (secretsLeft) toast(secretsLeftMessage(secretsLeft, labels.tokenLeft), 'error');
     } catch (error) {
       setRemoveError(resolveApiErrorMessage(error, labels.removeFailed));
     }

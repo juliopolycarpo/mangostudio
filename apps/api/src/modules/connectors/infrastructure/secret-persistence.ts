@@ -4,6 +4,7 @@
 
 import { isTomlTable } from '@mangostudio/shared/library/machine';
 import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 import type { ProviderType, SecretSource } from '@mangostudio/shared/types';
 
 import { getConfig, getConfigEnvFilePath, reloadSecretEnv } from '../../../lib/config';
@@ -25,6 +26,7 @@ import {
   listEnvironmentSecrets,
   listOwnedConfigFileSecrets,
 } from '../../../services/secret-store/metadata';
+import { removeStoredSecrets } from '../../../services/secret-store/remove-stored-secrets';
 import { bunSecretStore, type SecretDescriptor } from '../../../services/secret-store/store';
 import { maskSecret } from '../../../utils/secrets';
 import { PROVIDER_SECRET_CONFIG } from '../domain/connector';
@@ -175,7 +177,8 @@ async function holdsKeyOfAnotherConnector(id: string, envVar: string): Promise<b
 /**
  * Removes an API key from the storage backend. Rejects when `config.toml` or
  * `.env` cannot be changed: the key is then still there, so its connector must
- * stay too. An OS keychain error is ignored, because the keychain may be gone.
+ * stay too. The keychain may be gone for good, so when it refuses the connector can
+ * still go, and the answer names the entry that may be left.
  *
  * Call it inside `runExclusiveConfigFileWork` or `runExclusiveEnvironmentKeyWork`.
  */
@@ -184,17 +187,14 @@ export async function removeSecret(
   name: string,
   provider: ProviderType,
   source: SecretSource
-): Promise<void> {
+): Promise<StoredSecretsLeft | undefined> {
   const cfg = PROVIDER_SECRET_CONFIG[provider];
 
   switch (source) {
     case 'bun-secrets':
-      try {
-        await bunSecretStore.deleteSecret(connectorSecretDescriptor(provider, id));
-      } catch {
-        // Ignore — secret may already be gone
-      }
-      break;
+      return await removeStoredSecrets([
+        { ...connectorSecretDescriptor(provider, id), expected: true },
+      ]);
 
     case 'config-file': {
       const configPath = getConfig().configFilePath;

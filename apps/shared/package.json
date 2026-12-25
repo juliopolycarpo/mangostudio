@@ -37,6 +37,7 @@
     "./streaming": "./src/streaming/index.ts",
     "./streaming/limits": "./src/streaming/limits.ts",
     "./errors": "./src/errors/index.ts",
+    "./secrets": "./src/secrets/index.ts",
     "./types": "./src/types/index.ts",
     "./test-utils": "./src/test-utils/index.ts",
     "./i18n": "./src/i18n/index.ts",

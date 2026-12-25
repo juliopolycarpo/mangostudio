@@ -65,4 +65,36 @@ describe('environment removal dialog', () => {
       await screen.findByText(formatMessage(labels.removeRuntimeBytes, { bytes: size }))
     ).toBeInTheDocument();
   });
+
+  it('says where the token of a removed environment may still be', async () => {
+    const box: Environment = {
+      ...SSH_MACHINE,
+      transportKind: 'http',
+      config: { baseUrl: 'https://box.example.test' },
+    };
+    scenario
+      .respondWithJson('GET', '/api/environments', { body: [box] })
+      .respondWithJson('GET', '/api/environments/wsl', {
+        body: { available: false, distributions: [], reason: 'not-windows' },
+      })
+      .respondWithJson('DELETE', '/api/environments/build-01', {
+        body: {
+          success: true,
+          secretsLeft: { place: 'file', entries: ['runtime-token:u1:build-01'] },
+        },
+      });
+    const user = userEvent.setup();
+    render(<EnvironmentEntitiesOverview />);
+    const card = await screen.findByTestId('environment-entity-card');
+    await user.click(within(card).getByRole('button', { name: labels.remove }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: labels.remove }));
+
+    expect(
+      await screen.findByText(
+        formatMessage(labels.tokenLeft.file, { entries: 'runtime-token:u1:build-01' })
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('environment-entity-card')).not.toBeInTheDocument();
+  });
 });
