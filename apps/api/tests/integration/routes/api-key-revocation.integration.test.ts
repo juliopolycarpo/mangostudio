@@ -246,3 +246,29 @@ it('lets a key stream again after access was turned off and on', async () => {
   await waitUntil(() => ticking.text.length > received + 200, 'the stream to go on');
   expect(ticking.ended).toBe(false);
 });
+
+it.each([
+  ['/api-key/create', { name: 'Second way' }],
+  ['/api-key/update', { enabled: false }],
+  ['/api-key/delete', {}],
+])(
+  "refuses Better Auth's own POST %s, which would leave the key's turns running",
+  async (path, fields) => {
+    const { chatId, response } = await startTurn(owner.userId, keyed);
+    await read(response);
+    const storedKeys = () =>
+      getDb().selectFrom('apikey').select(['id', 'enabled', 'name']).execute();
+    const before = await storedKeys();
+    const body = path === '/api-key/create' ? fields : { keyId: apiKey.id, ...fields };
+
+    const refused = await send('POST', `/auth${path}`, owner.browser, body);
+
+    expect(refused.status, `(POST ${path}): expected status 404`).toBe(404);
+    expect(await refused.json()).toMatchObject({
+      error: 'Manage API keys through /api/api-keys.',
+      code: ERROR_CODES.NOT_FOUND,
+    });
+    expect(await storedKeys()).toEqual(before);
+    expect(isRunning(chatId)).toBe(true);
+  }
+);

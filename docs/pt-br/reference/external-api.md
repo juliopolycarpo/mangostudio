@@ -15,7 +15,9 @@ cookies.
    queries e não pode ser recuperada depois.
 
 Gerenciar chaves (criar, listar, revogar) exige sessão por cookie. Chaves de API
-não podem gerenciar outras chaves.
+não podem gerenciar outras chaves. `/api/api-keys` é o único caminho para alterar
+chaves: os endpoints do Better Auth que gravam uma, `POST /api/auth/api-key/*`,
+respondem 404.
 
 Revogar uma chave, a expiração dela e desligar o acesso à API externa também encerram o
 que a chave tem em execução. Os event streams dela fecham com um evento de erro
