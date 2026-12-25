@@ -126,7 +126,9 @@ fecha todo terminal Local e recusa novos com `TERMINAL_NOT_ISOLATED`.
 
 O ambiente do shell é o do próprio runtime com variáveis com cara de segredo removidas exatamente
 como `shell.run` as remove, mais `TERM=xterm-256color`, `COLORTERM=truecolor` e
-`MANGOSTUDIO_TERMINAL=1`. O log de auditoria registra o shell, o diretório de trabalho e o
+`MANGOSTUDIO_TERMINAL=1`. Quando nenhuma das variáveis `LC_ALL`, `LC_CTYPE` e `LANG` está definida,
+como na maioria das imagens de contêiner, ele também recebe `LC_CTYPE=C.UTF-8` (`en_US.UTF-8` no
+macOS) se esse locale estiver instalado, para que o bash aceite letras acentuadas. O log de auditoria registra o shell, o diretório de trabalho e o
 tamanho em `terminal.open`; teclas nunca são gravadas.
 
 ## Configuração

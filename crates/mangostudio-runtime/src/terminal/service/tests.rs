@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mango_protocol::error::codes;
@@ -11,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     AckParams, Entry, OpenParams, ResizeParams, Service, SessionParams, Slot, WriteParams, count,
-    default_shell, prepare, resolve_cwd, size,
+    default_shell, missing_utf8_ctype, prepare, resolve_cwd, size,
 };
 use crate::consent::source::ConsentSource;
 use crate::probing::detection::path_env::PathEnv;
@@ -992,6 +993,66 @@ fn the_session_env_layers_terminal_markers_and_caller_env_and_drops_secrets() {
         None,
         "expected the provider secret dropped from the terminal env"
     );
+}
+
+/// Without a locale, bash comments out and submits the line at the first `ã`.
+#[test]
+fn a_terminal_without_a_locale_reads_utf8_when_the_machine_has_such_a_locale() {
+    const GLIBC: &str = "/usr/lib/locale/C.utf8";
+    const DEBIAN_11: &str = "/usr/lib/locale/C.UTF-8";
+    const MACOS: &str = "/usr/share/locale/en_US.UTF-8";
+    for (platform, installed, set, expected) in [
+        ("linux", GLIBC, None, Some("C.UTF-8")),
+        ("linux", DEBIAN_11, None, Some("C.UTF-8")),
+        ("linux", GLIBC, Some(("LANG", "")), Some("C.UTF-8")),
+        ("linux", GLIBC, Some(("LANG", "pt_BR.UTF-8")), None),
+        ("linux", GLIBC, Some(("LC_CTYPE", "pt_BR.UTF-8")), None),
+        ("linux", GLIBC, Some(("LC_ALL", "C")), None),
+        ("linux", "/nothing", None, None),
+        ("darwin", MACOS, None, Some("en_US.UTF-8")),
+        ("darwin", GLIBC, None, None),
+        ("win32", GLIBC, None, None),
+    ] {
+        let env = set
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let received = missing_utf8_ctype(&env, platform, |path| path == Path::new(installed));
+        assert_eq!(
+            received, expected,
+            "expected LC_CTYPE={expected:?} on {platform} with {installed} and {set:?} set | \
+             received {received:?}"
+        );
+    }
+}
+
+/// The caller's environment counts: a locale it sets is the one the terminal gets.
+#[test]
+fn the_terminal_env_gets_a_utf8_ctype_only_when_no_layer_set_a_locale() {
+    let ctype = |caller: Option<&str>| {
+        let (_scratch, host) = host_with_shells("terminal-locale", "linux", &["bash"]);
+        let mut params = open_params();
+        params.env = caller
+            .map(|lang| std::collections::BTreeMap::from([("LANG".to_owned(), lang.to_owned())]));
+        prepare(params, host)
+            .unwrap()
+            .request
+            .env
+            .expect("a terminal replaces the environment")
+            .get(OsStr::new("LC_CTYPE"))
+            .map(|value| value.to_string_lossy().into_owned())
+    };
+    let installed = ["/usr/lib/locale/C.utf8", "/usr/lib/locale/C.UTF-8"]
+        .iter()
+        .any(|directory| Path::new(directory).exists());
+    let expected = installed.then(|| "C.UTF-8".to_owned());
+    for (caller, expected) in [(None, expected), (Some("pt_BR.UTF-8"), None)] {
+        let received = ctype(caller);
+        assert_eq!(
+            received, expected,
+            "expected LC_CTYPE={expected:?} with caller LANG={caller:?} | received {received:?}"
+        );
+    }
 }
 
 #[test]

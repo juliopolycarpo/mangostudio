@@ -123,7 +123,9 @@ hub closes every Local terminal and refuses new ones with `TERMINAL_NOT_ISOLATED
 
 The shell's environment is the runtime's own with secret-shaped variables stripped exactly as
 `shell.run` strips them, plus `TERM=xterm-256color`, `COLORTERM=truecolor` and
-`MANGOSTUDIO_TERMINAL=1`. The audit log records the shell, working directory and size for
+`MANGOSTUDIO_TERMINAL=1`. When none of `LC_ALL`, `LC_CTYPE` and `LANG` is set, as in most container
+images, it also gets `LC_CTYPE=C.UTF-8` (`en_US.UTF-8` on macOS) if that locale is installed, so
+that bash accepts accented letters. The audit log records the shell, working directory and size for
 `terminal.open`; keystrokes are never written.
 
 ## Configuration
