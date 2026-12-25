@@ -147,6 +147,47 @@ for (const locale of ['en', 'pt-BR'] as const) {
   });
 }
 
+test('the paths and host names on a machine card can be read', async ({ browser }) => {
+  const context = await newSignedInContext(browser, 'card-paths', `${Date.now()}`);
+  const hostPath = '/home/deploy/sites/web';
+  const identityFile = '~/.ssh/id_ed25519_forge';
+  for (const data of [
+    {
+      id: 'box',
+      name: 'Box',
+      transportKind: 'container',
+      config: { image: 'node:22', mounts: [{ hostPath, containerPath: '/workspace/web' }] },
+    },
+    {
+      id: 'forge',
+      name: 'Forge',
+      transportKind: 'ssh',
+      config: { host: 'forge.example.internal', identityFile },
+    },
+  ]) {
+    const created = await context.request.post('/api/environments', { data });
+    expect(created.status(), `(${data.id}) expected: 201 | received: ${created.status()}`).toBe(
+      201
+    );
+  }
+  const page = await context.newPage();
+  // Three cards beside each other: the window is wide and a card is not.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/environments');
+  for (const id of [
+    'container-box-mount-host-0',
+    'container-box-mount-container-0',
+    'ssh-forge-host',
+    'ssh-forge-identity',
+  ]) {
+    const field = page.locator(`#${id}`);
+    await expect(field).toBeVisible({ timeout: 15_000 });
+    const cut = await field.evaluate((input) => input.scrollWidth - input.clientWidth);
+    expect(cut, `(${id}) expected the whole value in view | received: ${cut} px cut off`).toBe(0);
+  }
+  await context.close();
+});
+
 test('Edit name puts the caret in a visible field and gives the focus back', async ({
   browser,
 }) => {
