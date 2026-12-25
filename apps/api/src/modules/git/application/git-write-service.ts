@@ -26,7 +26,6 @@ import type {
 } from '@mangostudio/shared/git';
 import type { GitWriteOperation } from '@mangostudio/shared/realtime';
 
-import { withoutUrlSecrets } from '../../../lib/credential-policy';
 import { recordActivity } from '../../activity/application/record-activity';
 import {
   parseBranchList,
@@ -227,7 +226,6 @@ function mapCommitFailure(error: unknown, operation: string): never {
   if (error instanceof GitCliError) {
     const output = combinedCommandOutput(error);
     if (isSigningFailure(output)) {
-      const detail = commandDetail(error);
       const needsPassphrase = SIGNING_PASSPHRASE_PATTERN.test(output);
       throw new GitWriteError(
         needsPassphrase
@@ -235,7 +233,7 @@ function mapCommitFailure(error: unknown, operation: string): never {
           : 'Git could not sign the commit. Check your configured GPG or SSH signing key.',
         422,
         needsPassphrase ? ERROR_CODES.SIGNING_KEY_LOCKED : ERROR_CODES.SIGNING_FAILED,
-        detail && withoutUrlSecrets(detail)
+        commandDetail(error)
       );
     }
     if (/nothing to amend/i.test(output)) {

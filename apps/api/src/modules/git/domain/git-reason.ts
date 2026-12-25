@@ -1,3 +1,4 @@
+import { withoutUrlSecrets } from '../../../lib/credential-policy';
 import { withoutKeys } from '../../../lib/without-keys';
 
 const LINES_AT_START = 3;
@@ -8,7 +9,7 @@ const CONTROL_CHARACTERS = /[^\P{Cc}\n]/gu;
 
 /**
  * What Git or a hook printed about a failure, as plain text short enough for a
- * notice: no colour codes, no URL logins, no blank lines, and at most the first
+ * notice: no colour codes, no URL logins or queries, no blank lines, and at most the first
  * three and last four lines. Git explains itself in the first lines and a hook
  * sums up in its last ones.
  *
@@ -16,7 +17,8 @@ const CONTROL_CHARACTERS = /[^\P{Cc}\n]/gu;
  * gitReason('\x1b[31merror\x1b[0m: lint failed\n'); // 'error: lint failed'
  */
 export function gitReason(output: string): string {
-  const lines = withoutKeys(Bun.stripANSI(output))
+  // Keys first: they include a URL password with a "?" in it, which would look like a query.
+  const lines = withoutUrlSecrets(withoutKeys(Bun.stripANSI(output)))
     .split(/\r?\n/)
     // A progress line rewrites itself after each carriage return; a terminal shows the last state.
     .map((line) => line.trimEnd().split('\r').at(-1) ?? '')
