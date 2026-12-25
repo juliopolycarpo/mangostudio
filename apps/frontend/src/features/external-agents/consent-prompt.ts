@@ -11,8 +11,8 @@
  * Deliberately not a React context. The asker is a hook deep in the generation
  * path and the renderer is a component in the authenticated layout; a context
  * would make every caller thread a prop through for one dialog that exists at
- * most once at a time. A single pending request is enough for the same reason:
- * a chat runs one turn.
+ * most once at a time. A single pending request is enough: two chats refused at
+ * once is rare, and the second send just reports its refusal.
  */
 
 export interface ConsentPrompt<Request extends object> {

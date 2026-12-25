@@ -183,8 +183,7 @@ This teaching example consumes complete SSE frames and reports missing terminal 
 
 React hook managing stream lifecycle:
 
-- `isGenerating` / `setIsGenerating` — Loading state toggle.
-- `handleStop()` — Aborts the stream via `AbortController`.
+- `beginTurn` / `assignTurn` / `endTurn` / `turnOf` — The turns the page is sending or reading, one per chat. Turns of different chats run side by side, and Stop aborts the `AbortController` of the open chat's turn only.
 - `contextInfo` / `fallbackNotice` — Tracked state for context/degradation notifications.
 - `contextCache` — Cross-chat context info cache.
 

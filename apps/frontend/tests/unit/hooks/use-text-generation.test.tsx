@@ -2706,3 +2706,134 @@ describe('useTextGeneration — a catalog that has not answered yet', () => {
     expect(mockStream.mock.calls.length, 'expected the external turn to open its stream').toBe(1);
   });
 });
+
+describe('useTextGeneration — turns of two chats', () => {
+  beforeEach(() => {
+    mockStream.mockReset();
+    mockCancelInterruptedTurn.mockReset();
+    mockCancelInterruptedTurn.mockResolvedValue(undefined);
+  });
+
+  interface HeldTurn {
+    readonly chatId: string;
+    readonly signal: AbortSignal;
+    readonly emit: Parameters<typeof respondTextStream>[1];
+    readonly finish: () => void;
+  }
+
+  /** A hub that holds every stream open until the test ends it. */
+  function openTwoChatPage() {
+    const held: HeldTurn[] = [];
+    mockStream.mockImplementation(
+      (
+        req: { chatId: string },
+        emit: Parameters<typeof respondTextStream>[1],
+        signal: AbortSignal
+      ) =>
+        new Promise<void>((resolve, reject) => {
+          held.push({ chatId: req.chatId, signal, emit, finish: resolve });
+          signal.addEventListener('abort', () => reject(createAbortError()), { once: true });
+        })
+    );
+    const createChat = jest.fn().mockResolvedValue({ id: 'chat-new' });
+    const props = makeProps();
+    const view = renderHook(
+      ({ openChatId }: { openChatId: string | null }) =>
+        useTextGeneration({
+          ...props,
+          chats: { ...props.chats, currentChatId: openChatId, createChat },
+          currentChatId: openChatId,
+        }),
+      { initialProps: { openChatId: 'chat-1' as string | null } }
+    );
+    const sent: Promise<boolean>[] = [];
+    return {
+      ...view,
+      held,
+      createChat,
+      async send(prompt: string) {
+        const before = held.length;
+        act(() => {
+          sent.push(view.result.current.handleRespond(prompt));
+        });
+        await waitFor(() =>
+          expect(held.length, `streams opened after sending "${prompt}"`).toBe(before + 1)
+        );
+      },
+      finish: (index: number) =>
+        act(async () => {
+          held[index]?.finish();
+          await sent[index];
+        }),
+    };
+  }
+
+  const started = (messageId: string) => ({
+    type: 'assistant_message_id' as const,
+    messageId,
+    done: false as const,
+  });
+
+  it('leaves an idle chat ready to send, with no stop that reaches the other chat', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    act(() => page.held[0]?.emit(started('reply-1')));
+    page.rerender({ openChatId: 'chat-2' });
+
+    expect(page.result.current.isGenerating, 'idle chat-2 reports a running turn').toBe(false);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn).not.toHaveBeenCalled();
+    expect(page.held[0]?.signal.aborted, 'chat-1 stream aborted from chat-2').toBe(false);
+    await page.finish(0);
+  });
+
+  it('answers two chats at once, and stops only the open one', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    act(() => page.held[0]?.emit(started('reply-1')));
+    page.rerender({ openChatId: 'chat-2' });
+    await page.send('quick question');
+    act(() => page.held[1]?.emit(started('reply-2')));
+
+    expect(page.held.map((turn) => turn.chatId)).toEqual(['chat-1', 'chat-2']);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn.mock.calls).toEqual([['chat-2', 'reply-2']]);
+
+    await page.finish(1);
+    expect(page.result.current.isGenerating).toBe(false);
+    page.rerender({ openChatId: 'chat-1' });
+    expect(page.result.current.isGenerating, 'chat-1 ended with chat-2').toBe(true);
+    act(() => page.result.current.handleStop());
+    expect(mockCancelInterruptedTurn.mock.calls.at(-1)).toEqual(['chat-1', 'reply-1']);
+    await page.finish(0);
+    expect(page.result.current.isGenerating).toBe(false);
+  });
+
+  it('starts a new chat while another chat is answering', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    page.rerender({ openChatId: null });
+
+    expect(page.result.current.isGenerating, 'the new chat reports a running turn').toBe(false);
+    await page.send('first message');
+
+    expect(page.createChat).toHaveBeenCalledTimes(1);
+    expect(page.held.map((turn) => turn.chatId)).toEqual(['chat-1', 'chat-new']);
+    await page.finish(1);
+    await page.finish(0);
+  });
+
+  it('keeps one chat’s fallback notice when another chat sends', async () => {
+    const page = openTwoChatPage();
+    await page.send('long task');
+    const notice = { from: 'gpt-5', to: 'gpt-4.1', reason: 'overload' };
+    act(() => page.held[0]?.emit({ type: 'fallback_notice', ...notice, done: false }));
+    page.rerender({ openChatId: 'chat-2' });
+    await page.send('quick question');
+    page.rerender({ openChatId: 'chat-1' });
+
+    expect(page.result.current.fallbackNotice).toEqual(notice);
+    await page.finish(1);
+    await page.finish(0);
+  });
+});

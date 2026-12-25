@@ -183,8 +183,7 @@ Este exemplo consome frames SSE completos e informa ausência de evento terminal
 
 Hook React que gerencia o ciclo de vida do stream:
 
-- `isGenerating` / `setIsGenerating` — Toggle do estado de carregamento.
-- `handleStop()` — Aborta o stream via `AbortController`.
+- `beginTurn` / `assignTurn` / `endTurn` / `turnOf` — Os turnos que a página está enviando ou lendo, um por chat. Turnos de chats diferentes correm lado a lado, e o Stop aborta o `AbortController` do turno do chat aberto, e só dele.
 - `contextInfo` / `fallbackNotice` — Estado rastreado para notificações de contexto/degradação.
 - `contextCache` — Cache cross-chat das informações de contexto.
 
