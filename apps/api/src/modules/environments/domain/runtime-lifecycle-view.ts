@@ -11,6 +11,7 @@ import type {
   RuntimeLifecycleAction,
   RuntimeLifecycleView,
   RuntimeManualCommands,
+  RuntimeRemoval,
   RuntimeStagedAsset,
 } from '@mangostudio/shared/environments';
 import type { RuntimeDiscoverResult } from '@mangostudio/shared/runtime-contract';
@@ -30,6 +31,7 @@ export interface BuildRuntimeLifecycleViewInput {
   readonly connected: boolean;
   readonly nowMs?: number;
   readonly slotBytes?: number | null;
+  readonly runtimeRemoval?: RuntimeRemoval | undefined;
   /** Platform id for copyable install URLs (websocket/http). */
   readonly platformHint?: string;
   /**
@@ -88,6 +90,7 @@ export function buildRuntimeLifecycleView(
     slotBytes: input.slotBytes ?? null,
     actions,
     ...(manualCommands ? { manualCommands } : {}),
+    ...(input.runtimeRemoval ? { runtimeRemoval: input.runtimeRemoval } : {}),
     ...(input.stagedRuntime ? { stagedRuntime: input.stagedRuntime } : {}),
     ...(input.enforcesPathPolicy === undefined
       ? {}

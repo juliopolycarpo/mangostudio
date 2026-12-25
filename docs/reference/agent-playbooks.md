@@ -1088,7 +1088,9 @@ with WSL. Everything that puts runtime bytes on another machine goes through it:
   spawns for push/probe/setup — never multiplexed onto the live protocol connection)
 - `apps/api/src/modules/environments/domain/runtime-push.ts` (**the only place that writes a
   runtime into a slot**: stage-verify-publish, slot GC, removal, byte size. Every script is a
-  constant; versions and paths travel as argv)
+  constant; versions and paths travel as argv. Removal keeps the consent files and `audit.log`)
+- `apps/api/src/modules/environments/domain/runtime-removal.ts` (whether removing an environment may
+  delete that runtime: not while another one starts it, and not with a custom runtime path)
 - `apps/api/src/modules/environments/domain/runtime-release-fetch.ts` (raw asset preferred,
   archive fallback, checksum verified before any remote write, hub cache prune)
 - `apps/frontend/src/features/environments/components/SshPanel.tsx`

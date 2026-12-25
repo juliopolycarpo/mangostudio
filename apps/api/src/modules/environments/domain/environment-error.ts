@@ -13,6 +13,8 @@ export type EnvironmentServiceFailureReason =
   | RemoteFailureReason
   /** The hub could not remove the runtime bytes from the machine (not an SSH failure). */
   | 'runtime-removal-failed'
+  /** Another environment uses the runtime, or this one does not use the managed one. */
+  | 'runtime-not-removable'
   /** The per-environment token edit lock is held by something else. */
   | 'token-edit-locked'
   /** The credential lock files are unsafe or unreadable; the hub operator must fix them. */

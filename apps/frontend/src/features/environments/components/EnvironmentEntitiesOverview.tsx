@@ -1,4 +1,4 @@
-import type { Environment } from '@mangostudio/shared/environments';
+import type { Environment, RuntimeRemoval } from '@mangostudio/shared/environments';
 import type { RuntimeCapabilityManifest } from '@mangostudio/shared/runtime-contract';
 import { Cable, Check, Pencil, Plus, Server, Trash2, Unplug, X } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -18,7 +18,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { isComposingKey } from '@/lib/keyboard';
 import { secretsLeftMessage } from '@/lib/secrets-left-message';
-import { cn, resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { formatBytes, toolchainSummary } from '../format';
 import { useCachedRuntimeStatuses } from '../hooks/use-runtime-status';
@@ -111,7 +111,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
   const [removeRuntime, setRemoveRuntime] = useState(false);
   const removableRuntime =
     environment.transportKind === 'wsl' || environment.transportKind === 'ssh';
-  const slotBytes = useRuntimeSlotBytesQuery(environment.id, removing && removableRuntime);
+  const runtimeRemoval = useRuntimeLifecycleQuery(environment.id, removing && removableRuntime);
+  const slotBytes = useRuntimeSlotBytesQuery(
+    environment.id,
+    removing && runtimeRemoval.data?.runtimeRemoval?.allowed === true
+  );
   const busy = connect.isPending || disconnect.isPending || update.isPending || remove.isPending;
   const state = environment.status.state;
   // An attempt can take minutes (a cold image pull may run for half an hour), so its button stops
@@ -170,6 +174,12 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       setRemoving(false);
       if (secretsLeft) toast(secretsLeftMessage(secretsLeft, labels.tokenLeft), 'error');
     } catch (error) {
+      if (error instanceof ApiError && error.details?.reason === 'runtime-not-removable') {
+        setRemoveRuntime(false);
+        setRemoveError(labels.runtimeNoLongerRemovable);
+        void runtimeRemoval.refetch();
+        return;
+      }
       setRemoveError(resolveApiErrorMessage(error, labels.removeFailed));
     }
   };
@@ -368,7 +378,8 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
           onCancel={() => setRemoving(false)}
           onConfirm={() => void removeEnvironment()}
         >
-          {removableRuntime ? (
+          <RuntimeKeptNote removal={runtimeRemoval.data?.runtimeRemoval} />
+          {runtimeRemoval.data?.runtimeRemoval?.allowed ? (
             <label className="flex cursor-pointer items-start gap-2 rounded-sm bg-control px-3 py-2 text-left text-sm text-fg">
               <Checkbox
                 checked={removeRuntime}
@@ -391,6 +402,23 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       ) : null}
     </article>
   );
+}
+
+/** Why the runtime stays on the machine, where removing it is not on offer. */
+function RuntimeKeptNote({ removal }: { removal: RuntimeRemoval | undefined }) {
+  const { t } = useI18n(environmentsMessages);
+  const labels = t.environments.entities;
+  if (!removal || removal.allowed) return null;
+  const text =
+    removal.reason === 'custom-path'
+      ? formatMessage(labels.runtimeKeptCustomPath, { path: removal.runtimePath })
+      : formatMessage(labels.runtimeKeptShared, {
+          environments: [
+            ...removal.environments,
+            ...(removal.otherAccounts ? [labels.runtimeKeptOtherAccounts] : []),
+          ].join(', '),
+        });
+  return <Callout className="break-words text-left">{text}</Callout>;
 }
 
 /**

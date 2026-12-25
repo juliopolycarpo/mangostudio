@@ -667,6 +667,8 @@ Defaults follow who reaches in: off for `host` (your machine, your hub — noise
 `wsl` and `remote`. `setup --audit on|off` toggles the slot; `audit [--since] [--denied]
 [--json]` reads the local file. A line it cannot parse is skipped, and stderr says how many were.
 
+Removing an environment together with its runtime leaves the log and its rotated files there.
+
 The hub never reads this file. There is no protocol method for it, and adding one would
 defeat the point. What names the asking machine is `hub: { host, user }` in the hub's own
 `hello.capabilities`, announced on every session rather than on the ones a connector

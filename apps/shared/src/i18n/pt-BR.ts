@@ -3634,7 +3634,14 @@ export const messages = {
       removeConfirm: 'Remover {name}? Chats que usam este ambiente precisam ser movidos antes.',
       removeDialogTitle: 'Remover ambiente',
       removeRuntimeBytes:
-        'Também apagar o binário do runtime naquela máquina ({bytes}). O consentimento em runtime.json permanece.',
+        'Também apagar o binário do runtime naquela máquina ({bytes}). As respostas em runtime.json e o log de auditoria permanecem.',
+      runtimeKeptCustomPath:
+        'O runtime permanece naquela máquina. Este ambiente inicia {path}, que não foi colocado lá pelo MangoStudio; se não precisar mais dele, apague-o lá você mesmo.',
+      runtimeKeptShared:
+        'O runtime permanece naquela máquina, porque também é usado por: {environments}. Você pode apagá-lo ao remover o último.',
+      runtimeKeptOtherAccounts: 'ambientes de outras contas',
+      runtimeNoLongerRemovable:
+        'Nada foi removido, porque outro ambiente agora usa o runtime daquela máquina. Você ainda pode remover este; o runtime permanece.',
       actionFailed: 'A ação do ambiente falhou.',
       updateFailed: 'Não foi possível atualizar o ambiente.',
       removeFailed: 'Não foi possível remover o ambiente.',

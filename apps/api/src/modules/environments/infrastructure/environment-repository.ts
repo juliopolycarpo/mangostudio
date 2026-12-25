@@ -49,6 +49,8 @@ type RemovableEnvironmentResult = 'ok' | 'referenced' | 'missing';
 export interface EnvironmentRepository {
   list(userId: string): Promise<EnvironmentRecord[]>;
   find(userId: string, id: string): Promise<EnvironmentRecord | null>;
+  /** The environments of every account that are reached in this way. */
+  listOfKind(kind: EnvironmentTransportKind): Promise<EnvironmentRecord[]>;
   create(input: CreateEnvironmentRecord): Promise<EnvironmentRecord | null>;
   update(
     userId: string,
@@ -151,6 +153,16 @@ export function createEnvironmentRepository(injected?: Kysely<Database>): Enviro
         .where('id', '=', id)
         .executeTakeFirst();
       return row ? toEnvironmentRecord(row) : null;
+    },
+
+    async listOfKind(kind) {
+      const rows = await db()
+        .selectFrom('environments')
+        .selectAll()
+        .where('transportKind', '=', kind)
+        .orderBy('name')
+        .execute();
+      return rows.map(toEnvironmentRecord);
     },
 
     async create(input) {

@@ -165,7 +165,8 @@ export function useRemoveEnvironmentMutation() {
   return useMutation({
     mutationFn: ({ id, removeRuntime = false }: { id: string; removeRuntime?: boolean }) =>
       unwrapApi(
-        client.api.environments({ id }).delete({
+        // The first argument of an Eden DELETE is the body, which the hub does not read here.
+        client.api.environments({ id }).delete(undefined, {
           query: removeRuntime ? { removeRuntime: true } : {},
         })
       ),
