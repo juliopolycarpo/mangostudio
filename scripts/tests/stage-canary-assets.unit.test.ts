@@ -52,8 +52,8 @@ describe('stageCanaryAssets', () => {
     expect(staged).toContain(`mangostudio-runtime-${VERSION}-linux-x64`);
     expect(staged).toContain(`mangostudio-runtime-${VERSION}-windows-x64.exe`);
     expect(staged).toContain(`mangostudio-${VERSION}-linux-arm64.tar.gz`);
-    // Curated: the uncurated platforms contribute an archive but no raw pair.
-    expect(staged).not.toContain(`mangostudio-runtime-${VERSION}-linux-arm64`);
+    // Curated: the other platforms contribute an archive and a runtime but no raw hub.
+    expect(staged).toContain(`mangostudio-runtime-${VERSION}-linux-arm64`);
     expect(staged).not.toContain(`mangostudio-${VERSION}-linux-arm64`);
     // The sha stays in every name: one tag per commit, so nothing is rewritten
     // onto a rolling version that several builds would share.

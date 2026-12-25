@@ -495,17 +495,17 @@ difference there is which pointers move, not which assets are built (see
 [Pre-release tags](#pre-release-tags)). Canary does not: it cuts a release from
 the latest green `main` commit once a day.
 
-| Channel             | Platform archives | Raw hub + runtime pairs                    |
-| ------------------- | ----------------- | ------------------------------------------ |
-| Stable release      | all 8 platforms   | all 8 platforms                            |
-| Canary (per commit) | all 8 platforms   | `linux-x64`, `darwin-arm64`, `windows-x64` |
+| Channel             | Platform archives | Raw runtimes    | Raw hubs                                   |
+| ------------------- | ----------------- | --------------- | ------------------------------------------ |
+| Stable release      | all 8 platforms   | all 8 platforms | all 8 platforms                            |
+| Canary (per commit) | all 8 platforms   | all 8 platforms | `linux-x64`, `darwin-arm64`, `windows-x64` |
 
 Archives stay at the full matrix on both channels because the Cargo launcher
 resolves an archive for whatever host it was built for, so narrowing them would
-strand canary launchers. Raw pairs are curated: `linux-arm64` is deliberately
-absent from canary — ARM Linux users are on stable, and the pair costs roughly
-190 MB per green commit to serve nobody. Stable publishes the full matrix and is
-one `mangostudio upgrade` away.
+strand canary launchers. Raw runtimes stay at the full matrix too: a canary hub
+starts them in containers, on machines that dial in and in live updates, whatever
+its own platform is. Raw hubs are curated, because the other five would add about
+400 MB per release and an archive holds the same binary.
 
 The canary set is chosen **by name** in `selectCanaryAssets`
 (`scripts/lib/release-assets.ts`) and staged by
@@ -515,8 +515,8 @@ unit test pins that. Widening the curated platform list is a one-line change to
 `CANARY_PAIR_PLATFORMS`.
 
 Narrowing it leaves nothing behind: each canary release carries only what that
-run staged, so a platform dropped from `CANARY_PAIR_PLATFORMS` simply stops
-appearing in the next release.
+run staged, so the raw hub of a platform dropped from `CANARY_PAIR_PLATFORMS`
+simply stops appearing in the next release.
 
 ### Per-commit identity and `canary-manifest.json`
 
