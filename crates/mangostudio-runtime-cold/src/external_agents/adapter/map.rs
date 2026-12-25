@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mango_agent_acp::AcpHarness;
+use mango_agent_acp::{AcpHarness, AcpProfile, SessionModeIds, builtin_profile};
 use mango_agent_claude::ClaudeHarness;
 use mango_agent_codex::CodexHarness;
 use mango_agent_codex::account::{AccountFingerprintKey, CodexAccount};
@@ -50,6 +50,34 @@ pub(crate) fn acp_profile(target: TargetId) -> Option<&'static str> {
         TargetId::Cursor => Some("cursor"),
         TargetId::Antigravity => Some("antigravity"),
         TargetId::Claude | TargetId::Codex => None,
+    }
+}
+
+/// The session modes an ACP target runs each permission level in.
+///
+/// Cursor's are `agent`, `plan` and `ask` (<https://cursor.com/docs/cli/acp>), and both
+/// `session/new` and `session/load` list them. The SDK's built-in profile leaves them out, and
+/// without them read-only is only a refusal to answer: what Cursor does without asking, such as
+/// a command on the person's own allowlist, still ran. `agent` is named as well, because
+/// nothing else ends plan mode in a session that is kept or loaded.
+///
+/// Antigravity documents none of the modes it lists, so it has no entry (see
+/// `docs/architecture/external-agents.md`).
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(session_modes(TargetId::Cursor).read_only, Some("plan"));
+/// assert_eq!(session_modes(TargetId::Antigravity), SessionModeIds::UNKNOWN);
+/// ```
+pub(crate) fn session_modes(target: TargetId) -> SessionModeIds {
+    match target {
+        TargetId::Cursor => SessionModeIds {
+            read_only: Some("plan"),
+            default: Some("agent"),
+            full_access: None,
+        },
+        TargetId::Antigravity | TargetId::Claude | TargetId::Codex => SessionModeIds::UNKNOWN,
     }
 }
 
@@ -124,15 +152,41 @@ pub(crate) fn harness_for(target: TargetId, executable: Option<PathBuf>) -> Arc<
         }
         TargetId::Codex => Arc::new(codex_harness(executable)),
         TargetId::Cursor | TargetId::Antigravity => {
-            let profile = acp_profile(target).expect("an ACP target names its profile");
-            let harness = AcpHarness::builtin(profile)
-                .unwrap_or_else(|| panic!("mango-agent-acp ships the {profile} profile"));
-            Arc::new(match executable {
-                Some(path) => harness.with_executable(sdk::ExecutablePath::resolved(path)),
-                None => harness,
-            })
+            Arc::new(acp_harness(target, executable, session_modes(target)))
         }
     }
+}
+
+/// The harness of an ACP target that sets `modes`, or no mode at all with
+/// [`SessionModeIds::UNKNOWN`].
+///
+/// # Example
+///
+/// ```ignore
+/// let modeless = acp_harness(TargetId::Cursor, None, SessionModeIds::UNKNOWN);
+/// ```
+pub(crate) fn acp_harness(
+    target: TargetId,
+    executable: Option<PathBuf>,
+    modes: SessionModeIds,
+) -> AcpHarness {
+    let profile = acp_profile(target).expect("an ACP target names its profile");
+    let profile = builtin_profile(profile)
+        .unwrap_or_else(|| panic!("mango-agent-acp ships the {profile} profile"));
+    let harness = AcpHarness::new(AcpProfile::clone(&profile).with_modes(modes).into());
+    match executable {
+        Some(path) => harness.with_executable(sdk::ExecutablePath::resolved(path)),
+        None => harness,
+    }
+}
+
+/// Whether an open failed only because the agent does not list the mode of the requested level.
+///
+/// The SDK decides this while the session opens and has no error of its own for it, so this reads
+/// its sentence; `cursor_mode_tests` fails if that changes.
+pub(crate) fn lacks_the_mode(error: &sdk::Error) -> bool {
+    matches!(error.cause(), sdk::Error::Protocol { expected, .. }
+        if expected == "an agent advertising the mode this profile maps the requested level to")
 }
 
 /// The Codex harness, concretely: discovery needs

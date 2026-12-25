@@ -127,7 +127,11 @@ fn agent_that_cannot_load_sessions() -> FakeProcess {
                 },
                 "authMethods": [],
             }))],
-            "session/new" => vec![result(json!({"sessionId": "sess_new"}))],
+            "session/new" => vec![result(json!({
+                "sessionId": "sess_new",
+                "modes": fixtures::cursor_mode_state(),
+            }))],
+            "session/set_mode" => vec![result(json!({}))],
             _ => vec![
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"method not found"}})
                     .to_string(),
@@ -365,7 +369,11 @@ fn agent_that_ends_a_prompt_on_cancel() -> FakeProcess {
                     "authMethods": [],
                 }),
             )],
-            (Some("session/new"), Some(id)) => vec![reply(id, json!({"sessionId": "sess_cancel"}))],
+            (Some("session/new"), Some(id)) => vec![reply(
+                id,
+                json!({"sessionId": "sess_cancel", "modes": fixtures::cursor_mode_state()}),
+            )],
+            (Some("session/set_mode"), Some(id)) => vec![reply(id, json!({}))],
             (Some("session/prompt"), Some(id)) => {
                 *pending.lock().unwrap() = Some(id.clone());
                 Vec::new()

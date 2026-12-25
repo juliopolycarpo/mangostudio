@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mango_agent_acp::testing::FakeAcpAgent;
 use mango_external_agents::testing::FakeLauncher;
 
 use super::test_support::{self as fixtures, Rig};
@@ -79,7 +78,7 @@ async fn launch_failures(
 ) -> Vec<String> {
     let name = target.as_str();
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().process());
+    launcher.push(fixtures::cursor_agent().process());
     let rig =
         Rig::with_environment(launcher.clone(), target, fixtures::limits(), environment).await;
     rig.open().await;
@@ -165,7 +164,7 @@ async fn a_windows_cursor_child_reads_the_roaming_and_local_locations() {
 #[tokio::test]
 async fn a_windows_cursor_child_receives_one_path_not_two_aliases() {
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().process());
+    launcher.push(fixtures::cursor_agent().process());
     let environment =
         machine_environment("win32", &[("Path", r"C:\stale"), ("PATH", r"C:\canonical")]);
     let rig = Rig::with_environment(

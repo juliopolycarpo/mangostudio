@@ -4,7 +4,6 @@
 //! and the count, and nothing in it reads as a runtime or unknown failure.
 use std::sync::Arc;
 
-use mango_agent_acp::testing::FakeAcpAgent;
 use mango_agent_claude::testing::{FakeClaudeCli, HELP_WITH_JSON_SCHEMA, Run};
 use mango_external_agents::testing::{Announcer, FakeLauncher};
 use mango_external_agents::{ExitStatus, Limits};
@@ -83,7 +82,7 @@ async fn a_runaway_acp_turn_ends_as_acp_activity_overflow_after_closing_its_call
         })
         .collect();
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().with_updates(updates).process());
+    launcher.push(fixtures::cursor_agent().with_updates(updates).process());
     let mut rig = Rig::new(launcher.clone(), wire::TargetId::Cursor, roomy_limits()).await;
     rig.open().await;
     rig.turn("acp-overflow").await.expect("the turn starts");
