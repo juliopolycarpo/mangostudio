@@ -18,7 +18,7 @@ import type { RuntimeDiscoverResult } from '@mangostudio/shared/runtime-contract
 import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
 
 import { getVersion, isDevelopmentVersion } from '../../../lib/config';
-import { resolveRuntimeRelease } from './runtime-release-resolution';
+import { runtimeAssetName } from './runtime-release-resolution';
 import { releaseArchiveName, releaseAssetUrl } from './wsl-runtime-release';
 
 /** Matches the connection manager's manifest freshness window. */
@@ -251,10 +251,9 @@ export function stagedRuntimeAsset(input: {
   if (input.platformHint === undefined || input.platformHint.length === 0) return undefined;
 
   const platformId = releasePlatformIdFromHint(input.platformHint);
-  const release = resolveRuntimeRelease(input.version, platformId);
   const assetName = input.fromArchive
-    ? releaseArchiveName(release.assetVersion, platformId)
-    : release.runtimeAssetName;
+    ? releaseArchiveName(input.version, platformId)
+    : runtimeAssetName(input.version, platformId);
   // `cacheDir()` returns a host-native path (backslashes on a Windows hub);
   // joining onto it with the wrong separator produces a mixed path that
   // Explorer, cmd, and some tools reject.
@@ -262,7 +261,7 @@ export function stagedRuntimeAsset(input: {
   const path = hostIsWindows
     ? joinWin32(input.cacheDir(input.version), assetName)
     : joinPosix(input.cacheDir(input.version), assetName);
-  const sumsUrl = releaseAssetUrl(release.tagVersion, 'SHA256SUMS');
+  const sumsUrl = releaseAssetUrl(input.version, 'SHA256SUMS');
 
   return {
     version: input.version,
@@ -328,10 +327,9 @@ function manualCommandsFor(
     };
   }
 
-  const release = resolveRuntimeRelease(version, platformId);
-  const asset = release.runtimeAssetName;
-  const url = releaseAssetUrl(release.tagVersion, asset);
-  const sumsUrl = releaseAssetUrl(release.tagVersion, 'SHA256SUMS');
+  const asset = runtimeAssetName(version, platformId);
+  const url = releaseAssetUrl(version, asset);
+  const sumsUrl = releaseAssetUrl(version, 'SHA256SUMS');
 
   // A one-liner that downloads an executable and chmods it without checking the
   // release checksum is the one shape this must not ship. Posix chains the three

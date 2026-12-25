@@ -87,7 +87,7 @@ export function parseNpmPackument(text: string): NpmPackument | null {
 
 /**
  * A canary prerelease identifier's sha, git-describe style (`g`-prefixed) or
- * bare — the same ambiguity `resolveRuntimeRelease`'s `CANARY_VERSION` handles
+ * bare — the same ambiguity `releaseChannelOf`'s `CANARY_VERSION` handles
  * for the version string itself, here scoped to just the identifier. Returns
  * lowercase hex, or null when the version carries no such identifier.
  */

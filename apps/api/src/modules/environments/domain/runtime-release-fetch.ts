@@ -25,7 +25,7 @@ import {
   SafeFetchError,
 } from '../../../lib/safe-fetch';
 import { writeRegularFileAtomic } from '../../../lib/safe-file';
-import { resolveRuntimeRelease } from './runtime-release-resolution';
+import { runtimeAssetName } from './runtime-release-resolution';
 import {
   findReleaseChecksum,
   localRuntimeBuildPath,
@@ -156,12 +156,9 @@ export async function loadRuntimeReleaseBytes(
     fetch: overrides.fetch ?? globalThis.fetch,
     ...(overrides.resolveHostname ? { resolveHostname: overrides.resolveHostname } : {}),
   };
-  const release = resolveRuntimeRelease(version, platformId);
-
   const load = {
     deps,
-    cacheVersion: version,
-    tagVersion: release.tagVersion,
+    version,
     cacheDir,
     readBytes,
     writeCache,
@@ -171,7 +168,7 @@ export async function loadRuntimeReleaseBytes(
 
   let unreachableRaw: RuntimeAssetLoadError | undefined;
   try {
-    const raw = await loadAsset({ ...load, assetName: release.runtimeAssetName });
+    const raw = await loadAsset({ ...load, assetName: runtimeAssetName(version, platformId) });
     return {
       bytes: raw.bytes,
       fromArchive: false,
@@ -191,7 +188,7 @@ export async function loadRuntimeReleaseBytes(
 
   const archive = await loadAsset({
     ...load,
-    assetName: releaseArchiveName(release.assetVersion, platformId),
+    assetName: releaseArchiveName(version, platformId),
   }).catch((error: unknown) => {
     // With the raw asset out of reach and no archive either, the failure worth
     // reporting is the raw one: it names the asset this hub normally wants.
@@ -209,10 +206,8 @@ export async function loadRuntimeReleaseBytes(
 /** Everything one asset load needs, in one object so no caller mis-orders it. */
 interface AssetLoad {
   readonly deps: SafeFetchDeps;
-  /** The hub's own version, which names the cache directory. */
-  readonly cacheVersion: string;
-  /** The tag the asset is published under. */
-  readonly tagVersion: string;
+  /** The hub's own version, which names the release and the cache directory. */
+  readonly version: string;
   readonly assetName: string;
   readonly cacheDir: (version: string) => string;
   readonly readBytes: (path: string) => Promise<Uint8Array | null>;
@@ -224,8 +219,8 @@ interface AssetLoad {
 async function loadAsset(
   load: AssetLoad
 ): Promise<VerifiedAsset & { cached: boolean; offlineCache: boolean }> {
-  const { assetName, cacheVersion } = load;
-  const versionDir = load.cacheDir(cacheVersion);
+  const { assetName, version } = load;
+  const versionDir = load.cacheDir(version);
   const cachePath = join(versionDir, assetName);
 
   let expected: string;
@@ -272,7 +267,7 @@ async function loadAsset(
       .writeCache(runtimeDigestSidecarPath(cachePath), new TextEncoder().encode(actual))
       .catch(() => undefined);
   }
-  await pruneRuntimeCache(versionDir, cacheVersion, load.cacheFs).catch((error: unknown) => {
+  await pruneRuntimeCache(versionDir, version, load.cacheFs).catch((error: unknown) => {
     logger.warn('cache_prune_failed', { path: versionDir, error: String(error) });
   });
   return { bytes, digest: actual, cached, offlineCache: false };
@@ -507,7 +502,7 @@ export async function pruneRuntimeCache(
  * release at all.
  */
 async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promise<string> {
-  const { assetName, tagVersion } = load;
+  const { assetName, version } = load;
   // A pruned release takes its SHA256SUMS with it, so this is where a hub whose
   // own release is gone actually lands — not at the "does not publish" check
   // below, which only a release that still exists can reach.
@@ -515,8 +510,8 @@ async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promi
     (error: unknown) => {
       if (!(error instanceof RuntimeAssetMissingError)) throw error;
       throw new RuntimeAssetMissingError(
-        `Release v${tagVersion} publishes no checksums, so ${assetName} cannot be verified.${prunedCanaryHint(
-          tagVersion
+        `Release v${version} publishes no checksums, so ${assetName} cannot be verified.${prunedCanaryHint(
+          version
         )}`
       );
     }
@@ -524,7 +519,7 @@ async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promi
   const expected = findReleaseChecksum(new TextDecoder().decode(checksums), assetName);
   if (!expected) {
     throw new RuntimeAssetMissingError(
-      `Release v${tagVersion} does not publish ${assetName}.${prunedCanaryHint(tagVersion)}`
+      `Release v${version} does not publish ${assetName}.${prunedCanaryHint(version)}`
     );
   }
   await rememberReleaseChecksums({
@@ -537,7 +532,7 @@ async function fetchExpectedChecksum(load: AssetLoad, versionDir: string): Promi
 
 /** Fetches `fileName` from the release, on the way to having `load.assetName`. */
 async function download(load: AssetLoad, fileName: string, maxBytes: number): Promise<Uint8Array> {
-  const url = releaseAssetUrl(load.tagVersion, fileName);
+  const url = releaseAssetUrl(load.version, fileName);
   try {
     const result = await safeFetchBytes(
       url,

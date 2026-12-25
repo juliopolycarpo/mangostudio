@@ -47,7 +47,6 @@ import {
   type RuntimeCacheFs,
   writeRuntimeCacheFile,
 } from '../domain/runtime-release-fetch';
-import { resolveRuntimeRelease } from '../domain/runtime-release-resolution';
 import {
   CONFIG_LOCK_BUSY_EXIT,
   DISTRO_RUNTIME_PATH,
@@ -286,7 +285,7 @@ async function loadSource(
       });
     } catch (error) {
       if (signal?.aborted) throw cancelledError(distro);
-      throw withManualInstallHint(error, deps, distro, version, platformId);
+      throw withManualInstallHint(error, deps, distro, version);
     }
   }
   // The one source nothing else has hashed: a checkout's own build answers to
@@ -521,8 +520,7 @@ function withManualInstallHint(
   error: unknown,
   deps: WslProvisionerDeps,
   distro: string,
-  version: string,
-  platformId: LinuxPlatformId
+  version: string
 ): unknown {
   if (!(error instanceof RuntimeAssetLoadError)) return error;
   if (error instanceof RuntimeAssetMissingError) {
@@ -532,9 +530,8 @@ function withManualInstallHint(
   }
   const { assetName, unreachable } = error;
   if (assetName === undefined) return error;
-  const { tagVersion } = resolveRuntimeRelease(version, platformId);
   return new RuntimeAssetLoadError(
-    `${error.message} Either download ${releaseAssetUrl(tagVersion, assetName)} to ` +
+    `${error.message} Either download ${releaseAssetUrl(version, assetName)} to ` +
       `${join(deps.cacheDir(version), assetName)} on this host and connect again, ` +
       `or put the ${version} runtime at ${DISTRO_RUNTIME_PATH} inside "${distro}" yourself.`,
     { unreachable, assetName }
