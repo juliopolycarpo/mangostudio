@@ -45,6 +45,30 @@ describe('buildHubServiceDefinition', () => {
     expect(definition.logFile).toBe('/home/j/.mango/logs/service.log');
   });
 
+  it('carries where the tools of the user are, but no socket of the current login', () => {
+    const toolLocations = {
+      CLAUDE_CONFIG_DIR: '/srv/claude',
+      GIT_SSL_CAINFO: '/etc/company/ca.pem',
+      NVM_DIR: '/srv/nvm',
+    };
+    const definition = buildHubServiceDefinition({
+      executable: { argv: ['/opt/mangostudio'], pointer: 'external' },
+      unitName: 'mangostudio.service',
+      logFile: '/home/j/.mango/logs/service.log',
+      platform: 'linux',
+      env: {
+        ...toolLocations,
+        SSH_AUTH_SOCK: '/tmp/ssh-1/agent.1',
+        XDG_RUNTIME_DIR: '/run/user/1000',
+      },
+    });
+    expect(definition.env).toEqual({
+      ...toolLocations,
+      MANGO_LOG_FILE: '/home/j/.mango/logs/service.log',
+      MANGOSTUDIO_SERVICE_UNIT: 'mangostudio.service',
+    });
+  });
+
   it('carries every runtime-configuration key the hub was started with', () => {
     // A hub configured entirely through its environment, with no config.toml
     // and no .env: installing a unit stops this process and starts one from
