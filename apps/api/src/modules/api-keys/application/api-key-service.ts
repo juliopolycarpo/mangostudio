@@ -134,12 +134,16 @@ export async function revokeApiKey(
     // Durable: after a power loss a key the user was told is revoked must not work
     // again. Better Auth deletes it on the shared connection, so the level is
     // raised around the call rather than inside it.
-    const result = await withFullDurability(db, 'api_key_revoke', () =>
-      api.deleteApiKey({
-        body: { keyId },
-        headers: context.headers,
-      })
-    );
+    const result = await withFullDurability(db, 'api_key_revoke', async () => {
+      const deletion = await api.deleteApiKey({ body: { keyId }, headers: context.headers });
+      // An expired key is not Better Auth's to delete; see `KeepExpiredApiKeys`.
+      await db
+        .deleteFrom('apikey')
+        .where('id', '=', keyId)
+        .where('referenceId', '=', context.userId)
+        .execute();
+      return deletion;
+    });
     if (!result.success) throw new Error('API key deletion did not succeed');
     apiKeyConnections.close(keyId);
   } catch (error) {

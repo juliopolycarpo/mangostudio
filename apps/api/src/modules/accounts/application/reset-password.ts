@@ -80,6 +80,7 @@ export async function resetAccountPassword(
         .selectFrom('apikey')
         .select((eb) => eb.fn.countAll<number>().as('apiKeys'))
         .where('referenceId', '=', userId)
+        .where((eb) => eb.or([eb('expiresAt', 'is', null), eb('expiresAt', '>', now)]))
         .executeTakeFirstOrThrow();
       return { endedSessionIds: sessions.map(({ id }) => id), apiKeys };
     })

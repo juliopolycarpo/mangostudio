@@ -190,6 +190,21 @@ describe('McpSettingsPage', () => {
     expect(screen.getByText(/write-only/i)).toBeInTheDocument();
   });
 
+  it('fills the slug from the name until one is typed', async () => {
+    const user = userEvent.setup();
+    fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
+    render(<McpSettingsPage />);
+    await user.click(await screen.findByRole('button', { name: /add server/i }));
+
+    await user.type(screen.getByLabelText('Name'), 'My Server');
+    expect(screen.getByLabelText('Slug')).toHaveValue('my-server');
+
+    await user.clear(screen.getByLabelText('Slug'));
+    await user.type(screen.getByLabelText('Slug'), 'mine');
+    await user.type(screen.getByLabelText('Name'), ' two');
+    expect(screen.getByLabelText('Slug')).toHaveValue('mine');
+  });
+
   it('submits a new stdio server via POST', async () => {
     const user = userEvent.setup();
     fetchScenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers: [] } });
@@ -199,7 +214,7 @@ describe('McpSettingsPage', () => {
 
     await user.click(await screen.findByRole('button', { name: /add server/i }));
     await user.type(screen.getByLabelText('Name'), 'Everything');
-    await user.type(screen.getByLabelText('Slug'), 'everything');
+    expect(screen.getByLabelText('Slug')).toHaveValue('everything');
     await user.type(screen.getByLabelText('Command'), 'bunx server');
     await user.click(screen.getByRole('button', { name: /^save$/i }));
 

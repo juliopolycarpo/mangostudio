@@ -3,7 +3,11 @@ import { Bot, User } from 'lucide-react';
 
 import { PickOneRow } from '@/components/settings/PickOneRow';
 import { MicroLabel } from '@/components/ui/MicroLabel';
+import { settingsMessages } from '@/features/settings/settings-i18n';
+import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
+
+import { agentDescription } from '../agent-description';
 
 interface AgentListProps {
   readonly agents: ReadonlyArray<AgentProfile>;
@@ -64,6 +68,7 @@ interface AgentListItemProps {
  * row carries only what tells two of them apart.
  */
 function AgentListItem({ agent, active, onSelect }: AgentListItemProps) {
+  const { t } = useI18n(settingsMessages);
   const Icon = agent.kind === 'builtin' ? Bot : User;
 
   return (
@@ -73,7 +78,7 @@ function AgentListItem({ agent, active, onSelect }: AgentListItemProps) {
       onSelect={onSelect}
       icon={<Icon size={ICON_MD} />}
       title={agent.name}
-      description={agent.description || agent.id}
+      description={agentDescription(agent, t.settings.agents) || agent.id}
       onCanvas
     />
   );

@@ -130,8 +130,7 @@ export const messages: CoreMessages = {
       showControls: 'Show chat controls',
       hideControls: 'Hide chat controls',
       agentLabel: 'agent',
-      agentLocked:
-        'Locked after the first turn — pick a runner in the header to continue in a new chat.',
+      agentLocked: 'Locked after the first turn — pick a runner in the header to start a new chat.',
       modelLabel: 'model',
       environmentLabel: 'env',
       environmentLocked:
@@ -329,7 +328,7 @@ export const messages: CoreMessages = {
     deprecatedModel: {
       title: 'MangoStudio no longer runs {provider} models',
       body: 'This chat is set to {model}. {provider} now runs as its own CLI agent that owns its tools and approvals, so continuing there means a new chat — this one keeps its history. Pick another model below to stay in this chat.',
-      continueInNewChat: 'Continue in a new chat with {target} CLI',
+      continueInNewChat: 'Start a new chat with {target} CLI',
       runnerUnavailable:
         'The {target} CLI is not available in this environment. Install and sign in, or pick another model below.',
       dismiss: 'Dismiss',
@@ -1019,7 +1018,8 @@ export const messages: CoreMessages = {
       notInstalledIn: 'Not installed in {environment}',
       /** Stands in for a required version a runtime reported without naming. */
       unknownVersion: 'a newer version',
-      continueInNewChat: 'Continue in a new chat',
+      continueInNewChat: 'Start a new chat',
+      historyStays: 'Another agent starts a new chat. It does not see the history of this one.',
       copyLoginCommand: 'Copy login command',
       signInHint: 'Run this in a terminal, then retry.',
       ownership: '{vendor} controls its own tools and permissions.',

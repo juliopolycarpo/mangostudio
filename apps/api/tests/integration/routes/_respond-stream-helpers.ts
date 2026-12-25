@@ -206,6 +206,8 @@ export function createTestStreamDb(options: TestStreamDbOptions): Record<string,
       return makeChain({ numDeletedRows: 0n });
     },
     getExecutor: () => FullSynchronousExecutor,
+    // Better Auth is built over the database with a plugin of the hub's.
+    withPlugin: () => db,
   };
   db.transaction = () => ({
     execute: (callback: (trx: Record<string, unknown>) => unknown) => callback(db),

@@ -14,6 +14,7 @@ import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { ICON_MD } from '@/lib/icon-sizes';
 
+import { agentDescription } from '../agent-description';
 import type {
   AgentEditorLabels,
   EditableAgentProfile,
@@ -176,7 +177,7 @@ function AgentIdentitySection({ draft, labels, isNew, onDraftChange }: AgentIden
           <Input
             id={`${id}-description`}
             label={labels.agentDescription}
-            value={draft.description}
+            value={agentDescription(draft, labels)}
             onChange={(event) => onDraftChange({ description: event.target.value })}
           />
         </div>

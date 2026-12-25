@@ -5,7 +5,11 @@
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments/values';
-import type { McpServer, McpTransport } from '@mangostudio/shared/mcp';
+import {
+  MCP_SERVER_SLUG_MAX_LENGTH,
+  type McpServer,
+  type McpTransport,
+} from '@mangostudio/shared/mcp';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { EditConflictNotice } from '@/components/settings/EditConflictNotice';
@@ -23,6 +27,7 @@ import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { rebaseDraft, sameValue } from '@/lib/rebase-draft';
+import { suggestSlug } from '@/lib/suggest-slug';
 
 import {
   createEmptyFormState,
@@ -79,6 +84,8 @@ export function McpServerForm({
   const hasConflict = isServerNewer && isEdited && !isSaving;
 
   const [errors, setErrors] = useState<McpServerFormErrors>({});
+  /** A new server's slug follows its name until the user types one. */
+  const [isSlugTyped, setSlugTyped] = useState(false);
 
   const patch = (updates: Partial<McpServerFormState>) =>
     setState((prev) => ({ ...prev, ...updates }));
@@ -148,7 +155,14 @@ export function McpServerForm({
         id="mcp-server-name"
         label={s.nameLabel}
         value={state.name}
-        onChange={(e) => patch({ name: e.target.value })}
+        onChange={(e) => {
+          const name = e.target.value;
+          patch(
+            server || isSlugTyped
+              ? { name }
+              : { name, slug: suggestSlug(name, MCP_SERVER_SLUG_MAX_LENGTH) }
+          );
+        }}
         placeholder={s.namePlaceholder}
         error={errors.name}
       />
@@ -157,7 +171,10 @@ export function McpServerForm({
         <Input
           id="mcp-server-slug"
           value={state.slug}
-          onChange={(e) => patch({ slug: e.target.value })}
+          onChange={(e) => {
+            setSlugTyped(true);
+            patch({ slug: e.target.value });
+          }}
           placeholder={s.slugPlaceholder}
           error={errors.slug}
         />

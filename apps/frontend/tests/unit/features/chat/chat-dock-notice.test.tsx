@@ -87,7 +87,7 @@ const NOTICES: ReadonlyArray<readonly [string, () => HTMLElement]> = [
           onDismiss={jest.fn()}
         />
       );
-      return screen.getByRole('button', { name: /continue in a new chat/i });
+      return screen.getByRole('button', { name: /start a new chat/i });
     },
   ],
   [

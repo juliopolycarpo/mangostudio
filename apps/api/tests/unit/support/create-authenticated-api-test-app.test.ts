@@ -14,9 +14,10 @@ const trackAuthStartup = useAuthStartupTracking();
 const USER = { id: 'harness-user', name: 'Harness', email: 'harness@mangostudio.test' };
 
 /** What the respond-stream suites install: query-builder methods only, no `withoutPlugins`. */
-const FAKE_STREAM_DATABASE = { selectFrom: () => ({}) } as unknown as ReturnType<
-  typeof database.getDb
->;
+const FAKE_STREAM_DATABASE = {
+  selectFrom: () => ({}),
+  withPlugin: () => FAKE_STREAM_DATABASE,
+} as unknown as ReturnType<typeof database.getDb>;
 
 /** Names which database the memoized auth instance runs over, so a failure reads as a value. */
 function describeAuthDatabase(): 'real database' | 'fake database' {

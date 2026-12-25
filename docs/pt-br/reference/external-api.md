@@ -19,6 +19,10 @@ não podem gerenciar outras chaves. `/api/api-keys` é o único caminho para alt
 chaves: os endpoints do Better Auth que gravam uma, `POST /api/auth/api-key/*`,
 respondem 404.
 
+Uma chave expirada continua na lista, marcada como expirada, até você revogá-la. Requisições com
+ela recebem o mesmo 401 de uma chave desconhecida. Chaves expiradas não contam para o limite de
+chaves.
+
 Revogar uma chave, a expiração dela e desligar o acesso à API externa também encerram o
 que a chave tem em execução. Os event streams dela fecham com um evento de erro
 `UNAUTHORIZED`, e as respostas que ela iniciou param, inclusive uma iniciada com

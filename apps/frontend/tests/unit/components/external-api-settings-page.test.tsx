@@ -170,6 +170,7 @@ describe('ExternalApiSettingsPage', () => {
       'mango_plaintext_secret_once'
     );
     expect(screen.getByText(/only time the plaintext key is shown/i)).toBeInTheDocument();
+    expect(screen.getByText('x-api-key: mango_…')).toBeInTheDocument();
 
     // After create the list is invalidated; re-seed without the secret.
     respondWithKeys(fetchScenario, [CREATED.summary]);
