@@ -5,7 +5,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 
+import { RemovalResponseSchema } from '@mangostudio/shared/secrets';
 import { Elysia } from 'elysia';
+import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
 import { environmentService } from '../../../src/modules/environments/application/environment-service';
@@ -146,6 +148,28 @@ describe('a hub without a keychain', () => {
     const { path } = await addMcpServer({});
 
     expect(await remove(path)).toEqual({ status: 200, body: { ok: true } });
+  });
+});
+
+describe('an environment id that is used again', () => {
+  it('never gets the token its predecessor left', async () => {
+    const { path, secret } = await addEnvironment();
+    keychain().refusesRemovals = true;
+    const removed = await remove(path);
+    expect(Value.Check(RemovalResponseSchema, removed.body)).toBe(true);
+
+    const elsewhere = { ...environmentBody, config: { baseUrl: 'https://other.example.test' } };
+    const refused = await app.handle(jsonRequest('/environments', 'POST', elsewhere));
+
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({
+      error: expect.stringContaining('still holds the token of an earlier environment'),
+    });
+    expect((await remove(path)).status).toBe(404);
+
+    keychain().refusesRemovals = false;
+    expect((await app.handle(jsonRequest('/environments', 'POST', elsewhere))).status).toBe(201);
+    expect(keychain().store.has(`mangostudio:${secret}`)).toBe(false);
   });
 });
 

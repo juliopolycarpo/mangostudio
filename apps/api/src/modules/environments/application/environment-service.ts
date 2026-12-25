@@ -356,6 +356,18 @@ export function createEnvironmentService(
             await repository.remove(userId, record.id);
             throw tokenStorageFailure(record.id, error);
           }
+        } else if (input.transportKind === 'http') {
+          // The id is the person's choice, so an earlier environment can have had it. A token
+          // the keychain kept of that one must not go to this address.
+          await removeRuntimeToken(userId, record.id, secretStore);
+          if (await hasRuntimeToken(userId, record.id, secretStore)) {
+            await repository.remove(userId, record.id);
+            throw new EnvironmentServiceError(
+              `The hub still holds the token of an earlier environment "${record.id}" and could not remove it. Set a token, choose another id, or check the hub's keychain.`,
+              503,
+              { reason: 'token-storage-failed', environmentId: record.id }
+            );
+          }
         }
 
         publish(userId);
