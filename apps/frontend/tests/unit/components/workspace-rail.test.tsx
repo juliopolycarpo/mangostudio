@@ -157,6 +157,32 @@ describe('WorkspaceRail', () => {
     expect(window.localStorage.getItem(railCollapsedStorageKey('chat-1'))).toBeNull();
   });
 
+  it('comes back to the panel that was open in each chat', async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...DEFAULT_WORKSPACE_SETTINGS.sidePanel,
+      panelOrder: ['git', 'todos'] as const,
+    };
+    const pressed = (panel: string) =>
+      screen.getByRole('button', { name: `Show ${panel} panel` }).getAttribute('aria-pressed');
+    const show = (chatId: string) =>
+      renderRail({ chatId, settings: { ...settings, panelOrder: [...settings.panelOrder] } });
+
+    const first = show('chat-1');
+    await user.click(await screen.findByRole('button', { name: 'Show Task list panel' }));
+    first.unmount();
+
+    const other = show('chat-2');
+    expect(pressed('Repository')).toBe('true');
+    other.unmount();
+
+    // The todo panel is offered only once the todos are read; the choice waits for them.
+    show('chat-1');
+    await screen.findByRole('button', { name: 'Show Task list panel' });
+    expect(pressed('Task list')).toBe('true');
+    expect(await screen.findByText('Verify the workspace rail')).toBeVisible();
+  });
+
   // The current-item mark says "this panel is open". Folded down to the dock,
   // nothing is open, and a mark on whichever panel happened to be selected read
   // as a choice the person never made.

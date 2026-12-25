@@ -1,3 +1,5 @@
+import { WORKSPACE_PANEL_IDS, type WorkspacePanelId } from '@mangostudio/shared/workspaces';
+
 const COLLAPSED_STORAGE_PREFIX = 'mangostudio:workspace-rail-collapsed:';
 
 export function railCollapsedStorageKey(chatId: string): string {
@@ -19,6 +21,30 @@ export function writeRailCollapsed(chatId: string, collapsed: boolean): void {
     } else {
       window.localStorage.removeItem(railCollapsedStorageKey(chatId));
     }
+  } catch {
+    // Per-chat layout state is best-effort when storage is unavailable.
+  }
+}
+
+const PANEL_STORAGE_PREFIX = 'mangostudio:workspace-rail-panel:';
+
+function railPanelStorageKey(chatId: string): string {
+  return `${PANEL_STORAGE_PREFIX}${chatId}`;
+}
+
+/** The panel last chosen in this chat; null when none was, or the stored name is unknown. */
+export function readRailPanel(chatId: string): WorkspacePanelId | null {
+  try {
+    const stored = window.localStorage.getItem(railPanelStorageKey(chatId));
+    return WORKSPACE_PANEL_IDS.find((id) => id === stored) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRailPanel(chatId: string, panelId: WorkspacePanelId): void {
+  try {
+    window.localStorage.setItem(railPanelStorageKey(chatId), panelId);
   } catch {
     // Per-chat layout state is best-effort when storage is unavailable.
   }

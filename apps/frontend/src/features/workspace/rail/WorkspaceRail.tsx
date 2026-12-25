@@ -33,7 +33,7 @@ import { preloadWhenIdle } from '@/lib/idle-preload';
 
 import { getAvailableWorkspacePanels, type RailPanelDefinition } from './panel-registry';
 import { onRailPanelRequest, rejectRailPanelRequest } from './rail-panel-request';
-import { readRailCollapsed, writeRailCollapsed } from './rail-state';
+import { readRailCollapsed, readRailPanel, writeRailCollapsed, writeRailPanel } from './rail-state';
 import { RailPanel } from './RailPanel';
 
 const DESKTOP_RAIL_QUERY = '(min-width: 1024px)';
@@ -82,9 +82,10 @@ export function WorkspaceRail({
     () => getAvailableWorkspacePanels({ chatId, workdir, todoCount: todos.length }, settings),
     [chatId, settings, todos.length, workdir]
   );
-  // The panel the person asked for: the dock answers at once.
+  // The panel the person asked for, in this visit or an earlier one: the dock answers at
+  // once. While it is not on offer (todos not read yet) the first panel stands in.
   const [activePanelId, setActivePanelId] = useState<WorkspacePanelId | null>(
-    () => availablePanels[0]?.id ?? null
+    () => readRailPanel(chatId) ?? availablePanels[0]?.id ?? null
   );
   // The panel whose body is on screen. It follows `activePanelId` in a
   // transition when a body is already showing, so a chunk still on its way
@@ -97,14 +98,6 @@ export function WorkspaceRail({
   const mobileTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
   const isDesktop = useMediaQuery(DESKTOP_RAIL_QUERY);
-
-  useEffect(() => {
-    if (!availablePanels.some((panel) => panel.id === activePanelId)) {
-      const fallbackPanelId = availablePanels[0]?.id ?? null;
-      setActivePanelId(fallbackPanelId);
-      setShownPanelId(fallbackPanelId);
-    }
-  }, [activePanelId, availablePanels]);
 
   // Warm the other panels' chunks once the page is quiet, so the first click
   // on one is not a fetch. Only this idle warm-up is skipped under a data-saver
@@ -152,6 +145,7 @@ export function WorkspaceRail({
         return;
       }
       setActivePanelId(panelId);
+      writeRailPanel(chatId, panelId);
       // Only a body that is already showing is worth holding up while the next
       // one loads. Opening a collapsed rail or the drawer shows the requested
       // panel at once; holding back would mount the previous one first, with
