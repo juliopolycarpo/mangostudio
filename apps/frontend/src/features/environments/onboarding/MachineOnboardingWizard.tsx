@@ -181,6 +181,7 @@ function StepBody(props: StepBodyProps) {
           ssh={props.ssh}
           consent={props.consent}
           onContinue={props.onAdvance}
+          onChangeConnection={() => props.onGoTo('reach')}
         />
       ) : (
         <MissingEnvironment message={labels.missingEnvironment} />

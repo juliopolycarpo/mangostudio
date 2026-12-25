@@ -208,6 +208,13 @@ export function useRuntimePairingQuery(id: string, enabled: boolean) {
   });
 }
 
+/** Asks once whether the hub has an address a paired machine can dial. */
+export function useCheckRuntimePairingMutation() {
+  return useMutation({
+    mutationFn: (id: string) => unwrapApi(client.api.environments({ id }).pairing.get()),
+  });
+}
+
 /**
  * Issues or rotates the credential. The response is the one and only time the
  * token is readable, so it is returned to the caller rather than written into

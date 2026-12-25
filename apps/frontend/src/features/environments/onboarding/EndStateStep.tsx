@@ -14,7 +14,6 @@ import { Cable, KeyRound } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import { PickOneRow } from '@/components/settings/PickOneRow';
-import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Input } from '@/components/ui/Input';
 import { environmentsMessages } from '@/features/environments/environments-i18n';
@@ -28,7 +27,11 @@ import {
   isEnvironmentIdMalformed,
   suggestEnvironmentId,
 } from '../environment-id';
-import { useCreateEnvironmentMutation, useRuntimePairingQuery } from '../queries';
+import {
+  useCheckRuntimePairingMutation,
+  useCreateEnvironmentMutation,
+  useUpdateEnvironmentMutation,
+} from '../queries';
 import type { SshFormFields } from '../ssh-form';
 import { sshFormToConfig } from '../ssh-form';
 import { StepActions } from './StepActions';
@@ -58,6 +61,7 @@ export function EndStateStep({
   const labels = t.environments.onboarding;
   const add = t.environments.entities.add;
   const create = useCreateEnvironmentMutation();
+  const update = useUpdateEnvironmentMutation();
   const groupId = useId();
 
   const [name, setName] = useState(existing?.name ?? ssh.host);
@@ -70,33 +74,13 @@ export function EndStateStep({
   const idInvalid = isEnvironmentIdMalformed(effectiveId);
 
   // Asking the hub for its own dial address needs a pairable row, so the gate
-  // can only answer once one exists. That is why this reads the pairing status
-  // of the row just created rather than a config endpoint: no new surface, and
-  // the answer still arrives at step 2 instead of three steps later with a
-  // provisioned machine that has nowhere to dial.
-  const pairing = useRuntimePairingQuery(
-    existing?.id ?? '',
-    Boolean(existing) && existing?.transportKind === 'websocket'
-  );
-  const dialEndpointMissing =
-    endState === 'paired' && pairing.isSuccess && pairing.data?.endpoint === null;
-  // True while the gate above cannot yet say whether the endpoint is missing —
-  // covers the query still loading and a failed request alike. Without this, a
-  // second click on `existing` between mount and the query settling would
-  // advance past the gate the check above exists to enforce.
-  const dialEndpointUnresolved = endState === 'paired' && !pairing.isSuccess;
-  // Separated from the line above because the two look identical from the
-  // button's side and are not the same to the person watching it. Loading ends
-  // by itself; a failed request does not, and without its own alert and a way
-  // to ask again this step is a disabled Continue with no stated reason.
-  const dialEndpointFailed = endState === 'paired' && pairing.isError;
+  // can only answer once one exists. Continue asks it, and asks again on the
+  // next press: no new surface, and the answer still arrives at step 2 instead
+  // of three steps later with a provisioned machine that has nowhere to dial.
+  const pairing = useCheckRuntimePairingMutation();
+  const pending = create.isPending || update.isPending || pairing.isPending;
 
   const submit = async () => {
-    if (existing) {
-      if (dialEndpointMissing || dialEndpointUnresolved) return;
-      onContinue();
-      return;
-    }
     setError(null);
     const body: CreateEnvironmentBody =
       endState === 'paired'
@@ -114,15 +98,35 @@ export function EndStateStep({
             transportKind: 'ssh',
             config: sshFormToConfig(ssh),
           };
+    let environmentId = existing?.id;
     try {
-      const created = await create.mutateAsync(body);
-      onCreated(created.id);
-      // The paired branch stays on this step until the dial address is known:
-      // advancing would provision a machine that has nowhere to call back to.
-      if (endState !== 'paired') onContinue();
+      if (!environmentId) {
+        environmentId = (await create.mutateAsync(body)).id;
+        onCreated(environmentId);
+      } else if (endState === 'ssh') {
+        // Back from the install step, with the address, user, port or key corrected.
+        // A paired row stores none of them: the provision step sends them itself.
+        await update.mutateAsync({ id: environmentId, updates: { config: body.config } });
+      }
     } catch (caught) {
-      setError(resolveApiErrorMessage(caught, add.createFailed));
+      setError(
+        resolveApiErrorMessage(
+          caught,
+          existing ? t.environments.entities.ssh.saveFailed : add.createFailed
+        )
+      );
+      return;
     }
+    if (endState === 'paired') {
+      try {
+        // Going on without an address would provision a machine that has nowhere to call back to.
+        if ((await pairing.mutateAsync(environmentId)).endpoint === null) return;
+      } catch {
+        setError(labels.endStatePairingUnavailable);
+        return;
+      }
+    }
+    onContinue();
   };
 
   const choices: readonly {
@@ -159,29 +163,9 @@ export function EndStateStep({
         </p>
       </fieldset>
 
-      {dialEndpointMissing ? (
+      {pairing.data?.endpoint === null ? (
         <Callout tone="warning" role="alert" data-testid="onboarding-public-url-gate">
           {t.environments.entities.pairing.endpointUnset}
-        </Callout>
-      ) : null}
-
-      {dialEndpointFailed ? (
-        <Callout
-          tone="danger"
-          role="alert"
-          data-testid="onboarding-pairing-error"
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={pairing.isFetching}
-              onClick={() => void pairing.refetch()}
-            >
-              {labels.endStatePairingRetry}
-            </Button>
-          }
-        >
-          {labels.endStatePairingUnavailable}
         </Callout>
       ) : null}
 
@@ -222,11 +206,10 @@ export function EndStateStep({
         backLabel={labels.back}
         onBack={onBack}
         continueLabel={labels.continue}
-        continuePending={create.isPending}
+        backDisabled={pending}
+        continuePending={pending}
         continueDisabled={
-          dialEndpointMissing ||
-          (Boolean(existing) && dialEndpointUnresolved) ||
-          (!existing && (trimmedName.length === 0 || effectiveId.length === 0 || idInvalid))
+          !existing && (trimmedName.length === 0 || effectiveId.length === 0 || idInvalid)
         }
         onContinue={() => void submit()}
       />

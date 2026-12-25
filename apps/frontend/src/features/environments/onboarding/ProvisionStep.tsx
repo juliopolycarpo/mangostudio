@@ -41,6 +41,7 @@ interface ProvisionStepProps {
   readonly ssh: SshFormFields;
   readonly consent: RuntimeSetupBody | null;
   readonly onContinue: () => void;
+  readonly onChangeConnection: () => void;
 }
 
 export function ProvisionStep({
@@ -49,6 +50,7 @@ export function ProvisionStep({
   ssh,
   consent,
   onContinue,
+  onChangeConnection,
 }: ProvisionStepProps) {
   const { t } = useI18n(environmentsMessages);
   const labels = t.environments.onboarding;
@@ -75,6 +77,7 @@ export function ProvisionStep({
   });
 
   const paired = endState === 'paired';
+  const starting = install.isPending || bootstrap.isPending;
   const running = Boolean(
     runId && stream.phase !== 'finished' && stream.phase !== 'failed' && stream.phase !== 'idle'
   );
@@ -106,7 +109,7 @@ export function ProvisionStep({
         // action; the footer's Continue is grey until the run has succeeded.
         <Button
           variant="primary"
-          loading={install.isPending || bootstrap.isPending}
+          loading={starting}
           onClick={() => void start()}
           data-testid="onboarding-provision-start"
         >
@@ -145,6 +148,9 @@ export function ProvisionStep({
       ) : null}
 
       <StepActions
+        backLabel={labels.changeConnection}
+        onBack={onChangeConnection}
+        backDisabled={starting || running}
         continueLabel={labels.continue}
         continueDisabled={running || !succeeded}
         onContinue={onContinue}

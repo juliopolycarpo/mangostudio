@@ -73,10 +73,17 @@ machine this flow onboarded.
 
 There are no wizard tables. The environment row is the only thing the flow
 creates, and every step is safe to repeat: a push with matching bytes is a
-no-op, `setup` is re-runnable, `service install` converges. Closing the flow
-leaves a normal environment card with its usual actions, and reopening it works
-out the first unfinished step from the runtime's own health, its consent, and
-whether anything has been probed.
+no-op, `setup` is re-runnable, `service install` converges.
+
+If the install step reports a wrong host, user, port or key, press **Change SSH
+details** there: it goes back to the first step, and continuing from it corrects
+the same environment.
+
+Closing the flow leaves a normal environment card with its usual actions, and
+that card is where you finish the machine. The flow does not resume: opening it
+again starts another machine. An SSH card has the connection fields and the
+install action. A paired card has no SSH fields, so finish it with the commands
+it shows, or remove it and start again.
 
 ### Auditing it afterwards
 

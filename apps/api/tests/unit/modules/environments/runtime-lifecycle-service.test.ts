@@ -27,6 +27,7 @@ import {
   WslProvisioningError,
 } from '../../../../src/modules/environments/infrastructure/wsl-provisioner';
 import type { RuntimeConnectionManager } from '../../../../src/services/runtime-client/runtime-connection-manager';
+import { launchFailureWithReason } from '../../../../src/services/runtime-client/runtime-connector';
 import { DiagnosticWarnCapture, expectHubLogEntry } from '../../../support/diagnostic-warn-capture';
 import { insertTestUser } from '../../../support/factories';
 
@@ -251,7 +252,11 @@ describe('an SSH install through the service', () => {
   } as unknown as RuntimeConnectionManager;
 
   /** Installs on a fresh SSH environment whose machine answers with `respond`. */
-  async function install(respond: (script: string) => RuntimeCommandResult, cancel = false) {
+  async function install(
+    respond: (script: string) => RuntimeCommandResult,
+    cancel = false,
+    connect: RuntimeConnectionManager['connect'] = manager.connect
+  ) {
     const user = await insertTestUser();
     await environmentRepository.create({
       id: 'build-box',
@@ -264,7 +269,7 @@ describe('an SSH install through the service', () => {
     const pushed: Uint8Array[] = [];
     let runId = '';
     const service = createRuntimeLifecycleService({
-      manager,
+      manager: { ...manager, connect } as unknown as RuntimeConnectionManager,
       commandRunner: () => (script, options) => {
         if (options?.stdin) pushed.push(options.stdin);
         return Promise.resolve(respond(script));
@@ -283,12 +288,15 @@ describe('an SSH install through the service', () => {
 
     ({ runId } = await service.startInstall(user.id, 'build-box', { action: 'install' }));
     const lines: string[] = [];
+    const errorLines: string[] = [];
     let exit: { status: string; code: number | null } | undefined;
     for await (const event of (await service.getRunStream(runId, user.id)) ?? []) {
       if (event.type === 'log') lines.push(event.line);
+      if (event.type === 'log' && event.stream === 'stderr') errorLines.push(event.line);
       if (event.type === 'exit') exit = { status: event.status, code: event.code };
     }
-    return { exit, lines, pushed, active: service.hasActiveInstall(user.id, 'build-box') };
+    const active = service.hasActiveInstall(user.id, 'build-box');
+    return { exit, lines, errorLines, pushed, active };
   }
 
   /** A Linux machine that reports the hub's version once something was pushed. */
@@ -311,6 +319,30 @@ describe('an SSH install through the service', () => {
     expect(run.pushed).toEqual([BYTES]);
     expect(run.lines).toContain('Runtime install finished for "build.example.test".');
     expect(run.active).toBe(false);
+  });
+
+  it('names the permissions as the next step when only they are missing', async () => {
+    const run = await install(healthyMachine(), false, () =>
+      Promise.reject(
+        launchFailureWithReason(new Error('exit 1'), { sshFailureReason: 'setup-pending' })
+      )
+    );
+
+    expect(run.exit).toEqual({ status: 'succeeded', code: 0 });
+    expect(run.errorLines).toEqual([]);
+    expect(run.lines.at(-1)).toBe('Installed. Next, choose its permissions.');
+  });
+
+  it('still reports any other reason the connection failed', async () => {
+    const run = await install(healthyMachine(), false, () =>
+      Promise.reject(
+        launchFailureWithReason(new Error('exit 255'), { sshFailureReason: 'unreachable' })
+      )
+    );
+
+    expect(run.errorLines).toEqual([
+      'The runtime is installed, but the hub could not connect to "build.example.test". Connect the environment to see why.',
+    ]);
   });
 
   it('ends failed when the platform probe hangs until its timeout', async () => {
