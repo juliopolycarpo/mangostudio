@@ -17,12 +17,19 @@ import { sql } from 'kysely';
 import { getApiKeyApi, sessionConnections } from '../../../src/auth';
 import { getDb } from '../../../src/db/database';
 import { deleteExpiredSessions } from '../../../src/db/expired-sessions';
+import {
+  HUB_CONTROL_TOKEN_HEADER,
+  HUB_PASSWORD_RESET_PATH,
+  issueHubControlToken,
+  resetHubControlTokenForTest,
+} from '../../../src/lib/hub-control';
 import { sseResponse } from '../../../src/lib/sse-stream';
 import { createRealtimeRoutes } from '../../../src/modules/realtime/http/realtime-routes';
 import { createTerminalSessionService } from '../../../src/modules/terminals/application/terminal-session-service';
 import { createTerminalSocketRoutes } from '../../../src/modules/terminals/http/terminal-socket-routes';
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { authRoutes } from '../../../src/routes/auth';
+import { hubControlRoutes } from '../../../src/routes/hub-control';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 import { FakeTerminalRuntimeClient } from '../../support/mocks/fake-terminal-runtime-client';
@@ -39,6 +46,7 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   stopServer?.();
   stopServer = undefined;
+  resetHubControlTokenForTest();
 });
 
 /** Ticks until its reader leaves, and says when that happened. */
@@ -84,6 +92,7 @@ async function startHub(runtime = new FakeTerminalRuntimeClient()) {
     root.group('/api', (group) =>
       group
         .use(authRoutes)
+        .use(hubControlRoutes)
         .use(createRealtimeRoutes())
         .use(createTerminalSocketRoutes({ service: terminals }))
         .use(streamRoutes)
@@ -267,6 +276,20 @@ const REVOCATIONS: Array<{
         },
         other.cookie
       ),
+    otherSurvives: false,
+  },
+  {
+    // What `mangostudio reset-password` sends to a running hub.
+    name: 'a password reset from the command line',
+    revoke: (hub, victim) =>
+      fetch(new URL(HUB_PASSWORD_RESET_PATH, hub.url), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          [HUB_CONTROL_TOKEN_HEADER]: issueHubControlToken(),
+        },
+        body: JSON.stringify({ userId: victim.userId, password: `${PASSWORD}-reset` }),
+      }),
     otherSurvives: false,
   },
 ];

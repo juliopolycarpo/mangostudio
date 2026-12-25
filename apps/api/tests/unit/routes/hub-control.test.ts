@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 
+import type { HubPasswordResetBody } from '@mangostudio/shared/auth';
 import { Elysia } from 'elysia';
 
 import { app } from '../../../src/app';
 import {
   createHubControlToken,
   currentHubControlToken,
+  HUB_ACCOUNTS_PATH,
   HUB_CONTROL_TOKEN_HEADER,
+  HUB_PASSWORD_RESET_PATH,
   HUB_SHUTDOWN_PATH,
   hubControlTokenMatches,
   issueHubControlToken,
@@ -21,10 +24,17 @@ import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 
 const TOKEN = 'a-control-token-only-the-state-file-holds';
 
+/** A hub without accounts, for the tests that only ask it to stop. */
+const NO_ACCOUNTS = {
+  listAccounts: () => Promise.resolve([]),
+  resetPassword: () => Promise.resolve(null),
+};
+
 /** Builds the route with a recording shutdown and a scripted socket peer. */
 function routeUnderTest(options: { token?: string; peer?: string } = {}) {
   const shutdowns: number[] = [];
   const routes = createHubControlRoutes({
+    ...NO_ACCOUNTS,
     token: () => ('token' in options ? options.token : TOKEN),
     shutdown: () => shutdowns.push(Date.now()),
     peerAddress: () => options.peer ?? '127.0.0.1',
@@ -93,6 +103,7 @@ describe('POST /api/control/shutdown', () => {
   it('refuses a valid token when the socket peer is unknown', async () => {
     const shutdowns: number[] = [];
     const routes = createHubControlRoutes({
+      ...NO_ACCOUNTS,
       token: () => TOKEN,
       shutdown: () => shutdowns.push(1),
       peerAddress: () => undefined,
@@ -125,6 +136,84 @@ describe('POST /api/control/shutdown', () => {
   }
 });
 
+describe('the account routes of /api/control', () => {
+  const ADA = { id: 'ada', name: 'Ada', email: 'ada@example.test' };
+
+  function accountRoutes(options: { peer?: string } = {}) {
+    const resets: HubPasswordResetBody[] = [];
+    const app = new Elysia({ prefix: '/api' }).use(
+      createHubControlRoutes({
+        token: () => TOKEN,
+        shutdown: () => undefined,
+        peerAddress: () => options.peer ?? '127.0.0.1',
+        listAccounts: () => Promise.resolve([ADA]),
+        resetPassword: (body) => {
+          resets.push(body);
+          return Promise.resolve(
+            body.userId === ADA.id ? { endedSessionIds: ['one', 'two'], apiKeys: 3 } : null
+          );
+        },
+      })
+    );
+    const request = (path: string, headers: Record<string, string>, body?: unknown) =>
+      app.handle(
+        new Request(`http://localhost${path}`, {
+          method: body ? 'POST' : 'GET',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        })
+      );
+    return { request, resets };
+  }
+
+  const TOKEN_HEADER = { [HUB_CONTROL_TOKEN_HEADER]: TOKEN };
+  const RESET = { userId: 'ada', password: 'a-new-password' };
+
+  it('names the accounts and resets one for the token holder on this machine', async () => {
+    const { request, resets } = accountRoutes();
+
+    const listed = await request(HUB_ACCOUNTS_PATH, TOKEN_HEADER);
+    const reset = await request(HUB_PASSWORD_RESET_PATH, TOKEN_HEADER, RESET);
+
+    expect(await listed.json()).toEqual({ accounts: [ADA] });
+    expect(await reset.json()).toEqual({ endedSessions: 2, apiKeys: 3 });
+    expect(resets).toEqual([RESET]);
+  });
+
+  it.each<[string, { peer?: string }, Record<string, string>, number]>([
+    ['without the token', {}, {}, 401],
+    ['with a wrong token', {}, { [HUB_CONTROL_TOKEN_HEADER]: 'guessed' }, 401],
+    ['from another machine', { peer: '203.0.113.5' }, TOKEN_HEADER, 403],
+    ['through a proxy', {}, { ...TOKEN_HEADER, 'x-forwarded-for': '203.0.113.5' }, 403],
+  ])('does nothing for a caller %s', async (_name, options, headers, status) => {
+    const { request, resets } = accountRoutes(options);
+
+    const listed = await request(HUB_ACCOUNTS_PATH, headers);
+    const reset = await request(HUB_PASSWORD_RESET_PATH, headers, RESET);
+
+    expect([listed.status, reset.status]).toEqual([status, status]);
+    expect(await listed.text()).not.toContain(ADA.email);
+    expect(resets).toEqual([]);
+  });
+
+  it('answers 404 for an unknown account and refuses a short password without echoing it', async () => {
+    const { request, resets } = accountRoutes();
+
+    const unknown = await request(HUB_PASSWORD_RESET_PATH, TOKEN_HEADER, {
+      ...RESET,
+      userId: 'nobody',
+    });
+    const short = await request(HUB_PASSWORD_RESET_PATH, TOKEN_HEADER, {
+      ...RESET,
+      password: 'tiny-pw',
+    });
+
+    expect([unknown.status, short.status]).toEqual([404, 422]);
+    expect(await short.text()).not.toContain('tiny-pw');
+    expect(resets.map(({ userId }) => userId)).toEqual(['nobody']);
+  });
+});
+
 describe('POST /api/control/shutdown over a real socket', () => {
   const stops: (() => Promise<void> | void)[] = [];
 
@@ -135,7 +224,11 @@ describe('POST /api/control/shutdown over a real socket', () => {
   /** Listens on an ephemeral port with the real socket-peer lookup (no injected peer). */
   async function listen(shutdowns: number[]) {
     const server = new Elysia({ prefix: '/api' }).use(
-      createHubControlRoutes({ token: () => TOKEN, shutdown: () => shutdowns.push(1) })
+      createHubControlRoutes({
+        ...NO_ACCOUNTS,
+        token: () => TOKEN,
+        shutdown: () => shutdowns.push(1),
+      })
     );
     const port = await listenOnEphemeralPort(server);
     stops.push(() => server.stop(true));

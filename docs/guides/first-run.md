@@ -94,6 +94,18 @@ Two steps depend on _where the browser is_, not on the account:
   sign in with the vendor's own account, in a terminal on that machine;
   MangoStudio never sees those credentials and never asks for them.
 
+## If you forget your password
+
+Sign-up is closed once an account exists, so you cannot make a new one. In a terminal on the
+hub's machine, as the user that runs the hub, run:
+
+```bash
+mangostudio reset-password
+```
+
+It asks for a new password, ends the account's sessions and leaves everything else as it is.
+See [reset-password](../reference/cli.md#reset-password).
+
 ## A second person on the same hub
 
 The hub takes one account by default. To admit another person, set `ALLOW_SIGN_UP=true` in

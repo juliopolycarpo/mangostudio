@@ -42,6 +42,7 @@ introduzidos depois dessa release estável.
 | `stop`                                                                                                                | Encerra graciosamente o servidor em execução (SIGTERM; no Windows, um pedido de desligamento via loopback). |
 | `restart`                                                                                                             | Reinicia o servidor do mesmo jeito que ele foi iniciado.                                                    |
 | `killserver`                                                                                                          | Força encerramento do servidor (SIGKILL).                                                                   |
+| `reset-password [<email>]`                                                                                            | Define uma nova senha para uma conta e encerra as sessões dela, com o hub rodando ou parado.                |
 | `service <ação> [host\|port\|host:port] [--json]`                                                                     | Mantém o servidor rodando após logout e reboot.                                                             |
 | `logs [-f] [-n <count>]`                                                                                              | Imprime o fim do log do servidor; `-f` acompanha.                                                           |
 | `open`                                                                                                                | Abre o servidor em execução no navegador padrão.                                                            |
@@ -95,6 +96,23 @@ de release nova (`[updates]` no `config.toml`, `MANGO_UPDATES_CHECK`,
 `NO_UPDATE_NOTIFIER`, `DO_NOT_TRACK`, `CI`) alimenta as linhas `Installed via`
 e `Update` de `status` e `doctor` e o aviso na página "Esta máquina". Detalhes
 na [versão em inglês](../../reference/cli.md#upgrade).
+
+### reset-password
+
+Para uma conta cuja senha se perdeu. Conseguir rodar o comando na máquina do hub, como o
+usuário que roda o hub, é a prova; ele não pede a senha antiga.
+
+```bash
+mangostudio reset-password                    # a única conta
+mangostudio reset-password eu@example.com     # uma entre várias
+docker exec -it <container> mangostudio reset-password
+```
+
+O comando pede a nova senha duas vezes sem mostrá-la, ou lê uma linha UTF-8 do stdin quando
+ele não é um terminal. A senha nunca é um argumento. Com várias contas e nenhum email, ele as
+lista e sai com `1`. Todas as sessões da conta terminam; as chaves de API continuam valendo.
+Com o hub rodando, é ele que faz a mudança e fecha as conexões abertas da conta na hora. Se o
+hub não puder ser consultado, o comando diz para pará-lo e rodar de novo.
 
 ### setup
 

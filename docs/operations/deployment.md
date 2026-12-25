@@ -243,6 +243,9 @@ allowSignUp = true
 
 Turn it off again once they have signed up.
 
+Someone who forgot their password gets back in with
+[`mangostudio reset-password`](../reference/cli.md#reset-password) on the hub's machine.
+
 A hub that listens beyond loopback and has no account prints a warning when it starts, because
 whoever opens it first gets the first account. Create yours before you expose the hub: start it
 once on `localhost`, sign up, then restart it with the public host.

@@ -99,6 +99,18 @@ Dois passos dependem de _onde o navegador está_, não da conta:
   entram com a conta do próprio fornecedor, em um terminal daquela máquina; o
   MangoStudio nunca vê essas credenciais e nunca as pede.
 
+## Se você esquecer a senha
+
+O cadastro fecha assim que existe uma conta, então não dá para criar outra. Em um terminal na
+máquina do hub, como o usuário que roda o hub, rode:
+
+```bash
+mangostudio reset-password
+```
+
+Ele pede uma nova senha, encerra as sessões da conta e deixa todo o resto como está. Veja
+[reset-password](../reference/cli.md#reset-password).
+
 ## Uma segunda pessoa no mesmo hub
 
 Por padrão, o hub aceita uma conta. Para aceitar outra pessoa, defina `ALLOW_SIGN_UP=true` em

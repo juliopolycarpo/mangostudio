@@ -5,6 +5,7 @@ import {
   API_KEY_PREFIX,
   type ApiKeyScope,
 } from '@mangostudio/shared/api-keys';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@mangostudio/shared/auth';
 import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -41,8 +42,8 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
 
     emailAndPassword: {
       enabled: true,
-      minPasswordLength: 8,
-      maxPasswordLength: 128,
+      minPasswordLength: PASSWORD_MIN_LENGTH,
+      maxPasswordLength: PASSWORD_MAX_LENGTH,
       autoSignIn: true,
     },
 

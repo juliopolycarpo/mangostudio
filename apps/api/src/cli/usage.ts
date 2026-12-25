@@ -34,6 +34,11 @@ Commands:
   killserver [--force]
                       Force-kill the running server. --force skips the check that
                       the recorded PID is MangoStudio (for a PID it cannot confirm).
+  reset-password [<email>]
+                      Set a new password for an account and end all its
+                      sessions, with the hub running or stopped. Asks for
+                      the password, or reads it from stdin. The email is
+                      needed when the hub has more than one account.
   service <action> [host|port|host:port] [--json]
                       Keep the server running across logout and reboot.
                       Actions: install, uninstall, status, start, stop,

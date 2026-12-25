@@ -30,6 +30,7 @@ export const messages: CoreMessages = {
     signupClosed: 'This hub is not accepting new accounts.',
     signupClosedHint:
       'If you need one, ask whoever runs this hub to set ALLOW_SIGN_UP=true and restart it.',
+    forgotPassword: 'Forgot your password? Run this in a terminal on the hub’s computer:',
     hubUnreachable: 'Could not reach MangoStudio. Check that it is running, then try again.',
     logoutButton: 'Sign out',
     logoutLoading: 'Signing out…',

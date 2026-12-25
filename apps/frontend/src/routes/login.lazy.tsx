@@ -126,6 +126,11 @@ function LoginPage() {
               </>
             )}
           </p>
+
+          <p className="text-center text-xs text-fg-muted">
+            {t.auth.forgotPassword}{' '}
+            <code className="whitespace-nowrap font-mono text-fg">mangostudio reset-password</code>
+          </p>
         </form>
       </Card>
     </div>

@@ -11,6 +11,7 @@ import {
   parseKillServerArgs,
   parseLibraryArgs,
   parseLogsArgs,
+  parseResetPasswordArgs,
   parseServeArgs,
   parseServiceArgs,
   parseSetupArgs,
@@ -24,6 +25,7 @@ import type { runKillServer } from './commands/killserver';
 import type { runLibrary } from './commands/library';
 import type { runLogs } from './commands/logs';
 import type { runOpen } from './commands/open';
+import type { runResetPassword } from './commands/reset-password';
 import type { runRestart } from './commands/restart';
 import type { runServe } from './commands/serve';
 import type { runServeInternal } from './commands/serve-internal';
@@ -54,6 +56,7 @@ export interface CommandModules {
   readonly library: () => Promise<{ readonly runLibrary: typeof runLibrary }>;
   readonly logs: () => Promise<{ readonly runLogs: typeof runLogs }>;
   readonly open: () => Promise<{ readonly runOpen: typeof runOpen }>;
+  readonly resetPassword: () => Promise<{ readonly runResetPassword: typeof runResetPassword }>;
   readonly restart: () => Promise<{ readonly runRestart: typeof runRestart }>;
   readonly serve: () => Promise<{ readonly runServe: typeof runServe }>;
   readonly serveInternal: () => Promise<{ readonly runServeInternal: typeof runServeInternal }>;
@@ -78,6 +81,7 @@ export const commandModules: CommandModules = {
   library: () => import('./commands/library'),
   logs: () => import('./commands/logs'),
   open: () => import('./commands/open'),
+  resetPassword: () => import('./commands/reset-password'),
   restart: () => import('./commands/restart'),
   serve: () => import('./commands/serve'),
   serveInternal: () => import('./commands/serve-internal'),
@@ -203,6 +207,12 @@ async function route(
       const killArgs = parseKillServerArgs(rest);
       const { runKillServer } = await modules.killserver();
       await runKillServer(killArgs);
+      return;
+    }
+    case 'reset-password': {
+      const resetArgs = parseResetPasswordArgs(rest);
+      const { runResetPassword } = await modules.resetPassword();
+      await runResetPassword(resetArgs);
       return;
     }
     case 'service': {

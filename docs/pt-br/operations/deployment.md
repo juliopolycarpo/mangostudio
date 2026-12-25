@@ -142,6 +142,9 @@ allowSignUp = true
 
 Desligue de novo depois que elas se cadastrarem.
 
+Quem esqueceu a senha volta a entrar com
+[`mangostudio reset-password`](../reference/cli.md#reset-password) na máquina do hub.
+
 Um hub que escuta além do loopback e não tem nenhuma conta mostra um aviso ao iniciar, porque quem
 o abrir primeiro fica com a primeira conta. Crie a sua antes de expor o hub: inicie-o uma vez em
 `localhost`, cadastre-se e reinicie-o com o host público.

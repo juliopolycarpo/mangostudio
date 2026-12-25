@@ -1,3 +1,4 @@
+import type { HubAccount } from '@mangostudio/shared/auth';
 import type { Kysely } from 'kysely';
 
 import { SYSTEM_OWNER_USER_ID } from './system-owner';
@@ -12,4 +13,15 @@ export async function hasAnyAccount(db: Kysely<Database>): Promise<boolean> {
     .limit(1)
     .executeTakeFirst();
   return account !== undefined;
+}
+
+/** Every account of this hub, oldest first; the reserved system owner is not one. */
+export async function listAccounts(db: Kysely<Database>): Promise<HubAccount[]> {
+  return await db
+    .selectFrom('user')
+    .select(['id', 'name', 'email'])
+    .where('id', '!=', SYSTEM_OWNER_USER_ID)
+    .orderBy('createdAt')
+    .orderBy('id')
+    .execute();
 }
