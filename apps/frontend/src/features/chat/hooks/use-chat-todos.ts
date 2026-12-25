@@ -4,7 +4,7 @@ import { type QueryClient, useQuery } from '@tanstack/react-query';
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
 
-const chatTodoKeys = {
+export const chatTodoKeys = {
   all: ['chat-todos'] as const,
   detail: (chatId: string) => [...chatTodoKeys.all, chatId] as const,
 };

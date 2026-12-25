@@ -15,6 +15,7 @@ import {
 import type { Kysely } from 'kysely';
 
 import type { Database, FileCheckpointSelect } from '../../../db/types';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { getRuntimeClient, runtimeStagesSnapshots } from '../../../services/runtime-client';
 import { getAppSettings } from '../../app-settings/application/app-settings-service';
 import { scheduleGitFileMutationInvalidation } from '../../git/application/git-realtime-service';
@@ -115,6 +116,8 @@ export async function revertMessageFileCheckpoints(
   }
 
   await markCheckpointsReverted(db, rows, Date.now());
+  // Every tab still offers this revert until it reads the chat again.
+  publishChatListInvalidation(runtimeContext.userId);
   return { ...result, uncheckpointedSources };
 }
 

@@ -10,7 +10,10 @@ import type { Message } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
 import type { StreamChunk } from '@mangostudio/shared/streaming';
+import { useQueryClient } from '@tanstack/react-query';
 
+import { chatFileCheckpointKeys } from '@/features/chat/hooks/use-chat-file-checkpoints';
+import { chatTodoKeys } from '@/features/chat/hooks/use-chat-todos';
 import { ApiError } from '@/lib/utils';
 
 import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
@@ -94,7 +97,11 @@ function renderPage() {
       currentChatId: CHAT_ID,
       getAgentSelection: () => ({ agentId: 'default' }),
     });
-    return { generation, messages: useChatPageMessages({ chatId: CHAT_ID }).messages };
+    return {
+      generation,
+      messages: useChatPageMessages({ chatId: CHAT_ID }).messages,
+      queryClient: useQueryClient(),
+    };
   }).result;
 }
 
@@ -161,6 +168,41 @@ describe('a page that did not start the reply', () => {
     endTurnElsewhere();
     await act(() => realtime.acknowledge(CHATS_TOPIC, Date.now() + 1));
     await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+
+  it('reads the todos and the Revert buttons again, but not of the chat it streams', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    const { queryClient } = page.current;
+    const stale = () =>
+      [CHAT_ID, 'chat-2'].flatMap((chatId) =>
+        [chatTodoKeys.detail(chatId), chatFileCheckpointKeys.detail(chatId)].filter(
+          (queryKey) => queryClient.getQueryState(queryKey)?.isInvalidated
+        )
+      );
+    const readAll = () => {
+      for (const chatId of [CHAT_ID, 'chat-2']) {
+        queryClient.setQueryData(chatTodoKeys.detail(chatId), { todos: [], updatedAt: 1 });
+        queryClient.setQueryData(chatFileCheckpointKeys.detail(chatId), { checkpoints: [] });
+      }
+    };
+
+    readAll();
+    await signalChats();
+    expect(stale()).toHaveLength(4);
+
+    readAll();
+    hub.stream = () => new Promise(() => undefined);
+    await act(async () => {
+      void page.current.generation.handleRespond('streamed here');
+      await Promise.resolve();
+    });
+    await signalChats();
+    expect(stale()).toEqual([
+      ['chat-todos', 'chat-2'],
+      ['chat-file-checkpoints', 'chat-2'],
+    ]);
   });
 
   it('stops the reply by its stored id', async () => {

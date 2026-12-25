@@ -130,7 +130,10 @@ cada uma respondida com o que a aba já tinha. A API o publica por
 `persistImageTurn` em
 `apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
 `persistTextTurnStart` e a retomada de um turno anunciam um início; a criação, a
-edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta própria. `chat-list-signal-boundary.test.ts` garante as duas regras.
+edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta própria.
+A reversão dos arquivos de um turno também, porque uma página relê os todos e os
+botões de reverter nos mesmos frames. `chat-list-signal-boundary.test.ts` garante as
+duas regras.
 
 `repo:<key>` é o equivalente, no escopo do repositório, de `git:<chatId>`. Uma
 escrita de git ou GitHub publica os mesmos escopos nos dois: o frame por chat

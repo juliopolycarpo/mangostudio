@@ -27,9 +27,12 @@ import { hashKey, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
-import { invalidateChatFileCheckpoints } from '@/features/chat/hooks/use-chat-file-checkpoints';
+import {
+  chatFileCheckpointKeys,
+  invalidateChatFileCheckpoints,
+} from '@/features/chat/hooks/use-chat-file-checkpoints';
 import { useChatStream } from '@/features/chat/hooks/use-chat-stream';
-import { setChatTodos } from '@/features/chat/hooks/use-chat-todos';
+import { chatTodoKeys, setChatTodos } from '@/features/chat/hooks/use-chat-todos';
 import type { useChats } from '@/features/chat/hooks/use-chats';
 import { getComposerDraft, setComposerDraft } from '@/features/chat/lib/composer-draft-store';
 import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-sends';
@@ -315,13 +318,22 @@ export function useTextGeneration({
   // another tab or device started. A chat streamed here is left alone, because its
   // rows are newer than the hub's and the end of the stream decides what to read.
   // Chats that are not open are only marked stale, and read when they are opened.
-  useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', (signal) => {
+  // The todos and the Revert buttons change with the turns too, and a revert publishes.
+  useRealtimeInvalidation(CHATS_TOPIC, 'transcripts', async (signal) => {
     const streamingChatId = stream.streamingChatIdRef.current;
-    const streamedHash = streamingChatId && hashKey(messageKeys.list(streamingChatId));
-    return invalidateForSignal(queryClient, signal, {
-      queryKey: messageKeys.lists(),
-      predicate: (query) => query.queryHash !== streamedHash,
-    });
+    await Promise.all(
+      [
+        { all: messageKeys.lists(), ofChat: messageKeys.list },
+        { all: chatFileCheckpointKeys.all, ofChat: chatFileCheckpointKeys.detail },
+        { all: chatTodoKeys.all, ofChat: chatTodoKeys.detail },
+      ].map(({ all, ofChat }) => {
+        const streamedHash = streamingChatId && hashKey(ofChat(streamingChatId));
+        return invalidateForSignal(queryClient, signal, {
+          queryKey: all,
+          predicate: (query) => query.queryHash !== streamedHash,
+        });
+      })
+    );
   });
 
   const syncContextInfo = useCallback(

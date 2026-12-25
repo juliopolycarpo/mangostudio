@@ -4,7 +4,7 @@ import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { client } from '@/lib/api-client';
 import { unwrapApi } from '@/lib/utils';
 
-const chatFileCheckpointKeys = {
+export const chatFileCheckpointKeys = {
   all: ['chat-file-checkpoints'] as const,
   detail: (chatId: string) => [...chatFileCheckpointKeys.all, chatId] as const,
 };
