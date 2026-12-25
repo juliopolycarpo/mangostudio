@@ -106,9 +106,14 @@ was left out. A file is sent when all of these hold:
    | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Anthropic | Image: 7.5 MB and 8000 pixels per side. PDFs: 600 pages together, 100 on a model with a context window below 1M tokens, none encrypted. Text files: the context window. All files: 75 MB. |
    | DeepSeek  | Image: 8192 pixels per side, 4096 in a message with 15 or more images. All files: 31.4 MB.                                                                                                |
+   | OpenAI    | Image: 30 megapixels on `gpt-6-astra` and the GPT-5.6 models. PDF and text files: 50 MB together. All files: 375 MB.                                                                      |
+   | Gemini    | PDFs: 1000 pages each, 37.5 MB together. All files: 67.5 MB.                                                                                                                              |
 
-   The totals are below the vendor's request size (128 MB and 48 MiB, with files in base64) to leave room
-   for the conversation. The limits of the other providers are not checked.
+   The totals are below the vendor's request size (128 MB, 48 MiB, 512 MB and 100 MB, with files in
+   base64) to leave room for the conversation. OpenAI counts the image limit as 30,000 patches of 32 by 32
+   pixels. Earlier OpenAI models scale a larger image down, and for later ones OpenAI does not document what
+   happens, so the file is sent. No limits are documented for the ChatGPT backend, and those of an
+   OpenAI-compatible endpoint are its own, so MangoStudio checks none there.
 
 `ModelCapabilities` come from the in-memory model catalog, which is empty after a restart. A turn with
 attachments loads it before it decides. When the catalog still has no entry for the model, nothing is

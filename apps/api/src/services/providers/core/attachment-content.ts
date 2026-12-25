@@ -21,8 +21,17 @@ export interface AttachmentLimits {
   readonly imageBase64Bytes?: number;
   /** Longest side of an image; some vendors lower it for a request with many images. */
   readonly imageSidePixels?: (imageCount: number) => number;
+  /** Squares of 32 by 32 pixels it takes to cover one image, as OpenAI counts its size. */
+  readonly imagePatches?: number;
   /** Pages of all PDFs together. Also refuses encrypted PDFs, which have no readable pages. */
   readonly pdfPages?: number;
+  /** Pages of each PDF on its own. */
+  readonly pagesPerPdf?: number;
+  /** All files of these kinds together, in base64. */
+  readonly documents?: {
+    readonly kinds: ReadonlyArray<'pdf' | 'text'>;
+    readonly base64Bytes: number;
+  };
   /** Bytes of all text files together. */
   readonly textBytes?: number;
   /** All files together, in base64. Leave room for the rest of the request. */
@@ -63,7 +72,12 @@ export function selectAttachments(
 ): SelectedAttachments {
   const sent: Array<SelectedAttachments['sent'][number]> = [];
   const notes: string[] = [];
-  const used: UsedLimits = { pdfPages: 0, textBytes: 0, totalBase64Bytes: 0 };
+  const used: UsedLimits = {
+    pdfPages: 0,
+    textBytes: 0,
+    documentBase64Bytes: 0,
+    totalBase64Bytes: 0,
+  };
   const imageCount = attachments.filter(
     (attachment) => getAttachmentSupportKind(attachment) === 'image'
   ).length;
@@ -81,6 +95,9 @@ export function selectAttachments(
     sent.push({ attachment, kind });
     if (kind === 'pdf') used.pdfPages += attachment.pdf?.pages ?? 0;
     if (kind === 'text') used.textBytes += attachment.bytes.byteLength;
+    if (isLimitedDocument(kind, route.limits)) {
+      used.documentBase64Bytes += base64Length(attachment);
+    }
     used.totalBase64Bytes += base64Length(attachment);
   }
   return { sent, notes };
@@ -171,7 +188,16 @@ function unsupportedAttachmentReason(
 interface UsedLimits {
   pdfPages: number;
   textBytes: number;
+  documentBase64Bytes: number;
   totalBase64Bytes: number;
+}
+
+/** Whether a file counts against {@link AttachmentLimits.documents}. */
+function isLimitedDocument(
+  kind: ProviderSupportedAttachmentKind,
+  limits: AttachmentLimits | undefined
+): boolean {
+  return kind !== 'image' && (limits?.documents?.kinds.includes(kind) ?? false);
 }
 
 /**
@@ -188,7 +214,9 @@ function exceededLimitReason(
   const base64Bytes = base64Length(attachment);
   const {
     imageBase64Bytes = Infinity,
+    imagePatches = Infinity,
     pdfPages = Infinity,
+    pagesPerPdf = Infinity,
     textBytes = Infinity,
     totalBase64Bytes = Infinity,
   } = limits;
@@ -202,6 +230,12 @@ function exceededLimitReason(
     if (Math.max(width, height) > side) {
       return `it measures ${width}x${height} pixels and this provider accepts at most ${side} per side in this message`;
     }
+    if (countImagePatches(width, height) > imagePatches) {
+      return `it measures ${width}x${height} pixels and this model accepts at most ${Math.floor((imagePatches * PATCH_SIDE_PIXELS ** 2) / 1_000_000)} megapixels`;
+    }
+  }
+  if (kind === 'pdf' && (attachment.pdf?.pages ?? 0) > pagesPerPdf) {
+    return `it has ${attachment.pdf?.pages} pages and this provider accepts at most ${pagesPerPdf} in a PDF`;
   }
   if (kind === 'pdf' && limits.pdfPages !== undefined) {
     if (attachment.pdf?.encrypted) return 'this provider does not accept encrypted PDF files';
@@ -212,10 +246,33 @@ function exceededLimitReason(
   if (kind === 'text' && used.textBytes + attachment.bytes.byteLength > textBytes) {
     return "the text files of this message do not fit in this model's context window";
   }
+  const { documents } = limits;
+  if (
+    documents &&
+    isLimitedDocument(kind, limits) &&
+    used.documentBase64Bytes + base64Bytes > documents.base64Bytes
+  ) {
+    const kinds = documents.kinds.map((limited) => (limited === 'pdf' ? 'PDF' : limited));
+    return `this provider accepts at most ${formatFileMegabytes(documents.base64Bytes)} of ${kinds.join(' and ')} files in one message`;
+  }
   if (used.totalBase64Bytes + base64Bytes > totalBase64Bytes) {
     return `this provider accepts at most ${formatFileMegabytes(totalBase64Bytes)} of files in one message`;
   }
   return null;
+}
+
+const PATCH_SIDE_PIXELS = 32;
+/** A longer side is scaled down to this before the patches are counted. */
+const PATCHED_IMAGE_MAX_SIDE = 65_535;
+
+/**
+ * https://developers.openai.com/api/docs/guides/images-vision#patch-based-image-tokenization
+ * // Usage: countImagePatches(1024, 1024) // 1024
+ */
+function countImagePatches(width: number, height: number): number {
+  const scale = Math.min(1, PATCHED_IMAGE_MAX_SIDE / Math.max(width, height, 1));
+  const patches = (side: number) => Math.ceil(Math.round(side * scale) / PATCH_SIDE_PIXELS);
+  return patches(width) * patches(height);
 }
 
 /** Length of the file once encoded, without encoding it. */

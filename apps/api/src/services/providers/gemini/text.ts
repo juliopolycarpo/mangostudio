@@ -12,6 +12,7 @@ import {
 } from '../core/attachment-content';
 import { TEXT_GENERATION_TIMEOUT_MS, withGenerationDeadline } from '../core/generation-deadline';
 import type { StreamingChunk, TextGenerationRequest } from '../types';
+import { GEMINI_ATTACHMENT_LIMITS } from './attachments';
 import type { createGeminiClient } from './client';
 import { assertGeminiResponse } from './normalizers';
 import { buildTextThinkingConfig } from './reasoning-config';
@@ -22,6 +23,7 @@ type GeminiTextClient = Pick<ReturnType<typeof createGeminiClient>, 'models'>;
 const GEMINI_CONTENT_ATTACHMENTS: AttachmentRoute = {
   kinds: ['image', 'pdf', 'text'],
   imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'],
+  limits: GEMINI_ATTACHMENT_LIMITS,
 };
 
 interface GeminiTextRequest {
