@@ -26,7 +26,7 @@ const SECRET_ENV_KEY =
  * keeps credential-free URLs (`BASE_URL`, `HTTP_PROXY`, `npm_config_registry`)
  * forwarded, which ordinary commands need.
  */
-const CREDENTIALED_URL_VALUE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s@]*:[^/?#\s@]*@/i;
+const CREDENTIALED_URL_VALUE = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s@:]*:[^/?#\s@]*@/i;
 
 /** Operator overrides for the built-in secret denylist, configured per shell tool. */
 export interface ShellEnvPolicy {
