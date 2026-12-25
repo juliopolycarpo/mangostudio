@@ -23,6 +23,7 @@ import type { MessagePart } from '@mangostudio/shared/types';
 import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { generateId } from '../../../utils/id';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import { getOwnedChat, type OwnedChatRecord } from '../../chats/infrastructure/chat-repository';
@@ -120,7 +121,8 @@ export interface ReservedToolCallRetry {
  * asks first and the request is not confirmed.
  *
  * The reopen is one conditional write that also checks no message in the chat
- * is generating, so two retries (or a retry and a send) cannot both win.
+ * is generating, so two retries (or a retry and a send) cannot both win. Every
+ * tab of the user is then told that the chat is answering.
  */
 export async function reserveToolCallRetry(
   input: ReserveToolCallRetryInput,
@@ -210,35 +212,40 @@ export async function reserveToolCallRetry(
     retryOf: original.toolCallId,
     initiatedBy: 'user',
   };
-  const reopened = await db
-    .updateTable('messages')
-    .set({ isGenerating: 1, parts: JSON.stringify([...parts, retryCall]) })
-    .where('id', '=', input.messageId)
-    .where('chatId', '=', input.chatId)
-    .where('role', '=', 'ai')
-    .where('isGenerating', '=', 0)
-    // The parts this decision read: another retry that settled since would
-    // otherwise be overwritten, and its call retried a second time.
-    .where('parts', '=', message.parts)
-    .where((eb) =>
-      eb.not(
-        eb.exists(
-          eb
-            .selectFrom('messages')
-            .select('id')
-            .where('chatId', '=', input.chatId)
-            .where('isGenerating', '=', 1)
+  await db.transaction().execute(async (trx) => {
+    const reopened = await trx
+      .updateTable('messages')
+      .set({ isGenerating: 1, parts: JSON.stringify([...parts, retryCall]) })
+      .where('id', '=', input.messageId)
+      .where('chatId', '=', input.chatId)
+      .where('role', '=', 'ai')
+      .where('isGenerating', '=', 0)
+      // The parts this decision read: another retry that settled since would
+      // otherwise be overwritten, and its call retried a second time.
+      .where('parts', '=', message.parts)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('messages')
+              .select('id')
+              .where('chatId', '=', input.chatId)
+              .where('isGenerating', '=', 1)
+          )
         )
       )
-    )
-    .executeTakeFirst();
-  if (reopened.numUpdatedRows === 0n) {
-    throw new ToolCallRetryConflictError(
-      'A turn is running in this chat, or the message changed; try again.'
-    );
-  }
-  // The provider's own copy of the conversation will not have the new result.
-  await clearProviderCursor(input.chatId, db);
+      .executeTakeFirst();
+    if (reopened.numUpdatedRows === 0n) {
+      throw new ToolCallRetryConflictError(
+        'A turn is running in this chat, or the message changed; try again.'
+      );
+    }
+    // The provider's own copy of the conversation will not have the new result.
+    // Written with the reopen: a failure here must not leave a message generating
+    // that nothing runs.
+    await clearProviderCursor(input.chatId, trx);
+  });
+  publishChatListInvalidation(input.userId);
 
   return {
     chat,
@@ -318,7 +325,8 @@ async function resolveRuntime(
 /**
  * Runs the reserved call and settles the message. Emits `assistant_message_id`,
  * the call's lifecycle and result events, then `done` or `error`. The message
- * is settled before the last event, on every path including an abort.
+ * is settled before the last event, on every path including an abort, and every
+ * tab of the user is told.
  */
 export async function* runToolCallRetry(
   reserved: ReservedToolCallRetry,
@@ -408,6 +416,7 @@ export async function* runToolCallRetry(
       return;
     }
   } finally {
+    publishChatListInvalidation(reserved.userId);
     publishGitTurnCompletionInvalidation({
       userId: reserved.userId,
       chatId: reserved.chatId,
