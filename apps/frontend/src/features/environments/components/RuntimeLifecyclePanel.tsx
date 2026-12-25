@@ -30,6 +30,7 @@ import {
   useRuntimeSetupMutation,
   useStartRuntimeInstallMutation,
 } from '../queries';
+import { type RunKind, runKindOf } from '../run-kind';
 import { CopyLine } from './CopyLine';
 import { EntityPanel } from './EntityPanel';
 import { InstallConsole } from './InstallConsole';
@@ -63,6 +64,7 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
   const cancelInstall = useCancelRuntimeInstallMutation(environment.id);
   const setup = useRuntimeSetupMutation(environment.id);
   const [runId, setRunId] = useState<string | null>(null);
+  const [runKind, setRunKind] = useState<RunKind>('install');
   const [consentOpen, setConsentOpen] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -151,7 +153,10 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
                     setActionError(null);
                     void install
                       .mutateAsync(action)
-                      .then((result) => setRunId(result.runId))
+                      .then((result) => {
+                        setRunKind(runKindOf(action));
+                        setRunId(result.runId);
+                      })
                       .catch((error) =>
                         setActionError(resolveApiErrorMessage(error, labels.actionFailed))
                       );
@@ -218,6 +223,7 @@ export function RuntimeLifecyclePanel({ environment }: RuntimeLifecyclePanelProp
       {runId ? (
         <InstallConsole
           stream={stream}
+          kind={runKind}
           onCancel={() => {
             // The console stays until the hub confirms: a failed cancel means
             // the install is still running, and the hub refuses a second one.

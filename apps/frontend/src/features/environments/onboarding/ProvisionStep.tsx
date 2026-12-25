@@ -123,6 +123,7 @@ export function ProvisionStep({
       {runId ? (
         <InstallConsole
           stream={stream}
+          kind="install"
           onCancel={() => {
             // The hub rejects a second run for this environment while one is
             // still active, so the console must stay open — and `runId` must

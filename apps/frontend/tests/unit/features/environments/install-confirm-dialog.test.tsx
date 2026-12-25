@@ -1,7 +1,7 @@
 /**
  * InstallConfirmDialog: an uninstall step reads as removal — its own title,
- * a description naming what it deletes, and a "Remove" button — never the
- * "Run install" wording every other action keeps.
+ * a description naming what it deletes, and a "Remove" button — and an update or a
+ * version change is not called an install either.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -70,6 +70,27 @@ describe('InstallConfirmDialog', () => {
     expect(
       screen.queryByRole('button', { name: en.environments.install.runUninstall })
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['update', 'confirmUpdateTitle', 'runUpdate'],
+    ['use-version', 'confirmVersionTitle', 'runVersion'],
+  ] as const)('asks about a %s in its own words', (action, title, run) => {
+    const recipe = installRecipe({ action });
+
+    render(
+      <InstallConfirmDialog
+        preparation={{ preparationId: 'prep-1', expiresAt: null, recipe }}
+        steps={[{ recipe, input: { kind: 'none' } }]}
+        isStarting={false}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+      />
+    );
+
+    const words = en.environments.install;
+    expect(screen.getByRole('heading', { name: words[title] })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: words[run] })).toBeInTheDocument();
   });
 
   describe('Bun uninstall target resolved by the API', () => {

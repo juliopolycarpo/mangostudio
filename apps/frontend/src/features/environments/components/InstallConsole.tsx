@@ -20,9 +20,12 @@ import { ICON_MD } from '@/lib/icon-sizes';
 import { environmentsMessages } from '../environments-i18n';
 import { formatDuration } from '../format';
 import type { InstallStreamState } from '../hooks/use-install-stream';
+import type { RunKind } from '../run-kind';
 
 interface InstallConsoleProps {
   stream: InstallStreamState;
+  /** What the run does, which decides the words for its state. */
+  kind: RunKind;
   /** Which step of a prerequisite chain this run is; absent for a lone install. */
   stepLabel?: string;
   onCancel: () => void;
@@ -38,7 +41,13 @@ const STREAM_STYLES = {
   system: 'text-fg-muted italic',
 } as const;
 
-export function InstallConsole({ stream, stepLabel, onCancel, onClose }: InstallConsoleProps) {
+export function InstallConsole({
+  stream,
+  kind,
+  stepLabel,
+  onCancel,
+  onClose,
+}: InstallConsoleProps) {
   const { t } = useI18n(environmentsMessages);
   const s = t.environments.install;
   const logRef = useRef<HTMLDivElement>(null);
@@ -67,7 +76,7 @@ export function InstallConsole({ stream, stepLabel, onCancel, onClose }: Install
         <div className="flex min-w-0 items-center gap-2">
           <StatusIcon phase={stream.phase} exitStatus={exit?.status} />
           <span className="text-sm font-medium text-fg">
-            {exit ? s.runStatus[exit.status] : s.runStatus.running}
+            {s.runStatus[kind][exit?.status ?? 'running']}
           </span>
           {stepLabel && (
             <span className="truncate text-xs text-fg-muted" data-testid="install-step-label">
@@ -85,7 +94,7 @@ export function InstallConsole({ stream, stepLabel, onCancel, onClose }: Install
           </label>
           {isRunning ? (
             <Button variant="subtle" size="sm" onClick={onCancel}>
-              {s.cancelRun}
+              {s.cancelRun[kind]}
             </Button>
           ) : (
             <Button variant="subtle" size="sm" onClick={onClose}>

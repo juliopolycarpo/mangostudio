@@ -162,7 +162,7 @@ describe('a running install chain', () => {
     await finishStep(server, CLAUDE_RECIPE.id);
 
     expect(screen.getByTestId('install-console').textContent).toContain(
-      en.environments.install.runStatus.succeeded
+      en.environments.install.runStatus.install.succeeded
     );
   });
 
