@@ -213,7 +213,8 @@ interface UseChatContextControlsParams {
   readonly chatId: string | null;
   readonly contextInfo?: ContextInfo | null;
   readonly contextSettings: ContextSettings;
-  readonly isContextActionPending: boolean;
+  /** Holds the automatic action; it runs once this clears. */
+  readonly isContextActionBlocked: boolean;
   readonly onCompactCurrentChat: () => Promise<void>;
   readonly onStartSummarizedChat: () => Promise<void>;
 }
@@ -222,7 +223,7 @@ export function useChatContextControls({
   chatId,
   contextInfo,
   contextSettings,
-  isContextActionPending,
+  isContextActionBlocked,
   onCompactCurrentChat,
   onStartSummarizedChat,
 }: UseChatContextControlsParams) {
@@ -245,6 +246,9 @@ export function useChatContextControls({
   const isAutoBehavior =
     contextSettings.compactionBehavior === 'auto_compact_current_chat' ||
     contextSettings.compactionBehavior === 'continue_with_summary_new_chat';
+  // A summary that alone fills the context would be summarized again without end.
+  const isAutoActionDue =
+    isAutoBehavior && hasContextWarning && warningKey !== null && contextInfo.mode !== 'compacted';
   const requiresDecision =
     hasContextWarning &&
     contextSettings.compactionBehavior === 'ask' &&
@@ -275,7 +279,7 @@ export function useChatContextControls({
   }, [onStartSummarizedChat, t, toast]);
 
   useEffect(() => {
-    if (!isAutoBehavior || !hasContextWarning || !warningKey || isContextActionPending) return;
+    if (!isAutoActionDue || isContextActionBlocked) return;
     if (handledAutoWarningKeyRef.current === warningKey) return;
 
     handledAutoWarningKeyRef.current = warningKey;
@@ -284,9 +288,8 @@ export function useChatContextControls({
       : handleSummarizedChatClick());
   }, [
     contextSettings.compactionBehavior,
-    isAutoBehavior,
-    hasContextWarning,
-    isContextActionPending,
+    isAutoActionDue,
+    isContextActionBlocked,
     handleCompactClick,
     handleSummarizedChatClick,
     warningKey,
@@ -296,10 +299,10 @@ export function useChatContextControls({
     requiresDecision,
     /**
      * The context warning is up and the settings answer it automatically. A
-     * caller holding the automatic action back (see `isContextActionPending`)
+     * caller holding the automatic action back (see `isContextActionBlocked`)
      * reads this to hold turns too, so none starts before the action has run.
      */
-    isAutoActionDue: hasContextWarning && warningKey !== null && isAutoBehavior,
+    isAutoActionDue,
     warningMessage,
     handleCompactClick,
     handleSummarizedChatClick,

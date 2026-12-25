@@ -5,7 +5,6 @@ import {
   compactChatUseCase,
   summarizeToNewChatUseCase,
 } from '../../../../src/modules/chats/application/context-compaction';
-import { insertCheckpointDelta } from '../../../../src/modules/messages/infrastructure/message-checkpoint-deltas';
 import { loadHistory } from '../../../../src/modules/messages/infrastructure/message-repository';
 import {
   insertTestChat,
@@ -115,10 +114,15 @@ describe('compactChatUseCase and messages sent meanwhile', () => {
       `expected the estimate to count the messages after the summary, more than ${summaryOnly} tokens`
     ).toBeGreaterThan(summaryOnly);
   });
+});
 
-  it('refuses while a turn is generating, whose answer the summary would cut off', async () => {
+describe('a chat whose turn is still generating', () => {
+  it.each([
+    { name: 'compactChatUseCase', summarize: compactChatUseCase },
+    { name: 'summarizeToNewChatUseCase', summarize: summarizeToNewChatUseCase },
+  ])('$name refuses it, whose answer the summary would cut off', async ({ summarize }) => {
     const db = getDb();
-    const modelId = `compaction-running-${Date.now()}`;
+    const modelId = `compaction-running-${crypto.randomUUID()}`;
     let summaries = 0;
     installProvider({
       providerType: 'openai-compatible',
@@ -133,59 +137,20 @@ describe('compactChatUseCase and messages sent meanwhile', () => {
     const { userId, chatId } = await seedCompactableChat(modelId);
     await insertTestMessage(chatId, { role: 'ai', text: 'The answer begins', isGenerating: true });
 
-    const outcome = await compactChatUseCase({ chatId, userId, model: modelId }, db).then(
-      () => 'compacted',
+    const outcome = await summarize({ chatId, userId, model: modelId }, db).then(
+      () => 'summarized',
       (error: unknown) => (error instanceof Error ? error.name : String(error))
     );
 
     expect(
       outcome,
-      `(compaction during a turn): expected ChatTurnRunningCompactionError | received: ${outcome}`
+      `(summary during a turn): expected ChatTurnRunningCompactionError | received: ${outcome}`
     ).toBe('ChatTurnRunningCompactionError');
     expect(summaries, 'expected no summary call').toBe(0);
-  });
-});
-
-describe('summarizeToNewChatUseCase during a generating turn', () => {
-  it('summarises the turn as its last checkpoint left it, not as its last full rewrite', async () => {
-    const db = getDb();
-    const modelId = `compaction-generating-${Date.now()}`;
-    const prompts: string[] = [];
-    installProvider({
-      providerType: 'openai-compatible',
-      generateText: (request) => {
-        prompts.push(request.prompt);
-        return Promise.resolve({ text: 'Summary.' });
-      },
-      listModels: () => Promise.resolve([]),
-      generateAgentTurnStream: refuseAgentTurn,
-      healthcheck: () => Promise.resolve(),
-    });
-    const { userId, chatId } = await seedCompactableChat(modelId);
-    // The row holds the turn's first checkpoint; the rest of the answer is in deltas.
-    const messageId = await insertTestMessage(chatId, {
-      role: 'ai',
-      text: 'The answer begins',
-      timestamp: Date.now() - 500,
-      isGenerating: true,
-      interactionMode: 'agent',
-      parts: JSON.stringify([{ type: 'text', text: 'The answer begins' }]),
-    });
-    await insertCheckpointDelta(
-      {
-        messageId,
-        seq: 1,
-        deltaJson: JSON.stringify({
-          text: ' and then keeps going to its end',
-          ops: [{ i: 0, append: ' and then keeps going to its end' }],
-        }),
-      },
-      db
-    );
-
-    await summarizeToNewChatUseCase({ chatId, userId, model: modelId }, db);
-
-    expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain('Assistant: The answer begins and then keeps going to its end');
+    const chats = await db.selectFrom('chats').select('id').where('userId', '=', userId).execute();
+    expect(
+      chats.map((chat) => chat.id),
+      'expected no new chat'
+    ).toEqual([chatId]);
   });
 });
