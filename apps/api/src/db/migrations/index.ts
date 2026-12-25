@@ -74,6 +74,7 @@ import { fileCheckpointMode } from './073_file_checkpoint_mode';
 import { accountDeletions } from './074_account_deletions';
 import { storedFileLookupIndexes } from './075_stored_file_lookup_indexes';
 import { fileCheckpointOwner } from './076_file_checkpoint_owner';
+import { forgetDefaultImageTimeout } from './077_forget_default_image_timeout';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -152,4 +153,5 @@ export const allMigrations = {
   '074_account_deletions': accountDeletions,
   '075_stored_file_lookup_indexes': storedFileLookupIndexes,
   '076_file_checkpoint_owner': fileCheckpointOwner,
+  '077_forget_default_image_timeout': forgetDefaultImageTimeout,
 };

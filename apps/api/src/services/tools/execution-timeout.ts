@@ -143,7 +143,10 @@ export function startToolTimeout(
   };
 }
 
-export function buildToolExecutionTimeoutDescriptor(): {
+/** Builds the `timeoutSeconds` setting; a tool whose work is slower names its own default and cap. */
+export function buildToolExecutionTimeoutDescriptor(
+  limits: { defaultSeconds?: number; maxSeconds?: number; description?: string } = {}
+): {
   name: typeof TOOL_EXECUTION_TIMEOUT_PARAM;
   label: string;
   description: string;
@@ -156,11 +159,12 @@ export function buildToolExecutionTimeoutDescriptor(): {
   return {
     name: TOOL_EXECUTION_TIMEOUT_PARAM,
     label: 'Timeout (seconds)',
-    description: 'Maximum time this tool may run before execution is cancelled.',
+    description:
+      limits.description ?? 'Maximum time this tool may run before execution is cancelled.',
     type: 'number',
     required: true,
-    defaultValue: TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
+    defaultValue: limits.defaultSeconds ?? TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
     min: TOOL_EXECUTION_TIMEOUT_SECONDS_MIN,
-    max: TOOL_EXECUTION_TIMEOUT_SECONDS_MAX,
+    max: limits.maxSeconds ?? TOOL_EXECUTION_TIMEOUT_SECONDS_MAX,
   };
 }

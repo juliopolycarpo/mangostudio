@@ -34,6 +34,11 @@ import {
   DELEGATE_TO_AGENT_TOOL_NAME,
   parseDelegateArgs,
 } from '../../../services/tools/builtin/delegate-to-agent';
+import {
+  GENERATE_IMAGE_TOOL_NAME,
+  type GenerateImageToolResult,
+  hasFailedImages,
+} from '../../../services/tools/builtin/generate-image';
 import { TODO_WRITE_TOOL_NAME, type TodoToolResult } from '../../../services/tools/builtin/todo';
 import {
   resolveEffectiveToolTimeoutMs,
@@ -315,6 +320,11 @@ async function executeStandardToolCall(
     if (isSubagentRunResult(result)) {
       subagentTrace = createSubagentTraceForTool(callId, result);
       isError = result.status !== 'completed';
+    }
+    // A sub-agent's image call runs here. The tool reports missing images in its result, not by
+    // throwing, because the images it did make have to reach the model too.
+    if (name === GENERATE_IMAGE_TOOL_NAME) {
+      isError = hasFailedImages(result as GenerateImageToolResult);
     }
     // Result shaping is deliberately part of the fallible execution region.
     // A malformed successful result must fail before the terminal snapshot is
