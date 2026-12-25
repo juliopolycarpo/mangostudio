@@ -1,6 +1,5 @@
 import type {
   CoreMessages,
-  DeferredNamespace,
   FeatureNamespace,
   LoadedMessages,
   Locale,
@@ -8,7 +7,6 @@ import type {
 import type { ReactNode } from 'react';
 import {
   createContext,
-  startTransition,
   use,
   useCallback,
   useEffect,
@@ -29,15 +27,13 @@ import {
   withFeatureMessages,
 } from '@/lib/locale-dictionaries';
 
-/** The namespace an argument of `useI18n` asks for: itself, or the one a feature's English messages carry. */
-type NamespaceOf<Argument> = Argument extends DeferredNamespace
-  ? Argument
-  : Argument extends AnyFeatureMessages
-    ? Extract<keyof Argument, FeatureNamespace>
-    : never;
+/** The namespace a feature's English messages carry. */
+type NamespaceOf<Feature> = Feature extends AnyFeatureMessages
+  ? Extract<keyof Feature, FeatureNamespace>
+  : never;
 
-/** What `useI18n(...namespaces)` returns: `t` holds the eager namespaces plus the ones named. */
-interface I18nContextValue<Namespaces extends DeferredNamespace | FeatureNamespace = never> {
+/** What `useI18n(...features)` returns: `t` holds the eager keys plus those of the features passed. */
+interface I18nContextValue<Namespaces extends FeatureNamespace = never> {
   t: LoadedMessages<Namespaces>;
   locale: Locale;
   setLocale: (locale: Locale) => void;
@@ -46,8 +42,6 @@ interface I18nContextValue<Namespaces extends DeferredNamespace | FeatureNamespa
 interface I18nProviderState {
   /** The dictionary on screen; its `locale` is the rendered one, not the saved preference. */
   dictionary: ResolvedDictionary;
-  /** Where the deferred namespaces of `dictionary` come from. */
-  dictionaries: LocaleDictionaryStore;
   setLocale: (locale: Locale) => void;
 }
 
@@ -97,10 +91,6 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
   useLayoutEffect(() => {
     if (renderedLocale) document.documentElement.lang = renderedLocale;
   }, [renderedLocale]);
-  // Routes preload namespaces for what is on screen, which can differ from the saved locale.
-  useLayoutEffect(() => {
-    if (active) dictionaries.show(active);
-  }, [active, dictionaries]);
 
   const changeLocale = useCallback(
     (next: Locale) => {
@@ -108,18 +98,15 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
       latestSwitch.current += 1;
       const request = latestSwitch.current;
       void dictionaries.load(next).then((resolved) => {
-        // A transition: when the screen reads a deferred namespace this locale has not
-        // loaded yet, `useI18n` suspends, and React then keeps the current text up
-        // until the namespace arrives instead of flashing the route's fallback.
-        if (request === latestSwitch.current) startTransition(() => setActive(resolved));
+        if (request === latestSwitch.current) setActive(resolved);
       });
     },
     [dictionaries]
   );
 
   const value = useMemo(
-    () => (active ? { dictionary: active, dictionaries, setLocale: changeLocale } : null),
-    [active, dictionaries, changeLocale]
+    () => (active ? { dictionary: active, setLocale: changeLocale } : null),
+    [active, changeLocale]
   );
 
   if (!value) return <StartupSpinner />;
@@ -127,45 +114,31 @@ export function I18nProvider({ children, dictionaries = localeDictionaries }: I1
 }
 
 /**
- * The active locale, its setter and the dictionary. `t` holds the eager
- * namespaces; a deferred namespace (`settings`, `onboarding`) is in `t` only
- * when named, so `useI18n().t.settings` does not type-check and
- * `useI18n('settings').t.settings` does.
+ * The active locale, its setter and the dictionary. `t` holds the eager keys. A
+ * feature namespace (`settings`, `onboarding`, `library`, `git`, …) keeps some or
+ * all of its keys out of the entry chunk; they are in `t` only when the component
+ * passes the feature's English messages, so `useI18n().t.settings` does not
+ * type-check and `useI18n(settingsMessages).t.settings` does.
  *
- * A named namespace is normally loaded already, because the route or flow that
- * reads it loads it first (`preloadNamespaces` in the route's `loader`). When
- * it is not, the component suspends until it arrives, so a caller that can
- * render before that has to sit under a Suspense boundary that says what shows
- * meanwhile. A chunk that cannot be fetched throws to the nearest error boundary.
+ * A component that imports those messages is part of the feature's lazy chunk, so
+ * the keys come with the code and nothing is fetched or awaited; another locale's
+ * dictionary already holds them.
  *
- * A feature namespace (`library`, `git`, `github`) is split: its eager keys are in
- * `t` always, and the rest arrive when the component passes the feature's English
- * messages (`useI18n(libraryMessages)`). A component that imports them is part of
- * the feature's lazy chunk, so the keys come with the code and nothing is fetched
- * or awaited; another locale's dictionary already holds them.
- *
- * Usage: `const { t } = useI18n('settings'); return <h1>{t.settings.tabs.general}</h1>;`
+ * Usage: `const { t } = useI18n(settingsMessages); return <h1>{t.settings.tabs.general}</h1>;`
  */
-export function useI18n<
-  const Requested extends readonly (DeferredNamespace | AnyFeatureMessages)[] = readonly [],
->(...requested: Requested): I18nContextValue<NamespaceOf<Requested[number]>> {
+export function useI18n<const Features extends readonly AnyFeatureMessages[] = readonly []>(
+  ...features: Features
+): I18nContextValue<NamespaceOf<Features[number]>> {
   const ctx = use(I18nContext);
   if (!ctx) throw new Error('useI18n deve ser usado dentro de I18nProvider');
-  const { dictionary, dictionaries, setLocale } = ctx;
-  const namespaces = requested.filter(
-    (name): name is DeferredNamespace => typeof name === 'string'
-  );
-  const features = requested.filter((name): name is AnyFeatureMessages => typeof name !== 'string');
-  const withNamespaces =
-    dictionaries.namespaces(dictionary, namespaces) ??
-    use(dictionaries.loadNamespaces(dictionary, namespaces));
+  const { dictionary, setLocale } = ctx;
   // Each feature's English keys are merged one at a time; every step is a
   // `withFeatureMessages` result for the keys named so far, and the last one has them all.
-  // The cast is the type this call promised: the namespaces and features it was given.
+  // The cast is the type this call promised: the features it was given.
   const t = features.reduce<CoreMessages>(
     (messages, feature) => withFeatureMessages(messages, feature),
-    withNamespaces
-  ) as LoadedMessages<NamespaceOf<Requested[number]>>;
+    dictionary.messages
+  ) as LoadedMessages<NamespaceOf<Features[number]>>;
   // Memoized so a caller can keep the whole result in a dependency list.
   return useMemo(
     () => ({ t, locale: dictionary.locale, setLocale }),

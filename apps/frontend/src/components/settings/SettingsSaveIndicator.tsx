@@ -2,6 +2,7 @@ import { Check, CircleX } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/Spinner';
 import { useAppSettingsSaveStatus } from '@/features/settings/app/use-app-settings-save-status';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils';
  * carries the state and the word repeats it, so colour is never the signal.
  */
 export function SettingsSaveIndicator() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const status = useAppSettingsSaveStatus();
 
   if (status === 'idle') return null;

@@ -12,6 +12,7 @@ import type { OnboardingStepStatus } from '@mangostudio/shared/onboarding';
 import type { ComponentProps } from 'react';
 
 import { Badge } from '@/components/ui/Badge';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 const VARIANT: Record<
@@ -26,7 +27,7 @@ const VARIANT: Record<
 };
 
 export function StepStatusChip({ status }: { readonly status: OnboardingStepStatus }) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
 
   return (
     <Badge data-status={status} variant={VARIANT[status]}>

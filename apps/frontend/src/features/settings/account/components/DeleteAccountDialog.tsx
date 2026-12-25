@@ -6,6 +6,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatList, formatMessage } from '@/lib/i18n-format';
 import { ApiError } from '@/lib/utils';
@@ -18,7 +19,7 @@ interface DeleteAccountDialogProps {
 
 /** Says what goes and what stays, and deletes the account once the password is right. */
 export function DeleteAccountDialog({ onClose }: DeleteAccountDialogProps) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.account.deletion;
   const { toast } = useToast();
   const { data: preview } = useAccountDeletionPreview();

@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -26,7 +27,7 @@ interface ChangePasswordDialogProps {
 type FieldErrors = Partial<Record<'current' | 'next' | 'repeat', string>>;
 
 export function ChangePasswordDialog({ email, onClose }: ChangePasswordDialogProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.account.changePassword;
   const { toast } = useToast();
   const change = useChangePassword();

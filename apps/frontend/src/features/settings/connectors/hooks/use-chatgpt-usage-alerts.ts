@@ -10,6 +10,7 @@ import type { Connector } from '@mangostudio/shared/connectors';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -39,7 +40,7 @@ function readStoredThreshold(): UsageAlertThreshold {
 }
 
 export function useChatGptUsageAlerts(connectors: Connector[]) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const [threshold, setThreshold] = useState<UsageAlertThreshold>(readStoredThreshold);
 

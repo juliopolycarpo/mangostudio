@@ -26,6 +26,7 @@ import { ToolAvatar } from '@/components/ui/ToolAvatar';
 import { ToolIdentityMenu } from '@/features/environments/identity/ToolIdentityMenu';
 import { useToolIdentities } from '@/features/environments/identity/use-tool-identities';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -63,7 +64,7 @@ const STATUS_PRESENTATION: Record<McpServerStatus, StatusPresentation> = {
 };
 
 export function McpServerCard({ server, onEdit, onDelete }: McpServerCardProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.mcp;
 

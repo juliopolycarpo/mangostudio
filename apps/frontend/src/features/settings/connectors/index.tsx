@@ -9,6 +9,7 @@ import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsLoadError, SettingsLoading } from '@/components/settings/SettingsStates';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
@@ -29,7 +30,7 @@ interface ConnectorsSettingsProps {
 }
 
 export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: ConnectorsSettingsProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.connectors;
 

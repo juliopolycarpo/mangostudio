@@ -13,6 +13,7 @@ import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
 import { SettingToggle } from '@/components/settings/SettingToggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
@@ -30,7 +31,7 @@ export function ToolSettingsSection({
   form,
   onChange,
 }: ToolSettingsSectionProps) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.providers;
 
   return (

@@ -1,6 +1,7 @@
 import type { ApiKeySummary } from '@mangostudio/shared/api-keys';
 
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 import { displayKeyName } from '../format';
@@ -18,7 +19,7 @@ export function RevokeApiKeyDialog({
   onConfirm,
   onCancel,
 }: RevokeApiKeyDialogProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.externalApi.revoke;
 
   return (

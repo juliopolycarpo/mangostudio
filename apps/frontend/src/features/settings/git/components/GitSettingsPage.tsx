@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useModelCatalog } from '@/hooks/use-model-catalog';
 import { ICON_SM } from '@/lib/icon-sizes';
@@ -40,7 +41,7 @@ export function GitSettingsPage({
   resetCommitMessageSystemPrompt,
   setCommitMessageMaxDiffKb,
 }: GitSettingsPageProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const labels = t.settings.git;
   const commitMessageLabels = labels.commitMessages;
   const { catalog } = useModelCatalog();

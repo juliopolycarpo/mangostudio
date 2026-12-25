@@ -9,6 +9,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -60,7 +61,7 @@ export function AddConnectorModal({
   onOAuthSuccess,
   onClose,
 }: AddConnectorModalProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const isChatGpt = form.provider === 'chatgpt';
   const chatGptOAuth = useChatGptOAuth({

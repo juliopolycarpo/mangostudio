@@ -24,6 +24,7 @@ import {
   externalAgentSelectable,
   useExternalAgents,
 } from '@/features/external-agents/useExternalAgents';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { useApp } from '@/lib/app-context';
 import { formatMessage } from '@/lib/i18n-format';
@@ -31,7 +32,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { formatTimestamp } from '../utils';
 
 export function ExternalAgentDiscoveryLog() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const app = useApp();
   // `currentEnvironmentId` is derived from the open chat, and Settings is not a
   // chat. Without a fallback the query never runs for a user with no chats — a

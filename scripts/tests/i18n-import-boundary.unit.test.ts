@@ -24,6 +24,8 @@ const FEATURE_NAMESPACE_MODULES = [
   ['en-library', 'apps/frontend/src/features/library/library-i18n.ts'],
   ['en-git', 'apps/frontend/src/features/workspace/git-i18n.ts'],
   ['en-github', 'apps/frontend/src/features/github/github-i18n.ts'],
+  ['en-settings', 'apps/frontend/src/features/settings/settings-i18n.ts'],
+  ['en-onboarding', 'apps/frontend/src/features/onboarding/onboarding-i18n.ts'],
 ] as const;
 const PLUMBING_PATHS = [
   'apps/frontend/src/hooks/use-i18n.tsx',
@@ -59,25 +61,6 @@ describe('locale dictionary Bun restriction', () => {
     const result = lintSource(path, "import '@mangostudio/shared/i18n/en';");
     expect(result.exitCode, result.output).toBe(0);
   });
-
-  it.each(['en-settings', 'en-onboarding'])(
-    'lets locale-dictionaries load the deferred %s namespace, and no other source file',
-    (name) => {
-      const specifier = `@mangostudio/shared/i18n/${name}`;
-      const allowed = lintSource(
-        'apps/frontend/src/lib/locale-dictionaries.ts',
-        `import '${specifier}';`
-      );
-      expect(allowed.exitCode, allowed.output).toBe(0);
-
-      const refused = lintSource(
-        'apps/frontend/src/features/settings/forbidden.ts',
-        `import '${specifier}';`
-      );
-      expect(refused.exitCode, refused.output).toBe(1);
-      expect(refused.output).toContain(LOCALE_MESSAGE);
-    }
-  );
 
   it.each(FEATURE_NAMESPACE_MODULES)(
     'lets only the feature module import the %s namespace',

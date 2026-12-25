@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { changedFields, rebaseDraft } from '@/lib/rebase-draft';
 import { resolveApiErrorMessage } from '@/lib/utils';
@@ -61,7 +62,7 @@ function getTranslatedToolText(descriptor: ToolSettingsDescriptor, t: LoadedMess
 }
 
 export function ToolSettingsRow({ descriptor }: ToolSettingsRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.tools;
   const { toast } = useToast();
   const queryClient = useQueryClient();

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { Spinner } from '@/components/ui/Spinner';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
@@ -150,7 +151,7 @@ function UsageHistoryChart({
  * expanded on the metrics card; the snapshot is polled in the background.
  */
 export function ChatGptUsageHistoryPanel({ connectorId }: { connectorId: string }) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.connectors;
   const historyQuery = useQuery({
     queryKey: historyQueryKey(connectorId),

@@ -1,10 +1,11 @@
-import type { Messages } from './types';
+import type { FeatureMessages } from './types';
 
 /**
- * The English `onboarding` namespace. It is not part of the eager dictionary:
- * the frontend loads it with the setup flow (see `lib/locale-dictionaries.ts`).
+ * The English `onboarding` namespace, none of which is in the eager dictionary. The
+ * lazy chunks that read it import this file, so the strings arrive with the code
+ * that renders them (see `FeatureNamespace` in `types.ts`).
  */
-export const messages: Pick<Messages, 'onboarding'> = {
+export const messages: FeatureMessages<'onboarding'> = {
   onboarding: {
     progress: 'Step {step} of {total} · {name}',
     stepList: 'Setup steps',

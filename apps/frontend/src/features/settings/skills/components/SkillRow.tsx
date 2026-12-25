@@ -12,6 +12,7 @@ import { StatusNote } from '@/components/settings/StatusNote';
 import { Badge } from '@/components/ui/Badge';
 import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
@@ -22,7 +23,7 @@ interface SkillRowProps {
 }
 
 export function SkillRow({ descriptor }: SkillRowProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.skills;
   const { mutateAsync } = useUpdateSkillSetting();

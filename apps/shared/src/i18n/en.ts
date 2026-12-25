@@ -1,11 +1,11 @@
 import type { CoreMessages } from './types';
 
 /**
- * The eager English dictionary: every namespace except the deferred ones
- * (`en-settings.ts`, `en-onboarding.ts`; see `DeferredNamespace` in `types.ts`),
- * and for `environments`, `git`, `github` and `library` only the keys listed in
- * `EagerFeatureKeys`; the rest are in `en-<namespace>.ts`, which the feature's lazy
- * chunk imports. A key that something outside that chunk reads belongs here.
+ * The eager English dictionary: every namespace, except that a feature namespace
+ * has only the keys listed in `EagerFeatureKeys` (`types.ts`), which is none for
+ * `settings` and `onboarding`. The rest are in `en-<namespace>.ts`, which the
+ * feature's lazy chunk imports. A key that something outside that chunk reads
+ * belongs here.
  */
 export const messages: CoreMessages = {
   auth: {

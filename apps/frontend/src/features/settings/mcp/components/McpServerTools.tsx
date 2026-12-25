@@ -13,6 +13,7 @@ import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
 import { ToggleSwitch } from '@/components/ui/Toggle';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import {
   useToolSettings,
   useUpdateToolSetting,
@@ -31,7 +32,7 @@ function buildToolSettingsName(serverSlug: string, toolName: string): string {
 }
 
 export function McpServerTools({ server }: McpServerToolsProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const { toast } = useToast();
   const s = t.settings.mcp;
 

@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Toggle } from '@/components/ui/Toggle';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { rebaseDraft, sameValue } from '@/lib/rebase-draft';
@@ -56,7 +57,7 @@ export function McpServerForm({
   onSubmit,
   onClose,
 }: McpServerFormProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp;
   const environments = useEnvironmentEntitiesQuery();
 

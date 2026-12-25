@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
@@ -28,7 +29,7 @@ export function ChatGptPromoChip({
   connectorId: string;
   message: string;
 }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const [dismissedMessage, setDismissedMessage] = useState(() => readDismissedMessage(connectorId));
 
   if (dismissedMessage === message) return null;

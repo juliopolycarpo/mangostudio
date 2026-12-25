@@ -8,9 +8,9 @@ import { messages as settings } from './en-settings';
 import type { Messages } from './types';
 
 /**
- * The complete English dictionary, deferred namespaces included. The frontend
- * never imports this value (it would put the deferred namespaces back in the
- * entry chunk); it exists for tests and tooling that read every key.
+ * The complete English dictionary, every feature key included. The frontend
+ * never imports this value (it would put the feature keys back in the entry
+ * chunk); it exists for tests and tooling that read every key.
  */
 export const en: Messages = {
   ...core,
@@ -31,7 +31,6 @@ export const en: Messages = {
 export { messages as ptBR } from './pt-BR';
 export type {
   CoreMessages,
-  DeferredNamespace,
   FeatureMessages,
   FeatureNamespace,
   Locale,

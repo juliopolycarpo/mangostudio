@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { formatCompactDuration } from '@/features/settings/connectors/components/ChatGptUsageMeter';
 import { connectorQueryOptions } from '@/features/settings/connectors/hooks/use-connectors';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG } from '@/lib/icon-sizes';
@@ -140,7 +141,7 @@ function UsageSummary(props: {
 }
 
 export function MetricsSettingsPage() {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const { data, error, isLoading, isFetching, refetch } = useQuery(
     observabilityMetricsQueryOptions()
   );

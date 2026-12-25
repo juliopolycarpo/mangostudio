@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useToast } from '@/components/ui/Toast';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -44,7 +45,7 @@ export function ExternalApiSettingsPage({
   settings,
   setExternalApiEnabled,
 }: ExternalApiSettingsPageProps) {
-  const { t, locale } = useI18n('settings');
+  const { t, locale } = useI18n(settingsMessages);
   const s = t.settings.externalApi;
   const { toast } = useToast();
   const { keys, isLoading, error, refetch } = useApiKeys();

@@ -14,6 +14,7 @@ import { StatusNote } from '@/components/settings/StatusNote';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_SM } from '@/lib/icon-sizes';
@@ -27,7 +28,7 @@ interface McpServerResourcesProps {
 }
 
 export function McpServerResources({ server }: McpServerResourcesProps) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const s = t.settings.mcp.resources;
 
   const resourcesQuery = useQuery(mcpServerResourcesQueryOptions(server.id));

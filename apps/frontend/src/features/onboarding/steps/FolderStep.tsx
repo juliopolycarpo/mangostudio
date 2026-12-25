@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Select } from '@/components/ui/Select';
 import { useEnvironmentEntitiesQuery } from '@/features/environments/queries';
+import { onboardingMessages } from '@/features/onboarding/onboarding-i18n';
 import { useWorkspacePathValidation } from '@/features/workspace/use-directory-listing';
 import { validationMessage, WorkdirPickerDialog } from '@/features/workspace/WorkdirPickerDialog';
 import { useI18n } from '@/hooks/use-i18n';
@@ -31,7 +32,7 @@ interface FolderStepProps {
 }
 
 export function FolderStep({ state, onChange, isSaving }: FolderStepProps) {
-  const { t } = useI18n('onboarding');
+  const { t } = useI18n(onboardingMessages);
   const s = t.onboarding.folder;
   const [isPickerOpen, setPickerOpen] = useState(false);
   const environments = useEnvironmentEntitiesQuery();

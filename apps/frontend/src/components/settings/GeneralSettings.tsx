@@ -43,6 +43,7 @@ import { Chip } from '@/components/ui/Chip';
 import { FIELD_CLASS } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { RerunSetupCard } from '@/features/onboarding/RerunSetupCard';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { WorkdirPickerDialog } from '@/features/workspace/WorkdirPickerDialog';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
@@ -119,7 +120,7 @@ export function GeneralSettings({
   setChatSidebarWidth,
   addRecentWorkdir,
 }: GeneralSettingsProps) {
-  const { t, locale, setLocale } = useI18n('settings');
+  const { t, locale, setLocale } = useI18n(settingsMessages);
   const s = t.settings.general;
   const workspace = t.workspace;
   const panelLabels: Readonly<Record<WorkspacePanelId, string>> = {
@@ -420,7 +421,7 @@ function WidthRow({
   resetLabel: string;
   onReset: () => void;
 }) {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const workspace = t.workspace;
   const isDefault = width === defaultWidth;
 

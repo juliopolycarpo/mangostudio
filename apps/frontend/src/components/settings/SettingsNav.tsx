@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { FIELD_CLASS } from '@/components/ui/Input';
 import { MicroLabel } from '@/components/ui/MicroLabel';
 import { SELECTION_BAR } from '@/components/ui/selection-bar';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useFocusReturn } from '@/hooks/use-dismissable';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
@@ -48,7 +49,7 @@ const LIST_DESKTOP = 'lg:block lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto';
  * each visit.
  */
 export function SettingsNav() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   const [open, setOpen] = useState(false);
   const listId = useId();
   const groups = settingsNavGroups(t.settings);

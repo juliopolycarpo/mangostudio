@@ -2,6 +2,7 @@ import { createLazyFileRoute, Outlet } from '@tanstack/react-router';
 
 import { SettingsNav } from '@/components/settings/SettingsNav';
 import { useSettingsRealtimeInvalidation } from '@/features/settings/hooks/use-settings-realtime';
+import { settingsMessages } from '@/features/settings/settings-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 
 export const Route = createLazyFileRoute('/_authenticated/settings')({
@@ -9,7 +10,7 @@ export const Route = createLazyFileRoute('/_authenticated/settings')({
 });
 
 function SettingsLayout() {
-  const { t } = useI18n('settings');
+  const { t } = useI18n(settingsMessages);
   useSettingsRealtimeInvalidation();
 
   return (
