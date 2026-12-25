@@ -93,7 +93,7 @@ source of truth and refresh relevant queries after `subscribed` (and after
 
 | Topic          | Authorization                    | Optional scopes                                                         |
 | -------------- | -------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Any authenticated cookie session | `app`, `provider`, `tool`, `tool-identity`                              |
+| `settings`     | Any authenticated cookie session | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
 | `environments` | Any authenticated cookie session | None                                                                    |
 | `activity`     | Any authenticated cookie session | None                                                                    |
 | `chats`        | Any authenticated cookie session | None                                                                    |

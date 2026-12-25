@@ -98,7 +98,7 @@ HTTP como fonte da verdade e atualizar as queries relevantes depois de
 
 | Tópico         | Autorização                            | Escopos opcionais                                                       |
 | -------------- | -------------------------------------- | ----------------------------------------------------------------------- |
-| `settings`     | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `tool-identity`                              |
+| `settings`     | Qualquer sessão autenticada por cookie | `app`, `provider`, `tool`, `agent`, `mcp`, `tool-identity`              |
 | `environments` | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
 | `activity`     | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
 | `chats`        | Qualquer sessão autenticada por cookie | Nenhum                                                                  |
