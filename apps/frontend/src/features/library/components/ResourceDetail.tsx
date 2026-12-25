@@ -39,6 +39,7 @@ import { ContentGroupList } from './ContentGroupList';
 import { CoverageList } from './CoverageList';
 import { InlineNote } from './InlineNote';
 import { InstanceDiff } from './InstanceDiff';
+import { KeptDifferentNotice } from './KeptDifferentNotice';
 import { LibraryPageState } from './LibraryPageState';
 import { PropagationWizard } from './PropagationWizard';
 import { RemovalWizard } from './RemovalWizard';
@@ -193,7 +194,9 @@ export function ResourceDetail({
             <h2 className="font-semibold text-base text-fg">{resource.ref.slug}</h2>
             <p className="flex flex-wrap items-center gap-2 text-fg-muted text-sm">
               {l.kinds[resource.ref.kind]}
-              <Badge variant={DIVERGENCE_BADGE[resource.divergence]}>
+              <Badge
+                variant={resource.keptDifferent ? 'neutral' : DIVERGENCE_BADGE[resource.divergence]}
+              >
                 {l.divergence[resource.divergence]}
               </Badge>
             </p>
@@ -219,6 +222,7 @@ export function ResourceDetail({
         </header>
       </div>
 
+      {resource.keptDifferent && <KeptDifferentNotice resourceKey={resource.key} />}
       {resource.divergence === 'not-comparable' && (
         <Callout tone="neutral" data-testid="not-comparable">
           {l.detail.notComparable}

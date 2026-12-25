@@ -342,6 +342,7 @@ function buildPreviewEntry(
   const mixedDirectoryHashDomains = usesDirectoryHash && sourceDomains.size > 1;
   const sourceScanIncomplete = perEnvironment.some(
     ({ snapshot, resource }) =>
+      snapshot.blockedReason === 'environment-offline' ||
       hasFailedLocationForKind(snapshot, ref.kind) ||
       (resource !== undefined && findUnverifiedLibraryCopy(resource))
   );

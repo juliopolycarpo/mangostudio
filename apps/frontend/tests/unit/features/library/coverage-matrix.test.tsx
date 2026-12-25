@@ -235,6 +235,30 @@ describe('CoverageMatrix', () => {
     expect(cellFor('skill:divergent', 'cursor')).toHaveAttribute('data-state', 'divergent');
   });
 
+  it.each([
+    { decision: 'none', kept: false, state: 'divergent' },
+    { decision: 'keep them different', kept: true, state: 'kept-different' },
+  ] as const)('shows copies that differ as $state after the decision: $decision', async (row) => {
+    await renderMatrix([
+      resource({
+        instances: [
+          instance({ locationId: 'agents-skills', contentHash: 'a3f9c1' }),
+          instance({ locationId: 'claude-skills', contentHash: '7c21e8' }),
+        ],
+        coverage: fullCoverage({
+          mangostudio: { state: 'present', effectiveLocationId: 'agents-skills' },
+          claude: { state: 'present', effectiveLocationId: 'claude-skills' },
+        }),
+        divergence: 'divergent',
+        ...(row.kept && { keptDifferent: true as const }),
+      }),
+    ]);
+
+    const cell = cellFor('skill:gh', 'claude');
+    expect(cell).toHaveAttribute('data-state', row.state);
+    expect(cell).toHaveTextContent(en.library.cellStateShort[row.state]);
+  });
+
   it('shows the tooltip facts on a present cell', async () => {
     await renderMatrix([
       resource({
@@ -274,7 +298,14 @@ describe('CoverageMatrix', () => {
 
     // The words the cells print themselves: the key is only drawn where the cells
     // are glyphs alone, and the full sentence for each state is its tooltip.
-    for (const state of ['present', 'absent', 'shadowed', 'divergent', 'only-here'] as const) {
+    for (const state of [
+      'present',
+      'absent',
+      'shadowed',
+      'divergent',
+      'kept-different',
+      'only-here',
+    ] as const) {
       expect(screen.getByText(en.library.cellStateShort[state])).toBeInTheDocument();
     }
   });

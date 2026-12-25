@@ -37,6 +37,7 @@ export type CoverageCellState =
   | 'absent'
   | 'shadowed'
   | 'divergent'
+  | 'kept-different'
   | 'only-here'
   | 'incomparable'
   | 'scan-incomplete';
@@ -152,14 +153,15 @@ export function coverageCell(resource: LibraryResource, coverage: LibraryCoverag
       .map((locationId) => instanceAt(resource, locationId)?.contentHash)
       .filter((hash): hash is string => hash !== undefined)
   );
+  const differs = resource.keptDifferent ? 'kept-different' : 'divergent';
   // This target reads two locations that hold different bytes: which one wins is
   // a precedence rule the user probably does not have in mind.
-  if (localHashes.size > 1) return { ...base, state: 'divergent' };
+  if (localHashes.size > 1) return { ...base, state: differs };
 
   if (resource.contentGroups.length > 1 && effective?.contentHash !== undefined) {
     const majority = majorityContentHash(resource.contentGroups);
     if (majority === null || effective.contentHash !== majority) {
-      return { ...base, state: 'divergent' };
+      return { ...base, state: differs };
     }
   }
 
@@ -307,7 +309,8 @@ export function propagationCandidateLocationIds(
   return locations.filter((location) => location.kind === kind).map((location) => location.id);
 }
 
-export type LibraryShowFilter = 'all' | 'divergent' | 'single-location' | 'shadowed';
+export type LibraryShowFilter =
+  'all' | 'divergent' | 'kept-different' | 'single-location' | 'shadowed';
 export type LibrarySort = 'name' | 'divergence' | 'coverage' | 'modified';
 
 export interface LibraryFilters {
@@ -328,10 +331,21 @@ export const DEFAULT_LIBRARY_FILTERS: LibraryFilters = {
   groupByLocation: false,
 };
 
+/**
+ * Whether the copies differ and the user has not decided that they should.
+ *
+ * // Usage: resources.filter(isFlaggedDivergent).length
+ */
+export function isFlaggedDivergent(resource: LibraryResource): boolean {
+  return resource.divergence === 'divergent' && !resource.keptDifferent;
+}
+
 function matchesShowFilter(resource: LibraryResource, show: LibraryShowFilter): boolean {
   switch (show) {
     case 'divergent':
-      return resource.divergence === 'divergent';
+      return isFlaggedDivergent(resource);
+    case 'kept-different':
+      return resource.keptDifferent === true;
     case 'single-location':
       return (
         resource.instances.length === 1 &&
@@ -378,6 +392,11 @@ const DIVERGENCE_RANK: Readonly<Record<LibraryResource['divergence'], number>> =
   'not-comparable': 4,
 };
 
+/** Copies kept different are settled, so they sort with the ones that match. */
+function divergenceRank(resource: LibraryResource): number {
+  return DIVERGENCE_RANK[resource.keptDifferent ? 'uniform' : resource.divergence];
+}
+
 export function sortResources(
   resources: readonly LibraryResource[],
   sort: LibrarySort
@@ -388,10 +407,7 @@ export function sortResources(
   return [...resources].sort((left, right) => {
     switch (sort) {
       case 'divergence':
-        return (
-          DIVERGENCE_RANK[left.divergence] - DIVERGENCE_RANK[right.divergence] ||
-          byName(left, right)
-        );
+        return divergenceRank(left) - divergenceRank(right) || byName(left, right);
       case 'coverage':
         return presentTargetCount(left) - presentTargetCount(right) || byName(left, right);
       case 'modified':

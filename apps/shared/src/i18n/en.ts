@@ -932,18 +932,8 @@ export const messages: CoreMessages = {
       setting: 'Setting',
       hook: 'Hook',
     },
-    // What a matrix cell prints beside its glyph, and what the legend prints for
-    // the glyphs where a cell is a glyph alone. The column is a fraction of the
-    // table, so the sentence-length `cellState` would not fit; that one stays on
-    // the accessible name, and `cellHint` is the sentence behind the tooltips.
     cellStateShort: {
       'scan-incomplete': 'Scan incomplete',
-      present: 'Present',
-      absent: 'Absent',
-      shadowed: 'Shadowed',
-      divergent: 'Differs',
-      'only-here': 'Only here',
-      incomparable: 'Cannot compare',
     },
   },
 

@@ -3,9 +3,10 @@
  *
  * Sometimes Cursor's copy of a skill genuinely ought to diverge from Claude's,
  * and a matrix that keeps flagging it trains people to ignore the flag. An
- * acknowledgement silences one specific divergence — it is keyed by the exact
- * set of content hashes accepted, so editing any copy retires it and the
- * resource starts reporting divergent again.
+ * acknowledgement silences one specific divergence: it lists the versions the
+ * user accepted, on every machine the wizard read. It holds for any copies made
+ * up of those versions, so looking at one machine alone still honours it, and a
+ * copy with any other content makes the resource report divergent again.
  */
 
 import {
@@ -25,6 +26,7 @@ import { computeHash } from '../../../utils/hash';
 import { LibraryRequestError } from '../domain/library-request-error';
 import {
   createDivergenceAckRepository,
+  type DivergenceAckRecord,
   type DivergenceAckRepository,
 } from '../infrastructure/divergence-ack-repository';
 import { discoverLibraryResources } from './library-discovery';
@@ -295,6 +297,11 @@ export interface AcknowledgedKeysOptions {
   readonly complete?: boolean;
 }
 
+function acceptsAll(record: DivergenceAckRecord, contentHashes: readonly string[]): boolean {
+  const accepted = new Set(record.contentHashes);
+  return contentHashes.every((hash) => accepted.has(hash));
+}
+
 /**
  * Which of these resources the user has already accepted as divergent, dropping
  * acknowledgements whose content has moved on. Pruning here rather than on a
@@ -302,7 +309,9 @@ export interface AcknowledgedKeysOptions {
  * a background job that could lag behind the next scan.
  *
  * `resources` may hold several entries per key, one per machine scanned; they
- * are compared as one merged set of versions.
+ * are compared as one merged set of versions. Only a version the user never
+ * accepted retires a row: a missing one may be on a machine this caller did not
+ * ask about.
  *
  * @example
  * const kept = await acknowledgedResourceKeys(userId, [onLocal, onRemote]);
@@ -322,17 +331,46 @@ export async function acknowledgedResourceKeys(
   const current = new Set<string>();
   const expired: string[] = [];
   for (const record of records) {
-    const hashes = hashesByKey.get(record.resourceKey);
-    if (!hashes || record.divergenceKey !== divergenceKeyFor(hashes)) {
+    const hashes = hashesByKey.get(record.resourceKey) ?? [];
+    if (!acceptsAll(record, hashes)) {
       expired.push(record.resourceKey);
       continue;
     }
     // A match over an incomplete scan proves nothing: the machine that could
     // not answer may hold a version the user never accepted.
-    if (complete) current.add(record.resourceKey);
+    if (complete && hashes.length > 1) current.add(record.resourceKey);
   }
   if (complete) await deps.repository.remove(userId, profileId, expired);
   return current;
+}
+
+/**
+ * Marks the divergent resources of one machine's scan that the user decided to
+ * keep different. Reads only: a page view never retires an acknowledgement.
+ *
+ * @example
+ * const resources = await markKeptDifferent(userId, scan.resources);
+ */
+export async function markKeptDifferent(
+  userId: string,
+  resources: readonly LibraryResource[],
+  overrides: Partial<DivergenceAckDeps> = {}
+): Promise<LibraryResource[]> {
+  const divergent = resources.filter(({ divergence }) => divergence === 'divergent');
+  if (divergent.length === 0) return [...resources];
+  const deps = resolveDeps(overrides);
+  const hashesByKey = readableHashesByKey(divergent);
+  const records = await deps.repository.listFor(userId, resolveActiveProfileId({ userId }), [
+    ...hashesByKey.keys(),
+  ]);
+  const kept = new Set(
+    records
+      .filter((record) => acceptsAll(record, hashesByKey.get(record.resourceKey) ?? []))
+      .map(({ resourceKey }) => resourceKey)
+  );
+  return resources.map((resource) =>
+    kept.has(resource.key) ? { ...resource, keptDifferent: true as const } : resource
+  );
 }
 
 function normalizeHashes(contentHashes: readonly string[]): string[] {

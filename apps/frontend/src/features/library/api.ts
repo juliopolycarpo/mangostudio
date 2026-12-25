@@ -1,6 +1,6 @@
 /**
- * Library mutations: rescan, the propagation preview/apply/undo triple, and
- * divergence acknowledgements.
+ * Library mutations: rescan, the propagation preview/apply/undo triple, removal,
+ * and taking back a "keep them different". The wizard's apply records that choice.
  *
  * A 409 from apply is not a bug to swallow — it means the disk moved between
  * the preview and the button, which is exactly the case the state hash exists
@@ -56,6 +56,11 @@ export function rescanLibrary(force: boolean, environmentId?: string): Promise<L
       },
     })
   );
+}
+
+/** Withdraws "keep them different" for a resource, on every machine. */
+export async function forgetKeptDifferent(resourceKey: string): Promise<void> {
+  await unwrapApi(client.api.library.divergence.acks({ key: resourceKey }).delete());
 }
 
 export function previewPropagation(

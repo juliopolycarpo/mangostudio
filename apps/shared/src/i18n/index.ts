@@ -25,7 +25,11 @@ export const en: Messages = {
   },
   git: { ...core.git, ...git.git },
   github: { ...core.github, ...github.github },
-  library: { ...core.library, ...library.library },
+  library: {
+    ...core.library,
+    ...library.library,
+    cellStateShort: { ...core.library.cellStateShort, ...library.library.cellStateShort },
+  },
 };
 export { messages as ptBR } from './pt-BR';
 export type {

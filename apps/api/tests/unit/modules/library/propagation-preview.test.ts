@@ -710,6 +710,17 @@ describe('previewLibraryPropagation across machines', () => {
     expect(seen).toEqual([{ complete: false }]);
   });
 
+  it('reports the sources as incomplete while a machine in scope is offline', async () => {
+    const answer = await preview(['skill:gh'], ['mango-skills'], {
+      resources: [ghOnLocal],
+      environmentIds: ['local', 'ssh-box'],
+      environments: { 'ssh-box': { blockedReason: 'environment-offline' } },
+    });
+
+    // An apply refuses to keep a divergence it cannot see in full, so the wizard must know first.
+    expect(answer.entries[0]?.sourceScanIncomplete).toBe(true);
+  });
+
   it('marks the acknowledgement lookup incomplete when a location failed to scan', async () => {
     const seen: (AcknowledgedKeysOptions | undefined)[] = [];
     await preview(['skill:gh'], ['mango-skills'], {

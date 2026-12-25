@@ -346,6 +346,7 @@ const LEGEND_ORDER: readonly CoverageCellState[] = [
   'absent',
   'shadowed',
   'divergent',
+  'kept-different',
   'incomparable',
   'scan-incomplete',
   'only-here',
