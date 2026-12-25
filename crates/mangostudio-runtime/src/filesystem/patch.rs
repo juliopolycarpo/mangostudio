@@ -8,6 +8,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
+use super::text::follows_crlf;
+
 /// A context-anchored update hunk.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(super) struct V4aUpdateHunk {
@@ -16,7 +18,9 @@ pub(super) struct V4aUpdateHunk {
     pub lines: Vec<V4aHunkLine>,
 }
 
-/// A line in an update hunk, retaining the payload line ending supplied by the patch.
+/// A line in an update hunk, with the line ending the patch has.
+///
+/// [`apply_update_hunks`] decides whether an added line keeps that ending.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(super) struct V4aHunkLine {
     #[serde(rename = "type")]
@@ -75,6 +79,9 @@ pub(super) struct AppliedUpdate {
 }
 
 /// Applies ordered hunks to UTF-8 `source` using exact, then trailing-whitespace-tolerant matching.
+///
+/// Added lines end in CRLF when [`follows_crlf`] says so, and otherwise as the
+/// patch has them. Lines of the source keep their endings.
 pub(super) fn apply_update_hunks(
     source: &str,
     hunks: &[V4aUpdateHunk],
@@ -82,9 +89,10 @@ pub(super) fn apply_update_hunks(
 ) -> Result<AppliedUpdate, V4aHunkApplyError> {
     let original = split_lines(source);
     let mut lines = original.clone();
+    let follows_crlf = hunks_follow_crlf(source, hunks);
     for (index, hunk) in hunks.iter().enumerate() {
         let location = locate_hunk(&lines, hunk, input_path, index + 1)?;
-        lines = apply_hunk_at(&lines, hunk, location);
+        lines = apply_hunk_at(&lines, hunk, location, follows_crlf);
     }
     terminate_followed_lines(&mut lines, &original);
     let content = lines
@@ -279,14 +287,34 @@ fn lines_equal(left: &str, right: &str, ignore_trailing_whitespace: bool) -> boo
     }
 }
 
-fn apply_hunk_at(source: &[TextLine], hunk: &V4aUpdateHunk, location: usize) -> Vec<TextLine> {
+/// [`follows_crlf`] for a patch, whose hunk lines hold their endings apart.
+fn hunks_follow_crlf(source: &str, hunks: &[V4aUpdateHunk]) -> bool {
+    let call = hunks.iter().flat_map(|hunk| {
+        let lines = hunk
+            .lines
+            .iter()
+            .flat_map(|line| [line.content.as_str(), line.ending.as_str()]);
+        hunk.marker.as_deref().into_iter().chain(lines)
+    });
+    follows_crlf(source.as_bytes(), call)
+}
+
+fn apply_hunk_at(
+    source: &[TextLine],
+    hunk: &V4aUpdateHunk,
+    location: usize,
+    follows_crlf: bool,
+) -> Vec<TextLine> {
     let mut replacement = Vec::new();
     let mut cursor = location;
     for line in &hunk.lines {
         match line.kind {
             V4aHunkLineKind::Add => replacement.push(TextLine {
                 content: line.content.clone(),
-                ending: line.ending,
+                ending: match line.ending {
+                    LineEnding::Lf if follows_crlf => LineEnding::Crlf,
+                    ending => ending,
+                },
             }),
             V4aHunkLineKind::Context => {
                 replacement.push(source[cursor].clone());
@@ -360,11 +388,38 @@ mod tests {
     }
 
     #[test]
+    fn added_lines_follow_a_crlf_file_unless_the_patch_has_a_carriage_return() {
+        for (source, patches, expected) in [
+            (
+                "a\r\nb\r\nc\r\n",
+                &["-b\n+B\n+B2\n", "-c\n+C\n"][..],
+                "a\r\nB\r\nB2\r\nC\r\n",
+            ),
+            ("a\r\nb\r\n", &["@@ a\n-b\n+B\n"], "a\r\nB\r\n"),
+            // Endings the patch spells out, in any hunk of the file.
+            ("a\r\nb\r\n", &["-a\n+A\n", "-b\r\n+B\r\n"], "A\nB\r\n"),
+            // A file without one style.
+            ("a\r\nb\n", &["-a\n+A\n"], "A\nb\n"),
+            ("a\nb\n", &["-a\n+A\n"], "A\nb\n"),
+        ] {
+            let hunks: Vec<_> = patches
+                .iter()
+                .map(|patch| update_operation(patch))
+                .collect();
+            let applied = apply_update_hunks(source, &hunks, "x").unwrap();
+            assert_eq!(
+                applied.content, expected,
+                "source {source:?}, patches {patches:?}"
+            );
+        }
+    }
+
+    #[test]
     fn an_unterminated_last_line_gets_a_line_ending_when_a_line_follows_it() {
         for (source, patches, expected) in [
             ("a\nb", &[" b\n+c\n"][..], "a\nb\nc\n"),
-            // The source line keeps its file's line-ending style.
-            ("a\r\nb", &[" b\n+c\n"], "a\r\nb\r\nc\n"),
+            // Both lines take the file's line-ending style.
+            ("a\r\nb", &[" b\n+c\n"], "a\r\nb\r\nc\r\n"),
             // A one-line file has no style of its own: the added line supplies it.
             ("b", &[" b\r\n+c\r\n"], "b\r\nc\r\n"),
             ("b", &[" b\n+c"], "b\nc"),

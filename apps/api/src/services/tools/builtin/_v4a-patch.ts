@@ -1,9 +1,10 @@
 /**
  * Pure parser for the V4A context-patch format used by apply_patch.
  *
- * Parsing deliberately performs no filesystem access. It preserves payload
- * line endings so callers can apply LF or CRLF patches without normalizing the
- * text the model supplied.
+ * Parsing deliberately performs no filesystem access. It keeps the line endings
+ * the model supplied, because only the runtime sees the file: there, a patch
+ * without carriage returns takes the endings of a file that uses only CRLF, and
+ * any other patch is applied with the endings it has.
  */
 
 const BEGIN_PATCH = '*** Begin Patch';

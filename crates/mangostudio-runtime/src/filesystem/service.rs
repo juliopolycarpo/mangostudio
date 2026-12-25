@@ -510,16 +510,23 @@ impl Service {
         let (mutation, path) = (params.mutation.clone(), params.resolved_path.clone());
         self.rewrite_file("fs.edit-file", mutation, path, response, cancel, move |observed| {
             let replace_all = params.replace_all.unwrap_or(false);
-            let count = edit_match_count(observed, params.old_string.as_bytes(), replace_all);
+            // Converted before matching, not after a miss: a one-line oldString
+            // matches as it is while a longer newString still needs the endings.
+            let (old_string, new_string) = if text::follows_crlf(observed, [params.old_string.as_str(), params.new_string.as_str()]) {
+                (params.old_string.replace('\n', "\r\n"), params.new_string.replace('\n', "\r\n"))
+            } else {
+                (params.old_string, params.new_string)
+            };
+            let count = edit_match_count(observed, old_string.as_bytes(), replace_all);
             if count == 0 { return Err(tool_argument(format!("The text to replace was not found in \"{}\". Re-read the file — it may have changed, or adjust oldString to match exactly (including whitespace).", params.input_path))); }
             if count > 1 && !replace_all { return Err(ambiguous_edit_error(count)); }
             let replacement_count = if replace_all { count } else { 1 };
-            let projected_bytes = if params.new_string.len() >= params.old_string.len() {
-                params.new_string.len().checked_sub(params.old_string.len())
+            let projected_bytes = if new_string.len() >= old_string.len() {
+                new_string.len().checked_sub(old_string.len())
                     .and_then(|growth| growth.checked_mul(replacement_count))
                     .and_then(|growth| observed.len().checked_add(growth))
             } else {
-                params.old_string.len().checked_sub(params.new_string.len())
+                old_string.len().checked_sub(new_string.len())
                     .and_then(|shrinkage| shrinkage.checked_mul(replacement_count))
                     .and_then(|shrinkage| observed.len().checked_sub(shrinkage))
             };
@@ -527,12 +534,12 @@ impl Service {
                 let received = projected_bytes.map_or_else(|| "an overflowing byte length".to_owned(), |size| format!("{size} bytes"));
                 return Err(tool_argument(format!("Cannot edit \"{}\": the replacement would produce {received}; expected at most {READ_MAX_BYTES} bytes so the result remains readable by fs.read-file.", params.input_path)));
             };
-            let (updated, replaced, first) = text::replace_matches(observed, params.old_string.as_bytes(), params.new_string.as_bytes(), replace_all);
+            let (updated, replaced, first) = text::replace_matches(observed, old_string.as_bytes(), new_string.as_bytes(), replace_all);
             debug_assert_eq!(updated.len(), projected_bytes);
             debug_assert_eq!(replaced, replacement_count);
             if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": newString contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
             let line_breaks = |text: &str| text.bytes().filter(|byte| *byte == b'\n').count();
-            let changed_lines = line_breaks(&params.old_string) != line_breaks(&params.new_string);
+            let changed_lines = line_breaks(&old_string) != line_breaks(&new_string);
             Ok(FileRewrite {
                 updated,
                 result: json!({"path":params.input_path,"replacements":replaced,"firstChangedLine":first}),
@@ -555,7 +562,7 @@ impl Service {
             lock(&state.ledger).assert_line_numbers(&params.mutation.chat_id, &params.resolved_path, params.end_line as u64)?;
             let total = text::total_lines(observed);
             let (start, end) = validated_range(&params, total)?;
-            let updated = text::replace_range(observed,start,end,params.content.as_bytes());
+            let updated = text::replace_range(observed,start,end,&params.content);
             if text::looks_binary(&updated) { return Err(tool_argument(format!("Refusing to edit \"{}\": content contains a NUL byte, which would make the file unreadable by read_file and leave it unrecoverable by the file tools.",params.input_path))); }
             let replaced = end-start+1;
             Ok(FileRewrite {
@@ -1675,6 +1682,76 @@ mod tests {
         assert!(!to.exists());
         assert_eq!(deleted["mutations"][0]["afterHash"], "absent");
         assert_eq!(service.state.locks.active_paths(), 0);
+    }
+
+    #[tokio::test]
+    async fn edit_follows_a_crlf_file_unless_the_call_has_a_carriage_return() {
+        let (home, service) = fixture();
+        let path = home.join("file");
+        let source = "a() {\r\n  one;\r\n}\r\n";
+        for (source, old, new, expected) in [
+            // The edited lines match although the call has plain line feeds.
+            (
+                source,
+                "a() {\n  one;",
+                "b() {\n  two;",
+                Some("b() {\r\n  two;\r\n}\r\n"),
+            ),
+            // A one-line match whose replacement has more lines.
+            (
+                source,
+                "one;",
+                "one;\n  two;",
+                Some("a() {\r\n  one;\r\n  two;\r\n}\r\n"),
+            ),
+            // No carriage return is left behind when the match starts at a break.
+            (source, "\n  one;", "", Some("a() {\r\n}\r\n")),
+            // Endings the call spells out, in either text.
+            (
+                source,
+                "{\r\n  one;",
+                "{\n  two;",
+                Some("a() {\n  two;\r\n}\r\n"),
+            ),
+            (source, "{\n  one;", "{\r\n  two;", None),
+            // A file without one style.
+            ("a\r\nb\nc\n", "a\nb", "A\nB", None),
+            ("a\r\nb\nc\n", "b\nc", "B\nC", Some("a\r\nB\nC\n")),
+        ] {
+            std::fs::write(&path, source).unwrap();
+            let cancel = CancellationToken::new();
+            Arc::clone(&service)
+                .read(
+                    read_params(&path),
+                    ResponseBudget::unbounded(),
+                    cancel.clone(),
+                )
+                .await
+                .unwrap();
+            let outcome = Arc::clone(&service)
+                .edit(
+                    decode(json!({"chatId":"chat","inputPath":"file","resolvedPath":path,"oldString":old,"newString":new,"captureSnapshot":false})),
+                    ResponseBudget::unbounded(),
+                    cancel,
+                )
+                .await;
+            let case = format!("source {source:?}, oldString {old:?}, newString {new:?}");
+            match expected {
+                Some(_) => assert!(outcome.is_ok(), "{case}: {outcome:?}"),
+                None => {
+                    let error = outcome.expect_err(&case);
+                    assert!(
+                        error.message.contains("was not found"),
+                        "{case}: expected a not-found refusal, received {error:?}"
+                    );
+                }
+            }
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                expected.unwrap_or(source),
+                "{case}"
+            );
+        }
     }
 
     #[tokio::test]

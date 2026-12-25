@@ -28,7 +28,9 @@ const definition = {
   name: EDIT_FILE_TOOL_NAME,
   description:
     'Replaces exact text in an existing text file. The file must be read completely with ' +
-    'read_file first. oldString must match exactly, including whitespace and line endings. ' +
+    'read_file first. oldString must match exactly, including whitespace. ' +
+    'Plain line breaks also match in a file whose lines all end in CRLF, and are saved as CRLF; ' +
+    'if such a call is refused, send \\r\\n. ' +
     'It must occur at least once and be unique by default; set replaceAll to true to replace ' +
     'every non-overlapping occurrence.',
   parameters: {
@@ -40,7 +42,7 @@ const definition = {
       },
       oldString: {
         type: 'string',
-        description: 'Exact text to replace, including whitespace and line endings.',
+        description: 'Exact text to replace, including whitespace.',
       },
       newString: {
         type: 'string',

@@ -138,32 +138,61 @@ pub(super) fn replace_matches(
     (output, count, first_line)
 }
 
+/// Whether text from a tool call takes the CRLF endings of the file it edits.
+///
+/// It does when every line break in `source` is CRLF and no text of the call
+/// has a carriage return: models write plain line feeds whatever the file has.
+/// A mixed file gives no style to follow, and a carriage return in the call
+/// means the caller chose the endings itself.
+///
+/// # Example
+///
+/// ```ignore
+/// assert!(follows_crlf(b"a\r\nb\r\n", ["a\nb"]));
+/// assert!(!follows_crlf(b"a\r\nb\n", ["a\nb"]));
+/// ```
+pub(super) fn follows_crlf<'a>(source: &[u8], call: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut breaks = source
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(index, _)| index > 0 && source[index - 1] == b'\r')
+        .peekable();
+    breaks.peek().is_some()
+        && breaks.all(|is_crlf| is_crlf)
+        && call.into_iter().all(|text| !text.contains('\r'))
+}
+
 /// Splices an inclusive line range, preserving the original final newline.
-pub(super) fn replace_range(
-    source: &[u8],
-    start: usize,
-    end: usize,
-    replacement: &[u8],
-) -> Vec<u8> {
-    let source_lines = split_lines(source);
-    let replacements = split_lines(replacement);
+///
+/// The new lines end in CRLF when [`follows_crlf`] says so, and otherwise as
+/// `replacement` has them. Kept lines never change.
+pub(super) fn replace_range(source: &[u8], start: usize, end: usize, replacement: &str) -> Vec<u8> {
+    let ending: &[u8] = if follows_crlf(source, [replacement]) {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let source_lines = split_lines(source, ending);
+    let replacements = split_lines(replacement.as_bytes(), b"\n");
     let lines: Vec<&[u8]> = source_lines[..start - 1]
         .iter()
         .chain(replacements.iter())
         .chain(source_lines[end..].iter())
         .copied()
         .collect();
-    let mut output = lines.join(&b'\n');
+    let mut output = lines.join(ending);
     if !lines.is_empty() && source.last() == Some(&b'\n') {
-        output.push(b'\n');
+        output.extend_from_slice(ending);
     }
     output
 }
 
-fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
+/// Lines of `bytes` without `ending`, which every line break must end with.
+fn split_lines<'a>(bytes: &'a [u8], ending: &[u8]) -> Vec<&'a [u8]> {
     bytes
         .split_inclusive(|byte| *byte == b'\n')
-        .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
+        .map(|line| line.strip_suffix(ending).unwrap_or(line))
         .collect()
 }
 
@@ -247,11 +276,56 @@ mod tests {
     #[test]
     fn range_splice_preserves_raw_lines_and_final_newline() {
         assert_eq!(
-            replace_range(b"\xff\r\nb\r\nc\r\n", 2, 2, b"X"),
+            replace_range(b"\xff\r\nb\nc\r\n", 2, 2, "X"),
             b"\xff\r\nX\nc\r\n"
         );
-        assert_eq!(replace_range(b"a\nb", 2, 2, b"X\n"), b"a\nX");
-        assert_eq!(replace_range(b"a\n", 1, 1, b""), b"");
-        assert_eq!(split_lines(b"\n"), vec![b"".as_slice()]);
+        assert_eq!(replace_range(b"a\nb", 2, 2, "X\n"), b"a\nX");
+        assert_eq!(replace_range(b"a\n", 1, 1, ""), b"");
+        assert_eq!(split_lines(b"\n", b"\n"), vec![b"".as_slice()]);
+    }
+
+    #[test]
+    fn range_splice_follows_a_crlf_file_unless_the_call_has_a_carriage_return() {
+        for (source, line, replacement, expected) in [
+            ("a\r\nb\r\nc\r\n", 2, "X", "a\r\nX\r\nc\r\n"),
+            ("a\r\nb\r\nc\r\n", 2, "X\nY\n", "a\r\nX\r\nY\r\nc\r\n"),
+            ("a\r\nb\r\nc\r\n", 2, "", "a\r\nc\r\n"),
+            // The last line has no ending, and gets none.
+            ("a\r\nb", 1, "X", "X\r\nb"),
+            ("a\r\nb", 2, "X\nY", "a\r\nX\r\nY"),
+            ("a\r\nb", 2, "", "a"),
+            // Endings the call spells out, and a file without one style.
+            ("a\r\nb\r\n", 1, "X\r\nY\r", "X\r\nY\r\nb\r\n"),
+            ("a\r\nb\nc\r\n", 1, "X", "X\nb\nc\r\n"),
+            ("a\nb\n", 1, "X\r", "X\r\nb\n"),
+        ] {
+            let actual = replace_range(source.as_bytes(), line, line, replacement);
+            assert_eq!(
+                String::from_utf8(actual).unwrap(),
+                expected,
+                "source {source:?}, line {line}, replacement {replacement:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_all_crlf_file_and_a_call_without_carriage_returns_follow_crlf() {
+        for (source, call, expected) in [
+            ("a\r\nb\r\n", "x\ny", true),
+            ("a\r\nb", "x", true),
+            ("a\r\nb\n", "x", false),
+            ("\na\r\n", "x", false),
+            ("a\n", "x", false),
+            ("a", "x\ny", false),
+            ("a\r", "x\ny", false),
+            ("", "x", false),
+            ("a\r\n", "x\r\ny", false),
+        ] {
+            assert_eq!(
+                follows_crlf(source.as_bytes(), [call]),
+                expected,
+                "source {source:?}, call {call:?}"
+            );
+        }
     }
 }
