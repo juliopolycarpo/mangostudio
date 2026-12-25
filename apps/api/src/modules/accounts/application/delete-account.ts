@@ -14,10 +14,13 @@ import { verifyPassword } from 'better-auth/crypto';
 import type { Kysely } from 'kysely';
 
 import { isSignUpOpenWithoutAccounts, sessionConnections } from '../../../auth';
+import { hasAnyAccount, listAccounts } from '../../../db/accounts';
 import { runDurably } from '../../../db/durability';
+import { listDatabaseCopies } from '../../../db/pre-migration-copy';
 import { SYSTEM_OWNER_USER_ID } from '../../../db/system-owner';
 import type { Database } from '../../../db/types';
 import { accountWorkEnds, closeAccount, hasAccountWork } from '../../../lib/account-gate';
+import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { deleteRowsWithoutCascade } from '../infrastructure/owned-rows';
@@ -65,15 +68,12 @@ export async function previewAccountDeletion(
     .where('id', '!=', LOCAL_ENVIRONMENT_ID)
     .orderBy('name')
     .execute();
-  const other = await db
-    .selectFrom('user')
-    .select('id')
-    .where('id', 'not in', [userId, SYSTEM_OWNER_USER_ID])
-    .limit(1)
-    .executeTakeFirst();
+  const others = (await listAccounts(db)).some(({ id }) => id !== userId);
+  const copies = await listDatabaseCopies(getConfig().database.path);
   return {
     machines: machines.map(({ name }) => name),
-    signUpAfter: other ? 'unchanged' : isSignUpOpenWithoutAccounts(headers) ? 'open' : 'closed',
+    signUpAfter: others ? 'unchanged' : isSignUpOpenWithoutAccounts(headers) ? 'open' : 'closed',
+    databaseCopies: copies.length === 0 ? 'none' : others ? 'kept' : 'deleted',
   };
 }
 
@@ -107,12 +107,21 @@ async function deleteRows(
         .execute();
       await deleteRowsWithoutCascade(trx, userId);
       await trx.deleteFrom('user').where('id', '=', userId).execute();
+      // They hold everything of the account. While others exist they stay: they are the only
+      // way back to the version before an update.
+      const databaseCopies = (await hasAnyAccount(trx))
+        ? []
+        : await listDatabaseCopies(getConfig().database.path);
       await trx
         .insertInto('account_deletions')
         .values({
           id: crypto.randomUUID(),
           deletedAt: Date.now(),
-          leftoversJson: JSON.stringify({ ...files, keychainEntries } satisfies AccountLeftovers),
+          leftoversJson: JSON.stringify({
+            ...files,
+            keychainEntries,
+            databaseCopies,
+          } satisfies AccountLeftovers),
         })
         .execute();
       return sessions.map(({ id }) => id);

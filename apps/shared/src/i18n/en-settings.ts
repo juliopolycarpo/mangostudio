@@ -265,6 +265,10 @@ export const messages: Pick<Messages, 'settings'> = {
           'This stops everything you have running and removes your chats, images, attachments, checkpoints, settings, API keys, provider keys and paired machines. It cannot be undone. Your repositories, worktrees and library files stay.',
         machines:
           'The MangoStudio runtime stays installed on {machines}. To remove it too, delete those environments first with the option to remove the runtime.',
+        copiesDeleted:
+          'The copies of the database that the hub saved before updates hold this account too, so they are deleted with it. After that you cannot go back to an older version.',
+        copiesKept:
+          'The copies of the database that the hub saved before updates still hold this account. They stay for the other accounts, and the hub deletes them after later updates.',
         signUpOpen:
           'This is the only account. Afterwards, whoever opens this hub can create the first one.',
         signUpClosed:

@@ -69,6 +69,8 @@ export function DeleteAccountDialog({ onClose }: DeleteAccountDialogProps) {
           {formatMessage(s.machines, { machines: formatList(preview.machines, locale) })}
         </Callout>
       )}
+      {preview?.databaseCopies === 'deleted' && <Callout tone="info">{s.copiesDeleted}</Callout>}
+      {preview?.databaseCopies === 'kept' && <Callout tone="info">{s.copiesKept}</Callout>}
       {preview?.signUpAfter === 'open' && <Callout tone="info">{s.signUpOpen}</Callout>}
       {preview?.signUpAfter === 'closed' && <Callout tone="warning">{s.signUpClosed}</Callout>}
       <Input

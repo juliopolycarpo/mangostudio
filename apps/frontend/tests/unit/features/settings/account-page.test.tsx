@@ -200,15 +200,23 @@ describe('deleting the account', () => {
     return () => user.click(screen.getByRole('button', { name: d.submit }));
   }
 
-  beforeEach(() => answerPreview({ machines: [], signUpAfter: 'unchanged' }));
+  beforeEach(() =>
+    answerPreview({ machines: [], signUpAfter: 'unchanged', databaseCopies: 'none' })
+  );
 
   it('says which machines keep the runtime and what happens to sign-up', async () => {
-    answerPreview({ machines: ['Build box', 'NAS'], signUpAfter: 'closed' });
+    answerPreview({
+      machines: ['Build box', 'NAS'],
+      signUpAfter: 'closed',
+      databaseCopies: 'deleted',
+    });
     await openDialog('');
 
     expect(await screen.findByText(/stays installed on Build box and NAS\./)).toBeInTheDocument();
     expect(screen.getByText(d.signUpClosed)).toBeInTheDocument();
     expect(screen.queryByText(d.signUpOpen)).not.toBeInTheDocument();
+    expect(screen.getByText(d.copiesDeleted)).toBeInTheDocument();
+    expect(screen.queryByText(d.copiesKept)).not.toBeInTheDocument();
   });
 
   it('deletes with the password and leaves for the sign-in page', async () => {

@@ -77,6 +77,11 @@ export const AccountDeletionPreviewSchema = Type.Object({
     Type.Literal('open'),
     Type.Literal('closed'),
   ]),
+  /**
+   * What happens to the copies of the database that the hub saved before updates, which hold the
+   * account too: they go with the last account, and are kept while other accounts need them.
+   */
+  databaseCopies: Type.Union([Type.Literal('none'), Type.Literal('deleted'), Type.Literal('kept')]),
 });
 export type AccountDeletionPreview = Static<typeof AccountDeletionPreviewSchema>;
 
