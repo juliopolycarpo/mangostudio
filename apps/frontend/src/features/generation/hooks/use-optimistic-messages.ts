@@ -17,9 +17,24 @@ import { patchMessageInCache } from '../message-cache-patch';
 export function useOptimisticMessages() {
   const queryClient = useQueryClient();
 
+  /**
+   * Adds the rows of a turn that is about to be sent. True when the transcript was
+   * being read at that moment: the caller reads it again once the turn has ended,
+   * because what that read would have brought is not on screen.
+   */
   const appendOptimisticMessages = useCallback(
-    (chatId: string, newMessages: Message[]) => {
-      queryClient.setQueryData<MessagesCache>(messageKeys.list(chatId), (oldData) => {
+    (chatId: string, newMessages: Message[]): boolean => {
+      const queryKey = messageKeys.list(chatId);
+      const state = queryClient.getQueryState<MessagesCache>(queryKey);
+      // Loading an older page adds to whatever the cache holds by then. Any other
+      // read began before these rows and would drop them when it lands.
+      const isBeingRead =
+        state?.fetchStatus === 'fetching' && state.fetchMeta?.fetchMore === undefined;
+      // The first read is let through: without it the chat would show only this turn.
+      if (isBeingRead && state.data !== undefined) {
+        void queryClient.cancelQueries({ queryKey, exact: true });
+      }
+      queryClient.setQueryData<MessagesCache>(queryKey, (oldData) => {
         const base: MessagesCache = oldData ?? {
           pages: [{ messages: [], nextCursor: null }],
           pageParams: [null],
@@ -34,6 +49,7 @@ export function useOptimisticMessages() {
           ],
         };
       });
+      return isBeingRead;
     },
     [queryClient]
   );

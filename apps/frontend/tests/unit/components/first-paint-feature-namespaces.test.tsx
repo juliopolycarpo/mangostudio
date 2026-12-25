@@ -96,6 +96,7 @@ function ChatSurface() {
         onSubmit={jest.fn()}
         disabled={false}
         isGenerating={false}
+        isReplyStreamedHere={false}
         onStop={jest.fn()}
         thinking={null}
         contextInfo={null}

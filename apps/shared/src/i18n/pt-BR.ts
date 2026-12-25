@@ -35,6 +35,7 @@ export const messages = {
     untitled: 'Novo chat',
     empty: 'Inicie um chat',
     deleted: 'Chat excluído',
+    stopFailed: 'Não foi possível parar a resposta. Tente de novo.',
     newChatFailed: 'Não foi possível iniciar o chat. Sua mensagem voltou para o campo de texto.',
     createFailed: 'Não foi possível iniciar um novo chat. Tente novamente.',
     newChatRunnerFailed: 'Não foi possível iniciar o chat nesse executor. Tente novamente.',

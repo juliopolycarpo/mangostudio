@@ -16,6 +16,10 @@ export function useChatStream({ currentChatId }: UseChatStreamOptions) {
     readonly notice: FallbackNotice;
   } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  // The chat whose reply this page is reading as it is written. The ref is for
+  // handlers that must see the value of this moment, not of their render.
+  const [streamingChatId, setStreamingChatId] = useState<string | null>(null);
+  const streamingChatIdRef = useRef<string | null>(null);
 
   // Per-chat context info cache — survives chat switches
   const contextCacheRef = useRef<Map<string, ContextInfo>>(new Map());
@@ -29,8 +33,16 @@ export function useChatStream({ currentChatId }: UseChatStreamOptions) {
     abortControllerRef.current?.abort();
   }, []);
 
-  const setAbortController = useCallback((controller: AbortController | null) => {
+  const beginStream = useCallback((chatId: string, controller: AbortController) => {
     abortControllerRef.current = controller;
+    streamingChatIdRef.current = chatId;
+    setStreamingChatId(chatId);
+  }, []);
+
+  const endStream = useCallback(() => {
+    abortControllerRef.current = null;
+    streamingChatIdRef.current = null;
+    setStreamingChatId(null);
   }, []);
 
   const seedContextInfo = useCallback((chatId: string, info: ContextInfo) => {
@@ -61,7 +73,10 @@ export function useChatStream({ currentChatId }: UseChatStreamOptions) {
     clearFallbackNotice,
     handleStop,
     abortControllerRef,
-    setAbortController,
+    streamingChatId,
+    streamingChatIdRef,
+    beginStream,
+    endStream,
     seedContextInfo,
     updateThreadUsage,
     contextCache: contextCacheRef.current,

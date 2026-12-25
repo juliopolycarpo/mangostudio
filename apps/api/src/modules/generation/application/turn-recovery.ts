@@ -16,6 +16,7 @@ import type { MessagePart } from '@mangostudio/shared/types';
 import type { Kysely, Transaction } from 'kysely';
 
 import type { Database } from '../../../db/types';
+import { publishChatListInvalidation } from '../../../services/realtime/chat-list-invalidation';
 import { generateId } from '../../../utils/id';
 import { linkAttachmentsToMessage } from '../../attachments/infrastructure/attachment-repository';
 import {
@@ -120,19 +121,31 @@ export async function inspectInterruptedTurnResume(
   };
 }
 
-export function reserveInterruptedTurnResume(
-  input: {
-    readonly chatId: string;
-    readonly userId: string;
-    readonly displayPrompt: string;
-    readonly attachmentIds?: string[];
-    readonly recovery: ResumeInterruptedTurn;
-    readonly inspected: InspectedTurnResume;
-    readonly resolvedModel: ResolvedModel;
-    readonly agentId: AgentId;
-    readonly agentName?: string;
-    readonly onTurnReserved: (assistantMessageId: string) => void;
-  },
+type ReserveTurnResumeInput = {
+  readonly chatId: string;
+  readonly userId: string;
+  readonly displayPrompt: string;
+  readonly attachmentIds?: string[];
+  readonly recovery: ResumeInterruptedTurn;
+  readonly inspected: InspectedTurnResume;
+  readonly resolvedModel: ResolvedModel;
+  readonly agentId: AgentId;
+  readonly agentName?: string;
+  readonly onTurnReserved: (assistantMessageId: string) => void;
+};
+
+/** Stores the rows of a resumed turn, then tells every tab of the user that the chat is answering. */
+export async function reserveInterruptedTurnResume(
+  input: ReserveTurnResumeInput,
+  db: Kysely<Database>
+): Promise<ReservedTurnResume> {
+  const reserved = await insertResumedTurn(input, db);
+  publishChatListInvalidation(input.userId);
+  return reserved;
+}
+
+function insertResumedTurn(
+  input: ReserveTurnResumeInput,
   db: Kysely<Database>
 ): Promise<ReservedTurnResume> {
   return db.transaction().execute(async (trx) => {
@@ -270,7 +283,9 @@ export async function assertTurnCanCancel(
 
   const checkpoint = parts.find(isTurnCheckpointPart);
   if (!checkpoint) throw new TurnRecoveryNotFoundError();
-  if (message.isGenerating !== 1 || checkpoint.status !== 'active') {
+  // A retried tool call runs under the checkpoint its turn already ended with.
+  const isRunning = checkpoint.status === 'active' || isToolOnlyRetryInProgress(parts);
+  if (message.isGenerating !== 1 || !isRunning) {
     throw new TurnRecoveryConflictError('This turn is no longer running.');
   }
   return { kind: 'checkpointed' };

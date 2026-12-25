@@ -48,7 +48,9 @@ void mock.module('../../../src/features/chat/services/context-compaction', () =>
 }));
 
 void mock.module('../../../src/features/chat/queries', () => ({
-  messageKeys: { list: (id: string) => ['messages', id] },
+  messageKeys: { lists: () => ['messages'], list: (id: string) => ['messages', id] },
+  // Following a reply another page started has its own suite, on the real queries.
+  useRunningReplyId: () => null,
   chatKeys: { lists: () => ['chats', 'list'] },
 }));
 
@@ -2257,9 +2259,9 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
 
-  // A review reports its refusal by throwing after the chunk, which would arm the reconcile that
-  // re-reads on the next chats signal and replace the refusal card with rows that hold nothing.
-  it('does not arm a transcript re-read for a review the agent could not start', async () => {
+  // A review reports its refusal by throwing after the chunk. That is not a dropped stream: the hub
+  // stored nothing, so there is nothing to read.
+  it('does not re-read after a review the agent could not start', async () => {
     const props = makeProps();
     const refusal = new ExternalRefusalError({
       error: 'The external agent turn could not be started.',
@@ -2296,9 +2298,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(rejection, 'expected the refusal the stream threw | received a different error').toBe(
       refusal
     );
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
 
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
@@ -2324,102 +2323,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     });
 
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-  });
-
-  // The refusal is stored nowhere, so the re-read an earlier dropped stream armed would replace the
-  // optimistic rows that hold it with the server's rows, which hold none of it.
-  it('keeps a refusal card through the re-read an earlier dropped stream armed', async () => {
-    const props = makeProps();
-    let call = 0;
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        call += 1;
-        if (call === 1) {
-          onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-          onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-          return Promise.reject(new Error('network error'));
-        }
-        onChunk({
-          type: 'error',
-          error: 'The external agent turn could not be started.',
-          unavailableReason: 'not-installed',
-          remedy: { kind: 'install' },
-          done: true,
-        });
-        return Promise.resolve();
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const queryClient = result.current.queryClient;
-    // The optimistic writes land in the real cache, as the app's do.
-    type Rows = {
-      pages: Array<{ messages: Array<Record<string, unknown>>; nextCursor: null }>;
-      pageParams: unknown[];
-    };
-    const cacheRows = (chatId: string) => ['messages', chatId] as const;
-    (props.optimistic.appendOptimisticMessages as ReturnType<typeof jest.fn>).mockImplementation(
-      (chatId: string, added: Array<Record<string, unknown>>) => {
-        queryClient.setQueryData<Rows>(cacheRows(chatId), (old) => ({
-          pages: [{ messages: [...(old?.pages[0]?.messages ?? []), ...added], nextCursor: null }],
-          pageParams: [null],
-        }));
-      }
-    );
-    (props.optimistic.updateOptimisticMessage as ReturnType<typeof jest.fn>).mockImplementation(
-      (chatId: string, id: string, updates: Record<string, unknown>) => {
-        queryClient.setQueryData<Rows>(cacheRows(chatId), (old) =>
-          old
-            ? {
-                ...old,
-                pages: old.pages.map((page) => ({
-                  ...page,
-                  messages: page.messages.map((row) =>
-                    row.id === id ? { ...row, ...updates } : row
-                  ),
-                })),
-              }
-            : old
-        );
-      }
-    );
-    // A re-read replaces the cache with what the server stores: the first turn's rows only.
-    const serverRows = [
-      { id: 'server-user', chatId: 'chat-1', role: 'user', text: 'first', timestamp: 1 },
-      { id: 'server-ai', chatId: 'chat-1', role: 'ai', text: 'done', timestamp: 2 },
-    ];
-    spyOn(queryClient, 'invalidateQueries').mockImplementation((filters) => {
-      const key = filters?.queryKey;
-      if (Array.isArray(key) && key[0] === 'messages') {
-        queryClient.setQueryData<Rows>(key, {
-          pages: [{ messages: serverRows, nextCursor: null }],
-          pageParams: [null],
-        });
-      }
-      return Promise.resolve();
-    });
-
-    await act(async () => {
-      await result.current.generation.handleRespond('first');
-    });
-    await act(async () => {
-      await result.current.generation.handleRespond('second');
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-
-    const cached = queryClient.getQueryData<{
-      pages: Array<{ messages: Array<{ id: string; parts?: Array<{ type: string }> }> }>;
-    }>(['messages', 'chat-1']);
-    const messages = cached?.pages.flatMap((page) => page.messages) ?? [];
-    expect({
-      persistedKept: messages.some((message) => message.id === 'server-ai'),
-      refusalKept: messages.some((message) => message.parts?.some((part) => part.type === 'error')),
-    }).toEqual({ persistedKept: true, refusalKept: true });
   });
 
   // A send that reopened its session stores its rows before it submits, so the re-read an earlier
@@ -2489,7 +2392,7 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       spyOn(queryClient, 'invalidateQueries').mockImplementation((filters) => {
         const key = filters?.queryKey;
         if (Array.isArray(key) && key[0] === 'messages') {
-          queryClient.setQueryData<Rows>(key, {
+          queryClient.setQueryData<Rows>(cacheRows('chat-1'), {
             pages: [{ messages: serverRows, nextCursor: null }],
             pageParams: [null],
           });
@@ -2624,12 +2527,9 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
     expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
   });
 
-  // A dropped socket leaves the server mid-unwind: it learns the reader is gone
-  // at its next write, which can be a whole tool call away. An immediate
-  // re-read would replace the terminal error row with a persisted row still at
-  // `isGenerating`. The chats publish every finalizer sends is what says the
-  // persisted row is now the truth.
-  it('reconciles a thrown stream on the chats signal, not immediately', async () => {
+  // The turn may still run on the hub after a dropped stream, or may have ended without
+  // this tab hearing it. Either way the stored row is the answer, now and not later.
+  it('re-reads the transcript as soon as the stream throws', async () => {
     const props = makeProps();
     mockStream.mockImplementation(
       (
@@ -2647,178 +2547,11 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
 
     await act(async () => {
       await result.current.generation.handleRespond('draw');
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
     });
 
     expect(messagesInvalidations(invalidateSpy)).toContainEqual([
       { queryKey: ['messages', 'chat-1'] },
     ]);
-  });
-
-  // The server can persist and publish before the client notices its own read
-  // has died — the gate discards that signal because the controller ref is
-  // still installed. If nothing remembers it, the read's own `finally` arms a
-  // reconcile that waits for a second signal which, absent an unrelated turn
-  // or a reconnect, never comes.
-  it('redeems a signal that arrived mid-read once the stream throws', async () => {
-    const props = makeProps();
-    let rejectStream!: (error: Error) => void;
-    const streamGate = new Promise<void>((_resolve, reject) => {
-      rejectStream = reject;
-    });
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return streamGate;
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    let turn!: Promise<boolean>;
-    await act(async () => {
-      turn = result.current.generation.handleRespond('draw');
-      await Promise.resolve();
-    });
-
-    // Mid-read: the finalize signal arrives while the controller ref is still
-    // installed, so the gate defers it instead of reconciling right away.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    // The read dies without ever hearing a completion event. No further
-    // signal fires — the deferred one from mid-read must be redeemed here.
-    await act(async () => {
-      rejectStream(new Error('network error'));
-      await turn;
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toContainEqual([
-      { queryKey: ['messages', 'chat-1'] },
-    ]);
-  });
-
-  // The chats topic is user-scoped: a reconnect ack or a turn finishing in
-  // another chat lands on the same handler. If any signal consumed the pending
-  // reconcile, one that fires while the server is still unwinding would clear
-  // it, refetch a row still at `isGenerating`, and pin the transcript on
-  // "working" with no later signal left to heal it.
-  it('keeps the reconcile armed while the re-read still shows the row generating', async () => {
-    const props = makeProps();
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-
-    // The server is still mid-unwind: its persisted row still says generating.
-    result.current.queryClient.setQueryData(['messages', 'chat-1'], {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: true }], nextCursor: null }],
-      pageParams: [null],
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(1);
-
-    // The finalize lands; the next signal must still find the reconcile armed.
-    result.current.queryClient.setQueryData(['messages', 'chat-1'], {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: false }], nextCursor: null }],
-      pageParams: [null],
-    });
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(2);
-
-    // Settled: a later signal has nothing left to reconcile.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(2);
-  });
-
-  // `invalidateQueries` writes whatever the server currently has before the
-  // settled check runs. If the server is mid-unwind that write is a row still
-  // at `isGenerating: true`, landing straight over a terminal optimistic row
-  // the client already painted (the error state a dropped socket produces).
-  // The reconcile must restore that terminal snapshot rather than leave the
-  // mid-unwind write on screen.
-  it('restores the terminal optimistic row when a mid-unwind refetch is not settled', async () => {
-    const props = makeProps();
-    mockStream.mockImplementation(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    type MessagesQueryData = {
-      pages: Array<{ messages: Array<{ id: string; isGenerating?: boolean; error?: string }> }>;
-      pageParams: Array<string | null>;
-    };
-
-    const { result } = renderWithQueryClient(props);
-    const queryKey = ['messages', 'chat-1'];
-    const terminalSnapshot: MessagesQueryData = {
-      pages: [{ messages: [{ id: 'server-ai', isGenerating: false, error: 'network error' }] }],
-      pageParams: [null],
-    };
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-
-    // The client already settled the row locally; the server is still
-    // mid-unwind and would answer the refetch with `isGenerating: true`.
-    result.current.queryClient.setQueryData<MessagesQueryData>(queryKey, terminalSnapshot);
-    spyOn(result.current.queryClient, 'invalidateQueries').mockImplementation(
-      (filters?: { queryKey?: unknown }) => {
-        if (Array.isArray(filters?.queryKey) && filters.queryKey[0] === 'messages') {
-          result.current.queryClient.setQueryData<MessagesQueryData>(queryKey, {
-            pages: [{ messages: [{ id: 'server-ai', isGenerating: true }] }],
-            pageParams: [null],
-          });
-        }
-        return Promise.resolve();
-      }
-    );
-
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-
-    expect(result.current.queryClient.getQueryData<MessagesQueryData>(queryKey)).toEqual(
-      terminalSnapshot
-    );
   });
 
   // A vendor turn record outlives `isGenerating` — it is the second piece of
@@ -2860,65 +2593,6 @@ describe('useTextGeneration — transcript reconciliation with the persisted tur
       status: 'terminal',
       terminalReason: 'runtime-disconnected',
     });
-  });
-
-  // The gate must defer, not drop: a signal that lands while the next turn is
-  // still streaming would otherwise be the last one, and the reconcile the
-  // thrown turn armed would wait forever.
-  it('holds a pending reconcile through a live stream and settles it at turn end', async () => {
-    const props = makeProps();
-    mockStream.mockImplementationOnce(
-      (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user-1', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai-1', done: false });
-        return Promise.reject(new Error('network error'));
-      }
-    );
-
-    const { result } = renderWithQueryClient(props);
-    const invalidateSpy = spyOn(result.current.queryClient, 'invalidateQueries');
-
-    await act(async () => {
-      await result.current.generation.handleRespond('draw');
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    const secondTurnGate = createDeferred<void>();
-    mockStream.mockImplementationOnce(
-      async (
-        _req: unknown,
-        onChunk: (chunk: Parameters<Parameters<typeof respondTextStream>[1]>[0]) => void
-      ) => {
-        onChunk({ type: 'user_message_id', messageId: 'server-user-2', done: false });
-        onChunk({ type: 'assistant_message_id', messageId: 'server-ai-2', done: false });
-        await secondTurnGate.promise;
-        onChunk({ type: 'done', done: true, messageId: 'server-ai-2', generationTime: '0.5s' });
-      }
-    );
-
-    let secondTurn!: Promise<boolean>;
-    await act(async () => {
-      secondTurn = result.current.generation.handleRespond('again');
-      await Promise.resolve();
-    });
-
-    // Mid-stream: the signal must not clobber the optimistic state being built.
-    await act(async () => {
-      await fakeRealtime.emit(CHATS_TOPIC);
-    });
-    expect(messagesInvalidations(invalidateSpy)).toHaveLength(0);
-
-    await act(async () => {
-      secondTurnGate.resolve();
-      await secondTurn;
-    });
-
-    expect(messagesInvalidations(invalidateSpy)).toContainEqual([
-      { queryKey: ['messages', 'chat-1'] },
-    ]);
   });
 });
 

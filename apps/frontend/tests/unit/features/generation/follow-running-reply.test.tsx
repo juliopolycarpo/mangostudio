@@ -1,0 +1,352 @@
+/**
+ * A page that does not stream a reply follows it: after a reload, in a second tab,
+ * on another device, or after its own stream dropped. Driven through the real
+ * transcript query against a fake hub, with a fake realtime socket.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
+
+import type { Message } from '@mangostudio/shared/chat';
+import { en } from '@mangostudio/shared/i18n';
+import { CHATS_TOPIC } from '@mangostudio/shared/realtime';
+import type { StreamChunk } from '@mangostudio/shared/streaming';
+
+import { ApiError } from '@/lib/utils';
+
+import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
+import { FakeRealtimeClient } from '../../../support/mocks/fake-realtime-client';
+import { FakeTranscriptApi } from '../../../support/mocks/fake-transcript-api';
+import { setTestSession } from '../../../support/setup/auth-client-stub';
+
+let realtime = new FakeRealtimeClient();
+
+void mock.module('@/lib/realtime/realtime-client', () => ({
+  bindRealtimeClientToUser: () => undefined,
+  getRealtimeClient: () => realtime,
+}));
+
+/** The hub's generation routes: one scripted stream per send, and every cancel recorded. */
+class FakeGenerationService {
+  cancels: string[] = [];
+  cancelFailure: Error | null = null;
+  stream: (onChunk: (chunk: StreamChunk) => void) => Promise<void> = () => Promise.resolve();
+}
+let hub = new FakeGenerationService();
+
+void mock.module('@/services/generation-service', () => ({
+  respondTextStream: (_body: unknown, onChunk: (chunk: StreamChunk) => void) => hub.stream(onChunk),
+  startExternalReviewStream: () => Promise.reject(new Error('not scripted')),
+  cancelInterruptedTurn: (chatId: string, messageId: string) => {
+    hub.cancels.push(`${chatId}/${messageId}`);
+    return hub.cancelFailure ? Promise.reject(hub.cancelFailure) : Promise.resolve();
+  },
+  dismissInterruptedTurn: () => Promise.resolve(),
+}));
+
+const { useTextGeneration } =
+  await import('../../../../src/features/generation/hooks/use-text-generation');
+const { useOptimisticMessages } =
+  await import('../../../../src/features/generation/hooks/use-optimistic-messages');
+const { useChatPageMessages } =
+  await import('../../../../src/features/chat/hooks/use-chat-page-state');
+const { DEFAULT_CHAT_TITLE_SETTINGS, DEFAULT_CONTEXT_SETTINGS } =
+  await import('../../../../src/hooks/use-global-settings');
+const { resetRealtimeInvalidations } = await import('@/lib/realtime/use-realtime-invalidation');
+
+const CHAT_ID = 'chat-1';
+type Generation = Parameters<typeof useTextGeneration>[0];
+
+const CHATS = {
+  currentChatId: CHAT_ID,
+  currentChat: { id: CHAT_ID, title: 'Existing chat', createdAt: 1, updatedAt: 1 },
+  loadChats: () => Promise.resolve(),
+  updateChat: () => Promise.resolve(),
+} as unknown as Generation['chats'];
+
+let api: FakeTranscriptApi;
+
+beforeEach(() => {
+  resetRealtimeInvalidations();
+  realtime = new FakeRealtimeClient();
+  hub = new FakeGenerationService();
+  setTestSession({ user: { id: 'user-1' } });
+});
+
+afterEach(() => {
+  jest.useRealTimers();
+  mock.restore();
+  api.restore();
+});
+
+function serve(total: number) {
+  api = new FakeTranscriptApi({ chatId: CHAT_ID, total }).install();
+}
+
+function renderPage() {
+  return renderHook(() => {
+    const optimistic = useOptimisticMessages();
+    const generation = useTextGeneration({
+      chats: CHATS,
+      getActiveModel: () => 'test-model',
+      optimistic,
+      contextSettings: DEFAULT_CONTEXT_SETTINGS,
+      chatTitleSettings: DEFAULT_CHAT_TITLE_SETTINGS,
+      currentChatId: CHAT_ID,
+      getAgentSelection: () => ({ agentId: 'default' }),
+    });
+    return { generation, messages: useChatPageMessages({ chatId: CHAT_ID }).messages };
+  }).result;
+}
+
+type Page = ReturnType<typeof renderPage>;
+
+function describePage(page: Page): string {
+  const rows = page.current.messages.map((row: Message) => row.text || '(empty)').join(' | ');
+  return `${page.current.generation.isGenerating ? 'answering' : 'idle'}: ${rows}`;
+}
+
+/** Fails as `expected: idle: msg-001 | received: answering: msg-001`. */
+async function expectPage(page: Page, expected: string) {
+  await waitFor(() => expect(describePage(page)).toBe(expected));
+}
+
+const signalChats = () =>
+  act(() => realtime.invalidate({ type: 'invalidate', topic: CHATS_TOPIC }));
+
+/** Another page's turn, as the hub stores it when it accepts the send. */
+function startTurnElsewhere() {
+  api.appendMessage();
+  api.appendMessage();
+  api.updateMessage(4, { isGenerating: true, text: 'first words' });
+}
+const endTurnElsewhere = () => api.updateMessage(4, { isGenerating: false, text: 'the answer' });
+
+describe('a page that did not start the reply', () => {
+  it('shows the reply as running after a reload, and its end when the hub announces it', async () => {
+    serve(2);
+    startTurnElsewhere();
+    const page = renderPage();
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+    expect(page.current.generation.isReplyStreamedHere).toBe(false);
+
+    endTurnElsewhere();
+    await signalChats();
+
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+
+  it('shows the question and the running reply of a turn started in another tab', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+
+    startTurnElsewhere();
+    await signalChats();
+
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+  });
+
+  it('reads what it missed once the socket is back, and not when nothing can be missing', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    const readsBefore = api.requests.length;
+
+    await act(() => realtime.acknowledge(CHATS_TOPIC, Date.now() - 60_000));
+    expect(api.requests.length, 'expected no read behind an ack older than the data').toBe(
+      readsBefore
+    );
+
+    startTurnElsewhere();
+    endTurnElsewhere();
+    await act(() => realtime.acknowledge(CHATS_TOPIC, Date.now() + 1));
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+
+  it('stops the reply by its stored id', async () => {
+    serve(2);
+    startTurnElsewhere();
+    const page = renderPage();
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+
+    endTurnElsewhere();
+    act(() => page.current.generation.handleStop());
+
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+    expect(hub.cancels).toEqual(['chat-1/m-004']);
+  });
+
+  it.each([
+    { failure: 'a conflict, since the reply had ended', code: 'CONFLICT', toasts: 0 },
+    { failure: 'any other refusal', code: 'INTERNAL', toasts: 1 },
+  ])('says so once when a stop fails, except on $failure', async ({ code, toasts }) => {
+    spyOn(console, 'warn').mockImplementation(() => undefined);
+    serve(2);
+    startTurnElsewhere();
+    hub.cancelFailure = new ApiError({ error: '', code });
+    const page = renderPage();
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+
+    await act(async () => {
+      page.current.generation.handleStop();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryAllByText(en.chat.stopFailed)).toHaveLength(toasts);
+  });
+});
+
+describe('a page whose event connection is lost', () => {
+  /** Lets due timers and the requests behind them run on the fake clock. */
+  async function advance(ms: number) {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      for (let turn = 0; turn < 20; turn++) {
+        await Promise.resolve();
+        jest.advanceTimersByTime(0);
+      }
+    });
+  }
+
+  function setHidden(hidden: boolean) {
+    spyOn(document, 'visibilityState', 'get').mockReturnValue(hidden ? 'hidden' : 'visible');
+    act(() => void window.dispatchEvent(new Event('visibilitychange')));
+  }
+
+  it('reads at a slow pace while the reply runs, and stops reading once it has ended', async () => {
+    jest.useFakeTimers();
+    serve(2);
+    startTurnElsewhere();
+    const page = renderPage();
+    await advance(1);
+    expect(describePage(page)).toBe('answering: msg-001 | msg-002 | msg-003 | first words');
+    expect(api.requests).toHaveLength(1);
+
+    await advance(14_000);
+    expect(api.requests).toHaveLength(1);
+
+    endTurnElsewhere();
+    await advance(1_000);
+    await advance(1);
+    expect(describePage(page)).toBe('idle: msg-001 | msg-002 | msg-003 | the answer');
+
+    const readsAtTheEnd = api.requests.length;
+    await advance(60_000);
+    expect(api.requests).toHaveLength(readsAtTheEnd);
+  });
+
+  it('does not read while hidden, and reads at once when it is shown again', async () => {
+    jest.useFakeTimers();
+    serve(2);
+    startTurnElsewhere();
+    const page = renderPage();
+    await advance(1);
+    setHidden(true);
+
+    endTurnElsewhere();
+    await advance(60_000);
+    expect(api.requests).toHaveLength(1);
+
+    setHidden(false);
+    await advance(1);
+    await advance(1);
+    expect(describePage(page)).toBe('idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+});
+
+describe('a page that streams the reply itself', () => {
+  const ids: StreamChunk[] = [
+    { type: 'user_message_id', messageId: 'm-003', done: false },
+    { type: 'assistant_message_id', messageId: 'm-004', done: false },
+  ];
+
+  it('reads nothing on signals until its stream drops, then follows the reply and can stop it', async () => {
+    spyOn(console, 'error').mockImplementation(() => undefined);
+    let drop!: (error: Error) => void;
+    hub.stream = (onChunk) => {
+      startTurnElsewhere();
+      for (const chunk of ids) onChunk(chunk);
+      onChunk({ type: 'text', text: 'streamed here', done: false });
+      return new Promise((_resolve, reject) => {
+        drop = reject;
+      });
+    };
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    const readsBefore = api.requests.length;
+
+    let turn!: Promise<boolean>;
+    await act(async () => {
+      turn = page.current.generation.handleRespond('msg-003');
+      await Promise.resolve();
+    });
+    await signalChats();
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | streamed here');
+    expect(page.current.generation.isReplyStreamedHere).toBe(true);
+    expect(api.requests).toHaveLength(readsBefore);
+
+    await act(async () => {
+      drop(new Error('network error'));
+      await turn;
+    });
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | first words');
+
+    act(() => page.current.generation.handleStop());
+    expect(hub.cancels).toEqual(['chat-1/m-004']);
+  });
+
+  it('keeps the rows of a send made while the transcript is being read', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    api.hold();
+    let read!: Promise<void>;
+    hub.stream = (onChunk) => {
+      startTurnElsewhere();
+      for (const chunk of ids) onChunk(chunk);
+      onChunk({ type: 'text', text: 'streamed here', done: false });
+      return new Promise(() => undefined);
+    };
+    await act(async () => {
+      read = realtime.invalidate({ type: 'invalidate', topic: CHATS_TOPIC });
+      void page.current.generation.handleRespond('msg-003');
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      api.release();
+      await read;
+    });
+
+    await expectPage(page, 'answering: msg-001 | msg-002 | msg-003 | streamed here');
+  });
+
+  it('keeps the card of a refused send through later reads, until the next send', async () => {
+    hub.stream = (onChunk) => {
+      onChunk({ type: 'error', error: 'refused by the hub', done: true });
+      return Promise.resolve();
+    };
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    await act(async () => {
+      await page.current.generation.handleRespond('refused prompt');
+    });
+    await expectPage(page, 'idle: msg-001 | msg-002 | refused prompt | refused by the hub');
+
+    startTurnElsewhere();
+    endTurnElsewhere();
+    await signalChats();
+    await expectPage(
+      page,
+      'idle: msg-001 | msg-002 | msg-003 | the answer | refused prompt | refused by the hub'
+    );
+
+    hub.stream = () => Promise.resolve();
+    await act(async () => {
+      await page.current.generation.handleRespond('next');
+    });
+    await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+});

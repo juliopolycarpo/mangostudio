@@ -214,6 +214,12 @@ describe('todo stream and reload integration', () => {
     );
   });
 
+  /** Requests for a todo list; the hook under test also reads the transcript. */
+  const todoReads = () =>
+    fetchScenario.fetchMock.mock.calls.filter(([input]) =>
+      (input instanceof Request ? input.url : String(input)).endsWith('/todos')
+    ).length;
+
   it('updates the mounted todo query from SSE and reloads persisted state on chat switch', async () => {
     fetchScenario.respondWithJson('GET', '/api/chats/chat-1/todos', {
       body: {
@@ -227,16 +233,21 @@ describe('todo stream and reload integration', () => {
         updatedAt: 2,
       },
     });
+    for (const chatId of ['chat-1', 'chat-2']) {
+      fetchScenario.respondWithJson('GET', `/api/chats/${chatId}/messages?limit=50&order=desc`, {
+        body: { messages: [], nextCursor: null },
+      });
+    }
 
     const { rerender } = render(<TodoStreamHarness chatId="chat-1" />);
     await waitFor(() => expect(screen.getByText('Initial task')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Run stream' }));
     await waitFor(() => expect(screen.getByText('Streamed task')).toBeInTheDocument());
-    expect(fetchScenario.fetchMock).toHaveBeenCalledTimes(1);
+    expect(todoReads()).toBe(1);
 
     rerender(<TodoStreamHarness chatId="chat-2" />);
     await waitFor(() => expect(screen.getByText('Persisted task')).toBeInTheDocument());
-    expect(fetchScenario.fetchMock).toHaveBeenCalledTimes(2);
+    expect(todoReads()).toBe(2);
   });
 });

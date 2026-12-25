@@ -113,9 +113,14 @@ não pelos sete pontos de emissão, para que um novo tipo não consiga gravar um
 linha sobre a qual ninguém é avisado.
 
 `chats` significa que um chat visível para a conta mudou: foi criado, editado,
-excluído ou reposicionado na lista porque `chats.updatedAt` avançou. A lista de chats é o
-único leitor de dados (a espera de reconciliação da transcrição também escuta,
-para saber que um turno foi finalizado). É um tópico separado porque a lista e o
+excluído, reposicionado na lista porque `chats.updatedAt` avançou ou começou a
+responder. São dois leitores. Um é a lista de chats. O outro é a transcrição
+aberta: uma página que não iniciou o turno (recarregada, em outra aba ou em outro
+dispositivo) lê a pergunta e a resposta inacabada no frame do início, e a
+resposta pronta no frame do fim. Enquanto uma resposta que ela não transmite
+estiver inacabada, essa página também lê a transcrição a cada 15 segundos: um
+socket morto atrasa a resposta, mas não a perde. Nenhum frame é enviado por
+trecho transmitido. É um tópico separado porque a lista e o
 feed refazem a busca a cada frame recebido; em um tópico compartilhado, um commit
 git refazia a busca da lista de chats e um turno cancelado refazia a do feed,
 cada uma respondida com o que a aba já tinha. A API o publica por
@@ -123,9 +128,9 @@ cada uma respondida com o que a aba já tinha. A API o publica por
 (`apps/api/src/services/realtime/chat-list-invalidation.ts`). Quem move
 `chats.updatedAt` o anuncia no mesmo lugar, `updateChatAfterTurn` e
 `persistImageTurn` em
-`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`;
-apenas a criação, a edição e a exclusão de chat, que não mexem nessa coluna, publicam por
-conta própria. `chat-list-signal-boundary.test.ts` garante as duas regras.
+`apps/api/src/modules/generation/infrastructure/conversation-persistence.ts`.
+`persistTextTurnStart` e a retomada de um turno anunciam um início; a criação, a
+edição e a exclusão de chat, que não mexem nessa coluna, publicam por conta própria. `chat-list-signal-boundary.test.ts` garante as duas regras.
 
 `repo:<key>` é o equivalente, no escopo do repositório, de `git:<chatId>`. Uma
 escrita de git ou GitHub publica os mesmos escopos nos dois: o frame por chat

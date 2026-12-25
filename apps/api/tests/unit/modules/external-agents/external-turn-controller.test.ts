@@ -1344,6 +1344,8 @@ describe('external turn controller', () => {
     const { runtime, controller } = harness();
     const running = startTurn(controller);
     await waitForTurnStart(runtime);
+    // The start announced itself already.
+    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
 
     runtime.emit({
       type: 'error',
@@ -1351,7 +1353,7 @@ describe('external turn controller', () => {
     });
     await running;
 
-    expect(bus.chatListFramesFor(userId)).toHaveLength(1);
+    expect(bus.chatListFramesFor(userId)).toHaveLength(2);
     expect(bus.activityFramesFor(userId)).toHaveLength(0);
 
     const row = await getDb()

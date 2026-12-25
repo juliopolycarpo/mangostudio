@@ -69,6 +69,7 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
     onSubmit: jest.fn(),
     disabled: false,
     isGenerating: false,
+    isReplyStreamedHere: false,
     onStop: jest.fn(),
     thinking: null,
     contextInfo: {
@@ -109,11 +110,13 @@ function replyRow(isGenerating: boolean): Message[] {
   ];
 }
 
-/** Renders the page while a reply runs, then ends the reply on it. */
+/** Renders the page while it streams a reply, then ends the reply on it. */
 function renderAfterWatchedReply(overrides: Partial<React.ComponentProps<typeof ChatPage>>) {
   transcript = replyRow(true);
-  const page = renderChatPage(overrides);
+  const page = renderChatPage({ ...overrides, isGenerating: true, isReplyStreamedHere: true });
   transcript = replyRow(false);
+  page.props.isGenerating = false;
+  page.props.isReplyStreamedHere = false;
   page.rerender(<ChatPage {...page.props} />);
   return page;
 }
@@ -356,6 +359,7 @@ describe('ChatPage with an automatic context action during a reply', () => {
       const { props, rerender } = renderChatPage({
         contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
         isGenerating: true,
+        isReplyStreamedHere: true,
       });
       const run = props[action];
       // The hub reports usage after every step of the turn.
@@ -366,29 +370,33 @@ describe('ChatPage with an automatic context action during a reply', () => {
       expect(early, `expected ${action} calls during the reply: 0 | received: ${early}`).toBe(0);
 
       transcript = replyRow(false);
-      rerender(<ChatPage {...lastStep} isGenerating={false} />);
+      rerender(<ChatPage {...lastStep} isGenerating={false} isReplyStreamedHere={false} />);
       await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
-      rerender(<ChatPage {...lastStep} isGenerating={false} />);
+      rerender(<ChatPage {...lastStep} isGenerating={false} isReplyStreamedHere={false} />);
 
       expect(run).toHaveBeenCalledTimes(1);
     }
   );
 
-  it('waits for a reply that another tab is running', async () => {
-    transcript = replyRow(true);
-    const { props, rerender } = renderChatPage({
-      contextSettings: {
-        ...DEFAULT_CONTEXT_SETTINGS,
-        compactionBehavior: 'auto_compact_current_chat',
-      },
-    });
-    expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
+  // Every page open on the chat sees the reply end. If each one acted, two tabs
+  // would summarize the chat twice and open two new chats.
+  it.each(AUTOMATIC_ACTIONS)(
+    '$behavior asks instead of acting on a reply another page started',
+    ({ behavior, action }) => {
+      transcript = replyRow(true);
+      const { props, rerender } = renderChatPage({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+        isGenerating: true,
+      });
 
-    transcript = replyRow(false);
-    rerender(<ChatPage {...props} />);
+      transcript = replyRow(false);
+      rerender(<ChatPage {...props} isGenerating={false} />);
 
-    await waitFor(() => expect(props.onCompactCurrentChat).toHaveBeenCalledTimes(1));
-  });
+      const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
+      expect(calls, `expected ${action} calls on a followed reply: 0 | received: ${calls}`).toBe(0);
+      expect(screen.getByRole('button', { name: 'Continue anyway' })).toBeEnabled();
+    }
+  );
 
   it.each(AUTOMATIC_ACTIONS)(
     '$behavior asks instead of acting on a chat that was already full when opened',
@@ -412,11 +420,17 @@ describe('ChatPage with an automatic context action during a reply', () => {
     ({ behavior, action }) => {
       const auto = { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior };
       transcript = replyRow(true);
-      const { props, rerender } = renderChatPage({ contextSettings: auto, isGenerating: true });
+      const { props, rerender } = renderChatPage({
+        contextSettings: auto,
+        isGenerating: true,
+        isReplyStreamedHere: true,
+      });
       // The turn keeps streaming, and `isGenerating` stays true, after the switch.
       transcript = [];
-      rerender(<ChatPage {...props} chatId="chat-2" />);
-      rerender(<ChatPage {...props} chatId="chat-2" isGenerating={false} />);
+      rerender(<ChatPage {...props} chatId="chat-2" isReplyStreamedHere={false} />);
+      rerender(
+        <ChatPage {...props} chatId="chat-2" isGenerating={false} isReplyStreamedHere={false} />
+      );
 
       const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
       expect(calls, `expected ${action} calls in the other chat: 0 | received: ${calls}`).toBe(0);

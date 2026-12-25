@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 
 import {
   isTurnCheckpointPart,
@@ -39,6 +39,14 @@ import {
 } from '../../../../src/modules/generation/infrastructure/conversation-persistence';
 import { insertMessage } from '../../../../src/modules/messages/infrastructure/message-repository';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
+import {
+  installRecordingRealtimeBus,
+  restoreRealtimeBus,
+} from '../../../support/mocks/recording-realtime-bus';
+
+afterEach(() => {
+  restoreRealtimeBus();
+});
 
 function checkpoint(turnId: string, status: TurnCheckpointPart['status'] = 'active') {
   return {
@@ -922,6 +930,46 @@ describe('interrupted turn recovery', () => {
     ).rejects.toBeInstanceOf(TurnRecoveryNotFoundError);
   });
 
+  // A retried call reopens a message whose turn has ended, so its checkpoint is not active.
+  it('admits a running tool-call retry to the stop button, and not the ended turn around it', async () => {
+    const { user, chat } = await createOwnedChat();
+    const retryId = crypto.randomUUID();
+    const endedId = crypto.randomUUID();
+    const retryCall: MessagePart = {
+      type: 'tool_call',
+      toolCallId: 'call-2',
+      name: 'read_file',
+      args: {},
+      retryOf: 'call-1',
+      initiatedBy: 'user',
+    };
+    for (const [id, extra] of [
+      [retryId, [retryCall]],
+      [endedId, []],
+    ] as const) {
+      await insertMessage(
+        {
+          id,
+          chatId: chat.id,
+          role: 'ai',
+          text: 'done',
+          timestamp: Date.now(),
+          isGenerating: true,
+          interactionMode: 'agent',
+          parts: JSON.stringify([checkpoint(id, 'completed'), ...extra]),
+        },
+        getDb()
+      );
+    }
+
+    expect(
+      await assertTurnCanCancel({ chatId: chat.id, messageId: retryId, userId: user.id }, getDb())
+    ).toEqual({ kind: 'checkpointed' });
+    await expect(
+      assertTurnCanCancel({ chatId: chat.id, messageId: endedId, userId: user.id }, getDb())
+    ).rejects.toBeInstanceOf(TurnRecoveryConflictError);
+  });
+
   it('finalizes the original assistant row once', async () => {
     const { user, chat } = await createOwnedChat();
     const userMessageId = crypto.randomUUID();
@@ -1030,6 +1078,7 @@ describe('interrupted turn recovery', () => {
       getDb()
     );
 
+    const bus = installRecordingRealtimeBus();
     const registeredAssistantMessageIds: string[] = [];
     const reserved = await reserveInterruptedTurnResume(
       {
@@ -1049,6 +1098,10 @@ describe('interrupted turn recovery', () => {
     );
 
     expect(registeredAssistantMessageIds).toEqual([reserved.assistantMessageId]);
+    expect(
+      bus.chatListFramesFor(user.id),
+      'expected one chats frame, so other tabs show the resumed reply'
+    ).toHaveLength(1);
 
     await expect(
       inspectInterruptedTurnResume({ chatId: chat.id, userId: user.id, recovery }, getDb())

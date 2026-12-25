@@ -49,6 +49,11 @@ export class FakeRealtimeClient implements RealtimeClient {
     return this.#deliver(message.topic, { type: 'invalidate', message });
   }
 
+  /** Delivers the ack of a subscribe frame sent at `requestedAt`, as after a reconnect. */
+  acknowledge(topic: string, requestedAt: number): Promise<void> {
+    return this.#deliver(topic, { type: 'subscribed', requestedAt });
+  }
+
   async #deliver(topic: string, signal: RealtimeSignal): Promise<void> {
     const listeners = [...(this.#listeners.get(topic) ?? [])];
     if (listeners.length === 0) {

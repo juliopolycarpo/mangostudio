@@ -272,4 +272,28 @@ describe('the live end of the transcript', () => {
       api.restore();
     }
   });
+
+  it('reads an unfinished row above the newest page until it settles', async () => {
+    const api = new FakeTranscriptApi({ chatId: CHAT_ID, total: 120 }).install();
+    try {
+      // What a retried tool call does to the old message that holds it.
+      api.updateMessage(30, { isGenerating: true });
+      const { result } = renderTranscript();
+      await opened(result);
+      await loadOlder(result);
+
+      api.updateMessage(30, { isGenerating: false });
+      await refetchTranscript(result);
+
+      await waitFor(() => {
+        const unfinished = result.current.messages.filter((message) => message.isGenerating);
+        expect(`unfinished rows: ${unfinished.map((row) => row.text).join(', ') || 'none'}`).toBe(
+          'unfinished rows: none'
+        );
+      });
+      expectTranscript(result.current.messages, 'msg-021 .. msg-120 (100)');
+    } finally {
+      api.restore();
+    }
+  });
 });
