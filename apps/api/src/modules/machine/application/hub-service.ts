@@ -16,7 +16,7 @@ import {
 } from '@mangostudio/shared/machine/service';
 import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 
-import { USER_TOOL_ENV_KEYS } from '../../../cli/detach';
+import { BACKGROUND_HUB_ENV_KEYS } from '../../../cli/detach';
 import {
   getConfig,
   getConfigEnvFilePath,
@@ -62,37 +62,7 @@ const SERVICE_ENV_ALLOWLIST: readonly string[] = [
   // install a unit that starts on defaults, and watch their chats disappear
   // behind a fresh database.
   ...RUNTIME_CONFIG_ENV_KEYS.filter((key) => !SERVICE_ENV_SECRETS.has(key)),
-  // Read straight from `process.env` rather than through `ENV_KEY_MAP`, and
-  // carried for the same reason `DETACH_ENV_ALLOWLIST` carries them: a unit
-  // that dropped them would report version `dev` next to a checkout that
-  // reports otherwise (a doctor build-identity failure), and would turn
-  // diagnostic logging off the moment the hub handed over.
-  'VERSION',
-  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
-  // getRuntimeBinaryOverride (config.ts) reads this directly from
-  // process.env on every stdio launch, exactly as DETACH_ENV_ALLOWLIST's own
-  // comment describes for a detached child — an operator who exports it
-  // before `service install` means the installed unit to honor it too, not
-  // silently fall back to the sibling binary or Bun the moment the hub hands
-  // over to the service manager.
-  'MANGOSTUDIO_RUNTIME_BINARY',
-  'PATH',
-  'MANGO_HOME',
-  'TZ',
-  'LANG',
-  'LC_ALL',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-  'all_proxy',
-  ...USER_TOOL_ENV_KEYS,
+  ...BACKGROUND_HUB_ENV_KEYS,
 ];
 
 const PROXY_KEYS = new Set([

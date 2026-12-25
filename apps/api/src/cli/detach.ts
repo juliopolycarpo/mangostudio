@@ -236,7 +236,7 @@ export const WINDOWS_SYSTEM_ENV_KEYS: readonly string[] = [
  * from a terminal and not in the background. All are paths or names of a location, none a secret
  * or a command. `DBUS_SESSION_BUS_ADDRESS` is left out: such an address can name a program to run.
  */
-export const USER_TOOL_ENV_KEYS: readonly string[] = [
+const USER_TOOL_ENV_KEYS: readonly string[] = [
   'SHELL',
   'ZDOTDIR',
   'XDG_CONFIG_HOME',
@@ -245,7 +245,10 @@ export const USER_TOOL_ENV_KEYS: readonly string[] = [
   'XDG_STATE_HOME',
   'CLAUDE_CONFIG_DIR',
   'CODEX_HOME',
+  'CURSOR_CONFIG_DIR',
   'NVM_DIR',
+  'NVM_HOME',
+  'NVM_SYMLINK',
   'FNM_DIR',
   'VOLTA_HOME',
   'BUN_INSTALL',
@@ -257,6 +260,39 @@ export const USER_TOOL_ENV_KEYS: readonly string[] = [
   'GIT_SSL_CAINFO',
   'GIT_SSL_CAPATH',
   'GIT_PROXY_SSL_CAINFO',
+];
+
+/**
+ * What a hub in the background needs from the environment it was started from, whether `serve -d`
+ * or a service unit starts it. Beside {@link RUNTIME_CONFIG_ENV_KEYS}, which `config.ts` owns.
+ */
+export const BACKGROUND_HUB_ENV_KEYS: readonly string[] = [
+  // Runtime vars read directly from process.env (not part of ENV_KEY_MAP). A hub that dropped
+  // VERSION would report `dev` next to a checkout that reports otherwise.
+  'VERSION',
+  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
+  // getRuntimeBinaryOverride (config.ts) reads this on every stdio launch: the background hub has
+  // to honor what the operator exported, not only the process that happened to read it first.
+  'MANGOSTUDIO_RUNTIME_BINARY',
+  // Where the Local runtime reads its slot, the user's consent to limits included.
+  'MANGO_HOME',
+  // Executable lookup (the shell-exec tool) and outbound TLS/proxy reachability to provider APIs.
+  'PATH',
+  'TZ',
+  'LANG',
+  'LC_ALL',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+  'all_proxy',
+  ...USER_TOOL_ENV_KEYS,
 ];
 
 /** Sockets of the current login. A detached hub can use them; a service unit outlives them. */
@@ -272,15 +308,8 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // Runtime configuration, including image defaults, comes from config.ts so
   // new keys reach detached children without editing two lists.
   ...RUNTIME_CONFIG_ENV_KEYS,
-  // Runtime vars read directly from process.env (not part of ENV_KEY_MAP).
+  ...BACKGROUND_HUB_ENV_KEYS,
   'MANGO_LOG_FILE',
-  'VERSION',
-  'MANGOSTUDIO_DIAGNOSTIC_LOGS',
-  // getRuntimeBinaryOverride (config.ts) reads this directly from
-  // process.env too, on every stdio launch — an operator who exports it
-  // before `serve -d` means the detached child to honor it, not just the
-  // foreground process that happened to read this env first.
-  'MANGOSTUDIO_RUNTIME_BINARY',
   // Who launched this hub, so a `serve -d` child still knows how it was
   // installed — detectInstallOrigin reads these, and an upgrade started from
   // the detached child needs the same answer the foreground process had.
@@ -294,11 +323,9 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   'NO_UPDATE_NOTIFIER',
   'DO_NOT_TRACK',
   'CI',
-  // System and networking essentials. Bun.spawn replaces (not merges) the
-  // child's environment, so omitting these would leave the detached server
-  // without executable lookup (breaking the shell-exec tool), home-dir
-  // resolution, or outbound TLS/proxy reachability to provider APIs.
-  'PATH',
+  // Bun.spawn replaces (not merges) the child's environment, so omitting
+  // these would leave the detached server without a home or a temporary
+  // directory. A service manager sets them itself.
   'HOME',
   'USERPROFILE',
   'HOMEDRIVE',
@@ -306,23 +333,9 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   'TMPDIR',
   'TMP',
   'TEMP',
-  'TZ',
-  'LANG',
-  'LC_ALL',
   // allow-node-env: passes the variable through to detached children; it is
   // not a production branch.
   'NODE_ENV',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-  'all_proxy',
   // Windows runtime essentials. Bun.spawn replaces the env, and without these a
   // detached Windows server loses networking/crypto (SystemRoot/windir),
   // executable resolution for the shell tools (COMSPEC/PATHEXT), the standard
@@ -331,7 +344,6 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // System32 launcher stub and reintroduces the console-window flash this hub
   // spawns wsl.exe directly to avoid (see wsl-executable.ts).
   ...WINDOWS_SYSTEM_ENV_KEYS,
-  ...USER_TOOL_ENV_KEYS,
   ...LOGIN_SESSION_ENV_KEYS,
 ]);
 
