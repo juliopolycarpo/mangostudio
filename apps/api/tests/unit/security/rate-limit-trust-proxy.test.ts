@@ -91,6 +91,26 @@ describe('rate-limit trustProxy', () => {
     teardown();
   });
 
+  it('counts the addresses of one IPv6 network together, and shows routes the exact one', async () => {
+    const { app, teardown } = createTestApp(true);
+    const call = (address: string) =>
+      app.handle(new Request('http://localhost/test', { headers: { 'x-forwarded-for': address } }));
+
+    const first = await call('2001:db8:1:2::1');
+    expect(await first.json()).toEqual({ ip: '2001:db8:1:2::1' });
+    const statuses = [
+      (await call('2001:db8:1:2::2')).status,
+      (await call('2001:db8:1:2:3::4')).status,
+    ];
+
+    expect(
+      statuses,
+      `expected the third address of the /64 to be stopped | received: ${statuses.join(', ')}`
+    ).toEqual([200, 429]);
+    expect((await call('2001:db8:1:3::1')).status).toBe(200);
+    teardown();
+  });
+
   it('rate-limits by forwarded IP when trustProxy is true', async () => {
     const { app, teardown } = createTestApp(true);
 

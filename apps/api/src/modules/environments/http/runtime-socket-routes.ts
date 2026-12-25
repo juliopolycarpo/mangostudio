@@ -23,7 +23,7 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import { Elysia } from 'elysia';
 
-import { resolveClientIp } from '../../../lib/client-ip';
+import { countedAddress, resolveClientIp } from '../../../lib/client-ip';
 import { getConfig, getVersion } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { RATE_LIMIT_BUCKETS } from '../../../plugins/rate-limit-policy';
@@ -144,7 +144,11 @@ export function createRuntimeSocketRoutes(dependencies: RuntimeSocketRouteDepend
     if (clientIp === 'unknown') return true;
     const now = Date.now();
     upgrades.removeExpired(now);
-    const entry = upgrades.touch(`runtime-upgrade:${clientIp}`, upgradeLimit.windowMs, now);
+    const entry = upgrades.touch(
+      `runtime-upgrade:${countedAddress(clientIp)}`,
+      upgradeLimit.windowMs,
+      now
+    );
     upgrades.evictOverflow();
     return entry.count <= upgradeLimit.max;
   }

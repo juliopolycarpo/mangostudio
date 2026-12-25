@@ -12,6 +12,7 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   type ClientIpPolicy,
+  countedAddress,
   resolveClientIp,
   UNVERIFIED_CLIENT_IP,
 } from '../../../src/lib/client-ip';
@@ -55,6 +56,30 @@ describe('resolveClientIp behind a trusted proxy', () => {
         ...PROXIED,
       })
     ).toBe('203.0.113.5');
+  });
+
+  it.each([
+    ['203.0.113.5:4711', '203.0.113.5'],
+    ['[2001:db8::1]:4711', '2001:db8::1'],
+    ['[2001:db8::1]', '2001:db8::1'],
+    ['[fe80::1%eth0]:4711', 'fe80::1%eth0'],
+    ['[::ffff:192.0.2.1]:4711', '::ffff:192.0.2.1'],
+    ['127.0.0.1:4711', '127.0.0.1'],
+    // Nothing to take off: the last group of a bare IPv6 address is not a port.
+    ['2001:db8::1:4711', '2001:db8::1:4711'],
+    ['::1', '::1'],
+    // No address with a port: left as it is.
+    ['203.0.113.5:', '203.0.113.5:'],
+    ['203.0.113.500:4711', '203.0.113.500:4711'],
+    ['[203.0.113.5]:4711', '[203.0.113.5]:4711'],
+    ['example.test:4711', 'example.test:4711'],
+  ])('reads the hop %p as %p', (hop, address) => {
+    const received = resolveClientIp(
+      headers({ 'x-forwarded-for': `192.0.2.9:1, ${hop}` }),
+      '127.0.0.1',
+      PROXIED
+    );
+    expect(received).toBe(address);
   });
 
   // Both pass through at least one of the documented proxies as the caller wrote them.
@@ -110,5 +135,38 @@ describe('resolveClientIp behind a trusted proxy', () => {
   it('separates an unestablished address from a missing one', () => {
     expect(resolveClientIp(headers(), undefined, PROXIED)).toBe('unknown');
     expect(resolveClientIp(headers(), undefined, PROXIED_STRICT)).toBe(UNVERIFIED_CLIENT_IP);
+  });
+});
+
+describe('countedAddress', () => {
+  it.each([
+    ['203.0.113.5', '203.0.113.5'],
+    // IPv6: one counter per /64, however the address is spelled.
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'],
+    ['2001:db8:1:2::1', '2001:db8:1:2::/64'],
+    ['2001:0DB8:0001:0002:ffff::', '2001:db8:1:2::/64'],
+    ['2001:db8:1:3::1', '2001:db8:1:3::/64'],
+    ['2001:db8::1', '2001:db8:0:0::/64'],
+    ['1::3:4:5:6:7', '1:0:0:3::/64'],
+    ['::1', '0:0:0:0::/64'],
+    ['::', '0:0:0:0::/64'],
+    ['64:ff9b::192.0.2.1', '64:ff9b:0:0::/64'],
+    // The zone id names an interface of this machine, not another network.
+    ['fe80::1%eth0', 'fe80:0:0:0::/64'],
+    ['fe80::2%eth1', 'fe80:0:0:0::/64'],
+    // IPv4-mapped: the IPv4 address, never the /64 that all of them share.
+    ['::ffff:192.0.2.1', '192.0.2.1'],
+    ['::FFFF:c000:0201', '192.0.2.1'],
+    ['0:0:0:0:0:ffff:192.0.2.2', '192.0.2.2'],
+    // No address: left as it is, and nothing throws.
+    ['', ''],
+    ['unverified', 'unverified'],
+    ['1.2.3.4%eth0', '1.2.3.4%eth0'],
+    ['[2001:db8::1]', '[2001:db8::1]'],
+    ['2001:db8:::1', '2001:db8:::1'],
+    ['12345::1', '12345::1'],
+    ['%', '%'],
+  ])('counts %p as %p', (address, counted) => {
+    expect(countedAddress(address)).toBe(counted);
   });
 });

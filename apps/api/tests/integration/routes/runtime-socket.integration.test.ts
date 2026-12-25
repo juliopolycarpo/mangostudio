@@ -473,21 +473,28 @@ describe('runtime dial-in socket', () => {
     expect((await second.closed).code).toBe(CLOSE_CODES.RATE_LIMITED);
   });
 
-  it('counts upgrades by the hop the proxy wrote, not by the one the dialer claims', async () => {
+  it.each([
+    [
+      'the hop the proxy wrote, not the one the dialer claims',
+      '192.0.2.1, 203.0.113.5',
+      '192.0.2.2, 203.0.113.5',
+    ],
+    ['the IPv6 network, not the single address', '2001:db8:1:2::1', '2001:db8:1:2::2'],
+  ])('counts upgrades by %s', async (_rule, firstHops, secondHops) => {
     loadConfigForTest({
       auth: { ...BASE_TEST_AUTH },
       security: { trustProxy: true, allowDirectLoopback: true, allowSignUp: true },
     });
     const hub = await startHub({ upgradeLimit: { max: 1, windowMs: 60_000 } });
-    const dialAs = (claimed: string) =>
+    const dialAs = (hops: string) =>
       dialRuntime(hub.url, hub.issued.token, echoHandlers('first'), {
-        'x-forwarded-for': `${claimed}, 203.0.113.5`,
+        'x-forwarded-for': hops,
       });
 
-    const first = await dialAs('192.0.2.1');
+    const first = await dialAs(firstHops);
     await first.ready;
     await hub.whenAdopted(1);
-    const second = await dialAs('192.0.2.2');
+    const second = await dialAs(secondHops);
 
     const outcome = await Promise.race([
       second.closed.then((closure) => closure.code),
