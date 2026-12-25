@@ -154,6 +154,27 @@ describe('executeGrep', () => {
     expect(result.matches.some((m) => m.file === join('nested', 'c.txt'))).toBe(false);
   });
 
+  it('answers from the project, not from node_modules, and says what it left out', async () => {
+    await seedFile(join(tempDir, 'src', 'app.js'), 'needle');
+    for (let index = 0; index < 10; index += 1) {
+      await seedFile(join(tempDir, 'node_modules', `package-${index}`, 'index.js'), 'needle');
+    }
+    const context = { ...makeContext({ maxResults: 5 }), workdir: tempDir };
+
+    const project = await executeGrep({ pattern: 'needle' }, context);
+    expect(project.matches.map((match) => match.file)).toEqual([join('src', 'app.js')]);
+    expect(project).toMatchObject({ truncated: false, skippedNodeModules: 1 });
+
+    const dependency = await executeGrep(
+      { pattern: 'needle', path: join('node_modules', 'package-3') },
+      context
+    );
+    expect(dependency.matches.map((match) => match.file)).toEqual([
+      join('node_modules', 'package-3', 'index.js'),
+    ]);
+    expect(dependency).not.toHaveProperty('skippedNodeModules');
+  });
+
   it('searches a single file when path is a file', async () => {
     await seedTree();
     const result = await executeGrep(

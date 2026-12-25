@@ -184,11 +184,18 @@ export const RuntimeGlobParamsSchema = Type.Interface([RuntimePathPolicyParamsSc
 });
 export type RuntimeGlobParams = Static<typeof RuntimeGlobParamsSchema>;
 
+/**
+ * How many `node_modules` directories a search left out because the caller named none. Absent when
+ * there were none, and from a runtime older than the rule, which searches them.
+ */
+const RuntimeSkippedNodeModulesSchema = Type.Optional(Type.Number());
+
 export const RuntimeGlobResultSchema = Type.Object({
   pattern: Type.String(),
   cwd: Type.String(),
   matches: ReadonlyArraySchema(Type.String()),
   truncated: Type.Boolean(),
+  skippedNodeModules: RuntimeSkippedNodeModulesSchema,
 });
 export type RuntimeGlobResult = Static<typeof RuntimeGlobResultSchema>;
 
@@ -217,6 +224,7 @@ export const RuntimeGrepResultSchema = Type.Object({
   ),
   filesScanned: Type.Number(),
   truncated: Type.Boolean(),
+  skippedNodeModules: RuntimeSkippedNodeModulesSchema,
 });
 export type RuntimeGrepResult = Static<typeof RuntimeGrepResultSchema>;
 
