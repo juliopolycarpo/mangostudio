@@ -15,7 +15,7 @@
  * route visible.
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { join } from 'node:path';
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
@@ -24,6 +24,8 @@ import { OperationReceiptSchema } from '@mangostudio/shared/operations';
 import { app } from '../../../src/app';
 import { getConfig, loadConfigForTest } from '../../../src/lib/config';
 import { REALTIME_WEBSOCKET_OPTIONS } from '../../../src/modules/realtime/http/realtime-routes';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort, stopEphemeralServer } from '../../support/listen-ephemeral';
 import { SPLIT_DEPLOYMENT_TEST_ORIGIN } from '../../support/setup/test-environment';
 
@@ -399,6 +401,14 @@ describe('OpenAPI document', () => {
 });
 
 describe('file-serving prefixes', () => {
+  let signOut: () => void;
+
+  beforeEach(async () => {
+    signOut = mockSignedInUser(await insertTestUser());
+  });
+
+  afterEach(() => signOut());
+
   it('answers a missing generated image with 404 rather than an SPA shell', async () => {
     const response = await app.handle(new Request('http://localhost/images/not-there.png'));
 

@@ -73,6 +73,25 @@ export async function insertGeneratedImageArtifact(
     .execute();
 }
 
+/**
+ * Whether the gallery records the image at `imageUrl` for other accounts only. An
+ * image without a row (one whose turn still runs, or one from before the gallery had
+ * a table) has no recorded owner, so it belongs to nobody else.
+ */
+export async function belongsToAnotherAccount(
+  imageUrl: string,
+  userId: string,
+  db: Kysely<Database>
+): Promise<boolean> {
+  const owners = await db
+    .selectFrom('generated_images')
+    .select('userId')
+    .distinct()
+    .where('imageUrl', '=', imageUrl)
+    .execute();
+  return owners.length > 0 && !owners.some((owner) => owner.userId === userId);
+}
+
 export async function listGeneratedImagesByMessageIds(
   messageIds: string[],
   db: Kysely<Database>

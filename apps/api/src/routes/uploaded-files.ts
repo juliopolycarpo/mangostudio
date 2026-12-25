@@ -14,20 +14,17 @@
 
 import { type Context, Elysia, NotFound } from 'elysia';
 
+import { getDb } from '../db/database';
 import { detectFileType } from '../lib/file-type-detector';
-import { fileEtag, isNotModified } from '../lib/http-cache';
+import { fileEtag, isNotModified, PRIVATE_FILE_CACHE_CONTROL } from '../lib/http-cache';
 import {
   hasAcceptedExtension,
   imageExtensionFor,
 } from '../modules/attachments/application/attachment-validation';
+import { mayReadUpload } from '../modules/attachments/application/upload-access';
 import { resolveUploadedFile } from '../modules/attachments/application/uploaded-file-resolver';
-
-/**
- * Uploads are written once under unique names, but they are still user files
- * that can be replaced or removed on disk, so they are never `immutable`. A
- * day's freshness plus validators is what the static plugin gave them.
- */
-export const UPLOADED_FILE_CACHE_CONTROL = 'public, max-age=86400';
+import { apiKeyGuard } from '../plugins/api-key-guard';
+import { requireAuth } from '../plugins/auth-middleware';
 
 /** Leading bytes read to detect a type; `file-type` samples about this much. */
 const TYPE_DETECTION_BYTES = 4100;
@@ -51,6 +48,9 @@ async function detectStoredImageType(filePath: string): Promise<string | null> {
  * and `Cache-Control`, and a matching conditional request answers 304. A miss
  * throws `NotFound`, which the app answers exactly as it did for the plugin.
  *
+ * Only a signed-in account or its API key gets a file, and an attachment of
+ * another account is answered like a missing one (`mayReadUpload`).
+ *
  * Older releases stored images under the client's extension. A file whose
  * extension is not an accepted upload type is therefore typed from its bytes,
  * and downloads as `application/octet-stream` when those are not an image.
@@ -65,12 +65,17 @@ export function createUploadedFileRoutes(uploadsDir: string) {
     params,
     request,
     set,
-  }: Pick<Context, 'request' | 'set'> & { params: { '*': string } }) => {
+    user,
+  }: Pick<Context, 'request' | 'set'> & {
+    params: { '*': string };
+    user: { id: string } | null;
+  }) => {
+    if (!user || !(await mayReadUpload(params['*'], user.id, getDb()))) throw new NotFound();
     const file = await resolveUploadedFile(uploadsDir, params['*']);
     if (!file) throw new NotFound();
 
     const etag = fileEtag(file.stats);
-    set.headers['cache-control'] = UPLOADED_FILE_CACHE_CONTROL;
+    set.headers['cache-control'] = PRIVATE_FILE_CACHE_CONTROL;
     set.headers.etag = etag;
     set.headers['last-modified'] = file.stats.mtime.toUTCString();
     set.headers['x-content-type-options'] = 'nosniff';
@@ -89,5 +94,9 @@ export function createUploadedFileRoutes(uploadsDir: string) {
     }
     return Bun.file(file.filePath);
   };
-  return new Elysia().get('/uploads/*', serveUpload).head('/uploads/*', serveUpload);
+  return new Elysia()
+    .use(apiKeyGuard)
+    .use(requireAuth)
+    .get('/uploads/*', serveUpload)
+    .head('/uploads/*', serveUpload);
 }

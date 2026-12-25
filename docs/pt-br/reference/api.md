@@ -301,10 +301,16 @@ dicionários de i18n.
 
 ## Arquivos Estáticos
 
-| Método | Path                | Finalidade                  |
-| ------ | ------------------- | --------------------------- |
-| `GET`  | `/images/:filename` | Servir imagens geradas      |
-| `GET`  | `/uploads/:path`    | Servir attachments enviados |
+| Método        | Path                | Auth | Finalidade                  |
+| ------------- | ------------------- | ---- | --------------------------- |
+| `GET`         | `/images/:filename` | Sim  | Servir imagens geradas      |
+| `GET`, `HEAD` | `/uploads/:path`    | Sim  | Servir attachments enviados |
+
+Ambas aceitam o cookie de sessão ou uma chave de API. Um anexo de chat, ou uma imagem da galeria, só é
+servido ao dono; outra conta recebe o 404 de um arquivo inexistente. Arquivos sem dono registrado são
+servidos a toda conta autenticada que tenha a URL: imagens de `POST /api/upload`, uma imagem cujo turno
+ainda está em execução e imagens anteriores ao registro da galeria. As respostas levam
+`Cache-Control: private, no-cache` e um `ETag`, então o navegador pergunta de novo antes de mostrar a cópia.
 
 ## Formato Da Resposta De Erro
 

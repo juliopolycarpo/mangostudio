@@ -8,8 +8,8 @@ import type { Database } from '../../../db/types';
 import { getConfig } from '../../../lib/config';
 import { detectFileType } from '../../../lib/file-type-detector';
 import type { AIProvider, ReferenceImage } from '../../../services/providers/types';
+import { mayReadUpload } from '../../attachments/application/upload-access';
 import { resolveUploadedFile } from '../../attachments/application/uploaded-file-resolver';
-import { findAttachmentFileOwner } from '../../attachments/infrastructure/attachment-repository';
 
 const UPLOADS_PREFIX = '/uploads/';
 const IMAGE_DATA_URL = /^data:image\/[a-z0-9.+-]+;base64,([a-z0-9+/]+=*)$/i;
@@ -80,17 +80,4 @@ async function readReferenceBytes(
   if (!(await mayReadUpload(relativePath, userId, db))) return null;
   const file = await resolveUploadedFile(getConfig().uploads.dir, relativePath);
   return file && readFile(file.filePath);
-}
-
-/**
- * Chat attachments live in a directory per chat and have a row that names their
- * owner. `POST /upload` writes to the top level and records no owner.
- */
-async function mayReadUpload(
-  relativePath: string,
-  userId: string,
-  db: Kysely<Database>
-): Promise<boolean> {
-  if (!relativePath.includes('/')) return true;
-  return (await findAttachmentFileOwner(db, relativePath)) === userId;
 }

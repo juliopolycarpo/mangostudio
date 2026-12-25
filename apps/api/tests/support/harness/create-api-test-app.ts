@@ -71,23 +71,34 @@ export function authRunsOverRealDatabase(auth: ReturnType<typeof getAuth>): bool
 /** The unpatched `getSession` of each `auth.api` while any mock session is installed on it. */
 const realGetSessions = new WeakMap<object, unknown>();
 
+interface MockUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
 /**
- * Creates a test app that bypasses auth by temporarily monkey-patching
- * `auth.api.getSession` to return the given mock user.
- *
- * Returns the app and a `restore()` function. Always call `restore()` in
- * `afterEach`/`finally` to prevent the mock from leaking into other tests.
- * `restore()` reinstates the real `getSession`, not the previous mount's mock, so one call
- * undoes every mount in the test; a later mount still wins while it is live.
+ * Creates a test app that bypasses auth (see `mockSignedInUser`).
  *
  * @param mockUser - User object to return from the mock session.
  * @param plugins  - Route plugins to mount on the test app.
  */
-export function createAuthenticatedApiTestApp(
-  mockUser: { id: string; name: string; email: string },
-  ...plugins: ApiTestPlugin[]
-) {
-  assertTestEnvironmentReady('createAuthenticatedApiTestApp');
+export function createAuthenticatedApiTestApp(mockUser: MockUser, ...plugins: ApiTestPlugin[]) {
+  const restore = mockSignedInUser(mockUser);
+  return { app: createApiTestApp(...plugins), restore };
+}
+
+/**
+ * Signs every request of the test in as `mockUser` by temporarily monkey-patching
+ * `auth.api.getSession`, for a test that builds its app itself.
+ *
+ * Returns a `restore()` function. Always call `restore()` in
+ * `afterEach`/`finally` to prevent the mock from leaking into other tests.
+ * `restore()` reinstates the real `getSession`, not the previous mount's mock, so one call
+ * undoes every mount in the test; a later mount still wins while it is live.
+ */
+export function mockSignedInUser(mockUser: MockUser): () => void {
+  assertTestEnvironmentReady('mockSignedInUser');
 
   // `getAuth()` memoizes on first call, so a config without a usable secret only
   // fails for whichever test reaches it first — an order dependence. Fail every
@@ -95,7 +106,7 @@ export function createAuthenticatedApiTestApp(
   const secretProblem = getAuthSecretValidationMessage(getConfig().auth.secret);
   if (secretProblem) {
     throw new Error(
-      `(createAuthenticatedApiTestApp): expected config.auth.secret to be a valid test secret | received: ${secretProblem} ` +
+      `(mockSignedInUser): expected config.auth.secret to be a valid test secret | received: ${secretProblem} ` +
         'A loadConfigForTest(...) call without `auth: BASE_TEST_AUTH` replaced the base test config.'
     );
   }
@@ -107,7 +118,7 @@ export function createAuthenticatedApiTestApp(
     // with the cause instead of in whichever later file first signs a user up.
     resetAuth();
     throw new Error(
-      "(createAuthenticatedApiTestApp): expected Better Auth to run over the real database | received: an instance memoized while 'src/db/database' getDb was faked (spyOn or mockModule) and never restored; it was dropped, so re-run. Call the returned restore() in afterEach."
+      "(mockSignedInUser): expected Better Auth to run over the real database | received: an instance memoized while 'src/db/database' getDb was faked (spyOn or mockModule) and never restored; it was dropped, so re-run. Call the returned restore() in afterEach."
     );
   }
   const api = auth.api as Record<string, unknown>;
@@ -139,9 +150,7 @@ export function createAuthenticatedApiTestApp(
     },
   });
 
-  const app = createApiTestApp(...plugins);
-
-  const restore = () => {
+  return () => {
     api.getSession = originalGetSession;
     realGetSessions.delete(api);
     // A suite that fakes `getDb` before building its app can be the first caller of
@@ -149,6 +158,4 @@ export function createAuthenticatedApiTestApp(
     // from outliving the test; an instance already over the real database stays.
     if (!authRunsOverRealDatabase(auth)) resetAuth();
   };
-
-  return { app, restore };
 }
