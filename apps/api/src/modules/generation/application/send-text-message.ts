@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
+import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { warmProviderForRequest } from '../../../services/providers/core/provider-readiness';
 import { buildGenerationConfig } from '../../../services/providers/core/provider-settings-policy';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
@@ -24,6 +25,7 @@ import { persistFailedTextTurn } from './persist-failed-text-turn';
 import { runTrackedReply } from './reply-shutdown';
 import { resolveModel } from './resolve-model';
 import { assertTextTurnHasContent, normalizeTextTurnAttachmentIds } from './text-turn-content';
+import { ProviderReplyError } from './turn-failure';
 
 export class UnsupportedChatRunnerError extends Error {
   constructor(chatId: string) {
@@ -133,7 +135,7 @@ async function writeTextReply(
   );
 
   // The prompt is saved, so a failure from here on must leave a reply the
-  // transcript can show; the original error still reaches the caller.
+  // transcript can show; the error still reaches the caller.
   let startTime: number;
   let result: Awaited<ReturnType<typeof generateTextWithIdleDeadline>>;
   try {
@@ -162,6 +164,10 @@ async function writeTextReply(
       generationConfig: buildGenerationConfig(providerSettings),
       attachments: runtimeAttachments,
       modelCapabilities: capabilities,
+    }).catch((error: unknown) => {
+      // An abort is not the vendor's refusal, and a deadline has its own answer.
+      if (input.signal?.aborted || error instanceof GenerationDeadlineError) throw error;
+      throw new ProviderReplyError(error);
     });
   } catch (error) {
     await persistFailedTextTurn(

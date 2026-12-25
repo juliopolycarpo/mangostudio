@@ -148,6 +148,11 @@ them.
 
 Direct generation uses `GenerateImageBodySchema`: required `chatId` and `prompt`; optional `model`, `systemPrompt`, `promptSettings`, `referenceImageUrl` and `imageQuality`. Both generation request schemas live in `apps/shared/src/generation/schemas.ts`. Select `model` from the configured catalog; the placeholder below is not a vendor recommendation.
 
+When the provider refuses or fails, `POST /api/respond` answers 502 with the reason the streaming
+route reports in its `error` event, and 504 when the provider goes quiet. The code is `PROVIDER_ERROR`
+unless a more specific one from the table below applies. A rate limit of the provider is a 502 too:
+429 is the hub's own limit. An API key quoted in the provider's text is replaced.
+
 ### Streaming Request Body
 
 ```json
@@ -465,16 +470,16 @@ error response that participates, and publishes the schema as
 
 ### Common Error Codes
 
-| Code                           | HTTP Status           | Meaning                                                                                                                               |
-| ------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `UNAUTHORIZED`                 | 401                   | Missing or invalid session                                                                                                            |
-| `SIGN_UP_CLOSED`               | 403                   | The hub has an account and its configuration does not open sign-up                                                                    |
-| `OWNERSHIP`                    | 403                   | Resource not owned by the user                                                                                                        |
-| `NOT_FOUND`                    | 404                   | Resource does not exist                                                                                                               |
-| `VALIDATION`                   | 400/415/422           | Invalid request body or semantics                                                                                                     |
-| `RATE_LIMITED`                 | 429                   | Too many requests (see `Retry-After`)                                                                                                 |
-| `INTERNAL`                     | 500                   | Unexpected server error                                                                                                               |
-| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Upstream model provider failed/unavailable                                                                                            |
-| `PROVIDER_CREDENTIAL_REJECTED` | stream                | A provider answered 401 or 403 to a connector's key; fix that connector in Settings (stream error events and failed subagent results) |
-| `ENVIRONMENT_UNAVAILABLE`      | 503                   | The target environment's runtime cannot be reached (`details.reason`; `Retry-After` when a retry is scheduled)                        |
-| `GITHUB_WRITE_FAILED`          | 409 / 500             | A pull request was not opened, marked ready or checked out (`details.operation`; `details.reason` when a person can act on the cause) |
+| Code                           | HTTP Status           | Meaning                                                                                                                                                    |
+| ------------------------------ | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNAUTHORIZED`                 | 401                   | Missing or invalid session                                                                                                                                 |
+| `SIGN_UP_CLOSED`               | 403                   | The hub has an account and its configuration does not open sign-up                                                                                         |
+| `OWNERSHIP`                    | 403                   | Resource not owned by the user                                                                                                                             |
+| `NOT_FOUND`                    | 404                   | Resource does not exist                                                                                                                                    |
+| `VALIDATION`                   | 400/415/422           | Invalid request body or semantics                                                                                                                          |
+| `RATE_LIMITED`                 | 429                   | Too many requests (see `Retry-After`)                                                                                                                      |
+| `INTERNAL`                     | 500                   | Unexpected server error                                                                                                                                    |
+| `PROVIDER_ERROR`               | 400 / 500 / 502 / 503 | Upstream model provider failed/unavailable                                                                                                                 |
+| `PROVIDER_CREDENTIAL_REJECTED` | 502, stream           | A provider answered 401 or 403 to a connector's key; fix that connector in Settings (`POST /api/respond`, stream error events and failed subagent results) |
+| `ENVIRONMENT_UNAVAILABLE`      | 503                   | The target environment's runtime cannot be reached (`details.reason`; `Retry-After` when a retry is scheduled)                                             |
+| `GITHUB_WRITE_FAILED`          | 409 / 500             | A pull request was not opened, marked ready or checked out (`details.operation`; `details.reason` when a person can act on the cause)                      |

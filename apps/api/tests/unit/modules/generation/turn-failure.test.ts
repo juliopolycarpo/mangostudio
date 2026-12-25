@@ -10,6 +10,7 @@ import { GENERATION_DEADLINE_MESSAGE } from '../../../../src/lib/generation-dead
 import {
   describeTurnFailure,
   getAbortInterruptionReason,
+  ProviderReplyError,
 } from '../../../../src/modules/generation/application/turn-failure';
 import { GenerationDeadlineError } from '../../../../src/services/providers/core/generation-deadline';
 
@@ -39,6 +40,22 @@ describe('describeTurnFailure', () => {
     expect(description.message).toBe(environmentUnavailableText(error));
     expect(description.rawMessage).toBe('raw diagnostic with /home/me');
     expect(description.code).toBe(ERROR_CODES.ENVIRONMENT_UNAVAILABLE);
+  });
+
+  it('keeps a key in the log text only', () => {
+    const error = new Error('Key sk-live-1234 refused by http://10.0.0.5:4000/v1');
+
+    expect(describeTurnFailure(error)).toEqual({
+      rawMessage: error.message,
+      message: 'Key [key] refused by http://10.0.0.5:4000/v1',
+    });
+  });
+
+  it('is described the same once wrapped as a provider reply error', () => {
+    const cause = Object.assign(new Error('refused by 10.0.0.5'), { code: 'vendor_code' });
+    const { message, code } = describeTurnFailure(new ProviderReplyError(cause));
+
+    expect({ message, code }).toEqual({ message: 'refused by 10.0.0.5', code: 'vendor_code' });
   });
 
   it('hides the provider detail a deadline error carries', () => {

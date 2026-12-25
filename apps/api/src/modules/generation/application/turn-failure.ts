@@ -7,6 +7,7 @@ import {
 } from '../../../lib/environment-unavailable';
 import { getErrorCode } from '../../../lib/error-code';
 import { GENERATION_DEADLINE_MESSAGE } from '../../../lib/generation-deadline-response';
+import { withoutKeys } from '../../../lib/without-keys';
 import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 
 export interface TurnFailureDescription {
@@ -20,7 +21,8 @@ export interface TurnFailureDescription {
 /**
  * What a failed turn tells the user, shared by every route that records one.
  * An unreachable environment gets the fixed text the HTTP routes use; the
- * diagnostic (paths, usernames) stays in the hub log.
+ * diagnostic (paths, usernames) stays in the hub log, and so does a key that a
+ * vendor's own text quotes.
  */
 export function describeTurnFailure(error: unknown): TurnFailureDescription {
   const rawMessage = error instanceof Error ? error.message : 'Stream generation failed';
@@ -31,9 +33,24 @@ export function describeTurnFailure(error: unknown): TurnFailureDescription {
     ? environmentUnavailableText(unavailable)
     : error instanceof GenerationDeadlineError
       ? GENERATION_DEADLINE_MESSAGE
-      : rawMessage;
+      : withoutKeys(rawMessage);
   const code = unavailable ? ERROR_CODES.ENVIRONMENT_UNAVAILABLE : getErrorCode(error);
   return { rawMessage, message, ...(code ? { code } : {}) };
+}
+
+/**
+ * The provider call of a one-shot reply failed. Tells the HTTP route that the
+ * reason is the vendor's and may be shown, unlike a fault of the hub itself.
+ */
+export class ProviderReplyError extends Error {
+  readonly code?: string;
+
+  constructor(cause: unknown) {
+    const { message, code } = describeTurnFailure(cause);
+    super(message, { cause });
+    this.name = 'ProviderReplyError';
+    this.code = code;
+  }
 }
 
 const ABORT_REASON_CODES = [

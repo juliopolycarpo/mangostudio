@@ -51,10 +51,6 @@ export function buildDeepSeekChatMessages(
   ];
 }
 
-export function toErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
 /** Models that take the thinking switch. The older names each have one fixed mode. */
 const SWITCHABLE_THINKING_MODELS = /^deepseek-(?:flash|v4)/;
 

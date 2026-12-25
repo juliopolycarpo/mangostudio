@@ -16,14 +16,18 @@ import OpenAI from 'openai';
 
 import { streamAnthropicAgentTurn } from '../../../src/services/providers/anthropic/stream';
 import { streamDeepSeekAgentTurn } from '../../../src/services/providers/deepseek/agent-stream';
+import { streamDeepSeekText } from '../../../src/services/providers/deepseek/text-stream';
 import { GEMINI_API_VERSION } from '../../../src/services/providers/gemini/client';
 import { streamGeminiAgentTurn } from '../../../src/services/providers/gemini/interactions-stream';
 import { streamOAICompatAgentTurn } from '../../../src/services/providers/openai-compatible/chat-completions-stream';
+import { streamChatCompletionText } from '../../../src/services/providers/openai/chat-completions';
 import { streamAgentTurnWithResponsesAPI } from '../../../src/services/providers/openai/responses-stream';
 import type {
   AgentEvent,
   AgentTurnRequest,
   AIProvider,
+  StreamingChunk,
+  TextGenerationRequest,
 } from '../../../src/services/providers/types';
 import { FakeGeminiHttp } from './fake-gemini-http';
 
@@ -162,6 +166,19 @@ export class KeyRejectingProviderFake {
     }
   }
 
+  /** The adapter's real one-shot text stream, for the vendors that speak Chat Completions. */
+  streamText(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
+    if (!(this.http instanceof KeyRejectingHttp) || this.providerType === 'anthropic') {
+      throw new RangeError(
+        `(KeyRejectingProviderFake streamText): expected openai | openai-compatible | deepseek | received: ${this.providerType}`
+      );
+    }
+    const client = this.openAIClient(this.http);
+    return this.providerType === 'deepseek'
+      ? streamDeepSeekText(client, req)
+      : streamChatCompletionText(client, req, 'max_tokens');
+  }
+
   /** The fake as a registrable provider, for tests that run a whole delegation. */
   asAIProvider(): AIProvider {
     return {
@@ -169,6 +186,7 @@ export class KeyRejectingProviderFake {
       generateText: () => Promise.resolve({ text: '' }),
       listModels: () => Promise.resolve([]),
       healthcheck: () => Promise.resolve(),
+      generateTextStream: (req) => this.streamText(req),
       generateAgentTurnStream: (req) => this.streamAgentTurn(req),
     };
   }
