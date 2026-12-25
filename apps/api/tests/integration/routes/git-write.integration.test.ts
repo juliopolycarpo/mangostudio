@@ -1237,6 +1237,46 @@ describe('Git write routes', () => {
     const state = (await checkedOut.json()) as { status: { branch: { name: string | null } } };
     expect(state.status.branch.name).toBe('feat/remote-only');
   });
+
+  it.skipIf(!hasGit)(
+    'records where it pushed a branch that a single-branch clone does not fetch',
+    async () => {
+      const bare = await realpath(makeFixtureDir('mango-git-bare-'));
+      await runFixtureGit(bare, ['init', '--bare', '--initial-branch=main']);
+      const workdir = await createTempRepo();
+      await writeFile(join(workdir, 'readme.txt'), 'hello\n');
+      await runFixtureGit(workdir, ['add', 'readme.txt']);
+      await runFixtureGit(workdir, ['commit', '-m', 'initial']);
+      await runFixtureGit(workdir, ['branch', '-M', 'main']);
+      await runFixtureGit(workdir, ['remote', 'add', 'origin', bare]);
+      await runFixtureGit(workdir, ['push', 'origin', 'main']);
+      const fetchOnlyMain = '+refs/heads/main:refs/remotes/origin/main';
+      await runFixtureGit(workdir, ['config', 'remote.origin.fetch', fetchOnlyMain]);
+      await runFixtureGit(workdir, ['checkout', '-b', 'feat/x']);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      // Twice: such a branch never shows an upstream, so every push is a first one.
+      for (const subject of ['first', 'second']) {
+        await runFixtureGit(workdir, ['commit', '--allow-empty', '-m', subject]);
+        const pushed = await postJson(app, '/git/push', { chatId });
+        expect(pushed.status).toBe(200);
+
+        const head = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+        const tracked = await runFixtureGit(workdir, [
+          'for-each-ref',
+          '--format=%(objectname)',
+          'refs/remotes/origin/feat/x',
+        ]);
+        expect(
+          tracked,
+          `(refs/remotes/origin/feat/x after the ${subject} push): expected ${head} | received: ${tracked || 'no such ref'}`
+        ).toBe(head);
+      }
+      expect(await runFixtureGit(workdir, ['config', '--get-all', 'remote.origin.fetch'])).toBe(
+        fetchOnlyMain
+      );
+    }
+  );
 });
 
 describe('Git write routes — activity emission', () => {

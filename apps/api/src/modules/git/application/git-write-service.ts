@@ -987,6 +987,7 @@ export function pushBranch(
         }
         throw error;
       }
+      if (!status.branch.upstream) await ensureTrackingRef(repo, remote, status.branch.name);
 
       void recordActivity({
         userId: invalidationTarget.userId,
@@ -1022,6 +1023,29 @@ async function readPushTarget(
     ref: pushRef || (push === upstream && upstreamRef) || branchRef,
     tip: await readRefHash(repo, push),
   };
+}
+
+/**
+ * Records the pushed branch as `refs/remotes/<remote>/<name>` where Git did not.
+ *
+ * A `--depth` or `--single-branch` clone fetches one branch only, and a push
+ * updates no tracking ref for another. `gh pr create` compares that ref with
+ * HEAD, so without it a branch pushed a moment ago reads as never pushed. The
+ * clone's fetch settings stay as they are: a refspec added for this branch would
+ * make every later `git fetch` fail once the branch is deleted on the remote.
+ */
+async function ensureTrackingRef(repo: LockedRepo, remote: string, name: string): Promise<void> {
+  const branchRef = `refs/heads/${name}`;
+  try {
+    // Empty when no fetch refspec covers the branch.
+    const upstream = await repo.git(['for-each-ref', '--format=%(upstream)', branchRef]);
+    if (upstream.stdout.trim()) return;
+    await repo.git(['fetch', '--no-tags', remote, `+${branchRef}:refs/remotes/${remote}/${name}`], {
+      timeoutMs: REMOTE_TIMEOUT_MS,
+    });
+  } catch {
+    // The push itself landed, and that is what the caller asked for.
+  }
 }
 
 /** `origin/feat/x` names the remote `origin`; a remote name cannot contain a slash. */
