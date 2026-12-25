@@ -47,6 +47,33 @@ describe('gitReason', () => {
     ]);
   });
 
+  it("keeps every line of Git's notice about a missing identity", () => {
+    const notice = `Author identity unknown
+
+*** Please tell me who you are.
+
+Run
+
+  git config --global user.email "you@example.com"
+  git config --global user.name "Your Name"
+
+to set your account's default identity.
+Omit --global to set the identity only in this repository.
+
+fatal: unable to auto-detect email address (got 'root@box.(none)')
+`;
+    expect(gitReason(notice).split('\n')).toEqual([
+      'Author identity unknown',
+      '*** Please tell me who you are.',
+      'Run',
+      'git config --global user.email "you@example.com"',
+      'git config --global user.name "Your Name"',
+      "to set your account's default identity.",
+      'Omit --global to set the identity only in this repository.',
+      "fatal: unable to auto-detect email address (got 'root@box.(none)')",
+    ]);
+  });
+
   it('cuts a line at 120 characters', () => {
     expect(gitReason('x'.repeat(5000))).toBe(`${'x'.repeat(119)}…`);
   });
