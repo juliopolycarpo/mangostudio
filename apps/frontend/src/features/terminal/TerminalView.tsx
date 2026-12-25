@@ -193,6 +193,10 @@ export function TerminalView({ sessionId, onExit, createSocket, resolveUrl }: Te
       if (replayAnswers.isAnswering()) return;
       socketRef.current.send(keystrokeEncoder.encode(data));
     });
+    // Mouse reports in the classic encoding: one byte per character, which UTF-8 would change.
+    term.onBinary((data) => {
+      socketRef.current.send(Uint8Array.from(data, (char) => char.charCodeAt(0)));
+    });
 
     fitAndResize(term, fitAddon, socketRef.current);
     // JetBrains Mono is self-hosted; a mount before it finishes loading

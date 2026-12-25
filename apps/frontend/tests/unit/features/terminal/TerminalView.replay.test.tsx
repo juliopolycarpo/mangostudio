@@ -46,11 +46,13 @@ let socket: FakeTerminalSocket;
 let clipboard: FakeClipboard;
 let restore: (() => void)[] = [];
 
-/** The `data` frames the view sent to the shell, as text. */
-const typed = () =>
+/** The `data` frames the view sent to the shell. */
+const sentInput = () =>
   socket.sent
     .map((bytes) => decodeTerminalClientMessage(bytes))
-    .flatMap((frame) => (frame.type === 'data' ? [new TextDecoder().decode(frame.data)] : []));
+    .flatMap((frame) => (frame.type === 'data' ? [frame.data] : []));
+
+const typed = () => sentInput().map((data) => new TextDecoder().decode(data));
 
 function receive(...chunks: { readonly text: string; readonly replayed?: boolean }[]) {
   act(() => {
@@ -213,5 +215,36 @@ describe('TerminalView and the clipboard of the user', () => {
     await parsed();
 
     expect(clipboard.written).toEqual([]);
+  });
+});
+
+/** The part of xterm.js that turns a mouse event into the report a program asked for. */
+interface TerminalMouse {
+  readonly _core: {
+    readonly coreMouseService: {
+      triggerMouseEvent(event: Record<string, number | boolean>): boolean;
+    };
+  };
+}
+
+describe('TerminalView and mouse reports', () => {
+  // `\x1b[M`, then button, column and row, each plus 32 and in one byte. Past column 95 that
+  // byte is not text any more.
+  it.each([
+    ['classic', '\x1b[?1000h', [0x1b, 0x5b, 0x4d, 0x20, 0x85, 0x23]],
+    ['SGR', '\x1b[?1000h\x1b[?1006h', [...encode('\x1b[<0;101;3M')]],
+  ])('sends a click in the %s encoding', async (_encoding, enable, report) => {
+    act(() => term.resize(120, 30));
+    receive({ text: enable });
+    await parsed();
+
+    act(() => {
+      const mouse = (term as unknown as TerminalMouse)._core.coreMouseService;
+      const at = { col: 100, row: 2, x: 0, y: 0 };
+      const keys = { ctrl: false, alt: false, shift: false };
+      mouse.triggerMouseEvent({ ...at, ...keys, button: 0, action: 1 });
+    });
+
+    expect(sentInput().map((data) => [...data])).toEqual([report]);
   });
 });
