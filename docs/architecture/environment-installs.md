@@ -24,7 +24,7 @@ does not override the local-surface checks below.
 
 `POST /api/machine/config` is a one-click alternative to hand-editing the file: it writes
 `installs_enabled = true` into `config.toml` (creating the `[environments]` table if the file has
-none, preserving every other key), then reloads the config and reports the effective value. It is
+none, keeping every other key and the comments), then reloads the config and reports the effective value. It is
 gated by the same loopback-only guard as every other machine action (`evaluateMachineActionGuard`),
 so it is refused with 403 from anywhere but a browser on the hub's own machine. If `.env` or the
 process environment still overrides `installs_enabled` (`MANGO_ENV_INSTALLS_ENABLED`), the file is

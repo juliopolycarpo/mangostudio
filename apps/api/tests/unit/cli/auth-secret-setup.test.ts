@@ -57,6 +57,17 @@ describe('ensureServeAuthSecret', () => {
     expect(content).toContain(`secret = "${VALID_SECRET}"`);
   });
 
+  it('keeps the comments of config.toml when it stores the secret there', async () => {
+    const example = (secret: string) =>
+      `# my notes\n[auth]\nsecret = "${secret}" # signs logins\n# url = "https://mango.test"\n`;
+    writeFileSync(CONFIG_PATH, example(''));
+    loadMissingAuthSecretConfig();
+
+    await ensureServeAuthSecret(makeDeps('toml'));
+
+    expect(readFileSync(CONFIG_PATH, 'utf8')).toBe(example(VALID_SECRET));
+  });
+
   it('does not prompt when a valid secret is already configured', async () => {
     let asked = false;
     loadConfigForTest({ auth: { secret: VALID_SECRET, url: '' }, configFilePath: CONFIG_PATH });

@@ -9,13 +9,8 @@ import type { ProviderType, SecretSource } from '@mangostudio/shared/types';
 
 import { getConfig, getConfigEnvFilePath, reloadSecretEnv } from '../../../lib/config';
 import { readUtf8FileOrNull, SECRET_FILE_MODE, writeFileAtomic } from '../../../lib/safe-file';
-import {
-  deleteTomlSectionValue,
-  readTomlDocument,
-  readTomlStringSections,
-  setTomlSectionValue,
-  stringifyTomlDocument,
-} from '../../../lib/toml';
+import { readTomlDocument, readTomlStringSections } from '../../../lib/toml';
+import { editTomlFile, type TomlEdit } from '../../../lib/toml-edit';
 import {
   environmentKeyVariable,
   isPlaceholderConfigSecretValue,
@@ -53,11 +48,12 @@ export async function persistSecret(
 
     case 'config-file': {
       const configPath = getConfig().configFilePath;
-      const config = readTomlDocument(configPath);
-      setTomlSectionValue(config, cfg.tomlSection, name, apiKey);
-      // Same write as the key, so no crash can leave the key without it.
-      setTomlSectionValue(config, privateKeysSection(cfg.tomlSection), name, id);
-      writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
+      const edits = [
+        { section: cfg.tomlSection, key: name, value: apiKey },
+        // Same write as the key, so no crash can leave the key without it.
+        { section: privateKeysSection(cfg.tomlSection), key: name, value: id },
+      ];
+      writeFileAtomic(configPath, editTomlFile(configPath, edits), { mode: SECRET_FILE_MODE });
       break;
     }
 
@@ -74,6 +70,11 @@ export async function persistSecret(
       break;
     }
   }
+}
+
+function hasSectionKey(config: Record<string, unknown>, section: string, key: string): boolean {
+  const table = config[section];
+  return isTomlTable(table) && Object.hasOwn(table, key);
 }
 
 /** The connector a `config.toml` key was stored for, or undefined for a key added by hand. */
@@ -98,17 +99,15 @@ export async function markPrivateConfigFileKeys(): Promise<void> {
     const owned = await listOwnedConfigFileSecrets();
     const configPath = getConfig().configFilePath;
     const config = readTomlDocument(configPath);
-    let changed = false;
+    const edits: TomlEdit[] = [];
     for (const { id, name, provider } of owned) {
       const { tomlSection } = PROVIDER_SECRET_CONFIG[provider as ProviderType];
-      const keys = config[tomlSection];
-      if (!isTomlTable(keys) || !Object.hasOwn(keys, name)) continue;
+      if (!hasSectionKey(config, tomlSection, name)) continue;
       if (privateConnectorIdOf(config, tomlSection, name) !== undefined) continue;
-      setTomlSectionValue(config, privateKeysSection(tomlSection), name, id);
-      changed = true;
+      edits.push({ section: privateKeysSection(tomlSection), key: name, value: id });
     }
-    if (changed) {
-      writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
+    if (edits.length > 0) {
+      writeFileAtomic(configPath, editTomlFile(configPath, edits), { mode: SECRET_FILE_MODE });
     }
   } catch (err) {
     console.error('[connectors] Failed to mark private keys in config.toml:', err);
@@ -202,10 +201,11 @@ export async function removeSecret(
       const privateConnectorId = privateConnectorIdOf(config, cfg.tomlSection, name);
       // The key of another connector, which took the name while this row was away.
       if (privateConnectorId !== undefined && privateConnectorId !== id) break;
-      const removedKey = deleteTomlSectionValue(config, cfg.tomlSection, name);
-      const removedMark = deleteTomlSectionValue(config, privateKeysSection(cfg.tomlSection), name);
-      if (removedKey || removedMark) {
-        writeFileAtomic(configPath, stringifyTomlDocument(config), { mode: SECRET_FILE_MODE });
+      const edits = [cfg.tomlSection, privateKeysSection(cfg.tomlSection)]
+        .filter((section) => hasSectionKey(config, section, name))
+        .map((section) => ({ section, key: name, value: undefined }));
+      if (edits.length > 0) {
+        writeFileAtomic(configPath, editTomlFile(configPath, edits), { mode: SECRET_FILE_MODE });
       }
       break;
     }
