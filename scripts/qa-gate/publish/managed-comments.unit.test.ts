@@ -2,7 +2,6 @@ import { describe, expect, it } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { PREVIEW_MARKER } from '../../lib/changelog';
 import { useScratchDirs } from '../../tests/support/scratch-dirs';
 import { type CommitEntry, renderCommitsSection } from '../commit-log';
 import { QA_METRICS_MARKER as TS_METRICS_MARKER } from '../render/document';
@@ -16,7 +15,6 @@ import {
   endsWithMarkerLine,
   fetchCurrentHeadSha,
   isManagedComment,
-  LEGACY_MARKERS,
   METRICS_FALLBACK_BODY,
   publishQaComments,
   QA_COMMITS_MARKER,
@@ -35,8 +33,7 @@ interface FakeComment {
 /**
  * In-memory stand-in for the Octokit surface the publisher touches. Records
  * every write and delete in order so the tests can assert the update-or-create
- * lifecycle, per-marker duplicate cleanup, and that legacy deletion trails
- * both replacement writes. `failWritesEndingWith` rejects only the writes whose
+ * lifecycle and per-marker duplicate cleanup. `failWritesEndingWith` rejects only the writes whose
  * body ends with that marker, so one comment can fail while the other succeeds.
  */
 class FakeGithubClient {
@@ -136,8 +133,6 @@ const unrelatedBot = (id: number): FakeComment => ({
 
 const METRICS_BODY = `fresh metrics\n${QA_METRICS_MARKER}`;
 const COMMITS_BODY = `fresh commits\n${QA_COMMITS_MARKER}`;
-const LEGACY_COMBINED_MARKER = '<!-- qa-gate-comment -->';
-const LEGACY_COMMITS_MARKER = '<!-- pr-commits-comment -->';
 
 const publishOptions = {
   pullNumber: 7,
@@ -153,16 +148,14 @@ describe('managed comment markers', () => {
   it('stays in sync with the TypeScript renderers', () => {
     expect(QA_METRICS_MARKER).toBe(TS_METRICS_MARKER);
     expect(QA_COMMITS_MARKER).toBe(TS_COMMITS_MARKER);
-    expect(LEGACY_MARKERS).toEqual([LEGACY_COMBINED_MARKER, LEGACY_COMMITS_MARKER, PREVIEW_MARKER]);
   });
 
-  it('keeps the two live markers distinct from each other and from every legacy marker', () => {
-    const all = [QA_METRICS_MARKER, QA_COMMITS_MARKER, ...LEGACY_MARKERS];
-    expect(new Set(all).size).toBe(all.length);
+  it('keeps the two markers distinct', () => {
+    expect<string>(QA_METRICS_MARKER).not.toBe(QA_COMMITS_MARKER);
   });
 });
 
-const ALL_TEST_MARKERS = [QA_METRICS_MARKER, QA_COMMITS_MARKER, ...LEGACY_MARKERS];
+const MARKERS = [QA_METRICS_MARKER, QA_COMMITS_MARKER];
 
 describe('endsWithMarkerLine', () => {
   it('requires the marker alone on the last non-empty line', () => {
@@ -181,10 +174,9 @@ describe('endsWithMarkerLine', () => {
 });
 
 describe('isManagedComment', () => {
-  it('matches bot comments ending with a live or legacy marker', () => {
+  it('matches bot comments ending with one of the two markers', () => {
     expect(isManagedComment(bot(1, QA_METRICS_MARKER))).toBe(true);
     expect(isManagedComment(bot(2, QA_COMMITS_MARKER))).toBe(true);
-    for (const marker of LEGACY_MARKERS) expect(isManagedComment(bot(3, marker))).toBe(true);
     expect(isManagedComment(human(4))).toBe(false);
     expect(isManagedComment(unrelatedBot(5))).toBe(false);
     expect(isManagedComment({ id: 6, body: QA_METRICS_MARKER, user: { type: 'User' } })).toBe(
@@ -192,7 +184,7 @@ describe('isManagedComment', () => {
     );
     expect(isManagedComment({ id: 7, body: 'no marker', user: { type: 'Bot' } })).toBe(false);
     // Another bot whose last line merely ends with a quoted marker is not ours either.
-    for (const marker of ALL_TEST_MARKERS) {
+    for (const marker of MARKERS) {
       expect(isManagedComment({ id: 9, body: `see ${marker}`, user: { type: 'Bot' } })).toBe(false);
     }
     // Another bot quoting a marker mid-body must never be deleted as ours.
@@ -242,50 +234,23 @@ describe('publishQaComments', () => {
     expect(github.comments.map((comment) => comment.id)).toEqual([2, 4, 5, 6]);
   });
 
-  it('deletes the retired combined and standalone comments only after both replacements are written', async () => {
+  it('keeps the old metrics comments and still publishes commits when the metrics write fails', async () => {
     const github = new FakeGithubClient(
-      [
-        human(1),
-        bot(2, LEGACY_COMBINED_MARKER),
-        bot(3, LEGACY_COMMITS_MARKER),
-        bot(4, PREVIEW_MARKER),
-        unrelatedBot(5),
-      ],
-      'head-sha'
-    );
-
-    expect(await publish(github)).toBe(true);
-
-    expect(github.events).toEqual([
-      `write:${QA_METRICS_MARKER}`,
-      `write:${QA_COMMITS_MARKER}`,
-      'delete:2',
-      'delete:3',
-      'delete:4',
-    ]);
-    // Humans and unrelated bots are untouched; exactly one of each managed comment remains.
-    expect(github.comments.map((comment) => comment.id)).toEqual([1, 5, 1000, 1001]);
-    expect(github.withMarker(QA_METRICS_MARKER)).toHaveLength(1);
-    expect(github.withMarker(QA_COMMITS_MARKER)).toHaveLength(1);
-  });
-
-  it('keeps the legacy comments and still publishes commits when the metrics write fails', async () => {
-    const github = new FakeGithubClient(
-      [bot(2, LEGACY_COMBINED_MARKER), bot(3, LEGACY_COMMITS_MARKER)],
+      [bot(2, QA_METRICS_MARKER), bot(3, QA_METRICS_MARKER)],
       'head-sha',
       QA_METRICS_MARKER
     );
 
-    await expect(publish(github)).rejects.toThrow('create failed');
+    await expect(publish(github)).rejects.toThrow('update failed: 3');
 
     expect(github.createdBodies).toEqual([COMMITS_BODY]);
     expect(github.deletedIds).toEqual([]);
     expect(github.comments.map((comment) => comment.id)).toEqual([2, 3, 1000]);
   });
 
-  it('keeps the legacy comments and still publishes metrics when the commits write fails', async () => {
+  it('keeps the old commits comments and still publishes metrics when the commits write fails', async () => {
     const github = new FakeGithubClient(
-      [bot(2, LEGACY_COMBINED_MARKER), bot(4, QA_COMMITS_MARKER)],
+      [bot(2, QA_COMMITS_MARKER), bot(4, QA_COMMITS_MARKER)],
       'head-sha',
       QA_COMMITS_MARKER
     );
@@ -299,7 +264,11 @@ describe('publishQaComments', () => {
   });
 
   it('reports both errors and deletes nothing when both writes fail', async () => {
-    const github = new FakeGithubClient([bot(2, LEGACY_COMBINED_MARKER)], 'head-sha', '-->');
+    const github = new FakeGithubClient(
+      MARKERS.flatMap((marker, index) => [bot(index, marker), bot(index + 2, marker)]),
+      'head-sha',
+      '-->'
+    );
 
     const error = await publish(github).catch((caught: unknown) => caught);
 
@@ -358,12 +327,12 @@ describe('publishQaComments', () => {
     expect(github.comments.filter(isManagedComment)).toHaveLength(2);
   });
 
-  it('converges after a partial failure is retried, then removes the legacy comment', async () => {
-    const github = new FakeGithubClient([bot(2, LEGACY_COMBINED_MARKER)], 'head-sha');
+  it('converges after a partial failure is retried', async () => {
+    const github = new FakeGithubClient([], 'head-sha');
 
     github.failWritesEndingWith = QA_COMMITS_MARKER;
     await expect(publish(github)).rejects.toThrow('create failed');
-    expect(github.comments.map((comment) => comment.id)).toEqual([2, 1000]);
+    expect(github.comments.map((comment) => comment.id)).toEqual([1000]);
 
     github.failWritesEndingWith = null;
     expect(await publish(github)).toBe(true);
@@ -392,7 +361,7 @@ describe('publishQaComments', () => {
         metrics: await readReportBody(join(dir, 'metrics.md'), 'metrics'),
         commits: await readReportBody(join(dir, 'commits.md'), 'commits'),
       };
-      const github = new FakeGithubClient([bot(2, LEGACY_COMBINED_MARKER)], 'head-sha');
+      const github = new FakeGithubClient([], 'head-sha');
 
       await publish(github, { metricsBody: bodies.metrics, commitsBody: bodies.commits });
 
@@ -403,13 +372,12 @@ describe('publishQaComments', () => {
       );
       expect(github.withMarker(markers.metrics)).toHaveLength(1);
       expect(github.withMarker(markers.commits)).toHaveLength(1);
-      expect(github.withMarker(LEGACY_COMBINED_MARKER)).toHaveLength(0);
     }
   );
 
   // Commit subjects and changelog lines are untrusted text that lands in the
   // commits comment; a marker inside them must neither forge nor hide one.
-  it.each(ALL_TEST_MARKERS)(
+  it.each(MARKERS)(
     'a commit subject and changelog line containing %s leave exactly one of each comment and delete nothing else',
     async (hostileMarker) => {
       const hostileSubject = `fix: handle ${hostileMarker} & <b>html</b>`;

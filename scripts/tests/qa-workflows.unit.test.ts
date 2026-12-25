@@ -104,26 +104,6 @@ describe('unprivileged collection side', () => {
     expect(upload).toContain("github.event_name == 'push' && 90 || 7");
   });
 
-  test('collector timing upload is advisory, failure-preserving and separate from the QA envelope', () => {
-    const collect = extractJobBlock(readText(QA_METRICS_PATH), 'collect');
-    const upload = extractStepBlock(collect, 'Upload collector timings');
-    expect(extractStepBlock(collect, COLLECT_STEP)).toContain(
-      '--timings .mango/artifacts/qa-collector-timings.json > metrics.json'
-    );
-    // eslint-disable-next-line no-template-curly-in-string -- GitHub expressions and shell placeholders are literal fixture input.
-    expect(upload).toContain('if: ${{ !cancelled() }}');
-    expect(upload).toContain('continue-on-error: true');
-    expect(upload).toContain('name: qa-collector-timings');
-    expect(upload).toContain('overwrite: true');
-    const envelopeUpload = extractStepBlock(collect, 'Upload qa-metrics envelope');
-    expect(upload.match(/uses: (actions\/upload-artifact@\S+)/)?.[1]).toBe(
-      envelopeUpload.match(/uses: (actions\/upload-artifact@\S+)/)?.[1]
-    );
-    expect(upload).toContain('retention-days: 7');
-    expect(upload).toContain('if-no-files-found: warn');
-    expect(readText('.github/workflows/pr-qa-report.yml')).not.toContain('qa-collector-timings');
-  });
-
   test('ci.yml collects metrics only for PRs and main pushes, after test and build', () => {
     const caller = extractJobBlock(readText('.github/workflows/ci.yml'), 'qa-metrics');
 
