@@ -2859,7 +2859,6 @@ export const messages = {
       // A coisa mais útil que este passo tem a dizer: uma escrita pode cobrir
       // dois agentes, e marcar os dois locais cria uma segunda cópia à toa.
       servesMultipleTargets: 'Também atende {targets}',
-      readOnly: 'Somente leitura',
       unwritableAction: 'Ver em Ambientes',
       none: 'Nenhum local aceita escrita para este tipo de recurso.',
       noneSelected: 'Marque ao menos um destino.',

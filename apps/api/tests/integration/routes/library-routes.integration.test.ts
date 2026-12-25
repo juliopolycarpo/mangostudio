@@ -116,8 +116,7 @@ function createService(
       environmentIds.push(environmentId);
       return Promise.resolve({ resources, unreadableEntries });
     },
-    listLocations(_userId, workspaceRoot, environmentId) {
-      workspaceRoots.push(workspaceRoot);
+    listLocations(_userId, environmentId) {
       environmentIds.push(environmentId);
       return Promise.resolve([]);
     },

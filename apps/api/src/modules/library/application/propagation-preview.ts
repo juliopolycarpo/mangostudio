@@ -165,7 +165,7 @@ export async function readEnvironmentSnapshot(
       // through a second resolve can hash on a reconnected peer while this
       // snapshot still records the previous domain.
       environmentLibraryService.discover(db, scope, { force: true, kinds, client, sharing: true }),
-      environmentLibraryService.listLocations(db, scope),
+      environmentLibraryService.listLocations(scope),
     ]);
   } catch {
     return {

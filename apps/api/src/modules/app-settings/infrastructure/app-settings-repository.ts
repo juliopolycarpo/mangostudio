@@ -144,18 +144,6 @@ export async function patchAppSettingsSnapshot(
   return { settings: normalized, revision };
 }
 
-/** Apply a patch for an internal caller without a client revision precondition.
- * @example await patchAppSettings(db, user.id, { gitSettings });
- */
-export async function patchAppSettings(
-  db: Kysely<Database>,
-  userId: string,
-  patch: AppSettingsPutBody,
-  libraryLocationDefaults?: LibraryLocationSettings
-): Promise<AppSettings> {
-  return (await patchAppSettingsSnapshot(db, userId, patch, libraryLocationDefaults)).settings;
-}
-
 function readAppSettingsRow(db: Kysely<Database>, userId: string) {
   return db
     .selectFrom('user_app_settings')

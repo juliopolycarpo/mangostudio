@@ -206,7 +206,6 @@ export const messages: FeatureMessages<'library'> = {
       // The most useful thing this step can say: one write can cover two agents,
       // and checking both locations creates a second copy for no reason.
       servesMultipleTargets: 'Also serves {targets}',
-      readOnly: 'Read-only',
       unwritableAction: 'See in Environments',
       none: 'No location accepts writes for this kind of resource.',
       noneSelected: 'Check at least one destination.',

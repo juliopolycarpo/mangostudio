@@ -5,7 +5,7 @@ import { DEFAULT_PROMPT_SETTINGS } from '@mangostudio/shared/app-settings';
 import type { MessagePart } from '@mangostudio/shared/types';
 
 import { getDb } from '../../../../src/db/database';
-import { patchAppSettings } from '../../../../src/modules/app-settings/infrastructure/app-settings-repository';
+import { patchAppSettingsSnapshot } from '../../../../src/modules/app-settings/infrastructure/app-settings-repository';
 import { executeImageGenerationCall } from '../../../../src/modules/generation/application/stream-text-turn-helpers';
 import type {
   AgentTurnRequest,
@@ -57,7 +57,7 @@ beforeAll(async () => {
 it('sends the image system prompt and tells the model what was cut or changed', async () => {
   const provider = new StandardSizeImageProvider();
   installProvider(provider);
-  await patchAppSettings(getDb(), USER_ID, {
+  await patchAppSettingsSnapshot(getDb(), USER_ID, {
     promptSettings: { ...DEFAULT_PROMPT_SETTINGS, imageSystemPrompt: 'Watercolour only.' },
   });
   const allParts: MessagePart[] = [];

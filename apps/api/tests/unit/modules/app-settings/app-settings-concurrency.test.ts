@@ -13,7 +13,6 @@ import { AppSettingsConflict } from '../../../../src/modules/app-settings/domain
 import {
   getSavedAppSettings,
   getSavedAppSettingsSnapshot,
-  patchAppSettings,
   patchAppSettingsSnapshot,
 } from '../../../../src/modules/app-settings/infrastructure/app-settings-repository';
 import { grantWorkspaceTrust } from '../../../../src/modules/external-agents/application/external-workspace-trust';
@@ -55,7 +54,7 @@ describe('atomic app-settings patches', () => {
   it('keeps a legacy row revision stable without writing and rejects it after a change', async () => {
     const user = makeTestIdentity('settings-legacy-revision', 'Settings legacy revision');
     const db = getDb();
-    await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
+    await patchAppSettingsSnapshot(db, user.id, { externalApiSettings: { enabled: false } });
     const legacy = JSON.stringify({
       ...DEFAULT_APP_SETTINGS,
       externalApiSettings: { enabled: false },
@@ -128,9 +127,10 @@ describe('atomic app-settings patches', () => {
     it(`reports a disjoint writer conflict on ${existing ? 'an existing' : 'a new'} row and permits a fresh patch`, async () => {
       const user = makeTestIdentity('settings-concurrency', 'Settings concurrency');
       const db = getDb();
-      if (existing) await patchAppSettings(db, user.id, { chatDisplaySettings: COMPACT_DISPLAY });
+      if (existing)
+        await patchAppSettingsSnapshot(db, user.id, { chatDisplaySettings: COMPACT_DISPLAY });
       const barrier = holdFirstAppSettingsRead();
-      const stale = patchAppSettings(db.withPlugin(barrier.plugin), user.id, {
+      const stale = patchAppSettingsSnapshot(db.withPlugin(barrier.plugin), user.id, {
         externalApiSettings: { enabled: true },
       }).then(
         () => null,
@@ -138,7 +138,7 @@ describe('atomic app-settings patches', () => {
       );
       try {
         await barrier.read;
-        await patchAppSettings(db, user.id, { chatTitleSettings: LONGER_TITLES });
+        await patchAppSettingsSnapshot(db, user.id, { chatTitleSettings: LONGER_TITLES });
       } finally {
         barrier.release();
       }
@@ -150,7 +150,7 @@ describe('atomic app-settings patches', () => {
 
       // A new invocation re-reads the winner and applies only the requested
       // field. Replaying a normalized whole settings object would lose 4K.
-      const retried = await patchAppSettings(db, user.id, {
+      const { settings: retried } = await patchAppSettingsSnapshot(db, user.id, {
         externalApiSettings: { enabled: true },
       });
       expect(retried.chatTitleSettings).toEqual(LONGER_TITLES);
@@ -165,9 +165,9 @@ describe('atomic app-settings patches', () => {
     const user = makeTestIdentity('settings-progress-race', 'Settings progress race');
     const db = getDb();
     const initial = onboardingFor(DEFAULT_APP_SETTINGS);
-    await patchAppSettings(db, user.id, onboardingPatch(initial));
+    await patchAppSettingsSnapshot(db, user.id, onboardingPatch(initial));
     const barrier = holdFirstAppSettingsRead();
-    const stale = patchAppSettings(
+    const stale = patchAppSettingsSnapshot(
       db.withPlugin(barrier.plugin),
       user.id,
       onboardingPatch(initial)
@@ -177,7 +177,11 @@ describe('atomic app-settings patches', () => {
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, user.id, onboardingPatch({ ...initial, completedAt: 1234 }));
+      await patchAppSettingsSnapshot(
+        db,
+        user.id,
+        onboardingPatch({ ...initial, completedAt: 1234 })
+      );
     } finally {
       barrier.release();
     }
@@ -189,9 +193,9 @@ describe('atomic app-settings patches', () => {
     const user = makeTestIdentity('settings-reset-race', 'Settings reset race');
     const db = getDb();
     const initial = onboardingFor(DEFAULT_APP_SETTINGS);
-    await patchAppSettings(db, user.id, onboardingPatch({ ...initial, completedAt: 1234 }));
+    await patchAppSettingsSnapshot(db, user.id, onboardingPatch({ ...initial, completedAt: 1234 }));
     const barrier = holdFirstAppSettingsRead();
-    const stale = patchAppSettings(
+    const stale = patchAppSettingsSnapshot(
       db.withPlugin(barrier.plugin),
       user.id,
       onboardingPatch({ ...initial, completedAt: 9999 })
@@ -201,7 +205,7 @@ describe('atomic app-settings patches', () => {
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, user.id, onboardingPatch(null));
+      await patchAppSettingsSnapshot(db, user.id, onboardingPatch(null));
     } finally {
       barrier.release();
     }
@@ -216,16 +220,16 @@ describe('atomic app-settings patches', () => {
     const barrier = holdFirstAppSettingsRead();
     let stale: Promise<unknown> | undefined;
     try {
-      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
-      stale = patchAppSettings(db.withPlugin(barrier.plugin), user.id, {
+      await patchAppSettingsSnapshot(db, user.id, { externalApiSettings: { enabled: false } });
+      stale = patchAppSettingsSnapshot(db.withPlugin(barrier.plugin), user.id, {
         chatTitleSettings: LONGER_TITLES,
       }).then(
         () => null,
         (error: unknown) => error
       );
       await barrier.read;
-      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: true } });
-      await patchAppSettings(db, user.id, { externalApiSettings: { enabled: false } });
+      await patchAppSettingsSnapshot(db, user.id, { externalApiSettings: { enabled: true } });
+      await patchAppSettingsSnapshot(db, user.id, { externalApiSettings: { enabled: false } });
     } finally {
       barrier.release();
       clock.mockRestore();
@@ -257,7 +261,7 @@ describe('atomic app-settings patches', () => {
     try {
       await barrier.read;
       const current = await getSavedAppSettings(db, user.id);
-      await patchAppSettings(db, user.id, {
+      await patchAppSettingsSnapshot(db, user.id, {
         externalAgentSettings: { ...current.externalAgentSettings, workspaceTrust: [] },
       });
     } finally {
@@ -327,7 +331,7 @@ describe('atomic app-settings patches', () => {
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, user.id, {
+      await patchAppSettingsSnapshot(db, user.id, {
         chatTitleSettings: LONGER_TITLES,
         ...onboardingPatch({ ...onboardingFor(DEFAULT_APP_SETTINGS), completedAt: 1234 }),
       });
@@ -359,14 +363,14 @@ describe('atomic app-settings patches', () => {
       })
       .execute();
     const locations = libraryLocationsFor(DEFAULT_APP_SETTINGS);
-    await patchAppSettings(db, user.id, {
+    await patchAppSettingsSnapshot(db, user.id, {
       ...libraryLocationsPatch({
         ...locations,
         home: { ...locations.home, 'claude-skills': true },
       }),
       chatDisplaySettings: COMPACT_DISPLAY,
     });
-    const saved = await patchAppSettings(db, user.id, onboardingPatch(null));
+    const { settings: saved } = await patchAppSettingsSnapshot(db, user.id, onboardingPatch(null));
     expect(saved.chatDisplaySettings).toEqual(COMPACT_DISPLAY);
     expect(onboardingFor(saved)).toEqual(onboardingFor(DEFAULT_APP_SETTINGS));
     expect(libraryLocationsFor(saved).home['claude-skills']).toBe(true);

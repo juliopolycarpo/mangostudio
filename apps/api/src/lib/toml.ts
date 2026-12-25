@@ -26,16 +26,6 @@ export class TomlParseError extends Error {
 }
 
 /**
- * Project the string-valued entries of a parsed TOML document into sections.
- *
- * @example
- * const sections = parseTomlStringSections('[auth]\nsecret = "s"');
- */
-export function parseTomlStringSections(content: string): TomlStringSections {
-  return projectTomlStringSections(parseTomlDocument(content));
-}
-
-/**
  * Select string entries without changing the complete document's value types.
  *
  * @example

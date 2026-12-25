@@ -34,10 +34,7 @@ import {
   updateAppSettings,
 } from '../../../../src/modules/app-settings/application/app-settings-service';
 import { ChatNotFoundError } from '../../../../src/modules/chats/domain/chat-ownership';
-import {
-  effectiveToolNames,
-  inspectChatCapabilities,
-} from '../../../../src/modules/generation/application/inspect-chat-capabilities';
+import { inspectChatCapabilities } from '../../../../src/modules/generation/application/inspect-chat-capabilities';
 import { resolveTurnContext } from '../../../../src/modules/generation/application/resolve-turn-context';
 import {
   resetSkillsCache,
@@ -251,6 +248,11 @@ afterEach(async () => {
   removeFixtureDirSync({ role: 'capability-inspector', path: skillsDir });
   removeFixtureDirSync({ role: 'capability-inspector', path: agentsDir });
 });
+
+/** The tool names the inspector reports as sent to the provider. */
+function effectiveToolNames(response: Awaited<ReturnType<typeof inspectChatCapabilities>>) {
+  return response.tools.filter((tool) => tool.state === 'enabled').map((tool) => tool.name);
+}
 
 describe('inspectChatCapabilities', () => {
   it('reports exactly the tool names resolveTurnContext hands the provider', async () => {

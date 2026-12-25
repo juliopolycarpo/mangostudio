@@ -307,11 +307,7 @@ export interface LibraryRouteService {
     environmentId?: string,
     kinds?: readonly ResourceKind[]
   ): Promise<LibraryScanResult>;
-  listLocations(
-    userId: string,
-    workspaceRoot?: string,
-    environmentId?: string
-  ): Promise<LibraryLocationStatus[]>;
+  listLocations(userId: string, environmentId?: string): Promise<LibraryLocationStatus[]>;
   listTargets(): LibraryTargetDescriptor[];
   readContent(
     userId: string,
@@ -339,17 +335,11 @@ export function createLibraryRouteService(
       });
       return { ...scan, resources: await markKeptDifferent(userId, scan.resources) };
     },
-    listLocations: (userId, workspaceRoot, environmentId) =>
-      library.listLocations(getDb(), scopeFor(userId, environmentId), workspaceRoot),
+    listLocations: (userId, environmentId) =>
+      library.listLocations(scopeFor(userId, environmentId)),
     listTargets: listLibraryTargetDescriptors,
     readContent: (userId, resource, locationId, workspaceRoot, environmentId) =>
-      library.readContent(
-        getDb(),
-        scopeFor(userId, environmentId),
-        resource,
-        locationId,
-        workspaceRoot
-      ),
+      library.readContent(scopeFor(userId, environmentId), resource, locationId, workspaceRoot),
   };
 }
 
@@ -497,7 +487,7 @@ export function createLibraryRoutes(service: LibraryRouteService = defaultLibrar
           const workspace = await resolveWorkspaceRoot(query.workspaceRoot);
           if (!workspace.ok) return workspace.failure;
           try {
-            return await service.listLocations(user?.id ?? '', workspace.root, query.environmentId);
+            return await service.listLocations(user?.id ?? '', query.environmentId);
           } catch (error) {
             return handleLibraryError(error);
           }

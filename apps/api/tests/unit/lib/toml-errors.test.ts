@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { loadConfig, resetConfig } from '../../../src/lib/config';
-import {
-  parseTomlDocument,
-  parseTomlStringSections,
-  readTomlDocument,
-  TomlParseError,
-} from '../../../src/lib/toml';
+import { parseTomlDocument, readTomlDocument, TomlParseError } from '../../../src/lib/toml';
 import { createSubagentAdapter } from '../../../src/modules/library/application/adapters/subagent-frontmatter';
 import { createProviderSecretService } from '../../../src/services/providers/core/secret-service';
 import { InMemorySecretStore } from '../../support/mocks/mock-secret-store';
@@ -89,14 +84,12 @@ describe('TOML parser errors', () => {
   it.each(MALFORMED_DOCUMENTS)(
     'throws one project error with a fixed message for $label',
     ({ content }) => {
-      for (const parse of [parseTomlDocument, parseTomlStringSections]) {
-        const error = thrownBy(() => parse(content));
-        expect(error).toBeInstanceOf(TomlParseError);
-        expect(error.message).toBe(FIXED_MESSAGE);
-        expect(error.name).toBe('TomlParseError');
-        expect(error.cause).toBeUndefined();
-        expect(error.stack).not.toContain(SECRET);
-      }
+      const error = thrownBy(() => parseTomlDocument(content));
+      expect(error).toBeInstanceOf(TomlParseError);
+      expect(error.message).toBe(FIXED_MESSAGE);
+      expect(error.name).toBe('TomlParseError');
+      expect(error.cause).toBeUndefined();
+      expect(error.stack).not.toContain(SECRET);
     }
   );
 

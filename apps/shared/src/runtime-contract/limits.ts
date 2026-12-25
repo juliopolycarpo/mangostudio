@@ -26,13 +26,11 @@ export const READ_FILE_MAX_LINE_CHARS = 2000;
 /** Ceiling on the text a single windowed read may emit. */
 export const READ_FILE_MAX_WINDOW_BYTES = 256 * 1024;
 
-/** Ceiling on the bytes any single read may put in memory. */
-export const READ_FILE_MAX_BYTES = 10 * 1024 * 1024;
-
 /**
  * Ceiling on a file read through `read_file`'s `hex` or `base64` view.
  *
- * Far below {@link READ_FILE_MAX_BYTES} because a byte view lands in the
+ * Far below the 10 MiB the runtime reads of any file (`READ_MAX_BYTES` in its
+ * filesystem service) because a byte view lands in the
  * model's context rather than being windowed away: base64 inflates by 4/3 and
  * hex by 2, so 256 KiB of file is already ~512 KiB of tokens.
  *

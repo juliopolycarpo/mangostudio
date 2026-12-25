@@ -23,7 +23,7 @@ import {
 import { formatMessage } from '../../../../src/lib/i18n-format';
 import { flushAsyncRender, screen, within } from '../../../support/harness/render';
 import { renderWithRouter } from '../../../support/harness/render-with-router';
-import { destination, location, preview, previewEntry, sourceGroup } from './fixtures';
+import { destination, preview, previewEntry, sourceGroup } from './fixtures';
 
 const divergentPreview = preview([
   previewEntry({
@@ -152,7 +152,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={shared}
         draft={initialDraft(shared)}
-        locations={[location()]}
         onToggle={() => undefined}
       />
     );
@@ -168,12 +167,12 @@ describe('DestinationStep', () => {
   });
 
   it.each([
-    { blockedReason: 'read-only-location', id: 'cursor-skills-builtin', access: 'read-only' },
-    { blockedReason: 'location-scan-failed', id: 'cursor-skills', access: 'read-write' },
-    { blockedReason: 'location-disabled', id: 'cursor-skills', access: 'read-write' },
+    { blockedReason: 'read-only-location', id: 'cursor-skills-builtin' },
+    { blockedReason: 'location-scan-failed', id: 'cursor-skills' },
+    { blockedReason: 'location-disabled', id: 'cursor-skills' },
   ] as const)(
     'disables a destination blocked by $blockedReason and says why',
-    async ({ blockedReason, id, access }) => {
+    async ({ blockedReason, id }) => {
       const blocked = preview([
         previewEntry({
           destinations: [
@@ -192,9 +191,6 @@ describe('DestinationStep', () => {
           environmentName={(id: string) => id}
           preview={blocked}
           draft={initialDraft(blocked)}
-          locations={[
-            location({ id, access, writable: access === 'read-write', targetIds: ['cursor'] }),
-          ]}
           onToggle={() => undefined}
         />
       );
@@ -224,7 +220,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={blocked}
         draft={initialDraft(blocked)}
-        locations={[location({ id: 'cursor-skills' })]}
         onToggle={() => undefined}
       />
     );
@@ -252,7 +247,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={unwritable}
         draft={initialDraft(unwritable)}
-        locations={[location({ id: 'claude-skills', writable: false })]}
         onToggle={() => undefined}
       />
     );
@@ -273,7 +267,6 @@ describe('DestinationStep', () => {
         environmentName={(id: string) => id}
         preview={single}
         draft={initialDraft(single)}
-        locations={[location()]}
         onToggle={() => undefined}
       />
     );

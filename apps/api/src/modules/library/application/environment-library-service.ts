@@ -74,19 +74,9 @@ export interface EnvironmentLibraryService {
     scope: LibraryScope,
     options?: EnvironmentLibraryDiscoverOptions
   ): Promise<EnvironmentLibraryScan>;
-  /**
-   * `workspaceRoot` is accepted and validated at the route, but cannot change
-   * the answer: v1 registers no workspace-scoped location, so the matrix is
-   * home-scoped either way. It stays in the signature for the day one does —
-   * see the reserved-parameter note on the `/library/locations` route.
-   */
-  listLocations(
-    db: Kysely<Database>,
-    scope: LibraryScope,
-    workspaceRoot?: string
-  ): Promise<LibraryLocationStatus[]>;
+  /** Home-scoped: no registered location depends on a workspace. */
+  listLocations(scope: LibraryScope): Promise<LibraryLocationStatus[]>;
   readContent(
-    db: Kysely<Database>,
     scope: LibraryScope,
     resource: LibraryResource,
     locationId: LibraryLocationId,
@@ -254,21 +244,20 @@ export function createEnvironmentLibraryService(
     discover,
 
     // Location health is resolved entirely on the target machine, so no hub
-    // settings read stands between the request and the runtime. None of the
-    // registered locations are workspace-scoped, so `workspaceRoot` cannot
-    // change the answer — the probing service's shared cache does not key on
-    // it, matching how the agent-CLI probe already reads these same paths.
+    // settings read stands between the request and the runtime. The
+    // probing service's cache is shared with the agent-CLI probe, which reads
+    // these same paths.
     //
     // The manifest guard lives with the RPC rather than here: resolving the
     // connection twice would check one and call the other, so a reconnect
     // between them passes a manifest that did not answer the request.
-    async listLocations(_db, scope, _workspaceRoot) {
+    async listLocations(scope) {
       return [...(await listLocationStatuses(scope))];
     },
 
     // The instance already carries the absolute path the scan found, so this
     // reads no hub settings: the caller's `discover` is what applied them.
-    async readContent(_db, scope, resource, locationId, workspaceRoot) {
+    async readContent(scope, resource, locationId, workspaceRoot) {
       const instance = resource.instances.find((candidate) => candidate.locationId === locationId);
       if (!instance) return null;
 
