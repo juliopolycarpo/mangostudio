@@ -21,10 +21,11 @@ import { environmentsMessages } from '@/features/environments/environments-i18n'
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
-import { displayName, ltsLabel } from '../format';
+import { ltsLabel } from '../format';
 import { useProbeVersionManager } from '../hooks/use-runtime-status';
 import { ToolIdentityMenu } from '../identity/ToolIdentityMenu';
 import { useToolIdentities } from '../identity/use-tool-identities';
+import { displayName } from '../tool-display-name';
 import { FindingList } from './FindingList';
 import { InstallAction } from './InstallAction';
 import { InstallPanel } from './InstallPanel';

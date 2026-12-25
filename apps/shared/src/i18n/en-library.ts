@@ -468,5 +468,76 @@ export const messages: FeatureMessages<'library'> = {
       },
       empty: 'No settings were found to compare.',
     },
+    // The same nouns inside a sentence ("Propagate skill gh"), where the label
+    // above would put a capital in the middle of it.
+    kindsInline: {
+      skill: 'skill',
+      subagent: 'subagent',
+      command: 'command',
+      instruction: 'instruction',
+      setting: 'setting',
+      hook: 'hook',
+    },
+    locationSettings: {
+      description:
+        'Only the directories switched on here are scanned. This applies to every machine; the state beside each one is what the selected machine reports.',
+      /**
+       * Shown instead of the switches until the hub has detected which agent
+       * CLIs are installed: the enablement it would show is a placeholder.
+       */
+      detecting: 'Detecting installed agents…',
+      scan: 'Scan',
+      /** Accessible name: every row's switch reads "Scan" on screen. */
+      scanLocation: 'Scan {location}',
+      alwaysOn: 'Always scanned',
+      alwaysOnHint: 'MangoStudio owns this directory and cannot be blind to it.',
+      saveError: 'The scan setting could not be saved.',
+      entries: '{count} entries',
+      missing: 'does not exist yet',
+      readOnly: 'read-only',
+      unsupported: 'unavailable on this platform',
+    },
+    matrix: {
+      resourceColumn: 'Resource',
+      selectAll: 'Select every visible resource',
+      selectRow: 'Select {resource}',
+      // Every cell is announced in words: the glyph alone is not accessible.
+      cellLabel: '{resource} on {target}: {state}',
+      openDetail: 'Open {resource}',
+      legend: 'Legend',
+      empty: 'No resources of this kind were found.',
+      emptyHint: 'The locations MangoStudio reads may be empty or disabled.',
+      emptyFiltered: 'No resource matches these filters.',
+      clearFilters: 'Clear filters',
+      selectedCount: '{count} selected',
+      clearSelection: 'Clear selection',
+      propagate: 'Propagate',
+      selectionOverLimit: 'Select at most {max} to propagate at once.',
+      loadError: 'The library could not be loaded.',
+      retry: 'Try again',
+      locationGroup: 'In {location}',
+      locationGroupOther: 'In other locations',
+    },
+    wizard: {
+      title: 'Propagate {count} resources',
+      titleOne: 'Propagate {kind} {resource}',
+      cancel: 'Cancel',
+      back: 'Back',
+      continue: 'Continue',
+      stepConflict: 'Resolve conflicts',
+      stepDestinations: 'Choose destinations',
+      stepReview: 'Review',
+      stepResult: 'Result',
+      previewError: 'The preview could not be built.',
+      environmentsError: 'Your machines could not be listed.',
+      // Distinct from `previewError`: nothing failed, there was nothing to ask
+      // about. Retrying would only reproduce the same empty answer.
+      noDestinations: 'No enabled location can hold this resource.',
+      noDestinationsHint:
+        'Every location for this kind is either disabled in settings or unavailable on this platform.',
+      // 009 rejects an apply bound to a stale read; re-previewing is the way out.
+      stale: 'The library changed since this read. Preview again before applying.',
+      restale: 'Preview again',
+    },
   },
 };

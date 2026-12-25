@@ -753,6 +753,11 @@ export const messages: FeatureMessages<'environments'> = {
         newMachineHint:
           'Walks a machine you can reach over SSH from nothing to a working environment: the runtime, its permissions, what is installed on it, and your library.',
       },
+      // The toolchain summary line: what this machine's shell resolves for
+      // Node and Bun, at a glance.
+      toolchainSummaryNode: 'Node {version} ({source})',
+      toolchainSummaryBun: 'Bun {version}',
+      toolchainSummaryMissing: '{runtime} not installed',
     },
     machine: {
       description:
@@ -1185,6 +1190,126 @@ export const messages: FeatureMessages<'environments'> = {
         streamEnded: 'The connection ended before the upgrade finished.',
         streamFrameTooLong: 'The upgrade output has a line too long to show, so it was stopped.',
       },
+    },
+    // A binary that answered but whose version output did not parse. Applies to
+    // runtimes and agent CLIs alike, which is why it lives here rather than
+    // inside either section.
+    versionUnknown: 'unknown version',
+    lts: {
+      'current-lts': 'current LTS',
+      'lts-outdated-patch': 'outdated LTS patch',
+      'lts-superseded': 'superseded LTS',
+      'end-of-life': 'end of life',
+      'current-release': 'current release',
+      unknown: 'LTS status unavailable',
+    },
+    agents: {
+      description: 'Each agent CLI, the configuration it reads, and where the Library can write.',
+      versionLabel: 'Version',
+      configHomeLabel: 'Configuration',
+      authSignedIn: 'Signed in',
+      authSignedOut: 'Not signed in',
+      authUnknown: 'Sign-in state unknown',
+      authUnknownHint: 'A file-presence probe cannot see a system keychain.',
+      locations: 'Library locations',
+      locationWritable: 'writable',
+      locationReadOnly: 'read-only',
+      locationMissing: 'does not exist yet',
+      locationUnsupported: 'unavailable on this platform',
+      locationEntries: '{count} entries',
+      notInstalled: 'Not installed',
+      empty: 'No agent CLIs were detected.',
+      emptyHint: 'MangoStudio can install an agent CLI for you on this machine.',
+    },
+    // One key per finding code: the translation is where the consequence
+    // sentence lives, so it cannot be skipped.
+    findings: {
+      'not-found': '{runtime} was not found on PATH or in any well-known location.',
+      'installed-but-not-on-path':
+        '{runtime} is installed at {path}, but its folder is not on the PATH that MangoStudio started with.',
+      'shadowed-by-earlier-path':
+        'Typing the command runs {shadowedPath} (PATH #{shadowedPathIndex}), not {effectivePath} (PATH #{effectivePathIndex}).',
+      'multiple-versions':
+        'More than one {runtime} is installed ({versions}); only the first one on PATH runs.',
+      'version-below-minimum':
+        '{path} reports {version}, so features that need {minimumVersion} or newer will fail.',
+      'version-below-minimum-for': '{version} is below the {minimumVersion} that {consumer} needs.',
+      'not-executable': '{path} exists but did not answer a version query.',
+      'outdated-lts': 'Version {version} is {ltsStatus} and will stop receiving fixes.',
+      'managed-but-not-on-path':
+        'The {manager} alias {defaultAlias} is not on the PATH that MangoStudio started with.',
+      'probe-timeout': 'Probing {path} timed out, so its result is unknown.',
+      'cli-not-installed': 'No command for {targetId} was found, so MangoStudio cannot invoke it.',
+      'config-home-missing':
+        '{configHome} does not exist, so there is no configuration to read or write yet.',
+      'not-authenticated': '{targetId} is not signed in, so its calls will be rejected.',
+      'version-probe-failed':
+        '{path} reported a version that was not recognized, so compatibility checks are skipped.',
+      'location-unwritable':
+        '{path} is not writable, so MangoStudio cannot publish resources to {locationId}.',
+      'prerequisite-missing':
+        '{recipe} needs {requirement}, which is not installed on this machine. {remedy}',
+    },
+    // Where an installation's binary was found to come from, appended to the
+    // effective-installation line. Every `PathSource` literal has an entry.
+    pathSources: {
+      system: 'system install',
+      nvm: 'from nvm',
+      fnm: 'from fnm',
+      volta: 'from Volta',
+      winget: 'from winget',
+      bun: "from Bun's installer",
+      'mangostudio-managed': 'managed by MangoStudio',
+      scoop: 'from Scoop',
+      mise: 'from mise',
+    },
+    runtimes: {
+      description: 'Once two binaries share a name, only one runs. Here is which one.',
+      effectiveLabel: 'Effective',
+      pathIndexLabel: 'PATH #{position}',
+      managedByLabel: 'managed by {manager}',
+      versionCount: '{count} versions',
+      singleVersion: '1 version',
+      aliasReachable: 'reachable via {count} paths',
+      otherInstallations: 'Other installations',
+      noEffective: 'No usable binary was found.',
+      notInstalled: '{runtime} is not installed yet.',
+      install: 'Install {runtime}',
+      update: 'Update {runtime}',
+      uninstall: 'Uninstall {runtime}',
+      empty: 'No runtimes were detected on this machine.',
+      emptyHint: 'MangoStudio can set up whatever is missing for you.',
+      // For a manager MangoStudio can name: Volta, Bun, itself.
+      managedElsewhere: 'Managed by {manager}, not by MangoStudio.',
+      // For a plain system install, which has no name to plug into the
+      // template above ("Managed by the system" reads fine in English, but
+      // the equivalent does not hold in every locale — this is its own
+      // sentence rather than a {manager} value).
+      managedBySystem: 'A system install, not managed by MangoStudio.',
+      nodeVersionManager: 'Node version manager',
+      prerequisiteHint:
+        'A Windows package manager MangoStudio uses to run other install recipes, not something it installs itself.',
+      useThisVersion: 'Use this version',
+      selected: 'Selected',
+      backToAutomatic: 'Back to automatic',
+      toolchainAuto: 'Processes run the automatic choice: {version} from {source}.',
+      // For a plain system install, which has no name to plug into the
+      // template above — same reasoning as `managedBySystem`.
+      toolchainAutoSystem: 'Processes run the automatic choice: {version}, a system install.',
+      toolchainPinned: 'Processes run {version} from {path}.',
+      // The pin names a path the latest probe no longer found, so it cannot be
+      // in force: spawned processes fall back to whatever PATH resolves.
+      toolchainPinMissing:
+        'The pinned installation at {path} is no longer installed. Processes fall back to PATH until you pick another version or return to automatic.',
+      toolchainUpdateFailed: 'The toolchain selection could not be updated.',
+    },
+    actions: {
+      refresh: 'Re-check',
+      refreshFailed: 'Re-check failed. The details below may be out of date.',
+      retry: 'Try again',
+      copy: 'Copy command',
+      copied: 'Command copied',
+      copyFailed: 'The command could not be copied.',
     },
   },
 };

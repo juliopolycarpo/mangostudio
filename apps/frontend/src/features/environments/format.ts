@@ -36,6 +36,7 @@ import { formatMessage } from '@/lib/i18n-format';
 
 import type { ResolvedToolIdentity } from './identity/resolve';
 import { type InstallChainStep, resolveInstallChain } from './install-chain';
+import { displayName, type ToolNameLookup } from './tool-display-name';
 
 export {
   type FindingSeverity,
@@ -56,21 +57,6 @@ const IDENTIFIER_PARAM_KINDS: Record<FindingIdentifierParam, ToolIdentityKind> =
 };
 
 /**
- * Resolves a runtime, agent target, or version manager id to its product name.
- * Falls back to the raw id so an id added to the contract before its translation
- * degrades to something readable instead of blank.
- */
-export function displayName(t: CoreMessages, id: string): string {
-  return (t.environments.names as Record<string, string | undefined>)[id] ?? id;
-}
-
-/**
- * Custom names by subject key. Injected rather than imported so these helpers
- * stay React-free; `useToolIdentities` is what feeds it.
- */
-export type ToolNameLookup = (subjectKey: string) => string | undefined;
-
-/**
  * The name to print for a tool: the user's own name first, then the chain
  * `displayName` already implements. Callers without a lookup keep the old
  * behaviour exactly.
@@ -84,7 +70,7 @@ function toolDisplayName(
   return lookup?.(toolSubjectKey(kind, id)) ?? displayName(t, id);
 }
 
-export function ltsLabel(t: CoreMessages, status: LtsStatus): string {
+export function ltsLabel(t: LoadedMessages<'environments'>, status: LtsStatus): string {
   return t.environments.lts[status];
 }
 
@@ -97,7 +83,7 @@ export function healthLabel(t: CoreMessages, health: RuntimeHealth): string {
  * output did not parse, which every surface renders as a label rather than
  * interpolating an empty value — the one place that decision lives.
  */
-export function versionLabel(t: CoreMessages, version: string | null): string {
+export function versionLabel(t: LoadedMessages<'environments'>, version: string | null): string {
   return version ?? t.environments.versionUnknown;
 }
 
@@ -106,7 +92,10 @@ export function versionLabel(t: CoreMessages, version: string | null): string {
  * phrase already names the field, so prefixing `Version` would read as
  * "Version unknown version".
  */
-export function prefixedVersionLabel(t: CoreMessages, version: string | null): string {
+export function prefixedVersionLabel(
+  t: LoadedMessages<'environments'>,
+  version: string | null
+): string {
   const value = versionLabel(t, version);
   return version === null ? value : `${t.environments.agents.versionLabel} ${value}`;
 }
@@ -124,7 +113,7 @@ export function guardReasonLabel(
  * an `ltsStatus` param becomes its translated label.
  */
 export function describeFinding(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   finding: RuntimeFinding,
   lookup?: ToolNameLookup
 ): string {
@@ -470,7 +459,10 @@ export function chainStepLabel(
 }
 
 /** Where an installation's binary came from, read straight off `pathSource`. */
-export function pathSourceLabel(t: CoreMessages, source: PathSource | undefined): string {
+export function pathSourceLabel(
+  t: LoadedMessages<'environments'>,
+  source: PathSource | undefined
+): string {
   return t.environments.pathSources[source ?? 'system'];
 }
 
@@ -682,7 +674,7 @@ export function nodeUpdateAffordance(
  * chosen at the call site before this function is reached.
  */
 export function pathSourceManagerName(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   resolve: IdentityResolver,
   source: PathSource
 ): string {
@@ -711,7 +703,7 @@ export function toolchainRuntimeId(id: RuntimeStatus['id']): ToolchainRuntimeId 
  * at all.
  */
 export function toolchainProcessLine(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   resolve: IdentityResolver,
   status: RuntimeStatus,
   selection: ToolchainChoice
@@ -766,7 +758,7 @@ export function toolchainProcessLine(
  * disappearing, so the line never silently drops one half of the pair.
  */
 export function toolchainSummary(
-  t: CoreMessages,
+  t: LoadedMessages<'environments'>,
   statuses: readonly RuntimeStatus[] | undefined
 ): string | undefined {
   if (statuses === undefined) return undefined;

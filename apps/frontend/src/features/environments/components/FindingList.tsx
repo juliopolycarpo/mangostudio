@@ -8,6 +8,7 @@ import { CircleAlert, CircleDashed, TriangleAlert } from 'lucide-react';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_MD } from '@/lib/icon-sizes';
 
+import { environmentsMessages } from '../environments-i18n';
 import {
   describeFinding,
   type FindingSeverity,
@@ -52,7 +53,7 @@ export function FindingIcon({
 }
 
 export function FindingList({ findings, className = '' }: FindingListProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   // A finding that names a tool must call it whatever the user calls it, or the
   // sentence stops matching the card it sits under.
   const { lookup } = useToolIdentities();

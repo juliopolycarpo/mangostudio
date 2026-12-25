@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
 
+import { environmentsMessages } from '../environments-i18n';
 import type { EnvironmentScope } from '../use-environment-scope';
 import { EnvironmentScopePicker } from './EnvironmentScopePicker';
 
@@ -40,7 +41,7 @@ export function EnvironmentScopeHeader({
   refreshing = false,
   children,
 }: EnvironmentScopeHeaderProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const showPicker = scope?.hasChoice === true;
   const hasControls = Boolean(children) || showPicker || onRefresh !== undefined;
 

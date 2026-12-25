@@ -21,13 +21,13 @@ import type { MachineStatus } from '@mangostudio/shared/machine';
 import { formatMessage } from '@/lib/i18n-format';
 
 import {
-  displayName,
   effectiveInstallation,
   nodeInstallFollowUp,
   nodeInstallStep,
   nodeUpdateAffordance,
 } from './format';
 import type { InstallChainStep } from './install-chain';
+import { displayName } from './tool-display-name';
 
 /**
  * `unknown` is a check still running or one that failed. It carries no remedy:

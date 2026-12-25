@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 import { useCandidateLocations } from '../hooks/use-candidate-locations';
 import { useEnabledLocationIds } from '../hooks/use-enabled-location-ids';
 import { useLibraryMatrix } from '../hooks/use-library-matrix';
+import { libraryMessages } from '../library-i18n';
 import { CoverageMatrix, MatrixLegend } from './CoverageMatrix';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
@@ -30,7 +31,7 @@ import { PropagationWizard } from './PropagationWizard';
 import { UnrecognisedEntries } from './UnrecognisedEntries';
 
 export function MatrixPage({ kind }: { readonly kind: ResourceKind }) {
-  const { t } = useI18n();
+  const { t } = useI18n(libraryMessages);
   const l = t.library;
   const scope = useEnvironmentScope();
   const isLocal = scope.environmentId === LOCAL_ENVIRONMENT_ID;

@@ -15,6 +15,8 @@ import { useClipboard } from '@/hooks/use-clipboard';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_SM } from '@/lib/icon-sizes';
 
+import { environmentsMessages } from '../environments-i18n';
+
 interface CopyLineProps {
   /** What the command does. Omitted where the sentence above it already says. */
   readonly label?: string;
@@ -22,7 +24,7 @@ interface CopyLineProps {
 }
 
 export function CopyLine({ label, value }: CopyLineProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const { copy, copied, failed } = useClipboard();
 
   return (

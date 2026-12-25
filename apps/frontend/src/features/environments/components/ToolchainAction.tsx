@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
+
 interface ToolchainActionProps {
   readonly path: string;
   readonly selected: boolean;
@@ -19,7 +21,7 @@ interface ToolchainActionProps {
 }
 
 export function ToolchainAction({ path, selected, isPending, onSelect }: ToolchainActionProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments.runtimes;
 
   if (selected) {

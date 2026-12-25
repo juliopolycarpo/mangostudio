@@ -19,12 +19,14 @@ import type { AgentCliStatus } from '@mangostudio/shared/environments';
 import { Badge } from '@/components/ui/Badge';
 import { useI18n } from '@/hooks/use-i18n';
 
+import { environmentsMessages } from '../environments-i18n';
+
 interface AgentAuthStateProps {
   readonly status: AgentCliStatus;
 }
 
 export function AgentAuthState({ status }: AgentAuthStateProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments.agents;
 
   if (status.authSignal === 'unknown') {

@@ -80,6 +80,7 @@
     "./library/machine": "./src/library/machine/index.ts",
     "./environments": "./src/environments/index.ts",
     "./environments/values": "./src/environments/values.ts",
+    "./environments/finding-messages": "./src/environments/finding-messages.ts",
     "./external-agents": "./src/external-agents/index.ts",
     "./external-agents/values": "./src/external-agents/values.ts",
     "./environments/detection": "./src/environments/detection/index.ts",

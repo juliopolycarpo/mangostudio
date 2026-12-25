@@ -11,6 +11,7 @@ import type { ToolchainChoice } from '@mangostudio/shared/environments';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 
+import { environmentsMessages } from '../environments-i18n';
 import { type InstallationGroup, pathPosition, versionLabel } from '../format';
 import { useToolIdentities } from '../identity/use-tool-identities';
 import { ToolchainAction } from './ToolchainAction';
@@ -32,7 +33,7 @@ interface InstallationListProps {
 }
 
 export function InstallationList({ groups, toolchain }: InstallationListProps) {
-  const { t } = useI18n();
+  const { t } = useI18n(environmentsMessages);
   const e = t.environments;
   const { resolve } = useToolIdentities();
 

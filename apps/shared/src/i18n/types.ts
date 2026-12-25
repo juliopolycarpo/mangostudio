@@ -21,26 +21,8 @@ export type Messages = DeepStringRecord<typeof messages>;
 interface EagerFeatureKeys {
   settings: never;
   onboarding: never;
-  library:
-    | 'targets'
-    | 'kinds'
-    | 'kindsInline'
-    | 'matrix'
-    | 'wizard'
-    | 'locationSettings'
-    | 'cellStateShort';
-  environments:
-    | 'nav'
-    | 'tabs'
-    | 'names'
-    | 'lts'
-    | 'status'
-    | 'versionUnknown'
-    | 'agents'
-    | 'findings'
-    | 'pathSources'
-    | 'runtimes'
-    | 'actions';
+  library: 'targets' | 'kinds' | 'cellStateShort';
+  environments: 'nav' | 'tabs' | 'names' | 'status';
   git: 'title' | 'refresh' | 'remote' | 'diff';
   github: 'title' | 'actions' | 'panel' | 'chip';
 }
@@ -54,13 +36,7 @@ interface EagerFeatureKeys {
  */
 interface EagerNestedFeatureKeys {
   environments: {
-    entities:
-      | 'status'
-      | 'transport'
-      | 'disabled'
-      | 'toolchainSummaryNode'
-      | 'toolchainSummaryBun'
-      | 'toolchainSummaryMissing';
+    entities: 'status' | 'transport' | 'disabled';
     /** Read only by the install flow's lazily loaded components. */
     install: never;
   };
