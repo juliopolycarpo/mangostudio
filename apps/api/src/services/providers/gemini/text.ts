@@ -6,6 +6,7 @@
 import type { Content, Part } from '@google/genai/web';
 
 import {
+  type AttachmentRoute,
   attachmentToBase64,
   getAttachmentSupportKind,
   isAttachmentSupportedByProvider,
@@ -19,7 +20,11 @@ import { buildTextThinkingConfig } from './reasoning-config';
 
 type GeminiTextClient = Pick<ReturnType<typeof createGeminiClient>, 'models'>;
 
-const GEMINI_CONTENT_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
+/** https://aistudio.google.com/docs/image-understanding */
+const GEMINI_CONTENT_ATTACHMENTS: AttachmentRoute = {
+  kinds: ['image', 'pdf', 'text'],
+  imageTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'],
+};
 
 interface GeminiTextRequest {
   readonly contents: Content[];
@@ -145,7 +150,7 @@ function buildGeminiUserParts(
       !isAttachmentSupportedByProvider(
         attachment,
         options.modelCapabilities,
-        GEMINI_CONTENT_ATTACHMENT_KINDS
+        GEMINI_CONTENT_ATTACHMENTS
       )
     ) {
       continue;
@@ -166,7 +171,7 @@ function buildGeminiUserParts(
   for (const note of unsupportedAttachmentNotes(
     attachments,
     options.modelCapabilities,
-    GEMINI_CONTENT_ATTACHMENT_KINDS
+    GEMINI_CONTENT_ATTACHMENTS
   )) {
     parts.push({ text: note });
   }

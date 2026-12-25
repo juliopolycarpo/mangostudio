@@ -4,6 +4,7 @@
 
 import type OpenAI from 'openai';
 
+import { OPENAI_IMAGE_TYPES } from '../core/attachment-content';
 import { rejectCredentialFailures } from '../core/provider-credential-rejected';
 import type { ResponsesRequestPolicy } from '../core/responses-protocol/request-builder';
 import { streamAgentTurnWithResponses, streamResponses } from '../core/responses-protocol/stream';
@@ -12,6 +13,7 @@ import { openAIPromptCacheParams } from './prompt-cache';
 
 const OPENAI_RESPONSES_POLICY: ResponsesRequestPolicy = {
   provider: 'openai',
+  attachments: { kinds: ['image', 'pdf', 'text'], imageTypes: OPENAI_IMAGE_TYPES },
   store: true,
   continuation: 'previous-response-id',
   instructions: 'system-prompt',

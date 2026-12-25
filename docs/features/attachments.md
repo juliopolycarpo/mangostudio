@@ -82,18 +82,32 @@ At generation time, `resolveProviderRuntimeAttachments()` in `runtime-attachment
 
 ### Provider Support
 
-`isAttachmentSupportedByProvider()` in `attachment-content.ts` checks `ModelCapabilities`:
+`unsupportedAttachmentReason()` in `attachment-content.ts` decides, for the request and for the note
+about what was left out. A file is sent when all of these hold:
 
-- **Image attachments** — Supported if `imageInput: true`.
-- **PDF attachments** — Supported if `pdfInput: true`.
-- **Text file attachments** — Supported if `textFileInput: true`.
+1. The provider's request format carries its kind (`AttachmentRoute.kinds`):
+
+   | Provider                               | Image | PDF | Text |
+   | -------------------------------------- | ----- | --- | ---- |
+   | OpenAI (Responses)                     | yes   | yes | yes  |
+   | Gemini                                 | yes   | yes | yes  |
+   | ChatGPT                                | yes   | no  | no   |
+   | Anthropic, DeepSeek, OpenAI-compatible | no    | no  | no   |
+
+2. For an image, the vendor documents its type (`AttachmentRoute.imageTypes`). OpenAI and ChatGPT
+   take PNG, JPEG, WebP and GIF; Gemini takes PNG, JPEG, WebP, HEIC and HEIF, and GIF in agent turns.
+3. The model accepts the kind: `imageInput`, `pdfInput` or `textFileInput` in `ModelCapabilities`.
+
+`ModelCapabilities` come from the in-memory model catalog, which is empty after a restart. A turn with
+attachments loads it before it decides. When the catalog still has no entry for the model, nothing is
+known about it, so the file is sent and the vendor decides.
 
 ### Fallback Notes
 
-When a model does not support a given attachment type, `appendAttachmentFallbackNotes()` adds a descriptive note to the user prompt:
+When a file is not sent, a note in the user prompt says which one and why:
 
 ```
-[Attachment report.pdf was not sent because this model does not support PDF attachments.]
+[Attachment "report.pdf" (application/pdf, 1024 bytes) was not sent because MangoStudio does not send PDF attachments to this provider.]
 ```
 
 This ensures the model is aware of the attachment's presence even if it cannot process the content.

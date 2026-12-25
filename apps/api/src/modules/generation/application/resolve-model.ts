@@ -14,6 +14,12 @@ export interface ResolveModelInput {
   requestedModel?: string;
   userId: string;
   type: 'text' | 'image';
+  /**
+   * Set when the turn's request depends on what the model accepts. The catalog
+   * lives in memory and is empty after a restart; a named model then waits for it
+   * to load instead of running with unknown capabilities.
+   */
+  needsCapabilities?: boolean;
 }
 
 export interface ResolvedModel {
@@ -101,7 +107,11 @@ export async function resolveModel(input: ResolveModelInput): Promise<ResolvedMo
     capabilities = selectedModel.capabilities;
     providerType = selectedModel.provider;
   } else {
-    const cachedModel = getCachedModelMetadata(input.userId, modelId);
+    let cachedModel = getCachedModelMetadata(input.userId, modelId);
+    if (!cachedModel && input.needsCapabilities) {
+      await getUnifiedModelCatalog(input.userId);
+      cachedModel = getCachedModelMetadata(input.userId, modelId);
+    }
     capabilities = cachedModel?.capabilities;
     providerType = cachedModel?.providerType;
   }

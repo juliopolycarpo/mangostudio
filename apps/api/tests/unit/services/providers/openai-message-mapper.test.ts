@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
+import { OPENAI_IMAGE_TYPES } from '../../../../src/services/providers/core/attachment-content';
 import { buildResponsesTextInput } from '../../../../src/services/providers/core/responses-protocol/request-builder';
 import {
   buildChatMessages,
@@ -9,6 +10,10 @@ import type {
   ProviderRuntimeAttachment,
   TextGenerationRequest,
 } from '../../../../src/services/providers/types';
+
+const OPENAI_ROUTE = {
+  attachments: { kinds: ['image', 'pdf', 'text'], imageTypes: OPENAI_IMAGE_TYPES },
+} as const;
 
 function makeAttachment(
   kind: ProviderRuntimeAttachment['kind'],
@@ -81,7 +86,6 @@ describe('buildChatMessages', () => {
           image: true,
           streaming: true,
           imageInput: true,
-          fileAttachments: true,
         },
       })
     );
@@ -103,7 +107,7 @@ describe('buildChatMessages', () => {
       baseReq({
         prompt: 'Read this',
         attachments: [pdf],
-        modelCapabilities: { text: true, image: true, streaming: true, fileAttachments: true },
+        modelCapabilities: { text: true, image: true, streaming: true },
       })
     );
     const content = (result[0] as unknown as Record<string, unknown>).content as Array<
@@ -118,7 +122,7 @@ describe('buildChatMessages', () => {
 
 describe('buildResponsesTextInput', () => {
   it('returns only the user message when history is empty', () => {
-    const result = buildResponsesTextInput(baseReq());
+    const result = buildResponsesTextInput(baseReq(), OPENAI_ROUTE);
     expect(result).toHaveLength(1);
     expect(result[0]).toEqual({ role: 'user', content: 'Hello' });
   });
@@ -130,7 +134,8 @@ describe('buildResponsesTextInput', () => {
           { role: 'user', text: 'Q' },
           { role: 'ai', text: 'A' },
         ],
-      })
+      }),
+      OPENAI_ROUTE
     );
     expect(result).toHaveLength(3);
     expect(result[0]).toEqual({ role: 'user', content: 'Q' });
@@ -139,7 +144,7 @@ describe('buildResponsesTextInput', () => {
   });
 
   it('returns empty prompt user message when prompt is empty and no attachments', () => {
-    const result = buildResponsesTextInput(baseReq({ prompt: '' }));
+    const result = buildResponsesTextInput(baseReq({ prompt: '' }), OPENAI_ROUTE);
     expect(result).toHaveLength(1);
     expect(result[0]).toEqual({ role: 'user', content: '' });
   });
@@ -147,28 +152,30 @@ describe('buildResponsesTextInput', () => {
 
 describe('buildOpenAIResponsesUserMessage', () => {
   it('returns plain text when no attachments', () => {
-    const result = buildOpenAIResponsesUserMessage({ prompt: 'Hi' });
+    const result = buildOpenAIResponsesUserMessage({ prompt: 'Hi' }, OPENAI_ROUTE);
     expect(result).toEqual({ role: 'user', content: 'Hi' });
   });
 
   it('returns null when no prompt and no attachments', () => {
-    const result = buildOpenAIResponsesUserMessage({});
+    const result = buildOpenAIResponsesUserMessage({}, OPENAI_ROUTE);
     expect(result).toBeNull();
   });
 
   it('embeds an image attachment as input_image', () => {
     const image = makeAttachment('image', 'image/png', 'pic.png');
-    const result = buildOpenAIResponsesUserMessage({
-      prompt: 'Describe',
-      attachments: [image],
-      modelCapabilities: {
-        text: true,
-        image: true,
-        streaming: true,
-        imageInput: true,
-        fileAttachments: true,
+    const result = buildOpenAIResponsesUserMessage(
+      {
+        prompt: 'Describe',
+        attachments: [image],
+        modelCapabilities: {
+          text: true,
+          image: true,
+          streaming: true,
+          imageInput: true,
+        },
       },
-    });
+      OPENAI_ROUTE
+    );
     expect(result).toEqual({
       role: 'user',
       content: [
@@ -180,17 +187,19 @@ describe('buildOpenAIResponsesUserMessage', () => {
 
   it('embeds a PDF attachment as input_file', () => {
     const pdf = makeAttachment('pdf', 'application/pdf', 'doc.pdf');
-    const result = buildOpenAIResponsesUserMessage({
-      prompt: 'Summarize',
-      attachments: [pdf],
-      modelCapabilities: {
-        text: true,
-        image: true,
-        streaming: true,
-        pdfInput: true,
-        fileAttachments: true,
+    const result = buildOpenAIResponsesUserMessage(
+      {
+        prompt: 'Summarize',
+        attachments: [pdf],
+        modelCapabilities: {
+          text: true,
+          image: true,
+          streaming: true,
+          pdfInput: true,
+        },
       },
-    });
+      OPENAI_ROUTE
+    );
     const content = (result as Record<string, unknown>).content as Array<Record<string, unknown>>;
     expect(content[1]).toEqual({
       type: 'input_file',
@@ -201,17 +210,19 @@ describe('buildOpenAIResponsesUserMessage', () => {
 
   it('embeds a text attachment as input_file', () => {
     const txt = makeAttachment('text', 'text/plain', 'notes.txt');
-    const result = buildOpenAIResponsesUserMessage({
-      prompt: 'Review',
-      attachments: [txt],
-      modelCapabilities: {
-        text: true,
-        image: true,
-        streaming: true,
-        textFileInput: true,
-        fileAttachments: true,
+    const result = buildOpenAIResponsesUserMessage(
+      {
+        prompt: 'Review',
+        attachments: [txt],
+        modelCapabilities: {
+          text: true,
+          image: true,
+          streaming: true,
+          textFileInput: true,
+        },
       },
-    });
+      OPENAI_ROUTE
+    );
     const content = (result as Record<string, unknown>).content as Array<Record<string, unknown>>;
     expect(content[1]).toEqual({
       type: 'input_file',
@@ -222,17 +233,20 @@ describe('buildOpenAIResponsesUserMessage', () => {
 
   it('skips unsupported attachment kinds', () => {
     const unsupported = makeAttachment('image', 'image/webp', 'pic.webp');
-    const result = buildOpenAIResponsesUserMessage({
-      prompt: 'Look',
-      attachments: [unsupported],
-      modelCapabilities: { text: true, image: true, streaming: true, fileAttachments: false },
-    });
+    const result = buildOpenAIResponsesUserMessage(
+      {
+        prompt: 'Look',
+        attachments: [unsupported],
+        modelCapabilities: { text: true, image: true, streaming: true, imageInput: false },
+      },
+      OPENAI_ROUTE
+    );
     const content = (result as Record<string, unknown>).content as Array<Record<string, unknown>>;
     expect(content.some((c) => c.type === 'input_image')).toBe(false);
   });
 
   it('omits prompt when it is only whitespace', () => {
-    const result = buildOpenAIResponsesUserMessage({ prompt: '   ' });
+    const result = buildOpenAIResponsesUserMessage({ prompt: '   ' }, OPENAI_ROUTE);
     expect(result).toEqual({ role: 'user', content: '   ' });
   });
 });

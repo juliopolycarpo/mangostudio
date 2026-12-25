@@ -78,7 +78,7 @@ export async function* streamResponses(
     model: req.modelName,
     input: [
       ...buildResponsesSystemPromptItem(req.systemPrompt, policy),
-      ...buildResponsesTextInput(req),
+      ...buildResponsesTextInput(req, policy),
     ],
     instructions: resolveResponsesInstructions(req.systemPrompt, policy),
     policy,
@@ -164,7 +164,7 @@ export async function* streamAgentTurnWithResponses(
       ? parseResponsesLoopState(req.providerState, policy)
       : null;
   const sessionId = loopState?.sessionId ?? crypto.randomUUID();
-  const currentTurnInput = buildResponsesCurrentTurnInput(req);
+  const currentTurnInput = buildResponsesCurrentTurnInput(req, policy);
   const rawEffort = req.generationConfig?.reasoningEffort ?? 'medium';
   const effort = normalizeResponsesReasoningEffort(rawEffort, policy.reasoningEffortCeiling);
   const useReasoning = isReasoningModel(req.modelName) && req.generationConfig?.thinkingEnabled;

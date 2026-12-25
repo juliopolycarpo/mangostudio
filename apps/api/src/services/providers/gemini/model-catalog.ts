@@ -37,7 +37,6 @@ export function toGeminiModelInfo(model: Model): ModelInfo {
       parallelToolCalls: false,
       reasoningWithTools: isReasoning,
       structuredOutput: isText,
-      fileAttachments: isText,
       imageInput: isText,
       pdfInput: isText,
       textFileInput: isText,

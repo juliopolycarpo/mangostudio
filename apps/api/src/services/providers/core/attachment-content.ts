@@ -2,6 +2,18 @@ import type { ModelCapabilities, ProviderRuntimeAttachment } from '../types';
 
 export type ProviderSupportedAttachmentKind = 'image' | 'pdf' | 'text';
 
+/** What the request format of one provider can carry, whatever the model accepts. */
+export interface AttachmentRoute {
+  readonly kinds: readonly ProviderSupportedAttachmentKind[];
+  /** Image types the vendor documents; it rejects a request holding any other. */
+  readonly imageTypes: readonly string[];
+}
+
+const NO_ATTACHMENTS: AttachmentRoute = { kinds: [], imageTypes: [] };
+
+/** https://developers.openai.com/api/docs/guides/images-vision */
+export const OPENAI_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+
 export function attachmentToBase64(attachment: ProviderRuntimeAttachment): string {
   return Buffer.from(attachment.bytes).toString('base64');
 }
@@ -13,56 +25,41 @@ export function attachmentToDataUrl(attachment: ProviderRuntimeAttachment): stri
 export function isAttachmentSupportedByProvider(
   attachment: ProviderRuntimeAttachment,
   capabilities: ModelCapabilities | undefined,
-  supportedKinds: readonly ProviderSupportedAttachmentKind[]
+  route: AttachmentRoute
 ): boolean {
-  const supportKind = getAttachmentSupportKind(attachment);
-  if (!supportKind) return false;
-  return (
-    isAttachmentSupportedByModel(attachment, capabilities) && supportedKinds.includes(supportKind)
-  );
+  return unsupportedAttachmentReason(attachment, capabilities, route) === null;
 }
 
 export function unsupportedAttachmentNotes(
   attachments: readonly ProviderRuntimeAttachment[] | undefined,
   capabilities: ModelCapabilities | undefined,
-  supportedKinds: readonly ProviderSupportedAttachmentKind[] = []
+  route: AttachmentRoute = NO_ATTACHMENTS
 ): string[] {
-  return (attachments ?? [])
-    .filter(
-      (attachment) => !isAttachmentSupportedByProvider(attachment, capabilities, supportedKinds)
-    )
-    .map((attachment) => formatUnsupportedAttachmentNote(attachment, capabilities, supportedKinds));
+  return (attachments ?? []).flatMap((attachment) => {
+    const reason = unsupportedAttachmentReason(attachment, capabilities, route);
+    return reason === null
+      ? []
+      : [`[Attachment ${describeAttachment(attachment)} was not sent because ${reason}.]`];
+  });
 }
 
 export function appendAttachmentFallbackNotes(
   prompt: string,
   attachments: readonly ProviderRuntimeAttachment[] | undefined,
-  capabilities: ModelCapabilities | undefined,
-  supportedKinds: readonly ProviderSupportedAttachmentKind[] = []
+  capabilities: ModelCapabilities | undefined
 ): string {
-  const notes = unsupportedAttachmentNotes(attachments, capabilities, supportedKinds);
+  const notes = unsupportedAttachmentNotes(attachments, capabilities);
   if (notes.length === 0) return prompt;
 
   const noteText = notes.join('\n');
   return prompt.trim().length > 0 ? `${prompt}\n\n${noteText}` : noteText;
 }
 
-function isAttachmentSupportedByModel(
-  attachment: ProviderRuntimeAttachment,
-  capabilities: ModelCapabilities | undefined
-): boolean {
-  if (!capabilities?.fileAttachments) return false;
-
-  switch (getAttachmentSupportKind(attachment)) {
-    case 'image':
-      return capabilities.imageInput === true;
-    case 'pdf':
-      return capabilities.pdfInput === true;
-    case 'text':
-      return capabilities.textFileInput === true;
-    default:
-      return false;
-  }
+/** Names a file for the model. // Usage: '"report.pdf" (application/pdf, 1024 bytes)' */
+function describeAttachment(
+  attachment: Pick<ProviderRuntimeAttachment, 'originalName' | 'mimeType' | 'sizeBytes'>
+): string {
+  return `${JSON.stringify(attachment.originalName)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`;
 }
 
 export function getAttachmentSupportKind(
@@ -74,44 +71,39 @@ export function getAttachmentSupportKind(
   return undefined;
 }
 
-function formatUnsupportedAttachmentNote(
-  attachment: ProviderRuntimeAttachment,
-  capabilities: ModelCapabilities | undefined,
-  supportedKinds: readonly ProviderSupportedAttachmentKind[]
-): string {
-  const reason = unsupportedAttachmentReason(attachment, capabilities, supportedKinds);
-  return `[Attachment ${JSON.stringify(attachment.originalName)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes) was not sent because ${reason}.]`;
-}
-
+/**
+ * Why an attachment stays out of the request, or null when it is sent.
+ *
+ * The one rule for both the request and the note about what was left out, so the
+ * two cannot disagree. Without `capabilities` nothing is known about the model,
+ * which is no reason to withhold a file: it is sent, and the vendor decides.
+ */
 function unsupportedAttachmentReason(
   attachment: ProviderRuntimeAttachment,
   capabilities: ModelCapabilities | undefined,
-  supportedKinds: readonly ProviderSupportedAttachmentKind[]
-): string {
-  const supportKind = getAttachmentSupportKind(attachment);
-  if (!supportKind) return 'this attachment type is not supported';
-  if (!capabilities?.fileAttachments) return 'this model does not support attachments';
+  route: AttachmentRoute
+): string | null {
+  const kind = getAttachmentSupportKind(attachment);
+  if (!kind) return 'this attachment type is not supported';
 
-  if (!isAttachmentSupportedByModel(attachment, capabilities)) {
-    switch (supportKind) {
-      case 'image':
-        return 'this model does not support image attachments';
-      case 'pdf':
-        return 'this model does not support PDF attachments';
-      case 'text':
-        return 'this model does not support text file attachments';
-    }
+  const label = kind === 'pdf' ? 'PDF' : kind;
+  if (!route.kinds.includes(kind)) {
+    return `MangoStudio does not send ${label} attachments to this provider`;
   }
-
-  if (!supportedKinds.includes(supportKind)) {
-    return `this provider path does not support ${attachmentKindLabel(supportKind)} attachments`;
+  if (kind === 'image' && !route.imageTypes.includes(attachment.mimeType)) {
+    return `this provider does not accept ${attachment.mimeType} images`;
   }
+  if (!capabilities) return null;
 
-  return 'this attachment could not be mapped for this provider path';
-}
-
-function attachmentKindLabel(kind: ProviderSupportedAttachmentKind): string {
-  return kind === 'pdf' ? 'PDF' : kind;
+  const accepted = {
+    image: capabilities.imageInput,
+    pdf: capabilities.pdfInput,
+    text: capabilities.textFileInput,
+  }[kind];
+  if (accepted === undefined) {
+    return `MangoStudio does not know whether this model accepts ${label} attachments`;
+  }
+  return accepted ? null : `this model does not support ${label} attachments`;
 }
 
 function isTextLikeMimeType(mimeType: string): boolean {

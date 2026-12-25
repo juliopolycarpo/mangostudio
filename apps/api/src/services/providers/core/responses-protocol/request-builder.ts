@@ -17,6 +17,7 @@ import type {
   TextGenerationRequest,
 } from '../../types';
 import {
+  type AttachmentRoute,
   attachmentToDataUrl,
   getAttachmentSupportKind,
   isAttachmentSupportedByProvider,
@@ -24,8 +25,6 @@ import {
 } from '../attachment-content';
 import { getModelContextLimit } from '../context-policy';
 import { buildOpenAIResponsesReplay } from '../replay-builder';
-
-const RESPONSES_ATTACHMENT_KINDS = ['image', 'pdf', 'text'] as const;
 
 type ResponsesContinuationPolicy = 'previous-response-id' | 'stateless-replay';
 export type ResponsesReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
@@ -46,6 +45,8 @@ export interface ResponsesRequestHeaderContext {
 
 export interface ResponsesRequestPolicy {
   readonly provider: ProviderType;
+  /** Files this backend takes in a request. */
+  readonly attachments: AttachmentRoute;
   readonly store: boolean;
   readonly continuation: ResponsesContinuationPolicy;
   readonly instructions: 'system-prompt' | { pinned: string };
@@ -248,14 +249,15 @@ export function buildResponsesSystemPromptItem(
 }
 
 export function buildResponsesTextInput(
-  req: TextGenerationRequest
+  req: TextGenerationRequest,
+  policy: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Array<Record<string, unknown>> {
   return [
     ...req.history.map((msg) => ({
       role: msg.role === 'ai' ? 'assistant' : 'user',
       content: msg.text,
     })),
-    ...buildResponsesCurrentUserInput(req),
+    ...buildResponsesCurrentUserInput(req, policy),
   ];
 }
 
@@ -263,9 +265,10 @@ function buildResponsesCurrentUserInput(
   req: Pick<
     AgentTurnRequest | TextGenerationRequest,
     'prompt' | 'attachments' | 'modelCapabilities'
-  >
+  >,
+  policy: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Record<string, unknown>[] {
-  const userMessage = buildResponsesUserMessage(req);
+  const userMessage = buildResponsesUserMessage(req, policy);
   return userMessage ? [userMessage] : [];
 }
 
@@ -276,7 +279,8 @@ function buildResponsesCurrentUserInput(
  * assembly and turn-local loop-state accumulation so the two never drift.
  */
 export function buildResponsesCurrentTurnInput(
-  req: AgentTurnRequest
+  req: AgentTurnRequest,
+  policy: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Array<Record<string, unknown>> {
   const toolOutputs =
     req.toolResults?.map((tr) => ({
@@ -291,7 +295,7 @@ export function buildResponsesCurrentTurnInput(
       ...(req.prompt === undefined ? [] : [{ role: 'user', content: req.prompt }]),
     ];
   }
-  return buildResponsesCurrentUserInput(req);
+  return buildResponsesCurrentUserInput(req, policy);
 }
 
 export function buildResponsesAgentTurnInput({
@@ -300,7 +304,7 @@ export function buildResponsesAgentTurnInput({
   previousResponseId,
   loopItems,
 }: BuildResponsesAgentTurnInputOptions): Array<Record<string, unknown>> {
-  const currentInput = buildResponsesCurrentTurnInput(req);
+  const currentInput = buildResponsesCurrentTurnInput(req, policy);
 
   if (policy.continuation === 'previous-response-id' && previousResponseId) {
     return currentInput;
@@ -315,7 +319,8 @@ export function buildResponsesAgentTurnInput({
 }
 
 export function buildResponsesUserMessage(
-  req: OpenAIUserContentRequest
+  req: OpenAIUserContentRequest,
+  { attachments: route }: Pick<ResponsesRequestPolicy, 'attachments'>
 ): Record<string, unknown> | null {
   const attachments = req.attachments ?? [];
   if (attachments.length === 0) {
@@ -326,13 +331,7 @@ export function buildResponsesUserMessage(
   if (req.prompt?.trim()) content.push({ type: 'input_text', text: req.prompt });
 
   for (const attachment of attachments) {
-    if (
-      !isAttachmentSupportedByProvider(
-        attachment,
-        req.modelCapabilities,
-        RESPONSES_ATTACHMENT_KINDS
-      )
-    ) {
+    if (!isAttachmentSupportedByProvider(attachment, req.modelCapabilities, route)) {
       continue;
     }
 
@@ -348,11 +347,7 @@ export function buildResponsesUserMessage(
     }
   }
 
-  for (const note of unsupportedAttachmentNotes(
-    attachments,
-    req.modelCapabilities,
-    RESPONSES_ATTACHMENT_KINDS
-  )) {
+  for (const note of unsupportedAttachmentNotes(attachments, req.modelCapabilities, route)) {
     content.push({ type: 'input_text', text: note });
   }
 

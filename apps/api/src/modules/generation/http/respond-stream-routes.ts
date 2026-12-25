@@ -173,6 +173,7 @@ async function respondStream(
       requestedModel: inspectedRecovery?.modelName ?? body.model ?? resolvedAgent.profile.model,
       userId,
       type: 'text',
+      needsCapabilities: attachmentIds.length > 0,
     });
   } catch (err) {
     if (err instanceof AgentSettingsError && err.status === 404) {

@@ -34,6 +34,13 @@ export const CHATGPT_STATIC_MODEL_IDS = [
 const UNSERVABLE_MODEL_ID_PATTERN = /-pro$/;
 
 /**
+ * Models that take no images; every model in the Codex list (`input_modalities`
+ * in `codex-rs/models-manager/models.json`) does.
+ * https://openai.com/index/introducing-gpt-5-3-codex-spark/
+ */
+const TEXT_ONLY_MODEL_IDS: ReadonlySet<string> = new Set(['gpt-5.3-codex-spark']);
+
+/**
  * Default context window of the ChatGPT-plan (Codex) backend. It serves 272k
  * for the GPT-5.x/6 families even where the public API documents ~1M, so the
  * shared per-model table over-reports here. Source: openai/codex
@@ -70,7 +77,7 @@ function toChatGptModelInfo(modelId: string): ModelInfo {
       reasoningWithTools: true,
       // Revisit after probing the backend's json_schema support.
       structuredOutput: false,
-      imageInput: true,
+      imageInput: !TEXT_ONLY_MODEL_IDS.has(modelId),
     },
   };
 }

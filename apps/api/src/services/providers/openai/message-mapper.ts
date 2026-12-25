@@ -6,8 +6,10 @@
 import type OpenAI from 'openai';
 
 import {
+  type AttachmentRoute,
   attachmentToDataUrl,
   isAttachmentSupportedByProvider,
+  OPENAI_IMAGE_TYPES,
   unsupportedAttachmentNotes,
 } from '../core/attachment-content';
 
@@ -15,7 +17,10 @@ export { buildResponsesUserMessage as buildOpenAIResponsesUserMessage } from '..
 
 import type { ModelCapabilities, ProviderRuntimeAttachment, TextGenerationRequest } from '../types';
 
-const OPENAI_CHAT_ATTACHMENT_KINDS = ['image'] as const;
+const OPENAI_CHAT_ATTACHMENTS: AttachmentRoute = {
+  kinds: ['image'],
+  imageTypes: OPENAI_IMAGE_TYPES,
+};
 
 /**
  * Builds a Chat Completions messages array from a TextGenerationRequest.
@@ -51,7 +56,7 @@ function buildOpenAIChatUserMessage(req: TextGenerationRequest): OpenAI.ChatComp
   for (const note of unsupportedAttachmentNotes(
     attachments,
     req.modelCapabilities,
-    OPENAI_CHAT_ATTACHMENT_KINDS
+    OPENAI_CHAT_ATTACHMENTS
   )) {
     content.push({ type: 'text', text: note });
   }
@@ -64,6 +69,6 @@ function supportedChatImageAttachments(
   capabilities: ModelCapabilities | undefined
 ): ProviderRuntimeAttachment[] {
   return attachments.filter((attachment) =>
-    isAttachmentSupportedByProvider(attachment, capabilities, OPENAI_CHAT_ATTACHMENT_KINDS)
+    isAttachmentSupportedByProvider(attachment, capabilities, OPENAI_CHAT_ATTACHMENTS)
   );
 }
