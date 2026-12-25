@@ -64,7 +64,12 @@ export class GithubWriteReadbackError extends Error {
 
 /** No pull request can come out of the checked-out branch, so nothing was pushed. */
 export class GithubHeadError extends Error {
-  constructor(readonly reason: Extract<GithubWriteFailureReason, 'head-is-base' | 'no-commits'>) {
+  constructor(
+    readonly reason: Extract<
+      GithubWriteFailureReason,
+      'head-is-base' | 'base-unknown' | 'no-commits'
+    >
+  ) {
     super(`The checked-out branch cannot be the head of a pull request: ${reason}.`);
     this.name = 'GithubHeadError';
   }
@@ -242,14 +247,17 @@ export function createGithubWriteService(
       // Everything that rules the pull request out comes before the push, which cannot be undone.
       const { workdir, selection, chatId, signal } = request;
       const head = await readHead({ workdir, selection, signal });
-      if (head?.isOwnBase(resolution.repo, body.base)) throw new GithubHeadError('head-is-base');
+      const conflict = head?.baseConflict(resolution.repo, body.base);
+      if (conflict === 'head-is-base' || (conflict && body.push)) {
+        throw new GithubHeadError(conflict);
+      }
       if (await head?.addsNoCommits(resolution.repo, body.base)) {
         throw new GithubHeadError('no-commits');
       }
       if (body.push) {
         if (!(await client.canMutate(selection))) throw new GhMutationDeniedError();
         try {
-          await push(workdir, {}, { ...selection, chatId }, signal);
+          await push(workdir, { branchOnly: true }, { ...selection, chatId }, signal);
         } catch (error) {
           throw error instanceof GitWriteError ? new GithubPushError(error) : error;
         }

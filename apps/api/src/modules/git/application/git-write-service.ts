@@ -1094,9 +1094,16 @@ export function pullFastForward(
   );
 }
 
+/**
+ * Pushes the checked-out branch where a plain `git push` would put it, with everything else the
+ * settings make that push send. `branchOnly` leaves the rest out.
+ *
+ * @example
+ * await pushBranch(workdir, { branchOnly: true }, target);
+ */
 export function pushBranch(
   workdir: string,
-  input: Pick<GitPushBody, 'force'>,
+  input: Pick<GitPushBody, 'force'> & { readonly branchOnly?: boolean },
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitPushResponse> {
@@ -1126,7 +1133,8 @@ export function pushBranch(
         }
         return defaultPushRemote(repo);
       });
-      if (input.force && !plan.ref) {
+      const args = input.branchOnly ? plan.branchOnlyArgs : plan.args;
+      if (!args || (input.force && !plan.ref)) {
         throw new GitWriteError(
           'Git has no push destination for this branch. Check its upstream and push.default.',
           422,
@@ -1138,7 +1146,7 @@ export function pushBranch(
       const seenTip = plan.trackingRef && (await readRefHash(repo, plan.trackingRef));
       const lease = input.force ? [`--force-with-lease=${plan.ref}:${input.force}`] : [];
       try {
-        await repo.git(['push', ...lease, ...plan.args], { timeoutMs: REMOTE_TIMEOUT_MS });
+        await repo.git(['push', ...lease, ...args], { timeoutMs: REMOTE_TIMEOUT_MS });
       } catch (error) {
         if (plan.configured && isDivergedRefusal(error)) {
           const tip = seenTip ?? (await readKnownRemoteTip(repo, plan));

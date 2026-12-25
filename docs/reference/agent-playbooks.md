@@ -694,7 +694,10 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   in the hub.
 - `github/application/pull-request-head.ts` rules out a pull request from the branch it would
   merge into, or without commits of its own. `POST /github/pr` asks it before the push that
-  `push: true` requests, so nothing is pushed when no pull request can follow.
+  `push: true` requests, so nothing is pushed when no pull request can follow. That push sends
+  only the checked-out branch (`branchOnly`), whatever `push.default` says.
+  `github/application/github-remotes.ts` finds the remote `gh` answered about, in `gh`'s own order;
+  when the clone does not say which one it is, a push to a branch of the base's name is refused.
 - Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure` and
   `mapRemoteFailure` (auth, non-fast-forward, diverged history).
 - A step that moves a detached HEAD away or removes its worktree calls `refuseToLoseCommit` (or

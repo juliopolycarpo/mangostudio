@@ -306,6 +306,23 @@ describe('Git push target', () => {
   );
 
   it.skipIf(!hasGit)(
+    'pushes every matching branch where push.default says so',
+    async () => {
+      const clone = await createForkedClone();
+      await clone.push();
+      await clone.git('commit', '--allow-empty', '-m', 'more work');
+      await clone.git('branch', '-f', 'main', 'feat~1');
+      await clone.git('config', 'push.default', 'matching');
+
+      expect((await clone.push()).status).toBe(200);
+
+      expect(await clone.subjectOf(clone.origin, 'feat')).toBe('more work');
+      expect(await clone.subjectOf(clone.origin, 'main'), '(main): expected a push').toBe('work');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
     'never shows the login in the URL of a push target',
     async () => {
       const clone = await createForkedClone();

@@ -116,13 +116,73 @@ async function createClone({ nameWithOwner = 'acme/app', canMutate = true } = {}
       `refs/heads/${branch}`,
     ]);
   const created = () => gh.ids().includes('pr.create');
-  return { origin, workdir, git, createRepository, create, list, subjectOf, created };
+  /** Gives a remote a GitHub URL to fetch from; what is pushed there lands under `host`. */
+  const setUrl = async (remote: string, url: string) => {
+    await git('config', `url.${host}/.pushInsteadOf`, 'https://github.example/');
+    await git('remote', 'set-url', remote, url);
+  };
+  return { origin, workdir, git, createRepository, create, list, subjectOf, created, setUrl };
 }
 
 const refusedFor = (reason: string) => ({
   status: 409,
   body: { code: 'GITHUB_WRITE_FAILED', details: { operation: 'create', reason } },
 });
+
+type Clone = Awaited<ReturnType<typeof createClone>>;
+type CloneSetups = ReadonlyArray<
+  readonly [name: string, configure: (clone: Clone) => Promise<unknown>]
+>;
+
+/** Clones of a renamed repository in which `gh` can only have picked `origin`. */
+const RENAMED_BASE_SETUPS: CloneSetups = [
+  ['one remote', () => Promise.resolve()],
+  [
+    'a second remote',
+    (clone) => clone.git('remote', 'add', 'fork', 'https://github.example/contributor/app.git'),
+  ],
+  [
+    '`gh repo set-default` over an upstream',
+    async (clone) => {
+      await clone.git('remote', 'add', 'upstream', 'https://github.example/other/app.git');
+      await clone.git('config', 'remote.origin.gh-resolved', 'base');
+    },
+  ],
+  [
+    'an upstream on another host',
+    (clone) =>
+      clone.git('remote', 'add', 'upstream', 'https://gitlab.example/acme/renamed-app.git'),
+  ],
+];
+
+/** Clones of a renamed repository in which nothing says which remote it is. */
+const UNKNOWN_BASE_SETUPS: CloneSetups = [
+  [
+    // What `gh repo set-default` writes when no remote has the current name.
+    'a default repository without a remote',
+    (clone) => clone.git('config', 'remote.origin.gh-resolved', 'acme/renamed-app'),
+  ],
+  [
+    'an upstream behind an SSH host alias',
+    (clone) => clone.git('remote', 'add', 'upstream', 'git@work:other/app.git'),
+  ],
+];
+
+/** Git settings with which a plain `git push` on `feat` sends more than `feat`. */
+const WIDE_PUSH_SETUPS: CloneSetups = [
+  ['push.default=matching', (clone) => clone.git('config', 'push.default', 'matching')],
+  [
+    'a push refspec for every branch',
+    (clone) => clone.git('config', 'remote.origin.push', 'refs/heads/*:refs/heads/*'),
+  ],
+  [
+    'push.followTags',
+    async (clone) => {
+      await clone.git('config', 'push.followTags', 'true');
+      await clone.git('-c', 'tag.gpgSign=false', 'tag', '-a', 'v1', '-m', 'v1');
+    },
+  ],
+];
 
 describe('The head of a new pull request', () => {
   it.skipIf(!hasGit)(
@@ -198,14 +258,127 @@ describe('The head of a new pull request', () => {
     TIMEOUT_MS
   );
 
-  it.skipIf(!hasGit)(
-    'recognises the base of a repository that was renamed on GitHub',
-    async () => {
+  it.skipIf(!hasGit).each(RENAMED_BASE_SETUPS)(
+    'recognises the base of a repository that was renamed on GitHub: %s',
+    async (_name, configure) => {
       const clone = await createClone({ nameWithOwner: 'acme/renamed-app' });
+      await clone.setUrl('origin', 'https://github.example/acme/app.git');
+      await configure(clone);
+
+      const refused = await clone.create();
+
+      expect(await clone.subjectOf(clone.origin, 'main'), '(origin): expected no push').toBe(
+        'base'
+      );
+      expect(refused).toMatchObject(refusedFor('head-is-base'));
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit).each(UNKNOWN_BASE_SETUPS)(
+    'pushes nothing to a branch that may be the base: %s',
+    async (_name, configure) => {
+      const clone = await createClone({ nameWithOwner: 'acme/renamed-app' });
+      await clone.setUrl('origin', 'https://github.example/acme/app.git');
+      await configure(clone);
+
+      const refused = await clone.create();
+
+      expect(await clone.subjectOf(clone.origin, 'main'), '(origin): expected no push').toBe(
+        'base'
+      );
+      expect(refused).toMatchObject(refusedFor('base-unknown'));
+      expect(clone.created()).toBe(false);
+
+      await clone.git('checkout', '-b', 'feat');
+      expect((await clone.create()).status).toBe(200);
+      expect(await clone.subjectOf(clone.origin, 'feat')).toBe('unreviewed work');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'finds the base by its fetch URL when pushing to it is turned off',
+    async () => {
+      const clone = await createClone();
+      const fork = await clone.createRepository('contributor/app');
+      await clone.git('remote', 'rename', 'origin', 'upstream');
+      await clone.git('remote', 'set-url', '--push', 'upstream', 'no_push');
+      await clone.git('remote', 'add', 'origin', fork);
+      await clone.git('checkout', '-b', 'empty', 'upstream/main', '--no-track');
+
+      expect(await clone.create()).toMatchObject(refusedFor('no-commits'));
+
+      expect(await clone.subjectOf(fork, 'empty')).toBe('');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'opens a pull request from main when the only remote pushes to a fork',
+    async () => {
+      const clone = await createClone();
+      const fork = await clone.createRepository('contributor/app');
+      await clone.git('remote', 'set-url', '--push', 'origin', fork);
+      expect(await clone.list()).not.toHaveProperty('checkedOutBaseBranch');
+
+      expect((await clone.create()).status).toBe(200);
+
+      expect(await clone.subjectOf(fork, 'main')).toBe('unreviewed work');
+      expect(await clone.subjectOf(clone.origin, 'main')).toBe('base');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'recognises the base among several push URLs',
+    async () => {
+      const clone = await createClone();
+      const mirror = await clone.createRepository('mirrors/app');
+      await clone.git('remote', 'set-url', '--push', 'origin', clone.origin);
+      await clone.git('remote', 'set-url', '--push', '--add', 'origin', mirror);
 
       expect(await clone.create()).toMatchObject(refusedFor('head-is-base'));
 
       expect(await clone.subjectOf(clone.origin, 'main')).toBe('base');
+      expect(await clone.subjectOf(mirror, 'main')).toBe('');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit).each(WIDE_PUSH_SETUPS)(
+    'pushes only the branch the pull request is for: %s',
+    async (_name, configure) => {
+      const clone = await createClone();
+      await clone.git('checkout', '-b', 'feat');
+      await clone.git('push', '-u', 'origin', 'feat');
+      await clone.git('commit', '--allow-empty', '-m', 'more work');
+      await configure(clone);
+
+      const created = await clone.create();
+
+      expect(await clone.subjectOf(clone.origin, 'main'), '(main): expected no push').toBe('base');
+      expect(await runFixtureGit(clone.origin, ['tag', '--list']), 'expected no tag').toBe('');
+      expect(created.status).toBe(200);
+      expect(await clone.subjectOf(clone.origin, 'feat')).toBe('more work');
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!hasGit)(
+    'pushes nothing where Git names no destination for the branch',
+    async () => {
+      const clone = await createClone();
+      await clone.git('checkout', '-b', 'feat');
+      await clone.git('push', '-u', 'origin', 'feat');
+      await clone.git('config', 'push.default', 'nothing');
+      await clone.git('config', 'remote.origin.push', 'refs/heads/main:refs/heads/main');
+
+      const refused = await clone.create();
+
+      expect(await clone.subjectOf(clone.origin, 'main')).toBe('base');
+      expect(refused).toMatchObject({ status: 422, body: { details: { step: 'push' } } });
+      expect(clone.created()).toBe(false);
     },
     TIMEOUT_MS
   );

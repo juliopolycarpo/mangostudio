@@ -183,6 +183,8 @@ export const messages: FeatureMessages<'github'> = {
       'no-commits': 'The branch has no commits that the base branch lacks.',
       'head-is-base':
         'Nothing was pushed: this is the branch the pull request would merge into. Create a new branch in the Repository panel first. Your commits come with it.',
+      'base-unknown':
+        'Nothing was pushed: this may be the branch the pull request would merge into, and no Git remote has the current name of the GitHub repository. Update its remote URL, or add a remote for it.',
       'branch-not-pushed': 'Push the branch to GitHub first.',
       'description-too-long':
         'The description is too long for the Windows machine this chat runs on. Shorten it to 29,000 characters or fewer.',

@@ -76,6 +76,12 @@ export async function readPushTarget(
 export interface PushPlan {
   /** Arguments of `git push`, without the lease. */
   readonly args: readonly string[];
+  /**
+   * The same push without what the settings send along: the other branches of
+   * `push.default=matching` or a push refspec, and the tags of `push.followTags`. Undefined
+   * without a `ref`.
+   */
+  readonly branchOnlyArgs: readonly string[] | undefined;
   readonly remote: string;
   /** The remote as people may see it, when it is not the obvious one. */
   readonly pushedTo: string | undefined;
@@ -87,10 +93,20 @@ export interface PushPlan {
   readonly trackingRef: string | undefined;
 }
 
-/** `git config` entries by key; the last value wins, as in Git. */
-async function readPushSettings(git: RepoGit): Promise<ReadonlyMap<string, string>> {
-  const keys = String.raw`^(push\.default|branch\..*\.(remote|merge)|remote\..*\.url)$`;
-  const result = await git(['config', '-z', '--get-regexp', keys], { acceptedExitCodes: [1] });
+/**
+ * The `git config` entries whose key matches a POSIX expression, by key; the last value wins,
+ * as in Git. Git lowercases the first and last part of a key and leaves the middle as it is.
+ *
+ * @example
+ * (await readGitConfig(git, String.raw`^push\.default$`)).get('push.default'); // 'simple'
+ */
+export async function readGitConfig(
+  git: RepoGit,
+  keyPattern: string
+): Promise<ReadonlyMap<string, string>> {
+  const result = await git(['config', '-z', '--get-regexp', keyPattern], {
+    acceptedExitCodes: [1],
+  });
   const entries = result.stdout.split('\0').filter(Boolean);
   return new Map(
     entries.map((entry) => {
@@ -115,21 +131,29 @@ export async function planPush(
   fallbackRemote: () => Promise<string>
 ): Promise<PushPlan> {
   const refs = await readPushRefs(git, branch);
-  const settings = await readPushSettings(git);
+  const settings = await readGitConfig(
+    git,
+    String.raw`^(push\.default|branch\..*\.(remote|merge)|remote\..*\.url)$`
+  );
   const remote = refs.remote || (await fallbackRemote());
   const branchRef = `refs/heads/${branch}`;
   const pullRemote = settings.get(`branch.${branch}.remote`);
   const merge = settings.get(`branch.${branch}.merge`);
+  const setUpstream =
+    merge === undefined && (pullRemote === undefined || pullRemote === remote)
+      ? ['--set-upstream']
+      : [];
   // A push that names the branch still goes through `remote.<name>.push`.
-  const setUpstream = pullRemote === undefined || pullRemote === remote;
   const ref =
     refs.refspecRef ||
     (merge === undefined
       ? branchRef
       : trackedPushRef(settings.get('push.default'), branchRef, merge, pullRemote === remote));
   return {
-    args:
-      merge === undefined ? [...(setUpstream ? ['--set-upstream'] : []), remote, branchRef] : [],
+    args: merge === undefined ? [...setUpstream, remote, branchRef] : [],
+    branchOnlyArgs: ref
+      ? ['--no-follow-tags', ...setUpstream, remote, `${branchRef}:${ref}`]
+      : undefined,
     remote,
     pushedTo: goesElsewhere(refs) ? withoutKeys(remote) : undefined,
     configured: refs.remote !== '',

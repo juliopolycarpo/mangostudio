@@ -2323,6 +2323,8 @@ export const messages = {
       'no-commits': 'A branch não tem commits que faltem na branch base.',
       'head-is-base':
         'Nada foi enviado: esta é a branch que receberia o pull request. Primeiro, crie uma nova branch no painel Repositório. Os seus commits vão junto.',
+      'base-unknown':
+        'Nada foi enviado: esta pode ser a branch que receberia o pull request, e nenhum remoto do Git tem o nome atual do repositório do GitHub. Atualize a URL do remoto dele ou adicione um remoto para ele.',
       'branch-not-pushed': 'Primeiro, publique a branch no GitHub.',
       'description-too-long':
         'A descrição é longa demais para a máquina Windows em que este chat roda. Reduza para no máximo 29.000 caracteres.',

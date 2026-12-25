@@ -12,6 +12,7 @@ export type GithubWriteFailureReason =
   | 'pull-request-exists'
   | 'no-commits'
   | 'head-is-base'
+  | 'base-unknown'
   | 'branch-not-pushed'
   | 'description-too-long'
   | 'not-allowed'

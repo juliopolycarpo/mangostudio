@@ -197,7 +197,7 @@ export function createGithubReadService(options: GithubReadServiceOptions = {}):
   ): Promise<string | undefined> {
     try {
       const head = await readHead({ workdir, selection });
-      return head?.isOwnBase(repo) ? head.branch : undefined;
+      return head?.baseConflict(repo) === 'head-is-base' ? head.branch : undefined;
     } catch (error) {
       logger.warn('pull_request_head_unreadable', {
         environmentId: selection.environmentId,
