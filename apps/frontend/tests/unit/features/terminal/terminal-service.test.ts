@@ -365,6 +365,27 @@ describe('terminal-service', () => {
       await waitFor(() => expect(result.current.isSuccess).toBe(true));
       expect(result.current.data).toEqual(renamed);
     });
+
+    it('reads the list again when the terminal has already ended', async () => {
+      const list = `/api/terminals?environmentId=${ENVIRONMENT_ID}`;
+      fetchScenario
+        .respondWithJson('GET', list, { body: { sessions: [session()] } })
+        .respondWithJson('PATCH', '/api/terminals/term-1', {
+          status: 404,
+          body: { error: 'Terminal session not found.', code: 'NOT_FOUND' },
+        });
+      const { result } = renderHook(() => ({
+        sessions: useTerminalSessionsQuery(ENVIRONMENT_ID, null),
+        rename: useRenameTerminalMutation(),
+      }));
+      await waitFor(() => expect(result.current.sessions.data).toHaveLength(1));
+      fetchScenario.respondWithJson('GET', list, { body: { sessions: [] } });
+
+      result.current.rename.mutate({ id: 'term-1', body: { title: 'build' } });
+
+      await waitFor(() => expect(result.current.rename.error).toBeInstanceOf(ApiError));
+      await waitFor(() => expect(result.current.sessions.data).toEqual([]));
+    });
   });
 
   describe('useCloseTerminalMutation', () => {
