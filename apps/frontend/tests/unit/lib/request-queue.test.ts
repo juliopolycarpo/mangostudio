@@ -72,4 +72,21 @@ describe('createRequestQueue', () => {
 
     expect(held.sent).toEqual(['a', 'a after an edit']);
   });
+
+  it('never sends a request that is given up while it waits', async () => {
+    const queue = createRequestQueue(1);
+    const held = new HeldRequests();
+    const closed = new AbortController();
+    void queue.run('a', held.send('a'));
+    const abandoned = queue.run('b', held.send('b'), closed.signal);
+    void queue.run('c', held.send('c'));
+
+    closed.abort(new Error('menu closed'));
+    await expect(abandoned).rejects.toThrow('menu closed');
+    await expect(queue.run('d', held.send('d'), closed.signal)).rejects.toThrow('menu closed');
+    held.answer('a');
+    await settle();
+
+    expect(held.sent).toEqual(['a', 'c']);
+  });
 });

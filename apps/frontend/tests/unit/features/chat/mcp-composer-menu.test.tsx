@@ -170,6 +170,33 @@ describe('McpComposerMenu', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  // The hub starts a server once for the reads that wait together, and again for a later one.
+  it('reads both listings of a server together, and none after the menu closed', async () => {
+    const servers = ['a', 'b', 'c'].map((id) => ({ ...BASE_SERVER, id, name: id, slug: id }));
+    scenario.respondWithJson('GET', '/api/mcp/servers', { body: { servers } });
+    const answer = scenario.fetchMock.getMockImplementation();
+    const listings: string[] = [];
+    scenario.fetchMock.mockImplementation((input, init) => {
+      const request = new Request(input, init);
+      const listing = /\/servers\/(.+)$/.exec(new URL(request.url).pathname)?.[1];
+      if (!listing) return Promise.resolve(answer?.(input, init) as Response | Promise<Response>);
+      listings.push(listing);
+      return new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => reject(request.signal.reason as Error));
+      });
+    });
+    renderMenu();
+    const user = await openMenu();
+
+    const together = ['a/prompts', 'a/resources', 'b/prompts', 'b/resources'];
+    await waitFor(() => expect(listings).toEqual(together));
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByText('MCP prompts and resources')).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(listings).toEqual(together);
+  });
+
   // The form is a modal. It used to open over a menu that stayed up behind it,
   // and a failed insert put its error into that hidden menu.
   describe('a prompt that takes arguments', () => {

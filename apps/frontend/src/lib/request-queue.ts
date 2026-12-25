@@ -3,8 +3,9 @@ export interface RequestQueue {
   /**
    * Resolves or rejects as `send` does, once a place is free. A request with the key of one
    * that still waits shares its answer: that one was not sent yet, so it is as recent.
+   * A request whose `signal` aborts while it waits is never sent.
    */
-  run: <T>(key: string, send: () => Promise<T>) => Promise<T>;
+  run: <T>(key: string, send: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
 }
 
 /**
@@ -32,20 +33,28 @@ export function createRequestQueue(maxOpen: number): RequestQueue {
   };
 
   return {
-    run: <T>(key: string, send: () => Promise<T>) => {
+    run: <T>(key: string, send: () => Promise<T>, signal?: AbortSignal) => {
       const queued = waiting.get(key);
       // A key names one request, so its answer has the type of this one.
       if (queued) return queued.answer as Promise<T>;
 
-      let start = () => {};
-      const turn = new Promise<void>((resolve) => {
-        start = resolve;
+      const turn = Promise.withResolvers<void>();
+      const answer = turn.promise.then(async () => {
+        try {
+          return await send();
+        } finally {
+          open -= 1;
+          startNext();
+        }
       });
-      const answer = turn.then(send).finally(() => {
-        open -= 1;
-        startNext();
-      });
-      waiting.set(key, { answer, start });
+      const giveUp = () => {
+        if (waiting.get(key)?.answer !== answer) return;
+        waiting.delete(key);
+        turn.reject(signal?.reason);
+      };
+      waiting.set(key, { answer, start: turn.resolve });
+      signal?.addEventListener('abort', giveUp, { once: true });
+      if (signal?.aborted) giveUp();
       startNext();
       return answer;
     },
