@@ -48,7 +48,7 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 
 import type { RuntimeClient } from '../../../src/services/runtime-client/runtime-client';
-import { recordedFileMode } from '../../support/recorded-file-mode';
+import { recordedFileAccess } from '../../support/recorded-file-access';
 import { removeFixtureDir } from '../../support/remove-fixture-dir';
 import {
   cleanupMangoHome,
@@ -275,7 +275,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
       exists: true,
       contentBase64: base64Of(bytes),
       hash: hashOf(bytes),
-      ...(await recordedFileMode(path)),
+      ...(await recordedFileAccess(path)),
     };
     // Recorded from the TypeScript runtime: a directory is not a capturable file.
     const expectedDirectoryCapture = { exists: false };
@@ -382,7 +382,7 @@ describe.skipIf(!binary.available)('Rust snapshot methods match the TypeScript r
         hash: hashOf(bytes),
         sizeBytes: bytes.length,
         stagedId: expect.any(String),
-        ...(await recordedFileMode(path)),
+        ...(await recordedFileAccess(path)),
       });
       const stagedId = captured.stagedId as string;
 

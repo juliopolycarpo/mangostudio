@@ -316,6 +316,11 @@ interface FileCheckpointsTable {
    * Windows, and for rows from before the column or from an older runtime.
    */
   beforeMode: number | null;
+  /**
+   * Owner, group and access list before the mutation, in the runtime's own
+   * notation. NULL wherever `beforeMode` is, and for rows from before the column.
+   */
+  beforeOwner: string | null;
   createdAt: number;
   revertedAt: number | null;
   /** How the row was found; see `FileCheckpointRowSource`. */

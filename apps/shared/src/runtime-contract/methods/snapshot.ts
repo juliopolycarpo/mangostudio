@@ -15,6 +15,7 @@ import { SNAPSHOT_CHUNK_MAX_BYTES } from '../limits';
 import {
   RuntimeAckResultSchema,
   RuntimeFileModeSchema,
+  RuntimeFileOwnerSchema,
   RuntimeSnapshotMaxBytesSchema,
 } from './common';
 
@@ -104,6 +105,8 @@ const RuntimeRestoreContentFields = {
   hash: Type.Optional(Type.String()),
   /** Permissions for the restored file; a runtime that predates the member ignores it. */
   mode: Type.Optional(RuntimeFileModeSchema),
+  /** Owner, group and access list likewise. */
+  owner: Type.Optional(RuntimeFileOwnerSchema),
 };
 
 export const RuntimeSnapshotRevertParamsSchema = Type.Object({

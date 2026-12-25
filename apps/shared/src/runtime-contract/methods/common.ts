@@ -80,6 +80,15 @@ export const RuntimeFileModeSchema = Type.Integer({
 });
 
 /**
+ * Whose file it is: owner, group and, on Linux, the POSIX access list. Only the
+ * runtime that wrote the value reads it. Absent wherever the mode is, and from a
+ * runtime that predates the member.
+ */
+export const RuntimeFileOwnerSchema = Type.String({
+  description: 'Owner, group and access list of the file, opaque to the hub.',
+});
+
+/**
  * What a path held before a mutation touched it, when the call asked for a snapshot.
  *
  * A small file's bytes ride inline as `contentBase64`. A larger one is staged on
@@ -94,6 +103,7 @@ export const RuntimeBeforeSnapshotSchema = Type.Object({
   sizeBytes: Type.Optional(Type.Integer({ minimum: 0 })),
   stagedId: Type.Optional(Type.String()),
   mode: Type.Optional(RuntimeFileModeSchema),
+  owner: Type.Optional(RuntimeFileOwnerSchema),
 });
 export type RuntimeBeforeSnapshot = Static<typeof RuntimeBeforeSnapshotSchema>;
 

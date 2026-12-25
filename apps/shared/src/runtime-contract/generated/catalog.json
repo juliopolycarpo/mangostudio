@@ -285,6 +285,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -452,6 +456,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -630,6 +638,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -809,6 +821,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -969,6 +985,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -1141,6 +1161,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -1860,6 +1884,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -2312,6 +2340,10 @@
             "minimum": 0,
             "maximum": 4095,
             "description": "POSIX permission bits of the file, 0 to 4095."
+          },
+          "owner": {
+            "type": "string",
+            "description": "Owner, group and access list of the file, opaque to the hub."
           }
         }
       },
@@ -2574,6 +2606,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 },
@@ -2612,6 +2648,10 @@
                       "minimum": 0,
                       "maximum": 4095,
                       "description": "POSIX permission bits of the file, 0 to 4095."
+                    },
+                    "owner": {
+                      "type": "string",
+                      "description": "Owner, group and access list of the file, opaque to the hub."
                     }
                   }
                 }

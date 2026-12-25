@@ -1,5 +1,6 @@
 //! Filesystem operations and their byte-preserving helpers.
 
+mod access;
 mod capability;
 pub mod freshness;
 mod grep_prefilter;

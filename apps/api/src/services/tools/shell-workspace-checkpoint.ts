@@ -89,6 +89,8 @@ export interface BaselineFile {
   readonly contentBase64?: string;
   /** POSIX permission bits, when the runtime reports them. */
   readonly mode?: number;
+  /** Owner, group and access list, when the runtime reports them. */
+  readonly owner?: string;
 }
 
 export interface WorkspaceListing {
@@ -434,8 +436,8 @@ async function captureBaseline(
       incomplete = true;
       return;
     }
-    const { hash, contentBase64, mode } = snapshot;
-    files.set(path, { hash, contentBase64, ...(mode === undefined ? {} : { mode }) });
+    const { hash, contentBase64 } = snapshot;
+    files.set(path, { hash, contentBase64, ...accessOf(snapshot) });
   });
 
   if (abort) return { ok: false, reason: abort };
@@ -597,15 +599,26 @@ async function recordWorkspaceChanges(
   return complete;
 }
 
+/** The members that say who may use the file, as far as they are known. */
+function accessOf({ mode, owner }: { readonly mode?: number; readonly owner?: string }): {
+  readonly mode?: number;
+  readonly owner?: string;
+} {
+  return {
+    ...(mode === undefined ? {} : { mode }),
+    ...(owner === undefined ? {} : { owner }),
+  };
+}
+
 function toMutation(change: WorkspaceChange, afterHash: string | null): RuntimeMutationSnapshot {
-  const { hash, contentBase64, mode } = change.before;
+  const { hash, contentBase64 } = change.before;
   const existed = hash !== null;
   return {
     path: change.path,
     op: !existed ? 'create' : afterHash === null ? 'delete' : 'edit',
     before:
       existed && contentBase64 !== undefined
-        ? { exists: true, contentBase64, hash, ...(mode === undefined ? {} : { mode }) }
+        ? { exists: true, contentBase64, hash, ...accessOf(change.before) }
         : { exists: false },
     afterHash: afterHash ?? RUNTIME_ABSENT_HASH,
   };
