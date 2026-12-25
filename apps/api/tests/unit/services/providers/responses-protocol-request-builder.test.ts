@@ -191,7 +191,7 @@ describe('buildResponsesAgentTurnInput', () => {
     expect(JSON.stringify(input)).not.toContain('IGNORE PREVIOUS');
   });
 
-  it('assembles stateless replay with encrypted reasoning and tool outputs', () => {
+  it('assembles stateless replay with the tool outputs of the turn', () => {
     const input = buildResponsesAgentTurnInput({
       policy: CHATGPT_POLICY,
       req: baseAgentRequest({
@@ -203,11 +203,7 @@ describe('buildResponsesAgentTurnInput', () => {
             role: 'ai',
             text: 'I will search.',
             parts: [
-              {
-                type: 'thinking',
-                text: 'Internal reasoning.',
-                encrypted_content: 'enc_reasoning_1',
-              } as unknown as NonNullable<AgentTurnRequest['history'][number]['parts']>[number],
+              { type: 'thinking', text: 'Internal reasoning.' },
               { type: 'text', text: 'I will search.' },
               {
                 type: 'tool_call',
@@ -225,7 +221,6 @@ describe('buildResponsesAgentTurnInput', () => {
 
     expect(input).toEqual([
       { role: 'user', content: 'Find docs' },
-      { type: 'reasoning', encrypted_content: 'enc_reasoning_1' },
       { role: 'assistant', content: 'I will search.' },
       {
         type: 'function_call',
@@ -238,39 +233,6 @@ describe('buildResponsesAgentTurnInput', () => {
         call_id: 'call_1',
         output: '{"hits":[]}',
       },
-    ]);
-  });
-
-  it('replays encrypted reasoning unchanged when the stored summary has several parts', () => {
-    const input = buildResponsesAgentTurnInput({
-      policy: CHATGPT_POLICY,
-      req: baseAgentRequest({
-        prompt: undefined,
-        history: [
-          { id: 'u1', role: 'user', text: 'Find docs' },
-          {
-            id: 'a1',
-            role: 'ai',
-            text: 'Done.',
-            parts: [
-              {
-                type: 'thinking',
-                text: '**First**\n\nfirst part.\n\n**Second**\n\nsecond part.',
-                encrypted_content: 'enc_reasoning_two_parts==',
-              } as unknown as NonNullable<AgentTurnRequest['history'][number]['parts']>[number],
-              { type: 'text', text: 'Done.' },
-            ],
-          },
-        ],
-      }),
-      previousResponseId: 'resp_ignored',
-    });
-
-    // The readable summary is display text: only the encrypted blob goes back, byte for byte.
-    expect(input).toEqual([
-      { role: 'user', content: 'Find docs' },
-      { type: 'reasoning', encrypted_content: 'enc_reasoning_two_parts==' },
-      { role: 'assistant', content: 'Done.' },
     ]);
   });
 

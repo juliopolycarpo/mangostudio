@@ -7,7 +7,7 @@
  */
 
 import type { PromptCachePreference } from '@mangostudio/shared/provider-settings';
-import type { MessagePart, ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
+import type { ProviderType, ReasoningEffort } from '@mangostudio/shared/types';
 import type OpenAI from 'openai';
 
 import type {
@@ -311,7 +311,7 @@ export function buildResponsesAgentTurnInput({
 
   return [
     ...buildResponsesSystemPromptItem(req.systemPrompt, policy),
-    ...buildResponsesReplayForPolicy(req.history, policy),
+    ...buildOpenAIResponsesReplay(req.history),
     ...(loopItems ?? []),
     ...currentInput,
   ];
@@ -361,94 +361,4 @@ export function normalizeResponsesReasoningEffort(
   return REASONING_EFFORT_ORDER.indexOf(normalized) > REASONING_EFFORT_ORDER.indexOf(ceiling)
     ? ceiling
     : normalized;
-}
-
-function buildResponsesReplayForPolicy(
-  history: AgentTurnRequest['history'],
-  policy: ResponsesRequestPolicy
-): Array<Record<string, unknown>> {
-  if (policy.continuation === 'stateless-replay') {
-    return buildStatelessResponsesReplay(history);
-  }
-  return buildOpenAIResponsesReplay(history);
-}
-
-function buildStatelessResponsesReplay(
-  history: AgentTurnRequest['history']
-): Array<Record<string, unknown>> {
-  const items: Array<Record<string, unknown>> = [];
-
-  for (const turn of history) {
-    if (!turn.parts || turn.parts.length === 0) {
-      items.push({
-        role: turn.role === 'ai' ? 'assistant' : 'user',
-        content: turn.text,
-      });
-      continue;
-    }
-
-    if (turn.role === 'user') {
-      items.push({ role: 'user', content: turn.text });
-      continue;
-    }
-
-    let textContent = '';
-    const flushText = () => {
-      if (!textContent) return;
-      items.push({ role: 'assistant', content: textContent });
-      textContent = '';
-    };
-
-    // An allowlist: only these four part kinds are replayed. Every other kind, a display-only
-    // `external_notice` or `system_event` among them, is deliberately left out of the model's input.
-    for (const part of turn.parts) {
-      if (part.type === 'text') {
-        textContent += part.text;
-        continue;
-      }
-
-      if (part.type === 'thinking') {
-        const encryptedContent = getEncryptedReasoningContent(part);
-        if (encryptedContent) {
-          flushText();
-          items.push({ type: 'reasoning', encrypted_content: encryptedContent });
-        }
-        continue;
-      }
-
-      if (part.type === 'tool_call') {
-        flushText();
-        items.push({
-          type: 'function_call',
-          call_id: part.toolCallId,
-          name: part.name,
-          arguments: JSON.stringify(part.args),
-        });
-        continue;
-      }
-
-      if (part.type === 'tool_result') {
-        flushText();
-        items.push({
-          type: 'function_call_output',
-          call_id: part.toolCallId,
-          output: part.content,
-        });
-      }
-    }
-
-    flushText();
-  }
-
-  return items;
-}
-
-function getEncryptedReasoningContent(part: Extract<MessagePart, { type: 'thinking' }>): string {
-  const extended = part as Extract<MessagePart, { type: 'thinking' }> & {
-    encrypted_content?: unknown;
-    encryptedContent?: unknown;
-  };
-  if (typeof extended.encrypted_content === 'string') return extended.encrypted_content;
-  if (typeof extended.encryptedContent === 'string') return extended.encryptedContent;
-  return '';
 }
