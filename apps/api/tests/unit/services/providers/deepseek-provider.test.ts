@@ -74,8 +74,9 @@ const hangingModelListFetch = (
   });
 
 function deepSeekProbeTimeouts() {
-  return getProviderObservabilityMetrics().providers.find(({ provider }) => provider === 'deepseek')
-    ?.probeTimeouts;
+  return getProviderObservabilityMetrics('any-user').providers.find(
+    ({ provider }) => provider === 'deepseek'
+  )?.probeTimeouts;
 }
 
 interface CompletedEvent {
@@ -223,7 +224,7 @@ describe('DeepSeek models request timeout', () => {
     resetProviderObservability();
   });
 
-  it('counts a key validation as one healthcheck and names the base URL', async () => {
+  it('counts a key validation as one healthcheck and names the base URL to the caller only', async () => {
     const outcome = validateDeepSeekApiKey({
       apiKey: 'sk-test-key',
       fetchImpl: hangingModelListFetch,
@@ -237,7 +238,11 @@ describe('DeepSeek models request timeout', () => {
       { operation: 'model-list', timeoutCount: 0 },
     ]);
     expect(getProviderObservabilityLogs().entries).toMatchObject([
-      { provider: 'deepseek', operation: 'healthcheck', message },
+      {
+        provider: 'deepseek',
+        operation: 'healthcheck',
+        message: 'DeepSeek API key validation timed out.',
+      },
     ]);
   });
 

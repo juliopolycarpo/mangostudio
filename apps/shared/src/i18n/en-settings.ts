@@ -886,7 +886,7 @@ export const messages: Pick<Messages, 'settings'> = {
     metrics: {
       title: 'Metrics',
       description:
-        'Live in-memory counters for provider usage, cache hit rates, and probe timeout totals.',
+        'Your usage of each provider, with the cache hit rates and probe timeouts of the whole hub.',
       refresh: 'Refresh',
       chatgptUsageEmpty: 'No usage data available for this account yet.',
       failedToLoad: 'Failed to load metrics',

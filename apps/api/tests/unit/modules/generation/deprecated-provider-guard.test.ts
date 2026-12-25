@@ -103,9 +103,11 @@ describe('resolveModel deprecation guard', () => {
       type: 'text',
     }).catch(() => undefined);
 
-    const metrics = getProviderObservabilityMetrics().providers.find(
+    const metrics = getProviderObservabilityMetrics(USER_ID).providers.find(
       (entry) => entry.provider === 'cursor'
     );
+    const others = getProviderObservabilityMetrics('somebody-else').providers;
+    expect(others.map((entry) => entry.deprecatedAttempts)).toEqual([undefined]);
     expect(metrics?.deprecatedAttempts?.refusedTurns).toBe(2);
     expect(metrics?.deprecatedAttempts?.lastModelId).toBe('cursor/auto');
     expect(metrics?.deprecatedAttempts?.lastAttemptedAt).toBeGreaterThan(0);
@@ -124,8 +126,9 @@ describe('resolveModel deprecation guard', () => {
     expect(resolved.modelId).toBe('gpt-5.2');
     expect(resolved.providerType).toBe('openai');
     expect(
-      getProviderObservabilityMetrics().providers.find((entry) => entry.provider === 'cursor')
-        ?.deprecatedAttempts
+      getProviderObservabilityMetrics(USER_ID).providers.find(
+        (entry) => entry.provider === 'cursor'
+      )?.deprecatedAttempts
     ).toBeUndefined();
   });
 

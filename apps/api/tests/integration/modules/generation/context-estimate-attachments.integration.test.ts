@@ -32,6 +32,7 @@ it.each([
   const events = await Array.fromAsync(
     handleTurnCompleted({
       db: getDb(),
+      userId: chat.userId,
       providerType: sent.provider,
       modelId: 'local-vision-model',
       chatId: chat.id,

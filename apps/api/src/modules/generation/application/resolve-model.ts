@@ -77,7 +77,7 @@ async function assertProviderNotDeprecated(
   if (!providerType || !isDeprecatedProvider(providerType)) return;
 
   // The evidence the removal cycle needs: whether anything is still trying.
-  recordDeprecatedProviderAttempt({ provider: providerType, modelId });
+  recordDeprecatedProviderAttempt({ userId, provider: providerType, modelId });
 
   throw new NoModelAvailableError('text', {
     reason: 'provider-deprecated',

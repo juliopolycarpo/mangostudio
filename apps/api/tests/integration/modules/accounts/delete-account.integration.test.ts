@@ -55,6 +55,10 @@ import {
 } from '../../../../src/modules/tool-identity/infrastructure/tool-image-storage';
 import { requireAuth } from '../../../../src/plugins/auth-middleware';
 import { mcpEnvSecrets } from '../../../../src/services/mcp/mcp-secret-bundle';
+import {
+  getProviderObservabilityMetrics,
+  recordProviderTurn,
+} from '../../../../src/services/providers/core/provider-observability';
 import { runtimeTokenDescriptor } from '../../../../src/services/runtime-client/runtime-token-secrets';
 import type { SecretStore } from '../../../../src/services/secret-store/store';
 import { makeOpenAISuccessFetch, withFetch } from '../../../support/connectors';
@@ -410,6 +414,16 @@ describe('deleting an account', () => {
     expect(await checkpointBlobExists(staying.sharedBlob)).toBe(true);
     const files = await getDb().selectFrom('account_deletions').select('leftoversJson').execute();
     expect(files).toEqual([{ leftoversJson: null }]);
+  });
+
+  it('forgets how much it used each provider', async () => {
+    const leaving = await createAccount('leaving');
+    recordProviderTurn({ userId: leaving.userId, provider: 'openai', kind: 'text' });
+
+    await deleteAccount(getDb(), leaving.owner, { password: PASSWORD }, deps);
+
+    const { providers } = getProviderObservabilityMetrics(leaving.userId);
+    expect(providers.find(({ provider }) => provider === 'openai')?.usage).toBeUndefined();
   });
 
   // Without its row, a key in config.toml that carries no mark of its owner is offered

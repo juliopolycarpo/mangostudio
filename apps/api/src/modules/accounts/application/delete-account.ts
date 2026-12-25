@@ -23,6 +23,7 @@ import { accountWorkEnds, closeAccount, hasAccountWork } from '../../../lib/acco
 import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
+import { forgetAccountObservability } from '../../../services/providers/core/provider-observability';
 import { deleteRowsWithoutCascade } from '../infrastructure/owned-rows';
 import {
   type AccountLeftovers,
@@ -180,6 +181,7 @@ export async function deleteAccount(
     logger.info('account_deleted', { userId });
 
     invalidateUnifiedCatalog(userId);
+    await forgetAccountObservability(userId);
     await finishLeftovers(db);
     // What was ending meanwhile can have recorded an activity.
     await deleteRowsWithoutCascade(db, userId);
