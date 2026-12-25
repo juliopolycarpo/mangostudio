@@ -1234,6 +1234,33 @@ export const RuntimeRemovalSchema = Type.Union([
 ]);
 export type RuntimeRemoval = Static<typeof RuntimeRemovalSchema>;
 
+/** How many chats and MCP servers {@link EnvironmentUsageSchema} names; the totals count the rest. */
+export const ENVIRONMENT_USAGE_NAMED = 5;
+
+/** What still uses an environment, and so keeps it from being removed. */
+export const EnvironmentUsageSchema = Type.Object({
+  chats: Type.Object({
+    total: Type.Integer({ minimum: 0 }),
+    /** How many have no messages. Only those can be given another environment. */
+    withoutMessages: Type.Integer({ minimum: 0 }),
+    /** The ones used last, newest first. */
+    named: ReadonlyArraySchema(
+      Type.Object({
+        id: Type.String({ minLength: 1 }),
+        title: Type.String(),
+        hasMessages: Type.Boolean(),
+      })
+    ),
+  }),
+  mcpServers: Type.Object({
+    total: Type.Integer({ minimum: 0 }),
+    named: ReadonlyArraySchema(
+      Type.Object({ id: Type.String({ minLength: 1 }), name: Type.String() })
+    ),
+  }),
+});
+export type EnvironmentUsage = Static<typeof EnvironmentUsageSchema>;
+
 /**
  * What the environment card needs to render runtime install/upgrade/setup/
  * removal without re-deriving transport rules or inventing a second health

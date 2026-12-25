@@ -1,6 +1,8 @@
-import type {
-  EnvironmentTransportConfig,
-  EnvironmentTransportKind,
+import {
+  ENVIRONMENT_USAGE_NAMED,
+  type EnvironmentTransportConfig,
+  type EnvironmentTransportKind,
+  type EnvironmentUsage,
 } from '@mangostudio/shared/environments';
 import type { Kysely } from 'kysely';
 
@@ -59,6 +61,8 @@ export interface EnvironmentRepository {
   ): Promise<EnvironmentRecord | null>;
   /** Whether the environment exists and is not referenced by chats or MCP servers. */
   removable(userId: string, id: string): Promise<RemovableEnvironmentResult>;
+  /** What makes {@link EnvironmentRepository.removable} answer `referenced`. */
+  usage(userId: string, id: string): Promise<EnvironmentUsage>;
   remove(userId: string, id: string): Promise<RemoveEnvironmentResult>;
 }
 
@@ -121,6 +125,49 @@ async function removalGate(
     .where('environmentId', '=', id)
     .executeTakeFirst();
   return mcpServer ? 'referenced' : 'ok';
+}
+
+/** Names what {@link removalGate} refuses for, newest chat first. */
+async function environmentUsage(
+  connection: Kysely<Database>,
+  userId: string,
+  id: string
+): Promise<EnvironmentUsage> {
+  const chats = await connection
+    .selectFrom('chats')
+    .select((eb) => [
+      'chats.id',
+      'chats.title',
+      eb
+        .exists(
+          eb
+            .selectFrom('messages')
+            .select('messages.id')
+            .whereRef('messages.chatId', '=', 'chats.id')
+        )
+        .as('hasMessages'),
+    ])
+    .where('chats.userId', '=', userId)
+    .where('chats.environmentId', '=', id)
+    .orderBy('chats.updatedAt', 'desc')
+    .execute();
+  const mcpServers = await connection
+    .selectFrom('mcp_servers')
+    .select(['id', 'name'])
+    .where('userId', '=', userId)
+    .where('environmentId', '=', id)
+    .orderBy('name')
+    .execute();
+  return {
+    chats: {
+      total: chats.length,
+      withoutMessages: chats.filter((chat) => !chat.hasMessages).length,
+      named: chats
+        .slice(0, ENVIRONMENT_USAGE_NAMED)
+        .map((chat) => ({ ...chat, hasMessages: Boolean(chat.hasMessages) })),
+    },
+    mcpServers: { total: mcpServers.length, named: mcpServers.slice(0, ENVIRONMENT_USAGE_NAMED) },
+  };
 }
 
 /**
@@ -221,6 +268,10 @@ export function createEnvironmentRepository(injected?: Kysely<Database>): Enviro
 
     async removable(userId, id) {
       return await removalGate(db(), userId, id);
+    },
+
+    async usage(userId, id) {
+      return await environmentUsage(db(), userId, id);
     },
 
     async remove(userId, id) {

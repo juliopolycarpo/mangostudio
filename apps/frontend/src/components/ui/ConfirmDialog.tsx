@@ -11,6 +11,8 @@ interface ConfirmDialogProps {
   readonly confirmLabel: string;
   readonly cancelLabel: string;
   readonly isPending?: boolean;
+  /** Nothing can be confirmed until something `children` explains has changed. */
+  readonly confirmDisabled?: boolean;
   /** Optional extra controls (e.g. a checkbox) between the copy and the buttons. */
   readonly children?: ReactNode;
   readonly onConfirm: () => void;
@@ -37,6 +39,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   isPending = false,
+  confirmDisabled = false,
   children,
   onConfirm,
   onCancel,
@@ -63,7 +66,12 @@ export function ConfirmDialog({
           <Button variant="secondary" onClick={onCancel} disabled={isPending} autoFocus>
             {cancelLabel}
           </Button>
-          <Button variant="danger" loading={isPending} onClick={onConfirm}>
+          <Button
+            variant="danger"
+            loading={isPending}
+            disabled={confirmDisabled}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </Button>
         </>

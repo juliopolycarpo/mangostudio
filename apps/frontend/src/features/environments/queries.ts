@@ -43,6 +43,7 @@ export const environmentKeys = {
   entities: () => [...environmentKeys.all, 'entities'] as const,
   runtimeLifecycle: (id: string) => [...environmentKeys.all, 'runtime-lifecycle', id] as const,
   runtimeSlotBytes: (id: string) => [...environmentKeys.all, 'runtime-slot-bytes', id] as const,
+  usage: (id: string) => [...environmentKeys.all, 'usage', id] as const,
   runtimes: (environmentId: string = LOCAL_ENVIRONMENT_ID) =>
     [...environmentKeys.all, 'runtimes', environmentId] as const,
   versionManagers: (environmentId: string = LOCAL_ENVIRONMENT_ID) =>
@@ -177,6 +178,20 @@ export function useRemoveEnvironmentMutation() {
       // Removing an environment is what frees the distribution it claimed.
       return invalidateWslDetection(queryClient);
     },
+  });
+}
+
+/**
+ * What still uses an environment, read while its removal dialog is open. Read anew each time: the
+ * chats it names are deleted on other pages, which say nothing to this one.
+ */
+export function useEnvironmentUsageQuery(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: environmentKeys.usage(id),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: () => unwrapApi(client.api.environments({ id }).usage.get()),
   });
 }
 

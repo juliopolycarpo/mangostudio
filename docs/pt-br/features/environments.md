@@ -30,6 +30,17 @@ gerenciador de versão. Cada linha é um finding com o remédio que o resolve:
 Nada aqui adiciona endpoint. A seção lê as mesmas queries que as abas Toolchains, Agentes e
 Esta máquina já possuem, então o checklist não consegue discordar do `mangostudio doctor`.
 
+## Remover um ambiente
+
+Um ambiente usado por um chat ou por um servidor MCP não pode ser removido:
+`DELETE /api/environments/:id` responde 409 com `reason: "still-used"`, e
+`GET /api/environments/:id/usage` nomeia os cinco primeiros de cada tipo, com os totais. O diálogo de
+remoção lista esses usos e abre um chat a partir do nome.
+
+Um chat com mensagens mantém o ambiente dele. A pasta, os checkpoints de arquivos usados para desfazer
+e a sessão do agente externo são daquela máquina, então o que libera o ambiente é excluir o chat. Um
+chat sem mensagens pode receber outro ambiente no cabeçalho, e um servidor MCP no formulário dele.
+
 ## Seleção de toolchain
 
 Todo ambiente carrega uma seleção, `{ node: 'auto' | <caminho>, bun: 'auto' | <caminho> }`,

@@ -59,6 +59,7 @@
   "/api/environments/{id}/runtime/runs/{runId}/log": ["get"],
   "/api/environments/{id}/runtime/setup": ["post"],
   "/api/environments/{id}/toolchain": ["put"],
+  "/api/environments/{id}/usage": ["get"],
   "/api/external-agents": ["get"],
   "/api/external-agents/disclosures": ["get"],
   "/api/external-agents/sessions": ["get"],
