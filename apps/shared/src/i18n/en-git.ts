@@ -183,6 +183,7 @@ export const messages: FeatureMessages<'git'> = {
       commitAndPush: 'Commit and push',
       commitAndSync: 'Commit and sync',
       stageFailed: 'The changes could not be staged. No commit was created.',
+      pullFailedFirst: 'The changes could not be pulled. No commit was created.',
       pullFailed: 'Committed, but the changes could not be pulled.',
       pushFailed: 'Committed, but the push failed.',
       pushed: 'Committed and pushed {hash}',

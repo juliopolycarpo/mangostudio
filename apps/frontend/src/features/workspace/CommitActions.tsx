@@ -14,6 +14,7 @@ import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useCommit, useGitPull, useGitPush, useStagePaths } from './hooks/use-git-state';
+import { remoteFailureGuidance } from './remote-failure-guidance';
 import { shortHash } from './short-hash';
 
 export type CommitAction =
@@ -66,6 +67,13 @@ export function useCommitActions({
   // Without the hash there is nothing to name as the commit to replace.
   const awaitingAmendTarget = amend && amendedHash === undefined;
 
+  /** `outcome` says which step failed and whether there is a commit; the reason goes below it. */
+  const reportRemoteFailure = (outcome: string, error: unknown) => {
+    onRemoteFailure(error);
+    const reason = remoteFailureGuidance(error, t.git.remote) ?? apiErrorReason(error);
+    toast(reason ? `${outcome}\n${reason}` : outcome, 'error');
+  };
+
   const run = async (action: CommitAction) => {
     if (action === 'amend') {
       onEnterAmend();
@@ -87,6 +95,23 @@ export function useCommitActions({
           'error'
         );
         return;
+      }
+    }
+
+    // A sync pulls first: with a new remote commit, committing first makes the
+    // branch diverge from it, and no fast-forward can bring it in after that.
+    let pullAfterCommit = false;
+    if (action === 'commit-and-sync') {
+      try {
+        await pullMutation.mutateAsync({});
+      } catch (error) {
+        // Git does not pull into an unfinished merge, and this commit finishes it.
+        pullAfterCommit =
+          error instanceof ApiError && error.code === ERROR_CODES.GIT_OPERATION_UNFINISHED;
+        if (!pullAfterCommit) {
+          reportRemoteFailure(labels.pullFailedFirst, error);
+          return;
+        }
       }
     }
 
@@ -115,12 +140,11 @@ export function useCommitActions({
       return;
     }
 
-    if (action === 'commit-and-sync') {
+    if (pullAfterCommit) {
       try {
         await pullMutation.mutateAsync({});
       } catch (error) {
-        onRemoteFailure(error);
-        toast(resolveApiErrorMessage(error, labels.pullFailed), 'error');
+        reportRemoteFailure(labels.pullFailed, error);
         return;
       }
     }
@@ -128,8 +152,7 @@ export function useCommitActions({
     try {
       await pushMutation.mutateAsync({});
     } catch (error) {
-      onRemoteFailure(error);
-      toast(resolveApiErrorMessage(error, labels.pushFailed), 'error');
+      reportRemoteFailure(labels.pushFailed, error);
       return;
     }
     // The banner describes a remote operation that failed; a push that just
@@ -148,6 +171,13 @@ export function useCommitActions({
       pullMutation.isPending ||
       pushMutation.isPending,
   };
+}
+
+/** What the hub or Git says about a failure, without the hub's bare "Pushing changes failed.". */
+function apiErrorReason(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === ERROR_CODES.GIT_COMMAND_FAILED) return error.details?.stderr ?? null;
+  return error.serverMessage;
 }
 
 export function CommitActions({

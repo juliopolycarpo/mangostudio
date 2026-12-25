@@ -1073,7 +1073,20 @@ export function pullFastForward(
     signal,
     { label: 'Pulling changes', publishes: 'pull', mapFailure: mapRemoteFailure },
     async (repo) => {
-      await repo.git(['pull', '--ff-only'], { timeoutMs: REMOTE_TIMEOUT_MS });
+      const staged = await repo.git(['diff', '--cached', '--quiet'], { acceptedExitCodes: [1] });
+      await repo.git(
+        [
+          'pull',
+          '--ff-only',
+          // With `pull.rebase` Git refuses as soon as anything has changed, although
+          // a fast-forward has nothing to rebase.
+          '--no-rebase',
+          // `merge.autostash` brings staged changes back unstaged, so a commit after
+          // this would leave them out.
+          ...(staged.exitCode === 1 ? ['--no-autostash'] : []),
+        ],
+        { timeoutMs: REMOTE_TIMEOUT_MS }
+      );
       return await repo.state();
     }
   );
@@ -1276,6 +1289,15 @@ function mapRemoteFailure(error: unknown, operation: string): never {
         'Git authentication is required. Check your credential helper or SSH agent.',
         422,
         ERROR_CODES.AUTH_REQUIRED
+      );
+    }
+    const unfinished = /have not concluded your (merge|cherry-pick)/i.exec(output)?.[1];
+    if (unfinished) {
+      throw new GitWriteError(
+        `Git cannot pull during an unfinished ${unfinished}. Commit it or abort it first.`,
+        409,
+        ERROR_CODES.GIT_OPERATION_UNFINISHED,
+        { operation: unfinished }
       );
     }
     if (/not possible to fast-forward|cannot fast-forward/i.test(output)) {

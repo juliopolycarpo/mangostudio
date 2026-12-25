@@ -643,6 +643,54 @@ describe('Git navigation routes', () => {
     GIT_NAVIGATION_TIMEOUT_MS
   );
 
+  describe.skipIf(!hasGit)('a pull with something staged', () => {
+    /** A clone one commit behind its remote, with a staged change to a tracked file. */
+    async function createStagedClone() {
+      const remote = await tempDirectory('mango-git-remote-');
+      await runFixtureGit(remote, ['init', '--bare', '-b', 'main']);
+      const workdir = await createTempRepo();
+      await runFixtureGit(workdir, ['checkout', '-B', 'main']);
+      await writeFile(join(workdir, 'mine.txt'), 'base\n');
+      await runFixtureGit(workdir, ['add', 'mine.txt']);
+      await runFixtureGit(workdir, ['commit', '-m', 'base']);
+      await runFixtureGit(workdir, ['remote', 'add', 'origin', remote]);
+      await runFixtureGit(workdir, ['push', '-u', 'origin', 'main']);
+      const theirs = ['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'theirs'];
+      const commit = await runFixtureGit(workdir, theirs);
+      await runFixtureGit(workdir, ['push', 'origin', `${commit}:refs/heads/main`]);
+      await writeFile(join(workdir, 'mine.txt'), 'staged\n');
+      await runFixtureGit(workdir, ['add', 'mine.txt']);
+      return { workdir, commit, ...(await createRouteFixture(workdir)) };
+    }
+
+    it.each(['pull.rebase', 'merge.autostash'])('keeps it staged with %s set', async (setting) => {
+      const { app, chatId, workdir, commit } = await createStagedClone();
+      await runFixtureGit(workdir, ['config', setting, 'true']);
+
+      const pulled = await postJson(app, '/git/pull', { chatId });
+
+      expect(await pulled.json()).toMatchObject({
+        state: 'repo',
+        status: { staged: [{ path: 'mine.txt' }], unstaged: [], branch: { behind: 0 } },
+      });
+      expect(await runFixtureGit(workdir, ['rev-parse', 'HEAD'])).toBe(commit);
+    });
+
+    it('names the merge that has to be committed first', async () => {
+      const { app, chatId, workdir } = await createStagedClone();
+      const head = await runFixtureGit(workdir, ['rev-parse', 'HEAD']);
+      await writeFile(join(workdir, '.git', 'MERGE_HEAD'), `${head}\n`);
+
+      const refused = await postJson(app, '/git/pull', { chatId });
+
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        code: 'GIT_OPERATION_UNFINISHED',
+        details: { operation: 'merge' },
+      });
+    });
+  });
+
   it('enforces authentication and chat ownership on navigation routes', async () => {
     const unauthenticated = createApiTestApp(gitRoutes);
     const unauthorized = await Promise.all([

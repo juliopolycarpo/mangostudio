@@ -1974,6 +1974,7 @@ export const messages = {
       commitAndPush: 'Commit e push',
       commitAndSync: 'Commit e sync',
       stageFailed: 'Não foi possível preparar as alterações. Nenhum commit foi criado.',
+      pullFailedFirst: 'Não foi possível baixar do remoto. Nenhum commit foi criado.',
       pullFailed: 'Commit criado, mas não foi possível baixar do remoto.',
       pushFailed: 'Commit criado, mas o push falhou.',
       pushed: 'Commit {hash} criado e enviado',
