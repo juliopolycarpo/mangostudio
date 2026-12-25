@@ -104,9 +104,14 @@ function findUrlCredential(text: string): FoundCredential | undefined {
   if (!URL.canParse(text)) return undefined;
   const url = new URL(text);
   if (/^https?:$/.test(url.protocol) && url.username !== '') return {};
-  for (const [name, value] of url.searchParams) {
-    const found = findNamedCredential(name, value);
-    if (found) return found;
-  }
-  return undefined;
+  const [name] = findCredentialQueryNames(url);
+  return name === undefined ? undefined : { name };
+}
+
+/** The query parameters of a URL that hold a credential; `?key=` is one, as in Google's APIs. */
+export function findCredentialQueryNames(url: URL): string[] {
+  const names = [...url.searchParams].flatMap(([name, value]) =>
+    findNamedCredential(name.toLowerCase() === 'key' ? 'api-key' : name, value) ? [name] : []
+  );
+  return [...new Set(names)];
 }

@@ -12,6 +12,7 @@ import type {
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../../db/types';
+import { containsCredential, findCredentialArguments } from '../../../lib/credential-arguments';
 import {
   disposeMcpServer,
   getMcpRuntimeStatus,
@@ -35,16 +36,46 @@ import {
   listMcpServerRows,
   updateMcpServerRow,
 } from '../infrastructure/mcp-server-repository';
+import { analyzeMcpHttpUrl } from './mcp-credential-policy';
 
 /** Hard cap on the explicit connection probe (connect + listTools). */
 const TEST_MCP_SERVER_TIMEOUT_MS = 10_000;
 
+/** Stands for a value a read-only key does not get. */
+const HIDDEN_VALUE = '[hidden]';
+
+/**
+ * Lists the servers of a user. `hideCredentials` is for a caller that cannot write
+ * them: one that can would save what it was shown over the real value.
+ *
+ * @example await listMcpServers(db, user.id, { hideCredentials: apiKeyScope === 'read-only' });
+ */
 export async function listMcpServers(
   db: Kysely<Database>,
-  userId: string
+  userId: string,
+  options: { readonly hideCredentials?: boolean } = {}
 ): Promise<McpServerListResponse> {
   const rows = await listMcpServerRows(db, userId);
-  return { servers: await Promise.all(rows.map((row) => toPublicServer(userId, row))) };
+  const servers = await Promise.all(rows.map((row) => toPublicServer(userId, row)));
+  return { servers: options.hideCredentials ? servers.map(withoutCredentials) : servers };
+}
+
+/** Any variable may be a credential, whatever its name, so `env` keeps names only. */
+function withoutCredentials(server: McpServer): McpServer {
+  const hidden = new Set(findCredentialArguments(server.args).map(({ position }) => position));
+  return {
+    ...server,
+    command:
+      server.command !== null && containsCredential(server.command) ? HIDDEN_VALUE : server.command,
+    args: server.args.map((arg, index) =>
+      hidden.has(index + 1) || containsCredential(arg) ? HIDDEN_VALUE : arg
+    ),
+    env: Object.fromEntries(Object.keys(server.env).map((name) => [name, HIDDEN_VALUE])),
+    url:
+      server.url !== null && URL.canParse(server.url)
+        ? analyzeMcpHttpUrl(server.url).normalizedUrl
+        : server.url && HIDDEN_VALUE,
+  };
 }
 
 export async function createMcpServer(

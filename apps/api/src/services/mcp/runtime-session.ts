@@ -20,6 +20,7 @@ import {
   type RuntimeMcpSessionEvent,
 } from '@mangostudio/shared/runtime-contract';
 
+import { withoutUrlSecrets } from '../../lib/credential-policy';
 import {
   environmentUnavailableText,
   isEnvironmentUnavailable,
@@ -154,6 +155,7 @@ async function connectSession(
     );
     return result.capabilities;
   } catch (error) {
+    hideUrlSecrets(error);
     if (error instanceof McpConnectionError) throw error;
     throw new McpConnectionError(
       `Failed to connect to MCP server "${config.slug}": ${messageOf(error)}`,
@@ -248,6 +250,7 @@ function createRuntimeMcpHandle(input: RuntimeMcpHandleInput): McpClientHandle {
 
   /** Marks the session dead when the failure means the far end is unreachable. */
   function noteFailure(error: unknown): never {
+    hideUrlSecrets(error);
     if (isSessionGone(error)) {
       forgetSession();
     }
@@ -400,6 +403,19 @@ export function requestDeadline(mcpTimeoutMs: number | null | undefined): number
  */
 function isSessionGone(error: unknown): boolean {
   return classifyMcpCallFailure(error) === 'server_closed';
+}
+
+/**
+ * Rewrites the messages of a failure and its causes in place. The runtime names the
+ * whole URL of the server, whose query can hold its key, and the message goes on to
+ * the settings page, the turn, the hub log and API keys.
+ */
+function hideUrlSecrets(error: unknown): void {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    // An abort reason is a `DOMException`, whose message cannot be set.
+    if (current instanceof DOMException) continue;
+    current.message = withoutUrlSecrets(current.message);
+  }
 }
 
 function messageOf(error: unknown): string {

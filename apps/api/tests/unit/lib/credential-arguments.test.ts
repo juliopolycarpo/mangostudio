@@ -22,6 +22,8 @@ describe('findCredentialArguments', () => {
     [[`Bearer ${SECRET}`], { position: 1 }],
     [[`https://mcp.test/sse?api_key=${SECRET}`], { position: 1, name: 'api_key' }],
     [[`--url=https://mcp.test/sse?api_key=${SECRET}`], { position: 1, name: 'api_key' }],
+    [[`https://mcp.test/sse?exaApiKey=${SECRET}`], { position: 1, name: 'exaApiKey' }],
+    [[`https://mcp.test/sse?key=${SECRET}`], { position: 1, name: 'key' }],
     [[`https://${SECRET}@mcp.test/sse`], { position: 1 }],
     [[`postgresql://app:${SECRET}@db.test/main`], { position: 1 }],
     [[`--auth-url=https://app:${SECRET}@mcp.test`], { position: 1, name: '--auth-url' }],

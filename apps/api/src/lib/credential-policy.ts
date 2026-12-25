@@ -22,3 +22,17 @@ export function looksCredentialShaped(name: string, value: string): boolean {
     return false;
   }
 }
+
+/**
+ * The text with every URL in it cut before its query, and without its user and
+ * password. For error messages: an HTTP client names the whole URL it could not reach.
+ *
+ * @example
+ * withoutUrlSecrets('cannot reach https://ada:pw@mcp.test/sse?key=x'); // 'cannot reach https://mcp.test/sse'
+ */
+export function withoutUrlSecrets(text: string): string {
+  return text.replace(
+    /\b([a-z][a-z\d+.-]*:\/\/)(?:[^\s/?#"'<>]*@)?([^\s?#"'<>()]*)[?#]?[^\s"'<>()]*/gi,
+    '$1$2'
+  );
+}
