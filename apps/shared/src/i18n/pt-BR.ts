@@ -3782,11 +3782,15 @@ export const messages = {
         serviceHint:
           'Depois que o serve guardar endereço e token, atualize este runtime pelo card e então instale o serviço de usuário para sobreviver a reinícios.',
         tokenLabel: 'Token do serve',
-        tokenHint: 'Somente escrita. Cole o token impresso pelo serve, ou rotacione aqui.',
+        tokenHint:
+          'Somente escrita. Cole o token impresso pelo serve. Salvar aqui não muda o token naquela máquina.',
         tokenSet: 'Há um token guardado no cofre de segredos.',
         tokenMissing: 'Nenhum token guardado ainda. Cole um para conectar.',
         tokenSave: 'Salvar token',
-        tokenRotate: 'Rotacionar token',
+        tokenReplace: 'Substituir token salvo',
+        tokenRefused:
+          'O runtime recusou o token salvo. Cole o token que aquela máquina usa, salve e conecte de novo.',
+        schemeMissing: 'Comece o endereço com http:// ou https://.',
         plaintextWarning:
           'Esta URL é HTTP sem TLS para um host público. Prefira https:// ou um endereço privado/LAN.',
         saveFailed: 'Não foi possível salvar as configurações de URL direta.',

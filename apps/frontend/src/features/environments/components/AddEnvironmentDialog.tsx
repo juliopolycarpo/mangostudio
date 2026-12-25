@@ -11,6 +11,7 @@
 
 import type { CreateEnvironmentBody, WslDistribution } from '@mangostudio/shared/environments';
 import {
+  hasHttpScheme,
   shouldWarnPlaintextHttpRuntime,
   sshPreflightCommands,
 } from '@mangostudio/shared/environments/values';
@@ -86,6 +87,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
   const [cwd, setCwd] = useState('');
   const [distro, setDistro] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
+  const [baseUrlLeft, setBaseUrlLeft] = useState(false);
   const [token, setToken] = useState('');
   const [ssh, setSsh] = useState<SshFormFields>(emptySshForm());
   const [container, setContainer] = useState<ContainerFormFields>(defaultContainerForm());
@@ -129,8 +131,9 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
   const trimmedToken = token.trim();
   const effectiveId = idEdited ? id.trim() : suggestEnvironmentId(trimmedName);
   const idInvalid = isEnvironmentIdMalformed(effectiveId);
+  const schemeMissing = trimmedBaseUrl.length > 0 && !hasHttpScheme(trimmedBaseUrl);
   const httpIncomplete =
-    kind === 'http' && (trimmedBaseUrl.length === 0 || trimmedToken.length === 0);
+    kind === 'http' && (trimmedBaseUrl.length === 0 || schemeMissing || trimmedToken.length === 0);
   const sshConfig = sshFormToConfig(ssh);
   const sshInvalid = kind === 'ssh' && !isSshFormUsable(ssh);
   const sshFieldProps = {
@@ -385,6 +388,13 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
               id="add-environment-base-url"
               label={labels.directBaseUrlLabel}
               value={baseUrl}
+              // Not while the first address is still being typed: "h" is a start, not a mistake.
+              error={
+                schemeMissing && baseUrlLeft
+                  ? t.environments.entities.directUrl.schemeMissing
+                  : undefined
+              }
+              onBlur={() => setBaseUrlLeft(true)}
               onChange={(event) => setBaseUrl(event.target.value)}
             />
             {shouldWarnPlaintextHttpRuntime(trimmedBaseUrl) ? (

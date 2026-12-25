@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, jest, mock, setSystemTime } from 'bun:
 import * as realChildProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
-import { type HandlerContext, RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
+import {
+  CLOSE_CODES,
+  type HandlerContext,
+  RemoteError,
+  RESERVED_ERROR_CODES,
+} from '@mangostudio/protocol';
 import type {
   EnvironmentConnectionState,
   EnvironmentTransportKind,
@@ -19,6 +24,7 @@ import {
 
 import { closeAccount } from '../../../src/lib/account-gate';
 import { getVersion } from '../../../src/lib/config';
+import { environmentUnavailableBody } from '../../../src/lib/environment-unavailable';
 import { RuntimeBinaryNotFoundError } from '../../../src/lib/runtime-paths';
 import type { EnvironmentStateTransition } from '../../../src/modules/environments/application/record-environment-activity';
 import { createRuntimeAuthoritativeAgentDiscovery } from '../../../src/modules/external-agents/application/external-agent-discovery';
@@ -837,6 +843,36 @@ describe('RuntimeConnectionManager', () => {
       expect(manager.getStatus('user-1', 'devbox').state).toBe('connected');
       expect(manager.getStatus('user-1', 'devbox').boundElsewhere).toBeUndefined();
     });
+  });
+
+  it('names a refused credential as the reason, on the attempt and while it waits', async () => {
+    let attempts = 0;
+    const manager = new RuntimeConnectionManager({
+      resolveEnvironment: () =>
+        Promise.resolve(definition('http', { baseUrl: 'http://127.0.0.1:7777' })),
+      connectors: {
+        http: () => {
+          attempts += 1;
+          return Promise.reject(
+            new RemoteError(
+              RESERVED_ERROR_CODES.UNAVAILABLE,
+              'The session closed before the handshake completed (4401: credential refused).',
+              { closeCode: CLOSE_CODES.UNAUTHORIZED }
+            )
+          );
+        },
+      },
+    });
+
+    const refused = await manager.getClient('user-1', 'devbox').catch((error: unknown) => error);
+    const held = await manager.getClient('user-1', 'devbox').catch((error: unknown) => error);
+
+    expect(attempts).toBe(1);
+    expect(environmentUnavailableBody(refused)).toMatchObject({
+      error: expect.stringContaining("refused this environment's token"),
+      details: { reason: 'credential-refused' },
+    });
+    expect(environmentUnavailableBody(held)?.details?.reason).toBe('credential-refused');
   });
 
   it('rejects a Local runtime that closes before its connection is published', async () => {

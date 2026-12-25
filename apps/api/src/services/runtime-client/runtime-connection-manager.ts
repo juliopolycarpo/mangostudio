@@ -1,4 +1,4 @@
-import { RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
+import { CLOSE_CODES, RemoteError, RESERVED_ERROR_CODES } from '@mangostudio/protocol';
 import type {
   EnvironmentConnectionState,
   EnvironmentConnectionStatus,
@@ -423,7 +423,11 @@ function normalizeUnavailable(error: unknown): EnvironmentUnavailableError {
   if (error instanceof EnvironmentUnavailableError) return error;
   const details = error instanceof RemoteError ? error.details : undefined;
   const reason: EnvironmentUnavailableReason =
-    details?.localFailureReason === 'binary-missing' ? 'binary-missing' : 'start-failed';
+    details?.localFailureReason === 'binary-missing'
+      ? 'binary-missing'
+      : details?.closeCode === CLOSE_CODES.UNAUTHORIZED
+        ? 'credential-refused'
+        : 'start-failed';
   return new EnvironmentUnavailableError(
     reason,
     error instanceof Error ? error.message : String(error),

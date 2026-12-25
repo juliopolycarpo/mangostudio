@@ -142,7 +142,11 @@ function EnvironmentEntityCard({ environment }: { environment: Environment }) {
       });
     } catch (error) {
       connectStopped.current = false;
-      setActionError(resolveApiErrorMessage(error, labels.actionFailed));
+      setActionError(
+        error instanceof ApiError && error.details?.reason === 'credential-refused'
+          ? labels.directUrl.tokenRefused
+          : resolveApiErrorMessage(error, labels.actionFailed)
+      );
     }
   };
 

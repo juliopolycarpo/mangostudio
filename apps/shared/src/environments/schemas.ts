@@ -14,6 +14,7 @@ import { RuntimeCapabilityAllowSchema, RuntimeHealthReportSchema } from '../runt
 import { ReadonlyArraySchema } from '../schema-helpers';
 import { RuntimeIdSchema, VersionManagerIdSchema } from './choices';
 import { CONTAINER_MAX_MOUNTS, CONTAINER_RUN_AS_PATTERN } from './constants';
+import { HTTP_BASE_URL_PATTERN } from './http-url';
 import { ToolchainSelectionSchema } from './toolchain-schemas';
 
 export {
@@ -82,7 +83,7 @@ export const HttpEnvironmentConfigSchema = Type.Object(
     baseUrl: Type.String({
       minLength: 1,
       maxLength: 2_048,
-      pattern: '^https?://',
+      pattern: HTTP_BASE_URL_PATTERN,
     }),
   },
   { additionalProperties: Type.Never() }

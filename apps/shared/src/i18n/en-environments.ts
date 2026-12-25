@@ -561,11 +561,15 @@ export const messages: FeatureMessages<'environments'> = {
         serviceHint:
           'Once serve has stored a listen address and token, upgrade this runtime from its card, then install the user service so it survives reboot.',
         tokenLabel: 'Serve token',
-        tokenHint: 'Write-only. Paste the token printed by serve, or rotate it here.',
+        tokenHint:
+          'Write-only. Paste the token printed by serve. Saving it here does not change the token on that machine.',
         tokenSet: 'A token is stored in the secret store.',
         tokenMissing: 'No token stored yet. Paste one to connect.',
         tokenSave: 'Save token',
-        tokenRotate: 'Rotate token',
+        tokenReplace: 'Replace saved token',
+        tokenRefused:
+          'The runtime refused the saved token. Paste the token that machine uses, save it, then connect again.',
+        schemeMissing: 'Start the address with http:// or https://.',
         plaintextWarning:
           'This URL is plaintext HTTP to a public host. Prefer https:// or a private/LAN address.',
         saveFailed: 'The Direct URL settings could not be saved.',

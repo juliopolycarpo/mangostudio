@@ -207,6 +207,22 @@ describe('AddEnvironmentDialog', () => {
     });
   });
 
+  it('asks for the scheme at the address field and sends nothing without one', async () => {
+    const user = userEvent.setup();
+    const dialog = await openDialog();
+    await user.click(within(dialog).getByRole('radio', { name: labels.reachDirect }));
+    await user.type(within(dialog).getByRole('textbox', { name: labels.nameLabel }), 'LAN box');
+    const address = within(dialog).getByRole('textbox', { name: labels.directBaseUrlLabel });
+
+    await user.type(address, '192.168.1.10:8787');
+    expect(address).toBeValid();
+    await user.type(within(dialog).getByLabelText(labels.directTokenLabel), 'serve-secret-token');
+
+    expect(address).toBeInvalid();
+    expect(address).toHaveAccessibleDescription(en.environments.entities.directUrl.schemeMissing);
+    expect(within(dialog).getByRole('button', { name: labels.submit })).toBeDisabled();
+  });
+
   it('sends the advanced overrides when they are filled in', async () => {
     const user = userEvent.setup();
     const dialog = await openDialog();
