@@ -11,7 +11,7 @@ import userEvent from '@testing-library/user-event';
 
 import { EnvironmentEntitiesOverview } from '../../../../src/features/environments/components/EnvironmentEntitiesOverview';
 import { formatMessage } from '../../../../src/lib/i18n-format';
-import { render, screen, within } from '../../../support/harness/render';
+import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
 const scenario = installFetchScenario();
@@ -64,6 +64,22 @@ describe('environment removal dialog', () => {
     expect(
       await screen.findByText(formatMessage(labels.removeRuntimeBytes, { bytes: size }))
     ).toBeInTheDocument();
+  });
+
+  it('asks the hub to delete the runtime when the box is ticked', async () => {
+    installHubReportingSlotBytes(512);
+    scenario.respondWithJson('DELETE', '/api/environments/build-01?removeRuntime=true', {
+      body: { success: true },
+    });
+    const user = userEvent.setup();
+    render(<EnvironmentEntitiesOverview />);
+    const card = await screen.findByTestId('environment-entity-card');
+    await user.click(within(card).getByRole('button', { name: labels.remove }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(await within(dialog).findByRole('checkbox'));
+    await user.click(within(dialog).getByRole('button', { name: labels.remove }));
+
+    await waitFor(() => expect(card).not.toBeInTheDocument());
   });
 
   it('says where the token of a removed environment may still be', async () => {
