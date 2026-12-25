@@ -60,7 +60,8 @@ As duas primeiras esperam enquanto uma resposta está em andamento. A ação aut
 resposta termina, uma vez para aquele relatório de uso. Ela não inicia para um relatório com modo
 `compacted`, cujo contexto é o próprio resumo.
 
-As duas ações automáticas seguem apenas uma resposta que terminou enquanto a página mostrava o chat dela.
+As duas ações automáticas seguem apenas a resposta mais recente do chat, na página que a transmitiu e
+enquanto ela ainda mostra o chat. As outras páginas abertas mostram o callout, e uma resposta é resumida uma só vez.
 Um chat que já está cheio ao ser aberto mostra o callout. Levar o usuário a um novo chat tornaria o antigo
 impossível de ler, e compactá-lo gastaria uma chamada de modelo e descartaria o estado do provedor de um
 chat que o usuário talvez só queira ler. O callout ainda impede que a próxima mensagem bata no limite.

@@ -214,8 +214,10 @@ interface UseChatContextControlsParams {
   readonly chatId: string | null;
   readonly contextInfo?: ContextInfo | null;
   readonly contextSettings: ContextSettings;
-  /** This chat has a reply being written right now. Arms the automatic action. */
+  /** This page is streaming a reply of this chat right now. Arms the automatic action. */
   readonly isReplyInProgress: boolean;
+  /** The last reply in the transcript, whoever started it. Another one disarms the action. */
+  readonly newestReplyId: string | undefined;
   /** Holds the automatic action; it runs once this clears. */
   readonly isContextActionBlocked: boolean;
   readonly onCompactCurrentChat: () => Promise<void>;
@@ -227,6 +229,7 @@ export function useChatContextControls({
   contextInfo,
   contextSettings,
   isReplyInProgress,
+  newestReplyId,
   isContextActionBlocked,
   onCompactCurrentChat,
   onStartSummarizedChat,
@@ -235,12 +238,17 @@ export function useChatContextControls({
   const { toast } = useToast();
   const [continuedWarningKey, setContinuedWarningKey] = useState<string | null>(null);
   const handledAutoWarningKeyRef = useRef<string | null>(null);
-  // The chat whose reply this page saw running, until another chat opens. The
-  // automatic action answers such a reply only: a chat that was already full when
-  // it was opened is there to be read, not to be summarized or left.
-  const [watchedChatId, setWatchedChatId] = useState<string | null>(null);
-  const nextWatchedChatId = isReplyInProgress || watchedChatId === chatId ? chatId : null;
-  if (nextWatchedChatId !== watchedChatId) setWatchedChatId(nextWatchedChatId);
+  // The reply this page streamed, until another chat opens or another reply follows
+  // it: the chat's id while it streams, then the reply's key. The automatic action
+  // answers such a reply only. A chat that was already full when it was opened is
+  // there to be read, and a later reply belongs to the page that streamed it: every
+  // page that ever streamed one here would otherwise summarize the chat.
+  const [streamedReply, setStreamedReply] = useState<string | null>(null);
+  const newestReply = `${chatId}:${newestReplyId}`;
+  const isNewestStreamedHere = streamedReply === chatId || streamedReply === newestReply;
+  const settledReply = streamedReply !== null && isNewestStreamedHere ? newestReply : null;
+  const nextStreamedReply = isReplyInProgress ? chatId : settledReply;
+  if (nextStreamedReply !== streamedReply) setStreamedReply(nextStreamedReply);
 
   const warningKey = useMemo(() => {
     if (!chatId || !contextInfo) return null;
@@ -259,7 +267,7 @@ export function useChatContextControls({
   // A summary that alone fills the context would be summarized again without end.
   const isAutoActionWanted =
     isAutoBehavior && hasContextWarning && warningKey !== null && contextInfo.mode !== 'compacted';
-  const isAutoActionDue = isAutoActionWanted && nextWatchedChatId !== null;
+  const isAutoActionDue = isAutoActionWanted && nextStreamedReply !== null;
   // A full chat that was only opened gets the question instead, so its next turn
   // does not run into the model's limit.
   const requiresDecision =
@@ -311,7 +319,7 @@ export function useChatContextControls({
   return {
     requiresDecision,
     /**
-     * The context warning is up after a reply this page saw, and the settings
+     * The context warning is up after a reply this page streamed, and the settings
      * answer it automatically. A caller holding the automatic action back (see
      * `isContextActionBlocked`) reads this to hold turns too, so none starts
      * before the action has run.
