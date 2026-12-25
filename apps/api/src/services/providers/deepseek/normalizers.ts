@@ -6,25 +6,19 @@ import type { GenerationConfig, TextGenerationRequest } from '../types';
 import { DEEPSEEK_ATTACHMENTS } from './attachments';
 
 /**
- * Maps Mango's `ReasoningEffort` to values accepted by the DeepSeek API.
- *
- * DeepSeek thinking effort accepts: `high`, `xhigh`, `max`.
- * - `low` maps to `high` (minimum viable reasoning)
- * - `medium` maps to `high`
- * - `high` stays `high`
- * - `xhigh` maps to `max`
- * - `max` stays `max`
+ * Maps Mango's `ReasoningEffort` to the three levels of the DeepSeek API, as
+ * DeepSeek maps the others itself:
+ * https://api-docs.deepseek.com/guides/thinking_mode
  */
-export function normalizeDeepSeekReasoningEffort(effort: ReasoningEffort): 'high' | 'max' {
+export function normalizeDeepSeekReasoningEffort(effort: ReasoningEffort): 'low' | 'high' | 'max' {
   switch (effort) {
     case 'low':
+    case 'max':
+      return effort;
     case 'medium':
     case 'high':
-      return 'high';
     case 'xhigh':
-      return 'max';
-    case 'max':
-      return 'max';
+      return 'high';
   }
 }
 

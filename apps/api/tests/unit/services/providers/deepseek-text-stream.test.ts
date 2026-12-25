@@ -90,7 +90,7 @@ describe('streamDeepSeekText', () => {
       model: 'deepseek-v4-flash',
       stream: true,
       thinking: { type: 'enabled' },
-      reasoning_effort: 'max',
+      reasoning_effort: 'high',
     });
     expect(calls[0]?.tools).toBeUndefined();
     const messages = calls[0]?.messages as Array<{ role: string }>;
