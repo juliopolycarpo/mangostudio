@@ -96,10 +96,10 @@ function renderChatPage(overrides: Partial<React.ComponentProps<typeof ChatPage>
 }
 
 /** The transcript while a reply is written, and the same one once it has ended. */
-function replyRow(isGenerating: boolean): Message[] {
+function replyRow(isGenerating: boolean, id = 'reply-1'): Message[] {
   return [
     {
-      id: 'reply-1',
+      id,
       chatId: 'chat-1',
       role: 'ai',
       text: 'Working',
@@ -395,6 +395,57 @@ describe('ChatPage with an automatic context action during a reply', () => {
       const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
       expect(calls, `expected ${action} calls on a followed reply: 0 | received: ${calls}`).toBe(0);
       expect(screen.getByRole('button', { name: 'Continue anyway' })).toBeEnabled();
+    }
+  );
+
+  // Both pages have sent something here before. Only one of them streams this reply.
+  it.each(
+    AUTOMATIC_ACTIONS.flatMap((automatic) => [
+      { ...automatic, seen: 'saw running' },
+      { ...automatic, seen: 'only saw finished' },
+    ])
+  )(
+    '$behavior asks when the reply that fills the chat is one another page streamed and this one $seen',
+    ({ behavior, action, seen }) => {
+      const { props, rerender } = renderAfterWatchedReply({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+        contextInfo: usage(10_000),
+      });
+
+      if (seen === 'saw running') {
+        transcript = [...replyRow(false), ...replyRow(true, 'reply-2')];
+        rerender(<ChatPage {...props} isGenerating />);
+      }
+      transcript = [...replyRow(false), ...replyRow(false, 'reply-2')];
+      rerender(<ChatPage {...props} />);
+      rerender(<ChatPage {...props} contextInfo={usage(90_000)} />);
+
+      const calls = (props[action] as ReturnType<typeof jest.fn>).mock.calls.length;
+      expect(
+        calls,
+        `expected ${action} calls on a reply streamed elsewhere: 0 | received: ${calls}`
+      ).toBe(0);
+      expect(screen.getByRole('button', { name: 'Continue anyway' })).toBeEnabled();
+    }
+  );
+
+  it.each(AUTOMATIC_ACTIONS)(
+    '$behavior acts again on the next reply this page streams',
+    async ({ behavior, action }) => {
+      const { props, rerender } = renderAfterWatchedReply({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+        contextInfo: usage(10_000),
+      });
+      transcript = [...replyRow(false), ...replyRow(false, 'reply-2')];
+      rerender(<ChatPage {...props} />);
+
+      // The hub's id replaces the page's own while the reply streams.
+      transcript = [...transcript, ...replyRow(true, 'optimistic-ai-3')];
+      rerender(<ChatPage {...props} isGenerating isReplyStreamedHere />);
+      transcript = [...transcript.slice(0, 2), ...replyRow(false, 'reply-3')];
+      rerender(<ChatPage {...props} contextInfo={usage(90_000)} />);
+
+      await waitFor(() => expect(props[action]).toHaveBeenCalledTimes(1));
     }
   );
 

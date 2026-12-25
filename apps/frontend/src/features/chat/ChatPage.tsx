@@ -209,6 +209,7 @@ export function ChatPage({
     // Not a reply this page only follows: every open page would then summarize
     // the chat. Those ask instead, until the page that acts has done it.
     isReplyInProgress: isReplyStreamedHere,
+    newestReplyId: messages.filter((message) => message.role === 'ai').at(-1)?.id,
     isContextActionBlocked: isContextActionPending || contextActionUnavailable,
     onCompactCurrentChat,
     onStartSummarizedChat,
