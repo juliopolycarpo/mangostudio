@@ -130,6 +130,7 @@ export function AddConnectorModal({
     <Dialog
       title={s.addModalTitle}
       description={isChatGpt ? s.chatgptAddModalDescription : s.addModalDescription}
+      onSubmit={isChatGpt ? handleChatGptSignIn : onSubmit}
       onClose={onClose}
       notice={!isChatGpt && formError ? <Callout tone="danger">{formError}</Callout> : undefined}
       footer={
@@ -138,8 +139,8 @@ export function AddConnectorModal({
             {s.cancelButton}
           </Button>
           <Button
+            type="submit"
             variant="primary"
-            onClick={isChatGpt ? handleChatGptSignIn : onSubmit}
             loading={isChatGpt ? chatGptOAuth.isBusy : isSaving}
           >
             {submitLabel}
@@ -240,6 +241,7 @@ export function AddConnectorModal({
               <Input
                 id="connector-apikey"
                 type={showKey ? 'text' : 'password'}
+                autoComplete="off"
                 value={form.apiKey}
                 onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
                 placeholder={s.apiKeyPlaceholder}

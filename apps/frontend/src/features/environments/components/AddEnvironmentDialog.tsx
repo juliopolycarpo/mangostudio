@@ -253,6 +253,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
       testId="add-environment-dialog"
       title={labels.title}
       description={labels.description}
+      onSubmit={() => void handleSubmit()}
       onClose={onClose}
       footer={
         <>
@@ -275,12 +276,7 @@ export function AddEnvironmentDialog({ onClose, onStartOnboarding }: AddEnvironm
           <Button variant="secondary" onClick={onClose}>
             {labels.cancel}
           </Button>
-          <Button
-            variant="primary"
-            disabled={blocked}
-            loading={create.isPending}
-            onClick={() => void handleSubmit()}
-          >
+          <Button type="submit" variant="primary" disabled={blocked} loading={create.isPending}>
             {labels.submit}
           </Button>
         </>
