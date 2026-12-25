@@ -166,7 +166,9 @@ try {
   const explicitTree = values['--tree'];
   const tree = explicitTree ? await realpath(resolve(explicitTree)) : join(scratch, 'tree');
   if (explicitTree) {
-    if (!(await stat(tree)).isDirectory()) fatal(`--tree must be a directory | received: ${tree}`);
+    if (!(await stat(tree)).isDirectory()) {
+      throw new Error(`--tree must be a directory | received: ${tree}`);
+    }
   } else {
     await writeTree(tree, dirs, filesPerDir);
   }
@@ -234,8 +236,7 @@ try {
       2
     )
   );
-} catch (error) {
-  fatal(error instanceof Error ? error.message : String(error));
 } finally {
+  // A failure is left uncaught: `fatal` would exit before this removes the fixtures.
   await rm(scratch, { recursive: true, force: true });
 }

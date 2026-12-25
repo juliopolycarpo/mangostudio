@@ -158,7 +158,7 @@ async function loadCorpus(limit: number): Promise<string[]> {
     if (text.length > 2000) files.push(text);
     if (files.length >= limit) break;
   }
-  if (files.length === 0) fatal('no source files found to build a transcript from');
+  if (files.length === 0) throw new Error('no source files found to build a transcript from');
   return files;
 }
 
@@ -377,7 +377,7 @@ async function runServe(
         const response = await entry.client.get(path, entry.acceptEncoding);
         latencyMs.push(performance.now() - start);
         if (response.status !== 200) {
-          fatal(
+          throw new Error(
             `${entry.label} GET ${path}: expected 200 | received ${response.status}: ${new TextDecoder().decode(response.body).slice(0, 200)}`
           );
         }
@@ -474,6 +474,7 @@ async function main(): Promise<void> {
     homeParent: resolve(parsed.values['--home-parent'] ?? join(REPO_ROOT, '.mango/bench')),
     runtimeBinary: parsed.values['--runtime-binary'] ?? process.env.MANGOSTUDIO_RUNTIME_BINARY,
   });
+  // Failures in here are thrown, not `fatal`: process.exit would leave the hub running.
   try {
     const loopback = new BenchHubClient(hub.base);
     await loopback.call('POST', '/api/auth/sign-up/email', {
@@ -510,7 +511,9 @@ async function main(): Promise<void> {
 
     const remoteHost = parsed.values['--remote-host'] ?? firstLanAddress();
     if (!remoteHost)
-      fatal('no non-loopback IPv4 address found | pass --remote-host with an address of this host');
+      throw new Error(
+        'no non-loopback IPv4 address found | pass --remote-host with an address of this host'
+      );
     const remote = loopback.withBase(`http://${remoteHost}:${hub.port}`);
     const path = parsed.values['--path'] ?? messages(FRONTEND_PAGE);
     const cases: ServeCase[] = [
@@ -527,4 +530,8 @@ async function main(): Promise<void> {
   }
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) {
+  await main().catch((error: unknown) =>
+    fatal(error instanceof Error ? error.message : String(error))
+  );
+}

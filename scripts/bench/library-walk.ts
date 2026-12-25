@@ -24,7 +24,7 @@
  */
 
 import { rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { assertNoUnexpectedArguments, fatal, parseArgs } from '../lib/args';
 import { summarizeLatencies } from '../lib/latency-stats';
@@ -41,7 +41,8 @@ function printHelp(): never {
   bun run scripts/bench/library-walk.ts scan <binary> <dir> [--runs N]
 
   scenario  wide | aliases | dirs | normal
-  <dir>     Fixture root: <dir>/home is HOME, <dir>/mango-home is MANGO_HOME (replaced by generate)
+  <dir>     Fixture root: <dir>/home is HOME, <dir>/mango-home is MANGO_HOME.
+            generate replaces these two and leaves the rest of <dir> alone
   --count   Files (wide, aliases), directories (dirs) or skills (normal)
   --links   Symlinks onto one shared file (aliases; default 50)
   --runs    Scans, each in a fresh runtime (default 10)`);
@@ -107,7 +108,10 @@ async function generate(scenario: string, dir: string, count?: string, links?: s
     links: links === undefined ? undefined : Number(links),
   };
   const plan = planFixture(scenario, options);
-  await rm(dir, { recursive: true, force: true });
+  // Only the two folders this benchmark owns: `dir` can be any folder the caller already uses.
+  for (const owned of ['home', 'mango-home']) {
+    await rm(join(dir, owned), { recursive: true, force: true });
+  }
   await materializeFixture(plan, `${dir}/home`);
   info(`${scenario}: ${plan.length} entries under ${dir}/home`);
 }
