@@ -19,6 +19,11 @@ To run the wrapper with Bun explicitly, use
 `bun /path/to/mangostudio/bin/mangostudio.js <command>` (replace the path with the
 installed package path). Installing with Bun alone does not change the shebang.
 
+The wrapper stays running until `mangostudio` ends and exits the way it did, with its
+exit code or signal. On Linux and macOS, `SIGTERM` and `SIGHUP` sent to the wrapper
+reach the server, and so does `SIGINT` when the wrapper has no terminal. On a terminal,
+Ctrl+C already reaches both.
+
 ## Usage
 
 `mangostudio` is a CLI that manages one local server:
