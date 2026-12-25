@@ -385,7 +385,7 @@ export async function* executeImageGenerationCall(
           toolCallId: callId,
           modelName: outcome.modelName,
           generationTime: outcome.generationTime,
-          metadata: { quality: plan.quality },
+          metadata: { quality: outcome.quality },
         });
         yield {
           type: 'image_generation_completed',
@@ -426,7 +426,7 @@ export async function* executeImageGenerationCall(
     yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
     await ctx.checkpoint?.();
 
-    const imageResult = summarizeGenerateImageToolResult(outcomes);
+    const imageResult = summarizeGenerateImageToolResult(plan, outcomes);
     result = imageResult;
     // A call that missed an image is a failed call even when others landed: the
     // checkpoint files a `tool_result` without `isError` under succeeded calls,

@@ -106,12 +106,13 @@ async function writeImageReply(
   });
 
   await warmupPromise;
-  const { imageUrl } = await provider.generateImage({
+  const imageSize = input.imageQuality ?? '1K';
+  const { imageUrl, usedImageSize = imageSize } = await provider.generateImage({
     userId: input.userId,
     prompt: composition.effectivePrompt,
     systemPrompt: composition.effectiveSystemPrompt || undefined,
     referenceImage,
-    imageSize: input.imageQuality ?? '1K',
+    imageSize,
     modelName: modelId,
     signal,
   });
@@ -119,7 +120,7 @@ async function writeImageReply(
   recordProviderTurn({ userId: input.userId, provider: provider.providerType, kind: 'image' });
 
   const generationTime = `${((Date.now() - startTime) / 1000).toFixed(1)}s`;
-  const styleParams = [input.imageQuality ?? '1K'];
+  const styleParams = [usedImageSize];
   const aiTimestamp = Date.now();
   const generatedImages: GeneratedImageArtifact[] = [
     {

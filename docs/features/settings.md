@@ -16,15 +16,14 @@ Controls global preferences that apply across all providers and tools.
 
 **Selected stored fields** (the complete contract is [`AppSettingsSchema`](../../apps/shared/src/app-settings/schemas.ts), with [defaults](../../apps/shared/src/app-settings/defaults.ts)):
 
-| Field                | Type                              | Default                |
-| -------------------- | --------------------------------- | ---------------------- |
-| `promptSettings`     | `PromptSettings`                  | Default system prompts |
-| `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                 |
-| `contextSettings`    | `ContextSettings`                 | Compaction defaults    |
+| Field             | Type              | Default                |
+| ----------------- | ----------------- | ---------------------- |
+| `promptSettings`  | `PromptSettings`  | Default system prompts |
+| `contextSettings` | `ContextSettings` | Compaction defaults    |
 
 Theme and language are frontend preferences stored in browser `localStorage`, owned by `apps/frontend/src/hooks/use-theme.tsx` and `use-i18n.tsx`. They are outside `AppSettings`. Other stored groups include multi-agent, chat-title, workspace, Git, chat-display, external API, external-agent and profile settings; use the schema for their shapes.
 
-`thinkingEnabled`, `reasoningEffort` and `maxToolIterations` are retired here: [provider settings](#runtime-settings-shape) hold them. `PUT` still accepts them from tabs opened before the change and stores nothing.
+`thinkingEnabled`, `reasoningEffort` and `maxToolIterations` are retired here: [provider settings](#runtime-settings-shape) hold them. `globalImageQuality` is retired too, because no image request read it: the `generate_image` tool's `defaultQuality` is the default that acts. `PUT` still accepts them from tabs opened before the change and stores nothing.
 
 **API:**
 
@@ -106,7 +105,7 @@ the frontend sends.
 Controls system prompts and rule file configuration:
 
 - `textSystemPrompt` — System prompt for text generation.
-- `imageSystemPrompt` — System prompt for image generation.
+- `imageSystemPrompt` — Instructions sent with every image the `generate_image` tool makes, before the image's own prompt.
 - `agentsMd` — Content from `AGENTS.md` used as prompt injection.
 - `claudeMd` — Content from `CLAUDE.md` used as prompt injection.
 - `customRules` — User-defined rule files with path, enabled state, injection role, and send frequency.

@@ -28,6 +28,11 @@ import {
 import { ApiError } from '../../../../src/lib/utils';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 
+const EXPANDED_DIFFS = {
+  ...DEFAULT_APP_SETTINGS.chatDisplaySettings,
+  diffPreviewMode: 'expanded',
+} as const;
+
 const PENDING_ANSWER: AppSettingsResponse = {
   ...DEFAULT_APP_SETTINGS,
   libraryLocationDefaultsPending: true,
@@ -184,7 +189,7 @@ describe('app settings revision metadata', () => {
     };
     const optimistic = keepAppSettingsMetadata(source, {
       ...DEFAULT_APP_SETTINGS,
-      globalImageQuality: '4K',
+      chatDisplaySettings: EXPANDED_DIFFS,
     });
     expect(appSettingsRevision(optimistic)).toBe('"r1"');
     expect(libraryLocationDefaultsPending(optimistic)).toBe(true);

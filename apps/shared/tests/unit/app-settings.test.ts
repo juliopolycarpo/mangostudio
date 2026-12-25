@@ -18,7 +18,6 @@ import {
   DEFAULT_PROFILE_SETTINGS,
   DEFAULT_PROMPT_SETTINGS,
   DEFAULT_WORKSPACE_SETTINGS,
-  IMAGE_QUALITY_OPTIONS,
   type LibraryLocationSettings,
   libraryLocationsFor,
   MAX_SUBAGENT_CALLS_MAX,
@@ -670,19 +669,21 @@ describe('normalizeAppSettings', () => {
 
   it('falls back individual top-level fields when types are invalid', () => {
     const result = normalizeAppSettings({
-      globalImageQuality: 'invalid',
+      externalApiSettings: 'invalid',
     });
-    expect(result.globalImageQuality).toBe(DEFAULT_APP_SETTINGS.globalImageQuality);
+    expect(result.externalApiSettings).toEqual(DEFAULT_APP_SETTINGS.externalApiSettings);
   });
 
   it('loads settings an older release stored, without the retired turn settings', () => {
     const result = normalizeAppSettings({
-      globalImageQuality: IMAGE_QUALITY_OPTIONS[2],
+      externalApiSettings: { enabled: true },
+      globalImageQuality: '2K',
       thinkingEnabled: true,
       reasoningEffort: 'high',
       maxToolIterations: MAX_TOOL_ITERATIONS_MAX,
     });
-    expect(result.globalImageQuality).toBe('2K');
+    expect(result.externalApiSettings).toEqual({ enabled: true });
+    expect(result).not.toHaveProperty('globalImageQuality');
     expect(result).not.toHaveProperty('thinkingEnabled');
     expect(result).not.toHaveProperty('reasoningEffort');
     expect(result).not.toHaveProperty('maxToolIterations');

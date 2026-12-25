@@ -3,8 +3,23 @@ import { describe, expect, it } from 'bun:test';
 import type { createGeminiClient } from '../../../../src/services/providers/gemini/client';
 import {
   buildGeminiImageConfig,
+  fallbackGeminiImageSize,
   generateGeminiImage,
 } from '../../../../src/services/providers/gemini/image-generation';
+
+describe('fallbackGeminiImageSize', () => {
+  it.each([
+    ['gemini-3-pro-image', '4K', undefined],
+    ['gemini-3-pro-image', '512px', '1K'],
+    ['gemini-3.1-flash-image', '512px', undefined],
+    ['gemini-2.5-flash-image', '4K', '1K'],
+    ['gemini-2.5-flash-image', '1K', undefined],
+    ['gemini-unknown-image', '4K', 'default'],
+    ['gemini-unknown-image', '1K', undefined],
+  ])('for %s asked for %s is %s', (modelName, imageQuality, used) => {
+    expect(fallbackGeminiImageSize(modelName, imageQuality)).toBe(used);
+  });
+});
 
 describe('buildGeminiImageConfig', () => {
   // https://ai.google.dev/gemini-api/docs/image-generation#aspect-ratios-and-image-size

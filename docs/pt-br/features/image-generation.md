@@ -63,6 +63,19 @@ Escolha os modelos de imagem oferecidos pelo catálogo do conector configurado. 
 
 A classificação usa padrões de ID em [`isImageModelId`](../../../apps/shared/src/utils/model-detection.ts) (prefixos de famílias de imagem e padrões `-image`), não uma flag de capacidade `imageGeneration`. O seletor filtra pelo tipo de modelo resultante. Consulte o helper atual ao adicionar uma família.
 
+## Tamanhos De Imagem
+
+Os presets de qualidade `512px`, `1K`, `2K` e `4K` viram um tamanho por provedor:
+
+| Provedor              | Modelos               | Tamanho enviado                                                          |
+| --------------------- | --------------------- | ------------------------------------------------------------------------ |
+| OpenAI                | família `gpt-image-2` | `1K` 1024x1024, `2K` 2048x2048, `4K` 2880x2880                           |
+| OpenAI                | outros modelos        | 1024x1024                                                                |
+| Compatível com OpenAI | todos                 | 1024x1024, o único tamanho com que se pode contar em servidores próprios |
+| Gemini                | por família           | o preset quando a família o oferece, senão o padrão dela                 |
+
+Quando o tamanho difere do preset pedido, o resultado da tool diz isso e a imagem salva leva o preset usado. A Images API da OpenAI não tem campo para instruções, então um system prompt vai no início do prompt.
+
 ## Storage De Imagens Geradas
 
 As imagens são armazenadas no sistema de arquivos sob o diretório configurado em `images.dir`, cujo padrão é `~/.mango/images/`.

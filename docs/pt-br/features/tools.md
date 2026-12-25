@@ -140,9 +140,9 @@ Cria uma ou mais imagens via modelos de geração de imagem durante um turno de 
 
 - **Nome da tool:** `generate_image`
 - **Categoria:** `image`
-- **Parâmetros:** `prompt` (obrigatório), `count` (1–4), `quality`, `model`
+- **Parâmetros:** `prompt` (obrigatório), `count` (1–4), `model`, e `quality` só enquanto `letAiDecideQuality` está ligado
 - **Settings:** `timeoutSeconds` (5s–1200s, padrão 600s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
-- **Execução:** Planeja imagens com `createGenerateImageToolPlan()`, produz resultados por imagem via streaming e resume tudo em um único resultado. As imagens são feitas uma após a outra, e `timeoutSeconds` vale para a chamada inteira: o padrão reserva 150 segundos para cada uma das quatro imagens que uma chamada pode fazer por padrão. Aumente o valor junto com `maxImagesPerCall`. A chamada de um subagente também termina no timeout do subagente. Quando só parte das imagens foi feita, a chamada conta como falha e o resultado diz quantas faltam, para o modelo não a dar como concluída; as imagens prontas são mantidas.
+- **Execução:** Planeja imagens com `createGenerateImageToolPlan()`, produz resultados por imagem via streaming e resume tudo em um único resultado. As imagens são feitas uma após a outra, e `timeoutSeconds` vale para a chamada inteira: o padrão reserva 150 segundos para cada uma das quatro imagens que uma chamada pode fazer por padrão. Aumente o valor junto com `maxImagesPerCall`. A chamada de um subagente também termina no timeout do subagente. Quando só parte das imagens foi feita, a chamada conta como falha e o resultado diz quantas faltam, para o modelo não a dar como concluída; as imagens prontas são mantidas. `notes` no resultado diz o que não foi atendido: imagens acima de `maxImagesPerCall`, uma `quality` que as configurações do usuário fixam ou um tamanho que o modelo de imagem não oferece. O `imageSystemPrompt` do usuário acompanha cada imagem. Veja [tamanhos de imagem](image-generation.md#tamanhos-de-imagem).
 
 ### `get_current_datetime`
 

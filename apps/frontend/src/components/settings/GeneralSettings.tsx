@@ -34,7 +34,6 @@ import { CommitNumberInput } from '@/components/settings/CommitNumberInput';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { SettingsRow } from '@/components/settings/SettingsRow';
 import { SettingsSection } from '@/components/settings/SettingsSection';
-import { SettingsSegmented } from '@/components/settings/SettingsSegmented';
 import { SettingsSliderRow } from '@/components/settings/SettingsSliderRow';
 import { SettingToggle } from '@/components/settings/SettingToggle';
 import { Button } from '@/components/ui/Button';
@@ -52,8 +51,6 @@ import { modelSelectOptions } from '@/lib/model-select-options';
 import { cn } from '@/lib/utils';
 
 interface GeneralSettingsProps {
-  imageQuality: string;
-  setImageQuality: (val: string) => void;
   chatTitleSettings: ChatTitleSettings;
   availableTitleModels: ModelOption[];
   setChatAutoRenameEnabled: (value: boolean) => void;
@@ -77,11 +74,6 @@ interface GeneralSettingsProps {
   addRecentWorkdir: (value: string) => void;
 }
 
-const IMAGE_QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'].map((quality) => ({
-  value: quality,
-  label: quality,
-}));
-
 const LOCALE_OPTIONS: { value: Locale; label: string }[] = [
   { value: 'en', label: 'English' },
   { value: 'pt-BR', label: 'Português (BR)' },
@@ -92,12 +84,10 @@ const PROMPT_PREFIX_LENGTH_MAX = 80;
 const TIMEOUT_STEP_MS = 30_000;
 
 /**
- * General settings page: language, image quality, working directory, side
- * panels, multi-agent turns and chat titles.
+ * General settings page: language, working directory, side panels, multi-agent
+ * turns and chat titles.
  */
 export function GeneralSettings({
-  imageQuality,
-  setImageQuality,
   chatTitleSettings,
   availableTitleModels,
   setChatAutoRenameEnabled,
@@ -152,14 +142,6 @@ export function GeneralSettings({
             onChange={(value) => setLocale(value as Locale)}
             ariaLabel={s.languageLabel}
             options={LOCALE_OPTIONS}
-          />
-        </SettingsRow>
-        <SettingsRow label={s.imageQualityLabel} layout="stacked">
-          <SettingsSegmented
-            ariaLabel={s.imageQualityLabel}
-            value={imageQuality}
-            options={IMAGE_QUALITY_OPTIONS}
-            onChange={setImageQuality}
           />
         </SettingsRow>
       </SettingsSection>

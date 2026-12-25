@@ -52,6 +52,11 @@ let releaseInvalidations: (() => void) | undefined;
  * What a new user reads. Never pending here: the test preload pins the
  * library-location defaults, so no agent-CLI detection is ever outstanding.
  */
+const LONGER_TITLES = {
+  ...DEFAULT_APP_SETTINGS.chatTitleSettings,
+  promptPrefixLength: 44,
+};
+
 const DEFAULT_ANSWER: AppSettingsResponse = {
   ...DEFAULT_APP_SETTINGS,
   libraryLocationDefaultsPending: false,
@@ -120,7 +125,7 @@ describe('settings app settings routes', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...DEFAULT_APP_SETTINGS,
-          globalImageQuality: '4K',
+          chatTitleSettings: LONGER_TITLES,
           contextSettings: {
             ...DEFAULT_APP_SETTINGS.contextSettings,
             compactionBehavior: 'off',
@@ -159,7 +164,7 @@ describe('settings app settings routes', () => {
     expect(response.status).toBe(200);
     expect(Value.Check(AppSettingsResponseSchema, payload)).toBe(true);
     expect(payload).toMatchObject({
-      globalImageQuality: '4K',
+      chatTitleSettings: LONGER_TITLES,
       contextSettings: {
         compactionBehavior: 'off',
       },
@@ -273,12 +278,12 @@ describe('settings app settings partial updates', () => {
       diffPreviewMode: 'expanded',
     } as const;
 
-    await put(app, { globalImageQuality: '4K', chatDisplaySettings });
+    await put(app, { chatTitleSettings: LONGER_TITLES, chatDisplaySettings });
     const response = await put(app, { externalApiSettings: { enabled: true } });
     const payload = (await response.json()) as AppSettings;
 
     expect(response.status).toBe(200);
-    expect(payload.globalImageQuality).toBe('4K');
+    expect(payload.chatTitleSettings).toEqual(LONGER_TITLES);
     expect(payload.chatDisplaySettings).toEqual(chatDisplaySettings);
     expect(payload.externalApiSettings.enabled).toBe(true);
   });
@@ -290,6 +295,7 @@ describe('settings app settings partial updates', () => {
     restoreAuth = restore;
 
     const response = await put(app, {
+      chatTitleSettings: LONGER_TITLES,
       globalImageQuality: '4K',
       thinkingEnabled: true,
       reasoningEffort: 'high',
@@ -302,10 +308,11 @@ describe('settings app settings partial updates', () => {
     const payload = (await response.json()) as AppSettings;
 
     expect(response.status).toBe(200);
-    expect(payload.globalImageQuality).toBe('4K');
+    expect(payload.chatTitleSettings).toEqual(LONGER_TITLES);
     expect(payload.contextSettings).toEqual(DEFAULT_APP_SETTINGS.contextSettings);
     const saved = await getSavedAppSettings(getDb(), user.id);
     for (const settings of [payload, saved]) {
+      expect(settings).not.toHaveProperty('globalImageQuality');
       expect(settings).not.toHaveProperty('thinkingEnabled');
       expect(settings).not.toHaveProperty('reasoningEffort');
       expect(settings).not.toHaveProperty('maxToolIterations');
@@ -584,7 +591,7 @@ describe('settings app settings conflict response', () => {
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, testUser.id, { globalImageQuality: '4K' });
+      await patchAppSettings(db, testUser.id, { chatTitleSettings: LONGER_TITLES });
     } finally {
       barrier.release();
     }
@@ -594,7 +601,7 @@ describe('settings app settings conflict response', () => {
     expect(Value.Check(ApiErrorResponseSchema, payload)).toBe(true);
     expect(payload).toMatchObject({ code: 'CONFLICT' });
     const stored = await getSavedAppSettings(db, testUser.id);
-    expect(stored.globalImageQuality).toBe('4K');
+    expect(stored.chatTitleSettings).toEqual(LONGER_TITLES);
     expect(stored.externalApiSettings.enabled).toBe(false);
   });
 });

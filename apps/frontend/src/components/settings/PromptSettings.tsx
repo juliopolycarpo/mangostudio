@@ -105,6 +105,7 @@ export function PromptSettings({
         </SettingsRow>
         <SettingsRow
           label={s.imageSystemPromptLabel}
+          hint={s.imageSystemPromptHint}
           htmlFor="image-system-prompt"
           layout="stacked"
         >

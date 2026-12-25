@@ -16,15 +16,14 @@ Controlam preferências globais que valem para todos os provedores e tools.
 
 **Seleção de campos armazenados** (contrato completo em [`AppSettingsSchema`](../../../apps/shared/src/app-settings/schemas.ts), com [defaults](../../../apps/shared/src/app-settings/defaults.ts)):
 
-| Campo                | Tipo                              | Padrão                    |
-| -------------------- | --------------------------------- | ------------------------- |
-| `promptSettings`     | `PromptSettings`                  | Prompts padrão do sistema |
-| `globalImageQuality` | `'512px' \| '1K' \| '2K' \| '4K'` | `'1K'`                    |
-| `contextSettings`    | `ContextSettings`                 | Defaults de compactação   |
+| Campo             | Tipo              | Padrão                    |
+| ----------------- | ----------------- | ------------------------- |
+| `promptSettings`  | `PromptSettings`  | Prompts padrão do sistema |
+| `contextSettings` | `ContextSettings` | Defaults de compactação   |
 
 Tema e idioma são preferências do frontend em `localStorage`, controladas por `apps/frontend/src/hooks/use-theme.tsx` e `use-i18n.tsx`. Não fazem parte de `AppSettings`. Outros grupos persistidos incluem multiagente, título de chat, workspace, Git, exibição de chat, API externa, agentes externos e perfis; consulte seus formatos no schema.
 
-`thinkingEnabled`, `reasoningEffort` e `maxToolIterations` foram aposentados aqui: ficam nas [configurações do provedor](#shape-das-runtime-settings). O `PUT` ainda os aceita de abas abertas antes da mudança e não armazena nada.
+`thinkingEnabled`, `reasoningEffort` e `maxToolIterations` foram aposentados aqui: ficam nas [configurações do provedor](#shape-das-runtime-settings). `globalImageQuality` também foi aposentado, porque nenhum pedido de imagem o lia: o padrão que vale é o `defaultQuality` da tool `generate_image`. O `PUT` ainda os aceita de abas abertas antes da mudança e não armazena nada.
 
 **API:**
 
@@ -104,7 +103,7 @@ As settings ficam em um único blob JSON na coluna `settingsJson`. Na leitura, `
 Controlam prompts de sistema e configuração de arquivos de regra:
 
 - `textSystemPrompt` — prompt de sistema para geração de texto
-- `imageSystemPrompt` — prompt de sistema para geração de imagem
+- `imageSystemPrompt` — instruções enviadas com cada imagem que a tool `generate_image` faz, antes do prompt da própria imagem
 - `agentsMd` — conteúdo de `AGENTS.md` usado como injeção no prompt
 - `claudeMd` — conteúdo de `CLAUDE.md` usado como injeção no prompt
 - `customRules` — arquivos de regra definidos pelo usuário com path, estado habilitado, papel de injeção e frequência de envio
