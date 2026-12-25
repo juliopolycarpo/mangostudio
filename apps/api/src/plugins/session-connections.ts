@@ -7,7 +7,8 @@
  * change, deleting the user) through the hook in `auth.ts`, which calls `end`.
  * An expiry deletes nothing by itself, so each connection also has a timer.
  *
- * API keys and runtime credentials have no session and are not tracked here.
+ * API keys have their own instance (`api-key-connections.ts`). Runtime credentials are
+ * not tracked.
  */
 
 import { ERROR_CODES } from '@mangostudio/shared/errors';
@@ -69,10 +70,17 @@ export class SessionConnections {
     // Requests extend a session while the connection is open, so the expiry seen
     // at the start is only the earliest moment to look at the stored one.
     const checkExpiry = async (): Promise<void> => {
-      // A failed read ends the connection: the client reconnects and is checked again.
-      const expiresAt = await this.readExpiry(session.id).catch(() => null);
+      let expiresAt: Date | null;
+      try {
+        expiresAt = await this.readExpiry(session.id);
+      } catch {
+        // Ends this connection only: the client reconnects and is checked again.
+        finish();
+        return;
+      }
       if (released) return;
-      if (!expiresAt || expiresAt.getTime() <= Date.now()) finish();
+      // The session is over for its other connections too, so they end together.
+      if (!expiresAt || expiresAt.getTime() <= Date.now()) this.close(session.id);
       else checkAt(expiresAt);
     };
 
@@ -94,6 +102,11 @@ export class SessionConnections {
       const [oldest] = this.#ended;
       if (oldest !== undefined) this.#ended.delete(oldest);
     }
+    this.close(sessionId);
+  }
+
+  /** Ends the open connections of something that may become valid again. */
+  close(sessionId: string): void {
     for (const finish of [...(this.#open.get(sessionId) ?? [])]) finish();
   }
 }
@@ -108,14 +121,15 @@ export function isEventStream(value: unknown): value is Response & { body: Reada
 }
 
 /**
- * The same event stream, ended with an `UNAUTHORIZED` error event when the
- * session ends. The source is cancelled as it is when the browser leaves, so a
+ * The same event stream, ended with an `UNAUTHORIZED` error event that says
+ * `message` when the session, or the API key, ends. The source is cancelled as it is when the browser leaves, so a
  * running turn stops or carries on by the rule it already has for that.
  */
 export function endStreamWithSession(
   response: Response & { body: ReadableStream<Uint8Array> },
   session: BrowserSession,
-  connections: SessionConnections
+  connections: SessionConnections,
+  message = 'The session has ended.'
 ): Response {
   const reader = response.body.getReader();
   let release: () => void = () => undefined;
@@ -127,13 +141,15 @@ export function endStreamWithSession(
         ended = true;
         const event: SSEErrorEvent = {
           type: 'error',
-          error: 'The session has ended.',
+          error: message,
           code: ERROR_CODES.UNAUTHORIZED,
           done: true,
         };
         controller.enqueue(sseEvent(event));
         controller.close();
-        void reader.cancel('session_ended').catch(() => undefined);
+        // After whatever else ends now: a reply that is stopped on purpose must not
+        // record first that its reader went away.
+        queueMicrotask(() => void reader.cancel('session_ended').catch(() => undefined));
       });
     },
     async pull(controller) {

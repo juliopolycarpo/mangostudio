@@ -53,6 +53,7 @@ import {
   buildToolImagePath,
   writeToolImage,
 } from '../../../../src/modules/tool-identity/infrastructure/tool-image-storage';
+import { apiKeyAsSession, apiKeyConnections } from '../../../../src/plugins/api-key-connections';
 import { requireAuth } from '../../../../src/plugins/auth-middleware';
 import { mcpEnvSecrets } from '../../../../src/services/mcp/mcp-secret-bundle';
 import {
@@ -61,6 +62,7 @@ import {
 } from '../../../../src/services/providers/core/provider-observability';
 import { runtimeTokenDescriptor } from '../../../../src/services/runtime-client/runtime-token-secrets';
 import type { SecretStore } from '../../../../src/services/secret-store/store';
+import { createUsableApiKey } from '../../../support/api-key-fixture';
 import { makeOpenAISuccessFetch, withFetch } from '../../../support/connectors';
 import {
   insertTestChat,
@@ -452,7 +454,7 @@ describe('deleting an account', () => {
     expect(readFileSync(envPath, 'utf8').trim()).toBe('UNRELATED=stays');
   });
 
-  it('stops a running reply and closes the connections of every session', async () => {
+  it('stops a running reply and closes the connections of every session and key', async () => {
     const leaving = await createAccount('leaving');
     const stopped: string[] = [];
     const release = registerActiveTurn('leaving-reply', {
@@ -472,11 +474,15 @@ describe('deleting an account', () => {
         () => stopped.push(`session: ${name}`)
       );
     }
+    const { id: keyId } = await createUsableApiKey(leaving.userId, 'full');
+    apiKeyConnections.track(apiKeyAsSession({ id: keyId, userId: leaving.userId }), () =>
+      stopped.push('key')
+    );
 
     await deleteAccount(getDb(), leaving.owner, { password: PASSWORD }, deps);
 
     // The browser that asked is last: until then it can still be told of a failure.
-    expect(stopped).toEqual(['session: other', 'reply: user_cancelled', 'session: own']);
+    expect(stopped).toEqual(['session: other', 'key', 'reply: user_cancelled', 'session: own']);
   });
 
   it('does nothing without the right password', async () => {

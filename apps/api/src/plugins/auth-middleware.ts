@@ -4,6 +4,12 @@ import { type Context, Elysia, status } from 'elysia';
 
 import { getAuth, resolveApiKeyScope, sessionConnections } from '../auth';
 import { beginAccountWork, isAccountClosed } from '../lib/account-gate';
+import {
+  apiKeyAsSession,
+  apiKeyConnections,
+  runRequest,
+  setCallingApiKey,
+} from './api-key-connections';
 import { apiKeyVerifier } from './api-key-verification';
 import { endStreamWithSession, isEventStream } from './session-connections';
 
@@ -100,7 +106,7 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' })
   // request whose client went away.
   .wrap((handle) => async (request, ...rest) => {
     try {
-      return await handle(request, ...rest);
+      return await runRequest(() => handle(request, ...rest));
     } finally {
       endOfRequestWork.get(request)?.();
     }
@@ -109,6 +115,7 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' })
     const apiKey = request.headers.get(API_KEY_HEADER);
     const keySession = apiKey ? await resolveApiKeySession(request, apiKey) : null;
     const session = apiKey ? keySession : await resolveCookieSession(request, set);
+    if (keySession) setCallingApiKey({ id: keySession.session.id, userId: keySession.user.id });
     // Counted from here, so a deletion that begins while the request is handled waits
     // for what it writes. `requireAuth` turns away the ones that come later.
     if (session && !isAccountClosed(session.user.id)) {
@@ -128,8 +135,8 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' })
  * Guard que rejeita requests não autenticados com 401.
  * Usar com .use(requireAuth) nas rotas que precisam de proteção.
  *
- * Um event stream aberto por uma sessão termina junto com ela (ver
- * session-connections.ts); o de uma chave de API não tem sessão para acompanhar.
+ * Um event stream aberto por uma sessão ou por uma chave de API termina junto com
+ * ela (ver session-connections.ts e api-key-connections.ts).
  */
 export const requireAuth = new Elysia({ name: 'require-auth' })
   .use(authMiddleware)
@@ -150,8 +157,16 @@ export const requireAuth = new Elysia({ name: 'require-auth' })
     }
   })
   .onAfterHandle('plugin', ({ responseValue, session, authenticationMethod }) => {
-    if (authenticationMethod !== 'session' || !session || !isEventStream(responseValue)) return;
-    const stream = endStreamWithSession(responseValue, session, sessionConnections);
+    if (!session || !isEventStream(responseValue)) return;
+    const stream =
+      authenticationMethod === 'api-key'
+        ? endStreamWithSession(
+            responseValue,
+            apiKeyAsSession(session),
+            apiKeyConnections,
+            'The API key is no longer valid.'
+          )
+        : endStreamWithSession(responseValue, session, sessionConnections);
     // Typed as no return value: Elysia adds a hook's `Response` to the response type of
     // every route below, and the frontend's Eden client then loses the declared ones.
     return stream as unknown as undefined;

@@ -14,7 +14,7 @@ import { encodeTerminalClientMessage } from '@mangostudio/shared/terminal';
 import { Elysia } from 'elysia';
 import { sql } from 'kysely';
 
-import { getApiKeyApi, sessionConnections } from '../../../src/auth';
+import { sessionConnections } from '../../../src/auth';
 import { getDb } from '../../../src/db/database';
 import { deleteExpiredSessions } from '../../../src/db/expired-sessions';
 import {
@@ -30,6 +30,7 @@ import { createTerminalSocketRoutes } from '../../../src/modules/terminals/http/
 import { requireAuth } from '../../../src/plugins/auth-middleware';
 import { authRoutes } from '../../../src/routes/auth';
 import { hubControlRoutes } from '../../../src/routes/hub-control';
+import { createUsableApiKey } from '../../support/api-key-fixture';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
 import { listenOnEphemeralPort } from '../../support/listen-ephemeral';
 import { FakeTerminalRuntimeClient } from '../../support/mocks/fake-terminal-runtime-client';
@@ -409,9 +410,7 @@ describe('what a revoked session leaves alone', () => {
     const hub = await startHub();
     const victim = await signUp(hub);
     const stranger = await signUp(hub);
-    const { key } = await getApiKeyApi().createApiKey({
-      body: { userId: victim.userId, name: 'Streaming key', metadata: { scope: 'full' } },
-    });
+    const { key } = await createUsableApiKey(victim.userId, 'full');
     const keyStream = await openStream(hub, { [API_KEY_HEADER]: key });
     const strangerStream = await openStream(hub, { Cookie: stranger.cookie });
 
