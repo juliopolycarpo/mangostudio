@@ -11,6 +11,14 @@ function parseOne(entry: unknown, key = 'server') {
   return first;
 }
 
+/* eslint-disable no-template-curly-in-string -- literal placeholders under test */
+const PLACEHOLDER_SERVER = {
+  command: '${HOME}/bin/bridge',
+  args: ['--header', 'Authorization: Bearer ${TOKEN}'],
+  env: { CACHE: '${HOME}/.cache' },
+};
+/* eslint-enable no-template-curly-in-string */
+
 describe('parseMcpImportSource', () => {
   it('rejects sources that are not JSON objects', () => {
     expect(() => parseMcpImportSource('not json')).toThrow(McpServerError);
@@ -194,6 +202,32 @@ describe('parseMcpImportSource', () => {
       detail: '${GITHUB_TOKEN}',
     });
     expect(header.preview).toMatchObject({ action: 'unsupported', reason: 'placeholder-value' });
+  });
+
+  it('takes the placeholders of a document MangoStudio exported as the stored text', () => {
+    const [entry] = parseMcpImportSource(
+      JSON.stringify({
+        version: 1,
+        mcpServers: { bridge: { type: 'stdio', ...PLACEHOLDER_SERVER } },
+        'x-mangostudio': {
+          servers: {
+            bridge: {
+              name: 'Bridge',
+              enabled: true,
+              timeoutMs: null,
+              secretEnvNames: ['TOKEN'],
+              headerNames: [],
+            },
+          },
+        },
+      })
+    );
+
+    expect(entry?.preview.reason).toBeUndefined();
+    expect(entry?.body).toMatchObject(PLACEHOLDER_SERVER);
+    expect(entry?.secrets.references).toEqual([
+      { kind: 'env', name: 'TOKEN', source: 'reference', required: true },
+    ]);
   });
 
   it('flags malformed entries instead of coercing them', () => {
