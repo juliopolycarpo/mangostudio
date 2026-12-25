@@ -383,6 +383,11 @@ export const messages: FeatureMessages<'environments'> = {
       actionFailed: 'The environment action failed.',
       updateFailed: 'The environment could not be updated.',
       removeFailed: 'The environment could not be removed.',
+      tokenLeft: {
+        keychain:
+          'Environment removed, but the keychain on the hub\'s machine did not remove its connection token, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Environment removed, but the hub could not remove its connection token from its secrets.json file. To finish, delete these entries in that file: {entries}',
+      },
       noManifest: 'Connect to inspect runtime capabilities.',
       git: 'Git {version}',
       gitUnavailable: 'Git unavailable',

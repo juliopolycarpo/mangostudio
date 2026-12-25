@@ -478,6 +478,11 @@ export const messages: FeatureMessages<'settings'> = {
       noModelsDiscovered: 'No models have been discovered for this connector yet.',
       addSuccess: 'Connector added successfully!',
       deleteSuccess: 'Connector deleted successfully!',
+      secretsLeft: {
+        keychain:
+          'Connector deleted, but the keychain on the hub\'s machine did not remove its saved key, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Connector deleted, but the hub could not remove its saved key from its secrets.json file. To finish, delete these entries in that file: {entries}',
+      },
       errorRequired: 'Name and API key are required.',
       failedToLoad: 'Failed to load connectors',
       failedToAdd: 'Failed to add connector',
@@ -606,6 +611,11 @@ export const messages: FeatureMessages<'settings'> = {
       addSuccess: 'Server added',
       updateSuccess: 'Server updated',
       deleteSuccess: 'Server deleted',
+      secretsLeft: {
+        keychain:
+          'Server deleted, but the keychain on the hub\'s machine did not remove its saved credentials, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+        file: 'Server deleted, but the hub could not remove its saved credentials from its secrets.json file. To finish, delete these entries in that file: {entries}',
+      },
       failedToAdd: 'Failed to add server',
       failedToUpdate: 'Failed to update server',
       secretNotStored:
@@ -782,6 +792,11 @@ export const messages: FeatureMessages<'settings'> = {
         redactedValue: 'redacted',
         applyButton: 'Apply changes',
         applying: 'Applying…',
+        secretsLeft: {
+          keychain:
+            'The keychain on the hub\'s machine did not remove the credentials of the replaced servers, which may still be there. To finish, delete these "mangostudio" entries in that keychain: {entries}',
+          file: 'The hub could not remove the credentials of the replaced servers from its secrets.json file. To finish, delete these entries in that file: {entries}',
+        },
         summaryTitle: 'Import complete',
         summaryAdded: 'Added: {count}',
         summaryReplaced: 'Replaced: {count}',

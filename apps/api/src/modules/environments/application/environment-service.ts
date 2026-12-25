@@ -11,6 +11,7 @@ import {
   LOCAL_ENVIRONMENT_NAME,
   type SshEnvironmentConfig,
 } from '@mangostudio/shared/environments';
+import type { StoredSecretsLeft } from '@mangostudio/shared/secrets';
 
 import { acquireToolchainCredentialLock, CaptureLockError } from '../../../backup/capture-lock';
 import { getConfig } from '../../../lib/config';
@@ -53,7 +54,12 @@ export interface EnvironmentService {
   find(userId: string, id: string): Promise<Environment | null>;
   create(userId: string, input: CreateEnvironmentBody): Promise<Environment>;
   update(userId: string, id: string, input: UpdateEnvironmentBody): Promise<Environment>;
-  remove(userId: string, id: string, options?: { readonly removeRuntime?: boolean }): Promise<void>;
+  /** Removes an environment and returns what may be left of its token. */
+  remove(
+    userId: string,
+    id: string,
+    options?: { readonly removeRuntime?: boolean }
+  ): Promise<StoredSecretsLeft | undefined>;
   connect(userId: string, id: string): Promise<Environment>;
   disconnect(userId: string, id: string): Promise<Environment>;
 }
@@ -488,8 +494,13 @@ export function createEnvironmentService(
 
       refuseUnremovable(id, await repository.remove(userId, id));
 
-      await removeRuntimeToken(userId, id, secretStore);
+      // Only a Direct URL environment has a token, and an environment never changes its kind.
+      const secretsLeft =
+        existing.transportKind === 'http'
+          ? await removeRuntimeToken(userId, id, secretStore)
+          : undefined;
       publish(userId);
+      return secretsLeft;
     },
 
     async connect(userId, id) {

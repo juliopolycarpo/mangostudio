@@ -20,6 +20,7 @@ import {
   readFromMcpServer,
 } from '../../../services/mcp/connection-manager';
 import {
+  initialSecretSlot,
   mcpEnvSecrets,
   mcpHeaderSecrets,
   type McpSecretOwner,
@@ -103,9 +104,11 @@ export async function createMcpServer(
 
   const now = Date.now();
   const id = generateId();
+  const secrets = (stdio ? body.secretEnv : body.headers) ?? {};
+  const secretSlot = initialSecretSlot(secrets);
+  const server = { id, transport: body.transport, secretSlot };
   try {
-    const secrets = stdio ? body.secretEnv : body.headers;
-    if (secrets) await persistMcpSecrets({ id, secretSlot: 'primary' }, body.transport, secrets);
+    if (secretSlot !== 'none') await persistMcpSecrets(server, body.transport, secrets);
     await insertMcpServerRow(db, {
       id,
       userId,
@@ -119,11 +122,12 @@ export async function createMcpServer(
       url,
       enabled: (body.enabled ?? true) ? 1 : 0,
       timeoutMs: body.timeoutMs ?? null,
+      secretSlot,
       createdAt: now,
       updatedAt: now,
     });
   } catch (error) {
-    await removeMcpSecrets(id);
+    await removeMcpSecrets(server);
     throw error;
   }
   publishSettingsInvalidation(userId, 'mcp', writerId);
@@ -204,16 +208,18 @@ async function writeMcpServer(
     secretSlot,
     updatedAt: Math.max(Date.now(), row.updatedAt + 1),
   }).catch(async (error: unknown) => {
-    if (hasNewSecrets) await removeMcpSecrets(id, row);
+    if (hasNewSecrets) await removeMcpSecrets(row, { keepInUse: true });
     throw error;
   });
   if (!written) {
-    if (hasNewSecrets) await removeMcpSecrets(id, row);
+    if (hasNewSecrets) await removeMcpSecrets(row, { keepInUse: true });
     throw staleMcpServerError();
   }
 
   await disposeMcpServer(userId, id);
-  if (replacesSecrets) await removeMcpSecrets(id, { transport: merged.transport, secretSlot });
+  if (replacesSecrets) {
+    await removeMcpSecrets({ id, transport: merged.transport, secretSlot }, { keepInUse: true });
+  }
 }
 
 /**
@@ -243,14 +249,14 @@ export async function removeMcpServer(
   id: string,
   writerId?: string
 ): Promise<DeleteMcpServerResponse> {
-  await serverWriteLock.runExclusive(id, async () => {
-    await requireMcpServerRow(db, userId, id);
+  const secretsLeft = await serverWriteLock.runExclusive(id, async () => {
+    const row = await requireMcpServerRow(db, userId, id);
     await deleteMcpServerRow(db, userId, id);
-    await removeMcpSecrets(id);
+    return await removeMcpSecrets(row);
   });
   await disposeMcpServer(userId, id);
   publishSettingsInvalidation(userId, 'mcp', writerId);
-  return { ok: true };
+  return { ok: true, ...(secretsLeft && { secretsLeft }) };
 }
 
 /**
