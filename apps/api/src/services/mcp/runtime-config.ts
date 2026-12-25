@@ -18,6 +18,7 @@ export function toMcpRuntimeConfig(row: McpServerSelect): McpServerRuntimeConfig
     url: row.url,
     timeoutMs: row.timeoutMs,
     environmentId: row.environmentId,
+    secretSlot: row.secretSlot,
   };
 }
 

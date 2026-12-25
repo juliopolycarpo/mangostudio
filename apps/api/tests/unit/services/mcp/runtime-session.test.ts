@@ -92,6 +92,7 @@ describe('closing an MCP session', () => {
       env: {},
       url: null,
       timeoutMs: null,
+      secretSlot: 'primary',
       environmentId: LOCAL_ENVIRONMENT_ID,
     };
     const handle = await connectMcpClient(config, {

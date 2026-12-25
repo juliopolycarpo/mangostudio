@@ -13,12 +13,19 @@ import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../../db/types';
 import { findCredentialArguments } from '../../../lib/credential-arguments';
+import { createKeyedLock } from '../../../lib/keyed-lock';
 import {
   disposeMcpServer,
   getMcpRuntimeStatus,
   readFromMcpServer,
 } from '../../../services/mcp/connection-manager';
-import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
+import {
+  mcpEnvSecrets,
+  mcpHeaderSecrets,
+  type McpSecretOwner,
+  removeMcpSecrets,
+  unusedSecretSlot,
+} from '../../../services/mcp/mcp-secret-bundle';
 import {
   parseJsonStringArray,
   parseJsonStringRecord,
@@ -43,6 +50,9 @@ const TEST_MCP_SERVER_TIMEOUT_MS = 10_000;
 
 /** Stands for a value a read-only key does not get. */
 const HIDDEN_VALUE = '[hidden]';
+
+/** One change of a server at a time: two edits would write to the same unused keychain entry. */
+const serverWriteLock = createKeyedLock();
 
 /**
  * Lists the servers of a user. `hideCredentials` is for a caller that cannot write
@@ -93,8 +103,8 @@ export async function createMcpServer(
   const now = Date.now();
   const id = generateId();
   try {
-    if (stdio && body.secretEnv) await mcpEnvSecrets.persist(id, body.secretEnv);
-    if (!stdio && body.headers) await mcpHeaderSecrets.persist(id, body.headers);
+    const secrets = stdio ? body.secretEnv : body.headers;
+    if (secrets) await persistMcpSecrets({ id, secretSlot: 'primary' }, body.transport, secrets);
     await insertMcpServerRow(db, {
       id,
       userId,
@@ -112,7 +122,7 @@ export async function createMcpServer(
       updatedAt: now,
     });
   } catch (error) {
-    await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
+    await removeMcpSecrets(id);
     throw error;
   }
   publishSettingsInvalidation(userId, 'mcp', writerId);
@@ -138,6 +148,18 @@ export async function updateMcpServer(
   body: UpdateMcpServerBody,
   origin: { readonly expectedRevision?: string; readonly writerId?: string } = {}
 ): Promise<McpServer> {
+  await serverWriteLock.runExclusive(id, () => writeMcpServer(db, userId, id, body, origin));
+  publishSettingsInvalidation(userId, 'mcp', origin.writerId);
+  return toPublicServer(userId, await requireMcpServerRow(db, userId, id));
+}
+
+async function writeMcpServer(
+  db: Kysely<Database>,
+  userId: string,
+  id: string,
+  body: UpdateMcpServerBody,
+  origin: { readonly expectedRevision?: string }
+): Promise<void> {
   const row = await requireMcpServerRow(db, userId, id);
   if (origin.expectedRevision !== undefined && origin.expectedRevision !== serverRevision(row)) {
     throw staleMcpServerError();
@@ -154,6 +176,19 @@ export async function updateMcpServer(
       ? undefined
       : await requireOwnedEnvironment(userId, body.environmentId);
 
+  // Each transport owns one secret bundle: headers for http, the child environment
+  // for stdio. New values go to the entry the row does not name, so until the row is
+  // written the old address keeps its old credential, and afterwards has only the new one.
+  const secrets = merged.transport === 'http' ? body.headers : body.secretEnv;
+  const hasNewSecrets = secrets !== undefined && Object.keys(secrets).length > 0;
+  const replacesSecrets = secrets !== undefined || merged.transport !== row.transport;
+  const secretSlot = hasNewSecrets
+    ? unusedSecretSlot(row.secretSlot)
+    : replacesSecrets
+      ? 'none'
+      : row.secretSlot;
+  if (hasNewSecrets) await persistMcpSecrets({ id, secretSlot }, merged.transport, secrets);
+
   const written = await updateMcpServerRow(db, userId, row, {
     ...(body.name !== undefined && { name: body.name }),
     ...(body.slug !== undefined && { slug: body.slug }),
@@ -165,28 +200,40 @@ export async function updateMcpServer(
     ...(body.url !== undefined && { url: body.url }),
     ...(body.enabled !== undefined && { enabled: body.enabled ? 1 : 0 }),
     ...(body.timeoutMs !== undefined && { timeoutMs: body.timeoutMs }),
+    secretSlot,
     updatedAt: Math.max(Date.now(), row.updatedAt + 1),
+  }).catch(async (error: unknown) => {
+    if (hasNewSecrets) await removeMcpSecrets(id, row);
+    throw error;
   });
-  if (!written) throw staleMcpServerError();
-
-  // Drop the old session before fallible secret writes so a failed persist
-  // cannot leave a live handle on the previous environment or stale config.
-  await disposeMcpServer(userId, id);
-
-  // Each transport owns exactly one secret bundle: headers for http, the child
-  // environment for stdio. Persist the bundle the merged transport owns, and
-  // drop the other one whenever the body switches transport, so a token never
-  // lingers in the secret store unused.
-  if (merged.transport === 'http') {
-    if (body.headers !== undefined) await mcpHeaderSecrets.persist(id, body.headers);
-    if (body.transport === 'http') await mcpEnvSecrets.remove(id);
-  } else {
-    if (body.secretEnv !== undefined) await mcpEnvSecrets.persist(id, body.secretEnv);
-    if (body.transport === 'stdio') await mcpHeaderSecrets.remove(id);
+  if (!written) {
+    if (hasNewSecrets) await removeMcpSecrets(id, row);
+    throw staleMcpServerError();
   }
-  publishSettingsInvalidation(userId, 'mcp', origin.writerId);
 
-  return toPublicServer(userId, await requireMcpServerRow(db, userId, id));
+  await disposeMcpServer(userId, id);
+  if (replacesSecrets) await removeMcpSecrets(id, { transport: merged.transport, secretSlot });
+}
+
+/**
+ * Stores the secret values of a server, or refuses the save in words: what the
+ * keychain said can name a path, so it goes to the log.
+ */
+export async function persistMcpSecrets(
+  owner: McpSecretOwner,
+  transport: McpServerSelect['transport'],
+  values: Record<string, string>
+): Promise<void> {
+  try {
+    await (transport === 'http' ? mcpHeaderSecrets : mcpEnvSecrets).persist(owner, values);
+  } catch (error) {
+    console.warn(`[mcp] The secret values of server "${owner.id}" could not be stored:`, error);
+    throw new McpServerError(
+      "The server was not saved, because the hub could not store its secret values. Check the keychain or credential manager on the hub's machine, then save again.",
+      503,
+      ERROR_CODES.SECRET_NOT_STORED
+    );
+  }
 }
 
 export async function removeMcpServer(
@@ -195,9 +242,11 @@ export async function removeMcpServer(
   id: string,
   writerId?: string
 ): Promise<DeleteMcpServerResponse> {
-  await requireMcpServerRow(db, userId, id);
-  await deleteMcpServerRow(db, userId, id);
-  await Promise.all([mcpHeaderSecrets.remove(id), mcpEnvSecrets.remove(id)]);
+  await serverWriteLock.runExclusive(id, async () => {
+    await requireMcpServerRow(db, userId, id);
+    await deleteMcpServerRow(db, userId, id);
+    await removeMcpSecrets(id);
+  });
   await disposeMcpServer(userId, id);
   publishSettingsInvalidation(userId, 'mcp', writerId);
   return { ok: true };
@@ -214,12 +263,11 @@ export async function testMcpServer(
   id: string
 ): Promise<TestMcpServerResponse> {
   const row = await requireMcpServerRow(db, userId, id);
-  const config = toMcpRuntimeConfig(row);
 
   try {
     const tools = await withPromiseTimeout(
       () =>
-        readFromMcpServer(userId, config, (handle) =>
+        readFromMcpServer(userId, toMcpRuntimeConfig(row), (handle) =>
           handle.listTools({ timeoutMs: TEST_MCP_SERVER_TIMEOUT_MS })
         ),
       `MCP server did not respond within ${TEST_MCP_SERVER_TIMEOUT_MS / 1000}s.`,
@@ -278,9 +326,9 @@ async function toPublicServer(userId: string, row: McpServerSelect): Promise<Mcp
     command: row.command,
     args: parseJsonStringArray(row.argsJson),
     env: parseJsonStringRecord(row.envJson),
-    secretEnvNames: row.transport === 'stdio' ? await mcpEnvSecrets.listNames(row.id) : [],
+    secretEnvNames: row.transport === 'stdio' ? await mcpEnvSecrets.listNames(row) : [],
     url: row.url,
-    headerNames: row.transport === 'http' ? await mcpHeaderSecrets.listNames(row.id) : [],
+    headerNames: row.transport === 'http' ? await mcpHeaderSecrets.listNames(row) : [],
     enabled: row.enabled !== 0,
     timeoutMs: row.timeoutMs,
     status: runtime.status,

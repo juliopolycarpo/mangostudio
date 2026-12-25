@@ -36,6 +36,7 @@ function stdioConfig(id: string, env: Record<string, string> = {}): McpServerRun
     env,
     url: null,
     timeoutMs: 10_000,
+    secretSlot: 'primary',
     environmentId: LOCAL_ENVIRONMENT_ID,
   };
 }

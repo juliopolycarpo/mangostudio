@@ -608,6 +608,8 @@ export const messages: FeatureMessages<'settings'> = {
       deleteSuccess: 'Server deleted',
       failedToAdd: 'Failed to add server',
       failedToUpdate: 'Failed to update server',
+      secretNotStored:
+        "Nothing was saved, because the hub could not store the secret values. Check the keychain or credential manager on the hub's machine, then save again.",
       failedToDelete: 'Failed to delete server',
       transportLabel: 'Transport',
       transports: {

@@ -274,6 +274,9 @@ interface ConnectorUsageSamplesTable {
   sampledAt: number;
 }
 
+/** `none`: the server has no secret values, whatever a keychain that refused a removal still holds. */
+export type McpSecretSlot = 'primary' | 'spare' | 'none';
+
 interface McpServersTable {
   id: string;
   userId: string;
@@ -294,6 +297,8 @@ interface McpServersTable {
   enabled: number;
   /** Per-request cap in ms; null falls back to the built-in default. */
   timeoutMs: number | null;
+  /** Which keychain entry holds the secret values; see `mcp-secret-bundle.ts`. */
+  secretSlot: Generated<McpSecretSlot>;
   createdAt: number;
   updatedAt: number;
 }

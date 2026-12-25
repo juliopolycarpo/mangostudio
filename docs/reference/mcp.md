@@ -125,6 +125,12 @@ header **names** (`headerNames`). Stdio servers use `env` for non-secret variabl
 `secretEnv` for write-only values; responses expose only `secretEnvNames`. At spawn time the
 two maps are merged, with secret values winning on a duplicate key.
 
+A server has two secret-store entries, `mcp-headers:<id>` and `mcp-headers:<id>:spare` (`mcp-env` for
+stdio), and `mcp_servers.secretSlot` names the one in use. An edit writes new values to the unused
+entry, then the row, then removes the old entry. The address and its credential therefore change in
+one row write: if the store refuses the values, the save answers 503 `SECRET_NOT_STORED` and nothing
+changed, and a hub that dies between the steps starts with the old pair or the new one.
+
 The spawned child does **not** inherit the runtime process environment wholesale. Only a small
 allowlist (`PATH`, `HOME`, `TERM`, … — see `child_env` in `crates/mangostudio-runtime-cold/src/mcp/stdio.rs`) plus
 the managed public and secret environment maps is forwarded, so connector API keys and the

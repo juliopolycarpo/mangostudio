@@ -67,6 +67,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   PROVIDER_ERROR: 'Provider error',
   PROVIDER_CREDENTIAL_REJECTED: 'Provider rejected the connector key',
   CONNECTOR_KEY_NOT_REMOVED: 'Connector key not removed',
+  SECRET_NOT_STORED: 'Secret not stored',
   ENVIRONMENT_UNAVAILABLE: 'Environment unavailable',
   GENERATION_EMPTY: 'Empty generation',
   OWNERSHIP: 'Not the owner',

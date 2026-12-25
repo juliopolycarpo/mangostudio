@@ -22,6 +22,8 @@ export const ERROR_CODES = {
   PROVIDER_CREDENTIAL_REJECTED: 'PROVIDER_CREDENTIAL_REJECTED',
   /** A connector was not deleted because its key could not be removed from `config.toml` or `.env`. */
   CONNECTOR_KEY_NOT_REMOVED: 'CONNECTOR_KEY_NOT_REMOVED',
+  /** A save was refused because the hub's keychain would not store a secret value; nothing changed. */
+  SECRET_NOT_STORED: 'SECRET_NOT_STORED',
   /**
    * The environment a request targets could not be reached: its runtime is not
    * installed, failed to start, is backing off after a failure, or is disabled.

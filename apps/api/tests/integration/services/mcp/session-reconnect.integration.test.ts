@@ -36,6 +36,7 @@ function restartConfig(url: string): McpServerRuntimeConfig {
     env: {},
     url,
     timeoutMs: 10_000,
+    secretSlot: 'primary',
     environmentId: LOCAL_ENVIRONMENT_ID,
   };
 }

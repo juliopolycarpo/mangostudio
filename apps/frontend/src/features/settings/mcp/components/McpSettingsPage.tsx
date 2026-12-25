@@ -25,6 +25,7 @@ import {
   useMcpServers,
   useUpdateMcpServer,
 } from '../hooks/use-mcp-servers';
+import { mcpSaveErrorMessage } from '../lib/save-error';
 import { buildAddBody, buildUpdateBody, type McpServerFormState } from '../lib/server-form';
 import { ExportServersDialog } from './ExportServersDialog';
 import { ImportServersDialog } from './ImportServersDialog';
@@ -64,7 +65,7 @@ export function McpSettingsPage() {
           closeForm();
           toast(s.addSuccess, 'success');
         },
-        onError: (err) => setSubmitError(resolveApiErrorMessage(err, s.failedToAdd)),
+        onError: (err) => setSubmitError(mcpSaveErrorMessage(err, s, s.failedToAdd)),
       });
       return;
     }
@@ -76,7 +77,7 @@ export function McpSettingsPage() {
           closeForm();
           toast(s.updateSuccess, 'success');
         },
-        onError: (err) => setSubmitError(resolveApiErrorMessage(err, s.failedToUpdate)),
+        onError: (err) => setSubmitError(mcpSaveErrorMessage(err, s, s.failedToUpdate)),
       }
     );
   };

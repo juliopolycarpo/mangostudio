@@ -92,7 +92,7 @@ export async function connectMcpClient(
   if (hasSecrets(secrets)) {
     assertSecretsMayReachEnvironment(config.slug, transport);
   }
-  const { environmentId, ...wireConfig } = config;
+  const { environmentId, secretSlot, ...wireConfig } = config;
 
   const capabilities = await connectSession(runtime, wireConfig, secrets, config);
   return createRuntimeMcpHandle({ runtime, config, capabilities, options });
@@ -122,10 +122,10 @@ async function readSecrets(
   options: ConnectMcpClientOptions
 ): Promise<RuntimeMcpSecrets> {
   if (config.transport === 'stdio') {
-    const env = await (options.resolveSecretEnv ?? mcpEnvSecrets.read)(config.id);
+    const env = await (options.resolveSecretEnv?.(config.id) ?? mcpEnvSecrets.read(config));
     return Object.keys(env).length > 0 ? { env } : {};
   }
-  const headers = await (options.resolveHeaders ?? mcpHeaderSecrets.read)(config.id);
+  const headers = await (options.resolveHeaders?.(config.id) ?? mcpHeaderSecrets.read(config));
   return Object.keys(headers).length > 0 ? { headers } : {};
 }
 

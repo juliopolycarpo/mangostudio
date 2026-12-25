@@ -20,6 +20,7 @@ function makeRow(overrides: Partial<McpServerSelect> = {}): McpServerSelect {
     url: null,
     enabled: 1,
     timeoutMs: null,
+    secretSlot: 'primary',
     createdAt: 1,
     updatedAt: 1,
     ...overrides,

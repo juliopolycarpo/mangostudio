@@ -19,13 +19,17 @@ import type {
   RuntimeMcpServerConfig,
 } from '@mangostudio/shared/runtime-contract';
 
+import type { McpSecretSlot } from '../../db/types';
+
 /**
  * Runtime connection config derived from an `mcp_servers` row (no secrets),
  * plus the environment that hosts the session. `environmentId` never crosses
  * the protocol: it selects which runtime the rest of this is sent to.
+ * `secretSlot` stays here too: it names the keychain entry the secrets are read from.
  */
 export interface McpServerRuntimeConfig extends RuntimeMcpServerConfig {
   readonly environmentId: string;
+  readonly secretSlot: McpSecretSlot;
 }
 
 export interface McpRequestOptions {
