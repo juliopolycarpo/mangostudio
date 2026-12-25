@@ -12,7 +12,9 @@ No restore command is implemented. This version defines archive schema 1 for a l
 validated recovery implementation; do not unpack an archive over a running installation.
 
 The command resolves the configured database, uploads, generated images, tool avatars,
-agent definitions, skills and checkpoints. Checkpoints are included unless explicitly
+agent definitions, skills and checkpoints. It also takes your slash commands (`commands/`) and
+global instructions (`AGENTS.md`) from the folder of `config.toml`, normally `~/.mango`; if one of
+these two is a symlink, it is left out and listed. Checkpoints are included unless explicitly
 omitted. Profile/app settings and user history live in the database. Missing optional roots
 are recorded in the manifest.
 
@@ -68,7 +70,7 @@ Capture removes private result snapshots and marks accepted or running work unre
 
 The directory walk excludes .env variants, credential/token/secret files by name, private key
 formats, SSH identity filenames, .git, node_modules, caches, logs, audit and run directories.
-A skill or agent whose own folder is named `audit`, `cache`, `log`, `logs` or `run` is kept.
+A skill, agent or folder of commands that is named `audit`, `cache`, `log`, `logs` or `run` is kept.
 One named like a secret (`secrets`, `tokens`, `credentials`) is still left out, so rename it
 before the backup. The command prints up to 20 skipped paths, and `manifest.json` lists all.
 It also excludes resolved managed secret paths and temporary files from atomic secret writes.

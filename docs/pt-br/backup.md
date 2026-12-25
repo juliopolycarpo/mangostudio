@@ -10,8 +10,10 @@ mangostudio backup /destino/privado/dados.tar.gz --no-checkpoints
 
 Esta versão define o schema 1 do arquivo. Não existe comando de restore; não extraia o
 arquivo sobre uma instalação em execução. O backup resolve os caminhos configurados do
-banco, uploads, imagens geradas, avatares, agentes, skills e checkpoints. Checkpoints são
-incluídos por padrão. Perfis, preferências e histórico estão no banco. Raízes opcionais
+banco, uploads, imagens geradas, avatares, agentes, skills e checkpoints. Também leva seus
+comandos de barra (`commands/`) e as instruções globais (`AGENTS.md`) da pasta do `config.toml`,
+normalmente `~/.mango`; se um dos dois for um link simbólico, ele fica de fora e é listado.
+Checkpoints são incluídos por padrão. Perfis, preferências e histórico estão no banco. Raízes opcionais
 ausentes são registradas.
 
 Quando a captura precisa parar, ela cita o item como o arquivo o chamaria

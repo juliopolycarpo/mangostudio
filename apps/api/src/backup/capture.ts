@@ -60,6 +60,29 @@ export function backupRoots(config: MangoConfig, checkpoints: boolean): Root[] {
 }
 
 /**
+ * What the user writes beside `config.toml`: slash commands and the global instructions. Nobody
+ * configures these places, and dotfile managers link them, so a link here is left out and named
+ * like any other instead of stopping the capture.
+ */
+async function personalRoots(config: MangoConfig): Promise<(Root & { present: boolean })[]> {
+  const home = dirname(resolve(config.configFilePath));
+  const physicalHome = (await realpathIfPresent(home)) ?? home;
+  return Promise.all(
+    ['commands', 'AGENTS.md'].map(async (id) => {
+      const source = join(physicalHome, id);
+      try {
+        await lstat(source);
+        return { id, source, present: true };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+          return { id, source, present: false };
+        throw unreadable(id, error);
+      }
+    })
+  );
+}
+
+/**
  * A capture that has to stop at one entry: where it is, what is wrong and what to do about it.
  * `path` is the name the entry would have in the archive, so it starts with the root ID.
  */
@@ -182,8 +205,8 @@ export function portableBackupName(name: string): boolean {
 /** Folders a runtime writes for itself. They are also plausible names for a skill. */
 const RUNTIME_FOLDER_NAME = /^(?:logs?|cache|audit|run)$/iu;
 
-/** Roots whose top-level entries are named by the user, one per skill or agent. */
-const USER_NAMED_ROOTS: ReadonlySet<string> = new Set(['skills', 'agents']);
+/** Roots whose top-level entries are named by the user, one per skill, agent or command. */
+const USER_NAMED_ROOTS: ReadonlySet<string> = new Set(['skills', 'agents', 'commands']);
 
 /** Whether the walk skips `name`, found directly in the archive folder `parent`. */
 function excludedName(name: string, parent: string): boolean {
@@ -470,9 +493,10 @@ export async function captureBackup(
       );
     }
   }
-  const resolvedRoots = configuredRoots.filter(
-    (root) => options.checkpoints || root.id !== 'checkpoints'
-  );
+  const resolvedRoots = [
+    ...configuredRoots.filter((root) => options.checkpoints || root.id !== 'checkpoints'),
+    ...(await personalRoots(config)),
+  ];
   const release = await acquireCaptureLock(databasePath);
   let staging: string | undefined;
   let databaseStaging: string | undefined;
