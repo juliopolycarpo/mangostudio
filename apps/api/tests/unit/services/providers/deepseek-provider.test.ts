@@ -261,24 +261,14 @@ describe('DeepSeek models request timeout', () => {
 // ---------------------------------------------------------------------------
 
 describe('normalizeDeepSeekReasoningEffort', () => {
-  it('maps low to high', () => {
-    expect(normalizeDeepSeekReasoningEffort('low')).toBe('high');
-  });
-
-  it('maps medium to high', () => {
-    expect(normalizeDeepSeekReasoningEffort('medium')).toBe('high');
-  });
-
-  it('keeps high as high', () => {
-    expect(normalizeDeepSeekReasoningEffort('high')).toBe('high');
-  });
-
-  it('maps xhigh to max', () => {
-    expect(normalizeDeepSeekReasoningEffort('xhigh')).toBe('max');
-  });
-
-  it('keeps max as max', () => {
-    expect(normalizeDeepSeekReasoningEffort('max')).toBe('max');
+  it.each([
+    ['low', 'low'],
+    ['medium', 'high'],
+    ['high', 'high'],
+    ['xhigh', 'high'],
+    ['max', 'max'],
+  ] as const)('sends %s as %s', (effort, sent) => {
+    expect(normalizeDeepSeekReasoningEffort(effort)).toBe(sent);
   });
 });
 

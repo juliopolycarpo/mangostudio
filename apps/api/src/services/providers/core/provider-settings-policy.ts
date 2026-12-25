@@ -74,7 +74,7 @@ const PROVIDER_POLICIES: Record<ProviderType, ProviderSettingsPolicy> = {
   },
   deepseek: {
     displayName: 'DeepSeek',
-    reasoning: buildReasoningPolicy(['high', 'max'], true, true, 'high'),
+    reasoning: buildReasoningPolicy(['low', 'high', 'max'], true, true, 'high'),
     // The vendor caches every request by itself and takes no option to change that.
     promptCachingSupported: true,
     promptCachePreferences: [],

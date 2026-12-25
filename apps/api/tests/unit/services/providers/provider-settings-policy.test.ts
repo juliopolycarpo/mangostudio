@@ -18,17 +18,20 @@ import {
   normalizeProviderRuntimeSettings,
 } from '../../../../src/services/providers/core/provider-settings-policy';
 import { toDeepSeekModelInfo } from '../../../../src/services/providers/deepseek/model-catalog';
+import { normalizeDeepSeekReasoningEffort } from '../../../../src/services/providers/deepseek/normalizers';
 
 describe('provider settings policy', () => {
-  it('maps DeepSeek compatible efforts to supported values', () => {
-    expect(
-      normalizeProviderRuntimeSettings('deepseek', { reasoningEffort: 'xhigh' })
-    ).toMatchObject({
-      reasoningEffort: 'max',
-    });
-    expect(normalizeProviderRuntimeSettings('deepseek', { reasoningEffort: 'low' })).toMatchObject({
-      reasoningEffort: 'high',
-    });
+  it('offers the DeepSeek efforts and maps stored ones as DeepSeek does', () => {
+    const { reasoning } = buildProviderSettingsDescriptor('deepseek');
+    expect(reasoning.supportedEfforts).toEqual(['low', 'high', 'max']);
+    expect(reasoning.defaultEffort).toBe('high');
+
+    for (const effort of ['low', 'medium', 'high', 'xhigh', 'max'] as const) {
+      expect(
+        normalizeProviderRuntimeSettings('deepseek', { reasoningEffort: effort }).reasoningEffort,
+        `expected the effort DeepSeek uses for a stored ${effort}`
+      ).toBe(normalizeDeepSeekReasoningEffort(effort));
+    }
   });
 
   it('normalizes unsupported Anthropic efforts to its maximum supported effort', () => {

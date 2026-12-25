@@ -32,13 +32,13 @@ DeepSeek supports thinking modes via the `deepseek-flash` and `deepseek-v4-*` mo
 
 | Mango Value | DeepSeek API Value |
 | ----------- | ------------------ |
-| `low`       | `high`             |
+| `low`       | `low`              |
 | `medium`    | `high`             |
 | `high`      | `high`             |
-| `xhigh`     | `max`              |
+| `xhigh`     | `high`             |
 | `max`       | `max`              |
 
-DeepSeek's API supports only two effort levels. Low/medium/high are all mapped to `high`.
+MangoStudio offers DeepSeek's three levels: `low`, `high` (the default) and `max`. `medium` and `xhigh` can still come from a saved agent or a request, and are mapped as DeepSeek maps them.
 
 DeepSeek [thinks by default](https://api-docs.deepseek.com/guides/thinking_mode). With thinking off, a request to `deepseek-flash` or a V4 model carries `thinking: { type: 'disabled' }`.
 

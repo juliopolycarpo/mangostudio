@@ -29,6 +29,16 @@ describe('clampReasoningEffort', () => {
     expect(clampReasoningEffort('max', policy)).toBe('high');
   });
 
+  it('does not raise xhigh to max', () => {
+    expect(
+      clampReasoningEffort('xhigh', {
+        supportedEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+        maxEffort: 'max',
+      })
+    ).toBe('high');
+  });
+
   it('uses the default for any other effort the provider lacks', () => {
     expect(
       clampReasoningEffort('low', {
