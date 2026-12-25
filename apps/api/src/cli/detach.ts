@@ -221,11 +221,46 @@ export const WINDOWS_SYSTEM_ENV_KEYS: readonly string[] = [
   'LOCALAPPDATA',
   'ProgramData',
   'ProgramFiles',
+  'ProgramFiles(x86)',
   'ProgramW6432',
+  // Without it Windows PowerShell can hang while it loads a module.
+  'PSModulePath',
   'NUMBER_OF_PROCESSORS',
   'PROCESSOR_ARCHITECTURE',
   'PROCESSOR_ARCHITEW6432',
 ];
+
+/**
+ * Where the user's tools keep their configuration, sign-ins and certificates. The Local runtime
+ * finds agents, version managers and Git's credentials with them, so a hub that loses them works
+ * from a terminal and not in the background. All are paths or names of a location, none a secret
+ * or a command. `DBUS_SESSION_BUS_ADDRESS` is left out: such an address can name a program to run.
+ */
+export const USER_TOOL_ENV_KEYS: readonly string[] = [
+  'SHELL',
+  'ZDOTDIR',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'NVM_DIR',
+  'FNM_DIR',
+  'VOLTA_HOME',
+  'BUN_INSTALL',
+  'GH_CONFIG_DIR',
+  'GH_HOST',
+  'GNUPGHOME',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_NOSYSTEM',
+  'GIT_SSL_CAINFO',
+  'GIT_SSL_CAPATH',
+  'GIT_PROXY_SSL_CAINFO',
+];
+
+/** Sockets of the current login. A detached hub can use them; a service unit outlives them. */
+const LOGIN_SESSION_ENV_KEYS: readonly string[] = ['SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR'];
 
 /**
  * Runtime env keys forwarded to detached child processes.
@@ -266,6 +301,8 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   'PATH',
   'HOME',
   'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
   'TMPDIR',
   'TMP',
   'TEMP',
@@ -294,6 +331,8 @@ export const DETACH_ENV_ALLOWLIST = new Set<string>([
   // System32 launcher stub and reintroduces the console-window flash this hub
   // spawns wsl.exe directly to avoid (see wsl-executable.ts).
   ...WINDOWS_SYSTEM_ENV_KEYS,
+  ...USER_TOOL_ENV_KEYS,
+  ...LOGIN_SESSION_ENV_KEYS,
 ]);
 
 /**

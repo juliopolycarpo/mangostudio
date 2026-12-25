@@ -137,8 +137,10 @@ same set a detached start forwards: `DATABASE_PATH`, `PUBLIC_URL`,
 `ALLOWED_ORIGINS`, the storage directories and the rest, but never
 `BETTER_AUTH_SECRET`), `PATH` (except on Windows, where the task
 inherits the logon session's), `MANGO_HOME`, `TZ`, `LANG`, `LC_ALL`,
-`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, and the proxy variables
-with any `user:password@` stripped — plus `MANGO_LOG_FILE` and
+`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the proxy variables
+with any `user:password@` stripped, and where your tools keep their files
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `NVM_DIR`, the `XDG_*_HOME` directories,
+Git's certificate files and the like) — plus `MANGO_LOG_FILE` and
 `MANGOSTUDIO_SERVICE_UNIT`, and `API_HOST`/`API_PORT` when `install` was given a
 target. Everything else, the
 auth secret and connector credentials included, loads from `~/.mango/.env` at
@@ -643,8 +645,8 @@ log's path. The parent waits 5 s for a healthy child. While the child
 that limit does not run, for up to 30 minutes.
 
 The detached child does **not** inherit the parent shell's full environment: it
-is launched with a minimal allowlist (runtime config plus the system/networking
-variables the server needs) so connector secrets never land in a long-lived
+is launched with an allowlist (runtime config, the system/networking variables
+the server needs, and where your tools keep their files) so connector secrets never land in a long-lived
 process environment. The child instead loads provider keys from `~/.mango/.env`
 on startup. Set provider keys such as `GEMINI_API_KEY` in `~/.mango/.env` rather
 than exporting them in your shell — a shell-only export reaches a foreground

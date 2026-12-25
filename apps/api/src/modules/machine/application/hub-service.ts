@@ -16,6 +16,7 @@ import {
 } from '@mangostudio/shared/machine/service';
 import { parseRuntimeEnvFile } from '@mangostudio/shared/runtime-env';
 
+import { USER_TOOL_ENV_KEYS } from '../../../cli/detach';
 import {
   getConfig,
   getConfigEnvFilePath,
@@ -91,6 +92,7 @@ const SERVICE_ENV_ALLOWLIST: readonly string[] = [
   'https_proxy',
   'no_proxy',
   'all_proxy',
+  ...USER_TOOL_ENV_KEYS,
 ];
 
 const PROXY_KEYS = new Set([
