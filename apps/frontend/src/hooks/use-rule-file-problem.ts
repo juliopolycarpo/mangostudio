@@ -21,6 +21,8 @@ export function useRuleFileProblem(path: string): string | undefined {
     },
     enabled: path !== '',
     retry: false,
+    // The usual answer to "not found" is to create the file in an editor and come back.
+    refetchOnWindowFocus: 'always',
   });
   if (path === '' || !(error instanceof ApiError)) return undefined;
   return error.code === 'NOT_FOUND' || error.code === 'VALIDATION' ? error.message : undefined;
