@@ -28,6 +28,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database, McpServerInsert, McpServerSelect } from '../../../db/types';
 import { compareText } from '../../../lib/compare-text';
+import { findCredentialArguments } from '../../../lib/credential-arguments';
 import { disposeMcpServer } from '../../../services/mcp/connection-manager';
 import { mcpEnvSecrets, mcpHeaderSecrets } from '../../../services/mcp/mcp-secret-bundle';
 import { parseJsonStringArray, parseJsonStringRecord } from '../../../services/mcp/runtime-config';
@@ -40,11 +41,7 @@ import {
   insertMcpServerRow,
   listMcpServerRows,
 } from '../infrastructure/mcp-server-repository';
-import {
-  analyzeMcpHttpUrl,
-  findCredentialArguments,
-  looksCredentialShaped,
-} from './mcp-credential-policy';
+import { analyzeMcpHttpUrl, looksCredentialShaped } from './mcp-credential-policy';
 import { type ParsedImportEntry, parseMcpImportSource } from './mcp-import-parser';
 import { loadMcpImportSource } from './mcp-import-service';
 import {
