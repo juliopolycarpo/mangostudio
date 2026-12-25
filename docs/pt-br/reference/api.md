@@ -406,3 +406,4 @@ resposta de erro que participa, e publica o schema como
 | `PROVIDER_ERROR`               | 502 / 503   | Provedor de modelo falhou ou indisponível                                                                                                                       |
 | `PROVIDER_CREDENTIAL_REJECTED` | stream      | Um provedor respondeu 401 ou 403 à chave de um conector; corrija esse conector em Configurações (eventos de erro de stream e resultados de subagente com falha) |
 | `ENVIRONMENT_UNAVAILABLE`      | 503         | O runtime do ambiente de destino está inacessível (`details.reason`; `Retry-After` quando há nova tentativa agendada)                                           |
+| `GITHUB_WRITE_FAILED`          | 409 / 500   | Um pull request não foi aberto, marcado como pronto ou baixado por checkout (`details.operation`; `details.reason` quando a pessoa pode agir sobre a causa)     |

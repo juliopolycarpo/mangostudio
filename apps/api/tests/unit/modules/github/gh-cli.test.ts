@@ -705,7 +705,7 @@ describe('gh command facade', () => {
     expect(probes).toBe(2);
   });
 
-  it('re-probes authentication after the TTL so gh auth login needs no restart', async () => {
+  it('sees a sign-in on the next ask, and a sign-out once the TTL is over', async () => {
     let now = 1_000;
     let authenticated = false;
     let probes = 0;
@@ -726,13 +726,16 @@ describe('gh command facade', () => {
 
     expect(await cli.isAuthenticated(selection)).toBe(false);
     authenticated = true;
-    now += 59_999;
-    expect(await cli.isAuthenticated(selection)).toBe(false);
-    expect(probes).toBe(1);
-
-    now += 1;
     expect(await cli.isAuthenticated(selection)).toBe(true);
     expect(probes).toBe(2);
+
+    authenticated = false;
+    now += 59_999;
+    expect(await cli.isAuthenticated(selection)).toBe(true);
+    expect(probes).toBe(2);
+    now += 1;
+    expect(await cli.isAuthenticated(selection)).toBe(false);
+    expect(probes).toBe(3);
   });
 
   /**

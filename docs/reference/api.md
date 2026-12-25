@@ -466,3 +466,4 @@ error response that participates, and publishes the schema as
 | `PROVIDER_ERROR`               | 502 / 503   | Upstream model provider failed/unavailable                                                                                            |
 | `PROVIDER_CREDENTIAL_REJECTED` | stream      | A provider answered 401 or 403 to a connector's key; fix that connector in Settings (stream error events and failed subagent results) |
 | `ENVIRONMENT_UNAVAILABLE`      | 503         | The target environment's runtime cannot be reached (`details.reason`; `Retry-After` when a retry is scheduled)                        |
+| `GITHUB_WRITE_FAILED`          | 409 / 500   | A pull request was not opened, marked ready or checked out (`details.operation`; `details.reason` when a person can act on the cause) |

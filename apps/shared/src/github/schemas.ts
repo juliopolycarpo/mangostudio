@@ -9,7 +9,7 @@ import Type, { type Static } from 'typebox';
  * list grows a fifth state the issue list does not have, a user who is simply
  * logged out gets two different explanations depending on which tab is open.
  *
- * Reusing this union is also why the GitHub panel adds no `ERROR_CODES`. A
+ * Reusing this union is also why the panel's reads add no `ERROR_CODES`. A
  * checkout with no GitHub remote is not an error — it is a successful read of a
  * repository that has nothing to say — so it is a 200 carrying a state, and
  * `ApiErrorResponse` stays reserved for calls that actually failed.

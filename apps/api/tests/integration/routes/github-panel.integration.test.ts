@@ -24,6 +24,7 @@ import { createGithubWriteService } from '../../../src/modules/github/applicatio
 import { createGithubRoutes } from '../../../src/modules/github/http/github-routes';
 import {
   GhCliError,
+  GhCommandTooLongError,
   GhMutationDeniedError,
 } from '../../../src/modules/github/infrastructure/gh-cli';
 import { insertTestChat, insertTestUser } from '../../support/factories';
@@ -607,6 +608,86 @@ describe('GitHub panel writes', () => {
       body: 'Because.',
       head: 'feat/panel',
       draft: true,
+    });
+  });
+
+  /**
+   * Every failed write used to answer "GitHub context could not be read".
+   */
+  it('names the write that failed and why, without gh output', async () => {
+    const account = 'secret-account';
+    const cases = [
+      {
+        path: '/github/pr',
+        command: 'pr.create',
+        stderr: `GraphQL: A pull request already exists for ${account}:feat. (createPullRequest)`,
+        status: 409,
+        error: 'The pull request could not be created',
+        details: { operation: 'create', reason: 'pull-request-exists' },
+      },
+      {
+        path: '/github/pr/checkout',
+        command: 'pr.checkout',
+        stderr: `error: Your local changes to the following files would be overwritten by checkout:\n\t${account}.txt`,
+        status: 409,
+        error: 'The pull request branch could not be checked out',
+        details: { operation: 'checkout', reason: 'local-changes' },
+      },
+      {
+        path: '/github/pr/ready',
+        command: 'pr.ready',
+        stderr: `HTTP 502 for ${account}`,
+        status: 500,
+        error: 'The pull request could not be marked as ready for review',
+        details: { operation: 'ready' },
+      },
+    ];
+    for (const { path, command, stderr, status, error, details } of cases) {
+      const { user, chat } = await createChatWithWorkdir();
+      const { plugin } = createPanelPlugin({
+        respond: { [command]: () => Promise.reject(new GhCliError(['pr'], 1, stderr)) },
+      });
+      const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+      try {
+        const response = await post(app, path, { chatId: chat.id, title: 'T', number: 7 });
+        const body = await response.text();
+        expect(JSON.parse(body)).toEqual({ error, code: ERROR_CODES.GITHUB_WRITE_FAILED, details });
+        expect(response.status).toBe(status);
+        expect(body).not.toContain(account);
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  it('says the description is too long for a Windows machine', async () => {
+    const { user, chat } = await createChatWithWorkdir();
+    const { plugin } = createPanelPlugin({
+      respond: { 'pr.create': () => Promise.reject(new GhCommandTooLongError(['pr', 'create'])) },
+    });
+    const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+    restoreAuth = restore;
+
+    const response = await post(app, '/github/pr', { chatId: chat.id, title: 'T' });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      details: { operation: 'create', reason: 'description-too-long' },
+    });
+  });
+
+  it('says the change was made when only reading the pull request back failed', async () => {
+    const { user, chat } = await createChatWithWorkdir();
+    const { plugin } = createPanelPlugin({ stdout: { 'pr.view-summary': '{not-json' } });
+    const { app, restore } = createAuthenticatedApiTestApp(user, plugin);
+    restoreAuth = restore;
+
+    const response = await post(app, '/github/pr/ready', { chatId: chat.id, number: 7 });
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining('The change was made'),
+      details: { operation: 'ready', reason: 'applied-unreadable' },
     });
   });
 

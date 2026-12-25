@@ -17,6 +17,8 @@
  * one byte none of them can contain.
  */
 
+import type { GithubUnavailableState } from '@mangostudio/shared/github';
+
 import { createReadinessCache } from '../../../services/providers/core/readiness-cache';
 
 /** Long enough that a tab switch is free, short enough that a merged PR disappears. */
@@ -82,6 +84,7 @@ export function createGithubCache(options: CreateGithubCacheOptions = {}): Githu
   // `read<T>` below is the seam that keeps callers from having to know that.
   const cache = createReadinessCache<unknown>({
     ttlMs: options.ttlMs ?? GITHUB_CACHE_TTL_MS,
+    keep: (payload) => !isMachineSetupAnswer(payload),
     ...(options.now ? { now: options.now } : {}),
   });
 
@@ -105,6 +108,15 @@ export function createGithubCache(options: CreateGithubCacheOptions = {}): Githu
 
 /** The process-wide cache the routes use; tests inject their own. */
 export const githubCache = createGithubCache();
+
+/**
+ * "Not installed" or "not signed in". Every list shows it, and whoever fixes it
+ * presses refresh on one of them: the others must not go on repeating it.
+ */
+function isMachineSetupAnswer(payload: unknown): boolean {
+  const state = (payload as Partial<GithubUnavailableState> | null)?.state;
+  return state === 'gh-not-installed' || state === 'not-authenticated';
+}
 
 function cacheKey(scope: GithubCacheScope, variant: string): string {
   return `${machinePrefix(scope.userId, scope.environmentId)}${scope.subject}\0${variant}`;

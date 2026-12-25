@@ -31,6 +31,7 @@
  * enumeration stays for tabs that never learned a repo key.
  */
 
+import type { GithubWriteOperation } from '@mangostudio/shared/github';
 import { type GitScope, gitTopic } from '@mangostudio/shared/realtime';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
@@ -56,9 +57,7 @@ const GITHUB_WRITE_SCOPES = {
   create: ['github'],
   ready: ['github'],
   checkout: ['state', 'branches', 'history', 'diffs', 'github'],
-} as const satisfies Record<string, readonly GitScope[]>;
-
-export type GithubWriteOperation = keyof typeof GITHUB_WRITE_SCOPES;
+} as const satisfies Record<GithubWriteOperation, readonly GitScope[]>;
 
 export interface GithubInvalidationTarget {
   readonly userId: string;

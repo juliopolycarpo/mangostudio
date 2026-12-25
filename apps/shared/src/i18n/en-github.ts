@@ -124,7 +124,6 @@ export const messages: FeatureMessages<'github'> = {
       submit: 'Create pull request',
       cancel: 'Cancel',
       success: 'Pull request #{number} created.',
-      error: 'The pull request could not be created.',
       createdUnreadable:
         'The pull request was created, but its details could not be read back. Do not create it again.',
       openOnGithub: 'Open on GitHub',
@@ -164,6 +163,29 @@ export const messages: FeatureMessages<'github'> = {
       checks: 'Checks could not be loaded.',
       threads: 'Review comments could not be loaded.',
       action: 'The GitHub action failed.',
+    },
+
+    writeFailed: {
+      create: 'The pull request could not be created.',
+      ready: 'The pull request could not be marked as ready for review.',
+      checkout: 'The pull request branch could not be checked out.',
+    },
+    /** Follows a `writeFailed` sentence, except `applied-unreadable`, which stands alone. */
+    writeReason: {
+      'pull-request-exists': 'This branch already has an open pull request.',
+      'no-commits': 'The branch has no commits that the base branch lacks.',
+      'branch-not-pushed': 'Push the branch to GitHub first.',
+      'description-too-long':
+        'The description is too long for the Windows machine this chat runs on. Shorten it to 29,000 characters or fewer.',
+      'not-allowed':
+        'The GitHub account signed in where this chat runs does not have permission for this.',
+      'local-changes':
+        'Files with uncommitted changes are in the way. Commit, stash or move them first.',
+      'branch-in-other-worktree': 'The branch is checked out in another worktree.',
+      'branch-diverged':
+        'Your local copy of the branch has commits the pull request does not have, so it was not updated.',
+      'applied-unreadable':
+        'The change was made, but the pull request could not be read back. Refresh to see it.',
     },
   },
 };

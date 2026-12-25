@@ -10,11 +10,13 @@ import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
+import { remoteFailureGuidance } from '@/features/workspace/remote-failure-guidance';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { resolveApiErrorMessage } from '@/lib/utils';
 
 import { createPullRequest, pushCurrentBranch } from '../api';
+import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubKeys } from '../queries';
 
 /**
@@ -79,7 +81,12 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
         try {
           await pushCurrentBranch(chatId);
         } catch (error) {
-          throw new PushFailedError(resolveApiErrorMessage(error, t.github.createPr.pushError));
+          const guidance = remoteFailureGuidance(error, t.git.remote);
+          throw new PushFailedError(
+            guidance
+              ? `${t.github.createPr.pushError} ${guidance}`
+              : resolveApiErrorMessage(error, t.github.createPr.pushError)
+          );
         }
       }
       return await createPullRequest({ chatId, title, body: body || undefined, draft });
@@ -113,7 +120,7 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
         toast(error.message, 'error');
         return;
       }
-      toast(resolveApiErrorMessage(error, t.github.createPr.error), 'error');
+      toast(githubWriteErrorMessage(error, 'create', t.github), 'error');
     },
   });
 

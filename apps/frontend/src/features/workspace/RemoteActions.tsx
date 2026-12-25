@@ -15,6 +15,7 @@ import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 import { DialogCodeBlock } from './components/DialogBlocks';
 import { readGitPanelPrefs } from './git-panel-prefs';
 import { useGitFetch, useGitPull, useGitPush } from './hooks/use-git-state';
+import { remoteFailureGuidance } from './remote-failure-guidance';
 import { shortHash } from './short-hash';
 
 /**
@@ -55,16 +56,7 @@ export function RemoteActions({
   const pushMutation = useGitPush(chatId);
   const pending = fetchMutation.isPending || pullMutation.isPending || pushMutation.isPending;
 
-  const resolveGuidance = (error: unknown): string | null => {
-    if (!(error instanceof ApiError)) return null;
-    if (error.code === ERROR_CODES.AUTH_REQUIRED) return labels.authRequired;
-    if (error.code === ERROR_CODES.NON_FAST_FORWARD) return labels.nonFastForward;
-    if (error.code === ERROR_CODES.HISTORY_DIVERGED) return labels.historyDiverged;
-    if (error.code === ERROR_CODES.REMOTE_CHANGED) return labels.remoteChanged;
-    return null;
-  };
-
-  const guidance = resolveGuidance(failure);
+  const guidance = remoteFailureGuidance(failure, labels);
   // The leased force push is a recovery path, never a default affordance: it
   // only exists once a real push has been rejected as diverged.
   const replaceableTip = branch.upstream ? replaceableRemoteTip(failure) : undefined;

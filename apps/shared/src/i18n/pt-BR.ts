@@ -2178,7 +2178,6 @@ export const messages = {
       submit: 'Criar pull request',
       cancel: 'Cancelar',
       success: 'Pull request #{number} criado.',
-      error: 'Não foi possível criar o pull request.',
       createdUnreadable:
         'O pull request foi criado, mas não foi possível ler seus detalhes. Não o crie novamente.',
       openOnGithub: 'Abrir no GitHub',
@@ -2218,6 +2217,28 @@ export const messages = {
       checks: 'Não foi possível carregar as verificações.',
       threads: 'Não foi possível carregar os comentários de revisão.',
       action: 'A ação do GitHub falhou.',
+    },
+
+    writeFailed: {
+      create: 'Não foi possível criar o pull request.',
+      ready: 'Não foi possível marcar o pull request como pronto para revisão.',
+      checkout: 'Não foi possível fazer checkout da branch do pull request.',
+    },
+    writeReason: {
+      'pull-request-exists': 'Esta branch já tem um pull request aberto.',
+      'no-commits': 'A branch não tem commits que faltem na branch base.',
+      'branch-not-pushed': 'Primeiro, publique a branch no GitHub.',
+      'description-too-long':
+        'A descrição é longa demais para a máquina Windows em que este chat roda. Reduza para no máximo 29.000 caracteres.',
+      'not-allowed':
+        'A conta do GitHub conectada na máquina deste chat não tem permissão para isso.',
+      'local-changes':
+        'Há arquivos com alterações sem commit no caminho. Faça commit ou stash deles, ou mova-os, antes de tentar de novo.',
+      'branch-in-other-worktree': 'A branch está em uso em outro worktree.',
+      'branch-diverged':
+        'A sua cópia local da branch tem commits que o pull request não tem, por isso ela não foi atualizada.',
+      'applied-unreadable':
+        'A alteração foi feita, mas não foi possível ler o pull request de volta. Atualize para vê-lo.',
     },
   },
 

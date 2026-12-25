@@ -85,3 +85,4 @@ export {
   type GithubUnavailableState,
   GithubUnavailableStateSchema,
 } from './schemas';
+export type { GithubWriteFailureReason, GithubWriteOperation } from './write-failure';

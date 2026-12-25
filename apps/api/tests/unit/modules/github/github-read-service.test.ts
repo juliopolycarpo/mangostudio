@@ -221,6 +221,23 @@ describe('GitHub read service', () => {
     });
   });
 
+  it('asks again after a sign-in, on every list and without a refresh', async () => {
+    const client = new FakeGithubCli({
+      stdout: { 'repo.view': repoOutput, 'pr.list': prListOutput, 'search.prs': searchOutput },
+    });
+    const reads = createService(client);
+    const list = () => reads.listPullRequests({ ...repoRequest, filter: 'open', limit: 20 });
+    const inbox = () => reads.getInbox({ selection: SELECTION, limit: 20 });
+
+    client.isAuthenticated = () => Promise.resolve(false);
+    expect((await list()).state).toBe('not-authenticated');
+    expect((await inbox()).state).toBe('not-authenticated');
+
+    client.isAuthenticated = () => Promise.resolve(true);
+    expect((await list()).state, '(pull requests after sign-in): expected ok').toBe('ok');
+    expect((await inbox()).state, '(inbox after sign-in): expected ok').toBe('ok');
+  });
+
   it('expires a cached list after the TTL', async () => {
     let now = 1_000;
     const client = new FakeGithubCli({

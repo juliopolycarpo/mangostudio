@@ -98,6 +98,11 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Git command failed',
   ],
   [
+    'GITHUB_WRITE_FAILED',
+    'https://mangostudio.dev/problems/github-write-failed',
+    'GitHub change failed',
+  ],
+  [
     'LAST_COPY_UNACKNOWLEDGED',
     'https://mangostudio.dev/problems/last-copy-unacknowledged',
     'Last copy not acknowledged',
