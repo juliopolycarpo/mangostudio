@@ -443,7 +443,7 @@ export const messages = {
       morningAnonymous: 'Bom dia.',
       afternoonAnonymous: 'Boa tarde.',
       eveningAnonymous: 'Boa noite.',
-      subtitle: 'Seu workspace está pronto. Este é o estado dele agora.',
+      subtitle: 'Este é o estado do seu workspace agora.',
       dashboardSubtitle: 'Todos os workspaces, máquinas e agentes desta conta.',
     },
     workspaces: {
@@ -1097,7 +1097,8 @@ export const messages = {
         'Este conector compartilhado precisa ser removido do arquivo de configuração.',
       searchModelsPlaceholder: 'Buscar modelos por nome ou ID…',
       noModelsDiscovered: 'Nenhum modelo foi descoberto para este conector ainda.',
-      addSuccess: 'Conector adicionado com sucesso!',
+      noModelsEnabled: 'Nenhum modelo ativado',
+      addSuccess: 'Conector adicionado. Escolha os modelos que quer usar.',
       deleteSuccess: 'Conector excluído com sucesso!',
       secretsLeft: {
         keychain:
@@ -5252,6 +5253,9 @@ export const messages = {
       needsFolder: 'Escolha uma pasta antes, ou pule aquele passo.',
       // Leva ao passo da pasta; não abre o seletor, então diz "ir", não "escolher".
       goToFolder: 'Ir para o passo da pasta',
+      needsModel:
+        'Nenhum modelo está ativado, então o MangoStudio ainda não pode responder. Em Conectores, adicione uma chave de API e escolha os modelos dela.',
+      goToConnectors: 'Concluir e abrir Conectores',
       summary: 'Enviando para {runner} em {workdir}',
     },
     reenter: {

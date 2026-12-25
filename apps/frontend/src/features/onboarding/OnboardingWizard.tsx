@@ -267,6 +267,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                 onOpenChat={() => complete('/')}
                 onWritingChange={setStepWriting}
                 onGoToFolder={() => setStep('folder')}
+                onGoToConnectors={() => void complete('/settings/connectors')}
               />
             ) : null}
 

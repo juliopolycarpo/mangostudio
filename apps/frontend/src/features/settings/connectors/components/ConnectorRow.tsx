@@ -119,6 +119,13 @@ export function ConnectorRow({
               {c.source === 'environment' && <Database size={ICON_SM} />}
               {sourceLabel}
             </span>
+            {/* Connected, and still nothing in a chat can use it. */}
+            {c.enabledModels.length === 0 && !isDeprecated ? (
+              <>
+                <MetaDot collapsible />
+                <span>{s.noModelsEnabled}</span>
+              </>
+            ) : null}
             <MetaDot collapsible />
             {/* Its own wrap unit below `sm`: status and source stay on one line and
                 the credential identity takes the next, so the line never breaks

@@ -41,16 +41,23 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
   const [connectorToDelete, setConnectorToDelete] = useState<Connector | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  /**
+   * A new connector starts with every model off, because some providers list hundreds and
+   * bill each call: the person chooses. So the choice is offered right after adding.
+   */
+  const handleAdded = async (connectorId: string | undefined) => {
+    setIsAddModalOpen(false);
+    toast(s.addSuccess, 'success');
+    const added = (await reloadConnectors()).find((c) => c.id === connectorId);
+    await reloadModelCatalog();
+    if (added) modelSelection.openModals(added);
+  };
+
   const connectorForm = useConnectorForm({
     errorRequired: s.errorRequired,
     baseUrlRequired: s.baseUrlRequired,
     addError: s.failedToAdd,
-    onSuccess: async () => {
-      setIsAddModalOpen(false);
-      toast(s.addSuccess, 'success');
-      await reloadConnectors();
-      await reloadModelCatalog();
-    },
+    onSuccess: handleAdded,
   });
 
   const modelSelection = useModelSelection(reloadConnectors, reloadModelCatalog, (err) => {
@@ -133,12 +140,9 @@ export function ConnectorsSettings({ modelCatalog, reloadModelCatalog }: Connect
           showKey={connectorForm.showKey}
           setShowKey={connectorForm.setShowKey}
           onSubmit={() => void connectorForm.submit()}
-          onOAuthSuccess={async () => {
-            setIsAddModalOpen(false);
+          onOAuthSuccess={async (connectorId) => {
             connectorForm.reset();
-            toast(s.addSuccess, 'success');
-            await reloadConnectors();
-            await reloadModelCatalog();
+            await handleAdded(connectorId);
           }}
           onClose={() => {
             setIsAddModalOpen(false);

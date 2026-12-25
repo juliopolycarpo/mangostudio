@@ -46,7 +46,7 @@ interface AddConnectorModalProps {
   showKey: boolean;
   setShowKey: (v: boolean) => void;
   onSubmit: () => void;
-  onOAuthSuccess: () => void | Promise<void>;
+  onOAuthSuccess: (connectorId: string | undefined) => void | Promise<void>;
   onClose: () => void;
 }
 
