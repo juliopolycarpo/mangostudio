@@ -103,7 +103,7 @@ async function execute(
   const command = getRequiredString(args.command, 'command');
   const requestedCwd = getOptionalString(args.cwd, 'cwd') ?? context.workdir;
   const settings = normalizeShellToolSettings(context.parameters);
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
+  const runtime = await getRuntimeClient(context.userId, context.environmentId, context.signal);
   const toolchain = await resolveToolchainParams(runtime.manifest, () =>
     toolchainService.resolve(context.userId, context.environmentId ?? LOCAL_ENVIRONMENT_ID)
   );

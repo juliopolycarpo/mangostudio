@@ -168,7 +168,7 @@ export async function runGh(
 ): Promise<GhCommandResult> {
   let result: RuntimeGhExecResult;
   try {
-    const runtime = await getRuntimeClient(options.userId, options.environmentId);
+    const runtime = await getRuntimeClient(options.userId, options.environmentId, options.signal);
     // Before the spawn, because after it there is nothing left to say: Windows
     // refuses the whole command line and `Bun.spawn` reports that as a failure
     // to start `gh`, with nothing in it about which argument was too long.

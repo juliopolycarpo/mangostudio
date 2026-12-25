@@ -250,7 +250,7 @@ export async function openFsCall(
   context: ToolContext,
   settings: PathValidationSettings = normalizePathValidationSettings(context.parameters)
 ): Promise<FsCall> {
-  const runtime = await getRuntimeClient(context.userId, context.environmentId);
+  const runtime = await getRuntimeClient(context.userId, context.environmentId, context.signal);
   return {
     fs: runtime.fs,
     options: {

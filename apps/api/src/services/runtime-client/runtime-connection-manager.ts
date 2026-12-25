@@ -2087,11 +2087,27 @@ export function getExistingRuntimeClient(
   return getRuntimeConnectionManager().getExistingClient(userId, environmentId);
 }
 
+/**
+ * The client for an environment, opening its connection when there is none.
+ *
+ * `signal` ends only this caller's wait, with an `AbortError`. The attempt goes
+ * on: other callers may share it, and the next one finds the machine connected.
+ *
+ * @example
+ * const runtime = await getRuntimeClient(context.userId, context.environmentId, context.signal);
+ */
 export function getRuntimeClient(
   userId = 'local',
-  environmentId: string = LOCAL_ENVIRONMENT_ID
+  environmentId: string = LOCAL_ENVIRONMENT_ID,
+  signal?: AbortSignal
 ): Promise<RuntimeClient> {
-  return getRuntimeConnectionManager().getClient(userId, environmentId);
+  const client = getRuntimeConnectionManager().getClient(userId, environmentId);
+  if (!signal) return client;
+  return raceAgainstAbort(
+    client,
+    signal,
+    () => new DOMException('Stopped while the environment was connecting.', 'AbortError')
+  );
 }
 
 export function setRuntimeConnectionManagerForTests(
