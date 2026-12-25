@@ -26,7 +26,11 @@ const workspaceDirectoryKeys = {
 /**
  * Which machine to browse. A chat names it through its own environment; an
  * environment names it directly, for a picker opened before any chat exists.
- * The endpoint refuses both at once, so callers pass one.
+ *
+ * A caller with a chat passes that chat's environment too: the chat can move to
+ * another machine, and without the environment in the key the folders of the
+ * previous machine would answer for the new one. Only the chat is sent, because
+ * the endpoint refuses both at once.
  */
 export interface DirectoryScope {
   readonly chatId?: string;

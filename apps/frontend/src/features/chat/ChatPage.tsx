@@ -353,6 +353,7 @@ export function ChatPage({
         <lazyWorkdirPickerDialog.Overlay
           open
           chatId={chatId ?? undefined}
+          environmentId={chatId ? (environmentId ?? undefined) : undefined}
           initialPath={workdir || localFolders?.defaultWorkdir}
           defaultWorkdir={localFolders?.defaultWorkdir}
           recentWorkdirs={localFolders?.recentWorkdirs}

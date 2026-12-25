@@ -35,9 +35,10 @@ export interface WorkdirPickerDialogProps {
   open: boolean;
   chatId?: string;
   /**
-   * The machine to browse when no chat exists yet — first-run setup picks a
-   * folder before it creates one. Ignored when `chatId` is given, which already
-   * names a machine through the chat's own environment.
+   * The machine to browse. With a `chatId` this is that chat's environment, and
+   * keeps the folders of one machine from showing after a switch to another;
+   * without one it names the machine itself — first-run setup picks a folder
+   * before it creates a chat.
    */
   environmentId?: string;
   initialPath?: string | null;
@@ -124,10 +125,7 @@ export function WorkdirPickerDialog({
   const [actionError, setActionError] = useState<string | null>(null);
   const manualPathId = useId();
   const restrictToolsId = useId();
-  const scope = useMemo(
-    () => (chatId ? { chatId } : environmentId ? { environmentId } : undefined),
-    [chatId, environmentId]
-  );
+  const scope = { chatId, environmentId };
   const listing = useDirectoryListing(requestedPath, open, scope);
   const visibleEntries = useMemo(
     () => listing.data?.entries.filter((entry) => showHidden || !entry.hidden) ?? [],
