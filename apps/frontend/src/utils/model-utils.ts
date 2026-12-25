@@ -1,4 +1,4 @@
-import type { ModelCatalogResponse, ModelOption } from '@mangostudio/shared/catalog';
+import type { ModelCatalogResponse } from '@mangostudio/shared/catalog';
 
 export const EMPTY_MODEL_CATALOG: ModelCatalogResponse = {
   configured: false,
@@ -24,21 +24,6 @@ export const LOADING_MODEL_CATALOG: ModelCatalogResponse = {
   ...EMPTY_MODEL_CATALOG,
   status: 'loading',
 };
-
-export function hasModelOption(modelId: string | undefined, options: ModelOption[]): boolean {
-  return Boolean(modelId) && options.some((option) => option.modelId === modelId);
-}
-
-export function resolveSelectedModel(
-  selectedModel: string | undefined,
-  options: ModelOption[]
-): string {
-  if (selectedModel && hasModelOption(selectedModel, options)) {
-    return selectedModel;
-  }
-
-  return options[0]?.modelId ?? '';
-}
 
 export interface ModelSelectorLabels {
   loading: string;

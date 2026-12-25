@@ -34,19 +34,6 @@ export function isDeprecatedProvider(
   return (DEPRECATED_PROVIDERS as readonly string[]).includes(provider);
 }
 
-/**
- * True when a stored model id belongs to a deprecated provider.
- *
- * Cursor ids are `cursor/…`. Hiding those providers from the catalog must not
- * rewrite a chat that still carries one — the next turn has to send the stored
- * id so the server can refuse it by name.
- */
-export function isDeprecatedModelId(modelId: string): boolean {
-  const slash = modelId.indexOf('/');
-  if (slash <= 0) return false;
-  return isDeprecatedProvider(modelId.slice(0, slash));
-}
-
 export const ProviderSettingScopeSchema = Type.Literal('provider');
 
 export const ReasoningEffortSchema = Type.Union([
