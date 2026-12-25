@@ -72,7 +72,7 @@ Images are stored on the filesystem under the configured `images.dir` directory 
 
 **Supported formats:** AVIF, GIF, JPEG, PNG, WebP
 
-**URL access:** Images are served via `GET /images/:filename`. The API maps this route to serve static files from the images directory.
+**URL access:** Images are served via `GET /images/:filename`. The route needs a session or an API key, and an image in the gallery is served to its owner only.
 
 **Reclaiming space:** The files are not tied to their rows by a foreign key, so the API removes them itself:
 

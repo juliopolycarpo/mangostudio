@@ -21,6 +21,8 @@ import {
 import Value from 'typebox/value';
 
 import { app } from '../../../src/app';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 
 interface OpenApiDocument {
   info?: { description?: string };
@@ -119,11 +121,14 @@ describe('negotiation through the assembled app', () => {
     // The generated-image route answers its own misses. Nothing about asking
     // for problem details may turn a body the negotiator cannot re-render into
     // one it pretends it can.
-    const response = await app.handle(
-      new Request('http://localhost/images/does-not-exist.png', {
-        headers: { accept: PROBLEM_JSON_ACCEPT },
-      })
-    );
+    const signOut = mockSignedInUser(await insertTestUser());
+    const response = await app
+      .handle(
+        new Request('http://localhost/images/does-not-exist.png', {
+          headers: { accept: PROBLEM_JSON_ACCEPT },
+        })
+      )
+      .finally(signOut);
 
     expect(response.status).toBe(404);
     expect(response.headers.get('content-type') ?? '').not.toContain(PROBLEM_JSON_MEDIA_TYPE);

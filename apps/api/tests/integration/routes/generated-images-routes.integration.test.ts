@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -6,11 +6,20 @@ import {
   createGeneratedImageRoutes,
   resolveGeneratedImagePath,
 } from '../../../src/routes/generated-images';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 
 const TMP_DIR = join('/tmp', `mango-generated-image-routes-${process.pid}`);
 
+let signOut: () => void;
+
+beforeEach(async () => {
+  signOut = mockSignedInUser(await insertTestUser());
+});
+
 afterEach(() => {
+  signOut();
   removeFixtureDirSync({ role: 'generated-images-routes', path: TMP_DIR });
 });
 
@@ -25,8 +34,8 @@ describe('generated image routes', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('image/png');
-    expect(response.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-    expect(response.headers.has('etag')).toBe(false);
+    expect(response.headers.get('cache-control')).toBe('private, no-cache');
+    expect(response.headers.get('etag')).toMatch(/^"[0-9a-f]+-[0-9a-f]+"$/);
     expect(await response.text()).toBe('png-data');
   });
 

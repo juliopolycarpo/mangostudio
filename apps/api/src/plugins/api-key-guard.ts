@@ -4,7 +4,8 @@
  * scope (`read-only` | `full`). A request without the header returns
  * immediately, so cookie-session traffic is untouched.
  *
- * Registered once on the `/api` instance rather than folded into
+ * Registered on the `/api` instance and on the two that serve stored files
+ * (`/uploads/*`, `/images/*`), which sit outside it, rather than folded into
  * authMiddleware's derive (which re-runs per route module and never sees
  * `/api/auth/**`), so this runs exactly once per request and covers every
  * path uniformly. Does not derive `user`/`session` itself: requireAuth's
@@ -17,8 +18,8 @@
  * about.
  *
  * A plain function-style plugin — matching rate-limit.ts, not a named
- * `new Elysia({ name })` instance like errorHandler/requireAuth. It is only
- * ever `.use()`'d once (on the `api` instance in app.ts), so it needs
+ * `new Elysia({ name })` instance like errorHandler/requireAuth. No
+ * request reaches two of those instances, so it needs
  * neither plugin deduplication nor scope propagation: chaining `.onBeforeHandle`
  * directly onto the passed-in `app` covers every route registered on it
  * afterward, the same way rate-limit.ts's hooks do.

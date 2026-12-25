@@ -34,7 +34,7 @@ describe('createAuthenticatedApiTestApp', () => {
     loadConfigForTest({});
 
     expect(() => createAuthenticatedApiTestApp(USER)).toThrow(
-      /\(createAuthenticatedApiTestApp\): expected config\.auth\.secret to be a valid test secret \| received: BETTER_AUTH_SECRET is required/
+      /\(mockSignedInUser\): expected config\.auth\.secret to be a valid test secret \| received: BETTER_AUTH_SECRET is required/
     );
   });
 
@@ -100,7 +100,7 @@ describe('createAuthenticatedApiTestApp', () => {
       getDbSpy.mockRestore();
 
       expect(() => createAuthenticatedApiTestApp(USER)).toThrow(
-        /\(createAuthenticatedApiTestApp\): expected Better Auth to run over the real database \| received: an instance memoized while 'src\/db\/database' getDb was faked/
+        /\(mockSignedInUser\): expected Better Auth to run over the real database \| received: an instance memoized while 'src\/db\/database' getDb was faked/
       );
       // The throw dropped the instance, so the retry is clean.
       expect(describeAuthDatabase()).toBe('real database');

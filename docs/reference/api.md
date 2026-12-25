@@ -362,10 +362,16 @@ i18n dictionaries.
 
 ## Static Files
 
-| Method | Path                | Purpose                    |
-| ------ | ------------------- | -------------------------- |
-| `GET`  | `/images/:filename` | Serve generated images     |
-| `GET`  | `/uploads/:path`    | Serve uploaded attachments |
+| Method        | Path                | Auth | Purpose                    |
+| ------------- | ------------------- | ---- | -------------------------- |
+| `GET`         | `/images/:filename` | Yes  | Serve generated images     |
+| `GET`, `HEAD` | `/uploads/:path`    | Yes  | Serve uploaded attachments |
+
+Both take the session cookie or an API key. A chat attachment, or an image in the gallery, is served
+to its owner only; another account gets the 404 of a missing file. Files without a recorded owner are
+served to every signed-in account that has the URL: images from `POST /api/upload`, an image whose
+turn is still running, and images from before the gallery kept a record. Responses carry
+`Cache-Control: private, no-cache` and an `ETag`, so a browser asks again before it shows its copy.
 
 ## Error Response Format
 

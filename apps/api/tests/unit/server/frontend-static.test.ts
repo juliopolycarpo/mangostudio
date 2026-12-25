@@ -24,6 +24,8 @@ import {
 } from '../../../src/server/embedded-frontend';
 import { clearFrontendFallback, frontendNotFound } from '../../../src/server/frontend-fallback';
 import { registerFrontend } from '../../../src/server/frontend-static';
+import { insertTestUser } from '../../support/factories';
+import { mockSignedInUser } from '../../support/harness/create-api-test-app';
 import { removeFixtureDirSync, useFixtureDirs } from '../../support/remove-fixture-dir';
 
 const INDEX_HTML = '<html><body>embedded index</body></html>';
@@ -34,6 +36,7 @@ const SHELL_PATHS = ['/', '/settings', '/index.html', '/index%2ehtml'];
 const RUNTIME_CONFIG_JS = 'window.__MANGO_CONFIG__ = { apiUrl: "" };\n';
 
 let assetDir: string;
+let signOut: () => void;
 
 function buildApp(frontendDir = '/nonexistent-frontend-dir'): (path: string) => Promise<Response> {
   const app = new Elysia()
@@ -59,13 +62,15 @@ function fakeMountedAuthHandler({ path }: { path: string }): string {
   return `wildcard:${path}`;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  signOut = mockSignedInUser(await insertTestUser());
   assetDir = makeFixtureDir('embedded-frontend-');
   writeFileSync(join(assetDir, 'index.html'), INDEX_HTML);
   writeFileSync(join(assetDir, 'index-AbCd1234.js'), ASSET_JS);
 });
 
 afterEach(() => {
+  signOut();
   resetEmbeddedFrontend();
   clearFrontendFallback();
 });

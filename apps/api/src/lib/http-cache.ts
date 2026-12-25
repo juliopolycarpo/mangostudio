@@ -1,4 +1,10 @@
 /**
+ * For a file only its owner may read. The browser asks the hub before every reuse, so
+ * a copy it kept cannot be opened after the sign-out; an unchanged file costs a 304.
+ */
+export const PRIVATE_FILE_CACHE_CONTROL = 'private, no-cache';
+
+/**
  * The validator for a file, derived from its size and mtime.
  *
  * Lives beside `matchesEtag` because the two are one contract: whatever spells

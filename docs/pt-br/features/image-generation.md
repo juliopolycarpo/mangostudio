@@ -71,7 +71,7 @@ As imagens são armazenadas no sistema de arquivos sob o diretório configurado 
 
 **Formatos suportados:** AVIF, GIF, JPEG, PNG, WebP
 
-**Acesso por URL:** imagens são servidas por `GET /images/:filename`. A API mapeia essa rota para servir arquivos estáticos do diretório de imagens.
+**Acesso por URL:** imagens são servidas por `GET /images/:filename`. A rota exige sessão ou chave de API, e uma imagem da galeria só é servida ao dono.
 
 **Recuperação de espaço:** os arquivos não são ligados às linhas por chave estrangeira, então a API os remove por conta própria:
 
