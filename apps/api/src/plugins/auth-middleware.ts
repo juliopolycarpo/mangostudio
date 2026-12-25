@@ -1,8 +1,8 @@
-import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
+import { API_KEY_HEADER, type ApiKeyScope } from '@mangostudio/shared/api-keys';
 import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type Context, Elysia, status } from 'elysia';
 
-import { getAuth, sessionConnections } from '../auth';
+import { getAuth, resolveApiKeyScope, sessionConnections } from '../auth';
 import { beginAccountWork, isAccountClosed } from '../lib/account-gate';
 import { apiKeyVerifier } from './api-key-verification';
 import { endStreamWithSession, isEventStream } from './session-connections';
@@ -35,7 +35,10 @@ const DEFAULT_SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
  * key id rather than the raw key (the credential never enters the Elysia context),
  * and `ipAddress` is null (nothing reads it).
  */
-async function resolveApiKeySession(request: Request, rawKey: string): Promise<AuthSession | null> {
+async function resolveApiKeySession(
+  request: Request,
+  rawKey: string
+): Promise<(AuthSession & { apiKeyScope: ApiKeyScope }) | null> {
   const verification = await apiKeyVerifier.verify(request, rawKey);
   if (!verification.valid || !verification.key) return null;
   const { key } = verification;
@@ -47,6 +50,7 @@ async function resolveApiKeySession(request: Request, rawKey: string): Promise<A
   const now = new Date();
   return {
     user,
+    apiKeyScope: resolveApiKeyScope(key.metadata),
     session: {
       id: key.id,
       token: key.id,
@@ -103,9 +107,8 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' })
   })
   .derive('plugin', async ({ request, set }) => {
     const apiKey = request.headers.get(API_KEY_HEADER);
-    const session = apiKey
-      ? await resolveApiKeySession(request, apiKey)
-      : await resolveCookieSession(request, set);
+    const keySession = apiKey ? await resolveApiKeySession(request, apiKey) : null;
+    const session = apiKey ? keySession : await resolveCookieSession(request, set);
     // Counted from here, so a deletion that begins while the request is handled waits
     // for what it writes. `requireAuth` turns away the ones that come later.
     if (session && !isAccountClosed(session.user.id)) {
@@ -116,6 +119,8 @@ const authMiddleware = new Elysia({ name: 'auth-middleware' })
       user: session?.user ?? null,
       session: session?.session ?? null,
       authenticationMethod: session ? (apiKey ? ('api-key' as const) : ('session' as const)) : null,
+      /** What the caller's key may do; null for a browser session, which has no scope. */
+      apiKeyScope: keySession?.apiKeyScope ?? null,
     };
   });
 

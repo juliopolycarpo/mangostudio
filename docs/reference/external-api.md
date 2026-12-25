@@ -37,6 +37,11 @@ never work on `/api/auth/**`.
 
 Write or delete with a read-only key returns `API_KEY_SCOPE_FORBIDDEN` (403).
 
+`GET /api/mcp/servers` hides credentials from a read-only key: arguments that hold
+one and all values of `env` read `[hidden]`, and the URL has no password and no
+value for a credential parameter such as `api_key`. A full key gets the stored
+values, so it can read a server, change it and write it back.
+
 ## Discovering endpoints
 
 Interactive OpenAPI is served at `/scalar` on the API host (same origin as

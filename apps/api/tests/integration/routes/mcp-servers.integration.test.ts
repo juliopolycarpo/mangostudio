@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import {
   type McpServer,
   type McpServerListResponse,
@@ -15,7 +16,10 @@ import Value from 'typebox/value';
 import { getDb } from '../../../src/db/database';
 import { loadConfigForTest } from '../../../src/lib/config';
 import { mcpServerRoutes } from '../../../src/modules/mcp-servers/http/mcp-server-routes';
+import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
 import { closeAllMcpClients } from '../../../src/services/mcp/connection-manager';
+import { createUsableApiKey } from '../../support/api-key-fixture';
+import { insertTestUser } from '../../support/factories';
 import { startSilentMcpHttpEndpoint } from '../../support/fixtures/mcp/silent-mcp-http-endpoint';
 import {
   createApiTestApp,
@@ -412,6 +416,80 @@ describe('mcp server routes', () => {
     } finally {
       await endpoint.stop();
     }
+  });
+});
+
+describe('credentials outside the write-only fields', () => {
+  const ARGS = ['serve', '--api-key', 'PRIVATE', '--token=PRIVATE', '--port', '80'];
+  const ENV = { SLACK: 'PRIVATE' };
+  // Nothing listens on port 1.
+  const URL_WITH_KEY = 'http://ada:PRIVATE@127.0.0.1:1/mcp?api_key=PRIVATE&page=2';
+
+  async function createServers() {
+    const user = await insertTestUser();
+    const app = authedApp(user);
+    const stdio = stdioBody('local', { args: ARGS, env: ENV });
+    const http = { name: 'Web', slug: 'web', transport: 'http', url: URL_WITH_KEY };
+    const ids: string[] = [];
+    for (const body of [stdio, http]) {
+      const created = await app.handle(jsonRequest('/mcp/servers', 'POST', body));
+      expect(created.status, `(POST ${body.slug}): expected status 201`).toBe(201);
+      ids.push(((await created.json()) as McpServer).id);
+    }
+    return { app, user, httpId: ids[1] };
+  }
+
+  async function readWithKey(userId: string, scope: 'read-only' | 'full', path: string) {
+    const { key } = await createUsableApiKey(userId, scope);
+    const app = createApiTestApp(apiKeyGuard, mcpServerRoutes);
+    return app.handle(
+      new Request(`http://localhost${path}`, { headers: { [API_KEY_HEADER]: key } })
+    );
+  }
+
+  it('hides them from a read-only key and keeps the rest', async () => {
+    const { user } = await createServers();
+
+    const response = await readWithKey(user.id, 'read-only', '/mcp/servers');
+    const { servers } = (await response.json()) as McpServerListResponse;
+
+    expect(JSON.stringify(servers)).not.toContain('PRIVATE');
+    expect(servers.every((server) => Value.Check(McpServerSchema, server))).toBe(true);
+    expect(servers).toMatchObject([
+      {
+        command: 'bun',
+        args: ['serve', '--api-key', '[hidden]', '[hidden]', '--port', '80'],
+        env: { SLACK: '[hidden]' },
+      },
+      { url: 'http://127.0.0.1:1/mcp?api_key=&page=2' },
+    ]);
+  });
+
+  it('shows them to a session and a full key, which would save a mask back', async () => {
+    const { app, user } = await createServers();
+    const stored = [{ args: ARGS, env: ENV }, { url: URL_WITH_KEY }];
+
+    const session = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    expect(((await session.json()) as McpServerListResponse).servers).toMatchObject(stored);
+
+    const key = await readWithKey(user.id, 'full', '/mcp/servers');
+    expect(((await key.json()) as McpServerListResponse).servers).toMatchObject(stored);
+  });
+
+  it('names the server it could not reach without the credentials in its URL', async () => {
+    const { app, httpId } = await createServers();
+
+    const tools = await app.handle(jsonRequest(`/mcp/servers/${httpId}/tools`, 'GET'));
+    const failure = await tools.text();
+    expect(tools.status).toBe(502);
+    expect(failure).toContain('127.0.0.1:1/mcp');
+    expect(failure).not.toContain('PRIVATE');
+
+    const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+    const { servers } = (await list.json()) as McpServerListResponse;
+    const statusError = servers.find((server) => server.id === httpId)?.statusError;
+    expect(statusError).toContain('127.0.0.1:1/mcp');
+    expect(statusError).not.toContain('PRIVATE');
   });
 });
 

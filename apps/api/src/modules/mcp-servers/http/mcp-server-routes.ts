@@ -72,8 +72,10 @@ export const mcpServerRoutes = new Elysia()
     }
   )
 
-  .get('/mcp/servers', ({ user }): Promise<McpServerListResponse> => {
-    return listMcpServers(getDb(), user?.id ?? '');
+  .get('/mcp/servers', ({ apiKeyScope, user }): Promise<McpServerListResponse> => {
+    return listMcpServers(getDb(), user?.id ?? '', {
+      hideCredentials: apiKeyScope === 'read-only',
+    });
   })
 
   .post(
