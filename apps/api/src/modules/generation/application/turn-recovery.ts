@@ -238,6 +238,7 @@ function insertResumedTurn(
   });
 }
 
+/** Takes the notice off an interrupted turn, in every open page. */
 export async function dismissInterruptedTurn(
   input: { readonly chatId: string; readonly messageId: string; readonly userId: string },
   db: Kysely<Database>
@@ -254,6 +255,7 @@ export async function dismissInterruptedTurn(
     .where('parts', '=', message.parts)
     .executeTakeFirst();
   if (result.numUpdatedRows === 0n) throw new TurnRecoveryConflictError();
+  publishChatListInvalidation(input.userId);
 }
 
 /**
