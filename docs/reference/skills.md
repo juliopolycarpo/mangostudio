@@ -39,6 +39,8 @@ Rules enforced by discovery (`apps/api/src/modules/skills/application/skill-disc
 - Frontmatter `description` must be a non-empty string; it is what the model sees when
   deciding whether to load the skill. It may be a block scalar (`description: >` or `|`, with
   the indented text on the lines below).
+- Only top-level frontmatter keys count. A `description` nested under another key, such as
+  `metadata:`, is ignored.
 - `SKILL.md` must be a regular file no larger than 256 KiB.
 
 A skill that violates any rule is still listed (so the Settings UI can show why) but is

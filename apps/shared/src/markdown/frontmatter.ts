@@ -3,6 +3,7 @@
  * lines. Supports the scalar, block-scalar, inline-array, and block-array subset
  * used by agent and skill markdown files, not general YAML: a real parser rejects
  * files the vendors' own CLIs load, such as `description: Use when: asked`.
+ * Only top-level keys are read; a mapping under a key reads as an empty array.
  *
  * `crates/mangostudio-runtime/src/library/frontmatter.rs` is the same parser in
  * Rust, and both replay `frontmatter-cases.json` from that crate's fixtures.
@@ -121,6 +122,10 @@ function readTopLevelKey(text: string): string | undefined {
 function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatter {
   const frontmatter: MarkdownFrontmatter = {};
   let arrayKey: string | undefined;
+  let arrayItemWidth: number | undefined;
+  // The least indented key so far: a whole block may be indented, and a line
+  // indented further than its keys belongs to the value above it.
+  let keyWidth = Number.POSITIVE_INFINITY;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? '';
@@ -129,7 +134,11 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
       continue;
     }
 
+    const width = indentationWidth(line);
     if (arrayKey && trimmedLine.startsWith(ARRAY_ITEM_PREFIX)) {
+      arrayItemWidth ??= width;
+      // A list inside an item is not part of this one.
+      if (width > arrayItemWidth) continue;
       const currentValue = frontmatter[arrayKey];
       frontmatter[arrayKey] = [
         ...(isStringArray(currentValue) ? currentValue : []),
@@ -138,7 +147,14 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
       continue;
     }
 
+    if (width > keyWidth) {
+      // Before any item this is a mapping, whose own lists are not the parent's.
+      if (arrayItemWidth === undefined) arrayKey = undefined;
+      continue;
+    }
+
     arrayKey = undefined;
+    arrayItemWidth = undefined;
     const separatorIndex = trimmedLine.indexOf(':');
     if (separatorIndex === -1) {
       continue;
@@ -149,6 +165,7 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
     if (!key) {
       continue;
     }
+    keyWidth = width;
 
     if (!rawValue) {
       frontmatter[key] = [];
@@ -175,6 +192,11 @@ function parseFrontmatterLines(lines: ReadonlyArray<string>): MarkdownFrontmatte
   }
 
   return frontmatter;
+}
+
+/** YAML forbids tabs here, but a line that starts with one is still not a top-level key. */
+function indentationWidth(line: string): number {
+  return line.length - line.replace(/^[\t ]+/, '').length;
 }
 
 function leadingSpaces(line: string): number {
