@@ -102,6 +102,7 @@ export const messages: FeatureMessages<'git'> = {
       binary: 'Binary',
       commitDetails: 'Commit details',
     },
+    newFolder: 'New folder. Stage it to see its files.',
     groups: {
       staged: 'Staged',
       changes: 'Changes',
