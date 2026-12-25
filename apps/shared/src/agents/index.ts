@@ -1,3 +1,4 @@
+export { isAgentId } from './agent-id';
 export * from './profile';
 export {
   type AgentId,

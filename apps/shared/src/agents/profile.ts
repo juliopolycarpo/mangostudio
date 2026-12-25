@@ -1,9 +1,9 @@
 import { MAX_TOOL_ITERATIONS_MAX, MAX_TOOL_ITERATIONS_MIN } from '../agentic-limits';
 import type { MarkdownFrontmatter, MarkdownFrontmatterValue } from '../markdown/frontmatter';
 import { splitFrontmatterBlocks, splitMarkdownFrontmatter } from '../markdown/frontmatter';
+import { isAgentId, isBuiltInAgentId } from './agent-id';
 import type { AgentId, AgentProfile, AgentRole } from './schemas';
 
-const BUILT_IN_AGENT_IDS = ['default', 'explore'] as const;
 const AGENT_ROLE_VALUES = ['primary', 'subagent', 'both'] as const;
 const REASONING_EFFORT_VALUES = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 const FRONTMATTER_BOUNDARY = '---';
@@ -33,7 +33,6 @@ type ProfileFrontmatterKey =
   | 'tools'
   | 'toolsEnabled'
   | 'subagents';
-const USER_AGENT_ID_PATTERN = /^user:[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export class AgentProfileValidationError extends Error {
   constructor(message: string) {
@@ -76,12 +75,8 @@ export const BUILT_IN_EXPLORE_AGENT: AgentProfile = Object.freeze({
   metadata: {},
 });
 
-export function isAgentId(value: unknown): value is AgentId {
-  return typeof value === 'string' && isValidAgentId(value);
-}
-
 export function assertAgentProfile(profile: AgentProfile): AgentProfile {
-  if (!isValidAgentId(profile.id)) {
+  if (!isAgentId(profile.id)) {
     throw new AgentProfileValidationError('Agent id must be default, explore, or user:<slug>.');
   }
 
@@ -106,7 +101,7 @@ export function parseAgentMarkdown(
   markdown: string,
   options: ParseAgentMarkdownOptions
 ): AgentProfile {
-  if (!isValidAgentId(options.id)) {
+  if (!isAgentId(options.id)) {
     throw new AgentProfileValidationError('Agent id must be default, explore, or user:<slug>.');
   }
 
@@ -400,14 +395,6 @@ function slugNameFromId(id: AgentId): string {
     .split('-')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
-}
-
-function isValidAgentId(value: string): value is AgentId {
-  return isBuiltInAgentId(value) || USER_AGENT_ID_PATTERN.test(value);
-}
-
-function isBuiltInAgentId(value: string): value is 'default' | 'explore' {
-  return BUILT_IN_AGENT_IDS.some((agentId) => agentId === value);
 }
 
 function isAgentRole(value: unknown): value is AgentRole {
