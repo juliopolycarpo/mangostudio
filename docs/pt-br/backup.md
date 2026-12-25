@@ -106,3 +106,45 @@ interrupção ou falha na limpeza pode deixar o staging privado `.mango-backup-*
 após confirmar que o processo parou. Uma interrupção após a publicação pode deixar um
 arquivo completo sem mensagem de sucesso. Verifique o manifesto e os hashes dos membros
 antes de usar o arquivo.
+
+## Cópias do banco feitas antes de uma atualização
+
+Uma versão nova pode alterar o banco ao iniciar. Uma versão mais antiga não abre o banco
+alterado e informa qual versão consegue. `mangostudio serve -d` mostra a mesma mensagem que
+`mangostudio serve`. A versão vem da tabela `hub_schema_versions`, onde cada início registra a
+versão em execução e a última migração dela. Um banco atualizado por uma versão anterior a essa
+tabela não tem versão para citar.
+
+Antes de alterar um banco existente, o Hub salva uma cópia em `database-copies`, ao lado do
+banco (`~/.mango/database-copies` por padrão):
+
+- O nome traz a versão que fez a alteração e o horário em UTC, por exemplo
+  `database.sqlite.before-0.3.0-20270104T091500Z.sqlite`.
+- As duas cópias mais novas são mantidas. As antigas são apagadas depois que a atualização dá
+  certo. Arquivos com outros nomes nunca são tocados.
+- A cópia contém tudo o que está no banco, inclusive credenciais. Em POSIX o diretório é 0700
+  e o arquivo 0600.
+- É uma cópia só do banco: não inclui uploads, imagens, skills nem checkpoints.
+- O Hub mantém a trava do banco enquanto copia e migra, então um backup ou um segundo Hub não
+  roda ao mesmo tempo.
+- A cópia precisa de espaço livre para o dobro do tamanho do banco, mais 64 MiB. Com menos, ou
+  se a cópia falhar por outro motivo, o Hub registra um aviso e atualiza o banco sem cópia. A
+  atualização é uma única transação: se falhar, o banco fica como estava.
+
+O MangoStudio nunca restaura uma cópia sozinho, porque o banco atual pode ter conversas mais
+novas. Para voltar a uma cópia manualmente:
+
+1. Pare o Hub com `mangostudio stop`, ou `mangostudio service stop` se for um serviço.
+2. Mova `database.sqlite`, `database.sqlite-wal` e `database.sqlite-shm` (os dois últimos podem
+   não existir) para outra pasta. Mova os três juntos: um `-wal` esquecido não pertence à cópia
+   e pode danificá-la. Guarde-os, pois contêm tudo o que foi salvo depois da atualização.
+3. Copie o arquivo de `database-copies` para `database.sqlite` no lugar antigo.
+4. Instale a versão antiga, por exemplo com `mangostudio upgrade --rollback --no-restart`, e
+   inicie-a.
+
+Tudo o que foi salvo depois da atualização falta na cópia. Para voltar, instale a versão nova,
+pare o Hub e mova os arquivos do passo 2 de volta.
+
+`mangostudio upgrade --rollback` lê o banco primeiro. Quando a versão anterior não consegue
+abri-lo, ou nada mostra que consegue, o comando mostra um aviso com as cópias antes de
+perguntar ou continuar.
