@@ -476,7 +476,13 @@ export async function assertRustRuntimeLibraryMethods(
       pathEnv,
     })
   ).toEqual({
-    files: [{ relativePath: 'SKILL.md', contentBase64: Buffer.from(skillText).toString('base64') }],
+    files: [
+      {
+        relativePath: 'SKILL.md',
+        contentBase64: Buffer.from(skillText).toString('base64'),
+        ...(process.platform !== 'win32' && { executable: false }),
+      },
+    ],
   });
 
   const { locations } = await client.library.locations({ pathEnv });

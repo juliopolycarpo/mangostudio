@@ -448,6 +448,7 @@ pub(crate) struct Leaf {
     pub relative: String,
     pub size: u64,
     pub mtime_ms: f64,
+    pub executable: Option<bool>,
 }
 
 /// `collectLeafFiles`: every regular file under `root`, following directory
@@ -550,6 +551,7 @@ impl Walk<'_> {
                     relative,
                     size: metadata.size,
                     mtime_ms: metadata.mtime_ms,
+                    executable: metadata.executable,
                 });
             }
         }

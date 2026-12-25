@@ -861,6 +861,40 @@ describe('Rust runtime propagation — across machines', () => {
     TIMEOUT_MS
   );
 
+  it.skipIf(!binary.available || process.platform === 'win32')(
+    'keeps the scripts of a skill executable on the other machine, and nothing else',
+    async () => {
+      const { fleet: target, box } = await openBox();
+      const remote = await target.addBox(REMOTE);
+      writeSkill(box, 'mango-skills', 'winner\n');
+      writeFileSync(join(skillDir(box, 'mango-skills'), 'run.sh'), '#!/bin/sh\necho ran\n', {
+        mode: 0o755,
+      });
+      makeDirectories(remote, 'claude-skills');
+
+      const taken = await previewSkill([BOX, REMOTE]);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills'), {
+          only: (environmentId, locationId) =>
+            environmentId === REMOTE && locationId === 'claude-skills',
+        }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      const copied = skillDir(remote, 'claude-skills');
+      const executable = async (name: string) =>
+        ((await Bun.file(join(copied, name)).stat()).mode & 0o100) !== 0;
+      expect({
+        'run.sh': await executable('run.sh'),
+        'SKILL.md': await executable('SKILL.md'),
+      }).toEqual({
+        'run.sh': true,
+        'SKILL.md': false,
+      });
+    },
+    TIMEOUT_MS
+  );
+
   it.skipIf(!binary.available)(
     'backs up on the machine it wrote to, not on the hub',
     async () => {

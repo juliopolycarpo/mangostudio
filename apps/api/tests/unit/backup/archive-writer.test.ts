@@ -44,3 +44,9 @@ it.each([
   }
   expect(offset).toBe(paxBytes);
 });
+
+it('gives an executable member the execute bit of its owner only', () => {
+  const header = tarMemberHeader('skills/gh/run.sh', 1, 0, true);
+
+  expect(field(header, 100, 8)).toBe('0000700');
+});

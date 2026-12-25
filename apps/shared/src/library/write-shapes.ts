@@ -76,6 +76,8 @@ export interface PreparedPropagationFile {
   /** Posix-separated, relative to the resource root. */
   readonly relativePath: string;
   readonly contents: Uint8Array;
+  /** Absent when the source machine could not say. */
+  readonly executable?: boolean;
 }
 
 /**

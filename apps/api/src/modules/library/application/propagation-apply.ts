@@ -151,6 +151,7 @@ async function readRemoteLibrarySource(
   return result.files.map((file) => ({
     relativePath: file.relativePath,
     contents: Buffer.from(file.contentBase64, 'base64'),
+    ...(file.executable !== undefined && { executable: file.executable }),
   }));
 }
 
@@ -444,6 +445,7 @@ function toApplyBatch(
         files: files.map((file) => ({
           relativePath: file.relativePath,
           contentRef: treeFileKey(operation.expectedContentHash, file.relativePath),
+          ...(file.executable !== undefined && { executable: file.executable }),
         })),
       }),
     })),

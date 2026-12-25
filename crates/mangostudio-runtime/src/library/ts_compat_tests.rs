@@ -327,7 +327,13 @@ fn tree_reads_match_read_library_tree() {
             &CancellationToken::new(),
         );
         let received = match outcome {
-            Ok(result) => json!({ "files": serde_json::to_value(result.files).unwrap() }),
+            Ok(mut result) => {
+                // The recorded reader predates this field.
+                for file in &mut result.files {
+                    file.executable = None;
+                }
+                json!({ "files": serde_json::to_value(result.files).unwrap() })
+            }
             Err(TreeError::Denied(reason)) if reason.contains("resolves outside") => {
                 json!({ "error": "PathEscapeError" })
             }

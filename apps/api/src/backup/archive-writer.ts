@@ -14,6 +14,7 @@ const NAME_FIELD_BYTES = 100;
 const USTAR_MAX_SIZE = 0o777_7777_7777;
 /** Regular members are private to whoever unpacks the archive. */
 const MEMBER_MODE = 0o600;
+const EXECUTABLE_MEMBER_MODE = 0o700;
 const TYPE_FILE = '0';
 const TYPE_PAX_HEADER = 'x';
 
@@ -22,6 +23,8 @@ export interface ArchiveMember {
   readonly name: string;
   /** Exactly how many bytes `content` yields. */
   readonly size: number;
+  /** Unpacks as a file its owner may execute. */
+  readonly executable?: boolean;
   readonly content: AsyncIterable<Uint8Array>;
 }
 
@@ -30,10 +33,16 @@ function octal(value: number, length: number): string {
   return `${value.toString(8).padStart(length - 1, '0')}\0`;
 }
 
-function headerBlock(name: Uint8Array, size: number, type: string, modifiedAt: number): Buffer {
+function headerBlock(
+  name: Uint8Array,
+  size: number,
+  type: string,
+  modifiedAt: number,
+  mode = MEMBER_MODE
+): Buffer {
   const header = Buffer.alloc(BLOCK_BYTES);
   header.set(name.subarray(0, NAME_FIELD_BYTES), 0);
-  header.write(octal(MEMBER_MODE, 8), 100, 'latin1');
+  header.write(octal(mode, 8), 100, 'latin1');
   header.write(octal(0, 8), 108, 'latin1'); // uid
   header.write(octal(0, 8), 116, 'latin1'); // gid
   header.write(octal(size, 12), 124, 'latin1');
@@ -62,7 +71,12 @@ function paxRecord(key: string, value: string): string {
 }
 
 /** The blocks that announce a member. A pax header carries what a ustar header cannot hold. */
-export function tarMemberHeader(name: string, size: number, modifiedAt: number): Buffer {
+export function tarMemberHeader(
+  name: string,
+  size: number,
+  modifiedAt: number,
+  executable = false
+): Buffer {
   const nameBytes = Buffer.from(name);
   const isLongName = nameBytes.length > NAME_FIELD_BYTES;
   // Bytes above 0x7f have no defined encoding in a ustar name.
@@ -71,7 +85,13 @@ export function tarMemberHeader(name: string, size: number, modifiedAt: number):
     ...(needsPaxName ? [paxRecord('path', name)] : []),
     ...(size > USTAR_MAX_SIZE ? [paxRecord('size', String(size))] : []),
   ].join('');
-  const header = headerBlock(nameBytes, size > USTAR_MAX_SIZE ? 0 : size, TYPE_FILE, modifiedAt);
+  const header = headerBlock(
+    nameBytes,
+    size > USTAR_MAX_SIZE ? 0 : size,
+    TYPE_FILE,
+    modifiedAt,
+    executable ? EXECUTABLE_MEMBER_MODE : MEMBER_MODE
+  );
   if (records === '') return header;
   const pax = Buffer.from(records);
   return Buffer.concat([
@@ -86,8 +106,8 @@ async function* tarBytes(
   members: AsyncIterable<ArchiveMember>,
   modifiedAt: number
 ): AsyncGenerator<Uint8Array> {
-  for await (const { name, size, content } of members) {
-    yield tarMemberHeader(name, size, modifiedAt);
+  for await (const { name, size, executable, content } of members) {
+    yield tarMemberHeader(name, size, modifiedAt, executable);
     yield* content;
     yield padding(size);
   }

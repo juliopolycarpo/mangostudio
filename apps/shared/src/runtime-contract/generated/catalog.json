@@ -9017,6 +9017,9 @@
                 },
                 "contentBase64": {
                   "type": "string"
+                },
+                "executable": {
+                  "type": "boolean"
                 }
               }
             }
@@ -9507,6 +9510,9 @@
                       },
                       "contentRef": {
                         "type": "string"
+                      },
+                      "executable": {
+                        "type": "boolean"
                       }
                     }
                   }

@@ -166,6 +166,10 @@ impl MutationFs for ScriptedFs {
         NativeMutationFs.write_file_atomic(path, contents)
     }
 
+    fn make_executable(&self, path: &Path) -> io::Result<()> {
+        NativeMutationFs.make_executable(path)
+    }
+
     fn write_text(&self, path: &Path, contents: &str) -> io::Result<()> {
         self.enter(FsOp::WriteText, path)?;
         NativeMutationFs.write_text(path, contents)

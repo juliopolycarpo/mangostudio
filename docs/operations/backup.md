@@ -88,7 +88,8 @@ Reauthorization is required after recovery. No broad credential-store export is 
 ## Format, limits and outcomes
 
 A gzip tar contains regular members `manifest.json`, `database.sqlite`, `config.json`, and
-files under named root IDs. The schema-first manifest records version, timestamp,
+files under named root IDs. Members have mode 0600, or 0700 for a file its owner could execute,
+such as the script of a skill (POSIX only). The schema-first manifest records version, timestamp,
 application version, consistency mode, configured source roots/presence, exclusions,
 checkpoint/secret decisions and every data member's SHA-256 and byte count. Hashes identify
 corruption, not trust. A future restore must validate all paths, types and limits before writes.
