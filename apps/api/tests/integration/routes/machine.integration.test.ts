@@ -20,7 +20,7 @@ import {
 } from '@mangostudio/shared/updates';
 import Value from 'typebox/value';
 
-import type { GuardIpPolicy } from '../../../src/lib/client-ip';
+import type { ClientIpPolicy } from '../../../src/lib/client-ip';
 import {
   MachineActionBlockedError,
   MachineActionUnavailableError,
@@ -199,7 +199,7 @@ afterEach(() => {
   restoreAuth = null;
 });
 
-function mount(service: FakeMachineService, policy: Partial<GuardIpPolicy> = {}) {
+function mount(service: FakeMachineService, policy: Partial<ClientIpPolicy> = {}) {
   const { app, restore } = createAuthenticatedApiTestApp(
     TEST_USER,
     createMachineRoutes(service, () => ({

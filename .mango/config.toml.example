@@ -56,10 +56,10 @@ secret = ""
 url = ""
 
 [security]
-# Trust proxy headers (X-Forwarded-For / X-Real-IP / CF-Connecting-IP) when
-# resolving the client IP for rate limiting. Enable ONLY behind a reverse proxy
-# that overwrites these headers (nginx, a load balancer, Docker behind a proxy);
-# otherwise clients can spoof their IP. Default: false.
+# Take the caller's address from the last X-Forwarded-For entry, for rate limits
+# and for deciding whether a browser is on this machine. Enable ONLY behind a
+# reverse proxy that writes that entry (nginx, a load balancer, Docker behind a
+# proxy); otherwise clients can spoof their IP. Default: false.
 # trustProxy = false
 # Whether anyone who can open this hub may create an account once it has one.
 # The first account can always be created. An account can run commands on this

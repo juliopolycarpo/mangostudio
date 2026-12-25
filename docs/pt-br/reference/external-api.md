@@ -100,8 +100,8 @@ fazer, enquanto o `general` precisa absorver o fan-out por página do navegador.
   padrão para portas publicadas, abaixo de hosts explícitos da CLI, de `API_HOST`
   (processo ou `.env` adjacente) e do TOML.
   Para acesso remoto, termine TLS no proxy
-  reverso e defina `TRUST_PROXY=true` apenas quando o proxy substitui headers de
-  IP do cliente (veja `docs/pt-br/operations/deployment.md`).
+  reverso e defina `TRUST_PROXY=true` apenas quando o proxy escreve o
+  `X-Forwarded-For` (veja `docs/pt-br/operations/deployment.md`).
 - Chaves são armazenadas hasheadas no servidor; só o prefixo aparece na lista.
   Trate chaves em texto claro como senhas.
 - Não commite chaves em git nem cole em logs públicos.

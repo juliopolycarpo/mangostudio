@@ -412,9 +412,8 @@ compressão. Para conferir o caminho zstd do Caddy, envie `Accept-Encoding: zstd
 Atrás de um reverse proxy (incluindo Docker atrás de nginx/Caddy/load balancer),
 o peer do socket é o proxy, não o cliente, então por padrão todos os chamadores
 caem em um único contador de rate limit. Defina `TRUST_PROXY=true` (env) ou
-`trustProxy = true` em `[security]` no `config.toml` para que o limiter resolva o
-IP real do cliente a partir dos headers `X-Forwarded-For` / `X-Real-IP` /
-`CF-Connecting-IP` que o proxy define.
+`trustProxy = true` em `[security]` no `config.toml` para que o hub use o
+endereço do cliente que vem no header `X-Forwarded-For` definido pelo proxy.
 
 A mesma configuração decide o guard de superfície local que protege as
 instalações de ambiente e as ações de máquina (`/api/machine/restart`,
@@ -423,31 +422,64 @@ está no teclado desta máquina, e o peer do socket não responde isso atrás de
 proxy — todo chamador chega de loopback. Com `TRUST_PROXY=true` quem responde é o
 cliente encaminhado, então uma sessão remota autenticada é corretamente recusada.
 
-Os dois leem hops diferentes do `X-Forwarded-For`, porque as perguntas são
-diferentes. O header é uma lista, e um proxy _acrescenta_ o endereço que viu em
-vez de substituir a lista — tanto o `$proxy_add_x_forwarded_for` acima quanto o
-`reverse_proxy` do Caddy fazem isso. O limiter usa o **primeiro** hop, o cliente
-de origem, que é a chave certa para um contador. O guard usa o **último**, o que
-o seu proxy escreveu, porque toda entrada anterior é o que o chamador mandou —
-um browser remoto pode pôr `X-Forwarded-For: 127.0.0.1` numa requisição de mesma
-origem, e o guard não pode ler isso como o seu teclado.
+O hub lê a **última** entrada do `X-Forwarded-For`, no guard e em todos os limites. O
+`$proxy_add_x_forwarded_for` do nginx _acrescenta_ o endereço que viu ao que o chamador
+mandou, então a última entrada é a que o seu proxy escreveu. As anteriores são o que o
+próprio chamador diz: um browser remoto pode pôr `X-Forwarded-For: 127.0.0.1` numa
+requisição, e um cliente que escolhesse o próprio endereço nunca chegaria a um limite. O
+Caddy descarta a lista do chamador e envia uma única entrada, a menos que o chamador
+esteja em `trusted_proxies`. O hub não lê `X-Real-IP` nem `CF-Connecting-IP`, porque um
+chamador também pode mandá-los.
 
 Login e cadastro aceitam três tentativas em dez segundos por endereço (por rede
-/64 no IPv6). Eles também usam o **último** hop, então um chamador não consegue
-inventar um endereço para continuar tentando nem gastar as tentativas de outra
-pessoa. Quando o hub vê um único endereço para todos, todos dividem essas
+/64 no IPv6). Quando o hub vê um único endereço para todos, todos dividem essas
 tentativas, e qualquer um pode bloquear os outros enquanto continuar tentando.
 Isso acontece atrás de um proxy sem `TRUST_PROXY=true`, atrás de um proxy que não
 define `X-Forwarded-For` e em um container cuja rede reescreve o endereço de
-origem (Docker Desktop e Docker rootless). Com dois proxies em sequência, o
-último hop é o proxy externo; faça o interno substituir o `X-Forwarded-For` pelo
-endereço do cliente.
+origem (Docker Desktop e Docker rootless).
 
 > **Só habilite isso atrás de um proxy que de fato define esses headers.** Com
 > exposição direta à internet, ou atrás de algo que repassa o `X-Forwarded-For`
 > do chamador sem acrescentar nada, um header confiável permite que qualquer
 > cliente forje seu IP — burlando o rate limiting e passando pelo guard de
 > superfície local.
+
+#### Quando há um CDN na frente do proxy
+
+Nesse caso a última entrada é o endereço do servidor do CDN, então todos que passam pelo
+mesmo servidor dividem os limites dele. Diga ao seu proxy quais endereços são do CDN, e
+ele repassa o do cliente. Liste só as faixas que o CDN publica: quem se conecta de uma
+faixa confiável escolhe o endereço que o hub vê.
+
+No nginx, o `$proxy_add_x_forwarded_for` já acrescenta o endereço corrigido:
+
+```nginx
+# No bloco server, uma linha por faixa do CDN.
+set_real_ip_from 203.0.113.0/24;
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+```
+
+No Caddy, só o `trusted_proxies` ainda deixa o endereço do CDN no fim da lista, então
+substitua também o header:
+
+```caddyfile
+{
+    servers {
+        trusted_proxies static 203.0.113.0/24
+        trusted_proxies_strict
+    }
+}
+
+chat.example.com {
+    reverse_proxy 127.0.0.1:3001 {
+        header_up X-Forwarded-For {client_ip}
+    }
+}
+```
+
+O mesmo vale para dois proxies seus em sequência: o interno, que fala com o hub, precisa do
+endereço do externo.
 
 #### Quando o proxy não define header encaminhado
 

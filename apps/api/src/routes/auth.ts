@@ -11,7 +11,7 @@ import { AUTH_BASE_PATH, AUTH_CLIENT_IP_HEADER, getAuth, isSignUpOpen } from '..
 import { getDb } from '../db/database';
 import { withFullDurability } from '../db/durability';
 import type { Database } from '../db/types';
-import { resolveGuardClientIp } from '../lib/client-ip';
+import { resolveClientIp } from '../lib/client-ip';
 import { getConfig } from '../lib/config';
 import { createKeyedLock } from '../lib/keyed-lock';
 import { createDiagnosticLogger } from '../lib/logger';
@@ -111,7 +111,7 @@ export async function handleAuthRequest(
  * or could use up the attempts of somebody else's.
  */
 function stampClientAddress(request: Request, peerIp: string | undefined): void {
-  const address = resolveGuardClientIp(request.headers, peerIp, getConfig().security);
+  const address = resolveClientIp(request.headers, peerIp, getConfig().security);
   request.headers.set(AUTH_CLIENT_IP_HEADER, address);
 }
 

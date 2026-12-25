@@ -23,9 +23,9 @@ import {
 } from '@mangostudio/shared/runtime-contract';
 import { Elysia } from 'elysia';
 
+import { resolveClientIp } from '../../../lib/client-ip';
 import { getConfig, getVersion } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
-import { extractClientIp } from '../../../plugins/rate-limit';
 import { RATE_LIMIT_BUCKETS } from '../../../plugins/rate-limit-policy';
 import { RateLimitStore } from '../../../plugins/rate-limit-store';
 import {
@@ -134,10 +134,10 @@ export function createRuntimeSocketRoutes(dependencies: RuntimeSocketRouteDepend
 
   /** False once this address has opened more upgrades than its window allows. */
   function admitUpgrade(request: Request, server: RuntimeUpgradeServer | null): boolean {
-    const clientIp = extractClientIp(
+    const clientIp = resolveClientIp(
       request.headers,
       server?.requestIP(request)?.address,
-      getConfig().security.trustProxy
+      getConfig().security
     );
     // Same rule the limiter applies: a caller it cannot identify is a caller it
     // cannot fairly limit.

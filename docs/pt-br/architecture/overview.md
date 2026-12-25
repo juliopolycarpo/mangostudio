@@ -177,8 +177,8 @@ verificado do Better Auth (`rate-limit-client-id.ts`). O limiter e o
 IP, então girar valores inválidos de `x-api-key` não gera contadores novos.
 Requests bloqueados retornam `429` como `ApiErrorResponse`
 (`code: RATE_LIMITED`) com header `Retry-After`. Os contadores expirados são
-limpos sob demanda. Headers de proxy só afetam o id do cliente quando
-`trustProxy` está habilitado explicitamente atrás de um proxy confiável.
+limpos sob demanda. Com `trustProxy` habilitado, o IP do chamador é a última entrada do
+`X-Forwarded-For`, a que o proxy escreveu (`lib/client-ip.ts`).
 
 ### Validação
 
