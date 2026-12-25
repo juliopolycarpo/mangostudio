@@ -117,6 +117,14 @@ describe('auth routes', () => {
     expect(lockup.querySelector('img')).toHaveAttribute('alt', '');
   });
 
+  it('names the command that sets a new password, before anything has failed', () => {
+    render(<LoginPage />);
+
+    expect(screen.getByText(en.auth.forgotPassword, { exact: false })).toHaveTextContent(
+      'mangostudio reset-password'
+    );
+  });
+
   it('leaves the password field empty-looking: no placeholder dressed as a value', () => {
     render(<LoginPage />);
 

@@ -21,6 +21,7 @@ export const messages = {
     signupClosed: 'Este hub não está aceitando novas contas.',
     signupClosedHint:
       'Se você precisa de uma, peça a quem administra este hub para definir ALLOW_SIGN_UP=true e reiniciá-lo.',
+    forgotPassword: 'Esqueceu a senha? Rode isto em um terminal no computador do hub:',
     hubUnreachable:
       'Não foi possível acessar o MangoStudio. Confira se ele está em execução e tente de novo.',
     logoutButton: 'Sair',

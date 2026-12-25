@@ -6,3 +6,42 @@ export const SignUpStatusSchema = Type.Object({
   open: Type.Boolean(),
 });
 export type SignUpStatus = Static<typeof SignUpStatusSchema>;
+
+/** Password length the hub accepts, wherever a password is set. */
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 128;
+
+/** Whether the hub accepts a password of this length. Counts UTF-16 units, as Better Auth does. */
+export function isPasswordLengthValid(password: string): boolean {
+  return password.length >= PASSWORD_MIN_LENGTH && password.length <= PASSWORD_MAX_LENGTH;
+}
+
+/** An account as `GET /api/control/accounts` names it to the CLI. */
+export const HubAccountSchema = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  email: Type.String(),
+});
+export type HubAccount = Static<typeof HubAccountSchema>;
+
+export const HubAccountListSchema = Type.Object({ accounts: Type.Array(HubAccountSchema) });
+export type HubAccountList = Static<typeof HubAccountListSchema>;
+
+/** Body of `POST /api/control/reset-password`, which only the CLI on the hub's machine can send. */
+export const HubPasswordResetBodySchema = Type.Object(
+  {
+    userId: Type.String({ minLength: 1 }),
+    // The hub checks the length itself, so a refusal never echoes the value.
+    password: Type.String(),
+  },
+  { additionalProperties: false }
+);
+export type HubPasswordResetBody = Static<typeof HubPasswordResetBodySchema>;
+
+export const HubPasswordResetResponseSchema = Type.Object({
+  /** Sessions the reset ended. */
+  endedSessions: Type.Integer({ minimum: 0 }),
+  /** API keys of the account, which a password reset leaves working. */
+  apiKeys: Type.Integer({ minimum: 0 }),
+});
+export type HubPasswordResetResponse = Static<typeof HubPasswordResetResponseSchema>;

@@ -39,6 +39,7 @@ commands introduced after that stable release.
 | `stop`                                                                                                                | Gracefully stop the running server (SIGTERM; a loopback shutdown request on Windows).                    |
 | `restart`                                                                                                             | Restart the running server the way it was started.                                                       |
 | `killserver [--force]`                                                                                                | Force-kill the running server (SIGKILL). `--force` skips the check that the recorded PID is MangoStudio. |
+| `reset-password [<email>]`                                                                                            | Set a new password for an account and end its sessions, with the hub running or stopped.                 |
 | `service <action> [host\|port\|host:port] [--json]`                                                                   | Keep the server running across logout and reboot.                                                        |
 | `logs [-f] [-n <count>]`                                                                                              | Print the tail of the server log; `-f` follows it.                                                       |
 | `open`                                                                                                                | Open the running server in the default browser.                                                          |
@@ -221,6 +222,34 @@ mangostudio service restart
   message names its PID.
 - **Nothing running** — the installed unit is started. With no unit installed,
   the error names `mangostudio serve -d` and `mangostudio service install`.
+
+### reset-password
+
+For an account whose password is lost. Being able to run the command on the hub's machine,
+as the user that runs the hub, is the proof; it does not ask for the old password.
+
+```bash
+mangostudio reset-password                    # the only account
+mangostudio reset-password me@example.com     # one of several
+pass show hub | mangostudio reset-password    # from a password manager
+docker exec -it <container> mangostudio reset-password
+```
+
+It asks for the new password twice without showing it. When stdin is not a terminal it reads
+one line of UTF-8 from it instead. The password is never an argument, because arguments show
+in the shell's history and the process list. It has 8 to 128 characters.
+
+With several accounts and no email, it lists them and exits with `1`.
+
+Every session of the account ends, so each browser has to sign in again. API keys keep
+working, and the command says how many there are. An account that has no password record,
+such as one in a hub restored from a [backup](../operations/backup.md), gets one.
+
+With the hub running, the command asks it to make the change over loopback, with the control
+token from the [state file](#single-instance), and the hub closes the account's open
+connections at once. A hub that cannot be asked (it listens on one non-loopback address, or is
+older than this command) is left alone: the command says to stop it and run again. With the hub
+stopped, the command writes the database itself, under the lock that a starting hub takes.
 
 ### logs
 

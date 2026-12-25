@@ -70,6 +70,11 @@ export interface KillServerArgs {
   force: boolean;
 }
 
+export interface ResetPasswordArgs {
+  /** The account to change; omitted means the sole one. */
+  email?: string;
+}
+
 export interface StatusArgs {
   /** Emit the shared hub status document instead of plain text. */
   json: boolean;
@@ -243,6 +248,23 @@ export function parseStatusArgs(rest: string[]): StatusArgs {
 /** Parse `killserver` args: optional --force. // Usage: parseKillServerArgs(['--force']) */
 export function parseKillServerArgs(rest: string[]): KillServerArgs {
   return parseBooleanFlags(rest, 'killserver', { '--force': 'force' });
+}
+
+/**
+ * Parse `reset-password` args: an optional email. The password is never one: an argument
+ * shows in the shell's history and the process list.
+ * // Usage: parseResetPasswordArgs(['me@example.com'])
+ */
+export function parseResetPasswordArgs(rest: string[]): ResetPasswordArgs {
+  const [email, ...extra] = rest;
+  const option = rest.find((arg) => arg.startsWith('-'));
+  // Names neither argument: one of them may be a password.
+  if (option !== undefined || extra.length > 0) {
+    throw new CliError(
+      'reset-password takes only an email. It asks for the new password, or reads it from stdin.'
+    );
+  }
+  return email === undefined ? {} : { email };
 }
 
 /** Parse `service` args: an action, an install target, --json. // Usage: parseServiceArgs(['install', 'lan:3000']) */

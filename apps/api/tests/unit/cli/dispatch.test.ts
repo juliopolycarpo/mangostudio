@@ -289,6 +289,7 @@ function recordingCommandModules() {
     library: load('library', { runLibrary: async('runLibrary') }),
     logs: load('logs', { runLogs: async('runLogs') }),
     open: load('open', { runOpen: async('runOpen') }),
+    resetPassword: load('resetPassword', { runResetPassword: async('runResetPassword') }),
     restart: load('restart', { runRestart: async('runRestart') }),
     serve: load('serve', { runServe: async('runServe') }),
     serveInternal: load('serveInternal', { runServeInternal: async('runServeInternal') }),
@@ -337,6 +338,11 @@ const ROUTES: readonly RouteCase[] = [
     call: { handler: 'runStatus', args: parseStatusArgs(['--json']) },
   },
   { argv: ['stop'], module: 'stop', call: { handler: 'runStop', args: undefined } },
+  {
+    argv: ['reset-password', 'ada@example.test'],
+    module: 'resetPassword',
+    call: { handler: 'runResetPassword', args: { email: 'ada@example.test' } },
+  },
   { argv: ['restart'], module: 'restart', call: { handler: 'runRestart', args: undefined } },
   {
     argv: ['killserver'],
@@ -446,6 +452,7 @@ describe('dispatch loads only the selected command', () => {
       library: ['runLibrary'],
       logs: ['runLogs'],
       open: ['runOpen'],
+      resetPassword: ['runResetPassword'],
       restart: ['runRestart'],
       serve: ['runServe'],
       serveInternal: ['runServeInternal'],
