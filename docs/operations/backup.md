@@ -23,9 +23,9 @@ archive cannot hold does not stop it. The capture leaves out symlinks, hard link
 names that some systems cannot store, and the second of two names that differ only in case. It
 prints them with the reason, up to 20, and lists all of them under `skipped` in `manifest.json`.
 Everything inside a folder on that list is missing too. All configured roots must be disjoint, including
-checkpoints when omitted. The output must be outside those roots and on a filesystem
-that supports hard links. Capture refuses existing destinations and paths reserved for
-configuration or secrets before staging, even when those managed files are absent.
+checkpoints when omitted. The output must be outside those roots.
+Capture refuses existing destinations and paths reserved for configuration or secrets before
+staging, even when those managed files are absent.
 Fix dangling symlinks along configured paths before capturing. Use explicit directory
 paths without `..` components. Collapsing `..` after an
 intermediate symlink can select a different directory from the one the application reads.
@@ -129,8 +129,11 @@ jq -r '.files[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c --quiet
 No output means that every file matches.
 
 The archive is flushed and published through an exclusive atomic hard link, so success
-never names a partly written file. Failures and cancellation before publication leave no
-output. Once the link succeeds, cancellation leaves the complete archive in place and
+never names a partly written file. On a filesystem without hard links, such as exFAT and some
+network shares, capture creates an empty file with the archive's name and then renames the
+archive over it. Neither way replaces an existing file, but a crash between those two steps can
+leave the empty file, which you can delete. Failures and cancellation before publication leave no
+output. Once the archive has its name, cancellation leaves the complete archive in place and
 any cleanup failure is reported as a warning. A crash or cleanup failure can leave private
 `.mango-backup-*` staging. Remove it after confirming the process stopped. A crash after
 publication can leave a complete archive without a success message. Verify its manifest

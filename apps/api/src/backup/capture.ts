@@ -8,6 +8,7 @@ import {
   opendir,
   readdir,
   realpath,
+  rename,
   rm,
   stat,
   writeFile,
@@ -312,6 +313,29 @@ async function stageDatabase(
   }
   await rm(rawPath);
   return redactedPath;
+}
+
+/**
+ * Gives the finished archive its name, and never replaces a file that has it. Staging is in the
+ * same directory, so both names are on one filesystem.
+ *
+ * exFAT and some network shares have no hard links, and each system reports that with another
+ * code. There, an exclusive create takes the name and a rename replaces that empty file.
+ */
+async function publishArchive(archivePath: string, output: string): Promise<void> {
+  try {
+    await link(archivePath, output);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+  }
+  await (await open(output, 'wx', 0o600)).close();
+  try {
+    await rename(archivePath, output);
+  } catch (error) {
+    await rm(output, { force: true });
+    throw error;
+  }
 }
 
 function encodeManifest(manifest: BackupManifest): Uint8Array {
@@ -639,10 +663,9 @@ export async function captureBackup(
       if ((error as NodeJS.ErrnoException).code !== 'ENOSPC') throw error;
       throw refusal(basename(output), 'the disk is full.', FREE_SPACE);
     }
-    // Same-directory staging guarantees the same filesystem. Once the
-    // exclusive link succeeds, the archive is complete and belongs to its caller.
+    // Once this succeeds, the archive is complete and belongs to its caller.
     check(options.signal);
-    await link(archivePath, output);
+    await publishArchive(archivePath, output);
     published = true;
     return manifest;
   } finally {
