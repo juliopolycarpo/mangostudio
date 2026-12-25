@@ -8,6 +8,7 @@ import { getConfig } from '../../../../src/lib/config';
 import { readTomlStringSections } from '../../../../src/lib/toml';
 import { addConnector } from '../../../../src/modules/connectors/application/add-connector';
 import { listConnectors } from '../../../../src/modules/connectors/application/list-connectors';
+import { removeConnector } from '../../../../src/modules/connectors/application/remove-connector';
 import { makeOpenAISuccessFetch, withFetch } from '../../../support/connectors';
 import { insertTestUser } from '../../../support/factories';
 
@@ -81,6 +82,41 @@ describe('config-file connector ownership', () => {
       expect(rows).toEqual([{ userId: owner.id }]);
     }
   );
+
+  it.each(['sk-test-51Hq', 'sk-fake-key-1234', 'gw-demo-7f3a'])(
+    'keeps a connector whose accepted key looks like an example (%s)',
+    async (apiKey) => {
+      const owner = await insertTestUser();
+      const otherUser = await insertTestUser();
+
+      const { id } = await withFetch(makeOpenAISuccessFetch(globalThis.fetch), () =>
+        addOwnedKey(owner.id, apiKey)
+      );
+      const listed = async (userId: string) =>
+        (await listConnectors(userId)).connectors.filter(({ name }) => name === CONNECTOR_NAME);
+
+      expect((await listed(owner.id)).map((connector) => connector.id)).toEqual([id]);
+      expect(await listed(otherUser.id)).toEqual([]);
+
+      await removeConnector(owner.id, id);
+      expect(storedKey()).toBeUndefined();
+    }
+  );
+
+  it('takes back a name whose connector an earlier hub dropped for its key', async () => {
+    const owner = await insertTestUser();
+    writeFileSync(
+      getConfig().configFilePath,
+      `[openai_api_keys]\n${CONNECTOR_NAME} = "sk-test-51Hq"\n[openai_api_keys_private]\n${CONNECTOR_NAME} = "gone"\n`
+    );
+
+    const { id } = await withFetch(makeOpenAISuccessFetch(globalThis.fetch), () =>
+      addOwnedKey(owner.id, 'sk-test-51Hq')
+    );
+    await removeConnector(owner.id, id);
+
+    expect(storedKey()).toBeUndefined();
+  });
 
   it('accepts one of two adds that arrive together', async () => {
     const first = await insertTestUser();
