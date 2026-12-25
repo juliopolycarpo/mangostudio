@@ -384,6 +384,39 @@ describe('mcp server routes', () => {
     });
   });
 
+  it('ends the session of a disabled server once its test is done', async () => {
+    const app = authedApp();
+    const created = await app.handle(
+      jsonRequest(
+        '/mcp/servers',
+        'POST',
+        stdioBody('echo-disabled', {
+          command: process.execPath,
+          args: [FIXTURE_PATH],
+          env: {},
+          enabled: false,
+        })
+      )
+    );
+    const { id } = (await created.json()) as McpServer;
+    const statusInList = async () => {
+      const list = await app.handle(jsonRequest('/mcp/servers', 'GET'));
+      return ((await list.json()) as McpServerListResponse).servers[0]?.status;
+    };
+
+    const probe = await app.handle(jsonRequest(`/mcp/servers/${id}/test`, 'POST'));
+    expect((await probe.json()) as TestMcpServerResponse).toMatchObject({ ok: true });
+    expect(await statusInList()).toBe('disconnected');
+
+    // Two lists opened together share the session, so neither may close it on the other.
+    const reads = await Promise.all([
+      app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET')),
+      app.handle(jsonRequest(`/mcp/servers/${id}/tools`, 'GET')),
+    ]);
+    expect(reads.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await statusInList()).toBe('disconnected');
+  });
+
   it('reports unresponsive servers through the probe body and 502 on tools', async () => {
     const endpoint = await startSilentMcpHttpEndpoint();
     try {

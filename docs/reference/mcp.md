@@ -125,6 +125,12 @@ header **names** (`headerNames`). Stdio servers use `env` for non-secret variabl
 `secretEnv` for write-only values; responses expose only `secretEnvNames`. At spawn time the
 two maps are merged, with secret values winning on a duplicate key.
 
+A server has two secret-store entries, `mcp-headers:<id>` and `mcp-headers:<id>:spare` (`mcp-env` for
+stdio), and `mcp_servers.secretSlot` names the one in use. An edit writes new values to the unused
+entry, then the row, then removes the old entry. The address and its credential therefore change in
+one row write: if the store refuses the values, the save answers 503 `SECRET_NOT_STORED` and nothing
+changed, and a hub that dies between the steps starts with the old pair or the new one.
+
 The spawned child does **not** inherit the runtime process environment wholesale. Only a small
 allowlist (`PATH`, `HOME`, `TERM`, … — see `child_env` in `crates/mangostudio-runtime-cold/src/mcp/stdio.rs`) plus
 the managed public and secret environment maps is forwarded, so connector API keys and the
@@ -281,7 +287,8 @@ command runs there, with that machine's access, and any stored credentials are d
 
 - **A server's tools don't appear.** Confirm the server is enabled and that the agent's
   allowlist admits its tools (`*`, `mcp__<slug>__*`, or the exact name). Use the **Test** action
-  on the settings page to probe the connection and list tools without running a turn.
+  on the settings page to probe the connection and list tools without running a turn. A disabled
+  server can be tested too; its session ends with the test.
 - **`status: error` after Test.** The `statusError` detail carries the connection or handshake
   failure (bad command, unreachable URL, rejected headers).
 - **stdio server can't find a binary or config.** The child env is allowlisted; pass public

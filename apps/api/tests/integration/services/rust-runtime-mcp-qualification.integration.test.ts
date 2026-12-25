@@ -370,6 +370,7 @@ describe('Real Rust runtime MCP qualification', () => {
         env: {},
         url,
         timeoutMs: 15_000,
+        secretSlot: 'primary' as const,
         environmentId: ENVIRONMENT,
       };
     }

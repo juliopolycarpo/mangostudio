@@ -1229,6 +1229,8 @@ export const messages = {
       deleteSuccess: 'Servidor excluído',
       failedToAdd: 'Falha ao adicionar servidor',
       failedToUpdate: 'Falha ao atualizar servidor',
+      secretNotStored:
+        'Nada foi salvo, porque o hub não conseguiu guardar os valores secretos. Verifique o chaveiro ou o gerenciador de credenciais na máquina do hub e salve de novo.',
       failedToDelete: 'Falha ao excluir servidor',
       transportLabel: 'Transporte',
       transports: {

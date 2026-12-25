@@ -34,6 +34,7 @@ function httpConfig(url: string): McpServerRuntimeConfig {
     env: {},
     url,
     timeoutMs: 5_000,
+    secretSlot: 'primary',
     environmentId: LOCAL_ENVIRONMENT_ID,
   };
 }

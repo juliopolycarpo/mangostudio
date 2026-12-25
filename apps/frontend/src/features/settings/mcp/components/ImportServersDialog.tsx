@@ -25,6 +25,7 @@ import { formatMessage } from '@/lib/i18n-format';
 import { cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { useApplyPortableMcpImport, usePreviewPortableMcpImport } from '../hooks/use-mcp-servers';
+import { mcpSaveErrorMessage } from '../lib/save-error';
 
 interface ImportServersDialogProps {
   onClose: () => void;
@@ -154,7 +155,7 @@ export function ImportServersDialog({ onClose }: ImportServersDialogProps) {
       {
         onSuccess: (summary) => setStep({ kind: 'summary', summary }),
         onError: (error) =>
-          setSubmitError(resolveApiErrorMessage(error, s.portability.applyFailed)),
+          setSubmitError(mcpSaveErrorMessage(error, s, s.portability.applyFailed)),
       }
     );
   };

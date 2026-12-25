@@ -55,6 +55,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'https://mangostudio.dev/problems/connector-key-not-removed',
     'Connector key not removed',
   ],
+  ['SECRET_NOT_STORED', 'https://mangostudio.dev/problems/secret-not-stored', 'Secret not stored'],
   [
     'ENVIRONMENT_UNAVAILABLE',
     'https://mangostudio.dev/problems/environment-unavailable',

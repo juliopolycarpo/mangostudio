@@ -116,7 +116,10 @@ export async function removeAccountSecrets(
     .execute();
   const unreachable: string[] = [];
   for (const { id, name } of servers) {
-    for (const descriptor of [mcpHeaderSecrets.descriptor(id), mcpEnvSecrets.descriptor(id)]) {
+    for (const descriptor of [
+      ...mcpHeaderSecrets.descriptors(id),
+      ...mcpEnvSecrets.descriptors(id),
+    ]) {
       if (keychain) await forget(`MCP server "${name}"`, descriptor);
       else unreachable.push(descriptor.name);
     }

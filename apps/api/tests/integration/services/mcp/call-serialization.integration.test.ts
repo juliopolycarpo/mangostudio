@@ -80,6 +80,7 @@ async function connectHandle(serverId: string, server: Server): Promise<McpClien
       env: {},
       url: null,
       timeoutMs: null,
+      secretSlot: 'primary',
       environmentId: LOCAL_ENVIRONMENT_ID,
     },
     { userId: 'serialization-user' }

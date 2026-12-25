@@ -314,7 +314,7 @@ async function createAccount(label: string) {
   await keychain.setSecret(runtimeTokenDescriptor(user.id, environmentId), 'token');
 
   const serverId = await addMcpServer(user.id, environmentId);
-  await mcpEnvSecrets.persist(serverId, { TOKEN: label }, keychain);
+  await mcpEnvSecrets.persist({ id: serverId, secretSlot: 'primary' }, { TOKEN: label }, keychain);
 
   const connector = await insertTestConnector(user.id, {
     source: 'bun-secrets',
@@ -553,7 +553,11 @@ describe('a deletion that does not get through', () => {
   it('deletes on a hub without a keychain, and removes possible secrets once one answers', async () => {
     const user = await createPlainAccount();
     const serverId = await addMcpServer(user.userId, 'local');
-    await mcpEnvSecrets.persist(serverId, { TOKEN: 'mcp-secret' }, keychain);
+    await mcpEnvSecrets.persist(
+      { id: serverId, secretSlot: 'primary' },
+      { TOKEN: 'mcp-secret' },
+      keychain
+    );
     const machineId = await addDirectUrlMachine(user.userId, 'server');
     await keychain.setSecret(runtimeTokenDescriptor(user.userId, machineId), 'token');
     keychain.silent = true;
