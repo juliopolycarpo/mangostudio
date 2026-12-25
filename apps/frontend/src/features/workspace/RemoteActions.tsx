@@ -13,8 +13,10 @@ import { ICON_SM } from '@/lib/icon-sizes';
 import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { DialogCodeBlock } from './components/DialogBlocks';
+import { gitMessages } from './git-i18n';
 import { readGitPanelPrefs } from './git-panel-prefs';
 import { useGitFetch, useGitPull, useGitPush } from './hooks/use-git-state';
+import { needsPush } from './needs-push';
 import { remoteFailureGuidance } from './remote-failure-guidance';
 import { shortHash } from './short-hash';
 
@@ -46,9 +48,10 @@ export function RemoteActions({
   readonly failure: unknown;
   readonly onFailureChange: (failure: unknown) => void;
 }) {
-  const { t } = useI18n();
+  const { t } = useI18n(gitMessages);
   const { toast } = useToast();
   const labels = t.git.remote;
+  const targetLabels = t.git.pushTarget;
   // The remote commit the open force push dialog shows.
   const [forcePushTip, setForcePushTip] = useState<string | null>(null);
   const fetchMutation = useGitFetch(chatId);
@@ -59,26 +62,23 @@ export function RemoteActions({
   const guidance = remoteFailureGuidance(failure, labels);
   // The leased force push is a recovery path, never a default affordance: it
   // only exists once a real push has been rejected as diverged.
-  const replaceableTip = branch.upstream ? replaceableRemoteTip(failure) : undefined;
+  const replaceableTip = replaceableRemoteTip(failure);
 
   const run = async (operation: 'fetch' | 'pull' | 'push') => {
     try {
+      let done: string;
       if (operation === 'fetch') {
         await fetchMutation.mutateAsync({ prune: readGitPanelPrefs().pruneOnFetch });
+        done = labels.fetched;
       } else if (operation === 'pull') {
         await pullMutation.mutateAsync({});
+        done = labels.pulled;
       } else {
-        await pushMutation.mutateAsync({});
+        const { pushedTo } = await pushMutation.mutateAsync({});
+        done = pushedTo ? formatMessage(targetLabels.pushed, { remote: pushedTo }) : labels.pushed;
       }
       onFailureChange(null);
-      toast(
-        operation === 'fetch'
-          ? labels.fetched
-          : operation === 'pull'
-            ? labels.pulled
-            : labels.pushed,
-        'success'
-      );
+      toast(done, 'success');
     } catch (error) {
       onFailureChange(error);
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
@@ -87,10 +87,15 @@ export function RemoteActions({
 
   const forcePush = async (tip: string) => {
     try {
-      await pushMutation.mutateAsync({ force: tip });
+      const { pushedTo } = await pushMutation.mutateAsync({ force: tip });
       onFailureChange(null);
       setForcePushTip(null);
-      toast(labels.forcePushed, 'success');
+      toast(
+        pushedTo
+          ? formatMessage(targetLabels.forcePushed, { remote: pushedTo })
+          : labels.forcePushed,
+        'success'
+      );
     } catch (error) {
       onFailureChange(error);
       if (error instanceof ApiError && error.code === ERROR_CODES.REMOTE_CHANGED) {
@@ -102,9 +107,18 @@ export function RemoteActions({
     }
   };
 
-  const pushLabel = branch.upstream
-    ? formatMessage(labels.push, { count: String(branch.ahead) })
-    : labels.publish;
+  const { pushTarget } = branch;
+  // Zero as well: a target without a record of the branch has no number to show.
+  const pushCount = (pushTarget ? pushTarget.unpushed : branch.ahead) || undefined;
+  const pushLabel = () => {
+    const count = String(pushCount);
+    if (pushTarget) {
+      const template = pushCount ? targetLabels.pushCount : targetLabels.push;
+      return formatMessage(template, { count, remote: pushTarget.remote });
+    }
+    if (pushCount) return formatMessage(labels.push, { count });
+    return branch.upstreamGone ? targetLabels.publishAgain : labels.publish;
+  };
   const pullLabel = formatMessage(labels.pull, { count: String(branch.behind) });
 
   return (
@@ -130,10 +144,10 @@ export function RemoteActions({
           A branch with no upstream reports ahead: 0, so it needs its own entry
           point — otherwise a freshly created branch could never be published.
         */}
-        {branch.name !== null && (branch.ahead > 0 || !branch.upstream) ? (
+        {needsPush(branch) ? (
           <RemoteButton
-            label={pushLabel}
-            badge={branch.upstream ? branch.ahead : undefined}
+            label={pushLabel()}
+            badge={pushCount}
             highlight
             disabled={pending}
             onClick={() => void run('push')}

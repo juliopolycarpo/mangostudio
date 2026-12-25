@@ -1167,7 +1167,6 @@ describe('GitPanel', () => {
   it('pushes after a successful commit and stops when the commit fails', async () => {
     const user = userEvent.setup();
     hooks.commit.mockResolvedValue({ hash: 'abcdef1234567890', subject: 'Ship' });
-    hooks.gitPush.mockResolvedValue(undefined);
     hooks.data = repoState({
       status: {
         branch: { name: 'main', upstream: 'origin/main', ahead: 0, behind: 0 },

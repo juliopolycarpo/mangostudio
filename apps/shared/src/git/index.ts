@@ -69,6 +69,8 @@ export {
   GitHistoryResponseSchema,
   type GitPushBody,
   GitPushBodySchema,
+  type GitPushResponse,
+  GitPushResponseSchema,
   type GitRemoteBody,
   GitRemoteBodySchema,
   type GitRemoteBranch,

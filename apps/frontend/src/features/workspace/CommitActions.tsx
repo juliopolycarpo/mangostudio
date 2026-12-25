@@ -149,8 +149,9 @@ export function useCommitActions({
       }
     }
 
+    let pushedTo: string | undefined;
     try {
-      await pushMutation.mutateAsync({});
+      ({ pushedTo } = await pushMutation.mutateAsync({}));
     } catch (error) {
       reportRemoteFailure(labels.pushFailed, error);
       return;
@@ -158,8 +159,14 @@ export function useCommitActions({
     // The banner describes a remote operation that failed; a push that just
     // succeeded retires it, exactly as the branch-row buttons do.
     onRemoteFailure(null);
-    const success = action === 'commit-and-sync' ? labels.synced : labels.pushed;
-    toast(formatMessage(success, { hash: committed }), 'success');
+    const synced = action === 'commit-and-sync';
+    if (pushedTo) {
+      const { committedAndPushed, committedAndSynced } = t.git.pushTarget;
+      const success = synced ? committedAndSynced : committedAndPushed;
+      toast(formatMessage(success, { hash: committed, remote: pushedTo }), 'success');
+      return;
+    }
+    toast(formatMessage(synced ? labels.synced : labels.pushed, { hash: committed }), 'success');
   };
 
   return {
@@ -260,7 +267,7 @@ export function CommitActions({
                 {labels.commitAndPush}
               </MenuItem>
               <MenuItem
-                disabled={!canCommit || !branch.upstream}
+                disabled={!canCommit || !branch.upstream || branch.upstreamGone}
                 onSelect={() => select('commit-and-sync')}
               >
                 {labels.commitAndSync}

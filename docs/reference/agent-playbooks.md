@@ -708,6 +708,10 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
 - `/push` takes `GitPushBodySchema`, whose `force` is the remote commit the user agreed to
   replace, reported by the refused push. It becomes `--force-with-lease=<ref>:<commit>`; a
   plain `--force` is not expressible on the wire and is never constructed.
+- `application/git-push-target.ts` decides where a push goes: where Git's own settings send it
+  (`branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, which may be a URL).
+  Only a branch that tracks nothing gets `--set-upstream`. `status.branch.pushTarget` and
+  `pushedTo` in the push response name the remote when it is not the obvious one.
 
 ### Frontend panel
 

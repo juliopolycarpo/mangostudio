@@ -10,6 +10,7 @@ import {
   type GitHeadMessageResponse,
   type GitHistoryResponse,
   type GitPushBody,
+  type GitPushResponse,
   type GitRepoState,
   type GitSummary,
   type GitWorktreeListResponse,
@@ -718,18 +719,12 @@ export function useGitDiff(chatId: string, input: GitDiffInput | null) {
 
 interface RemoteMutationInput {
   prune?: boolean;
-  force?: GitPushBody['force'];
 }
 
-function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull' | 'push') {
+function useRemoteMutation(chatId: string, operation: 'fetch' | 'pull') {
   return useGitWrite(chatId, operation, async (input: RemoteMutationInput = {}) => {
     const endpoint = client.api.git[operation];
-    const body =
-      operation === 'fetch'
-        ? { chatId, prune: input.prune }
-        : operation === 'push'
-          ? { chatId, ...(input.force ? { force: input.force } : {}) }
-          : { chatId };
+    const body = operation === 'fetch' ? { chatId, prune: input.prune } : { chatId };
     return unwrapApi(endpoint.post(body));
   });
 }
@@ -743,7 +738,12 @@ export function useGitPull(chatId: string) {
 }
 
 export function useGitPush(chatId: string) {
-  return useRemoteMutation(chatId, 'push');
+  return useGitWrite(
+    chatId,
+    'push',
+    ({ force }: Pick<GitPushBody, 'force'> = {}): Promise<GitPushResponse> =>
+      unwrapApi(client.api.git.push.post({ chatId, ...(force && { force }) }))
+  );
 }
 
 /**

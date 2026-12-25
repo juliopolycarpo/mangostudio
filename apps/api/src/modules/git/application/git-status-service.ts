@@ -7,6 +7,7 @@ import {
   isGitAvailable,
   runGit,
 } from '../infrastructure/git-cli';
+import { readPushTarget } from './git-push-target';
 import { resolveRepoKey } from './git-repo-key';
 
 const NOT_A_REPOSITORY_EXIT_CODE = 128;
@@ -59,6 +60,21 @@ export async function getRepoStatus(
   return parseGitStatus(result.stdout);
 }
 
+/** Adds where a push of the checked-out branch goes, when that is not the obvious remote. */
+async function withPushTarget(
+  status: GitStatus,
+  root: string,
+  signal: AbortSignal | undefined,
+  selection: GitRuntimeSelection
+): Promise<GitStatus> {
+  if (status.branch.name === null) return status;
+  const pushTarget = await readPushTarget(
+    (args, options) => runGit(args, { ...options, cwd: root, signal, ...selection }),
+    status.branch.name
+  );
+  return pushTarget ? { ...status, branch: { ...status.branch, pushTarget } } : status;
+}
+
 /**
  * The status the Git panel shows. Conflicts all resolved to this branch's side
  * leave `git status` with nothing of the merge to list while it still waits for
@@ -70,7 +86,8 @@ export async function getWorktreeStatus(
   signal: AbortSignal | undefined,
   selection: GitRuntimeSelection
 ): Promise<GitStatus> {
-  const status = await getRepoStatus(root, signal, selection);
+  const listed = await getRepoStatus(root, signal, selection);
+  const status = await withPushTarget(listed, root, signal, selection);
   if (status.staged.length > 0 || status.conflicted.length > 0) return status;
   const mergeHead = await runGit(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], {
     cwd: root,

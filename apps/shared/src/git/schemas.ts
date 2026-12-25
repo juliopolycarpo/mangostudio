@@ -25,8 +25,22 @@ export const GitBranchInfoSchema = Type.Object({
   name: Type.Union([Type.String(), Type.Null()]),
   detachedAt: Type.Optional(Type.String()),
   upstream: Type.Optional(Type.String()),
+  /** The branch still names an upstream that this clone no longer has, so nothing counts as ahead of it. */
+  upstreamGone: Type.Optional(Type.Literal(true)),
   ahead: Type.Number({ minimum: 0 }),
   behind: Type.Number({ minimum: 0 }),
+  /**
+   * Where `git push` sends the branch, only when that is not the upstream (or, on a
+   * branch without one, not `origin`).
+   */
+  pushTarget: Type.Optional(
+    Type.Object({
+      /** The name of a remote, or its URL without the login. */
+      remote: Type.String({ minLength: 1 }),
+      /** Commits the target lacks; null when this clone has no record of the branch there. */
+      unpushed: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+    })
+  ),
 });
 
 const GitFileChangesSchema = ReadonlyArraySchema(GitFileChangeSchema);
@@ -45,22 +59,24 @@ export const GitStatusSchema = Type.Object({
   mergePending: Type.Optional(Type.Literal(true)),
 });
 
+const GitOpenRepoStateSchema = Type.Object({
+  state: Type.Literal('repo'),
+  workdir: Type.String(),
+  root: Type.String(),
+  status: GitStatusSchema,
+  /**
+   * The `repo:<key>` realtime topic's key. Absent when the hub could not
+   * resolve the repository's common directory; the panel then relies on
+   * `git:<chatId>` alone.
+   */
+  repoKey: Type.Optional(RepoKeySchema),
+});
+
 export const GitRepoStateSchema = Type.Union([
   Type.Object({ state: Type.Literal('git-unavailable') }),
   Type.Object({ state: Type.Literal('no-workdir') }),
   Type.Object({ state: Type.Literal('not-a-repo'), workdir: Type.String() }),
-  Type.Object({
-    state: Type.Literal('repo'),
-    workdir: Type.String(),
-    root: Type.String(),
-    status: GitStatusSchema,
-    /**
-     * The `repo:<key>` realtime topic's key. Absent when the hub could not
-     * resolve the repository's common directory; the panel then relies on
-     * `git:<chatId>` alone.
-     */
-    repoKey: Type.Optional(RepoKeySchema),
-  }),
+  GitOpenRepoStateSchema,
 ]);
 
 export const GitStateQuerySchema = Type.Object({
@@ -354,6 +370,12 @@ export const GitPushBodySchema = Type.Object({
   force: Type.Optional(GitFullHashSchema),
 });
 
+export const GitPushResponseSchema = Type.Object({
+  ...GitOpenRepoStateSchema.properties,
+  /** The remote that received the push, when it is one `GitBranchInfo.pushTarget` would name. */
+  pushedTo: Type.Optional(Type.String({ minLength: 1 })),
+});
+
 export const GitHeadMessageResponseSchema = Type.Object({
   hash: GitFullHashSchema,
   title: Type.String(),
@@ -483,6 +505,7 @@ export type GitDiffResponse = Static<typeof GitDiffResponseSchema>;
 export type GitFetchBody = Static<typeof GitFetchBodySchema>;
 export type GitRemoteBody = Static<typeof GitRemoteBodySchema>;
 export type GitPushBody = Static<typeof GitPushBodySchema>;
+export type GitPushResponse = Static<typeof GitPushResponseSchema>;
 export type GitHeadMessageResponse = Static<typeof GitHeadMessageResponseSchema>;
 export type GitWorktree = Static<typeof GitWorktreeSchema>;
 export type GitWorktreeListResponse = Static<typeof GitWorktreeListResponseSchema>;

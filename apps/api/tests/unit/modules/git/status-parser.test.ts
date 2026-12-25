@@ -102,6 +102,26 @@ describe('parseGitStatus', () => {
     });
   });
 
+  it('reports an upstream Git could not compare with as gone', () => {
+    const status = parseGitStatus(fixture(...branch('# branch.upstream origin/main')));
+
+    expect(status.branch).toMatchObject({ upstream: 'origin/main', upstreamGone: true });
+  });
+
+  it.each([
+    // `status.aheadBehind=false`
+    [
+      'Git was told not to count',
+      [...branch('# branch.upstream origin/main', '# branch.ab +? -?')],
+    ],
+    [
+      'the repository has no commits',
+      ['# branch.oid (initial)', '# branch.head main', '# branch.upstream origin/main'],
+    ],
+  ])('does not call the upstream gone when %s', (_case, records) => {
+    expect(parseGitStatus(fixture(...records)).branch).not.toHaveProperty('upstreamGone');
+  });
+
   it('marks an untracked-only tree as dirty', () => {
     const status = parseGitStatus(fixture(...branch('? notes with spaces.txt')));
 

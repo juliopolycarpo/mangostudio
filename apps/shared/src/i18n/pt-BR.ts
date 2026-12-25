@@ -1980,6 +1980,17 @@ export const messages = {
       pushed: 'Commit {hash} criado e enviado',
       synced: 'Commit {hash} criado e sincronizado',
     },
+    pushTarget: {
+      destination: 'O push vai para {remote}',
+      push: 'Enviar branch para {remote}',
+      pushCount: 'Enviar {count} commits para {remote}',
+      pushed: 'Branch enviada para {remote}.',
+      forcePushed: 'Branch enviada para {remote} com force-with-lease.',
+      committedAndPushed: 'Commit {hash} criado e enviado para {remote}',
+      committedAndSynced: 'Commit {hash} criado, remoto baixado e branch enviada para {remote}',
+      upstreamGone: '{upstream} não existe mais no remoto',
+      publishAgain: 'Publicar branch de novo',
+    },
     headMessage: {
       loading: 'Lendo o commit mais recente…',
       loadError: 'Não foi possível ler a mensagem do commit mais recente.',
