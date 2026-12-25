@@ -25,7 +25,6 @@ import {
   type LibraryLocationStatus,
   type LibraryResource,
   type LibraryResourceRef,
-  type LibraryScanResult,
   type PropagationBlockedReason,
   type PropagationDestination,
   type PropagationOutcome,
@@ -42,6 +41,7 @@ import {
   getLibraryLocation,
   type LocationDefinition,
 } from '@mangostudio/shared/library/host';
+import type { RuntimeLibrarySharing } from '@mangostudio/shared/runtime-contract';
 
 import { getDb } from '../../../db/database';
 import { compareText } from '../../../lib/compare-text';
@@ -59,7 +59,10 @@ import {
   acknowledgedResourceKeys,
   findUnverifiedLibraryCopy,
 } from './conflict-resolution';
-import { environmentLibraryService } from './environment-library-service';
+import {
+  type EnvironmentLibraryScan,
+  environmentLibraryService,
+} from './environment-library-service';
 import {
   enabledHomeLocationIds,
   parseRequestedEnvironments,
@@ -69,6 +72,7 @@ import {
   stateSlicesFor,
 } from './preview-request';
 import { hashLibraryState } from './preview-state';
+import { copiesReachedBy } from './shared-copies';
 
 /**
  * Everything one machine contributes: what it holds, and what its locations look
@@ -91,6 +95,8 @@ export interface EnvironmentSnapshot {
    * File-backed resources ignore it — only the directory domain moved.
    */
   readonly directoryHashDomain: number;
+  /** What the runtime says about copies that share a file. Absent from an older runtime. */
+  readonly sharing?: RuntimeLibrarySharing;
 }
 
 export interface PropagationPreviewDeps {
@@ -151,14 +157,14 @@ export async function readEnvironmentSnapshot(
 
   const scope = { userId, environmentId };
   const db = getDb();
-  let scan: LibraryScanResult;
+  let scan: EnvironmentLibraryScan;
   let locations: LibraryLocationStatus[];
   try {
     [scan, locations] = await Promise.all([
       // Same connection that supplied `directoryHashDomain` below. Discovering
       // through a second resolve can hash on a reconnected peer while this
       // snapshot still records the previous domain.
-      environmentLibraryService.discover(db, scope, { force: true, kinds, client }),
+      environmentLibraryService.discover(db, scope, { force: true, kinds, client, sharing: true }),
       environmentLibraryService.listLocations(db, scope),
     ]);
   } catch {
@@ -186,6 +192,7 @@ export async function readEnvironmentSnapshot(
     }),
     statuses: new Map(locations.map((status) => [status.id, status])),
     directoryHashDomain: client.directoryHashDomain,
+    ...(scan.sharing !== undefined && { sharing: scan.sharing }),
   };
 }
 
@@ -512,8 +519,10 @@ function buildDestination(
     );
   if (blockedReason) return { ...base, blockedReason, outcomes: [] };
 
+  const alsoChanges = copiesReachedBy('changes', snapshot, location.id, ref.slug, current);
   return {
     ...base,
+    ...(alsoChanges.length > 0 && { alsoChanges }),
     outcomes: sourceGroups.map((group) =>
       classifyOutcome(ref.kind, group, location, currentContentHash, adapters, agentAvailable)
     ),
@@ -553,6 +562,7 @@ function destinationBlockedReason(
   if (snapshot.failedLocationIds?.has(location.id)) return 'location-scan-failed';
   if (!status.writable) return 'location-unwritable';
   if (current && !current.valid) return 'invalid-destination';
+  if (current && !snapshot.sharing) return 'runtime-outdated';
   if (sourceGroups.length === 0) return 'no-source-content';
   if (
     usesDirectoryHash &&

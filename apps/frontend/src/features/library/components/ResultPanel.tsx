@@ -56,6 +56,13 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
               <span className="block break-all font-mono text-fg-muted text-micro">
                 {environmentName(applied.environmentId)} · {applied.destinationPath}
               </span>
+              {applied.alsoChanges && (
+                <span className="block break-all text-fg-muted text-xs">
+                  {formatMessage(l.result.alsoChanged, {
+                    paths: applied.alsoChanges.map(({ path }) => path).join(', '),
+                  })}
+                </span>
+              )}
               {applied.adaptation && (
                 <span className="block text-fg-muted text-xs">
                   {l.adaptation.strategy[applied.adaptation.strategy]}
@@ -126,7 +133,6 @@ export function ResultPanel({ result, backupUndo, environmentName }: ResultPanel
           backupUndo={backupUndo}
           environmentName={environmentName}
           undoLabel={l.result.undo}
-          listSkippedPaths
         />
       ))}
     </div>

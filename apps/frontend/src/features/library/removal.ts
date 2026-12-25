@@ -68,6 +68,16 @@ export function plannedRemovals(
   );
 }
 
+/** Whether a marked copy shares its file with an unmarked one. The API refuses that. */
+export function isIncompleteSelection(preview: RemovalPreview, draft: RemovalDraft): boolean {
+  return plannedRemovals(preview, draft).some(({ location: { environmentId, removesWith = [] } }) =>
+    removesWith.some(
+      ({ resourceKey, locationId }) =>
+        !draft.removing.has(removalKey(resourceKey, environmentId, locationId))
+    )
+  );
+}
+
 /**
  * Resources the current selection would leave with no copy anywhere.
  *

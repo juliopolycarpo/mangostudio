@@ -86,6 +86,9 @@ pub(crate) struct BackupEntry {
     pub written_content_hash: String,
     /// Manifest v2: the resource the entry belongs to.
     pub resource_key: Option<String>,
+    /// Set when a removal took a link: where it pointed. There is no
+    /// `backup_path` then, because the content was never touched.
+    pub link_target: Option<String>,
 }
 
 /// `BackupManifest`.
@@ -99,6 +102,10 @@ pub(crate) struct BackupManifest {
     pub environment_id: Option<String>,
     pub pinned: Option<bool>,
     pub last_copy_resource_keys: Option<Vec<String>>,
+    /// Copies outside the set that already shared a written file when it was
+    /// written, as `location/slug`. Undo spares a file that any other copy has
+    /// come to use since.
+    pub shared_with: Option<Vec<String>>,
 }
 
 impl BackupManifest {
@@ -118,6 +125,7 @@ impl BackupManifest {
             environment_id: self.environment_id.as_deref(),
             pinned: self.pinned,
             last_copy_resource_keys: self.last_copy_resource_keys.as_deref(),
+            shared_with: self.shared_with.as_deref(),
         };
         serde_json::to_string_pretty(&text).expect("strings, numbers and booleans always serialize")
     }
@@ -142,13 +150,15 @@ impl BackupManifest {
             "removal" => Some(SetOperation::Removal),
             _ => None,
         })?;
-        let last_copy_resource_keys = optional(object, "lastCopyResourceKeys", |value| {
+        let strings = |value: &Value| {
             value
                 .as_array()?
                 .iter()
                 .map(|key| key.as_str().map(str::to_string))
                 .collect()
-        })?;
+        };
+        let last_copy_resource_keys = optional(object, "lastCopyResourceKeys", strings)?;
+        let shared_with = optional(object, "sharedWith", strings)?;
         let entries = object
             .get("entries")?
             .as_array()?
@@ -164,6 +174,7 @@ impl BackupManifest {
             environment_id,
             pinned,
             last_copy_resource_keys,
+            shared_with,
         })
     }
 }
@@ -209,6 +220,8 @@ struct ManifestText<'a> {
     pinned: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_copy_resource_keys: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_with: Option<&'a [String]>,
 }
 
 /// One entry, in the member order the flow that wrote it uses: the removal
@@ -229,6 +242,8 @@ enum EntryText<'a> {
         #[serde(skip_serializing_if = "Option::is_none")]
         resource_key: Option<&'a str>,
         written_content_hash: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        link_target: Option<&'a str>,
     },
     #[serde(rename_all = "camelCase")]
     Propagation {
@@ -266,6 +281,7 @@ impl<'a> EntryText<'a> {
                 backup_path,
                 resource_key,
                 written_content_hash,
+                link_target: entry.link_target.as_deref(),
             },
             Some(SetOperation::Propagation) | None => Self::Propagation {
                 location_id,
@@ -296,6 +312,9 @@ fn entry_from_json(value: &Value) -> Option<BackupEntry> {
             value.as_str().map(str::to_string)
         })?,
         resource_key: optional(object, "resourceKey", |value| {
+            value.as_str().map(str::to_string)
+        })?,
+        link_target: optional(object, "linkTarget", |value| {
             value.as_str().map(str::to_string)
         })?,
     })
@@ -537,6 +556,24 @@ impl BackupStore {
         self.fs
             .rename(&fs_path(&stage), &fs_path(&entry.resolved_path))
             .map_err(io)
+    }
+
+    /// Puts a removed link back at a path where nothing is. Answers `false`,
+    /// and leaves nothing, when the link would lead nowhere.
+    pub(crate) fn restore_link(
+        &self,
+        entry: &BackupEntry,
+        target: &str,
+    ) -> Result<bool, StoreError> {
+        let parent = node_dirname(&self.platform, &entry.resolved_path);
+        self.fs.create_dir_all(&fs_path(&parent)).map_err(io)?;
+        let link = fs_path(&entry.resolved_path);
+        self.fs.create_link(target, &link, entry.kind).map_err(io)?;
+        let leads_somewhere = !matches!(link.try_exists(), Ok(false));
+        if !leads_somewhere {
+            self.fs.remove_all(&link).map_err(io)?;
+        }
+        Ok(leads_somewhere)
     }
 
     /// `discardBackupSet`.

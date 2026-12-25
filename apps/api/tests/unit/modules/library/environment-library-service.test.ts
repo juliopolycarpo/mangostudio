@@ -44,6 +44,7 @@ function makeManifest(
 interface HeldScan {
   /** Answers the scan with one skill named `slug`. */
   finish(slug: string): void;
+  readonly params: { readonly sharing?: boolean };
 }
 
 /**
@@ -55,9 +56,10 @@ function serviceWithHeldScans() {
   const client = {
     manifest: makeManifest('held'),
     library: {
-      scan: () => {
+      scan: (params: HeldScan['params']) => {
         const answer = Promise.withResolvers<unknown>();
         started.push({
+          params,
           finish: (slug) =>
             answer.resolve({
               entries: [
@@ -96,7 +98,10 @@ function serviceWithHeldScans() {
       await waitUntil(() => started.length > index, `scan ${index} to start`);
       return started[index] as HeldScan;
     },
-    async discoverSlugs(environmentId: string, options?: { readonly force?: boolean }) {
+    async discoverSlugs(
+      environmentId: string,
+      options?: { readonly force?: boolean; readonly sharing?: boolean }
+    ) {
       const scan = await service.discover(
         getDb(),
         { userId: 'library-held-scan-user', environmentId },
@@ -121,6 +126,21 @@ describe('library scan cache under interleaving', () => {
 
     expect(await held.discoverSlugs('box')).toEqual(['fresh']);
     expect(held.scanCount()).toBe(2);
+  });
+
+  // The report that a preview asks for also reads the switched-off locations.
+  it('does not make a plain scan wait for the one a preview started', async () => {
+    const held = serviceWithHeldScans();
+    const preview = held.discoverSlugs('box', { force: true, sharing: true });
+    const previewScan = await held.scanAt(0);
+    const page = held.discoverSlugs('box');
+    const pageScan = await held.scanAt(1);
+    pageScan.finish('page');
+    expect(await page).toEqual(['page']);
+    previewScan.finish('preview');
+    expect(await preview).toEqual(['preview']);
+
+    expect([previewScan.params.sharing, pageScan.params.sharing]).toEqual([true, undefined]);
   });
 
   it('does not cache an older scan that finishes while the forced one runs', async () => {

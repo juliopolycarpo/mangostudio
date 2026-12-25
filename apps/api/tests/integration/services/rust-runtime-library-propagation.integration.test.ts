@@ -32,7 +32,16 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import type {
@@ -964,6 +973,182 @@ describe('Rust runtime propagation — across machines', () => {
       expect(result.failed).toEqual([]);
       expect(result.backups.map((handle) => handle.environmentId).sort()).toEqual([BOX, REMOTE]);
       expect(result.backupId).toBeUndefined();
+    },
+    TIMEOUT_MS
+  );
+});
+
+describe('Rust runtime propagation — copies that are one file', () => {
+  // Creating a symlink needs a privilege on Windows; the Rust suite covers junctions.
+  const canLink = binary.available && process.platform !== 'win32';
+  const linkAt = (target: string, path: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(target, path);
+  };
+  /** What the wizard is told: each destination, why it is blocked, what else it changes. */
+  const reach = (entry: PropagationPreviewEntry) =>
+    Object.fromEntries(
+      entry.destinations.map(({ locationId, blockedReason, alsoChanges }) => [
+        locationId,
+        blockedReason ?? alsoChanges?.map((copy) => copy.locationId) ?? [],
+      ])
+    );
+
+  it.skipIf(!canLink)(
+    'updates a skill that another location links to, and says so before and after',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'mango-skills', 'new\n');
+      writeSkill(box, 'agents-skills', 'old\n');
+      linkAt('../../.agents/skills/gh', skillDir(box, 'claude-skills'));
+      const locations: LibraryLocationId[] = ['mango-skills', 'agents-skills', 'claude-skills'];
+      const taken = await previewOf('skill:gh', locations);
+
+      expect(reach(taken.entry)).toEqual({
+        'mango-skills': [],
+        'agents-skills': ['claude-skills'],
+        'claude-skills': 'invalid-destination',
+      });
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-skills'), {
+          skip: ['claude-skills'],
+        }),
+      ]);
+
+      expect(result.failed).toEqual([]);
+      expect(skillBody(box, 'claude-skills')).toBe('new\n');
+      expect(result.applied.map((row) => row.alsoChanges?.map((copy) => copy.locationId))).toEqual([
+        ['claude-skills'],
+      ]);
+      expect(result.skipped.map((row) => row.locationId)).toEqual(['mango-skills']);
+
+      expect((await undo(result.backupId)).skipped).toEqual([]);
+      expect(skillBody(box, 'claude-skills')).toBe('old\n');
+      expect(lstatSync(skillDir(box, 'claude-skills')).isSymbolicLink()).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'names a switched-off location that reads the written file',
+    async () => {
+      const { fleet: target, box } = await openBox();
+      const locations: LibraryLocationId[] = ['mango-instructions', 'claude-instructions'];
+      target.enableHomeLocations(locations);
+      writeAt(box, 'mango-instructions', 'new\n');
+      writeAt(box, 'claude-instructions', 'old\n');
+      linkAt('../.claude/CLAUDE.md', filePath(box, 'codex-instructions'));
+      const taken = await previewOf('instruction:global', locations);
+
+      const claude = taken.entry.destinations.find((row) => row.locationId === locations[1]);
+      expect(claude?.alsoChanges).toEqual([
+        {
+          resourceKey: 'instruction:global',
+          locationId: 'codex-instructions',
+          path: filePath(box, 'codex-instructions'),
+        },
+      ]);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'writes both when both are chosen, keeps the link, and undoes both',
+    async () => {
+      const { box } = await openBox();
+      writeAt(box, 'mango-instructions', 'new\n');
+      writeAt(box, 'claude-instructions', 'old\n');
+      const codex = filePath(box, 'codex-instructions');
+      linkAt('../.claude/CLAUDE.md', codex);
+      const taken = await previewOf('instruction:global', INSTRUCTION_LOCATIONS);
+
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'mango-instructions')),
+      ]);
+
+      expect(result.applied.map((row) => [row.locationId, row.alsoChanges])).toEqual([
+        ['claude-instructions', undefined],
+        ['codex-instructions', undefined],
+      ]);
+      expect(readFileSync(codex, 'utf8')).toBe('new\n');
+      expect((await undo(result.backupId)).skipped).toEqual([]);
+      expect(readFileSync(codex, 'utf8')).toBe('old\n');
+      expect(lstatSync(codex).isSymbolicLink()).toBe(true);
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'names a linked folder that a new skill also appears in',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'mango-skills', 'new\n');
+      makeDirectories(box, 'agents-skills');
+      linkAt('../.agents/skills', dirname(skillDir(box, 'claude-skills')));
+      const { entry } = await previewOf('skill:gh', ['agents-skills', 'claude-skills']);
+
+      expect(reach(entry)).toEqual({
+        'agents-skills': ['claude-skills'],
+        'claude-skills': ['agents-skills'],
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'refuses two versions for two commands that are one file',
+    async () => {
+      const { box } = await openBox();
+      const commands = (home: string) => join(box.home, home, 'commands');
+      for (const home of ['.mango', '.claude']) mkdirSync(commands(home), { recursive: true });
+      writeFileSync(join(commands('.mango'), 'deploy.md'), 'X\n');
+      writeFileSync(join(commands('.mango'), 'deploy-old.md'), 'Y\n');
+      const kept = join(commands('.claude'), 'deploy.md');
+      writeFileSync(kept, 'old\n');
+      linkAt('deploy.md', join(commands('.claude'), 'deploy-old.md'));
+      const request: PropagationPreviewRequest = {
+        resourceKeys: ['command:deploy', 'command:deploy-old'],
+        targetLocationIds: ['mango-commands', 'claude-commands'],
+        environmentIds: [BOX],
+      };
+      const taken = await previewLibraryPropagation(USER.id, request);
+      const chosen = (from: LibraryLocationId) =>
+        apply(
+          { taken, request, entry: onlyEntry(taken) },
+          taken.entries.map((entry) =>
+            adoptAll(entry, winnerFrom(entry, from), { skip: ['mango-commands'] })
+          )
+        ).catch((error: unknown) => error);
+
+      const refused = await chosen('mango-commands');
+      expect(refused).toMatchObject({ status: 422 });
+      expect(String(refused)).toContain('share files');
+      expect(readFileSync(kept, 'utf8')).toBe('old\n');
+      // Both already hold this version, so there is nothing to refuse.
+      expect(await chosen('claude-commands')).toMatchObject({ failed: [] });
+    },
+    TIMEOUT_MS
+  );
+
+  it.skipIf(!canLink)(
+    'undo keeps the only copy when the source folder became a link to it',
+    async () => {
+      const { box } = await openBox();
+      writeSkill(box, 'claude-skills', 'the only copy\n');
+      const taken = await previewOf('skill:gh', ['agents-skills', 'claude-skills']);
+      const result = await apply(taken, [
+        adoptAll(taken.entry, winnerFrom(taken.entry, 'claude-skills')),
+      ]);
+      const folder = dirname(skillDir(box, 'claude-skills'));
+      renameSync(folder, `${folder}-old`);
+      linkAt('../.agents/skills', folder);
+
+      const undone = await undo(result.backupId);
+
+      expect(skillBody(box, 'claude-skills')).toBe('the only copy\n');
+      expect(undone.skipped).toMatchObject([
+        { reason: 'shared-copy', reasonPaths: [skillDir(box, 'claude-skills')] },
+      ]);
     },
     TIMEOUT_MS
   );

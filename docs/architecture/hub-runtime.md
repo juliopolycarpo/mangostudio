@@ -1452,11 +1452,31 @@ that a resource can safely be removed. Old runtimes omit the field: the Hub pres
 absence and the UI warns that scan failure reporting is unavailable until the runtime is
 updated. Unknown-field tolerant older peers can continue reading the existing channels.
 
+A preview scans with `sharing: true`, and the answer then has `sharing`: the copies that share a
+file with another (whether each is a link, which copies cannot outlive it, which change when it is
+written), the locations that are one folder, and the locations that could not be read. A copy is a
+location and a slug, so no path outside the library leaves the machine. The report covers locations
+the user switched off, reads all of them at once and gives up on one after 5 seconds, which then
+counts as unreadable. An unreadable location blocks removal only for copies of its own kind. A scan
+that only shows the library does not ask, so a slow location that is switched off cannot delay it.
+An old runtime omits `sharing`, and deletes the target of a link when asked to remove one copy, so
+the Hub neither removes nor overwrites library copies on that machine until it is updated.
+
 Verificações da biblioteca informam falhas de locais separadamente de entradas inválidas.
 `locationDiagnostics` distingue permissão negada, arquivo em lugar de diretório e falha de
 leitura. Diretórios opcionais ausentes continuam sendo ausência normal; resultados válidos
 de outros locais são preservados. Runtimes antigos omitem esse campo e a interface avisa que
 não é possível distinguir locais vazios de falhas até atualizar o runtime.
+
+Uma prévia pede a verificação com `sharing: true`, e a resposta traz `sharing`: as cópias que dividem
+um arquivo com outra (se cada uma é um link, quais cópias não existem sem ela, quais mudam quando ela
+é escrita), os locais que são uma só pasta e os locais que não puderam ser lidos. Uma cópia é um
+local e um slug, então nenhum caminho de fora da biblioteca sai da máquina. O relatório inclui os
+locais desativados, lê todos ao mesmo tempo e desiste de um deles após 5 segundos, que passa a contar
+como ilegível. Um local ilegível só bloqueia a remoção de cópias do mesmo tipo. Uma verificação que
+apenas mostra a biblioteca não pede o relatório, então um local lento e desativado não a atrasa. Um
+runtime antigo omite `sharing` e, ao remover uma cópia, apaga o destino do link. Por isso o Hub não
+remove nem sobrescreve cópias da biblioteca nessa máquina até a atualização.
 
 ### Vendor login PTYs
 

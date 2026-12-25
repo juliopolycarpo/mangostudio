@@ -16,6 +16,7 @@ import {
   initialDraft,
   isNoopApply,
   operationKey,
+  pathsAlsoChanged,
   plannedWrite,
   plannedWrites,
   unresolvedEntries,
@@ -375,5 +376,31 @@ describe('model-drafted conversions', () => {
     const draft = withDestinations(initialDraft(mechanical), 'cursor-skills');
 
     expect(pendingAcknowledgements(mechanical, draft)).toEqual([]);
+  });
+});
+
+describe('destinations that share a file', () => {
+  it('names the copies that a written destination changes, and none for one in sync', () => {
+    const shared = preview([
+      previewEntry({
+        destinations: [
+          destination({
+            locationId: 'agents-skills',
+            alsoChanges: [
+              { resourceKey: 'skill:gh', locationId: 'claude-skills', path: '/h/.claude/skills' },
+            ],
+          }),
+        ],
+      }),
+    ]);
+    const draft = initialDraft(shared);
+
+    expect(pathsAlsoChanged(shared, draft, 'local', 'agents-skills')).toEqual([
+      '/h/.claude/skills',
+    ]);
+    for (const outcome of shared.entries[0]?.destinations[0]?.outcomes ?? []) {
+      outcome.operation = 'noop';
+    }
+    expect(pathsAlsoChanged(shared, draft, 'local', 'agents-skills')).toEqual([]);
   });
 });

@@ -46,6 +46,7 @@ import { resourceKeyLabel } from '../format';
 import { useBackupPurge } from '../hooks/use-backup-purge';
 import { backupTargetKey, type BackupUndoState, useBackupUndo } from '../hooks/use-backup-undo';
 import { backupUsageQueryOptions } from '../queries';
+import { UndoSkipped } from './BackupHandle';
 import { BackupSummary, formatBackupUsage } from './BackupSummary';
 import { InlineNote } from './InlineNote';
 import { LibraryPageState } from './LibraryPageState';
@@ -382,14 +383,15 @@ function BackupRow({
         unless the counts are stated.
       */}
       {result && (
-        <p className="text-fg-muted text-sm" data-testid="restore-backup-result">
-          {formatMessage(l.result.undone, {
-            restored: String(result.restored.length),
-            removed: String(result.removed.length),
-          })}
-          {result.skipped.length > 0 &&
-            ` ${formatMessage(l.result.undoSkipped, { count: String(result.skipped.length) })}`}
-        </p>
+        <div className="space-y-2" data-testid="restore-backup-result">
+          <p className="text-fg-muted text-sm">
+            {formatMessage(l.result.undone, {
+              restored: String(result.restored.length),
+              removed: String(result.removed.length),
+            })}
+          </p>
+          <UndoSkipped skipped={result.skipped} />
+        </div>
       )}
       {restoreState?.status === 'failed' && (
         <InlineNote tone="danger" data-testid="restore-backup-error">

@@ -8538,6 +8538,9 @@
               }
             }
           },
+          "sharing": {
+            "type": "boolean"
+          },
           "pathEnv": {
             "type": "object",
             "properties": {
@@ -8881,6 +8884,101 @@
                       "const": "invalid-name"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "sharing": {
+            "type": "object",
+            "required": [
+              "copies",
+              "folders",
+              "unreadable"
+            ],
+            "properties": {
+              "copies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "locationId",
+                    "slug",
+                    "link",
+                    "removes",
+                    "changes"
+                  ],
+                  "properties": {
+                    "locationId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "link": {
+                      "type": "boolean"
+                    },
+                    "removes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "locationId",
+                          "slug"
+                        ],
+                        "properties": {
+                          "locationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "slug": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "locationId",
+                          "slug"
+                        ],
+                        "properties": {
+                          "locationId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "slug": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "folders": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
+              },
+              "unreadable": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
                 }
               }
             }
@@ -9718,6 +9816,32 @@
                       }
                     }
                   }
+                },
+                "alsoChanges": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "resourceKey",
+                      "locationId",
+                      "path"
+                    ],
+                    "properties": {
+                      "resourceKey": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "locationId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "path": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -10240,8 +10364,27 @@
                     {
                       "type": "string",
                       "const": "backup-missing"
+                    },
+                    {
+                      "type": "string",
+                      "const": "link-not-restored"
+                    },
+                    {
+                      "type": "string",
+                      "const": "shared-copy"
+                    },
+                    {
+                      "type": "string",
+                      "const": "location-unreadable"
                     }
                   ]
+                },
+                "reasonPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               }
             }

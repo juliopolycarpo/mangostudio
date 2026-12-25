@@ -166,6 +166,9 @@ nix = { workspace = true, features = ["hostname", "user", "fs"] }
 rustix = { version = "1.1", default-features = false, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
+# Undo puts a removed junction back as a junction. The standard library can only
+# make one behind an unstable feature.
+junction = { version = "2.1.0", default-features = false }
 # Win32_Foundation: HANDLE, CloseHandle, LocalFree, GetHandleInformation and the Win32 error codes.
 # Win32_Globalization: case-insensitive, non-lossy filesystem path comparison.
 # Win32_Networking_WinSock: WSAStartup/GetHostNameW, for the lock body's `host` field.

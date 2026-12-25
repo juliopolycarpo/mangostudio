@@ -6,7 +6,7 @@ use std::path::Path;
 #[cfg(not(windows))]
 use cap_fs_ext::MetadataExt as _;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObjectIdentity {
     device: u64,
     inode: u64,
@@ -89,6 +89,36 @@ pub fn open_for_identity(path: &Path) -> std::io::Result<File> {
         windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS,
     );
     options.open(path)
+}
+
+/// Identifies the entry at `path` itself: a symlink or a Windows junction is not
+/// followed, and an entry this process may not read still has an identity.
+///
+/// # Example
+///
+/// ```ignore
+/// let same = entry_identity(Path::new("/a/link"))? == entry_identity(Path::new("/b/link"))?;
+/// ```
+pub fn entry_identity(path: &Path) -> std::io::Result<ObjectIdentity> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    #[cfg(not(windows))]
+    return Ok(ObjectIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    });
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        // Access 0 reads attributes only, so a file held open elsewhere still answers.
+        let file = OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        object_identity(&file, &metadata)
+    }
 }
 
 /// Fingerprints an executable cache entry; failed identity reads bypass caching.

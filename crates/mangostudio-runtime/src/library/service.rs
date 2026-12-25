@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -21,6 +21,7 @@ use super::discovery::{LocationSettings, ScanDeps, resolve_scan_targets, scan_li
 use super::fs::{LibraryFs, NativeLibraryFs};
 use super::read::{library_location_root, read_library_content};
 use super::settings_sources::read_settings_sources;
+use super::shared_copies::{LibraryCopies, LibrarySharing};
 use super::tree::{TreeError, read_library_tree};
 use super::types::{ReadResult, ReadTreeResult, ScanResult};
 use super::workers::run_library_blocking;
@@ -58,7 +59,18 @@ pub(crate) struct ScanParams {
     #[serde(default)]
     pub location_path_overrides: Option<HashMap<String, String>>,
     #[serde(default)]
+    pub sharing: Option<bool>,
+    #[serde(default)]
     pub path_env: Option<PathEnvParams>,
+}
+
+/// `RuntimeLibraryScanResult`.
+#[derive(Debug, Serialize)]
+pub(crate) struct ScanAnswer {
+    #[serde(flatten)]
+    pub scan: ScanResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<LibrarySharing>,
 }
 
 /// `RuntimeLibraryReadParams`.
@@ -150,6 +162,26 @@ impl LibraryService {
             params.location_path_overrides.as_ref(),
         );
         scan_library(&self.scan, targets, params.force == Some(true), &cancel).await
+    }
+
+    /// `library.scan` with the sharing report when the hub asks for it. The
+    /// report looks at switched-off locations too, which must not hold up a
+    /// scan that only shows the library.
+    pub(crate) async fn scan_and_sharing(
+        &self,
+        params: ScanParams,
+        cancel: CancellationToken,
+    ) -> Result<ScanAnswer, RemoteError> {
+        let env = (params.sharing == Some(true)).then(|| self.env(params.path_env.as_ref()));
+        let scan = self.scan(params, cancel.clone()).await?;
+        check_cancelled(&cancel)?;
+        let sharing = match env {
+            Some(env) => {
+                Some(run_library_blocking(move || LibraryCopies::read(&env).report()).await)
+            }
+            None => None,
+        };
+        Ok(ScanAnswer { scan, sharing })
     }
 
     /// `library.read`.
@@ -275,7 +307,11 @@ pub(crate) fn register_service(registry: Registry, service: Arc<LibraryService>)
             "library.scan",
             move |params: ScanParams, context: CallContext| {
                 let service = Arc::clone(&scan);
-                async move { service.scan(params, context.cancel().clone()).await }
+                async move {
+                    service
+                        .scan_and_sharing(params, context.cancel().clone())
+                        .await
+                }
             },
         )
         .implement(

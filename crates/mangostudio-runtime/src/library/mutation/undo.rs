@@ -7,11 +7,13 @@
 //! names, resolved from this host's own environment. Undo stops if a
 //! destination has been redirected since apply. A `backupPath` outside the
 //! physical backup root is skipped as `backup-missing`. A destination that
-//! changed since apply is left alone as `changed-since-apply`.
+//! changed since apply is left alone as `changed-since-apply`, and so is one
+//! that another copy has come to share since: it may be the only content that
+//! copy has.
 
 use serde::Serialize;
 
-use super::backup_store::{BackupEntry, BackupStore, StoreError};
+use super::backup_store::{BackupEntry, BackupManifest, BackupStore, StoreError};
 use super::disk::ResourceHasher;
 use super::interrupt::Interrupt;
 use super::paths::{
@@ -19,6 +21,7 @@ use super::paths::{
     is_path_prefix, node_join, node_resolve, require_writable_location,
     resolve_planned_resource_path, resolve_through_existing_ancestor,
 };
+use crate::library::shared_copies::LibraryCopies;
 use crate::probing::detection::path_env::PathEnv;
 use crate::probing::locations::LocationLayout;
 
@@ -30,6 +33,17 @@ pub(crate) struct UndoEntry {
     pub destination_path: String,
 }
 
+impl UndoEntry {
+    fn skipped(&self, reason: &'static str, reason_paths: Vec<String>) -> UndoSkipped {
+        UndoSkipped {
+            location_id: self.location_id.clone(),
+            destination_path: self.destination_path.clone(),
+            reason,
+            reason_paths,
+        }
+    }
+}
+
 /// `PropagationUndoSkipped`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +51,9 @@ pub(crate) struct UndoSkipped {
     pub location_id: String,
     pub destination_path: String,
     pub reason: &'static str,
+    /// The other paths the reason is about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reason_paths: Vec<String>,
 }
 
 /// `LibraryUndoResult`.
@@ -99,21 +116,28 @@ pub(crate) fn execute_undo(
         removed: Vec::new(),
         skipped: Vec::new(),
     };
+    let copies = LibraryCopies::read(env);
+    let mut links = Vec::new();
     for entry in manifest.entries.iter().rev() {
         if let Some(interrupt) = interrupted() {
             return Err(UndoError::Interrupted(interrupt, report));
         }
-        let destination = resolve_contained_destination(entry, env).map_err(UndoError::Refused)?;
-        assert_expected_resource_entry(&destination, entry.kind).map_err(UndoError::Refused)?;
         let location = UndoEntry {
             location_id: entry.location_id.clone(),
             destination_path: entry.destination_path.clone(),
         };
-        let skip = |reason: &'static str| UndoSkipped {
-            location_id: location.location_id.clone(),
-            destination_path: location.destination_path.clone(),
-            reason,
-        };
+        let skip = |reason: &'static str| location.skipped(reason, Vec::new());
+        // Checked first: resolving the destination would follow a new link.
+        if entry.link_target.is_some() && std::fs::symlink_metadata(&entry.resolved_path).is_ok() {
+            report.skipped.push(skip("changed-since-apply"));
+            continue;
+        }
+        let destination = resolve_contained_destination(entry, env).map_err(UndoError::Refused)?;
+        assert_expected_resource_entry(&destination, entry.kind).map_err(UndoError::Refused)?;
+        if let Some(target) = &entry.link_target {
+            links.push((entry, target, location));
+            continue;
+        }
         match hasher.hash_at(&destination, entry.kind) {
             Ok(hash) if hash != entry.written_content_hash => {
                 report.skipped.push(skip("changed-since-apply"));
@@ -130,7 +154,12 @@ pub(crate) fn execute_undo(
                     )));
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some((reason, paths)) = sharing_refusal(entry, &manifest, &copies) {
+                    report.skipped.push(location.skipped(reason, paths));
+                    continue;
+                }
+            }
         }
         let Some(backup_path) = &entry.backup_path else {
             store
@@ -160,16 +189,67 @@ pub(crate) fn execute_undo(
             report.skipped.push(skip("backup-missing"));
             continue;
         }
+        let entry = BackupEntry {
+            resolved_path: destination,
+            backup_path: Some(physical_backup),
+            ..entry.clone()
+        };
         store
-            .restore_entry(&BackupEntry {
-                resolved_path: destination,
-                backup_path: Some(physical_backup),
-                ..entry.clone()
-            })
+            .restore_entry(&entry)
             .map_err(|error| UndoError::Failed(error.to_string()))?;
         report.restored.push(location);
     }
+    // After the content, and one at a time: a link can lead to a restored copy
+    // or to another link of this set.
+    while !links.is_empty() {
+        if let Some(interrupt) = interrupted() {
+            return Err(UndoError::Interrupted(interrupt, report));
+        }
+        let restored = links.iter().position(|(entry, target, _)| {
+            store.restore_link(entry, target).unwrap_or_else(|error| {
+                eprintln!(
+                    "[library] Could not restore the link \"{}\": {error}",
+                    entry.resolved_path
+                );
+                false
+            })
+        });
+        let Some(restored) = restored else { break };
+        report.restored.push(links.remove(restored).2);
+    }
+    for (.., location) in links {
+        let left = location.skipped("link-not-restored", Vec::new());
+        report.skipped.push(left);
+    }
     Ok(report)
+}
+
+/// Why undoing would, or could, change or delete a copy that neither the set nor
+/// its record of shared files knows, and the paths of those copies.
+fn sharing_refusal(
+    entry: &BackupEntry,
+    manifest: &BackupManifest,
+    copies: &LibraryCopies,
+) -> Option<(&'static str, Vec<String>)> {
+    let unreadable = copies.unreadable_beside(&entry.location_id);
+    if !unreadable.is_empty() {
+        let paths = unreadable.into_iter().map(str::to_string).collect();
+        return Some(("location-unreadable", paths));
+    }
+    let Some(copy) = copies.find(&entry.location_id, &entry.slug) else {
+        // The file is there, so what else uses it is unknown.
+        return Some(("changed-since-apply", Vec::new()));
+    };
+    let recorded = manifest.shared_with.as_deref().unwrap_or_default();
+    let unknown = copies.changed_with(copy).into_iter().filter(|other| {
+        !recorded.contains(&other.id.name())
+            && !manifest
+                .entries
+                .iter()
+                .any(|entry| other.id.is(&entry.location_id, &entry.slug))
+    });
+    let paths: Vec<String> = unknown.map(|other| other.path.clone()).collect();
+    (!paths.is_empty()).then_some(("shared-copy", paths))
 }
 
 /// Check the recorded destination against its current physical path. The
@@ -189,7 +269,7 @@ fn resolve_contained_destination(entry: &BackupEntry, env: &PathEnv) -> Result<S
         WriteError::new(
             WriteFailure::PathEscape,
             format!(
-                "Library backup entry points at \"{}\", which is outside location \"{}\".",
+                "Library backup entry points at \"{}\", which is outside location \"{}\". If a link was removed or changed there since, put it back and undo again.",
                 entry.resolved_path, entry.location_id
             ),
         )

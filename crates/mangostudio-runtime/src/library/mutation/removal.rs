@@ -9,6 +9,12 @@
 //! the failure path becomes a failure row, because rejecting the whole call
 //! would lose the report. A retention failure after a committed removal is
 //! logged rather than turned into an error for a removal that did happen.
+//!
+//! What leaves is the location's own entry, never what it points to: for a
+//! link only the link goes, and the backup records where it pointed. An entry
+//! that a copy in another location needs is refused unless the same call
+//! removes that copy too. The check runs here as well as in the hub, whose
+//! version may not know about it.
 
 use serde::Serialize;
 
@@ -18,8 +24,10 @@ use super::disk::{MutationFs, ResourceHasher};
 use super::interrupt::Interrupt;
 use super::paths::{
     ResourceKind, WriteError, assert_expected_resource_entry, fs_path, node_basename, node_dirname,
-    node_join, node_resolve, require_writable_location, resolve_resource_destination,
+    node_join, node_resolve, path_string, require_writable_location,
 };
+use crate::library::hash::hash_file_bytes;
+use crate::library::shared_copies::{LibraryCopies, LibraryCopy};
 use crate::probing::detection::path_env::PathEnv;
 
 /// `PreparedRemovalOperation`.
@@ -131,9 +139,12 @@ impl StagedRemoval {
     }
 }
 
-struct Staged {
+struct Staged<'a> {
+    copy: &'a LibraryCopy,
     staged: StagedRemoval,
-    entry: BackupEntry,
+    /// Absent when an earlier operation already moved this entry aside: two
+    /// locations are one folder, or this copy is inside another one.
+    entry: Option<BackupEntry>,
     removed: Removed,
 }
 
@@ -189,13 +200,30 @@ pub(crate) fn execute_removal(
     let backup_id = context
         .backup_id
         .map_or_else(|| context.store.create_backup_id(), str::to_string);
+    let copies = LibraryCopies::read(context.env);
+    // A copy that holds another one goes first, while its content is whole.
+    let mut operations = operations.to_vec();
+    operations.sort_by_key(|operation| {
+        let copy = copies.find(&operation.location_id, &operation.slug);
+        copy.map_or(0, LibraryCopy::depth)
+    });
+    let operations = operations.as_slice();
     let mut results: Vec<Staged> = Vec::new();
     let mut failed: Vec<Failure> = Vec::new();
 
     for operation in operations {
         let outcome = match (context.interrupted)() {
             Some(interrupt) => Err(StageError::Failed(interrupt.message().to_string())),
-            None => stage_operation(operation, &backup_id, environment_id, context),
+            None => find_removable(operation, operations, &copies).and_then(|copy| {
+                stage_operation(
+                    operation,
+                    copy,
+                    &results,
+                    &backup_id,
+                    environment_id,
+                    context,
+                )
+            }),
         };
         match outcome {
             Ok(staged) => results.push(staged),
@@ -217,7 +245,10 @@ pub(crate) fn execute_removal(
         backup_id: backup_id.clone(),
     }];
     let fs = context.store.fs.as_ref();
-    let entries: Vec<BackupEntry> = results.iter().map(|result| result.entry.clone()).collect();
+    let entries: Vec<BackupEntry> = results
+        .iter()
+        .filter_map(|result| result.entry.clone())
+        .collect();
 
     if !failed.is_empty() {
         let unattempted = not_attempted(operations, environment_id, results.len());
@@ -273,7 +304,7 @@ pub(crate) fn execute_removal(
         result.partial = true;
         return result;
     }
-    for result in &results {
+    for result in results.iter().filter(|result| result.entry.is_some()) {
         if let Err(error) = result.staged.commit(fs) {
             eprintln!(
                 "[library] Could not clean up \"{}\": {error}",
@@ -347,6 +378,7 @@ fn persist(
         environment_id: context.environment_id.map(str::to_string),
         pinned: pinned.then_some(true),
         last_copy_resource_keys: pinned.then(|| context.last_copy_resource_keys.to_vec()),
+        shared_with: None,
     };
     context
         .store
@@ -354,82 +386,144 @@ fn persist(
         .map_err(|error| error.to_string())
 }
 
-fn stage_operation(
+/// The copy an operation names, unless another copy that stays needs it.
+fn find_removable<'a>(
     operation: &RemovalOperation,
+    operations: &[RemovalOperation],
+    copies: &'a LibraryCopies,
+) -> Result<&'a LibraryCopy, StageError> {
+    let location = require_writable_location(&operation.location_id, operation.kind)?;
+    let expected = &operation.expected_path;
+    if let Some(path) = copies.unreadable_beside(location.id).first() {
+        return Err(StageError::Guard(format!(
+            "\"{path}\" cannot be read, so whether it links to \"{expected}\" is unknown."
+        )));
+    }
+    let Some(copy) = copies.find(location.id, &operation.slug) else {
+        return Err(StageError::Guard(format!(
+            "\"{}\" has no copy at \"{}\"; the preview showed \"{expected}\".",
+            operation.resource_key, location.id
+        )));
+    };
+    let platform = crate::health::node_platform();
+    if node_resolve(platform, &copy.path) != node_resolve(platform, expected) {
+        return Err(StageError::Guard(format!(
+            "\"{}\" resolves to \"{}\" at \"{}\", not the previewed \"{expected}\".",
+            operation.resource_key, copy.path, location.id
+        )));
+    }
+    let staying = copies.removed_with(copy).into_iter().find(|other| {
+        !operations
+            .iter()
+            .any(|removed| other.id.is(&removed.location_id, &removed.slug))
+    });
+    let Some(other) = staying else {
+        return Ok(copy);
+    };
+    Err(StageError::Guard(format!(
+        "\"{expected}\" is also what \"{}\" reads at \"{}\". Remove both copies or neither.",
+        other.id.location_id, other.path
+    )))
+}
+
+fn stage_operation<'a>(
+    operation: &RemovalOperation,
+    copy: &'a LibraryCopy,
+    earlier: &[Staged<'_>],
     backup_id: &str,
     environment_id: &str,
     context: &RemovalContext<'_>,
-) -> Result<Staged, StageError> {
-    let location = require_writable_location(&operation.location_id, operation.kind)?;
-    let destination = resolve_resource_destination(location, &operation.slug, context.env)?;
-    let platform = &context.env.platform;
-    if node_resolve(platform, &destination.logical_path)
-        != node_resolve(platform, &operation.expected_path)
+) -> Result<Staged<'a>, StageError> {
+    let fs = context.store.fs.as_ref();
+    let failed = |error: std::io::Error| StageError::Failed(error.to_string());
+    let removed = |content_hash: &str| Removed {
+        resource_key: operation.resource_key.clone(),
+        environment_id: environment_id.to_string(),
+        location_id: copy.id.location_id.to_string(),
+        path: copy.path.clone(),
+        content_hash: content_hash.to_string(),
+        last_copy: operation.last_copy,
+    };
+    if let Some(taken) = earlier.iter().find(|other| copy.goes_with(other.copy))
+        && !fs.exists(&fs_path(&copy.entry)).map_err(failed)?
     {
-        return Err(StageError::Guard(format!(
-            "\"{}\" resolves to \"{}\" at \"{}\", not the previewed \"{}\".",
-            operation.resource_key, destination.logical_path, location.id, operation.expected_path
-        )));
+        return Ok(Staged {
+            copy,
+            staged: taken.staged.clone(),
+            entry: None,
+            removed: removed(match operation.expected_content_hash.as_str() {
+                "" => &taken.removed.content_hash,
+                previewed => previewed,
+            }),
+        });
     }
-    assert_expected_resource_entry(&destination.resolved_path, operation.kind)?;
+    // Removing a link loses no content, so there is none to compare or to copy.
+    let link_target = copy
+        .is_link()
+        .then(|| std::fs::read_link(&copy.entry).map(|target| path_string(&target)))
+        .transpose()
+        .map_err(failed)?;
+    let (content_hash, backup_path) = match &link_target {
+        Some(target) => (hash_file_bytes(target.as_bytes()), None),
+        None => back_up_content(operation, copy, backup_id, context)
+            .map(|(hash, path)| (hash, Some(path)))?,
+    };
+    let staged = stage_removal(
+        fs,
+        &context.store.platform,
+        &copy.entry,
+        &(context.store.random_suffix)(),
+    )?;
+    Ok(Staged {
+        copy,
+        staged,
+        entry: Some(BackupEntry {
+            location_id: copy.id.location_id.to_string(),
+            slug: operation.slug.clone(),
+            kind: operation.kind,
+            destination_path: copy.path.clone(),
+            resolved_path: copy.entry.clone(),
+            backup_path,
+            written_content_hash: content_hash.clone(),
+            resource_key: Some(operation.resource_key.clone()),
+            link_target,
+        }),
+        removed: removed(&content_hash),
+    })
+}
+
+/// Checks that the content is what the preview described, and copies it.
+fn back_up_content(
+    operation: &RemovalOperation,
+    copy: &LibraryCopy,
+    backup_id: &str,
+    context: &RemovalContext<'_>,
+) -> Result<(String, String), StageError> {
+    assert_expected_resource_entry(&copy.entry, operation.kind)?;
     let content_hash = context
         .hasher
-        .hash_at(&destination.resolved_path, operation.kind)
+        .hash_at(&copy.entry, operation.kind)
         .map_err(|error| StageError::Failed(error.to_string()))?;
     if content_hash != operation.expected_content_hash {
         return Err(StageError::Guard(format!(
             "\"{}\" hashed to {content_hash}, not the {} the preview described.",
-            destination.logical_path, operation.expected_content_hash
+            copy.path, operation.expected_content_hash
         )));
     }
     let backup_path = context
         .store
-        .backup_existing(
-            &destination.resolved_path,
-            location.id,
-            &operation.slug,
-            backup_id,
-        )
+        .backup_existing(&copy.entry, copy.id.location_id, &operation.slug, backup_id)
         .map_err(|error| {
-            StageError::Backup(format!(
-                "Could not back up \"{}\": {error}",
-                destination.logical_path
-            ))
+            StageError::Backup(format!("Could not back up \"{}\": {error}", copy.path))
         })?;
-    let staged = stage_removal(
-        context.store.fs.as_ref(),
-        &context.store.platform,
-        &destination.resolved_path,
-        &(context.store.random_suffix)(),
-    )?;
-    Ok(Staged {
-        staged,
-        entry: BackupEntry {
-            location_id: location.id.to_string(),
-            slug: operation.slug.clone(),
-            kind: operation.kind,
-            destination_path: destination.logical_path.clone(),
-            resolved_path: destination.resolved_path.clone(),
-            backup_path: Some(backup_path),
-            written_content_hash: content_hash.clone(),
-            resource_key: Some(operation.resource_key.clone()),
-        },
-        removed: Removed {
-            resource_key: operation.resource_key.clone(),
-            environment_id: environment_id.to_string(),
-            location_id: location.id.to_string(),
-            path: destination.logical_path,
-            content_hash,
-            last_copy: operation.last_copy,
-        },
-    })
+    Ok((content_hash, backup_path))
 }
 
 /// Renames every staged tree home, newest first; answers the stage paths
 /// that could not be put back.
-fn rollback(results: &[Staged], fs: &dyn MutationFs) -> Vec<String> {
+fn rollback(results: &[Staged<'_>], fs: &dyn MutationFs) -> Vec<String> {
     let mut unrestored = Vec::new();
-    for result in results.iter().rev() {
+    for result in results.iter().rev().filter(|result| result.entry.is_some()) {
         if let Err(error) = result.staged.rollback(fs) {
             eprintln!(
                 "[library] Could not restore \"{}\": {error}",
@@ -441,7 +535,7 @@ fn rollback(results: &[Staged], fs: &dyn MutationFs) -> Vec<String> {
     unrestored
 }
 
-fn still_removed(results: &[Staged], unrestored: &[String]) -> Vec<Removed> {
+fn still_removed(results: &[Staged<'_>], unrestored: &[String]) -> Vec<Removed> {
     results
         .iter()
         .filter(|result| unrestored.contains(&result.staged.stage_path))
@@ -449,7 +543,7 @@ fn still_removed(results: &[Staged], unrestored: &[String]) -> Vec<Removed> {
         .collect()
 }
 
-fn rolled_back(results: &[Staged], unrestored: &[String]) -> Vec<Kept> {
+fn rolled_back(results: &[Staged<'_>], unrestored: &[String]) -> Vec<Kept> {
     results
         .iter()
         .filter(|result| !unrestored.contains(&result.staged.stage_path))

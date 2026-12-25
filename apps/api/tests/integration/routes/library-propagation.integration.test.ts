@@ -116,6 +116,7 @@ function previewSkills(
           [...targetLocationIds].map((id) => [id, describeLocation(id, pathEnv)] as const)
         ),
         directoryHashDomain: directoryHashDomainVersion(),
+        sharing: { copies: [], folders: [], unreadable: [] },
       }),
       // eslint-disable-next-line @typescript-eslint/require-await -- The test double preserves its Promise-returning interface contract.
       enabledLocationIds: async () =>

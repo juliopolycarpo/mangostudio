@@ -33,7 +33,12 @@ import { ICON_MD } from '@/lib/icon-sizes';
 import { cn } from '@/lib/utils';
 
 import { hashPrefix } from '../format';
-import { destinationKey, destinationsByEnvironment, type WizardDraft } from '../propagation';
+import {
+  destinationKey,
+  destinationsByEnvironment,
+  pathsAlsoChanged,
+  type WizardDraft,
+} from '../propagation';
 import { BlockedReason } from './BlockedReason';
 import { ChoiceRow } from './ChoiceRow';
 import { InlineNote } from './InlineNote';
@@ -119,6 +124,12 @@ export function DestinationStep({
                   checked={draft.destinations.has(
                     destinationKey(destination.environmentId, destination.locationId)
                   )}
+                  alsoChanged={pathsAlsoChanged(
+                    preview,
+                    draft,
+                    destination.environmentId,
+                    destination.locationId
+                  )}
                   onToggle={toggle}
                 />
               ))}
@@ -139,11 +150,13 @@ function DestinationRow({
   destination,
   status,
   checked,
+  alsoChanged,
   onToggle,
 }: {
   readonly destination: PropagationDestination;
   readonly status: LibraryLocationStatus | undefined;
   readonly checked: boolean;
+  readonly alsoChanged: readonly string[];
   readonly onToggle: (environmentId: string, locationId: LibraryLocationId) => void;
 }) {
   const { t } = useI18n(libraryMessages);
@@ -192,6 +205,12 @@ function DestinationRow({
             {formatMessage(l.destination.servesMultipleTargets, {
               targets: otherTargets.map((targetId) => l.targets[targetId]).join(', '),
             })}
+          </InlineNote>
+        )}
+
+        {alsoChanged.length > 0 && (
+          <InlineNote tone="info" data-testid="also-changes">
+            {formatMessage(l.destination.alsoChanges, { paths: alsoChanged.join(', ') })}
           </InlineNote>
         )}
 

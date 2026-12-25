@@ -219,9 +219,12 @@ async function runApply(
       pinned: false,
       environmentIds: batches.keys(),
       write: async () =>
-        withCopiesNotMade(
-          plan.operations,
-          await runPreparedWrites(userId, batches, plan.skipped, deps)
+        withCopiesAlsoChanged(
+          preview,
+          withCopiesNotMade(
+            plan.operations,
+            await runPreparedWrites(userId, batches, plan.skipped, deps)
+          )
         ),
       changedRows: (result) => result.applied,
     },
@@ -320,6 +323,36 @@ function withCopiesNotMade(
       })),
     ],
   };
+}
+
+/**
+ * Names the copies a write reached through a link. One the user skipped did
+ * change, so it is no longer reported as skipped.
+ */
+function withCopiesAlsoChanged(
+  preview: PropagationPreview,
+  result: PropagationApply
+): PropagationApply {
+  const written = new Set(result.applied.map(copyKey));
+  const changed = new Set<string>();
+  const applied = result.applied.map((row): PropagationApplied => {
+    const alsoChanges = preview.entries
+      .find((entry) => entry.resourceKey === row.resourceKey)
+      ?.destinations.find(
+        ({ environmentId, locationId }) =>
+          environmentId === row.environmentId && locationId === row.locationId
+      )
+      ?.alsoChanges?.filter((copy) => {
+        const key = copyKey({ ...copy, environmentId: row.environmentId });
+        if (!written.has(key)) changed.add(key);
+        return !written.has(key);
+      });
+    return alsoChanges?.length ? { ...row, alsoChanges } : row;
+  });
+  const skipped = result.skipped.filter(
+    ({ locationId, ...row }) => !locationId || !changed.has(copyKey({ ...row, locationId }))
+  );
+  return { ...result, applied, skipped };
 }
 
 /** Runs one write batch per destination machine, by the rules of {@link runMachineBatches}. */
@@ -539,6 +572,8 @@ function planApply(
   const operations: PlannedOperation[] = [];
   const skipped: PropagationSkipped[] = [];
   const acknowledgements: LibraryDivergenceAckRequest[] = [];
+  /** The version chosen for each copy, written or already there. */
+  const versions = new Map<string, string>();
 
   for (const entry of [...preview.entries].sort((left, right) =>
     compareText(left.resourceKey, right.resourceKey)
@@ -584,6 +619,10 @@ function planApply(
         continue;
       }
       const planned = planDestination(entry, decision, winner, destination, target.strategy);
+      versions.set(
+        copyKey({ resourceKey: entry.resourceKey, environmentId, locationId: target.locationId }),
+        winner.editedContent ?? winner.contentHash
+      );
       if (planned === null) {
         skipped.push({
           resourceKey: entry.resourceKey,
@@ -597,6 +636,7 @@ function planApply(
     }
   }
 
+  assertOneVersionPerFile(preview, operations, versions);
   operations.sort(
     (left, right) =>
       compareText(left.resourceKey, right.resourceKey) ||
@@ -604,6 +644,34 @@ function planApply(
       compareText(left.locationId, right.locationId)
   );
   return { operations, skipped, acknowledgements };
+}
+
+/**
+ * Refuses a write that reaches another chosen copy with a different version:
+ * they are one file, or one is inside the other. Only the last one written
+ * would stay whole, and the response would list both.
+ */
+function assertOneVersionPerFile(
+  preview: PropagationPreview,
+  operations: readonly PlannedOperation[],
+  versions: ReadonlyMap<string, string>
+): void {
+  for (const operation of operations) {
+    const { resourceKey, environmentId, locationId } = operation;
+    const version = versions.get(copyKey(operation));
+    const other = preview.entries
+      .find((entry) => entry.resourceKey === resourceKey)
+      ?.destinations.find(
+        (row) => row.environmentId === environmentId && row.locationId === locationId
+      )
+      ?.alsoChanges?.find(
+        (copy) => (versions.get(copyKey({ ...copy, environmentId })) ?? version) !== version
+      );
+    if (!other) continue;
+    throw validationError(
+      `"${resourceKey}" at "${locationId}" and "${other.resourceKey}" at "${other.locationId}" on "${environmentId}" share files, so they cannot get different versions in one apply. Choose one version for both, or propagate only one of them.`
+    );
+  }
 }
 
 /**

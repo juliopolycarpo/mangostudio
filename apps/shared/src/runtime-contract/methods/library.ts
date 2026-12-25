@@ -61,6 +61,11 @@ export const RuntimeLibraryScanParamsSchema = Type.Object({
       Type.Record(Type.String(), Type.String())
     )
   ),
+  /**
+   * Asks which copies share a file. It reads the switched-off locations too, so
+   * only a preview asks: a scan that shows the library must not wait for them.
+   */
+  sharing: Type.Optional(Type.Boolean()),
   pathEnv: Type.Optional(RuntimeLibraryPathEnvParamsSchema),
 });
 export type RuntimeLibraryScanParams = Static<typeof RuntimeLibraryScanParamsSchema>;
@@ -72,10 +77,47 @@ export const RuntimeLibraryScanEntrySchema = Type.Object({
 });
 export type RuntimeLibraryScanEntry = Static<typeof RuntimeLibraryScanEntrySchema>;
 
+/** A copy as its machine names it. */
+export const RuntimeLibraryCopyRefSchema = Type.Object({
+  locationId: LibraryLocationIdSchema,
+  slug: Type.String(),
+});
+export type RuntimeLibraryCopyRef = Static<typeof RuntimeLibraryCopyRefSchema>;
+
+/**
+ * What else writing or removing one copy reaches, because a link or a linked
+ * folder makes two locations read one file.
+ */
+export const RuntimeLibrarySharedCopySchema = Type.Interface([RuntimeLibraryCopyRefSchema], {
+  /** The copy is itself a link. Removing it takes the link, never the content. */
+  link: Type.Boolean(),
+  /** Copies that cannot outlive this one, so both go or neither. */
+  removes: ReadonlyArraySchema(RuntimeLibraryCopyRefSchema),
+  /** Copies whose content a write here changes. */
+  changes: ReadonlyArraySchema(RuntimeLibraryCopyRefSchema),
+});
+export type RuntimeLibrarySharedCopy = Static<typeof RuntimeLibrarySharedCopySchema>;
+
+/** Decided over every registered location of the machine, switched off or not. */
+export const RuntimeLibrarySharingSchema = Type.Object({
+  /** Copies that share nothing are left out. */
+  copies: ReadonlyArraySchema(RuntimeLibrarySharedCopySchema),
+  /** Locations that are one folder or one file: a copy made in one is in all. */
+  folders: ReadonlyArraySchema(ReadonlyArraySchema(LibraryLocationIdSchema)),
+  /** Locations that could not be read, so a link to any copy may be in them. */
+  unreadable: ReadonlyArraySchema(LibraryLocationIdSchema),
+});
+export type RuntimeLibrarySharing = Static<typeof RuntimeLibrarySharingSchema>;
+
 export const RuntimeLibraryScanResultSchema = Type.Object({
   entries: ReadonlyArraySchema(RuntimeLibraryScanEntrySchema),
   locationDiagnostics: Type.Optional(ReadonlyArraySchema(LibraryLocationDiagnosticSchema)),
   unreadableEntries: ReadonlyArraySchema(LibraryUnreadableEntrySchema),
+  /**
+   * Only when asked for. Absent then from a runtime that predates it: that one
+   * deletes the target of a link, and sharing cannot be ruled out.
+   */
+  sharing: Type.Optional(RuntimeLibrarySharingSchema),
 });
 export type RuntimeLibraryScanResult = Static<typeof RuntimeLibraryScanResultSchema>;
 

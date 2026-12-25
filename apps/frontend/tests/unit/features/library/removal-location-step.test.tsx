@@ -82,4 +82,70 @@ describe('RemovalLocationStep', () => {
       expect(within(removable).getByRole('checkbox')).toBeEnabled();
     }
   );
+
+  it('names the path of a location that cannot be read', async () => {
+    const taken = removalPreview('location-unreadable');
+    const row = taken.entries[0]?.locations[0];
+    if (!row) throw new Error('expected a row in the fixture | received none');
+    row.reasonPaths = ['/home/dev/.codex/skills'];
+
+    await renderWithRouter(
+      <RemovalLocationStep
+        preview={taken}
+        draft={initialRemovalDraft()}
+        environmentName={(id: string) => id}
+        onToggle={() => undefined}
+      />
+    );
+
+    expect(screen.getByTestId('blocked-reason')).toHaveTextContent(
+      en.library.blockedReason['location-unreadable'].replace('{paths}', '/home/dev/.codex/skills')
+    );
+  });
+
+  it('names the other resource that uses the file', async () => {
+    const taken = removalPreview('shared-resource');
+    const row = taken.entries[0]?.locations[0];
+    if (!row) throw new Error('expected a row in the fixture | received none');
+    row.removesWith = [
+      {
+        resourceKey: 'skill:gh-old',
+        locationId: 'claude-skills',
+        path: '/home/dev/.claude/skills',
+      },
+    ];
+
+    await renderWithRouter(
+      <RemovalLocationStep
+        preview={taken}
+        draft={initialRemovalDraft()}
+        environmentName={(id: string) => id}
+        onToggle={() => undefined}
+      />
+    );
+
+    expect(screen.getByTestId('removes-with')).toHaveTextContent(
+      '/home/dev/.claude/skills (Skill gh-old)'
+    );
+  });
+
+  it('names the copy that goes along with a removed file', async () => {
+    const taken = removalPreview('location-disabled');
+    const row = taken.entries[0]?.locations[0];
+    if (!row) throw new Error('expected a row in the fixture | received none');
+    row.removesWith = [
+      { resourceKey: 'skill:gh', locationId: 'codex-skills', path: '/home/dev/.codex/skills' },
+    ];
+
+    await renderWithRouter(
+      <RemovalLocationStep
+        preview={taken}
+        draft={initialRemovalDraft()}
+        environmentName={(id: string) => id}
+        onToggle={() => undefined}
+      />
+    );
+
+    expect(screen.getByTestId('removes-with')).toHaveTextContent('/home/dev/.codex/skills');
+  });
 });

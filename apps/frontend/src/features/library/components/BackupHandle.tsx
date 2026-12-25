@@ -1,5 +1,6 @@
 /** One backup set a wizard's apply left behind, with its Undo and what the undo did. */
 
+import type { PropagationUndo } from '@mangostudio/shared/library';
 import { Undo2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/Button';
@@ -11,13 +12,33 @@ import { ICON_MD } from '@/lib/icon-sizes';
 import type { BackupTarget, BackupUndoController } from '../hooks/use-backup-undo';
 import { InlineNote } from './InlineNote';
 
+/** Each destination an undo left alone, and why. */
+export function UndoSkipped({ skipped }: { readonly skipped: PropagationUndo['skipped'] }) {
+  const { t } = useI18n(libraryMessages);
+  const l = t.library.result;
+  if (skipped.length === 0) return null;
+  return (
+    <>
+      <InlineNote tone="info">
+        {formatMessage(l.undoSkipped, { count: String(skipped.length) })}
+      </InlineNote>
+      <ul className="space-y-0.5">
+        {skipped.map(({ destinationPath, reason, reasonPaths = [] }) => (
+          <li key={destinationPath} className="break-words text-fg-muted text-xs">
+            {destinationPath} —{' '}
+            {formatMessage(l.undoSkipReason[reason], { paths: reasonPaths.join(', ') })}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 interface BackupHandleProps {
   readonly handle: BackupTarget;
   readonly backupUndo: BackupUndoController;
   readonly environmentName: (environmentId: string) => string;
   readonly undoLabel: string;
-  /** Names each destination the undo left alone, not only how many there were. */
-  readonly listSkippedPaths?: boolean;
   /** Told apart in tests: `backup-handle`, or `removal-backup-handle` with a prefix. */
   readonly testIdPrefix?: string;
 }
@@ -27,7 +48,6 @@ export function BackupHandle({
   backupUndo,
   environmentName,
   undoLabel,
-  listSkippedPaths = false,
   testIdPrefix = '',
 }: BackupHandleProps) {
   const { t } = useI18n(libraryMessages);
@@ -53,20 +73,7 @@ export function BackupHandle({
               removed: String(state.result.removed.length),
             })}
           </p>
-          {state.result.skipped.length > 0 && (
-            <InlineNote tone="info">
-              {formatMessage(l.undoSkipped, { count: String(state.result.skipped.length) })}
-            </InlineNote>
-          )}
-          {listSkippedPaths && (
-            <ul className="space-y-0.5">
-              {state.result.skipped.map((skipped) => (
-                <li key={skipped.destinationPath} className="text-fg-muted text-xs">
-                  {skipped.destinationPath} — {l.undoSkipReason[skipped.reason]}
-                </li>
-              ))}
-            </ul>
-          )}
+          <UndoSkipped skipped={state.result.skipped} />
         </div>
       ) : (
         <Button

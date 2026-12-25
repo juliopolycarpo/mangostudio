@@ -21,6 +21,7 @@ import {
   eliminatedGroups,
   initialRemovalDraft,
   isEmptySelection,
+  isIncompleteSelection,
   lastCopyEntries,
   pendingAcknowledgements,
   plannedRemovals,
@@ -317,5 +318,25 @@ describe('removal across machines', () => {
       { environmentId: 'local', locationId: 'claude-skills', action: 'keep' },
       { environmentId: 'wsl-ubuntu', locationId: 'claude-skills', action: 'remove' },
     ]);
+  });
+});
+
+describe('copies that are one file', () => {
+  const file = location('claude-instructions', {
+    removesWith: [{ resourceKey: 'skill:gh', locationId: 'codex-instructions', path: '/h/.codex' }],
+  });
+  const link = location('codex-instructions');
+  const taken = preview([entry({ locations: [file, link] })]);
+  const key = (locationId: LibraryLocationId) => removalKey('skill:gh', 'local', locationId);
+
+  it('holds a selection that keeps the link to a removed file', () => {
+    expect(isIncompleteSelection(taken, removing(key('claude-instructions')))).toBe(true);
+  });
+
+  it('accepts the link on its own, and both together', () => {
+    expect(isIncompleteSelection(taken, removing(key('codex-instructions')))).toBe(false);
+    expect(
+      isIncompleteSelection(taken, removing(key('claude-instructions'), key('codex-instructions')))
+    ).toBe(false);
   });
 });

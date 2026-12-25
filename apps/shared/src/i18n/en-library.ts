@@ -186,6 +186,7 @@ export const messages: FeatureMessages<'library'> = {
       unwritableAction: 'See in Environments',
       none: 'No location accepts writes for this kind of resource.',
       noneSelected: 'Check at least one destination.',
+      alsoChanges: 'Writing here also changes the copy at {paths}.',
       currentContent: 'Holds {hash}',
       empty: 'Empty',
     },
@@ -202,6 +203,8 @@ export const messages: FeatureMessages<'library'> = {
       applying: 'Applying…',
       applyError: 'The apply failed.',
       nothingToDo: 'Nothing to write with these choices.',
+      clashing:
+        'At a chosen destination these share files, so they cannot get different versions: {resources}. Choose one version for both, or copy only one of them.',
     },
     adaptation: {
       heading: 'Format conversion',
@@ -248,7 +251,15 @@ export const messages: FeatureMessages<'library'> = {
       'environment-readonly': "This machine's owner has not allowed writing to files here.",
       'hash-domain-mismatch':
         'This machine hashes directories with a different version than the source, so a write here cannot be verified.',
-      // Removal shares this catalog; only the reason below is unique to it.
+      'runtime-outdated':
+        'The runtime on this machine is too old to say which copies are the same file. Update it, then preview again.',
+      // Removal shares this catalog; only the reasons below are unique to it.
+      'shared-copy':
+        'A location that uses this file cannot be included. Switch it on, or remove its link yourself.',
+      'shared-resource':
+        'Another resource shares files with this copy. Select it for removal too, or remove its link yourself.',
+      'location-unreadable':
+        '{paths} cannot be read, so MangoStudio cannot tell whether it links to this copy. Make it readable and preview again.',
       'invalid-instance':
         'This copy could not be read end to end, so it cannot be backed up faithfully. Remove it yourself.',
     },
@@ -293,6 +304,8 @@ export const messages: FeatureMessages<'library'> = {
         'Every location for this kind is either disabled in settings or unavailable on this platform.',
       previewError: 'The removal preview could not be built.',
       nothingSelected: 'Nothing is selected, so there is nothing to remove.',
+      removesWith: 'The copy at {paths} shares files with this one, so both go or neither.',
+      incompleteSelection: 'A selected copy shares its file with one that is not selected.',
       // Deleting the version you do not want is a legitimate way to resolve a
       // divergence — the user only needs to know that is what they are doing.
       eliminatesGroup: 'This is the only copy of version {hash}.',
@@ -339,9 +352,16 @@ export const messages: FeatureMessages<'library'> = {
       undoError: 'The undo failed.',
       undone: 'Undone: {restored} restored, {removed} removed.',
       undoSkipped: '{count} were left alone.',
+      alsoChanged: 'Also changed the copy at {paths}.',
       undoSkipReason: {
         'changed-since-apply': 'Changed after the apply; undo left it alone.',
+        'shared-copy':
+          'The copy at {paths} uses this same file, and the backup does not know it. Undo left the file alone, because both would change.',
+        'location-unreadable':
+          '{paths} cannot be read, so MangoStudio cannot tell whether it links to this copy. Make it readable and undo again.',
         'backup-missing': 'The backup is no longer available.',
+        'link-not-restored':
+          'This was a link, and it is not back: what it led to is gone, or the system did not allow creating it. Put that content back, or on Windows turn on Developer Mode, and undo again.',
       },
       done: 'Done',
     },

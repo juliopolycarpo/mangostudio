@@ -13,10 +13,10 @@ mod apply;
 mod backup_store;
 mod disk;
 #[cfg(test)]
-mod fakes;
+pub(crate) mod fakes;
 mod hashing;
 mod interrupt;
-mod paths;
+pub(crate) mod paths;
 mod removal;
 mod service;
 #[cfg(test)]
