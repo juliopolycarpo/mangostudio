@@ -2,8 +2,9 @@ import { Check } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import * as motion from 'motion/react-m';
 import type { KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect } from 'react';
 
+import { useDismissable } from '@/hooks/use-dismissable';
 import { ICON_MD } from '@/lib/icon-sizes';
 import { useMotionPresets } from '@/lib/motion/use-motion-presets';
 
@@ -34,41 +35,28 @@ export function Menu({
   panelClassName = 'w-56',
   children,
 }: MenuProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const { containerRef, triggerRef, onKeyDown } = useDismissable(open, () => onOpenChange(false));
   const { popoverBelow } = useMotionPresets();
 
-  useEffect(() => {
-    if (!open) return;
-    function handlePointerDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        onOpenChange(false);
-      }
-    }
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [open, onOpenChange]);
+  // The caller draws the trigger, so it is found rather than given a ref.
+  useLayoutEffect(() => {
+    triggerRef.current =
+      containerRef.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]') ?? null;
+  });
 
-  const focusTrigger = () =>
-    containerRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
-
-  // Choosing an action closes the menu and removes the focused item with it, so focus
-  // goes back to the trigger first. Captured, to run before the action: a dialog it
-  // opens then has a control to return to, and an action that moves focus itself (to
-  // the composer, say) keeps it there. A toggle leaves the menu open, focus included.
+  // Focus goes back when the menu closes, but an action needs it there already: a
+  // dialog with an `autoFocus` control takes focus before that, and would give it back
+  // to the removed item. Captured, to run before the action. A toggle leaves the menu
+  // open, focus included.
   const handleClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest('[role="menuitem"]:not(:disabled)')) focusTrigger();
+    if ((event.target as Element).closest('[role="menuitem"]:not(:disabled)')) {
+      triggerRef.current?.focus();
+    }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open) return;
-    if (event.key === 'Escape') {
-      // The menu may live inside a dialog that also closes on Escape; the
-      // innermost layer is the one the user meant to dismiss.
-      event.stopPropagation();
-      onOpenChange(false);
-      focusTrigger();
-      return;
-    }
+    onKeyDown(event);
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
 
     const items = Array.from(

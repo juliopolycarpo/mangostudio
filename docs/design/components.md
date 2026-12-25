@@ -523,10 +523,15 @@ row, whose name steps down to `fg-muted` ([decisions 17 and 21](./decisions.md))
 - **Accessibility.** `trigger` is a render prop: spread the props it receives
   (`aria-haspopup="menu"`, `aria-expanded`, `onClick`) onto the trigger. Items are
   `role="menuitem"`, or `menuitemcheckbox` with `aria-checked` when `checked` is set. Arrow
-  keys move between items; Escape closes the menu (and only the menu, inside a dialog) and
-  returns focus to the trigger. Choosing an item returns it too, before `onSelect` runs, so
-  a dialog opened from an item gives focus back to the trigger when it closes. A toggle
-  keeps focus.
+  keys move between items; Escape closes the menu (and only the menu, inside a dialog).
+  Focus returns to the trigger as described below; choosing an item returns it before
+  `onSelect` runs, so a dialog opened from an item gives focus back to the trigger when it
+  closes. A toggle keeps focus.
+- **Focus after closing.** `Menu`, `Select`, `ChipSelect` and every popover built on
+  `useDismissable` follow one rule: after a choice, Escape or a press outside, focus is on the
+  trigger, unless the choice or the press put it on something else (a dialog, the composer,
+  another control). A popover that closes by other means calls `useFocusReturn` from the same
+  file instead of focusing its trigger itself.
 
 ## Containers
 

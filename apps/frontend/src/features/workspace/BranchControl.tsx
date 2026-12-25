@@ -12,6 +12,7 @@ import { MicroLabel } from '@/components/ui/MicroLabel';
 import { useToast } from '@/components/ui/Toast';
 import { BranchPrTag, useBranchPrAnnotations } from '@/features/github/components/BranchPrTag';
 import { gitMessages } from '@/features/workspace/git-i18n';
+import { useFocusReturn } from '@/hooks/use-dismissable';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_MD, ICON_SM } from '@/lib/icon-sizes';
@@ -54,6 +55,8 @@ export function BranchControl({
   const renameMutation = useRenameBranch(chatId);
   const deleteMutation = useDeleteBranch(chatId);
   const menuRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
+  useFocusReturn(menuOpen, summaryRef, menuRef);
   const [newBranch, setNewBranch] = useState('');
   const [rowMenu, setRowMenu] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
@@ -205,6 +208,7 @@ export function BranchControl({
         onToggle={(event) => setMenuOpen(event.currentTarget.open)}
       >
         <summary
+          ref={summaryRef}
           aria-label={labels.menu}
           className="flex h-8 cursor-pointer list-none items-center gap-2 rounded-sm px-2 text-fg transition-colors hover:bg-fill-hover [&::-webkit-details-marker]:hidden"
         >
