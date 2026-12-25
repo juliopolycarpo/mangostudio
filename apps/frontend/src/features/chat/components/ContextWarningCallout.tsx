@@ -15,10 +15,11 @@ interface ContextWarningCalloutProps {
   /** A context action is running: every choice waits for it. */
   isPending: boolean;
   /**
-   * Compact and New chat name the current model, so they wait for it to
-   * resolve. Continue does not, and stays available.
+   * Compact and New chat name the current model and summarize the whole chat, so
+   * they wait for the model to resolve and for a running reply to end. Continue
+   * does neither, and stays available.
    */
-  modelActionsDisabled?: boolean;
+  summaryActionsDisabled?: boolean;
   onCompact: () => void;
   onStartSummarizedChat: () => void;
   onContinue: () => void;
@@ -33,12 +34,12 @@ export function ContextWarningCallout({
   continueLabel,
   pendingLabel,
   isPending,
-  modelActionsDisabled = false,
+  summaryActionsDisabled = false,
   onCompact,
   onStartSummarizedChat,
   onContinue,
 }: ContextWarningCalloutProps) {
-  const modelActionBlocked = isPending || modelActionsDisabled;
+  const summaryActionBlocked = isPending || summaryActionsDisabled;
   return (
     <Callout tone="warning" title={title} className="p-4">
       <div className="space-y-1">
@@ -49,7 +50,7 @@ export function ContextWarningCallout({
         <Button
           variant="primary"
           size="sm"
-          disabled={modelActionBlocked}
+          disabled={summaryActionBlocked}
           loading={isPending}
           onClick={onCompact}
         >
@@ -59,7 +60,7 @@ export function ContextWarningCallout({
         <Button
           variant="secondary"
           size="sm"
-          disabled={modelActionBlocked}
+          disabled={summaryActionBlocked}
           onClick={onStartSummarizedChat}
         >
           <FileText size={ICON_SM} />

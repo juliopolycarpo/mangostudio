@@ -189,12 +189,16 @@ export function ChatPage({
   const awaitingModel = isModelResolving && composer?.runner?.kind !== 'external';
   // A compaction names the current model whatever runs the turns, so it waits
   // either way — including the automatic one, which retries once this clears.
-  const contextActionBlocked = isContextActionPending || isModelResolving;
+  // It also waits for the reply: usage is reported after every step of a turn,
+  // and the hub refuses to summarize one that is still being written. The rows
+  // cover a reply that another tab, or this one before a reload, started.
+  const replyRunning = isGenerating || messages.some((message) => message.isGenerating);
+  const contextActionUnavailable = isModelResolving || replyRunning;
   const contextControls = useChatContextControls({
     chatId,
     contextInfo,
     contextSettings,
-    isContextActionPending: contextActionBlocked,
+    isContextActionBlocked: isContextActionPending || contextActionUnavailable,
     onCompactCurrentChat,
     onStartSummarizedChat,
   });
@@ -266,7 +270,7 @@ export function ChatPage({
                 <ChatContextDecisionNotice
                   warningMessage={contextControls.warningMessage}
                   isPending={isContextActionPending}
-                  isModelResolving={isModelResolving}
+                  summaryActionsDisabled={contextActionUnavailable}
                   onCompact={() => void contextControls.handleCompactClick()}
                   onStartSummarizedChat={() => void contextControls.handleSummarizedChatClick()}
                   onContinue={contextControls.handleContinue}

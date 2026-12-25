@@ -55,6 +55,11 @@ Quando a severidade chega a `warning` ou acima, o `ContextWarningCallout` aparec
 2. **Iniciar chat resumido** — Cria um novo chat com um resumo da conversa atual como contexto.
 3. **Continuar assim mesmo** — Dispensa o aviso e prossegue sem compactação.
 
+As duas primeiras esperam enquanto uma resposta está em andamento. A ação automática de
+`auto_compact_current_chat` e `continue_with_summary_new_chat` também: a página a inicia quando a
+resposta termina, uma vez para aquele relatório de uso. Ela não inicia para um relatório com modo
+`compacted`, cujo contexto é o próprio resumo.
+
 ### `compactChatUseCase`
 
 1. Recusa com 409 `CONFLICT` enquanto um turno está gerando no chat.
@@ -67,10 +72,11 @@ Quando a severidade chega a `warning` ou acima, o `ContextWarningCallout` aparec
 
 ### `summarizeToNewChatUseCase`
 
-1. Cria um novo chat com o mesmo título e a mesma configuração de modelo.
+1. Recusa com 409 `CONFLICT` enquanto um turno está gerando no chat de origem.
 2. Resume o histórico do chat de origem.
-3. Persiste o resumo como um evento `summary_handoff` no novo chat.
-4. O novo chat começa com uma janela de contexto limpa.
+3. Cria um novo chat com o mesmo título e a mesma configuração de modelo.
+4. Persiste o resumo como um evento `summary_handoff` no novo chat.
+5. O novo chat começa com uma janela de contexto limpa.
 
 ## Compactação No Lado Do Provedor
 

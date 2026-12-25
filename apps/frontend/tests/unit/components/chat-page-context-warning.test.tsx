@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 
 import { DEFAULT_WORKSPACE_SETTINGS } from '@mangostudio/shared/app-settings';
+import type { Message } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,10 +11,12 @@ import { setTestSession } from '../../support/setup/auth-client-stub';
 
 const actualQueries = await import('../../../src/features/chat/queries');
 
+let transcript: Message[] = [];
+
 void mock.module('../../../src/features/chat/queries', () => ({
   ...actualQueries,
   useMessagesQuery: () => ({
-    data: { pages: [{ messages: [], contextInfo: null }] },
+    data: { pages: [{ messages: transcript, contextInfo: null }] },
     status: 'success',
   }),
 }));
@@ -52,6 +55,7 @@ const { DEFAULT_CONTEXT_SETTINGS } = await import('../../../src/hooks/use-global
 const { render } = await import('../../support/harness/render');
 
 beforeEach(() => {
+  transcript = [];
   setTestSession({ user: { id: 'user-1', name: 'Taylor Tester' } });
 });
 
@@ -284,5 +288,89 @@ describe('ChatPage before the model catalog answers', () => {
       screen.getByRole('button', { name: 'Send' }),
       'expected Send disabled for MangoStudio until the model resolves'
     ).toBeDisabled();
+  });
+});
+
+const AUTOMATIC_ACTIONS = [
+  { behavior: 'auto_compact_current_chat', action: 'onCompactCurrentChat' },
+  { behavior: 'continue_with_summary_new_chat', action: 'onStartSummarizedChat' },
+] as const;
+
+describe('ChatPage with an automatic context action during a reply', () => {
+  const usage = (estimatedInputTokens: number) => ({
+    estimatedInputTokens,
+    contextLimit: 100_000,
+    estimatedUsageRatio: estimatedInputTokens / 100_000,
+    mode: 'replay' as const,
+    severity: 'warning' as const,
+  });
+
+  it.each(AUTOMATIC_ACTIONS)(
+    '$behavior waits for the reply to end, then runs once',
+    async ({ behavior, action }) => {
+      const { props, rerender } = renderChatPage({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+        isGenerating: true,
+      });
+      const run = props[action];
+      // The hub reports usage after every step of the turn.
+      const lastStep = { ...props, contextInfo: usage(93_000) };
+      rerender(<ChatPage {...lastStep} />);
+
+      const early = (run as ReturnType<typeof jest.fn>).mock.calls.length;
+      expect(early, `expected ${action} calls during the reply: 0 | received: ${early}`).toBe(0);
+
+      rerender(<ChatPage {...lastStep} isGenerating={false} />);
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      rerender(<ChatPage {...lastStep} isGenerating={false} />);
+
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('waits for a reply that another tab is running', async () => {
+    transcript = [
+      {
+        id: 'reply-1',
+        chatId: 'chat-1',
+        role: 'ai',
+        text: 'Working',
+        timestamp: 1,
+        isGenerating: true,
+        interactionMode: 'agent',
+      },
+    ];
+    const { props, rerender } = renderChatPage({
+      contextSettings: {
+        ...DEFAULT_CONTEXT_SETTINGS,
+        compactionBehavior: 'auto_compact_current_chat',
+      },
+    });
+    expect(props.onCompactCurrentChat).not.toHaveBeenCalled();
+
+    transcript = transcript.map((message) => ({ ...message, isGenerating: false }));
+    rerender(<ChatPage {...props} />);
+
+    await waitFor(() => expect(props.onCompactCurrentChat).toHaveBeenCalledTimes(1));
+  });
+
+  it.each(AUTOMATIC_ACTIONS)(
+    '$behavior does not summarize a summary that still fills the context',
+    ({ behavior, action }) => {
+      const { props } = renderChatPage({
+        contextSettings: { ...DEFAULT_CONTEXT_SETTINGS, compactionBehavior: behavior },
+        contextInfo: { ...usage(90_000), mode: 'compacted' },
+      });
+
+      expect(props[action]).not.toHaveBeenCalled();
+    }
+  );
+
+  it('offers no summary during a reply, only to continue', () => {
+    renderChatPage({ isGenerating: true });
+
+    expect(screen.getByRole('button', { name: 'Compact and continue' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: en.chat.context.newChatAction })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Continue anyway' })).toBeEnabled();
   });
 });

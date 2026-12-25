@@ -48,7 +48,7 @@ export class ExternalChatCompactionUnsupportedError extends Error {
   }
 }
 
-/** A turn is still writing its answer, which a boundary placed now would cut off. */
+/** A turn is still writing its answer, which a summary made now would cut off. */
 export class ChatTurnRunningCompactionError extends Error {
   constructor(chatId: string) {
     super(`Chat "${chatId}" has a turn running; compact it once the turn ends.`);
@@ -254,6 +254,9 @@ export async function summarizeToNewChatUseCase(
     userId: input.userId,
     type: 'text',
   });
+  // The new chat would start without the rest of the answer. The boundary itself
+  // is not needed: the summary goes to a chat that holds nothing else.
+  await readCompactionBoundary(input.chatId, db);
   const summary = await generateSummary({
     modelName: resolvedModel.modelId,
     providerType: resolvedModel.providerType,

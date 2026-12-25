@@ -55,6 +55,10 @@ When severity reaches `warning` or above, the `ContextWarningCallout` appears in
 2. **Start summarized chat** — Creates a new chat with a summary of the current conversation as context.
 3. **Continue anyway** — Dismisses the warning and proceeds without compaction.
 
+The first two wait while a reply is running. So does the automatic action of `auto_compact_current_chat`
+and `continue_with_summary_new_chat`: the page starts it once the reply has ended, one time for that
+usage report. It does not start for a report with mode `compacted`, whose context is the summary itself.
+
 ### `compactChatUseCase`
 
 1. Refuses with 409 `CONFLICT` while a turn is generating in the chat.
@@ -67,10 +71,11 @@ When severity reaches `warning` or above, the `ContextWarningCallout` appears in
 
 ### `summarizeToNewChatUseCase`
 
-1. Creates a new chat with the same title and model config.
+1. Refuses with 409 `CONFLICT` while a turn is generating in the source chat.
 2. Summarizes the source chat's history.
-3. Persists the summary as a `summary_handoff` event in the new chat.
-4. The new chat starts with a clean context window.
+3. Creates a new chat with the same title and model config.
+4. Persists the summary as a `summary_handoff` event in the new chat.
+5. The new chat starts with a clean context window.
 
 ## Provider-Side Compaction
 
