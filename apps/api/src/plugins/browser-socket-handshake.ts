@@ -15,6 +15,7 @@
 import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 
 import { getAuth } from '../auth';
+import { isAccountClosed } from '../lib/account-gate';
 import { getConfig } from '../lib/config';
 import type { BrowserSession } from './session-connections';
 
@@ -82,7 +83,10 @@ export function createBrowserSocketHandshake(
 
     try {
       const session = await resolveSession(headers);
-      return { session, rejection: session ? null : 'unauthorized' };
+      if (!session || isAccountClosed(session.userId)) {
+        return { session: null, rejection: 'unauthorized' };
+      }
+      return { session, rejection: null };
     } catch (error) {
       dependencies.onSessionResolutionError?.(error);
       return { session: null, rejection: 'internal' };

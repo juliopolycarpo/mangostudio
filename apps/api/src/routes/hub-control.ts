@@ -41,21 +41,12 @@ import {
   hubControlTokenMatches,
 } from '../lib/hub-control';
 import { isLoopback } from '../lib/ip-address';
+import { hasProxyHeader } from '../lib/proxy-headers';
 import {
   type PasswordResetResult,
   resetAccountPassword,
 } from '../modules/accounts/application/reset-password';
 import { requestShutdown } from '../server/shutdown-request';
-
-/** Headers a reverse proxy adds. Any of them means the socket peer is not the real caller. */
-const PROXY_HEADERS = [
-  'x-forwarded-for',
-  'x-forwarded-host',
-  'x-forwarded-proto',
-  'forwarded',
-  'x-real-ip',
-  'cf-connecting-ip',
-] as const;
 
 export interface HubControlDeps {
   /** The token a caller must present; `undefined` refuses every request. */
@@ -81,7 +72,7 @@ function socketPeer(request: Request, server: PeerLookup | null): string | undef
 /** True when the request came straight from this machine, with no proxy in between. */
 function isDirectLoopbackCall(request: Request, peer: string | undefined): boolean {
   if (peer === undefined || !isLoopback(peer)) return false;
-  return PROXY_HEADERS.every((name) => !request.headers.has(name));
+  return !hasProxyHeader(request.headers);
 }
 
 const refusalResponses = {

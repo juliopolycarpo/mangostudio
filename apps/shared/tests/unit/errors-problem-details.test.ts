@@ -103,6 +103,12 @@ const PUBLISHED: [ErrorCode, string, string][] = [
     'Last copy not acknowledged',
   ],
   ['SIGN_UP_CLOSED', 'https://mangostudio.dev/problems/sign-up-closed', 'Sign-up closed'],
+  ['WRONG_PASSWORD', 'https://mangostudio.dev/problems/wrong-password', 'Wrong password'],
+  [
+    'ACCOUNT_KEY_NOT_REMOVED',
+    'https://mangostudio.dev/problems/account-key-not-removed',
+    'Stored key not removed',
+  ],
   [
     'EXTERNAL_API_DISABLED',
     'https://mangostudio.dev/problems/external-api-disabled',

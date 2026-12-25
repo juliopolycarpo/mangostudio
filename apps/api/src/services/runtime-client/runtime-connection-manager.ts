@@ -23,7 +23,10 @@ import {
 import type { RuntimeHealthReport } from '@mangostudio/shared/runtime-home';
 import Value from 'typebox/value';
 
+import { accountExists } from '../../db/accounts';
+import { getDb } from '../../db/database';
 import { raceAgainstAbort } from '../../lib/abort-race';
+import { isAccountClosed } from '../../lib/account-gate';
 import { getVersion, isDevelopmentVersion } from '../../lib/config';
 import {
   EnvironmentUnavailableError,
@@ -640,6 +643,7 @@ export class RuntimeConnectionManager {
     const current = this.#entries.get(key);
     const joinable = joinableClient(current);
     if (joinable) return await joinable;
+    this.#assertAccountOpen(userId, environmentId);
     // Still synchronous with the caller here; the chain below loses it.
     const requestedBy = new Error('runtime connect requested');
 
@@ -860,6 +864,7 @@ export class RuntimeConnectionManager {
     this.#assertRunning(userId, environmentId);
     const definition = await this.#resolveEnvironment(userId, environmentId);
     this.#assertRunning(userId, environmentId);
+    this.#assertAccountOpen(userId, environmentId);
     if (!definition) {
       throw unavailable(`Environment "${environmentId}" was not found.`);
     }
@@ -999,6 +1004,17 @@ export class RuntimeConnectionManager {
     this.#publish(userId);
   }
 
+  /** Releases every connection of the account, open or opening, and waits for the teardown. */
+  async disconnectUser(userId: string): Promise<void> {
+    const entries = [...this.#entries.values()].filter((entry) => entry.userId === userId);
+    for (const { environmentId } of entries) {
+      this.#discoveryCache.forget(runtimeDiscoveryKey(userId, environmentId));
+    }
+    const released = this.#awaitTeardowns(entries.map((entry) => this.#release(entry)));
+    this.#publish(userId);
+    await released;
+  }
+
   /** Releases a connection only when it is still the one the caller observed. */
   disconnectIfCurrent(
     userId: string,
@@ -1064,6 +1080,18 @@ export class RuntimeConnectionManager {
     if (this.#shutdown) {
       throw unavailable(
         `Cannot admit runtime connection for user "${userId}", environment "${environmentId}": the manager is no longer accepting connections; expected a running manager.`
+      );
+    }
+  }
+
+  /**
+   * Nothing connects for an account that is being deleted, or was: its rows may be
+   * gone already, and Local needs none. Connections it still has serve the teardown.
+   */
+  #assertAccountOpen(userId: string, environmentId: string): void {
+    if (isAccountClosed(userId)) {
+      throw unavailable(
+        `Cannot connect environment "${environmentId}" for user "${userId}": the account is being deleted.`
       );
     }
   }
@@ -1662,6 +1690,8 @@ function localWorkspaceBinding(userId: string): HubWorkspaceBinding {
 }
 
 export interface LocalRuntimeConnectorOptions {
+  /** Whether an account is still there; a deleted one stops counting as an owner. */
+  readonly accountExists?: (userId: string) => Promise<boolean>;
   /** Replaces the spawn of the real binary; for tests. */
   readonly open?: (options: LocalRuntimeOpenOptions) => Promise<ManagedRuntimeConnection>;
   /** How long the serial chain waits on one attempt. Overridable for tests. */
@@ -1739,8 +1769,8 @@ export function connectCallerFrames(request: Error): string[] {
  * first authenticated owner may be attested while it is the only owner the
  * process has served. If a second owner appears — bound, or still opening —
  * every attested connection is closed, every pending claim is withdrawn before
- * that owner connects, and this connector permanently falls back to unproven
- * isolation. Local filesystem and shell access keep working for both users,
+ * that owner connects, and this connector falls back to unproven isolation until
+ * every account but one is deleted. Local filesystem and shell access keep working for both users,
  * but neither can launch a vendor process through shared credentials.
  *
  * @example
@@ -1753,8 +1783,9 @@ export function createLocalRuntimeConnector(
 ): RuntimeEnvironmentConnector {
   const open = options.open ?? openLocalRuntime;
   const chainDeadlineMs = options.chainDeadlineMs ?? LOCAL_CHAIN_DEADLINE_MS;
-  let ownerUserId: string | undefined;
-  let multipleOwners = false;
+  const accountStillExists = options.accountExists ?? (() => Promise.resolve(true));
+  /** Who the credential home was attested to; more than one once a second account arrived. */
+  const owners = new Set<string>();
   let connectSerial: Promise<void> = Promise.resolve();
   const claims = new Set<LocalCredentialClaim>();
   const active = new Set<{
@@ -1764,9 +1795,15 @@ export function createLocalRuntimeConnector(
     readonly onUnavailable: () => void;
   }>();
 
-  const hasOtherOwner = (userId: string): boolean =>
-    (ownerUserId !== undefined && ownerUserId !== userId) ||
-    [...claims].some((claim) => claim.userId !== userId);
+  /** Forgets deleted accounts, so the next account of an emptied hub is its single user. */
+  const hasOtherOwner = async (userId: string): Promise<boolean> => {
+    for (const owner of [...owners]) {
+      if (owner !== userId && !(await accountStillExists(owner))) owners.delete(owner);
+    }
+    return [...owners, ...[...claims].map((claim) => claim.userId)].some(
+      (owner) => owner !== userId
+    );
+  };
 
   const withdrawAttestation = async (
     arrivingUserId: string,
@@ -1831,7 +1868,7 @@ export function createLocalRuntimeConnector(
     }
     // A failed open never reaches this line, so it cannot bind the home.
     // Every other live claim is this user's, so no other owner can be bound.
-    ownerUserId ??= userId;
+    owners.add(userId);
     // Read back rather than assumed: the runtime is the side that decides
     // whether it can prove anything about its credential home, and a hub that
     // asked for an attestation it did not get must not act as though it had.
@@ -1876,15 +1913,16 @@ export function createLocalRuntimeConnector(
           report: context.report,
         });
       }
-      if (hasOtherOwner(userId)) {
-        multipleOwners = true;
-      }
       // Reserved before any await, so an attempt that starts while this one is
       // still revoking or opening sees it as an owner.
-      const claim: LocalCredentialClaim = { userId, withdrawn: multipleOwners };
+      const claim: LocalCredentialClaim = { userId, withdrawn: false };
       claims.add(claim);
       try {
-        if (multipleOwners) await withdrawAttestation(userId, request);
+        if (await hasOtherOwner(userId)) {
+          // Both stay owners even when an open fails: the home has been shared.
+          for (const { userId: claimant } of claims) owners.add(claimant);
+          await withdrawAttestation(userId, request);
+        }
         return await admit(userId, onUnavailable, context, claim);
       } finally {
         claims.delete(claim);
@@ -2003,7 +2041,9 @@ export function getRuntimeConnectionManager(): RuntimeConnectionManager {
   managerInstance = new RuntimeConnectionManager({
     resolveEnvironment,
     connectors: {
-      'in-process': createLocalRuntimeConnector(),
+      'in-process': createLocalRuntimeConnector({
+        accountExists: (userId) => accountExists(getDb(), userId),
+      }),
       stdio: connectStdioRuntime,
       wsl: connectWslRuntime,
       websocket: refuseDialInRuntime,

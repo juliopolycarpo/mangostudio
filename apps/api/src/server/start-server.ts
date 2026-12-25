@@ -30,6 +30,7 @@ import {
   writeState,
 } from '../lib/server-state';
 import { unclaimedHubWarning } from '../lib/unclaimed-hub';
+import { finishAccountDeletions } from '../modules/accounts/application/account-leftovers';
 import { warmUpLibraryLocationDefaults } from '../modules/app-settings/application/app-settings-service';
 import { markPrivateConfigFileKeys } from '../modules/connectors/infrastructure/secret-persistence';
 import { onEnvironmentWithdrawn } from '../modules/environments/application/environment-service';
@@ -151,6 +152,8 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   generatedImageSweep = startGeneratedImageSweep(() => sweepUnreferencedGeneratedImages(getDb()), {
     after: staleTurnReconcileSweep.run(),
   });
+  // What an account deletion could not remove before the hub stopped.
+  void finishAccountDeletions(getDb());
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
   // Never under `bun test`: a check hits a real host, and nothing in the test
   // suite should depend on GitHub being reachable or on a 24h timer outliving

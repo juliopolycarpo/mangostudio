@@ -75,6 +75,10 @@ export const ERROR_CODES = {
    * to the hub's configuration, not something the person signing up can do.
    */
   SIGN_UP_CLOSED: 'SIGN_UP_CLOSED',
+  /** The password that confirms an account deletion is not the account's. */
+  WRONG_PASSWORD: 'WRONG_PASSWORD',
+  /** A stored key could not be removed, so the account it belongs to was not deleted. */
+  ACCOUNT_KEY_NOT_REMOVED: 'ACCOUNT_KEY_NOT_REMOVED',
   /** The request carried a valid API key, but the owner has not enabled the external API. */
   EXTERNAL_API_DISABLED: 'EXTERNAL_API_DISABLED',
   /** An API key attempted an operation its scope or credential policy forbids. */

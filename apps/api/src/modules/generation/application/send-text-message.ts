@@ -81,7 +81,9 @@ export function sendTextMessage(
   input: SendTextMessageInput,
   db: Kysely<Database>
 ): Promise<SendTextMessageResult> {
-  return runTrackedReply(input.signal, (signal) => writeTextReply({ ...input, signal }, db));
+  return runTrackedReply(input.userId, input.signal, (signal) =>
+    writeTextReply({ ...input, signal }, db)
+  );
 }
 
 async function writeTextReply(

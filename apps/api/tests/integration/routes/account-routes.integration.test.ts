@@ -1,4 +1,4 @@
-/** Listing and ending the sessions of an account, over the real Better Auth. */
+/** The account routes, over the real Better Auth. */
 import { describe, expect, it } from 'bun:test';
 
 import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
@@ -9,6 +9,7 @@ import Value from 'typebox/value';
 
 import { getApiKeyApi, sessionConnections } from '../../../src/auth';
 import { getDb } from '../../../src/db/database';
+import { closeAccount } from '../../../src/lib/account-gate';
 import { accountRoutes } from '../../../src/modules/accounts/http/account-routes';
 import { authRoutes } from '../../../src/routes/auth';
 import { createApiTestApp } from '../../support/harness/create-api-test-app';
@@ -52,8 +53,8 @@ const signUp = (userAgent = 'laptop') =>
 const signInAgain = ({ email }: Browser, userAgent: string) =>
   signIn('sign-in/email', email, userAgent);
 
-const request = (method: string, path: string, headers: Record<string, string>) =>
-  app.handle(new Request(`http://localhost/api/account${path}`, { method, headers }));
+const request = (method: string, path: string, headers: Record<string, string>, body?: string) =>
+  app.handle(new Request(`http://localhost/api/account${path}`, { method, headers, body }));
 
 async function list({ cookie }: Browser): Promise<AccountSessionList['sessions']> {
   const response = await request('GET', '/sessions', { Cookie: cookie });
@@ -168,6 +169,40 @@ describe('DELETE /account/sessions/:id', () => {
   });
 });
 
+describe('DELETE /account', () => {
+  const remove = ({ cookie }: Browser, password: string) =>
+    app.handle(
+      new Request('http://localhost/api/account', {
+        method: 'DELETE',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+    );
+
+  it('needs the password, then ends the session it was asked with', async () => {
+    const laptop = await signUp();
+
+    const refused = await remove(laptop, 'not the password');
+    expect([refused.status, await refused.json()]).toEqual([
+      400,
+      expect.objectContaining({ code: ERROR_CODES.WRONG_PASSWORD }),
+    ]);
+    expect(await list(laptop)).toHaveLength(1);
+
+    expect((await remove(laptop, PASSWORD)).status).toBe(204);
+    expect((await request('GET', '/sessions', { Cookie: laptop.cookie })).status).toBe(401);
+  });
+
+  it('turns every request of an account away while it is being deleted', async () => {
+    const laptop = await signUp();
+    const release = closeAccount(laptop.userId);
+
+    expect((await request('GET', '/sessions', { Cookie: laptop.cookie })).status).toBe(409);
+    release?.();
+    expect(await list(laptop)).toHaveLength(1);
+  });
+});
+
 it('refuses an API key on every account route', async () => {
   const laptop = await signUp();
   const { key } = await getApiKeyApi().createApiKey({
@@ -178,8 +213,15 @@ it('refuses an API key on every account route', async () => {
     ['GET', '/sessions'],
     ['DELETE', '/sessions'],
     ['DELETE', `/sessions/${laptop.sessionId}`],
+    ['GET', '/deletion'],
+    ['DELETE', ''],
   ] as const) {
-    const response = await request(method, path, { [API_KEY_HEADER]: key });
+    const response = await request(
+      method,
+      path,
+      { [API_KEY_HEADER]: key, 'Content-Type': 'application/json' },
+      path === '' ? JSON.stringify({ password: PASSWORD }) : undefined
+    );
     expect([method, path, response.status, await response.json()]).toEqual([
       method,
       path,

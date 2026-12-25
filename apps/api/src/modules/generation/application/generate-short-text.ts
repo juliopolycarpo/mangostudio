@@ -38,7 +38,7 @@ export async function generateShortText({
   const { modelId, capabilities } = resolvedModel;
   const provider = await getProviderForResolvedModel(resolvedModel, userId);
   await warmProviderForRequest(provider.providerType, { userId, modelName: modelId });
-  const { text } = await runTrackedReply(request.signal, (signal) =>
+  const { text } = await runTrackedReply(userId, request.signal, (signal) =>
     provider.generateText({
       ...request,
       signal,

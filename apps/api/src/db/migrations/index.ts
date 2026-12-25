@@ -71,6 +71,7 @@ import { fileCheckpointBlobKeyIndex } from './070_file_checkpoint_blob_key_index
 import { systemInstallOwner } from './071_system_install_owner';
 import { carryAppTurnSettingsToProviders } from './072_carry_app_turn_settings_to_providers';
 import { fileCheckpointMode } from './073_file_checkpoint_mode';
+import { accountDeletions } from './074_account_deletions';
 
 export const allMigrations = {
   '001_initial_schema': initialSchema,
@@ -146,4 +147,5 @@ export const allMigrations = {
   '071_system_install_owner': systemInstallOwner,
   '072_carry_app_turn_settings_to_providers': carryAppTurnSettingsToProviders,
   '073_file_checkpoint_mode': fileCheckpointMode,
+  '074_account_deletions': accountDeletions,
 };

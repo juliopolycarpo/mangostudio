@@ -25,9 +25,14 @@ import {
   listEnvironmentSecrets,
   listOwnedConfigFileSecrets,
 } from '../../../services/secret-store/metadata';
-import { bunSecretStore } from '../../../services/secret-store/store';
+import { bunSecretStore, type SecretDescriptor } from '../../../services/secret-store/store';
 import { maskSecret } from '../../../utils/secrets';
 import { PROVIDER_SECRET_CONFIG } from '../domain/connector';
+
+/** Where a connector's key is kept when it is in the keychain. */
+export function connectorSecretDescriptor(provider: string, id: string): SecretDescriptor {
+  return { service: 'mangostudio', name: `${provider}-api-key:${id}` };
+}
 
 /** Persists an API key in the storage backend selected by `source`. */
 export async function persistSecret(
@@ -41,10 +46,7 @@ export async function persistSecret(
 
   switch (source) {
     case 'bun-secrets':
-      await bunSecretStore.setSecret(
-        { service: 'mangostudio', name: `${provider}-api-key:${id}` },
-        apiKey
-      );
+      await bunSecretStore.setSecret(connectorSecretDescriptor(provider, id), apiKey);
       break;
 
     case 'config-file': {
@@ -188,10 +190,7 @@ export async function removeSecret(
   switch (source) {
     case 'bun-secrets':
       try {
-        await bunSecretStore.deleteSecret({
-          service: 'mangostudio',
-          name: `${provider}-api-key:${id}`,
-        });
+        await bunSecretStore.deleteSecret(connectorSecretDescriptor(provider, id));
       } catch {
         // Ignore — secret may already be gone
       }

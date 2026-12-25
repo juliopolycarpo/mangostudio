@@ -63,7 +63,7 @@ export function generateImage(
   input: GenerateImageInput,
   db: Kysely<Database>
 ): Promise<GenerateImageResult> {
-  return runTrackedReply(undefined, (signal) => writeImageReply(input, signal, db));
+  return runTrackedReply(input.userId, undefined, (signal) => writeImageReply(input, signal, db));
 }
 
 async function writeImageReply(

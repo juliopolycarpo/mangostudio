@@ -107,8 +107,8 @@ export const authRoutes = (app: Elysia) =>
   app.group('/auth', (app) =>
     app
       .get('/ok', () => ({ ok: true }))
-      .get('/sign-up-status', { response: { 200: SignUpStatusSchema } }, async () => ({
-        open: await isSignUpOpen(),
+      .get('/sign-up-status', { response: { 200: SignUpStatusSchema } }, async ({ request }) => ({
+        open: await isSignUpOpen(getDb(), request.headers),
       }))
       // `parse: 'none'` keeps Elysia from reading the body, because Better Auth
       // is handed the untouched `Request` and reads it itself. Registering any

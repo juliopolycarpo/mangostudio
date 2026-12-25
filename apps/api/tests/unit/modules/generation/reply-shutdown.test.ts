@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { AccountClosedError, closeAccount } from '../../../../src/lib/account-gate';
 import {
   isActiveTurn,
   registerActiveTurn,
 } from '../../../../src/modules/generation/application/active-turn-registry';
 import {
+  abortRepliesOf,
+  hasRunningReply,
   HubStoppingError,
   resetReplyShutdownForTest,
   runTrackedReply,
@@ -28,7 +31,7 @@ describe('stopRunningReplies', () => {
 
   it('does not abort a reply that ends within the grace', async () => {
     const aborts: string[] = [];
-    const release = trackRunningReply((reasonCode) => aborts.push(reasonCode));
+    const release = trackRunningReply('user-1', (reasonCode) => aborts.push(reasonCode));
 
     const stopped = stopRunningReplies({ graceMs: NEVER_MS, settleMs: NEVER_MS });
     release();
@@ -39,7 +42,7 @@ describe('stopRunningReplies', () => {
 
   it('aborts what is left with server_restart and waits until it has settled', async () => {
     const order: string[] = [];
-    const release = trackRunningReply((reasonCode) => {
+    const release = trackRunningReply('user-1', (reasonCode) => {
       order.push(`aborted ${reasonCode}`);
       setTimeout(() => {
         order.push('stored');
@@ -55,10 +58,10 @@ describe('stopRunningReplies', () => {
 
   it('goes on when an aborted reply never settles, and when one cannot be aborted', async () => {
     const aborts: string[] = [];
-    trackRunningReply(() => {
+    trackRunningReply('user-1', () => {
       throw new Error('fixture abort failed');
     });
-    trackRunningReply((reasonCode) => aborts.push(reasonCode));
+    trackRunningReply('user-1', (reasonCode) => aborts.push(reasonCode));
 
     await stopRunningReplies({ graceMs: 1, settleMs: 1 });
 
@@ -68,7 +71,7 @@ describe('stopRunningReplies', () => {
   it('refuses a reply that asks to start once the stop began', async () => {
     await stopRunningReplies();
 
-    expect(() => trackRunningReply(() => undefined)).toThrow(HubStoppingError);
+    expect(() => trackRunningReply('user-1', () => undefined)).toThrow(HubStoppingError);
     expect(() =>
       registerActiveTurn('late-message', {
         userId: 'user-1',
@@ -103,20 +106,22 @@ describe('runTrackedReply', () => {
     });
 
   it('aborts the reply with server_restart when the hub stops', async () => {
-    const reply = runTrackedReply(undefined, untilAborted);
+    const reply = runTrackedReply('user-1', undefined, untilAborted);
     await stopRunningReplies({ graceMs: 1, settleMs: NEVER_MS });
     expect(await reply).toBe('server_restart');
   });
 
   it("keeps the caller's own abort reason", async () => {
     const caller = new AbortController();
-    const reply = runTrackedReply(caller.signal, untilAborted);
+    const reply = runTrackedReply('user-1', caller.signal, untilAborted);
     caller.abort('client_disconnect');
     expect(await reply).toBe('client_disconnect');
   });
 
   it('releases a reply that throws', async () => {
-    const failure = runTrackedReply(undefined, () => Promise.reject(new Error('fixture failure')));
+    const failure = runTrackedReply('user-1', undefined, () =>
+      Promise.reject(new Error('fixture failure'))
+    );
     await expect(failure).rejects.toThrow('fixture failure');
     await stopRunningReplies({ graceMs: NEVER_MS, settleMs: NEVER_MS });
   });
@@ -132,5 +137,29 @@ describe('a tool call the stopping hub cut off', () => {
     expect(
       classifyToolExecutionFailure(new Error('aborted'), AbortSignal.abort('user_cancelled'))
     ).toEqual({ status: 'cancelled', reasonCode: 'user_cancelled' });
+  });
+});
+
+describe('the replies of an account that is being deleted', () => {
+  it('end, and no other starts, while other accounts go on', () => {
+    const aborted: string[] = [];
+    const release = trackRunningReply('closing-user', (reason) => aborted.push(`own ${reason}`));
+    trackRunningReply('other-user', (reason) => aborted.push(`other ${reason}`));
+    const reopen = closeAccount('closing-user');
+
+    try {
+      abortRepliesOf('closing-user', 'user_cancelled');
+      expect(aborted).toEqual(['own user_cancelled']);
+      expect(hasRunningReply('closing-user')).toBe(true);
+      release();
+      expect(hasRunningReply('closing-user')).toBe(false);
+
+      const turn = { userId: 'closing-user', chatId: 'chat', abort: () => undefined };
+      expect(() => registerActiveTurn('late-turn', turn)).toThrow(AccountClosedError);
+      expect(isActiveTurn('late-turn')).toBe(false);
+      registerActiveTurn('other-turn', { ...turn, userId: 'other-user' })();
+    } finally {
+      reopen?.();
+    }
   });
 });

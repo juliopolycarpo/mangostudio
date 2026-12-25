@@ -250,6 +250,41 @@ A hub that listens beyond loopback and has no account prints a warning when it s
 whoever opens it first gets the first account. Create yours before you expose the hub: start it
 once on `localhost`, sign up, then restart it with the public host.
 
+#### Deleting an account
+
+Settings > Account deletes the account after asking for its password. The hub stops what the
+account has running and removes its chats, generated images, attachments, checkpoints, settings,
+sessions, API keys, stored provider keys (keychain, config.toml and `.env`) and machines with their
+pairings. Nothing new starts for the account meanwhile, and the hub waits for requests it was
+already handling, such as a connector being added; if one does not finish in 20 seconds the account
+stays, and you can delete it again.
+
+When a stored key cannot be removed, for example because the keychain is locked, the hub says so and
+keeps the account; delete it again once that is fixed. Connectors it removed before that stay
+removed. The hub does not record whether an MCP server or a machine has secrets in the keychain. If the keychain
+does not answer, as on a machine that has none, the account is deleted, and the hub keeps the names
+of those entries and tries to remove them each time it starts.
+
+After a crash the account is either still there, and can be deleted again, or gone, and the hub
+removes what is left when it starts.
+
+These stay:
+
+- Repositories, worktrees and library files, with the hub's backups of library files.
+- The runtime on other machines. It is refused when it dials in again. To remove it, delete the
+  environment with the option to remove the runtime before you delete the account.
+- Connectors shared by the whole hub: keys in config.toml or `.env` that nobody added in the browser.
+- Images sent through the older `POST /upload`, because the hub does not record who sent them.
+- Vendor CLI logins, which belong to the operating system account.
+- Backups you made earlier.
+
+When the last account is deleted, sign-up opens again only on a hub that nothing but its own machine
+reaches. It stays closed when the hub listens beyond loopback, when `auth.url`, `publicUrl` or an
+allowed origin is not a loopback address, when `trustProxy` is on, and for any request that carries a
+proxy header or asks for another host name. The next account could run commands on the machine, and
+nobody may be watching. Start the hub with `ALLOW_SIGN_UP=true` to create an account there. The hub
+cannot see a proxy that is configured nowhere and adds no header, so set `auth.url` behind a proxy.
+
 ### Listen-default upgrade notice
 
 **Breaking default:** an unconfigured hub now binds `localhost` in foreground and

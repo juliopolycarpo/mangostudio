@@ -4,18 +4,28 @@
  * session only; an API key cannot act on the account that issued it.
  */
 
-import { AccountSessionListSchema, EndOtherSessionsResponseSchema } from '@mangostudio/shared/auth';
+import {
+  AccountDeletionBodySchema,
+  AccountDeletionPreviewSchema,
+  AccountSessionListSchema,
+  EndOtherSessionsResponseSchema,
+} from '@mangostudio/shared/auth';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { Elysia, status, t } from 'elysia';
 
 import { sessionConnections } from '../../../auth';
 import { getDb } from '../../../db/database';
+import { createDiagnosticLogger } from '../../../lib/logger';
 import { requireCookieAuth } from '../../../plugins/auth-middleware';
+import { AccountKeyNotRemovedError } from '../application/account-secrets';
 import {
   deleteAccountSessions,
   listAccountSessions,
   type SessionOwner,
 } from '../application/account-sessions';
+import { deleteAccount, previewAccountDeletion } from '../application/delete-account';
+
+const logger = createDiagnosticLogger('account-routes');
 
 // No `as const`: it makes Eden type the spread `error` channel as `unknown`.
 const errorResponses = {
@@ -73,6 +83,50 @@ export const accountRoutes = new Elysia().use(requireCookieAuth).group('/account
           return status(404, { error: 'Session not found.', code: ERROR_CODES.NOT_FOUND });
         }
         closeConnections(ended);
+        set.status = 204;
+        return undefined;
+      }
+    )
+    .get(
+      '/deletion',
+      { response: { 200: AccountDeletionPreviewSchema, ...errorResponses } },
+      ({ user, request }) => previewAccountDeletion(getDb(), user?.id ?? '', request.headers)
+    )
+    .delete(
+      '/',
+      {
+        body: AccountDeletionBodySchema,
+        response: {
+          204: t.Void(),
+          ...errorResponses,
+          400: ApiErrorResponseSchema,
+          409: ApiErrorResponseSchema,
+          500: ApiErrorResponseSchema,
+        },
+      },
+      async ({ body, user, session, request, set }) => {
+        try {
+          const result = await deleteAccount(getDb(), ownerOf(user, session), {
+            password: body.password,
+            request,
+          });
+          if (result === 'wrong-password') {
+            return status(400, {
+              error: 'This is not the password of this account.',
+              code: ERROR_CODES.WRONG_PASSWORD,
+            });
+          }
+          if (result === 'busy') {
+            return status(409, {
+              error: 'Work of this account is still finishing, so it was not deleted. Try again.',
+              code: ERROR_CODES.CONFLICT,
+            });
+          }
+        } catch (error) {
+          if (!(error instanceof AccountKeyNotRemovedError)) throw error;
+          logger.error('key_not_removed', { error: error.message, cause: String(error.cause) });
+          return status(500, { error: error.message, code: ERROR_CODES.ACCOUNT_KEY_NOT_REMOVED });
+        }
         set.status = 204;
         return undefined;
       }

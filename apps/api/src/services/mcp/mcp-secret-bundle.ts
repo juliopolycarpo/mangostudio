@@ -20,6 +20,8 @@ export interface McpSecretBundle {
    */
   read(serverId: string, store?: SecretStore): Promise<Record<string, string>>;
   remove(serverId: string, store?: SecretStore): Promise<void>;
+  /** Where the bundle of a server is kept. */
+  descriptor(serverId: string): SecretDescriptor;
   /** Sorted names for API responses; values stay in the store. */
   listNames(serverId: string, store?: SecretStore): Promise<string[]>;
 }
@@ -32,6 +34,8 @@ function createMcpSecretBundle(keyPrefix: string): McpSecretBundle {
   });
 
   const bundle: McpSecretBundle = {
+    descriptor,
+
     async persist(serverId, values, store = bunSecretStore) {
       if (Object.keys(values).length === 0) {
         await bundle.remove(serverId, store);

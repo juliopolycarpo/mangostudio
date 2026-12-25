@@ -149,6 +149,43 @@ Um hub que escuta além do loopback e não tem nenhuma conta mostra um aviso ao 
 o abrir primeiro fica com a primeira conta. Crie a sua antes de expor o hub: inicie-o uma vez em
 `localhost`, cadastre-se e reinicie-o com o host público.
 
+#### Excluir uma conta
+
+Configurações > Conta exclui a conta depois de pedir a senha dela. O hub para o que a conta tem em
+execução e remove chats, imagens geradas, anexos, checkpoints, configurações, sessões, chaves de
+API, chaves de provedores guardadas (chaveiro, config.toml e `.env`) e máquinas com seus
+pareamentos. Enquanto isso nada novo começa para a conta, e o hub espera as requisições que já
+estava atendendo, como um conector sendo adicionado; se uma não terminar em 20 segundos, a conta
+fica e você pode excluí-la de novo.
+
+Quando uma chave guardada não pode ser removida, por exemplo porque o chaveiro está bloqueado, o hub
+avisa e mantém a conta; exclua de novo depois de resolver isso. Os conectores removidos antes disso
+continuam removidos. O hub não registra se um servidor MCP tem segredos no chaveiro. Se o chaveiro
+não responde, como em uma máquina que não tem um, a conta é excluída, e o hub guarda os nomes dessas
+entradas e tenta removê-las cada vez que inicia.
+
+Depois de uma queda, ou a conta ainda existe e pode ser excluída de novo, ou já se foi e o hub
+remove ao iniciar o que sobrou.
+
+Ficam:
+
+- Repositórios, worktrees e arquivos da biblioteca, com os backups que o hub fez deles.
+- O runtime em outras máquinas. Ele é recusado quando se conecta de novo. Para removê-lo, exclua o
+  ambiente com a opção de remover o runtime antes de excluir a conta.
+- Conectores compartilhados pelo hub inteiro: chaves no config.toml ou no `.env` que ninguém
+  adicionou pelo navegador.
+- Imagens enviadas pelo antigo `POST /upload`, porque o hub não registra quem as enviou.
+- Logins de CLIs de fornecedores, que pertencem à conta do sistema operacional.
+- Backups feitos antes.
+
+Quando a última conta é excluída, o cadastro abre de novo apenas em um hub que só a própria máquina
+alcança. Ele fica fechado quando o hub escuta além do loopback, quando `auth.url`, `publicUrl` ou
+uma origem permitida não é um endereço de loopback, quando `trustProxy` está ligado, e para qualquer
+requisição que traga um cabeçalho de proxy ou peça outro nome de host. A próxima conta poderia rodar
+comandos na máquina sem ninguém por perto. Inicie o hub com `ALLOW_SIGN_UP=true` para criar uma conta
+ali. O hub não enxerga um proxy que não está configurado em lugar nenhum e não adiciona cabeçalho,
+então defina `auth.url` atrás de um proxy.
+
 ### Aviso de atualização do bind padrão
 
 **Mudança de padrão incompatível:** um hub sem host configurado agora escuta em

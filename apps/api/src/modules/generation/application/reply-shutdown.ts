@@ -11,6 +11,8 @@
 
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
 
+import { assertAccountOpen } from '../../../lib/account-gate';
+
 /** How long a running reply may go on after the stop began. */
 export const REPLY_SHUTDOWN_GRACE_MS = 5_000;
 /**
@@ -29,21 +31,22 @@ export class HubStoppingError extends Error {
 
 type AbortReply = (reasonCode: TurnInterruptionReasonCode) => void;
 
-const runningReplies = new Set<{ readonly abort: AbortReply }>();
+const runningReplies = new Set<{ readonly userId: string; readonly abort: AbortReply }>();
 let stopping = false;
 let notifyIdle: (() => void) | undefined;
 
 /**
  * Records a running reply until the returned release is called. Throws
- * {@link HubStoppingError} once the hub is stopping, so call it before the first
- * row of the reply is written.
+ * {@link HubStoppingError} once the hub is stopping and `AccountClosedError` once the
+ * account is being deleted, so call it before the first row of the reply is written.
  *
  * @example
- * const release = trackRunningReply((reasonCode) => controller.abort(reasonCode));
+ * const release = trackRunningReply(userId, (reasonCode) => controller.abort(reasonCode));
  */
-export function trackRunningReply(abort: AbortReply): () => void {
+export function trackRunningReply(userId: string, abort: AbortReply): () => void {
   if (stopping) throw new HubStoppingError();
-  const reply = { abort };
+  assertAccountOpen(userId);
+  const reply = { userId, abort };
   runningReplies.add(reply);
   return () => {
     runningReplies.delete(reply);
@@ -56,14 +59,15 @@ export function trackRunningReply(abort: AbortReply): () => void {
  * own signal or, at the end of the grace, with `server_restart`.
  *
  * @example
- * return runTrackedReply(input.signal, (signal) => writeReply({ ...input, signal }, db));
+ * return runTrackedReply(input.userId, input.signal, (signal) => writeReply({ ...input, signal }, db));
  */
 export async function runTrackedReply<Result>(
+  userId: string,
   callerSignal: AbortSignal | undefined,
   run: (signal: AbortSignal) => Promise<Result>
 ): Promise<Result> {
   const controller = new AbortController();
-  const release = trackRunningReply((reasonCode) => controller.abort(reasonCode));
+  const release = trackRunningReply(userId, (reasonCode) => controller.abort(reasonCode));
   try {
     return await run(
       callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal
@@ -106,6 +110,19 @@ async function repliesEndWithin(limitMs: number): Promise<boolean> {
     clearTimeout(timer);
     notifyIdle = undefined;
   }
+}
+
+/**
+ * Aborts every running reply of one account. They end on their own time; ask
+ * {@link hasRunningReply} whether they have.
+ */
+export function abortRepliesOf(userId: string, reasonCode: TurnInterruptionReasonCode): void {
+  for (const reply of runningReplies) if (reply.userId === userId) reply.abort(reasonCode);
+}
+
+/** Whether a reply of the account is still being written. */
+export function hasRunningReply(userId: string): boolean {
+  return [...runningReplies].some((reply) => reply.userId === userId);
 }
 
 /** Test seam: accept replies again. */

@@ -15,7 +15,8 @@ import { bunSecretStore, SecretStorageUnavailableError } from '../secret-store/s
 
 const logger = createDiagnosticLogger('runtime-token');
 
-function runtimeTokenDescriptor(userId: string, environmentId: string): SecretDescriptor {
+/** Where the Direct URL token of an environment is kept. */
+export function runtimeTokenDescriptor(userId: string, environmentId: string): SecretDescriptor {
   return { service: 'mangostudio', name: `runtime-token:${userId}:${environmentId}` };
 }
 

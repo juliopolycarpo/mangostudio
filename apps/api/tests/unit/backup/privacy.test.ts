@@ -5,6 +5,7 @@ import { Kysely } from 'kysely';
 import { Migrator } from 'kysely/migration';
 
 import { redactBackupDatabase } from '../../../src/backup/privacy';
+import { hadAccounts } from '../../../src/db/accounts';
 import { createBunSqliteDialect } from '../../../src/db/bun-sqlite-dialect';
 import { allMigrations } from '../../../src/db/migrations';
 import type { Database } from '../../../src/db/types';
@@ -211,5 +212,31 @@ it('keeps the choices saved for a provider and removes anything that could be a 
     expect(Buffer.from(db.serialize()).includes('secret')).toBe(false);
   } finally {
     db.close();
+  }
+});
+
+it('remembers that accounts were deleted, without what was left of them', async () => {
+  const sqlite = new SQLiteDatabase(':memory:');
+  const db = new Kysely<Database>({ dialect: createBunSqliteDialect(sqlite) });
+  try {
+    const { error } = await new Migrator({
+      db,
+      provider: { getMigrations: () => Promise.resolve(allMigrations) },
+    }).migrateToLatest();
+    if (error) throw new Error('Backup privacy fixture migration failed.', { cause: error });
+    await db
+      .insertInto('account_deletions')
+      .values({ id: 'deletion', deletedAt: 1, leftoversJson: '{"attachments":["private.txt"]}' })
+      .execute();
+
+    redactBackupDatabase(sqlite, true);
+
+    // Without the row a restored hub that was emptied would count as new and open sign-up.
+    expect(await hadAccounts(db)).toBe(true);
+    expect(await db.selectFrom('account_deletions').selectAll().execute()).toEqual([
+      { id: 'deletion', deletedAt: 1, leftoversJson: null },
+    ]);
+  } finally {
+    await db.destroy();
   }
 });

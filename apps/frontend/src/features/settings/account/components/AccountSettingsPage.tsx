@@ -1,5 +1,6 @@
 /**
- * Settings → Account: who is signed in, the password and the signed-in browsers.
+ * Settings → Account: who is signed in, the password, the signed-in browsers and
+ * the deletion of the account.
  */
 
 import { useState } from 'react';
@@ -13,12 +14,14 @@ import { authClient } from '@/lib/auth-client';
 
 import { AccountSessions } from './AccountSessions';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { DeleteAccountDialog } from './DeleteAccountDialog';
 
 export function AccountSettingsPage() {
   const { t } = useI18n('settings');
   const s = t.settings.account;
   const user = authClient.useSession().data?.user;
   const [changingPassword, setChangingPassword] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   return (
     <SettingsPage title={s.title} description={s.description}>
@@ -42,12 +45,21 @@ export function AccountSettingsPage() {
 
       <AccountSessions />
 
+      <SettingsSection>
+        <SettingsRow label={s.deletion.label} hint={s.deletion.hint}>
+          <Button variant="subtle-danger" size="sm" onClick={() => setDeleting(true)}>
+            {s.deletion.open}
+          </Button>
+        </SettingsRow>
+      </SettingsSection>
+
       {changingPassword && (
         <ChangePasswordDialog
           email={user?.email ?? ''}
           onClose={() => setChangingPassword(false)}
         />
       )}
+      {deleting && <DeleteAccountDialog onClose={() => setDeleting(false)} />}
     </SettingsPage>
   );
 }

@@ -67,13 +67,15 @@ export async function writeAttachmentFile(
  *
  * Every attachment row has a file of its own, so no other row can need these.
  *
+ * @returns the paths whose file could not be removed
  * @example
  * const paths = await listChatAttachmentPaths(db, chatId);
  * await deleteChat(chatId, userId, db);
  * await releaseAttachmentFiles(paths);
  */
-export async function releaseAttachmentFiles(relativePaths: Iterable<string>): Promise<void> {
+export async function releaseAttachmentFiles(relativePaths: Iterable<string>): Promise<string[]> {
   const uploadsDir = getConfig().uploads.dir;
+  const left: string[] = [];
   for (const relativePath of relativePaths) {
     const path = resolveContainedPath(uploadsDir, relativePath);
     if (path === null) {
@@ -87,10 +89,12 @@ export async function releaseAttachmentFiles(relativePaths: Iterable<string>): P
         relativePath,
         error: error instanceof Error ? error.message : String(error),
       });
+      left.push(relativePath);
       continue;
     }
     await removeEmptyParents(uploadsDir, path);
   }
+  return left;
 }
 
 /** Walks up from `path`, stopping at the uploads directory or the first one still in use. */

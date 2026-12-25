@@ -12,11 +12,12 @@ Open these first:
 - `apps/api/src/auth.ts`
 - `apps/api/src/routes/auth.ts`
 - `apps/api/src/plugins/auth-middleware.ts`
+- `apps/api/src/lib/account-gate.ts` (nothing starts for an account being deleted)
 - `apps/api/src/plugins/api-key-guard.ts`
 - `apps/api/src/plugins/rate-limit-policy.ts`
 - `apps/api/src/modules/api-keys/application/api-key-service.ts`
 - `apps/api/src/modules/api-keys/http/api-key-routes.ts`
-- `apps/api/src/modules/accounts/` (sessions, password reset)
+- `apps/api/src/modules/accounts/` (sessions, password reset, deletion)
 - `apps/api/src/cli/commands/reset-password.ts`
 - `apps/shared/src/auth/schemas.ts`
 - `apps/shared/src/api-keys/schemas.ts`

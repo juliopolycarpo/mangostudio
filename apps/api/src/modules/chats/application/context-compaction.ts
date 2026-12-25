@@ -140,7 +140,7 @@ async function generateSummary(params: {
   );
   // A summary of a long chat can take minutes, so it is bounded by the vendor's
   // silence rather than by a whole-response deadline.
-  const result = await runTrackedReply(params.signal, (signal) =>
+  const result = await runTrackedReply(params.userId, params.signal, (signal) =>
     generateTextWithIdleDeadline(provider, {
       userId: params.userId,
       history: [],

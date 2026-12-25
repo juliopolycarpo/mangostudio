@@ -1,4 +1,8 @@
 export {
+  type AccountDeletionBody,
+  AccountDeletionBodySchema,
+  type AccountDeletionPreview,
+  AccountDeletionPreviewSchema,
   type AccountSession,
   type AccountSessionList,
   AccountSessionListSchema,
