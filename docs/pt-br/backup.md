@@ -151,12 +151,19 @@ novas. Para voltar a uma cópia manualmente:
 2. Mova `database.sqlite`, `database.sqlite-wal` e `database.sqlite-shm` (os dois últimos podem
    não existir) para outra pasta. Mova os três juntos: um `-wal` esquecido não pertence à cópia
    e pode danificá-la. Guarde-os, pois contêm tudo o que foi salvo depois da atualização.
-3. Copie o arquivo de `database-copies` para `database.sqlite` no lugar antigo.
-4. Instale a versão antiga, por exemplo com `mangostudio upgrade --rollback --no-restart`, e
+3. Copie também as pastas `images`, `uploads`, `tool-images` e `checkpoints` (em `~/.mango` por
+   padrão) para essa outra pasta. Copie, não mova: a versão antiga precisa dos arquivos que as
+   conversas dela mostram. Ela também apaga arquivos que só o banco mais novo lista. Muitas versões
+   apagam toda imagem gerada há mais de um dia que o próprio banco não conhece, e qualquer versão
+   apaga os arquivos de uma conversa que você exclui e as cópias mais antigas para desfazer
+   alterações.
+4. Copie o arquivo de `database-copies` para `database.sqlite` no lugar antigo.
+5. Instale a versão antiga, por exemplo com `mangostudio upgrade --rollback --no-restart`, e
    inicie-a.
 
 Tudo o que foi salvo depois da atualização falta na cópia. Para voltar, instale a versão nova,
-pare o Hub e mova os arquivos do passo 2 de volta.
+pare o Hub e mova os arquivos do passo 2 de volta. Depois copie de volta os arquivos que faltam
+nas pastas do passo 3, sem substituir nenhum.
 
 `mangostudio upgrade --rollback` lê o banco primeiro. Quando a versão anterior não consegue
 abri-lo, ou nada mostra que consegue, o comando mostra um aviso com as cópias antes de

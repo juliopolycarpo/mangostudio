@@ -1,9 +1,9 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { fixtureHomeEnv } from '../../../../../scripts/lib/temp-home';
@@ -152,6 +152,47 @@ describe('startServer via __serve', () => {
         await running.stop(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM', EXIT_TIMEOUT_MS);
         const release = await acquireCaptureLock(database);
         await release();
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'keeps an old generated image that its database does not know',
+    async () => {
+      // What a hub finds after somebody put an older copy of the database back: the image was
+      // made later, and only the newer database, kept aside, still lists it.
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-unknown-image-' });
+      const imagesDir = join(running.tempDir, 'images');
+      const image = join(
+        imagesDir,
+        'generated-1700000000000-0b3d1f0e-6a51-4d6e-9a53-0d6f2f1f7a10.png'
+      );
+      await mkdir(imagesDir);
+      await writeFile(image, 'a mango');
+      const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      await utimes(image, monthAgo, monthAgo);
+      try {
+        running.spawn((port) => ({
+          cmd: ['bun', ENTRY, '__serve', String(port)],
+          env: {
+            ...serverEnv(running.tempDir, port),
+            DATABASE_PATH: join(running.tempDir, 'database.sqlite'),
+            IMAGES_DIR: imagesDir,
+            BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+          },
+        }));
+        await running.waitUntilReady(() => probeHealthOnce('127.0.0.1', running.port), {
+          label: 'health of the Hub with an unknown image',
+          timeoutMs: START_TIMEOUT_MS,
+        });
+        // A graceful stop waits for the background work of the start.
+        await running.stop(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM', EXIT_TIMEOUT_MS);
+
+        expect(await readdir(imagesDir)).toEqual([basename(image)]);
       } finally {
         await running.cleanup();
         await running.assertReleased();

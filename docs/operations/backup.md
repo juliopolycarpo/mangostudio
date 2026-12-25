@@ -179,12 +179,18 @@ chats. To go back to a copy by hand:
 2. Move `database.sqlite`, `database.sqlite-wal` and `database.sqlite-shm` (the last two may not
    exist) to another folder. Move all three together: a leftover `-wal` file does not belong to
    the copy and can damage it. Keep them, since they hold everything saved after the update.
-3. Copy the file from `database-copies` to `database.sqlite` in its old place.
-4. Install the older version, for example with `mangostudio upgrade --rollback --no-restart`,
+3. Copy the folders `images`, `uploads`, `tool-images` and `checkpoints` (in `~/.mango` by default)
+   to that other folder too. Copy them, do not move them: the older version needs the files its
+   chats show. It also deletes files that only the newer database lists. Many versions delete every
+   generated image older than a day that their own database does not know, and any version deletes
+   the files of a chat you delete and the oldest copies for undoing changes.
+4. Copy the file from `database-copies` to `database.sqlite` in its old place.
+5. Install the older version, for example with `mangostudio upgrade --rollback --no-restart`,
    and start it.
 
 Everything saved after the update is missing from the copy. To return to it, install the newer
-version, stop the Hub and move the files from step 2 back.
+version, stop the Hub and move the files from step 2 back. Then copy the files that are missing
+from the folders of step 3 back into them, without replacing any.
 
 `mangostudio upgrade --rollback` reads the database first. When the previous version cannot open
 it, or nothing shows that it can, the command prints a warning with the copies before it asks

@@ -73,10 +73,9 @@ As imagens são armazenadas no sistema de arquivos sob o diretório configurado 
 
 **Acesso por URL:** imagens são servidas por `GET /images/:filename`. A rota exige sessão ou chave de API, e uma imagem da galeria só é servida ao dono.
 
-**Recuperação de espaço:** os arquivos não são ligados às linhas por chave estrangeira, então a API os remove por conta própria:
+**Recuperação de espaço:** os arquivos não são ligados às linhas por chave estrangeira, então a API os remove por conta própria. Excluir um chat ou uma conta apaga os arquivos que suas linhas referenciavam, exceto qualquer arquivo que outra linha ainda referencie. Um arquivo de uma conta excluída que não pode ser removido é tentado de novo no próximo início.
 
-- Excluir um chat apaga os arquivos que suas linhas referenciavam, exceto qualquer arquivo que outra linha ainda referencie.
-- Uma varredura roda a cada 6 horas, a primeira depois da primeira passada de reconciliação de turnos obsoletos. Ela remove arquivos que nada referencia e que têm mais de 24 horas, o que cobre um turno que gravou uma imagem e morreu antes de registrá-la, e os arquivos de um usuário excluído. Ela só toca nomes que `saveGeneratedImage` grava (`<prefixo>-<epoch ms>-<uuid>.<ext>`), então outros arquivos em um `images.dir` personalizado são preservados.
+Nada procura arquivos que nenhuma linha cita. Um arquivo assim pode vir de um turno que morreu entre gravar a imagem e registrá-la, mas também pode pertencer a um banco mais novo que você guardou para voltar uma versão (veja [backup](../backup.md)). A API não consegue distinguir os dois casos, então mantém ambos.
 
 Um arquivo conta como referenciado quando uma URL `/images/<nome>` aparece em uma das colunas listadas em `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `parts` e `providerState`; o `delta` das linhas de `message_checkpoint_deltas` de um turno em streaming; e `chats.lastProviderState` e `lastContextState`. Um teste de esquema falha quando uma coluna de texto é adicionada sem ser registrada ali ou classificada como sem URL de imagem.
 

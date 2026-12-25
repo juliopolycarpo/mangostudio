@@ -39,7 +39,6 @@ import {
   reconcileExternalTurns,
   sealOrphanedExternalTurnAttempts,
 } from '../modules/external-agents/application/external-turn-recovery';
-import { sweepUnreferencedGeneratedImages } from '../modules/generated-images/application/reclaim-generated-images';
 import { isActiveTurn } from '../modules/generation/application/active-turn-registry';
 import { stopRunningReplies } from '../modules/generation/application/reply-shutdown';
 import { reconcileStaleTurns } from '../modules/generation/application/turn-recovery';
@@ -60,7 +59,6 @@ import {
 import { getDevFrontendDir } from './dev-frontend-dir';
 import { EMBEDDED_FRONTEND_DIR, getEmbeddedFrontend } from './embedded-frontend';
 import { registerFrontend } from './frontend-static';
-import { startGeneratedImageSweep } from './generated-image-sweep';
 import { runMigrations } from './migrations';
 import type { PeriodicSweep } from './periodic-sweep';
 import { subscribeRuntimeScopeReaps } from './runtime-scope-reaps';
@@ -81,7 +79,6 @@ export interface StartOptions {
 let releaseCaptureLock: (() => Promise<void>) | undefined;
 
 let staleTurnReconcileSweep: PeriodicSweep | null = null;
-let generatedImageSweep: PeriodicSweep | null = null;
 let stopTerminalIdleReaper: (() => void) | null = null;
 let stopUpdateChecks: (() => void) | null = null;
 let stopRuntimeScopeReaps: (() => void) | null = null;
@@ -144,14 +141,6 @@ async function startServerWithLock(options: StartOptions): Promise<ServerHandle>
   staleTurnReconcileSweep = startStaleTurnReconcileSweep(() =>
     reconcileStaleTurns({ reasonCode: 'unknown', isActive: isActiveTurn }, getDb())
   );
-  // Reclaims generated images no row references (a turn that died before it
-  // recorded them, a deleted user's files). It waits for one reconcile pass
-  // first: that pass folds streaming checkpoint deltas, which can be the only
-  // thing naming an image, into their message rows. The first sweep runs in the
-  // background; it never delays listening.
-  generatedImageSweep = startGeneratedImageSweep(() => sweepUnreferencedGeneratedImages(getDb()), {
-    after: staleTurnReconcileSweep.run(),
-  });
   // What an account deletion could not remove before the hub stopped.
   void finishAccountDeletions(getDb());
   stopTerminalIdleReaper = terminalSessionService.startIdleReaper();
@@ -281,9 +270,6 @@ async function gracefulStop(): Promise<void> {
   const sweep = staleTurnReconcileSweep;
   staleTurnReconcileSweep = null;
   await attempt(() => sweep?.stop());
-  const imageSweep = generatedImageSweep;
-  generatedImageSweep = null;
-  await attempt(() => imageSweep?.stop());
   const idleReaperStop = stopTerminalIdleReaper;
   stopTerminalIdleReaper = null;
   await attempt(() => idleReaperStop?.());

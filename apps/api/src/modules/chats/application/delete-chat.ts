@@ -63,8 +63,8 @@ export async function deleteChatUseCase(
   // the caller does not own the chat: nothing was deleted, so nothing is stale.
   if (owned) publishChatListInvalidation(input.userId);
   await releaseCheckpointBlobs(db, blobKeys);
-  // A failure here leaves files for the periodic sweep; it must not turn a
-  // committed delete into an error response, but it is worth a log line.
+  // A failure here leaves files behind; it must not turn a committed delete
+  // into an error response, but it is worth a log line.
   await releaseGeneratedImageFiles(db, imageFilenames).catch((error: unknown) => {
     logger.warn('release_failed', {
       chatId: input.chatId,

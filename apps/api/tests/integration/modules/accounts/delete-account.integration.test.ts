@@ -592,6 +592,26 @@ describe('a deletion that does not get through', () => {
   );
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'keeps the names of generated images it could not remove, for the next start',
+    async () => {
+      const leaving = await createAccount('leaving');
+      chmodSync(images.dir, 0o500);
+
+      try {
+        await deleteAccount(getDb(), leaving.owner, { password: PASSWORD }, deps);
+        expect(await leaving.left()).toEqual(['image']);
+        expect(await unfinished()).toHaveLength(1);
+      } finally {
+        chmodSync(images.dir, 0o700);
+      }
+
+      await finishAccountDeletions(getDb(), keychain);
+      expect(await leaving.left()).toEqual([]);
+      expect(await unfinished()).toEqual([]);
+    }
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'keeps the account while config.toml cannot be written',
     async () => {
       const leaving = await createAccount('leaving');

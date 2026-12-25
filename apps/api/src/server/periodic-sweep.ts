@@ -12,10 +12,6 @@ export interface PeriodicSweepOptions {
   scope: string;
   intervalMs: number;
   sweep: () => Promise<unknown>;
-  /** Also run once at the start, without the caller waiting for it. */
-  runAtStart?: boolean;
-  /** Settles before any run begins; a rejection counts as settled. */
-  after?: Promise<unknown>;
 }
 
 /**
@@ -27,18 +23,14 @@ export interface PeriodicSweepOptions {
  * await sweep.stop();
  */
 export function startPeriodicSweep(options: PeriodicSweepOptions): PeriodicSweep {
-  const { scope, intervalMs, sweep, runAtStart = false, after } = options;
+  const { scope, intervalMs, sweep } = options;
   const logger = createDiagnosticLogger(scope);
-  const ready = after?.then(
-    () => undefined,
-    () => undefined
-  );
   let inFlight: Promise<void> | null = null;
 
   const run = (): Promise<void> => {
     if (inFlight) return inFlight;
 
-    inFlight = (ready ? ready.then(sweep) : sweep())
+    inFlight = sweep()
       .then(() => undefined)
       .catch((error: unknown) => logger.error('sweep_failed', { error }))
       .finally(() => {
@@ -47,7 +39,6 @@ export function startPeriodicSweep(options: PeriodicSweepOptions): PeriodicSweep
     return inFlight;
   };
 
-  if (runAtStart) void run();
   const timer = setInterval(() => void run(), intervalMs);
   timer.unref();
 

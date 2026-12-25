@@ -74,10 +74,9 @@ Images are stored on the filesystem under the configured `images.dir` directory 
 
 **URL access:** Images are served via `GET /images/:filename`. The route needs a session or an API key, and an image in the gallery is served to its owner only.
 
-**Reclaiming space:** The files are not tied to their rows by a foreign key, so the API removes them itself:
+**Reclaiming space:** The files are not tied to their rows by a foreign key, so the API removes them itself. Deleting a chat or an account deletes the files its rows referenced, except any file another row still references. A file of a deleted account that cannot be removed is tried again at the next start.
 
-- Deleting a chat deletes the files its rows referenced, except any file another row still references.
-- A sweep runs every 6 hours, the first one after the first stale-turn reconcile pass. It removes files that nothing references and that are older than 24 hours, which covers a turn that wrote an image and died before recording it, and the files of a deleted user. It only touches names `saveGeneratedImage` writes (`<prefix>-<epoch ms>-<uuid>.<ext>`), so other files in a custom `images.dir` are left alone.
+Nothing looks for files that no row names. Such a file can come from a turn that died between writing the image and recording it, but it can also belong to a newer database that you put aside to [go back a version](../operations/backup.md#database-copies-made-before-an-update). The API cannot tell the two apart, so it keeps both.
 
 A file counts as referenced when an `/images/<name>` URL appears in one of the columns listed in `IMAGE_REFERENCE_SOURCES` (`apps/api/src/modules/generated-images/infrastructure/image-reference-sources.ts`): `generated_images.imageUrl`; `messages.imageUrl`, `referenceImage`, `text`, `parts` and `providerState`; the `delta` of a streaming turn's `message_checkpoint_deltas` rows; and `chats.lastProviderState` and `lastContextState`. A schema test fails when a text column is added without being registered there or classified as holding no image URL.
 

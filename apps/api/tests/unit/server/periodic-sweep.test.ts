@@ -7,24 +7,36 @@ afterEach(() => {
 });
 
 describe('startPeriodicSweep', () => {
-  it('runs on the interval, and at the start only when asked', async () => {
+  it('runs on the interval until it is stopped', async () => {
     jest.useFakeTimers();
-    const onTimer = mock(() => Promise.resolve());
-    const atStart = mock(() => Promise.resolve());
-    const base = { scope: 'periodic-sweep-test', intervalMs: 1_000 };
-    const sweeps = [
-      startPeriodicSweep({ ...base, sweep: onTimer }),
-      startPeriodicSweep({ ...base, sweep: atStart, runAtStart: true }),
-    ];
+    const work = mock(() => Promise.resolve());
+    const sweep = startPeriodicSweep({
+      scope: 'periodic-sweep-test',
+      intervalMs: 1_000,
+      sweep: work,
+    });
 
-    expect([onTimer.mock.calls.length, atStart.mock.calls.length]).toEqual([0, 1]);
-    await sweeps[1]?.run();
+    expect(work.mock.calls.length).toBe(0);
     jest.advanceTimersByTime(1_000);
-    expect([onTimer.mock.calls.length, atStart.mock.calls.length]).toEqual([1, 2]);
+    expect(work.mock.calls.length).toBe(1);
 
-    await Promise.all(sweeps.map((sweep) => sweep.stop()));
+    await sweep.stop();
     jest.advanceTimersByTime(5_000);
-    expect([onTimer.mock.calls.length, atStart.mock.calls.length]).toEqual([1, 2]);
+    expect(work.mock.calls.length).toBe(1);
+  });
+
+  it('logs a failed run instead of rejecting, so the next run still happens', async () => {
+    const work = mock(() => Promise.reject(new Error('database is locked')));
+    const sweep = startPeriodicSweep({
+      scope: 'periodic-sweep-test',
+      intervalMs: 60_000,
+      sweep: work,
+    });
+
+    await expect(sweep.run()).resolves.toBeUndefined();
+    await expect(sweep.run()).resolves.toBeUndefined();
+    expect(work.mock.calls.length).toBe(2);
+    await sweep.stop();
   });
 
   it('waits for the run in flight when stopped', async () => {
@@ -33,8 +45,8 @@ describe('startPeriodicSweep', () => {
       scope: 'periodic-sweep-test',
       intervalMs: 60_000,
       sweep: () => running.promise,
-      runAtStart: true,
     });
+    void sweep.run();
     let stopped = false;
     const stopping = sweep.stop().then(() => {
       stopped = true;

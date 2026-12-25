@@ -134,7 +134,7 @@ describe('generated image reference sources', () => {
       unclassified,
       `(image references): columns neither registered in IMAGE_REFERENCE_SOURCES nor listed as ` +
         `holding no image URL | received: ${unclassified.join(', ')} | expected: none. A column ` +
-        `a writer can fill with /images/<name> must be registered, or the sweep deletes its file.`
+        `a writer can fill with /images/<name> must be registered, or deleting another chat deletes its file.`
     ).toEqual([]);
   });
 
