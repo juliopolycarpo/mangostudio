@@ -21,6 +21,8 @@ interface RevertFileChangesButtonProps {
   uncheckpointedSources?: ReadonlyArray<UncheckpointedWriteSource>;
   /** From the preview: at least one row came from a shell workspace capture. */
   includesShellCapture?: boolean;
+  /** From the preview: files the user or another program also changed during the turn. */
+  pathsChangedByOthers?: ReadonlyArray<string>;
 }
 
 type RevertErrorMessages = { conflict: string; outsideWorkdir: string; failed: string };
@@ -46,6 +48,7 @@ export function RevertFileChangesButton({
   messageId,
   uncheckpointedSources,
   includesShellCapture,
+  pathsChangedByOthers,
 }: RevertFileChangesButtonProps) {
   const { t, locale } = useI18n();
   const { toast } = useToast();
@@ -97,6 +100,7 @@ export function RevertFileChangesButton({
           isReverting={revert.isPending}
           uncheckpointedSources={uncheckpointedSources}
           includesShellCapture={includesShellCapture}
+          pathsChangedByOthers={pathsChangedByOthers}
           onConfirm={handleConfirm}
           onCancel={() => setIsConfirming(false)}
         />

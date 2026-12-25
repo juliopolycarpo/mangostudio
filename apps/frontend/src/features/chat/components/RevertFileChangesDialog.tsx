@@ -20,6 +20,8 @@ interface RevertFileChangesDialogProps {
    * reverts have no such row and the sentence would be false there.
    */
   includesShellCapture?: boolean;
+  /** Files whose changes by the user or another program the revert removes too. */
+  pathsChangedByOthers?: ReadonlyArray<string>;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -28,6 +30,7 @@ export function RevertFileChangesDialog({
   isReverting,
   uncheckpointedSources,
   includesShellCapture,
+  pathsChangedByOthers = [],
   onConfirm,
   onCancel,
 }: RevertFileChangesDialogProps) {
@@ -45,6 +48,17 @@ export function RevertFileChangesDialog({
       onConfirm={onConfirm}
       onCancel={onCancel}
     >
+      {pathsChangedByOthers.length > 0 && (
+        <Callout tone="warning" title={labels.changedByOthersNote}>
+          <ul className="max-h-32 overflow-y-auto font-mono text-xs">
+            {pathsChangedByOthers.map((path) => (
+              <li key={path} className="break-all">
+                {path}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      )}
       {warning && <Callout tone="warning" title={warning} />}
       {includesShellCapture && <Callout tone="warning" title={labels.shellCaptureNote} />}
     </ConfirmDialog>

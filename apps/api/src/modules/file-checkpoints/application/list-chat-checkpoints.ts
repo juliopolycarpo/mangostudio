@@ -4,9 +4,10 @@ import type {
 } from '@mangostudio/shared/file-checkpoints';
 import type { Kysely } from 'kysely';
 
-import type { Database } from '../../../db/types';
+import type { Database, FileCheckpointSelect } from '../../../db/types';
 import { listActiveCheckpointsForChat } from '../infrastructure/checkpoint-repository';
 import { listUncheckpointedSourcesByMessage } from '../infrastructure/uncheckpointed-source-repository';
+import { pathsChangedByOthers } from './outside-changes';
 
 /**
  * The revert preview, per message: what reverting would undo, and — since the
@@ -22,33 +23,11 @@ export async function listChatFileCheckpointSummaries(
   chatId: string
 ): Promise<ChatFileCheckpointSummary[]> {
   const rows = await listActiveCheckpointsForChat(db, chatId);
-  const byMessage = new Map<
-    string,
-    {
-      paths: Set<string>;
-      ops: Set<FileCheckpointOp>;
-      includesShellCapture: boolean;
-      createdAt: number;
-    }
-  >();
-
+  const byMessage = new Map<string, FileCheckpointSelect[]>();
   for (const row of rows) {
-    const op = row.op as FileCheckpointOp;
-    const existing = byMessage.get(row.messageId);
-    if (!existing) {
-      byMessage.set(row.messageId, {
-        paths: new Set([row.path]),
-        ops: new Set([op]),
-        includesShellCapture: row.source === 'shell',
-        createdAt: row.createdAt,
-      });
-      continue;
-    }
-    // Paths, not rows: a message may snapshot the same file more than once.
-    existing.paths.add(row.path);
-    existing.ops.add(op);
-    existing.includesShellCapture ||= row.source === 'shell';
-    existing.createdAt = Math.min(existing.createdAt, row.createdAt);
+    const ofMessage = byMessage.get(row.messageId);
+    if (ofMessage) ofMessage.push(row);
+    else byMessage.set(row.messageId, [row]);
   }
 
   // Only the messages that made the list: the sources are its qualifier, so
@@ -58,13 +37,15 @@ export async function listChatFileCheckpointSummaries(
   ]);
 
   return [...byMessage.entries()]
-    .map(([messageId, summary]) => ({
+    .map(([messageId, ofMessage]) => ({
       messageId,
-      fileCount: summary.paths.size,
-      ops: [...summary.ops],
+      // Paths, not rows: a message may snapshot the same file more than once.
+      fileCount: new Set(ofMessage.map((row) => row.path)).size,
+      ops: [...new Set(ofMessage.map((row) => row.op as FileCheckpointOp))],
       uncheckpointedSources: uncheckpointedByMessage.get(messageId) ?? [],
-      includesShellCapture: summary.includesShellCapture,
-      createdAt: summary.createdAt,
+      includesShellCapture: ofMessage.some((row) => row.source === 'shell'),
+      pathsChangedByOthers: pathsChangedByOthers(ofMessage),
+      createdAt: Math.min(...ofMessage.map((row) => row.createdAt)),
     }))
     .sort((left, right) => right.createdAt - left.createdAt);
 }
