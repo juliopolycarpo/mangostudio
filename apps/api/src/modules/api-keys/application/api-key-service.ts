@@ -19,6 +19,7 @@ import { getDb } from '../../../db/database';
 import { withFullDurability } from '../../../db/durability';
 import type { Database } from '../../../db/types';
 import { createKeyedLock } from '../../../lib/keyed-lock';
+import { apiKeyConnections } from '../../../plugins/api-key-connections';
 
 const SECONDS_PER_DAY = 86_400;
 /** Creating a key counts the user's keys first, so one user's creations run one at a time. */
@@ -140,6 +141,7 @@ export async function revokeApiKey(
       })
     );
     if (!result.success) throw new Error('API key deletion did not succeed');
+    apiKeyConnections.close(keyId);
   } catch (error) {
     // The key may have been revoked between the owner check and deletion.
     if (isAPIError(error) && error.statusCode === 404) {

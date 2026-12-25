@@ -16,6 +16,12 @@ clients. External callers authenticate with scoped API keys instead of cookies.
 Key management (create, list, revoke) requires a cookie session. API keys cannot
 manage other API keys.
 
+Revoking a key, its expiry and turning external API access off also end what the key
+has running. Its event streams close with an `UNAUTHORIZED` error event, and the
+replies it started stop, including one started with an `operationId` that runs without
+a connection. A reply that stops this way is stored as cancelled, with the text it had.
+Installs run to their end. What the owner started in the browser is not affected.
+
 ## Authentication
 
 Send the key on every request:

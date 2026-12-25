@@ -8,6 +8,7 @@ import type { Kysely } from 'kysely';
 
 import type { Database } from '../../../db/types';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { closeApiKeysOf } from '../../../plugins/api-key-connections';
 import { publishSettingsInvalidation } from '../../../services/realtime/settings-invalidation';
 import { environmentProbingService } from '../../environments/application/probing-service';
 import {
@@ -225,6 +226,7 @@ async function persistAppSettings(
     expectedRevision,
     { fromClient }
   );
+  if (patch.externalApiSettings?.enabled === false) await closeApiKeysOf(db, userId);
   publishSettingsInvalidation(userId, 'app', writerId);
   return snapshot;
 }

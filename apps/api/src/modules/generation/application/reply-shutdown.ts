@@ -12,6 +12,7 @@
 import type { TurnInterruptionReasonCode } from '@mangostudio/shared/turn-recovery';
 
 import { assertAccountOpen } from '../../../lib/account-gate';
+import { whenCallingApiKeyEnds } from '../../../plugins/api-key-connections';
 
 /** How long a running reply may go on after the stop began. */
 export const REPLY_SHUTDOWN_GRACE_MS = 5_000;
@@ -40,6 +41,9 @@ let notifyIdle: (() => void) | undefined;
  * {@link HubStoppingError} once the hub is stopping and `AccountClosedError` once the
  * account is being deleted, so call it before the first row of the reply is written.
  *
+ * A reply an API key started is aborted when the key ends, as if its owner had
+ * pressed stop: they revoked the key, or chose when it expires.
+ *
  * @example
  * const release = trackRunningReply(userId, (reasonCode) => controller.abort(reasonCode));
  */
@@ -48,7 +52,9 @@ export function trackRunningReply(userId: string, abort: AbortReply): () => void
   assertAccountOpen(userId);
   const reply = { userId, abort };
   runningReplies.add(reply);
+  const forgetApiKey = whenCallingApiKeyEnds(() => abort('user_cancelled'));
   return () => {
+    forgetApiKey();
     runningReplies.delete(reply);
     if (runningReplies.size === 0) notifyIdle?.();
   };

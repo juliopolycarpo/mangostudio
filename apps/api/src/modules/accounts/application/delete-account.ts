@@ -22,6 +22,7 @@ import type { Database } from '../../../db/types';
 import { accountWorkEnds, closeAccount, hasAccountWork } from '../../../lib/account-gate';
 import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { apiKeyConnections } from '../../../plugins/api-key-connections';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
 import { deleteRowsWithoutCascade } from '../infrastructure/owned-rows';
 import {
@@ -161,9 +162,10 @@ export async function deleteAccount(
   try {
     // Everyone but the browser that asked, which has to learn how it ended.
     for (const id of await deleteAccountSessions(db, owner, 'others')) sessionConnections.end(id);
-    await runDurably(db, 'account_delete_api_keys', (conn) =>
-      conn.deleteFrom('apikey').where('referenceId', '=', userId).execute()
+    const apiKeys = await runDurably(db, 'account_delete_api_keys', (conn) =>
+      conn.deleteFrom('apikey').where('referenceId', '=', userId).returning('id').execute()
     );
+    for (const { id } of apiKeys) apiKeyConnections.close(id);
 
     const requestsRunning = hasAccountWork(userId, request);
     await stopWork(db, userId);

@@ -17,6 +17,13 @@ cookies.
 Gerenciar chaves (criar, listar, revogar) exige sessão por cookie. Chaves de API
 não podem gerenciar outras chaves.
 
+Revogar uma chave, a expiração dela e desligar o acesso à API externa também encerram o
+que a chave tem em execução. Os event streams dela fecham com um evento de erro
+`UNAUTHORIZED`, e as respostas que ela iniciou param, inclusive uma iniciada com
+`operationId`, que roda sem conexão. Uma resposta parada assim fica guardada como
+cancelada, com o texto que já tinha. Instalações vão até o fim. O que o dono iniciou no
+navegador não é afetado.
+
 ## Autenticação
 
 Envie a chave em cada request:
