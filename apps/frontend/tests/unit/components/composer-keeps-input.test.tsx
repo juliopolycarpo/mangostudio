@@ -5,7 +5,7 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
-import type { ChatAttachment } from '@mangostudio/shared/chat';
+import { CHAT_ATTACHMENT_ACCEPT, type ChatAttachment } from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { act, createEvent, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -155,6 +155,41 @@ describe('composer: a file that is still on its way', () => {
     await read.answer(0, { attachments: [{ ...SCREENSHOT, id: 'att-readme' }] });
     await user.type(box, '{Enter}');
     expect(onSubmit).toHaveBeenCalledWith('read this', ['att-readme']);
+  });
+});
+
+describe('composer: the attach button', () => {
+  // Paste and drop were the only ways in, which leaves a phone with almost none.
+  it('uploads the chosen files like pasted ones, and can take the same file again', async () => {
+    const upload = holdRequestsTo('/api/upload/chat');
+    const { user, onSubmit } = renderComposer();
+    const chooser = screen.getByTestId<HTMLInputElement>('composer-file-input');
+    const openChooser = jest.spyOn(chooser, 'click').mockImplementation(() => undefined);
+
+    screen.getByRole('button', { name: en.chat.input.attachFiles }).focus();
+    await user.keyboard('{Enter}');
+    expect(openChooser).toHaveBeenCalledTimes(1);
+
+    const file = new File(['x'], 'screenshot.png', { type: 'image/png' });
+    await user.upload(chooser, file);
+    expect(chooser.value, 'a kept value would swallow a second pick of the same file').toBe('');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAccessibleDescription(
+      en.chat.input.sendWaitsForUpload
+    );
+
+    await upload.answer(0, { attachment: SCREENSHOT });
+    await user.type(screen.getByRole('textbox'), 'look at this{Enter}');
+    expect(onSubmit).toHaveBeenCalledWith('look at this', ['att-1']);
+  });
+
+  it('offers the types the hub stores, and still opens while a reply runs', () => {
+    render(<InputBar chatId="chat-1" onSubmit={jest.fn()} disabled isGenerating />);
+
+    expect(screen.getByRole('button', { name: en.chat.input.attachFiles })).toBeEnabled();
+    expect(screen.getByTestId('composer-file-input')).toHaveAttribute(
+      'accept',
+      CHAT_ATTACHMENT_ACCEPT
+    );
   });
 });
 

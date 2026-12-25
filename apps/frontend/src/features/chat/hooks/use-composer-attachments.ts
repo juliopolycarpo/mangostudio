@@ -1,6 +1,6 @@
 /**
- * What is on its way into the composer's pending list: files that are pasted or
- * dropped, and the resources the MCP menu attaches. The composer holds the send
+ * What is on its way into the composer's pending list: files that are chosen,
+ * pasted or dropped, and the resources the MCP menu attaches. The composer holds the send
  * while anything is, or the file would go out with the next message instead.
  *
  * Uploads are chat-scoped server-side, so this refuses before the request when

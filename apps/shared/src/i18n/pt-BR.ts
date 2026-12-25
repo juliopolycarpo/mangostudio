@@ -102,6 +102,9 @@ export const messages = {
       selectEnvironment: 'Selecionar ambiente de execução',
       environmentsLoading: 'Carregando ambientes…',
       environmentUpdateFailed: 'Não foi possível trocar o ambiente de execução.',
+      attachFiles: 'Anexar',
+      attachFilesHint:
+        'Anexe imagens, PDFs ou arquivos de texto de até {size} MB cada. Você também pode colar ou soltar.',
       dropHint: 'Solte para anexar',
       attachUploading: 'Enviando {name}…',
       sendWaitsForUpload: 'Você poderá enviar quando o upload terminar.',

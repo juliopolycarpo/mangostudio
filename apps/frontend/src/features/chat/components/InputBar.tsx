@@ -45,6 +45,7 @@ import {
   type SlashCommandEntry,
   slashQueryAt,
 } from '../lib/slash-commands';
+import { AttachFilesButton } from './AttachFilesButton';
 import { CapabilityInspector } from './CapabilityInspector';
 import { ComposerChipRow, type ComposerChipRowProps } from './ComposerChipRow';
 import { ExternalRunnerBlockedCallout } from './ExternalRunnerBlockedCallout';
@@ -763,6 +764,7 @@ export function InputBar({
 
           <div className="flex items-end justify-between gap-2 px-2 pb-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1">
+              <AttachFilesButton onFiles={uploads.upload} />
               <McpComposerMenu
                 chatId={chatId}
                 disabled={disabled}

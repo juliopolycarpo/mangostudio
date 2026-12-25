@@ -1,3 +1,10 @@
+export {
+  ATTACHMENT_IMAGE_EXTENSIONS,
+  ATTACHMENT_PDF_EXTENSIONS,
+  ATTACHMENT_TEXT_EXTENSIONS,
+  CHAT_ATTACHMENT_ACCEPT,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+} from './attachment-types';
 export { type ContextSeverity, getContextSeverity } from './context-severity';
 export {
   type GalleryPage,

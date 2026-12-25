@@ -13,10 +13,10 @@ O MangoStudio suporta upload de arquivos como attachments de chat e sua entrega 
 ## Fluxo De Upload
 
 ```
-Browser (input de arquivo)
+Browser (botão Anexar, colar ou soltar)
     │
     ▼
-POST /api/upload
+POST /api/upload/chat   (chatId, file)
     ├─ verificação de auth (requireAuth)
     ├─ validação do arquivo (attachment-validation.ts)
     │   ├─ detecção de MIME (biblioteca file-type)
@@ -179,4 +179,4 @@ Tabela `chat_attachments`:
 
 ## Frontend
 
-Attachments são renderizados no feed de chat via `MessageParts.tsx`. Imagens enviadas aparecem como thumbnails; outros arquivos aparecem como cards com ícone + nome do arquivo. A barra de input suporta seleção de arquivos e mostra attachments pendentes antes do envio.
+Attachments são renderizados no feed de chat via `MessageParts.tsx`. Imagens enviadas aparecem como thumbnails; outros arquivos aparecem como cards com ícone + nome do arquivo. O compositor recebe arquivos pelo botão Anexar (`AttachFilesButton.tsx`), ao colar e ao soltar, sempre por `useComposerAttachments`, e os mostra até o envio da mensagem. Os tipos aceitos e o limite de tamanho ficam em `apps/shared/src/chat/attachment-types.ts`, que a validação do hub também lê.
