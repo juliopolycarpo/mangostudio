@@ -62,7 +62,7 @@ describe('a delegation that fails before the subagent runs', () => {
 
     expect(execution.isError).toBe(true);
     expect(execution.result).toEqual({
-      error: `Agent "${DELETED_AGENT_ID}" does not exist. It may have been deleted.`,
+      error: `Agent "${DELETED_AGENT_ID}" does not exist. It may have been deleted. This agent has no subagent it can delegate to.`,
     });
     expect(execution.execution.status).toBe('failed');
     expect(lookupSpy).toHaveBeenCalledTimes(1);

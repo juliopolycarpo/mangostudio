@@ -20,7 +20,7 @@ const definition = {
     properties: {
       agentId: {
         type: 'string',
-        description: 'Target subagent id, such as "explore" or "user:researcher".',
+        description: 'Target subagent id, exactly as listed in <available-subagents>.',
       },
       task: {
         type: 'string',

@@ -2,6 +2,7 @@ import type { AgentProfile } from '@mangostudio/shared/agents';
 
 import { raceAgainstAbort } from '../../../lib/abort-race';
 import { getAgentProfile } from '../../agents/application/agent-settings-service';
+import { listDelegableAgents } from '../../agents/application/subagents-prompt-section';
 import { AgentSettingsError } from '../../agents/domain/agent-profile';
 import {
   assembleSubagentResult,
@@ -47,7 +48,7 @@ export async function runSubagentTurn(input: SubagentRuntimeInput): Promise<Suba
 
   const startedAt = Date.now();
   const targetProfile = await loadTargetProfile(input);
-  assertTargetAllowed(input.parentAgentProfile, targetProfile);
+  await assertTargetAllowed(input, targetProfile);
   logSubagentEvent('start', {
     chatId: input.chatId,
     userId: input.userId,
@@ -176,6 +177,13 @@ function assertDelegationAllowed(input: SubagentRuntimeInput): void {
   }
 }
 
+/** Ends a refusal with the ids the model can use instead. */
+async function allowedSubagentsHint(input: SubagentRuntimeInput): Promise<string> {
+  const agents = await listDelegableAgents(input.db, input.userId, input.parentAgentProfile);
+  if (agents.length === 0) return 'This agent has no subagent it can delegate to.';
+  return `Allowed subagent ids: ${agents.map((agent) => agent.id).join(', ')}.`;
+}
+
 /**
  * Loads the agent to delegate to. A parent keeps the id of an agent that was
  * deleted since, and the model needs to hear which one is gone to pick another.
@@ -187,7 +195,7 @@ async function loadTargetProfile(input: SubagentRuntimeInput): Promise<AgentProf
   } catch (error) {
     if (error instanceof AgentSettingsError && error.code === 'NOT_FOUND') {
       throw new SubagentDelegationError(
-        `Agent "${agentId}" does not exist. It may have been deleted.`,
+        `Agent "${agentId}" does not exist. It may have been deleted. ${await allowedSubagentsHint(input)}`,
         'TARGET_NOT_FOUND'
       );
     }
@@ -195,16 +203,19 @@ async function loadTargetProfile(input: SubagentRuntimeInput): Promise<AgentProf
   }
 }
 
-function assertTargetAllowed(parent: AgentProfile, target: AgentProfile): void {
-  if (!parent.subagentIds.includes(target.id)) {
+async function assertTargetAllowed(
+  input: SubagentRuntimeInput,
+  target: AgentProfile
+): Promise<void> {
+  if (!input.parentAgentProfile.subagentIds.includes(target.id)) {
     throw new SubagentDelegationError(
-      `Agent "${target.id}" is not in the parent agent subagent allowlist.`,
+      `Agent "${target.id}" is not in the parent agent subagent allowlist. ${await allowedSubagentsHint(input)}`,
       'TARGET_NOT_ALLOWED'
     );
   }
   if (target.role !== 'subagent' && target.role !== 'both') {
     throw new SubagentDelegationError(
-      `Agent "${target.id}" cannot be used as a subagent.`,
+      `Agent "${target.id}" cannot be used as a subagent. ${await allowedSubagentsHint(input)}`,
       'INVALID_ROLE'
     );
   }
