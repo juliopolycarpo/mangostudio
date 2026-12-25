@@ -52,18 +52,25 @@ export const ghRunner: GhCommandRunner = {
 const STDERR_LIMIT = 300;
 
 /**
- * Render gh stderr for an error message without leaking secrets: URLs (signed
- * asset links carry query tokens) and credential shapes are redacted, whitespace
- * is collapsed and the text is truncated.
- * Example: describeGhStderr('gh: Bad Gateway (HTTP 502)') === 'gh: Bad Gateway (HTTP 502)'.
+ * Drop what must not reach a log: URLs (signed asset links carry query tokens)
+ * and credential shapes. Whitespace is collapsed, so the result is one line.
+ * Example: redactCredentials('Bearer abc') === 'Bearer <redacted>'.
  */
-export function describeGhStderr(stderr: string): string {
-  const text = stderr
+export function redactCredentials(text: string): string {
+  return text
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<url>')
     .replace(/\b(?:gh[pousr]_|github_pat_)\w+/g, '<token>')
     .replace(/\b(Bearer|token|Basic)\s+\S+/gi, '$1 <redacted>')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Render gh stderr for an error message: redacted, on one line and truncated.
+ * Example: describeGhStderr('gh: Bad Gateway (HTTP 502)') === 'gh: Bad Gateway (HTTP 502)'.
+ */
+export function describeGhStderr(stderr: string): string {
+  const text = redactCredentials(stderr);
   if (text === '') return '<empty>';
   return text.length > STDERR_LIMIT ? `${text.slice(0, STDERR_LIMIT)}...` : text;
 }

@@ -635,7 +635,9 @@ export function qualifyCanarySource(
       Buffer.from(content.content, 'base64').toString('utf8') !== expected
     ) {
       throw new Error(
-        `${workflow}: source validation contract differs from qualification revision; expected identical reviewed workflow bytes, select a compatible successful source`
+        // Canary has no input that selects another source, and an older run differs more, not
+        // less. The only way forward is a newer green main run, so the refusal says that.
+        `${workflow}: source validation contract differs from qualification revision; the workflow changed on main after the newest successful CI run. Wait for a successful main CI run at a commit with the current workflows, then run Canary again`
       );
     }
   }
