@@ -33,6 +33,15 @@ export const AUTH_BASE_PATH = '/api/auth';
 export const AUTH_CLIENT_IP_HEADER = 'x-mangostudio-client-ip';
 
 /**
+ * True for an endpoint of Better Auth that this hub does not serve over HTTP: every one
+ * that writes an API key. `/api/api-keys` is the one way to manage them, because it also
+ * limits how many a user has and ends what a revoked key has running.
+ */
+export function isRefusedAuthEndpoint(method: string, path: string): boolean {
+  return method !== 'GET' && path.startsWith('/api-key/');
+}
+
+/**
  * Builds a Better Auth instance over `db`. The app uses the memoized `getAuth()`
  * over the shared database; a test passes its own database to look at how the
  * library commits to it.
@@ -98,11 +107,16 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
     baseURL: config.auth.url,
 
     hooks: {
-      // Asked before the endpoint runs, so a closed hub neither hashes a password
-      // nor says whether the email is taken. `ctx.path` is the endpoint Better Auth
-      // matched, whatever spelling of the URL reached it. The route runs sign-ups
-      // one at a time, so two first ones cannot both pass (`routes/auth.ts`).
       before: createAuthMiddleware(async (ctx) => {
+        // `ctx.path` is the endpoint Better Auth matched, whatever spelling of the URL
+        // reached it. Only a call over HTTP has a request; `/api/api-keys` has none here.
+        if (ctx.request && isRefusedAuthEndpoint(ctx.request.method, ctx.path)) {
+          const message = 'Manage API keys through /api/api-keys.';
+          throw new APIError('NOT_FOUND', { error: message, message, code: ERROR_CODES.NOT_FOUND });
+        }
+        // Asked before the endpoint runs, so a closed hub neither hashes a password
+        // nor says whether the email is taken. The route runs sign-ups one at a time,
+        // so two first ones cannot both pass (`routes/auth.ts`).
         if (!ctx.path.startsWith('/sign-up/') || (await isSignUpOpen(db, ctx.headers))) return;
         const message = 'This hub is not accepting new accounts.';
         // `message` is what Better Auth's client reads, `error` the hub's own contract.

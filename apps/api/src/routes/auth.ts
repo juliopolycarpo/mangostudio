@@ -22,14 +22,15 @@ const authLogger = createDiagnosticLogger('auth-plugin');
 
 /**
  * The Better Auth POST endpoints (paths after the base path) that delete or rotate
- * a credential: a session, a password or an API key. A power loss must not bring
- * one back after the user was told it was gone, so these commit at `FULL`.
+ * a credential: a session or a password. A power loss must not bring one back after
+ * the user was told it was gone, so these commit at `FULL`. API keys are revoked at
+ * `/api/api-keys`; their endpoints here are refused (`isRefusedAuthEndpoint`).
  *
  * Every other endpoint stays at the connection's level. Sign-in and sign-up hash a
  * password for a long time, `get-session` runs on every authenticated page load,
  * and a session as created is not a revocation. `tests/unit/routes/auth-durability.test.ts`
  * lists every endpoint of the installed Better Auth and its plugins against this set
- * and fails when one is in neither it nor the list of endpoints that revoke nothing,
+ * and fails when one is not in it, not refused and not listed as revoking nothing,
  * so an upgrade that adds a revoking endpoint cannot slip past unwrapped.
  */
 export const CREDENTIAL_REVOKING_AUTH_PATHS: ReadonlySet<string> = new Set([
@@ -41,8 +42,6 @@ export const CREDENTIAL_REVOKING_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/reset-password',
   '/delete-user',
   '/unlink-account',
-  '/api-key/delete',
-  '/api-key/update',
 ]);
 
 /** The Better Auth endpoint a POST names, as a path after the base path, or null for another request. */

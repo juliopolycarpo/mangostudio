@@ -8,7 +8,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { AUTH_BASE_PATH, createAuthInstance } from '../../../src/auth';
+import { AUTH_BASE_PATH, createAuthInstance, isRefusedAuthEndpoint } from '../../../src/auth';
 import { relaxDurability } from '../../../src/db/durability';
 import {
   CREDENTIAL_REVOKING_AUTH_PATHS,
@@ -26,12 +26,12 @@ import { removeFixtureDirSync } from '../../support/remove-fixture-dir';
 const ORIGIN = 'http://localhost:3001';
 
 /**
- * Every non-GET Better Auth endpoint that deletes no session, password or API key.
+ * Every non-GET Better Auth endpoint that deletes no session or password. Those that
+ * write an API key are refused and in no list.
  * An endpoint the installed library adds must be put here or in
  * CREDENTIAL_REVOKING_AUTH_PATHS, so the choice is made when it appears.
  */
 const NON_REVOKING_AUTH_PATHS: ReadonlySet<string> = new Set([
-  '/api-key/create',
   '/callback/:id',
   '/change-email',
   '/get-access-token',
@@ -111,9 +111,11 @@ describe('the endpoints of the installed Better Auth', () => {
     });
   }
 
-  it('are each either listed as revoking a credential or as revoking nothing', () => {
+  it('are each refused, listed as revoking a credential or listed as revoking nothing', () => {
     const unclassified = installedEndpoints()
-      .filter(({ methods }) => methods.some((method) => method !== 'GET'))
+      .filter(({ methods, path }) =>
+        methods.some((method) => method !== 'GET' && !isRefusedAuthEndpoint(method, path))
+      )
       .map(({ path }) => path)
       .filter(
         (path) => !CREDENTIAL_REVOKING_AUTH_PATHS.has(path) && !NON_REVOKING_AUTH_PATHS.has(path)
@@ -151,14 +153,12 @@ describe('isCredentialRevokingRequest', () => {
       trailingSlash: classify('POST', '/sign-out/'),
       doubledSlash: classify('POST', '//sign-out'),
       upperCase: classify('POST', '/Sign-Out'),
-      apiKeyDelete: classify('POST', '/api-key/delete'),
       changePassword: classify('POST', '/change-password'),
     }).toEqual({
       signOut: true,
       trailingSlash: true,
       doubledSlash: true,
       upperCase: true,
-      apiKeyDelete: true,
       changePassword: true,
     });
   });
@@ -308,32 +308,6 @@ describe('the real Better Auth on a file database', () => {
     }).toEqual({
       status: 200,
       sessionDeleteLevel: FULL,
-      writesAfterRestore: [],
-      afterwards: NORMAL,
-    });
-  });
-
-  it('deletes an API key at FULL and commits nothing after the restore', async () => {
-    const auth = createAuthInstance(file.db);
-    const { cookie, userId } = await signUp(auth);
-    const created = await auth.api.createApiKey({
-      body: { userId, name: 'Durability key', metadata: { scope: 'full' } },
-    });
-    file.forget();
-
-    const response = await handleAuthRequest(
-      post('/api-key/delete', { cookie, body: { keyId: created.id } }),
-      { db: file.db, handler: (request) => auth.handler(request) }
-    );
-
-    expect({
-      status: response.status,
-      apiKeyDeleteLevel: file.levelOf(/delete from "apikey"/i),
-      writesAfterRestore: writesAfterLastRestore(),
-      afterwards: file.level(),
-    }).toEqual({
-      status: 200,
-      apiKeyDeleteLevel: FULL,
       writesAfterRestore: [],
       afterwards: NORMAL,
     });
