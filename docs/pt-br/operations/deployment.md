@@ -432,6 +432,17 @@ o seu proxy escreveu, porque toda entrada anterior é o que o chamador mandou �
 um browser remoto pode pôr `X-Forwarded-For: 127.0.0.1` numa requisição de mesma
 origem, e o guard não pode ler isso como o seu teclado.
 
+Login e cadastro aceitam três tentativas em dez segundos por endereço (por rede
+/64 no IPv6). Eles também usam o **último** hop, então um chamador não consegue
+inventar um endereço para continuar tentando nem gastar as tentativas de outra
+pessoa. Quando o hub vê um único endereço para todos, todos dividem essas
+tentativas, e qualquer um pode bloquear os outros enquanto continuar tentando.
+Isso acontece atrás de um proxy sem `TRUST_PROXY=true`, atrás de um proxy que não
+define `X-Forwarded-For` e em um container cuja rede reescreve o endereço de
+origem (Docker Desktop e Docker rootless). Com dois proxies em sequência, o
+último hop é o proxy externo; faça o interno substituir o `X-Forwarded-For` pelo
+endereço do cliente.
+
 > **Só habilite isso atrás de um proxy que de fato define esses headers.** Com
 > exposição direta à internet, ou atrás de algo que repassa o `X-Forwarded-For`
 > do chamador sem acrescentar nada, um header confiável permite que qualquer

@@ -1721,9 +1721,10 @@ Frontend support lives in `apps/frontend/tests/support/`:
 - **Better Auth turns off origin, rate-limit and secret validation under
   `NODE_ENV=test`** (`bun test` sets it), so no `bun test` case can assert any
   of the three — the positive case passes while checking nothing and the
-  negative case reads as a discovered vulnerability. `scripts/test-build.ts`
-  spawns the compiled binary with `NODE_ENV=production` and is the only
-  vehicle that can make that assertion.
+  negative case reads as a discovered vulnerability. A test that
+  spawns a hub can: `scripts/test-build.ts` starts the compiled binary without
+  `NODE_ENV`, as people do, and `sign-in-limit.integration.test.ts` starts the
+  source one with `NODE_ENV=production`.
 
 ### Shared
 

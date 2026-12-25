@@ -7,10 +7,12 @@ import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors'
 import { type Elysia, status } from 'elysia';
 import type { Kysely } from 'kysely';
 
-import { AUTH_BASE_PATH, getAuth, isSignUpOpen } from '../auth';
+import { AUTH_BASE_PATH, AUTH_CLIENT_IP_HEADER, getAuth, isSignUpOpen } from '../auth';
 import { getDb } from '../db/database';
 import { withFullDurability } from '../db/durability';
 import type { Database } from '../db/types';
+import { resolveGuardClientIp } from '../lib/client-ip';
+import { getConfig } from '../lib/config';
 import { createKeyedLock } from '../lib/keyed-lock';
 import { createDiagnosticLogger } from '../lib/logger';
 
@@ -102,6 +104,17 @@ export async function handleAuthRequest(
   return withFullDurability(deps.db, 'auth_request', () => deps.handler(buffered));
 }
 
+/**
+ * Tells Better Auth who is calling, over anything the client claimed. It counts
+ * sign-in attempts per address, so this takes the hop the trusted proxy wrote and
+ * not the first one: a client that could pick its address would never be stopped,
+ * or could use up the attempts of somebody else's.
+ */
+function stampClientAddress(request: Request, peerIp: string | undefined): void {
+  const address = resolveGuardClientIp(request.headers, peerIp, getConfig().security);
+  request.headers.set(AUTH_CLIENT_IP_HEADER, address);
+}
+
 // O Better Auth Elysia adapter precisa tratar chamadas em /api/auth
 export const authRoutes = (app: Elysia) =>
   app.group('/auth', (app) =>
@@ -129,6 +142,10 @@ export const authRoutes = (app: Elysia) =>
           authLogger.info('request', { method: context.request.method, path: context.path });
 
           if (BETTER_AUTH_ACCEPT_METHODS.includes(context.request.method)) {
+            stampClientAddress(
+              context.request,
+              context.server?.requestIP(context.request)?.address
+            );
             return handleAuthRequest(context.request);
           }
           context.set.headers ??= {};
