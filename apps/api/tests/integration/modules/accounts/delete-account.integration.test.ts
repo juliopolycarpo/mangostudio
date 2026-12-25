@@ -20,6 +20,8 @@ import type { Elysia } from 'elysia';
 
 import { sessionConnections } from '../../../../src/auth';
 import { getDb } from '../../../../src/db/database';
+import { databaseCopiesDir, listDatabaseCopies } from '../../../../src/db/pre-migration-copy';
+import { SYSTEM_OWNER_USER_ID } from '../../../../src/db/system-owner';
 import { hasAccountWork, isAccountClosed } from '../../../../src/lib/account-gate';
 import { getConfig, getConfigEnvFilePath, loadConfigForTest } from '../../../../src/lib/config';
 import { getInstallLogPath } from '../../../../src/lib/mango-paths';
@@ -109,6 +111,7 @@ beforeEach(async () => {
     uploads: { dir: join(directory, 'uploads') },
     checkpoints: { ...getConfig().checkpoints, dir: join(directory, 'checkpoints') },
     configFilePath: join(directory, 'config.toml'),
+    database: { ...getConfig().database, path: join(directory, 'database.sqlite') },
     toolImages: { dir: join(directory, 'tool-images') },
   });
   keychain = new FakeKeychain();
@@ -774,6 +777,32 @@ describe('what a deletion leaves', () => {
     expect(await previewAccountDeletion(getDb(), leaving.userId, new Headers())).toEqual({
       machines: ['leaving server'],
       signUpAfter: 'unchanged',
+      databaseCopies: 'none',
     });
+  });
+
+  it('deletes the database copies with the last account and keeps them for others', async () => {
+    // Other files can have left accounts in the shared test database.
+    await getDb().deleteFrom('user').where('id', '!=', SYSTEM_OWNER_USER_ID).execute();
+    const { path } = getConfig().database;
+    mkdirSync(databaseCopiesDir(path));
+    const copy = join(
+      databaseCopiesDir(path),
+      'database.sqlite.before-1.0.0-20260101T000000Z.sqlite'
+    );
+    writeFileSync(copy, 'chats of every account');
+    const first = await createPlainAccount();
+    const last = await createPlainAccount();
+    const copiesAfter = async (userId: string) =>
+      (await previewAccountDeletion(getDb(), userId, new Headers())).databaseCopies;
+
+    expect(await copiesAfter(first.userId)).toBe('kept');
+    await deleteAccount(getDb(), first.owner, { password: PASSWORD }, deps);
+    expect(await listDatabaseCopies(path)).toEqual([copy]);
+
+    expect(await copiesAfter(last.userId)).toBe('deleted');
+    await deleteAccount(getDb(), last.owner, { password: PASSWORD }, deps);
+    expect(await listDatabaseCopies(path)).toEqual([]);
+    expect(await unfinished()).toEqual([]);
   });
 });

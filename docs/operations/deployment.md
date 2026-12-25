@@ -277,6 +277,9 @@ These stay:
 - Images sent through the older `POST /upload`, because the hub does not record who sent them.
 - Vendor CLI logins, which belong to the operating system account.
 - Backups you made earlier.
+- The copies in `database-copies`, saved before updates, while the hub has other accounts: they need
+  them to go back to an older version. Later updates push these copies out. Deleting the last account
+  deletes them, and with them the way back.
 
 When the last account is deleted, sign-up opens again only on a hub that nothing but its own machine
 reaches. It stays closed when the hub listens beyond loopback, when `auth.url`, `publicUrl` or an

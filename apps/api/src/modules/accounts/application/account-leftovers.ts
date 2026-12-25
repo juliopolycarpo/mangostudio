@@ -1,6 +1,6 @@
 /**
  * What only the rows of one account name: its files, and keychain entries that could
- * not be reached. The transaction that deletes the rows writes the names to
+ * not be reached. With the last account also the copies of the whole database. The transaction that deletes the rows writes the names to
  * `account_deletions`, and they are removed after it commits, so a crash in between
  * loses none.
  */
@@ -31,6 +31,8 @@ const AccountLeftoversSchema = Type.Object({
   installRuns: Type.Array(Type.String()),
   /** Names in the keychain service `mangostudio`. */
   keychainEntries: Type.Array(Type.String()),
+  /** Paths of the database copies that nobody but the deleted account needs. */
+  databaseCopies: Type.Array(Type.String(), { default: [] }),
 });
 export type AccountLeftovers = Static<typeof AccountLeftoversSchema>;
 
@@ -38,7 +40,7 @@ export type AccountLeftovers = Static<typeof AccountLeftoversSchema>;
 export async function listAccountFiles(
   db: Kysely<Database>,
   userId: string
-): Promise<Omit<AccountLeftovers, 'keychainEntries'>> {
+): Promise<Omit<AccountLeftovers, 'keychainEntries' | 'databaseCopies'>> {
   const attachments = await db
     .selectFrom('chat_attachments')
     .select('relativePath')
@@ -89,6 +91,9 @@ async function removeLeftovers(
   const keychainEntries = await keepFailed(leftovers.keychainEntries, (name) =>
     keychain.deleteSecret({ service: 'mangostudio', name })
   );
+  const databaseCopies = await keepFailed(leftovers.databaseCopies, (path) =>
+    rm(path, { force: true })
+  );
   return {
     attachments,
     toolImages,
@@ -96,6 +101,7 @@ async function removeLeftovers(
     checkpointBlobs,
     installRuns,
     keychainEntries,
+    databaseCopies,
   };
 }
 

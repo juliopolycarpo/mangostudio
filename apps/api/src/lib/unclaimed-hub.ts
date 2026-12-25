@@ -46,9 +46,11 @@ export async function unclaimedHubWarning(
 ): Promise<string | null> {
   if (await hasAnyAccount(db)) return null;
   const config = getConfig();
+  // `serve -d 0.0.0.0` prints this in the parent, whose configuration does not know that host.
+  const bound = { ...config, server: { ...config.server, host } };
   if (
     !config.security.allowSignUp &&
-    !isOnlyReachableLocally(config, new Headers()) &&
+    !isOnlyReachableLocally(bound, new Headers()) &&
     (await hadAccounts(db))
   ) {
     return (

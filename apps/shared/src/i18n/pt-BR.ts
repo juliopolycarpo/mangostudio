@@ -854,6 +854,10 @@ export const messages = {
           'Isto para tudo o que você tem em execução e remove seus chats, imagens, anexos, checkpoints, configurações, chaves de API, chaves de provedores e máquinas pareadas. Não pode ser desfeito. Seus repositórios, worktrees e arquivos da biblioteca ficam.',
         machines:
           'O runtime do MangoStudio continua instalado em {machines}. Para removê-lo também, exclua antes esses ambientes com a opção de remover o runtime.',
+        copiesDeleted:
+          'As cópias do banco de dados que o hub salvou antes de atualizações também contêm esta conta, então são excluídas junto. Depois disso não dá para voltar a uma versão mais antiga.',
+        copiesKept:
+          'As cópias do banco de dados que o hub salvou antes de atualizações ainda contêm esta conta. Elas ficam por causa das outras contas, e o hub as exclui depois de atualizações futuras.',
         signUpOpen: 'Esta é a única conta. Depois, quem abrir este hub pode criar a primeira.',
         signUpClosed:
           'Esta é a única conta, e outras máquinas alcançam este hub. O cadastro fica fechado até você iniciar o hub com ALLOW_SIGN_UP=true.',
