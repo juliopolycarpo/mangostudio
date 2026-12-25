@@ -19,7 +19,8 @@
  * with no GitHub remote is a successful read of a repository that has nothing
  * to say — and `ApiErrorResponse` stays for calls that actually failed. A write
  * that failed answers `GITHUB_WRITE_FAILED`, naming the write and, when a person
- * can do something about it, the reason.
+ * can do something about it, the reason. A checkout that would leave commits on
+ * no branch answers `DETACHED_COMMITS`, as the Git switches do.
  */
 
 import { LOCAL_ENVIRONMENT_ID } from '@mangostudio/shared/environments';
@@ -40,6 +41,7 @@ import {
   GithubIssuesResponseSchema,
   GithubPrActionBodySchema,
   GithubPrActionResponseSchema,
+  GithubPrCheckoutBodySchema,
   GithubPrChecksResponseSchema,
   GithubPrDetailResponseSchema,
   GithubPrRefQuerySchema,
@@ -61,6 +63,7 @@ import {
   chatWorkdirConflict,
   resolveChatWorkdir,
 } from '../../chats/application/chat-workdir';
+import { GitWriteError } from '../../git/application/git-write-service';
 import { type GetGithubContext, getGithubContext } from '../application/github-context-service';
 import { type GithubReadService, githubReadService } from '../application/github-read-service';
 import {
@@ -282,7 +285,7 @@ export function createGithubRoutes(deps: GithubRouteDeps = {}) {
       .post(
         '/pr/checkout',
         {
-          body: GithubPrActionBodySchema,
+          body: GithubPrCheckoutBodySchema,
           response: { 200: GithubPrActionResponseSchema, ...CHAT_SCOPED_ERRORS },
         },
         async ({ body, request, set, user }) => {
@@ -376,6 +379,13 @@ async function guardWrite<T>(
   } catch (error) {
     const setupFailure = githubSetupFailure(error, set);
     if (setupFailure) return setupFailure;
+    if (error instanceof GitWriteError && error.code === ERROR_CODES.DETACHED_COMMITS) {
+      return status(409, {
+        error: error.message,
+        code: error.code,
+        ...(typeof error.detail === 'object' && { details: error.detail }),
+      });
+    }
     logGithubFailure(error instanceof GithubWriteReadbackError ? error.cause : error);
     const reason = githubWriteFailureReason(error);
     const body: ApiErrorResponse = {

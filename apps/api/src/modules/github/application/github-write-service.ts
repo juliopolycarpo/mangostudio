@@ -17,13 +17,17 @@ import type {
   GithubCreatePrResponse,
   GithubPrActionBody,
   GithubPrActionResponse,
+  GithubPrCheckoutBody,
   GithubPrSummary,
   GithubWriteOperation,
 } from '@mangostudio/shared/github';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { withRepoMutationLock as withRepoMutationLockDefault } from '../../git/application/git-mutation-lock';
-import { requireRepoRoot as requireRepoRootDefault } from '../../git/application/git-write-service';
+import {
+  refuseToLoseDetachedHead as refuseToLoseDetachedHeadDefault,
+  requireRepoRoot as requireRepoRootDefault,
+} from '../../git/application/git-write-service';
 import { GhPrSummaryOutputSchema, readGhOutput } from '../domain/gh-output';
 import { toPrSummary } from '../domain/github-normalizers';
 import {
@@ -72,7 +76,7 @@ export interface GithubWriteService {
   ) => Promise<GithubPrActionResponse>;
   readonly checkoutPullRequest: (
     request: GithubWriteRequest,
-    body: GithubPrActionBody
+    body: GithubPrCheckoutBody
   ) => Promise<GithubPrActionResponse>;
 }
 
@@ -89,6 +93,7 @@ export interface GithubWriteServiceOptions {
    */
   readonly requireRepoRoot?: typeof requireRepoRootDefault;
   readonly withRepoMutationLock?: typeof withRepoMutationLockDefault;
+  readonly refuseToLoseDetachedHead?: typeof refuseToLoseDetachedHeadDefault;
 }
 
 /**
@@ -108,6 +113,8 @@ export function createGithubWriteService(
   const publish = options.publish ?? publishGithubWriteInvalidation;
   const requireRepoRoot = options.requireRepoRoot ?? requireRepoRootDefault;
   const withRepoMutationLock = options.withRepoMutationLock ?? withRepoMutationLockDefault;
+  const refuseToLoseDetachedHead =
+    options.refuseToLoseDetachedHead ?? refuseToLoseDetachedHeadDefault;
 
   const target = (request: GithubWriteRequest): GhCommandTarget => ({
     cwd: request.workdir,
@@ -152,7 +159,7 @@ export function createGithubWriteService(
    */
   async function runPrAction(
     request: GithubWriteRequest,
-    number: number,
+    { number, abandonCommit }: GithubPrCheckoutBody,
     command: 'pr.ready' | 'pr.checkout',
     operation: GithubWriteOperation
   ): Promise<GithubPrActionResponse> {
@@ -169,8 +176,21 @@ export function createGithubWriteService(
     // chat under it, not just chats bound to this exact workdir string (#944).
     let root: string | undefined;
     if (command === 'pr.checkout') {
-      root = await requireRepoRoot(request.workdir, request.signal, request.selection);
-      await withRepoMutationLock(request.selection, root, runMutation, request.signal);
+      const checkoutRoot = await requireRepoRoot(
+        request.workdir,
+        request.signal,
+        request.selection
+      );
+      root = checkoutRoot;
+      await withRepoMutationLock(
+        request.selection,
+        checkoutRoot,
+        async () => {
+          await refuseToLoseDetachedHead(checkoutRoot, request.selection, abandonCommit);
+          return await runMutation();
+        },
+        request.signal
+      );
     } else {
       await runMutation();
     }
@@ -239,11 +259,11 @@ export function createGithubWriteService(
     },
 
     async markPullRequestReady(request, body) {
-      return await runPrAction(request, body.number, 'pr.ready', 'ready');
+      return await runPrAction(request, body, 'pr.ready', 'ready');
     },
 
     async checkoutPullRequest(request, body) {
-      return await runPrAction(request, body.number, 'pr.checkout', 'checkout');
+      return await runPrAction(request, body, 'pr.checkout', 'checkout');
     },
   };
 }

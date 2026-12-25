@@ -84,6 +84,7 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   BRANCH_NOT_MERGED: 'Branch not merged',
   BRANCH_CHANGED: 'Branch changed',
   WORKTREE_CHANGED: 'Worktree changed',
+  DETACHED_COMMITS: 'Commits on no branch',
   AUTH_REQUIRED: 'Authentication required',
   NON_FAST_FORWARD: 'Non-fast-forward update',
   HISTORY_DIVERGED: 'History diverged',

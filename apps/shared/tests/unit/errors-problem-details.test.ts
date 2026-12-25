@@ -84,6 +84,7 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],
   ['BRANCH_CHANGED', 'https://mangostudio.dev/problems/branch-changed', 'Branch changed'],
   ['WORKTREE_CHANGED', 'https://mangostudio.dev/problems/worktree-changed', 'Worktree changed'],
+  ['DETACHED_COMMITS', 'https://mangostudio.dev/problems/detached-commits', 'Commits on no branch'],
   ['AUTH_REQUIRED', 'https://mangostudio.dev/problems/auth-required', 'Authentication required'],
   [
     'NON_FAST_FORWARD',

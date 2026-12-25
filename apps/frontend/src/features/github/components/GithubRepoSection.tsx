@@ -10,6 +10,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { useToast } from '@/components/ui/Toast';
 import { githubMessages } from '@/features/github/github-i18n';
 import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
+import { detachedCommitOf, KeepCommitsDialog } from '@/features/workspace/KeepCommitsDialog';
 import { useI18n } from '@/hooks/use-i18n';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
@@ -263,8 +264,13 @@ function PrsPane({
     onCreateFormOpened();
   }, [openCreateForm, onCreateFormOpened, branchName, branchLoading, writeAccess]);
 
+  // A checkout refused because it would leave commits that no branch has.
+  const [losingCheckout, setLosingCheckout] = useState<{ number: number; commit: string } | null>(
+    null
+  );
   const checkout = useMutation({
-    mutationFn: (number: number) => checkoutPullRequest({ chatId, number }),
+    mutationFn: (input: { number: number; abandonCommit?: string }) =>
+      checkoutPullRequest({ chatId, ...input }),
     onSuccess: async (result) => {
       if (result.state !== 'ok') {
         toast(t.github.connection[result.state], 'error');
@@ -279,7 +285,12 @@ function PrsPane({
       // to `githubKeys.all` too, so this needs no separate call of its own.
       await invalidateGitScopes(queryClient, chatId, gitWriteScopes.checkoutRemote);
     },
-    onError: async (error) => {
+    onError: async (error, { number }) => {
+      const commit = detachedCommitOf(error);
+      if (commit) {
+        setLosingCheckout({ number, commit });
+        return;
+      }
       toast(githubWriteErrorMessage(error, 'checkout', t.github), 'error');
       // A checkout can fail after it switched branches: the local copy of the
       // branch has diverged, or only reading the pull request back failed.
@@ -328,12 +339,26 @@ function PrsPane({
               nameWithOwner={payload.repo.nameWithOwner}
               pr={pr}
               onOpen={onSelectPr}
-              onCheckout={(number) => checkout.mutate(number)}
+              onCheckout={(number) => checkout.mutate({ number })}
               canMutate={payload.canMutate}
             />
           ))
         }
       </GithubListGate>
+      {losingCheckout ? (
+        <KeepCommitsDialog
+          chatId={chatId}
+          commit={losingCheckout.commit}
+          onContinue={(abandonCommit) => {
+            setLosingCheckout(null);
+            checkout.mutate({
+              number: losingCheckout.number,
+              ...(abandonCommit && { abandonCommit }),
+            });
+          }}
+          onCancel={() => setLosingCheckout(null)}
+        />
+      ) : null}
     </div>
   );
 }

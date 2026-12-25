@@ -591,6 +591,44 @@ describe('GithubPanel', () => {
     });
   });
 
+  it('asks before a checkout leaves commits that no branch has', async () => {
+    const user = userEvent.setup();
+    const tip = 'e'.repeat(40);
+    const { scenario } = await renderPanel({ prs: OK_PRS_WRITABLE });
+    const bodies: unknown[] = [];
+    const answer = scenario.fetchMock.getMockImplementation();
+    if (!answer) throw new Error('(github-panel): expected an installed fetch scenario');
+    scenario.fetchMock.mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (!request.url.includes('/api/github/pr/checkout')) return answer(input, init);
+      bodies.push(await request.json());
+      return bodies.length === 1
+        ? Response.json(
+            { error: 'No branch.', code: 'DETACHED_COMMITS', details: { tip } },
+            { status: 409 }
+          )
+        : Response.json({ state: 'ok', pr: PR });
+    });
+    try {
+      const repo = within(screen.getByTestId('github-repo-section'));
+      await repo.findByText('Build the GitHub rail panel');
+      await user.click(repo.getByRole('button', { name: 'Open menu' }));
+      await user.click(await screen.findByText('Check out this branch'));
+
+      const dialog = await screen.findByRole('dialog', { name: 'These commits are on no branch' });
+      expect(dialog).toHaveTextContent('eeeeeee');
+      await user.click(within(dialog).getByRole('button', { name: 'Go on without a branch' }));
+      await flushAsyncRender();
+
+      expect(bodies).toEqual([
+        { chatId: CHAT_ID, number: PR.number },
+        { chatId: CHAT_ID, number: PR.number, abandonCommit: tip },
+      ]);
+    } finally {
+      scenario.restore();
+    }
+  });
+
   /**
    * "The list has not answered" and "the machine refuses writes" are different
    * facts. Only the second may take the create control away, and a palette

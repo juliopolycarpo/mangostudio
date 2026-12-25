@@ -29,7 +29,21 @@ import {
   useStashSave,
   useSwitchBranch,
 } from './hooks/use-git-state';
+import { detachedCommitOf, KeepCommitsDialog } from './KeepCommitsDialog';
 import { shortHash } from './short-hash';
+
+/** Where a switch goes, and what it was told to leave behind. */
+interface SwitchTarget {
+  readonly name: string;
+  /**
+   * Set only when the target is a remote-tracking ref: every attempt must then
+   * create the local tracking branch, not `git switch` a local branch that does
+   * not exist yet.
+   */
+  readonly remoteRef?: string;
+  /** The detached commit the person agreed to give up. */
+  readonly abandonCommit?: string;
+}
 
 export function BranchControl({
   chatId,
@@ -66,13 +80,14 @@ export function BranchControl({
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; unmergedTip?: string } | null>(
     null
   );
-  // `remoteRef` is set only when the blocked checkout targeted a remote-tracking
-  // ref: retrying it must re-create the local tracking branch, not `git switch`
-  // a local branch that does not exist yet.
   const [blockedSwitch, setBlockedSwitch] = useState<{
-    name: string;
-    remoteRef?: string;
+    target: SwitchTarget;
     paths: string[];
+  } | null>(null);
+  // A switch refused because it would leave commits that no branch has.
+  const [losingSwitch, setLosingSwitch] = useState<{
+    target: SwitchTarget;
+    commit: string;
   } | null>(null);
   const branchName = branch.name ?? detachedLabel;
   const pending =
@@ -81,34 +96,30 @@ export function BranchControl({
     stashMutation.isPending ||
     checkoutRemoteMutation.isPending;
 
-  const switchTo = async (name: string) => {
-    if (name === branch.name) return;
+  /** One attempt at a switch. Commits it would lose open a dialog; any other failure is thrown. */
+  const attemptSwitch = async (target: SwitchTarget): Promise<void> => {
+    const { name, remoteRef, abandonCommit } = target;
+    const consent = abandonCommit ? { abandonCommit } : {};
     try {
-      await switchMutation.mutateAsync(name);
-      menuRef.current?.removeAttribute('open');
-      toast(formatMessage(labels.switched, { branch: name }), 'success');
+      if (remoteRef) await checkoutRemoteMutation.mutateAsync({ remoteRef, ...consent });
+      else await switchMutation.mutateAsync({ name, ...consent });
     } catch (error) {
-      if (error instanceof ApiError && error.code === ERROR_CODES.CHECKOUT_BLOCKED) {
-        setBlockedSwitch({
-          name,
-          paths: error.details?.paths?.split('\n').filter(Boolean) ?? [],
-        });
-        return;
-      }
-      toast(resolveApiErrorMessage(error, labels.actionError), 'error');
+      const commit = detachedCommitOf(error);
+      if (!commit) throw error;
+      setLosingSwitch({ target, commit });
+      return;
     }
+    menuRef.current?.removeAttribute('open');
+    toast(formatMessage(labels.switched, { branch: name }), 'success');
   };
 
-  const checkoutRemote = async (remoteRef: string, localName: string) => {
+  const switchTo = async (target: SwitchTarget) => {
     try {
-      await checkoutRemoteMutation.mutateAsync(remoteRef);
-      menuRef.current?.removeAttribute('open');
-      toast(formatMessage(labels.switched, { branch: localName }), 'success');
+      await attemptSwitch(target);
     } catch (error) {
       if (error instanceof ApiError && error.code === ERROR_CODES.CHECKOUT_BLOCKED) {
         setBlockedSwitch({
-          name: localName,
-          remoteRef,
+          target,
           paths: error.details?.paths?.split('\n').filter(Boolean) ?? [],
         });
         return;
@@ -122,7 +133,7 @@ export function BranchControl({
     const name = newBranch.trim();
     if (!name) return;
     try {
-      await createMutation.mutateAsync(name);
+      await createMutation.mutateAsync({ name });
       setNewBranch('');
       menuRef.current?.removeAttribute('open');
       toast(formatMessage(labels.created, { branch: name }), 'success');
@@ -136,7 +147,7 @@ export function BranchControl({
     try {
       try {
         await stashMutation.mutateAsync({
-          message: formatMessage(labels.stashMessage, { branch: blockedSwitch.name }),
+          message: formatMessage(labels.stashMessage, { branch: blockedSwitch.target.name }),
           includeUntracked: true,
         });
       } catch (error) {
@@ -145,14 +156,8 @@ export function BranchControl({
           throw error;
         }
       }
-      if (blockedSwitch.remoteRef) {
-        await checkoutRemoteMutation.mutateAsync(blockedSwitch.remoteRef);
-      } else {
-        await switchMutation.mutateAsync(blockedSwitch.name);
-      }
-      toast(formatMessage(labels.switched, { branch: blockedSwitch.name }), 'success');
+      await attemptSwitch(blockedSwitch.target);
       setBlockedSwitch(null);
-      menuRef.current?.removeAttribute('open');
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
@@ -256,7 +261,7 @@ export function BranchControl({
                       <button
                         type="button"
                         disabled={pending || item.current}
-                        onClick={() => void switchTo(item.name)}
+                        onClick={() => void switchTo({ name: item.name })}
                         aria-label={formatMessage(labels.switchTo, { branch: item.name })}
                         title={item.name}
                         className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm px-2 text-left disabled:cursor-default"
@@ -321,7 +326,7 @@ export function BranchControl({
                         key={item.ref}
                         type="button"
                         disabled={pending}
-                        onClick={() => void checkoutRemote(item.ref, item.name)}
+                        onClick={() => void switchTo({ name: item.name, remoteRef: item.ref })}
                         aria-label={formatMessage(labels.checkoutRemote, { branch: item.ref })}
                         title={item.ref}
                         className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-left transition-colors hover:bg-fill-hover disabled:cursor-default"
@@ -413,6 +418,23 @@ export function BranchControl({
             <DialogCodeBlock>{shortHash(deleteTarget.unmergedTip)}</DialogCodeBlock>
           ) : null}
         </ConfirmDialog>
+      ) : null}
+
+      {losingSwitch ? (
+        <KeepCommitsDialog
+          chatId={chatId}
+          commit={losingSwitch.commit}
+          onContinue={(abandonCommit) => {
+            setLosingSwitch(null);
+            const { name, remoteRef } = losingSwitch.target;
+            void switchTo({
+              name,
+              ...(remoteRef && { remoteRef }),
+              ...(abandonCommit && { abandonCommit }),
+            });
+          }}
+          onCancel={() => setLosingSwitch(null)}
+        />
       ) : null}
 
       {blockedSwitch ? (

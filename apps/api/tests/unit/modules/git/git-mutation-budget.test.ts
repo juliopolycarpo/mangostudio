@@ -47,8 +47,11 @@ const TREE_WRITES: ReadonlyArray<
   readonly [command: string, write: (signal: AbortSignal) => Promise<unknown>]
 > = [
   ['add -A', (signal) => stagePaths(WORKDIR, { all: true }, TARGET, signal)],
-  ['switch -- topic', (signal) => switchBranch(WORKDIR, 'topic', TARGET, signal)],
-  ['switch -- topic', (signal) => checkoutRemoteBranch(WORKDIR, 'origin/topic', TARGET, signal)],
+  ['switch -- topic', (signal) => switchBranch(WORKDIR, { name: 'topic' }, TARGET, signal)],
+  [
+    'switch -- topic',
+    (signal) => checkoutRemoteBranch(WORKDIR, { remoteRef: 'origin/topic' }, TARGET, signal),
+  ],
   ['stash push', (signal) => stashSave(WORKDIR, {}, TARGET, signal)],
   [`stash apply ${STASH}`, (signal) => stashApply(WORKDIR, { hash: STASH }, TARGET, signal)],
   [`stash apply ${STASH}`, (signal) => stashPop(WORKDIR, { hash: STASH }, TARGET, signal)],

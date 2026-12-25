@@ -73,6 +73,16 @@ export const messages: FeatureMessages<'git'> = {
       deleteChanged:
         'Nothing was deleted: {branch} changed after you were asked. Delete it again to see where it is now.',
     },
+    keepCommits: {
+      title: 'These commits are on no branch',
+      hint: 'HEAD is detached, and no branch or tag has the commits up to this one. If you go on without a branch, you can no longer reach them from here, and Git deletes them in time.',
+      nameLabel: 'Name of the branch that keeps them',
+      create: 'Create branch and go on',
+      created: 'Created {branch} to keep the commits.',
+      createFailed: 'The branch could not be created.',
+      abandon: 'Go on without a branch',
+      cancel: 'Cancel',
+    },
     history: {
       loading: 'Reading history…',
       loadError: 'Commit history could not be loaded.',
@@ -245,6 +255,8 @@ export const messages: FeatureMessages<'git'> = {
       removeTitle: 'Remove this worktree?',
       removeHint:
         'Deletes the working directory from disk. The branch and its commits stay in the repository.',
+      removeDetachedHint:
+        'Deletes the working directory from disk. If it has commits that no branch or tag has, you are asked first.',
       removeConfirm: 'Remove worktree',
       removeCancel: 'Keep worktree',
       removed: 'Worktree removed.',

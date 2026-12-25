@@ -29,6 +29,7 @@ import {
   useGitWorktrees,
   useRemoveWorktree,
 } from './hooks/use-git-state';
+import { detachedCommitOf, KeepCommitsDialog } from './KeepCommitsDialog';
 import { shortHash } from './short-hash';
 import { WorktreeAddForm } from './WorktreeAddForm';
 
@@ -58,6 +59,8 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
   const [formOpen, setFormOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<GitWorktree | null>(null);
   const [force, setForce] = useState(false);
+  // The commit a refused removal would have lost.
+  const [losingCommit, setLosingCommit] = useState<string | null>(null);
 
   const add = async (input: AddWorktreeInput) => {
     try {
@@ -69,18 +72,24 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
     }
   };
 
-  const confirmRemove = async () => {
+  const confirmRemove = async (abandonCommit?: string) => {
     if (!removeTarget) return;
     try {
       await removeMutation.mutateAsync({
         path: removeTarget.path,
         head: removeTarget.head,
         force,
+        ...(abandonCommit && { abandonCommit }),
       });
       setRemoveTarget(null);
       setForce(false);
       toast(labels.removed, 'success');
     } catch (error) {
+      const commit = detachedCommitOf(error);
+      if (commit) {
+        setLosingCommit(commit);
+        return;
+      }
       if (error instanceof ApiError && error.code === ERROR_CODES.WORKTREE_CHANGED) {
         setRemoveTarget(null);
         toast(labels.changedError, 'error');
@@ -151,7 +160,7 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
       {removeTarget ? (
         <ConfirmDialog
           title={labels.removeTitle}
-          description={labels.removeHint}
+          description={removeTarget.isDetached ? labels.removeDetachedHint : labels.removeHint}
           entityName={removeTarget.path}
           confirmLabel={labels.removeConfirm}
           cancelLabel={labels.removeCancel}
@@ -164,6 +173,18 @@ export function WorktreeSection({ chatId }: { readonly chatId: string }) {
             {labels.force}
           </label>
         </ConfirmDialog>
+      ) : null}
+
+      {losingCommit ? (
+        <KeepCommitsDialog
+          chatId={chatId}
+          commit={losingCommit}
+          onContinue={(abandonCommit) => {
+            setLosingCommit(null);
+            void confirmRemove(abandonCommit);
+          }}
+          onCancel={() => setLosingCommit(null)}
+        />
       ) : null}
     </section>
   );

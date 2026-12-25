@@ -542,7 +542,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       },
       async ({ body, request, set, user }) =>
         await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
-          switchBranch(workdir, body.name, invalidationTarget, request.signal)
+          switchBranch(workdir, body, invalidationTarget, request.signal)
         )
     )
     .post(
@@ -553,7 +553,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       },
       async ({ body, request, set, user }) =>
         await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
-          checkoutRemoteBranch(workdir, body.remoteRef, invalidationTarget, request.signal)
+          checkoutRemoteBranch(workdir, body, invalidationTarget, request.signal)
         )
     )
     .post(
@@ -564,7 +564,7 @@ export const gitRoutes = new Elysia().use(requireAuth).group('/git', (app) =>
       },
       async ({ body, request, set, user }) =>
         await withChatRepo(set, body.chatId, user?.id ?? '', ({ workdir, invalidationTarget }) =>
-          createBranch(workdir, body.name, invalidationTarget, request.signal)
+          createBranch(workdir, body, invalidationTarget, request.signal)
         )
     )
     .delete(

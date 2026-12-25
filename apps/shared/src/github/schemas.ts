@@ -1,5 +1,7 @@
 import Type, { type Static } from 'typebox';
 
+import { GitAbandonCommitSchema } from '../git/schemas';
+
 /**
  * The four ways a GitHub read can come back with nothing to show, declared once
  * and spread into every response union below.
@@ -501,14 +503,16 @@ export const GithubCreatePrBodySchema = Type.Object({
   base: Type.Optional(Type.String({ minLength: 1 })),
 });
 
-/**
- * `gh pr ready` and `gh pr checkout` need the same two things and nothing else.
- * One schema rather than two identical ones, because identical schemas drift:
- * the tightening that lands on one is the tightening the other misses.
- */
+/** Which pull request `gh pr ready` or `gh pr checkout` acts on. */
 export const GithubPrActionBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
   number: Type.Integer({ minimum: 1 }),
+});
+
+/** A checkout also moves HEAD, so it can answer `DETACHED_COMMITS` as a branch switch does. */
+export const GithubPrCheckoutBodySchema = Type.Object({
+  ...GithubPrActionBodySchema.properties,
+  abandonCommit: GitAbandonCommitSchema,
 });
 
 export const GithubPrsResponseSchema = Type.Union([
@@ -666,6 +670,7 @@ export type GithubInboxQuery = Static<typeof GithubInboxQuerySchema>;
 export type GithubPrRefQuery = Static<typeof GithubPrRefQuerySchema>;
 export type GithubCreatePrBody = Static<typeof GithubCreatePrBodySchema>;
 export type GithubPrActionBody = Static<typeof GithubPrActionBodySchema>;
+export type GithubPrCheckoutBody = Static<typeof GithubPrCheckoutBodySchema>;
 export type GithubPrsResponse = Static<typeof GithubPrsResponseSchema>;
 export type GithubIssuesResponse = Static<typeof GithubIssuesResponseSchema>;
 export type GithubInboxResponse = Static<typeof GithubInboxResponseSchema>;

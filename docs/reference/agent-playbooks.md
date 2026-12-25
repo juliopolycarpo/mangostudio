@@ -694,6 +694,10 @@ plus workdir resolution) and `gitWriteError()` (typed failures), and declares th
   in the hub.
 - Failure mapping is per operation: `mapCommitFailure`, `mapBranchSwitchFailure` and
   `mapRemoteFailure` (auth, non-fast-forward, diverged history).
+- A step that moves a detached HEAD away or removes its worktree calls `refuseToLoseCommit` (or
+  `refuseToLoseDetachedHead`, as `gh pr checkout` does) first. When no branch, remote branch or
+  tag has the commit it answers `DETACHED_COMMITS` with `details.tip`, and `KeepCommitsDialog`
+  creates a branch there or repeats the step with `abandonCommit`.
 - A write that discards something names what the user was shown: a stash or amend its commit, a
   forced branch delete the `details.tip` of the `BRANCH_NOT_MERGED` refusal, a worktree removal
   the listed `head`. A mismatch is a 409, never a silent overwrite.
