@@ -271,6 +271,9 @@ sufixo limitado do arquivo, não o arquivo inteiro, então um log com linhas
 excepcionalmente longas pode responder com menos linhas do que as pedidas;
 `truncated` diz se o arquivo tem mais.
 
+Chaves de API não leem `GET /api/machine/logs`: o log cobre todas as contas do hub, e
+qualquer chave recebe `403` `API_KEY_SCOPE_FORBIDDEN`.
+
 Os POSTs de ação e `GET /api/machine/logs` só respondem em loopback (o log é a saída bruta
 do processo, sem redação): de qualquer outro lugar são `403`
 `PERMISSION_DENIED` com `details.reasons`. "Loopback" é o peer do socket, a menos

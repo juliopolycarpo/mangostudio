@@ -326,6 +326,9 @@ reads a bounded suffix of the file rather than the whole of it, so a log whose
 lines are unusually long can answer with fewer lines than were asked for;
 `truncated` says whether the file holds more.
 
+API keys cannot read `GET /api/machine/logs`: the log covers every account of the hub,
+and any key gets `403` `API_KEY_SCOPE_FORBIDDEN`.
+
 Machine action POSTs and `GET /api/machine/logs` are loopback-only — the log is the process's
 raw output, unredacted. A request from anywhere else is `403`
 `PERMISSION_DENIED` with `details.reasons` naming which check failed — the same

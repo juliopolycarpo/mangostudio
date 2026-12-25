@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
+import { API_KEY_HEADER } from '@mangostudio/shared/api-keys';
 import {
   type MachineConfigWriteBody,
   type MachineConfigWriteResponse,
@@ -30,6 +31,9 @@ import {
   createMachineRoutes,
   parseDoctorSections,
 } from '../../../src/modules/machine/http/machine-routes';
+import { apiKeyGuard } from '../../../src/plugins/api-key-guard';
+import { createUsableApiKey } from '../../support/api-key-fixture';
+import { insertTestUser } from '../../support/factories';
 import {
   createApiTestApp,
   createAuthenticatedApiTestApp,
@@ -350,6 +354,22 @@ describe('machine routes', () => {
     const refused = await app.handle(new Request('http://localhost/machine/logs?tail=50'));
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ code: 'PERMISSION_DENIED' });
+  });
+
+  it.each(['read-only', 'full'] as const)('refuses the log to a %s API key', async (scope) => {
+    const service = new FakeMachineService();
+    const user = await insertTestUser();
+    const { key } = await createUsableApiKey(user.id, scope);
+    const app = createApiTestApp(apiKeyGuard, createMachineRoutes(service));
+    const get = (path: string) =>
+      app.handle(new Request(`http://localhost${path}`, { headers: { [API_KEY_HEADER]: key } }));
+
+    const logs = await get('/machine/logs?tail=50');
+    expect(logs.status).toBe(403);
+    expect(await logs.json()).toMatchObject({ code: 'API_KEY_SCOPE_FORBIDDEN' });
+    expect(service.tails, 'expected the log not to be read').toEqual([]);
+
+    expect((await get('/machine/status')).status).toBe(200);
   });
 
   it('accepts a restart and a service action', async () => {
