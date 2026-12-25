@@ -35,7 +35,8 @@ export interface BrowserSocketHandshakeDependencies {
 }
 
 async function resolveCookieSession(headers: Headers): Promise<BrowserSession | null> {
-  const resolved = await getAuth().api.getSession({ headers });
+  // A socket cannot hand a renewed cookie to the browser, so it leaves the renewal to a request.
+  const resolved = await getAuth().api.getSession({ headers, query: { disableRefresh: true } });
   if (!resolved) return null;
   const { id, expiresAt } = resolved.session;
   return { id, userId: resolved.user.id, expiresAt };
