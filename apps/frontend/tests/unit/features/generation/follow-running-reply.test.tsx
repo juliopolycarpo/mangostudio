@@ -13,7 +13,10 @@ import type { StreamChunk } from '@mangostudio/shared/streaming';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { chatFileCheckpointKeys } from '@/features/chat/hooks/use-chat-file-checkpoints';
+import { useChatHasTurns } from '@/features/chat/hooks/use-chat-has-turns';
 import { chatTodoKeys } from '@/features/chat/hooks/use-chat-todos';
+import { findInterruptedTurn } from '@/features/chat/lib/interrupted-turn';
+import { forgetRefusedSend } from '@/features/chat/lib/refused-sends';
 import { ApiError } from '@/lib/utils';
 
 import { act, renderHook, screen, waitFor } from '../../../support/harness/render';
@@ -70,6 +73,7 @@ let api: FakeTranscriptApi;
 
 beforeEach(() => {
   resetRealtimeInvalidations();
+  forgetRefusedSend(CHAT_ID);
   realtime = new FakeRealtimeClient();
   hub = new FakeGenerationService();
   setTestSession({ user: { id: 'user-1' } });
@@ -100,6 +104,7 @@ function renderPage() {
     return {
       generation,
       messages: useChatPageMessages({ chatId: CHAT_ID }).messages,
+      hasTurns: useChatHasTurns(CHAT_ID),
       queryClient: useQueryClient(),
     };
   }).result;
@@ -442,5 +447,84 @@ describe('a page that streams the reply itself', () => {
       await page.current.generation.handleRespond('next');
     });
     await expectPage(page, 'idle: msg-001 | msg-002 | msg-003 | the answer');
+  });
+});
+
+describe('a page whose send the hub refused', () => {
+  beforeEach(() => {
+    spyOn(console, 'error').mockImplementation(() => undefined);
+    hub.stream = () => Promise.reject(new ApiError({ error: 'refused by the hub' }));
+  });
+
+  async function sendRefused(page: Page) {
+    await act(async () => {
+      await page.current.generation.handleRespond('refused prompt');
+    });
+  }
+
+  it('still offers to resume the turn that was interrupted before it', async () => {
+    serve(2);
+    api.updateMessage(2, {
+      parts: [
+        {
+          type: 'turn_checkpoint',
+          version: 1,
+          turnId: 'turn-1',
+          status: 'interrupted',
+          reasonCode: 'server_restart',
+          sequence: 1,
+          startedAt: 1,
+          checkpointedAt: 2,
+          provider: 'openai',
+          modelName: 'gpt-test',
+          agentId: 'default',
+          lastAssistantText: 'msg-002',
+          todoSnapshot: [],
+          completedCalls: [],
+          incompleteCalls: [],
+        },
+      ],
+    });
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+
+    await sendRefused(page);
+
+    await expectPage(page, 'idle: msg-001 | msg-002 | refused prompt | refused by the hub');
+    const offered = findInterruptedTurn(page.current.messages)?.messageId;
+    expect(offered, `expected the interrupted turn: m-002 | received: ${offered}`).toBe('m-002');
+  });
+
+  it('leaves environment and agent open when it was the first message', async () => {
+    serve(0);
+    const page = renderPage();
+    await waitFor(() => expect(page.current.hasTurns).toBe(false));
+
+    await sendRefused(page);
+    await signalChats();
+
+    await expectPage(page, 'idle: refused prompt | refused by the hub');
+    expect(
+      page.current.hasTurns,
+      `(useChatHasTurns with only a refused send): expected: false | received: ${page.current.hasTurns}`
+    ).toBe(false);
+  });
+
+  it('shows a later turn of another page below the refusal', async () => {
+    serve(2);
+    const page = renderPage();
+    await expectPage(page, 'idle: msg-001 | msg-002');
+    await sendRefused(page);
+
+    startTurnElsewhere();
+    endTurnElsewhere();
+    api.updateMessage(3, { timestamp: Date.now() + 1_000 });
+    api.updateMessage(4, { timestamp: Date.now() + 1_001 });
+    await signalChats();
+
+    await expectPage(
+      page,
+      'idle: msg-001 | msg-002 | refused prompt | refused by the hub | msg-003 | the answer'
+    );
   });
 });

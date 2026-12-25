@@ -39,6 +39,7 @@ import { forgetRefusedSend, keepRefusedSend } from '@/features/chat/lib/refused-
 import { chatKeys, messageKeys, useRunningReplyId } from '@/features/chat/queries';
 import { generateChatTitleSuggestion } from '@/features/chat/services/chat-title';
 import { compactChat, summarizeToNewChat } from '@/features/chat/services/context-compaction';
+import type { MessagesCache } from '@/features/chat/transcript-pages';
 import { publishExternalCommands } from '@/features/external-agents/command-catalog';
 import { externalRefusalReasonText } from '@/features/external-agents/external-unavailable-text';
 import {
@@ -143,10 +144,6 @@ interface UseTextGenerationOptions {
 }
 
 type RecoveryRequest = NonNullable<RespondStreamBody['recovery']>;
-
-type TranscriptListQueryData = {
-  pages: Array<{ messages: Message[] }>;
-};
 
 /** Puts an unsent message back in the draft, in front of what was typed since. */
 function returnToComposer(chatId: string | null, prompt: string): void {
@@ -773,11 +770,12 @@ export function useTextGeneration({
         // card with rows that hold nothing of it.
         const refusalIsOnlyCopy = refusedBeforeStart && !streamState.receivedServerUserMessageId;
         if (refusalIsOnlyCopy) {
-          const rows = queryClient
-            .getQueryData<TranscriptListQueryData>(messageKeys.list(activeChatId))
-            ?.pages.flatMap((page) => page.messages)
-            .filter((row) => row.id === optimisticUserMsgId || row.id === optimisticAiMsgId);
-          if (rows?.length) keepRefusedSend(activeChatId, rows);
+          queryClient.setQueryData<MessagesCache>(
+            messageKeys.list(activeChatId),
+            (transcript) =>
+              transcript &&
+              keepRefusedSend(activeChatId, transcript, [optimisticUserMsgId, optimisticAiMsgId])
+          );
           giveMessageBack();
         }
         // A clean close is the server's word that the turn was finalized: the

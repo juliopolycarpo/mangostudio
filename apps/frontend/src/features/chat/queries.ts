@@ -37,7 +37,7 @@ import {
   removeChatFromPages,
 } from './chat-list-pages';
 import { invalidateChatCapabilities } from './hooks/capability-invalidation';
-import { withRefusedSend } from './lib/refused-sends';
+import { withoutRefusedRows, withRefusedSend } from './lib/refused-sends';
 import { selectRunningReplyId } from './lib/running-reply';
 import {
   catchUpNewestPages,
@@ -398,8 +398,11 @@ async function readTranscript(
       }
     );
   }
-  const current = readCache();
-  if (!current || current.pages.length < 2) return fetchEveryPage();
+  const cached = readCache();
+  if (!cached || cached.pages.length < 2) return fetchEveryPage();
+  // The catch-up joins the hub's rows to the loaded ones by id: a row the hub does
+  // not have would read as one it deleted, and the older pages would be dropped.
+  const current = withoutRefusedRows(cached);
   // A retried tool call reopens an old row, which the bounded read would never see settle.
   const hasRunningOlderRow =
     selectRunningReplyId({ ...current, pages: current.pages.slice(1) }) !== null;
