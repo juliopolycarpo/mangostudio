@@ -11,6 +11,7 @@ export type GithubWriteOperation = 'create' | 'ready' | 'checkout';
 export type GithubWriteFailureReason =
   | 'pull-request-exists'
   | 'no-commits'
+  | 'head-is-base'
   | 'branch-not-pushed'
   | 'description-too-long'
   | 'not-allowed'

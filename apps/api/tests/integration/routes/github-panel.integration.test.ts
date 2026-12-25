@@ -167,8 +167,11 @@ function createPanelPlugin(
         cache,
         now: () => 1_000,
         homeCwd: () => Promise.resolve('/remote/home'),
+        // `/remote/repo` is not a checkout; `github-pull-request-head` tests use a real one.
+        readHead: () => Promise.resolve(undefined),
       }),
       writes: createGithubWriteService({
+        readHead: () => Promise.resolve(undefined),
         client,
         cache,
         pullRequestTemplate: () => Promise.resolve('## Summary'),

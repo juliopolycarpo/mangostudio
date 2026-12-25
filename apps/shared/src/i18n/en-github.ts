@@ -134,9 +134,11 @@ export const messages: FeatureMessages<'github'> = {
       openOnGithub: 'Open on GitHub',
       done: 'Done',
       pushHint:
-        'This branch does not exist on the remote yet. It will be pushed before the pull request is opened.',
+        'The remote does not have all commits of this branch yet. They will be pushed before the pull request is opened.',
       pushError: 'The branch could not be pushed, so no pull request was created.',
       noBranch: 'Check out a branch to create a pull request.',
+      onBaseBranch:
+        'Pull requests merge into {branch}, which is checked out. To open one, create a new branch in the Repository panel first. Your commits come with it.',
       readOnly:
         'GitHub writes are turned off on this machine, so pull requests can only be read here.',
     },
@@ -179,6 +181,8 @@ export const messages: FeatureMessages<'github'> = {
     writeReason: {
       'pull-request-exists': 'This branch already has an open pull request.',
       'no-commits': 'The branch has no commits that the base branch lacks.',
+      'head-is-base':
+        'Nothing was pushed: this is the branch the pull request would merge into. Create a new branch in the Repository panel first. Your commits come with it.',
       'branch-not-pushed': 'Push the branch to GitHub first.',
       'description-too-long':
         'The description is too long for the Windows machine this chat runs on. Shorten it to 29,000 characters or fewer.',

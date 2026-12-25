@@ -19,12 +19,15 @@ import type {
   GithubPrActionResponse,
   GithubPrCheckoutBody,
   GithubPrSummary,
+  GithubWriteFailureReason,
   GithubWriteOperation,
 } from '@mangostudio/shared/github';
 
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { withRepoMutationLock as withRepoMutationLockDefault } from '../../git/application/git-mutation-lock';
 import {
+  GitWriteError,
+  pushBranch,
   refuseToLoseDetachedHead as refuseToLoseDetachedHeadDefault,
   requireRepoRoot as requireRepoRootDefault,
 } from '../../git/application/git-write-service';
@@ -33,6 +36,7 @@ import { toPrSummary } from '../domain/github-normalizers';
 import {
   ghCli,
   type GhCommandTarget,
+  GhMutationDeniedError,
   type GhRuntimeSelection,
   type GithubCli,
 } from '../infrastructure/gh-cli';
@@ -40,6 +44,7 @@ import { readPullRequestTemplate } from '../infrastructure/pull-request-inputs';
 import { type GithubCache, githubCache } from './github-cache';
 import { publishGithubWriteInvalidation } from './github-realtime-service';
 import { createGithubRepoResolver, type ResolveGithubRepo } from './github-repo-resolver';
+import { type ReadPullRequestHead, readPullRequestHead } from './pull-request-head';
 
 /** `https://github.com/owner/repo/pull/123` — the only thing `pr create` prints. */
 const PR_URL_PATTERN = /https?:\/\/\S*\/pull\/(\d+)\b/;
@@ -54,6 +59,22 @@ export class GithubWriteReadbackError extends Error {
   constructor(options: ErrorOptions) {
     super('The GitHub write landed, but its pull request could not be read back.', options);
     this.name = 'GithubWriteReadbackError';
+  }
+}
+
+/** No pull request can come out of the checked-out branch, so nothing was pushed. */
+export class GithubHeadError extends Error {
+  constructor(readonly reason: Extract<GithubWriteFailureReason, 'head-is-base' | 'no-commits'>) {
+    super(`The checked-out branch cannot be the head of a pull request: ${reason}.`);
+    this.name = 'GithubHeadError';
+  }
+}
+
+/** The push before the pull request failed, so `gh` was not asked for one. */
+export class GithubPushError extends Error {
+  constructor(override readonly cause: GitWriteError) {
+    super('The branch could not be pushed.', { cause });
+    this.name = 'GithubPushError';
   }
 }
 
@@ -94,6 +115,9 @@ export interface GithubWriteServiceOptions {
   readonly requireRepoRoot?: typeof requireRepoRootDefault;
   readonly withRepoMutationLock?: typeof withRepoMutationLockDefault;
   readonly refuseToLoseDetachedHead?: typeof refuseToLoseDetachedHeadDefault;
+  /** Injected, like `push`, so a test can open a pull request without a checkout. */
+  readonly readHead?: ReadPullRequestHead;
+  readonly push?: typeof pushBranch;
 }
 
 /**
@@ -115,6 +139,8 @@ export function createGithubWriteService(
   const withRepoMutationLock = options.withRepoMutationLock ?? withRepoMutationLockDefault;
   const refuseToLoseDetachedHead =
     options.refuseToLoseDetachedHead ?? refuseToLoseDetachedHeadDefault;
+  const readHead = options.readHead ?? readPullRequestHead;
+  const push = options.push ?? pushBranch;
 
   const target = (request: GithubWriteRequest): GhCommandTarget => ({
     cwd: request.workdir,
@@ -212,6 +238,22 @@ export function createGithubWriteService(
     async createPullRequest(request, body) {
       const resolution = await resolveRepo(request.workdir, request.selection, request.signal);
       if (resolution.state !== 'ok') return resolution;
+
+      // Everything that rules the pull request out comes before the push, which cannot be undone.
+      const { workdir, selection, chatId, signal } = request;
+      const head = await readHead({ workdir, selection, signal });
+      if (head?.isOwnBase(resolution.repo, body.base)) throw new GithubHeadError('head-is-base');
+      if (await head?.addsNoCommits(resolution.repo, body.base)) {
+        throw new GithubHeadError('no-commits');
+      }
+      if (body.push) {
+        if (!(await client.canMutate(selection))) throw new GhMutationDeniedError();
+        try {
+          await push(workdir, {}, { ...selection, chatId }, signal);
+        } catch (error) {
+          throw error instanceof GitWriteError ? new GithubPushError(error) : error;
+        }
+      }
 
       // Empty is a legitimate body and still passed as `--body=`: omitting the
       // flag is what sends gh to the interactive editor, which cannot open

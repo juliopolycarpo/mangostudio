@@ -51,6 +51,7 @@ function createService(client: FakeGithubCli, now: () => number = () => 1_000) {
     cache: createGithubCache({ now }),
     now,
     homeCwd: () => Promise.resolve('/remote/home'),
+    readHead: () => Promise.resolve(undefined),
   });
 }
 

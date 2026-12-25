@@ -69,6 +69,7 @@ function recordPublish(published: Published[]) {
  * tests are not the ones asserting ordering against a concurrent git write.
  */
 const noopRepoRootDeps = {
+  readHead: () => Promise.resolve(undefined),
   requireRepoRoot: () => Promise.resolve('/remote/repo'),
   withRepoMutationLock: <T>(
     _selection: GitRuntimeSelection,
@@ -259,6 +260,7 @@ describe('GitHub write service', () => {
       client: readClient,
       cache,
       homeCwd: () => Promise.resolve('/remote/home'),
+      readHead: () => Promise.resolve(undefined),
     });
     const writes = createGithubWriteService({
       client,

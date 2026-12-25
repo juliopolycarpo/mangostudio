@@ -83,6 +83,7 @@ import {
 import type { GitInvalidationTarget } from '../application/git-realtime-service';
 import { getRepoState } from '../application/git-status-service';
 import { addWorktree, listWorktrees, removeWorktree } from '../application/git-worktree-service';
+import { gitWriteErrorBody } from '../application/git-write-error-body';
 import {
   checkoutRemoteBranch,
   commitChanges,
@@ -106,7 +107,6 @@ import {
   unstagePaths,
 } from '../application/git-write-service';
 import type { OtherChatWorkdirs } from '../application/worktree-ownership';
-import { gitReason } from '../domain/git-reason';
 import { GitCliError } from '../infrastructure/git-cli';
 
 /**
@@ -150,18 +150,7 @@ function gitWriteError(
   set: { headers?: Record<string, string | number | string[]> }
 ): GitCommandFailure | ApiErrorStatus<GitWriteError['status']> {
   if (!(error instanceof GitWriteError)) return gitCommandError(error, set);
-  return apiErrorStatus(error.status, {
-    error: error.message,
-    code: error.code,
-    ...errorDetails(error.detail),
-  });
-}
-
-/** Every raw line of Git or hook output leaves the hub through here. */
-function errorDetails(detail: GitWriteError['detail']): Pick<ApiErrorResponse, 'details'> {
-  if (typeof detail !== 'string') return detail ? { details: detail } : {};
-  const stderr = gitReason(detail);
-  return stderr ? { details: { stderr } } : {};
+  return apiErrorStatus(error.status, gitWriteErrorBody(error));
 }
 
 /** The checkout one chat-scoped request acts on, and whom its writes notify. */

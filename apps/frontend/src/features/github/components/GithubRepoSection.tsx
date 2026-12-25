@@ -12,6 +12,7 @@ import { githubMessages } from '@/features/github/github-i18n';
 import { invalidateGitScopes } from '@/features/workspace/hooks/use-git-state';
 import { detachedCommitOf, KeepCommitsDialog } from '@/features/workspace/KeepCommitsDialog';
 import { useI18n } from '@/hooks/use-i18n';
+import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_SM } from '@/lib/icon-sizes';
 
 import { checkoutPullRequest } from '../api';
@@ -247,6 +248,11 @@ function PrsPane({
   // Read from the list because that is the response the write controls sit
   // under. See `writeAccessOf` for the four answers it can give.
   const writeAccess = writeAccessOf(query);
+  // Compared, because the Git state can already know of a newer checkout than the list does.
+  const onBaseBranch =
+    branchName !== null &&
+    query.data?.state === 'ok' &&
+    query.data.checkedOutBaseBranch === branchName;
 
   useEffect(() => {
     if (!openCreateForm) return;
@@ -260,9 +266,10 @@ function PrsPane({
     // A detached checkout has no branch, and `gh pr create` needs one —
     // opening the form here would only trade the
     // button's own gate below for a submit that fails with a generic error.
-    if (branchName && writeAccess === 'allowed') setCreating(true);
+    // The same goes for the branch that pull requests merge into.
+    if (branchName && !onBaseBranch && writeAccess === 'allowed') setCreating(true);
     onCreateFormOpened();
-  }, [openCreateForm, onCreateFormOpened, branchName, branchLoading, writeAccess]);
+  }, [openCreateForm, onCreateFormOpened, branchName, branchLoading, onBaseBranch, writeAccess]);
 
   // A checkout refused because it would leave commits that no branch has.
   const [losingCheckout, setLosingCheckout] = useState<{ number: number; commit: string } | null>(
@@ -322,6 +329,7 @@ function PrsPane({
             onCreatingChange={setCreating}
             needsPush={needsPush}
             branchName={branchName}
+            onBaseBranch={onBaseBranch}
           />
         </>
       )}
@@ -378,6 +386,7 @@ function PrsPane({
  *  - the list failed: the button stays. A failed read says nothing about
  *    consent, so it is not taken for a refusal; the list's own error is
  *    already on screen, and the runtime still decides the press;
+ *  - the branch is the one pull requests merge into: what to do instead;
  *  - otherwise the button, or the no-branch explanation.
  */
 function CreatePrControl({
@@ -387,6 +396,7 @@ function CreatePrControl({
   onCreatingChange,
   needsPush,
   branchName,
+  onBaseBranch,
 }: {
   readonly chatId: string;
   readonly writeAccess: WriteAccess;
@@ -394,6 +404,7 @@ function CreatePrControl({
   readonly onCreatingChange: (creating: boolean) => void;
   readonly needsPush: boolean;
   readonly branchName: string | null;
+  readonly onBaseBranch: boolean;
 }) {
   const { t } = useI18n(githubMessages);
 
@@ -411,6 +422,13 @@ function CreatePrControl({
     );
   }
   if (writeAccess === 'pending') return null;
+  if (branchName && onBaseBranch) {
+    return (
+      <p className="text-xs text-fg-muted">
+        {formatMessage(t.github.createPr.onBaseBranch, { branch: branchName })}
+      </p>
+    );
+  }
   if (branchName) {
     return (
       <Button

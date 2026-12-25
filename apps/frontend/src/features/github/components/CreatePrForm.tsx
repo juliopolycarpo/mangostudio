@@ -13,21 +13,11 @@ import { githubMessages } from '@/features/github/github-i18n';
 import { remoteFailureGuidance } from '@/features/workspace/remote-failure-guidance';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
-import { resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, resolveApiErrorMessage } from '@/lib/utils';
 
-import { createPullRequest, pushCurrentBranch } from '../api';
+import { createPullRequest } from '../api';
 import { githubWriteErrorMessage } from '../lib/write-error-message';
 import { githubKeys } from '../queries';
-
-/**
- * A failure in the push half of the combined action, carrying the sentence that
- * describes it.
- *
- * A distinct type rather than a flag because the two halves fail for unrelated
- * reasons — a rejected push is about the remote, a rejected create is about
- * GitHub — and one toast for both sends the user looking in the wrong place.
- */
-class PushFailedError extends Error {}
 
 interface CreatePrFormProps {
   readonly chatId: string;
@@ -46,10 +36,9 @@ interface CreatePrFormProps {
  *
  * `gh pr create` asks where to push a branch the remote has never seen. Prompts
  * are disabled on the runtime, so it fails instead, on precisely the branch
- * somebody most wants a pull request for. So when the branch has no upstream this runs
- * `POST /git/push` first, which already picks `--set-upstream` in that case,
- * and only then asks GitHub for the pull request. One button, because "push"
- * and "create the pull request" are one intention.
+ * somebody most wants a pull request for. So the request asks the hub to push first.
+ * The hub does both: it alone can check, before the push, that a pull request can follow.
+ * One button, because "push" and "create the pull request" are one intention.
  *
  * @example
  * <CreatePrForm chatId={chatId} needsPush defaultTitle="Fix the rail" onDone={close} />
@@ -68,28 +57,14 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
   const bodyId = useId();
 
   const mutation = useMutation({
-    mutationFn: async (): Promise<GithubCreatePrResponse> => {
-      // Sequential, not concurrent: the pull request is only meaningful once
-      // the head branch exists on the remote.
-      //
-      // The push is wrapped rather than left to the shared error handler so the
-      // toast names the step that actually failed. "The pull request could not
-      // be created" after a rejected push is the wrong diagnosis — it sends the
-      // user looking at GitHub when the problem is their remote.
-      if (needsPush) {
-        try {
-          await pushCurrentBranch(chatId);
-        } catch (error) {
-          const guidance = remoteFailureGuidance(error, t.git.remote);
-          throw new PushFailedError(
-            guidance
-              ? `${t.github.createPr.pushError} ${guidance}`
-              : resolveApiErrorMessage(error, t.github.createPr.pushError)
-          );
-        }
-      }
-      return await createPullRequest({ chatId, title, body: body || undefined, draft });
-    },
+    mutationFn: (): Promise<GithubCreatePrResponse> =>
+      createPullRequest({
+        chatId,
+        title,
+        body: body || undefined,
+        draft,
+        ...(needsPush && { push: true }),
+      }),
     onSuccess: async (result) => {
       if (result.state === 'created-unreadable') {
         // The pull request exists; only its details could not be read back.
@@ -113,10 +88,15 @@ export function CreatePrForm({ chatId, needsPush, defaultTitle, onDone }: Create
       onDone();
     },
     onError: (error) => {
-      // The push already produced the sentence that names its own failure;
-      // re-resolving it here would replace it with the create-PR fallback.
-      if (error instanceof PushFailedError) {
-        toast(error.message, 'error');
+      // A rejected push is about the remote, a rejected create about GitHub, so
+      // the toast names the half that failed.
+      if (error instanceof ApiError && error.details?.step === 'push') {
+        const { pushError } = t.github.createPr;
+        const guidance = remoteFailureGuidance(error, t.git.remote);
+        toast(
+          guidance ? `${pushError} ${guidance}` : resolveApiErrorMessage(error, pushError),
+          'error'
+        );
         return;
       }
       toast(githubWriteErrorMessage(error, 'create', t.github), 'error');
