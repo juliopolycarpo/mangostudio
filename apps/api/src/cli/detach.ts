@@ -13,6 +13,7 @@ import { HIDDEN_WINDOW } from '@mangostudio/shared/process';
 import { RUNTIME_CONFIG_ENV_KEYS } from '../lib/config';
 import { ensureRuntimeDirs, getServerLogPath } from '../lib/mango-paths';
 import { isStandaloneExecutable } from '../lib/runtime-paths';
+import { PRIVATE_DIR_MODE, SECRET_FILE_MODE } from '../lib/safe-file';
 import { readState, type ServerState } from '../lib/server-state';
 import type { HubExecutable } from '../modules/machine/domain/hub-executable';
 import { isUpdatingDatabase, refusalInLog } from '../server/start-log-markers';
@@ -412,7 +413,7 @@ export function spawnServeChild(
   logFile: string,
   options: DetachOptions
 ): number {
-  const logFd = openSync(logFile, 'a');
+  const logFd = openSync(logFile, 'a', SECRET_FILE_MODE);
   try {
     const proc = Bun.spawn({
       cmd: buildServeCommand(host, port, options.executable),
@@ -545,7 +546,7 @@ export function buildWaiterCommand(
  * // Usage: ensureLogDir('/home/j/.mango/run/upgrade-1.log')
  */
 export function ensureLogDir(logFile: string): void {
-  mkdirSync(dirname(logFile), { recursive: true });
+  mkdirSync(dirname(logFile), { recursive: true, mode: PRIVATE_DIR_MODE });
 }
 
 /**

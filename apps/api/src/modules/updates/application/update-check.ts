@@ -36,6 +36,7 @@ import {
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { getUpdateCheckPath } from '../../../lib/mango-paths';
 import type { SafeFetchDeps } from '../../../lib/safe-fetch';
+import { PRIVATE_DIR_MODE } from '../../../lib/safe-file';
 import { fitToLimit } from '../../machine/domain/machine-limits';
 import { versionChannel } from '../domain/install-origin';
 import { compareStableVersions, sharesShaPrefix, stripLeadingV } from '../domain/version-compare';
@@ -340,7 +341,8 @@ function readCacheFileReal(path: string): UpdateCheck | null {
 }
 
 async function writeCacheFileReal(path: string, check: UpdateCheck): Promise<void> {
-  mkdirSync(dirname(path), { recursive: true });
+  // Can be the first write below ~/.mango.
+  mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIR_MODE });
   const tmp = `${path}.${process.pid}.tmp`;
   await writeFile(tmp, `${JSON.stringify(check, null, 2)}\n`, 'utf8');
   await rename(tmp, path);

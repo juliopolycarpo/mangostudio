@@ -1,9 +1,9 @@
-import { mkdirSync } from 'node:fs';
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname, join, parse } from 'node:path';
 
 import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
+import { writePrivateFile } from '../../../lib/private-files';
 import { resolveContainedPath } from '../../../utils/paths';
 
 const logger = createDiagnosticLogger('attachment-storage');
@@ -55,8 +55,7 @@ export async function writeAttachmentFile(
   path: string,
   data: ArrayBuffer | Uint8Array
 ): Promise<void> {
-  mkdirSync(parse(path).dir, { recursive: true });
-  await Bun.write(path, data);
+  await writePrivateFile(path, data instanceof Uint8Array ? data : new Uint8Array(data));
 }
 
 /**

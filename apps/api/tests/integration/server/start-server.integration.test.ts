@@ -1,7 +1,16 @@
 import { Database as SQLiteDatabase } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, symlink, utimes, writeFile } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,6 +161,98 @@ describe('startServer via __serve', () => {
         await running.stop(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM', EXIT_TIMEOUT_MS);
         const release = await acquireCaptureLock(database);
         await release();
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  /** Boots a Hub on `<tempDir>/.mango` and returns the modes of `paths` below it while it runs. */
+  async function modesWhileServing(
+    running: ManagedProcessFixture,
+    paths: readonly string[]
+  ): Promise<Record<string, string>> {
+    const home = join(running.tempDir, '.mango');
+    running.spawn((port) => ({
+      cmd: ['bun', ENTRY, '__serve', String(port)],
+      env: {
+        ...serverEnv(running.tempDir, port),
+        DATABASE_PATH: join(home, 'database.sqlite'),
+        BETTER_AUTH_SECRET: VALID_AUTH_SECRET,
+      },
+    }));
+    await running.waitUntilReady(() => probeHealthOnce('127.0.0.1', running.port), {
+      label: 'health of the Hub with a private home',
+      timeoutMs: START_TIMEOUT_MS,
+    });
+    await waitForState(join(home, 'run', 'server.json'));
+    return Object.fromEntries(
+      paths.map((path) => [path, (statSync(join(home, path)).mode & 0o7777).toString(8)])
+    );
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'makes a new home for its owner only',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-private-home-' });
+      try {
+        expect(
+          await modesWhileServing(running, [
+            '.',
+            'logs',
+            'database.sqlite',
+            'database.sqlite-wal',
+            'database.sqlite-shm',
+          ])
+        ).toEqual({
+          '.': '700',
+          logs: '700',
+          'database.sqlite': '600',
+          'database.sqlite-wal': '600',
+          'database.sqlite-shm': '600',
+        });
+      } finally {
+        await running.cleanup();
+        await running.assertReleased();
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'takes the access of other accounts to an existing home, and leaves the group its own',
+    async () => {
+      const running = await createManagedProcessFixture({ tempPrefix: 'mango-open-home-' });
+      const home = join(running.tempDir, '.mango');
+      try {
+        // What an older version left behind with the usual umask.
+        for (const path of [home, join(home, 'logs'), join(home, 'images')]) {
+          await mkdir(path);
+          await chmod(path, 0o755);
+        }
+        new SQLiteDatabase(join(home, 'database.sqlite')).close();
+        await writeFile(join(home, '.env'), '');
+        for (const name of ['database.sqlite', '.env']) await chmod(join(home, name), 0o644);
+
+        expect(
+          await modesWhileServing(running, [
+            '.',
+            'logs',
+            'images',
+            '.env',
+            'database.sqlite',
+            'database.sqlite-wal',
+          ])
+        ).toEqual({
+          '.': '750',
+          logs: '750',
+          images: '750',
+          '.env': '640',
+          'database.sqlite': '640',
+          'database.sqlite-wal': '640',
+        });
       } finally {
         await running.cleanup();
         await running.assertReleased();
