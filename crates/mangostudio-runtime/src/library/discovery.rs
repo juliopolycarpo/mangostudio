@@ -8,6 +8,7 @@
 //! owned by the scan memo rather than by any caller.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use mango_protocol::error::{RemoteError, codes};
@@ -15,12 +16,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::cache::LibraryCache;
 use super::fs::LibraryFs;
+use super::in_time::{READ_LIMIT, read_in_time};
 use super::js::cmp_utf16;
 use super::reader::{ScanContext, WalkError, read_location_instances};
-use super::types::ScanResult;
+use super::types::{LocationDiagnostic, ScanResult};
 use super::workers::run_library_blocking;
 use crate::probing::detection::path_env::PathEnv;
-use crate::probing::locations::{LOCATION_DEFINITIONS, LocationDefinition};
+use crate::probing::locations::{LOCATION_DEFINITIONS, LocationDefinition, LocationLayout};
 
 /// `ALWAYS_ENABLED_LIBRARY_LOCATIONS`: MangoStudio's own directories, on at
 /// home scope whatever the toggles say.
@@ -149,6 +151,8 @@ async fn walk_targets(
     targets: Vec<ScanTarget>,
     force: bool,
 ) -> Result<ScanResult, RemoteError> {
+    let mut result = ScanResult::default();
+    let targets = drop_unanswering(&deps, targets, &mut result).await;
     let jobs: Vec<_> = targets
         .into_iter()
         .map(|target| {
@@ -170,7 +174,6 @@ async fn walk_targets(
             }))
         })
         .collect();
-    let mut result = ScanResult::default();
     for job in jobs {
         let scanned = job
             .await
@@ -182,6 +185,48 @@ async fn walk_targets(
         result.extend(scanned);
     }
     Ok(result)
+}
+
+/// Opens every target first. A walk may take long, because it hashes content,
+/// but a folder that does not even open would hold up the scan for good. It
+/// gets a diagnostic instead of a walk.
+async fn drop_unanswering(
+    deps: &ScanDeps,
+    targets: Vec<ScanTarget>,
+    result: &mut ScanResult,
+) -> Vec<ScanTarget> {
+    let opens: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            let (fs, path) = (Arc::clone(&deps.fs), target.path.clone());
+            let is_file = target.location.layout == LocationLayout::SingleFile;
+            (path.clone(), move || {
+                let path = Path::new(&path);
+                if is_file {
+                    drop(fs.stat(path));
+                } else {
+                    drop(fs.read_dir(path));
+                }
+            })
+        })
+        .collect();
+    let answers = run_library_blocking(move || read_in_time(READ_LIMIT, opens)).await;
+    let mut answering = Vec::new();
+    for (target, answer) in targets.into_iter().zip(answers) {
+        if answer.is_some() {
+            answering.push(target);
+            continue;
+        }
+        (deps.warn)(&format!(
+            "[library] Skipping location \"{}\" at {}: it does not answer.",
+            target.location.id, target.path
+        ));
+        result.location_diagnostics.push(LocationDiagnostic {
+            location_id: target.location.id,
+            reason: "unreadable",
+        });
+    }
+    answering
 }
 
 fn internal(message: String) -> RemoteError {

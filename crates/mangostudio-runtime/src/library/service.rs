@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use mango_protocol::error::{RemoteError, codes};
 use mango_protocol::session::CallContext;
@@ -19,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use super::cache::{LibraryCache, cancelled, check_cancelled};
 use super::discovery::{LocationSettings, ScanDeps, resolve_scan_targets, scan_library};
 use super::fs::{LibraryFs, NativeLibraryFs};
+use super::in_time::{READ_LIMIT, read_in_time};
 use super::read::{library_location_root, read_library_content};
 use super::settings_sources::read_settings_sources;
 use super::shared_copies::{LibraryCopies, LibrarySharing};
@@ -30,7 +32,9 @@ use crate::consent::source::ConsentSource;
 use crate::ports::wall_clock::epoch_millis;
 use crate::probing::detection::path_env::PathEnv;
 use crate::probing::host::{RealLocationFsProbe, build_runtime_path_env};
-use crate::probing::locations::{LOCATION_DEFINITIONS, describe_location};
+use crate::probing::locations::{
+    LOCATION_DEFINITIONS, LocationFsProbe, LocationStatus, describe_location,
+};
 use crate::registry::Registry;
 use crate::tool_argument::tool_argument;
 
@@ -118,6 +122,39 @@ pub(crate) struct LibraryService {
 
 fn unresolved(location_id: &str) -> String {
     format!("Library location \"{location_id}\" does not resolve on this machine.")
+}
+
+/// Describes every registered location, in registry order. One that does not
+/// answer in time is there but unreadable, so nothing is written to it.
+pub(crate) fn describe_locations(
+    limit: Duration,
+    env: &PathEnv,
+    probe: Arc<dyn LocationFsProbe>,
+) -> Vec<LocationStatus> {
+    let reads = LOCATION_DEFINITIONS.iter().map(|location| {
+        let (env, probe) = (env.clone(), Arc::clone(&probe));
+        let path = (location.resolve_path)(&env).unwrap_or_default();
+        (path, move || {
+            describe_location(location, &env, probe.as_ref())
+        })
+    });
+    let described = LOCATION_DEFINITIONS.iter().zip(read_in_time(limit, reads));
+    described
+        .map(|(location, status)| {
+            status.unwrap_or_else(|| LocationStatus {
+                id: location.id,
+                kind: location.kind,
+                scope: location.scope,
+                path: (location.resolve_path)(env),
+                access: location.access,
+                exists: true,
+                readable: false,
+                writable: false,
+                target_ids: location.read_by.to_vec(),
+                entry_count: None,
+            })
+        })
+        .collect()
 }
 
 impl LibraryService {
@@ -251,12 +288,8 @@ impl LibraryService {
         let consent = Arc::clone(&self.consent);
         let locations = run_library_blocking(move || {
             consent.require_declared("library.locations")?;
-            Ok::<_, RemoteError>(
-                LOCATION_DEFINITIONS
-                    .iter()
-                    .map(|location| describe_location(location, &env, &RealLocationFsProbe))
-                    .collect::<Vec<_>>(),
-            )
+            let probe = Arc::new(RealLocationFsProbe);
+            Ok::<_, RemoteError>(describe_locations(READ_LIMIT, &env, probe))
         })
         .await?;
         Ok(json!({ "locations": locations }))

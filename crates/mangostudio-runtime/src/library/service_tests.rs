@@ -17,10 +17,12 @@ use super::discovery::{LocationSettings, ScanDeps};
 use super::fs::{DirEntries, FileMeta, LibraryFs, NativeLibraryFs, ReadFailure};
 use super::service::{
     LibraryService, PathEnvOnlyParams, PathEnvParams, ReadParams, ReadTreeParams, ScanParams,
+    describe_locations,
 };
 use super::tree::{TreeError, read_library_tree};
 use crate::consent::source::ConsentSource;
-use crate::probing::host::compose_runtime_path_env;
+use crate::probing::host::{RealLocationFsProbe, compose_runtime_path_env};
+use crate::probing::locations::{LOCATION_DEFINITIONS, LocationFsProbe, LocationLayout};
 use crate::runtime_home::RuntimeSlot;
 use crate::test_support::{ScratchDir, scratch_dir};
 
@@ -313,6 +315,116 @@ async fn scan_memo_invalidates_on_ttl_and_force() {
         hash(&expired),
         "force must bypass the memo inside the TTL"
     );
+}
+
+/// A folder on a lost network drive: a call that touches it does not come back
+/// while the test runs.
+fn hang_in(folder: &str, path: &str) {
+    if path.contains(folder) {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+
+struct HangingFs {
+    folder: &'static str,
+}
+
+impl LibraryFs for HangingFs {
+    fn read_dir<'a>(&'a self, path: &Path) -> std::io::Result<DirEntries<'a>> {
+        hang_in(self.folder, &path.to_string_lossy());
+        NativeLibraryFs.read_dir(path)
+    }
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        NativeLibraryFs.real_path(path)
+    }
+    fn has_entry(&self, path: &Path) -> std::io::Result<bool> {
+        NativeLibraryFs.has_entry(path)
+    }
+    fn stat(&self, path: &Path) -> std::io::Result<FileMeta> {
+        NativeLibraryFs.stat(path)
+    }
+    fn read_file(
+        &self,
+        root: Option<&Path>,
+        path: &Path,
+        max: u64,
+    ) -> Result<Vec<u8>, ReadFailure> {
+        NativeLibraryFs.read_file(root, path, max)
+    }
+}
+
+#[tokio::test]
+async fn a_scan_reports_a_folder_that_hangs_and_reads_the_others() {
+    let home = scratch_dir("library-scan-hang");
+    skill_dir(&home.join(".mango/skills"), "alpha");
+    let folder = ".claude";
+    let harness = harness(&home, &[], Arc::new(HangingFs { folder }));
+    let scan = harness.service.scan(
+        scan_params(&[("home", "claude-skills")], None),
+        CancellationToken::new(),
+    );
+    let scanned = tokio::time::timeout(std::time::Duration::from_secs(30), scan)
+        .await
+        .expect("expected the scan to stop waiting after 5 s | received no answer in 30 s")
+        .unwrap();
+    assert_eq!(slugs(&scanned), ["alpha"]);
+    let diagnostics: Vec<_> = scanned
+        .location_diagnostics
+        .iter()
+        .map(|row| (row.location_id, row.reason))
+        .collect();
+    assert_eq!(diagnostics, [("claude-skills", "unreadable")]);
+}
+
+struct HangingProbe {
+    folder: &'static str,
+}
+
+impl LocationFsProbe for HangingProbe {
+    fn exists(&self, path: &str) -> bool {
+        hang_in(self.folder, path);
+        RealLocationFsProbe.exists(path)
+    }
+    fn is_writable(&self, path: &str) -> bool {
+        RealLocationFsProbe.is_writable(path)
+    }
+    fn is_readable(&self, path: &str) -> bool {
+        RealLocationFsProbe.is_readable(path)
+    }
+    fn count_entries(&self, path: &str, layout: LocationLayout) -> Option<usize> {
+        RealLocationFsProbe.count_entries(path, layout)
+    }
+}
+
+#[test]
+fn a_location_that_hangs_is_described_as_unreadable_beside_the_others() {
+    let home = scratch_dir("library-locations-hang");
+    skill_dir(&home.join(".mango/skills"), "alpha");
+    skill_dir(&home.join(".claude/skills"), "beta");
+    let env = compose_runtime_path_env(
+        HashMap::new(),
+        home.to_string_lossy().into_owned(),
+        crate::health::node_platform(),
+        None,
+    );
+    let started = std::time::Instant::now();
+    let limit = std::time::Duration::from_secs(1);
+    let hanging = Arc::new(HangingProbe { folder: ".claude" });
+    let described = describe_locations(limit, &env, hanging);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "expected an answer after 1 s | received one after {:?}",
+        started.elapsed()
+    );
+    let ids: Vec<_> = described.iter().map(|status| status.id).collect();
+    let registry: Vec<_> = LOCATION_DEFINITIONS.iter().map(|row| row.id).collect();
+    assert_eq!(ids, registry, "expected registry order");
+    let state = |id: &str| {
+        let status = described.iter().find(|status| status.id == id).unwrap();
+        (status.exists, status.readable, status.writable)
+    };
+    assert_eq!(state("claude-skills"), (true, false, false));
+    assert_eq!(state("mango-skills"), (true, true, true));
 }
 
 /// Counts reads so an unchanged fingerprint provably never reopens bytes

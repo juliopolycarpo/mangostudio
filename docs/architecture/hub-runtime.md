@@ -1462,6 +1462,11 @@ that only shows the library does not ask, so a slow location that is switched of
 An old runtime omits `sharing`, and deletes the target of a link when asked to remove one copy, so
 the Hub neither removes nor overwrites library copies on that machine until it is updated.
 
+`library.locations` and the scan itself have the same 5-second limit per folder. A folder that does
+not answer is described as present but unreadable, or gets the `unreadable` diagnostic, and the rest
+of the machine still answers. The scan's limit covers opening the folder, not hashing its content.
+While a read of such a folder still runs, the runtime starts no second one.
+
 Verificações da biblioteca informam falhas de locais separadamente de entradas inválidas.
 `locationDiagnostics` distingue permissão negada, arquivo em lugar de diretório e falha de
 leitura. Diretórios opcionais ausentes continuam sendo ausência normal; resultados válidos
@@ -1477,6 +1482,11 @@ como ilegível. Um local ilegível só bloqueia a remoção de cópias do mesmo 
 apenas mostra a biblioteca não pede o relatório, então um local lento e desativado não a atrasa. Um
 runtime antigo omite `sharing` e, ao remover uma cópia, apaga o destino do link. Por isso o Hub não
 remove nem sobrescreve cópias da biblioteca nessa máquina até a atualização.
+
+`library.locations` e a própria verificação têm o mesmo limite de 5 segundos por pasta. Uma pasta que
+não responde é descrita como existente e ilegível, ou recebe o diagnóstico `unreadable`, e o resto da
+máquina ainda responde. O limite da verificação vale para abrir a pasta, não para calcular o hash do
+conteúdo. Enquanto a leitura de uma pasta assim continua, o runtime não inicia outra.
 
 ### Vendor login PTYs
 

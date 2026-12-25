@@ -15,11 +15,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::path::Path;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 
+use super::in_time::{READ_LIMIT, read_in_time};
 use super::mutation::paths::{
     ResourceKind, SegmentEntry, native_segment, node_basename, node_dirname, node_join,
     resolve_like_node,
@@ -30,11 +30,6 @@ use crate::probing::detection::path_env::PathEnv;
 use crate::probing::locations::{
     LOCATION_DEFINITIONS, LocationDefinition, LocationLayout, location_by_id,
 };
-
-/// How long the locations may take, all read at once. One that takes longer, as
-/// a lost network folder does, counts as unreadable; its thread ends when the
-/// system answers.
-const READ_LIMIT: Duration = Duration::from_secs(5);
 
 /// `RuntimeLibraryCopyRef`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -188,28 +183,24 @@ impl LibraryCopies {
     }
 
     fn read_within(limit: Duration, env: &PathEnv, read_location: ReadLocation) -> Self {
-        let deadline = Instant::now() + limit;
-        let started: Vec<_> = LOCATION_DEFINITIONS
+        let roots: Vec<_> = LOCATION_DEFINITIONS
             .iter()
-            .filter_map(|location| {
-                let root = (location.resolve_path)(env)?;
-                let (sender, answer) = mpsc::channel();
-                let (platform, path) = (env.platform.clone(), root.clone());
-                // A thread that cannot start drops the sender: also unreadable.
-                let _ = std::thread::Builder::new().spawn(move || {
-                    let _ = sender.send(read_location(&platform, location, &path));
-                });
-                Some((location, root, answer))
-            })
+            .filter_map(|location| Some((location, (location.resolve_path)(env)?)))
             .collect();
+        let reads = roots.iter().cloned().map(|(location, root)| {
+            let platform = env.platform.clone();
+            (root.clone(), move || {
+                read_location(&platform, location, &root)
+            })
+        });
+        let found = read_in_time(limit, reads);
         let mut read = Self {
             copies: Vec::new(),
             roots: Vec::new(),
             unreadable: Vec::new(),
         };
-        for (location, root, answer) in started {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let Ok(Ok(found)) = answer.recv_timeout(left) else {
+        for ((location, root), found) in roots.into_iter().zip(found) {
+            let Some(Ok(found)) = found else {
                 read.unreadable.push((location, root));
                 continue;
             };
