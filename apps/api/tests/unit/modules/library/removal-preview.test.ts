@@ -73,6 +73,8 @@ interface PreviewHarness {
   readonly statuses?: Partial<Record<LibraryLocationId, LibraryLocationStatus>>;
   readonly enabledLocationIds?: readonly LibraryLocationId[];
   readonly staleStagedRemovals?: { locationId: string; path: string; modifiedAtMs: number }[];
+  /** Receives the locations searched for leftovers. */
+  readonly searchedLocationIds?: LibraryLocationId[];
   /** Machines beyond Local, each with its own copies and location states. */
   readonly environments?: Record<
     string,
@@ -131,7 +133,10 @@ function preview(
       },
       enabledLocationIds: () => Promise.resolve(new Set(harness.enabledLocationIds ?? locationIds)),
       pathEnv: () => ({ homeDir: '/home/test', platform: 'linux', env: {} }),
-      staleStagedRemovals: () => Promise.resolve(harness.staleStagedRemovals ?? []),
+      staleStagedRemovals: (_environmentId, locations) => {
+        harness.searchedLocationIds?.push(...locations.map(({ id }) => id));
+        return Promise.resolve(harness.staleStagedRemovals ?? []);
+      },
     }
   );
 }
@@ -409,6 +414,17 @@ describe('previewLibraryRemoval tokens', () => {
     });
 
     expect(result.staleStagedRemovals).toHaveLength(1);
+  });
+
+  it('does not search a folder that did not answer the scan', async () => {
+    const searchedLocationIds: LibraryLocationId[] = [];
+    await preview(['skill:gh'], ['agents-skills', 'claude-skills'], {
+      resources: [resource([instance('agents-skills', 'hash-a')])],
+      statuses: { 'claude-skills': status('claude-skills', { readable: false, writable: false }) },
+      searchedLocationIds,
+    });
+
+    expect(searchedLocationIds).toEqual(['agents-skills']);
   });
 });
 

@@ -126,7 +126,12 @@ export async function previewLibraryRemoval(
         (
           await deps.staleStagedRemovals(
             snapshot.environmentId,
-            locations,
+            // The search runs without a time limit, so it must stay out of a
+            // folder that did not answer the scan.
+            locations.filter(({ id }) => {
+              const status = snapshot.statuses.get(id);
+              return !status?.exists || status.readable;
+            }),
             deps.pathEnv(snapshot.environmentId)
           )
         ).map((leftover) => ({ ...leftover, environmentId: snapshot.environmentId }))

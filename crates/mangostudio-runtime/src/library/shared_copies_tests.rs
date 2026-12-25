@@ -1,5 +1,7 @@
 use super::*;
 
+use std::time::Instant;
+
 use crate::library::mutation::fakes::Home;
 use crate::test_support::scratch_dir;
 
