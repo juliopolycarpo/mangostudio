@@ -266,11 +266,11 @@ assertType<SameShape<NonNullable<MessageUpdateResponse['data']>, { success: true
 // the 401 and 422 (Elysia's body validation) the hooks add and the 500 of the
 // error handler. The chat update's 422 is also its own validation refusal.
 assertType<
-  Equals<ErrorStatuses<ChatCompactResponse>, 401 | 422 | 400 | 404 | 409 | 500 | 503 | 504>
+  Equals<ErrorStatuses<ChatCompactResponse>, 401 | 422 | 400 | 404 | 409 | 500 | 502 | 503 | 504>
 >();
 assertType<Equals<ErrorStatuses<ChatUpdateResponse>, 401 | 422 | 400 | 404 | 500>>();
 assertType<Equals<ErrorStatuses<MessageUpdateResponse>, 401 | 422 | 404 | 409 | 500>>();
-assertType<ErrorBodyIsApiError<ChatCompactResponse, 400 | 404 | 409 | 503>>();
+assertType<ErrorBodyIsApiError<ChatCompactResponse, 400 | 404 | 409 | 502 | 503>>();
 assertType<ErrorBodyIsApiError<ChatUpdateResponse, 400 | 404 | 422>>();
 assertType<ErrorBodyIsApiError<MessageUpdateResponse, 404 | 409>>();
 

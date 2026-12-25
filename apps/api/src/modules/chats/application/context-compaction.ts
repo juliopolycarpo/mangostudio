@@ -8,10 +8,12 @@ import {
   computeContextSnapshot,
 } from '../../../services/providers/core/context-policy';
 import { generateTextWithIdleDeadline } from '../../../services/providers/core/generate-text-with-idle-deadline';
+import { GenerationDeadlineError } from '../../../services/providers/core/generation-deadline';
 import { getProviderForResolvedModel } from '../../../services/providers/core/resolved-model-provider';
 import { generateId } from '../../../utils/id';
 import { runTrackedReply } from '../../generation/application/reply-shutdown';
 import { resolveModel } from '../../generation/application/resolve-model';
+import { ProviderReplyError } from '../../generation/application/turn-failure';
 import {
   persistAiResponse,
   updateChatAfterTurn,
@@ -153,6 +155,10 @@ async function generateSummary(params: {
         reasoningEffort: 'medium',
         enableProviderCompaction: false,
       },
+    }).catch((error: unknown) => {
+      // An abort is not the vendor's refusal, and a deadline has its own answer.
+      if (signal.aborted || error instanceof GenerationDeadlineError) throw error;
+      throw new ProviderReplyError(error);
     })
   );
 

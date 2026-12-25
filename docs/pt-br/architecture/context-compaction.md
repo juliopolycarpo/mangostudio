@@ -85,6 +85,10 @@ chat que o usuário talvez só queira ler. O callout ainda impede que a próxima
 4. Persiste o resumo como um evento `summary_handoff` no novo chat.
 5. O novo chat começa com uma janela de contexto limpa.
 
+Quando o provedor se recusa a escrever o resumo, por contexto cheio ou cota esgotada, as duas rotas
+respondem 502 com o motivo dele, com as chaves de API substituídas, e deixam os chats como estavam. A
+página mostra esse motivo em um aviso.
+
 ## Compactação No Lado Do Provedor
 
 Provedores stateful como OpenAI e Gemini suportam compactação no servidor:

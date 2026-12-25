@@ -156,7 +156,8 @@ streaming informa no evento `error`, e 504 quando o provedor para de responder. 
 `PROVIDER_ERROR`, a menos que um mais específico da tabela abaixo se aplique. Um limite de uso do
 provedor também é 502: 429 é o limite do próprio hub. Uma chave de API citada no texto do
 provedor é substituída. `POST /api/generate` responde a uma recusa, como a de um filtro de
-segurança, da mesma forma.
+segurança, da mesma forma, assim como `POST /api/chats/:id/compact` e
+`POST /api/chats/:id/summarize-to-new-chat` quando o provedor se recusa a escrever o resumo.
 
 ### Body Do Request De Streaming
 

@@ -153,7 +153,9 @@ When the provider refuses or fails, `POST /api/respond` answers 502 with the rea
 route reports in its `error` event, and 504 when the provider goes quiet. The code is `PROVIDER_ERROR`
 unless a more specific one from the table below applies. A rate limit of the provider is a 502 too:
 429 is the hub's own limit. An API key quoted in the provider's text is replaced. `POST /api/generate`
-answers a refusal, such as one by a safety filter, the same way.
+answers a refusal, such as one by a safety filter, the same way, and so do
+`POST /api/chats/:id/compact` and `POST /api/chats/:id/summarize-to-new-chat` when the provider refuses
+to write the summary.
 
 ### Streaming Request Body
 

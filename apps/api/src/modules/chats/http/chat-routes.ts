@@ -26,7 +26,9 @@ import { getDb } from '../../../db/database';
 import { generationDeadlineResponse } from '../../../lib/generation-deadline-response';
 import { requireAuth } from '../../../plugins/auth-middleware';
 import { NoModelAvailableError } from '../../generation/application/resolve-model';
+import { ProviderReplyError } from '../../generation/application/turn-failure';
 import { modelUnavailableResponse } from '../../generation/http/model-unavailable-response';
+import { providerReplyErrorResponse } from '../../generation/http/provider-reply-error-response';
 import { InvalidTranscriptCursorError } from '../../messages/domain/transcript-cursor';
 import {
   OperationConflictError,
@@ -87,6 +89,12 @@ function compactionFailure(err: unknown) {
   }
   if (err instanceof NoModelAvailableError) {
     const refusal = modelUnavailableResponse(err);
+    return status(refusal.status, refusal.body);
+  }
+  if (err instanceof ProviderReplyError) {
+    // Only the safe text: the cause can quote the key.
+    console.error('[compaction] Provider failed:', err.message);
+    const refusal = providerReplyErrorResponse(err);
     return status(refusal.status, refusal.body);
   }
   throw err;
@@ -287,6 +295,7 @@ export const chatRoutes = (app: Elysia) =>
             400: ApiErrorResponseSchema,
             404: ApiErrorResponseSchema,
             409: ApiErrorResponseSchema,
+            502: ApiErrorResponseSchema,
             503: ApiErrorResponseSchema,
             504: ApiErrorResponseSchema,
           },
@@ -318,6 +327,7 @@ export const chatRoutes = (app: Elysia) =>
             400: ApiErrorResponseSchema,
             404: ApiErrorResponseSchema,
             409: ApiErrorResponseSchema,
+            502: ApiErrorResponseSchema,
             503: ApiErrorResponseSchema,
             504: ApiErrorResponseSchema,
           },
