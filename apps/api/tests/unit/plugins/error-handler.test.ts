@@ -130,6 +130,31 @@ describe('errorHandler status and body mapping', () => {
     });
   });
 
+  it('answers a content type the route does not read with 415, not as a server fault', async () => {
+    capture = captureConsole();
+    const app = new Elysia()
+      .use(errorHandler)
+      .post('/rename', { body: t.Object({ name: t.String() }) }, () => ({ ok: true }));
+
+    const response = await app.handle(
+      new Request('http://localhost/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: '{"name":"chat"}',
+      })
+    );
+
+    expect(
+      response.status,
+      `(POST with text/plain): expected status: 415 | received: ${response.status}`
+    ).toBe(415);
+    expect(await errorBody(response)).toEqual({
+      error: 'Unsupported content type',
+      code: ERROR_CODES.VALIDATION,
+    });
+    expect(capture.lines).toEqual([]);
+  });
+
   it('answers a body that is not JSON with 400, and does not log the body', async () => {
     capture = captureConsole();
     const app = new Elysia()

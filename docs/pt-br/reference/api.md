@@ -394,7 +394,7 @@ resposta de erro que participa, e publica o schema como
 | `SIGN_UP_CLOSED`               | 403         | O hub já tem conta e a configuração não abre o cadastro                                                                                                         |
 | `OWNERSHIP`                    | 403         | Recurso não pertence ao usuário                                                                                                                                 |
 | `NOT_FOUND`                    | 404         | Recurso não existe                                                                                                                                              |
-| `VALIDATION`                   | 422         | Body de request ou semântica inválida                                                                                                                           |
+| `VALIDATION`                   | 400/415/422 | Body de request ou semântica inválida                                                                                                                           |
 | `RATE_LIMITED`                 | 429         | Muitas requisições (ver `Retry-After`)                                                                                                                          |
 | `INTERNAL`                     | 500         | Erro inesperado do servidor                                                                                                                                     |
 | `PROVIDER_ERROR`               | 502 / 503   | Provedor de modelo falhou ou indisponível                                                                                                                       |

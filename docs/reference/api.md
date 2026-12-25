@@ -454,7 +454,7 @@ error response that participates, and publishes the schema as
 | `SIGN_UP_CLOSED`               | 403         | The hub has an account and its configuration does not open sign-up                                                                    |
 | `OWNERSHIP`                    | 403         | Resource not owned by the user                                                                                                        |
 | `NOT_FOUND`                    | 404         | Resource does not exist                                                                                                               |
-| `VALIDATION`                   | 422         | Invalid request body or semantics                                                                                                     |
+| `VALIDATION`                   | 400/415/422 | Invalid request body or semantics                                                                                                     |
 | `RATE_LIMITED`                 | 429         | Too many requests (see `Retry-After`)                                                                                                 |
 | `INTERNAL`                     | 500         | Unexpected server error                                                                                                               |
 | `PROVIDER_ERROR`               | 502 / 503   | Upstream model provider failed/unavailable                                                                                            |
