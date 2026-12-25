@@ -87,8 +87,11 @@ describe('Git commands that rewrite a working tree', () => {
     let stashReads = 0;
     runtime = installFakeRecordingGitRuntime({
       // The top of the stash moves between two reads, as after a real push.
-      'rev-parse': (args) =>
-        args.includes('refs/stash') ? `${String(++stashReads).repeat(40)}\n` : '/repo\n',
+      'rev-parse': (args) => {
+        if (args.includes('refs/stash')) return `${String(++stashReads).repeat(40)}\n`;
+        // No merge, cherry-pick or revert is in progress.
+        return args.at(-1)?.endsWith('_HEAD') ? '' : '/repo\n';
+      },
       worktree: WORKTREES,
       stash: `${STASH}\0stash@{0}\0On main: work\n`,
     });

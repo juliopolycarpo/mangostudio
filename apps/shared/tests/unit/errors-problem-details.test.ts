@@ -79,6 +79,16 @@ const PUBLISHED: [ErrorCode, string, string][] = [
   ['SIGNING_FAILED', 'https://mangostudio.dev/problems/signing-failed', 'Commit signing failed'],
   ['NOTHING_TO_STASH', 'https://mangostudio.dev/problems/nothing-to-stash', 'Nothing to stash'],
   ['STASH_CONFLICT', 'https://mangostudio.dev/problems/stash-conflict', 'Stash conflict'],
+  [
+    'GIT_OPERATION_UNFINISHED',
+    'https://mangostudio.dev/problems/git-operation-unfinished',
+    'Git operation not finished',
+  ],
+  [
+    'CONFLICT_MARKERS',
+    'https://mangostudio.dev/problems/conflict-markers',
+    'Conflict markers left',
+  ],
   ['STASH_CHANGED', 'https://mangostudio.dev/problems/stash-changed', 'Stash list changed'],
   ['CHECKOUT_BLOCKED', 'https://mangostudio.dev/problems/checkout-blocked', 'Checkout blocked'],
   ['BRANCH_NOT_MERGED', 'https://mangostudio.dev/problems/branch-not-merged', 'Branch not merged'],

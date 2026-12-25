@@ -1,3 +1,4 @@
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import type {
   GitFileChange,
   GitFileStatus,
@@ -38,7 +39,7 @@ import { gitMessages } from '@/features/workspace/git-i18n';
 import { useI18n } from '@/hooks/use-i18n';
 import { formatMessage } from '@/lib/i18n-format';
 import { ICON_LG, ICON_MD, ICON_SM } from '@/lib/icon-sizes';
-import { cn, resolveApiErrorMessage } from '@/lib/utils';
+import { ApiError, cn, resolveApiErrorMessage } from '@/lib/utils';
 
 import { BranchControl } from './BranchControl';
 import { BranchPrChip } from './BranchPrChip';
@@ -325,6 +326,11 @@ function RepositoryStatus({
   // A bulk discard over the merged group needs one call per mode, so the
   // pending request is a list even when the user picked a single file.
   const [discardRequest, setDiscardRequest] = useState<GitDiscardSelection[] | null>(null);
+  // Conflicted files the hub did not stage because of the markers still in them.
+  const [markedStage, setMarkedStage] = useState<{
+    requested: string[];
+    marked: string[];
+  } | null>(null);
   // Shared so the recovery banner appears whether the push came from the branch
   // row or from a commit chain.
   const [remoteFailure, setRemoteFailure] = useState<unknown>(null);
@@ -353,13 +359,25 @@ function RepositoryStatus({
   // checkout onto a different branch.
   useEffect(() => setRemoteFailure(null), [status.branch.name]);
 
-  const mutatePaths = async (action: 'stage' | 'unstage', paths: string[] | { all: true }) => {
+  const mutatePaths = async (action: 'stage' | 'unstage', paths: string[]) => {
     try {
-      if (action === 'stage') {
-        await stageMutation.mutateAsync(Array.isArray(paths) ? { paths } : paths);
-      } else {
-        await unstageMutation.mutateAsync(Array.isArray(paths) ? { paths } : paths);
+      if (action === 'stage') await stageMutation.mutateAsync({ paths });
+      else await unstageMutation.mutateAsync({ paths });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === ERROR_CODES.CONFLICT_MARKERS) {
+        const marked = error.details?.paths?.split('\n').filter(Boolean) ?? [];
+        setMarkedStage({ requested: paths, marked });
+        return;
       }
+      toast(resolveApiErrorMessage(error, labels.actions.failed), 'error');
+    }
+  };
+
+  const stageWithMarkers = async () => {
+    if (!markedStage) return;
+    try {
+      await stageMutation.mutateAsync({ paths: markedStage.requested, withConflictMarkers: true });
+      setMarkedStage(null);
     } catch (error) {
       toast(resolveApiErrorMessage(error, labels.actions.failed), 'error');
     }
@@ -381,7 +399,7 @@ function RepositoryStatus({
   };
 
   const changes = [...status.unstaged, ...status.untracked];
-  // Staging a conflicted file marks it as resolved, so nothing offers that for all at once.
+  // Staging a conflicted file marks it as resolved: a step of its own, not part of a commit.
   const canStageAll = changes.length > 0 && status.conflicted.length === 0;
   const anyPending =
     stageMutation.isPending || unstageMutation.isPending || discardMutation.isPending;
@@ -470,7 +488,7 @@ function RepositoryStatus({
               selection={diffSelection}
               onClose={() => setDiffSelection(null)}
             />
-          ) : status.mergePending ? (
+          ) : status.mergePending && status.clean ? (
             <EmptyState
               icon={<GitMerge size={ICON_LG} />}
               title={labels.mergePendingTitle}
@@ -491,6 +509,11 @@ function RepositoryStatus({
             <div className="space-y-4">
               {status.conflicted.length > 0 ? (
                 <Callout tone="danger">{labels.conflicts.hint}</Callout>
+              ) : null}
+              {status.mergePending ? (
+                <Callout tone="warning" title={labels.mergePendingTitle}>
+                  {labels.mergePendingChangesHint}
+                </Callout>
               ) : null}
               <ChangeGroup
                 title={labels.groups.conflicted}
@@ -535,6 +558,20 @@ function RepositoryStatus({
       <WorktreeSection chatId={chatId} />
 
       <BranchPrChip chatId={chatId} context={githubContext} />
+
+      {markedStage ? (
+        <ConfirmDialog
+          title={labels.conflicts.markersTitle}
+          description={labels.conflicts.markersHint}
+          confirmLabel={labels.conflicts.markersConfirm}
+          cancelLabel={labels.conflicts.markersCancel}
+          isPending={stageMutation.isPending}
+          onConfirm={() => void stageWithMarkers()}
+          onCancel={() => setMarkedStage(null)}
+        >
+          <DialogPathList paths={markedStage.marked} />
+        </ConfirmDialog>
+      ) : null}
 
       {discardRequest && discardText ? (
         <ConfirmDialog

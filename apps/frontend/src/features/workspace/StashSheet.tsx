@@ -68,6 +68,11 @@ export function StashSheet({
         toast(nothingSaved, 'error');
         return;
       }
+      const unfinished = unfinishedOperationOf(error);
+      if (unfinished) {
+        toast(formatMessage(labels.operationUnfinished, { operation: unfinished }), 'error');
+        return;
+      }
       toast(resolveApiErrorMessage(error, labels.actionError), 'error');
     }
   };
@@ -195,6 +200,13 @@ export function StashSheet({
       ) : null}
     </>
   );
+}
+
+/** The Git command whose unfinished work a stash would have dropped. */
+function unfinishedOperationOf(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  if (error.code !== ERROR_CODES.GIT_OPERATION_UNFINISHED) return undefined;
+  return error.details?.operation;
 }
 
 function isStashChanged(error: unknown): boolean {

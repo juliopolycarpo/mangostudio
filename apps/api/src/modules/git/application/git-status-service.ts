@@ -61,8 +61,9 @@ export async function getRepoStatus(
 
 /**
  * The status the Git panel shows. Conflicts all resolved to this branch's side
- * leave `git status` with nothing to list while the merge still waits for its
- * commit, so a clean tree is also asked for a merge in progress.
+ * leave `git status` with nothing of the merge to list while it still waits for
+ * its commit. So when nothing is staged or conflicted, whatever else has
+ * changed, Git is also asked for a merge in progress.
  */
 export async function getWorktreeStatus(
   root: string,
@@ -70,7 +71,7 @@ export async function getWorktreeStatus(
   selection: GitRuntimeSelection
 ): Promise<GitStatus> {
   const status = await getRepoStatus(root, signal, selection);
-  if (!status.clean) return status;
+  if (status.staged.length > 0 || status.conflicted.length > 0) return status;
   const mergeHead = await runGit(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], {
     cwd: root,
     signal,

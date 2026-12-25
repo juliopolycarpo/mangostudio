@@ -22,6 +22,8 @@ export const messages: FeatureMessages<'git'> = {
     mergePendingTitle: 'Merge not finished',
     mergePendingHint:
       'The merged files are the same as on this branch, so none is listed. Write a summary and commit to finish the merge.',
+    mergePendingChangesHint:
+      'Nothing is staged for the merge. If you commit now, it finishes with the files as they are on this branch. If a change below belongs to the merge, stage it first.',
     detachedAt: 'Detached at {commit}',
     navigation: {
       changes: 'Changes',
@@ -137,6 +139,11 @@ export const messages: FeatureMessages<'git'> = {
     },
     conflicts: {
       hint: 'Resolve conflict markers in the working tree, then stage the fixed files. Merge and rebase stay in the terminal for now.',
+      markersTitle: 'Conflict markers are still there',
+      markersHint:
+        'These files still have lines such as <<<<<<< or =======. Staging marks the conflict as resolved, and a commit would include those lines.',
+      markersConfirm: 'Stage anyway',
+      markersCancel: 'Keep resolving',
     },
     commit: {
       titleLabel: 'Summary',
@@ -213,6 +220,8 @@ export const messages: FeatureMessages<'git'> = {
       nothingSaved: 'Nothing was stashed: there are no changes.',
       nothingSavedTracked:
         'Nothing was stashed: tracked files have no changes. To stash new files, turn on "{option}".',
+      operationUnfinished:
+        'Nothing was stashed: a {operation} is not finished, and a stash would drop it. Commit to finish it, or give it up with "git {operation} --abort" in a terminal.',
       popSuccess: 'Stash restored and removed.',
       applySuccess: 'Stash applied. The entry is still saved.',
       dropSuccess: 'Stash dropped.',

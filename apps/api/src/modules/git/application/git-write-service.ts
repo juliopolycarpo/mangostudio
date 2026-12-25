@@ -54,6 +54,18 @@ export const GIT_MUTATION_TIMEOUT_MS = 60_000;
 const REMOTE_TIMEOUT_MS = 120_000;
 /** How often a drop looks its entry up again while other Git processes move the stack. */
 const STASH_DROP_ATTEMPTS = 3;
+/**
+ * A line a conflict leaves in a file, for `git grep -E`. The longer runs are for a
+ * `conflict-marker-size` attribute; `=` keeps Git's own length, because a longer
+ * run underlines a heading in Markdown.
+ */
+const CONFLICT_MARKER_LINE = '^(<{7,}|>{7,}|[|]{7,})( |$)|^=======[[:space:]]*$';
+/** What waits for a commit, by the ref Git keeps until then; `git reset` deletes them all. */
+const UNFINISHED_OPERATIONS = {
+  merge: 'MERGE_HEAD',
+  'cherry-pick': 'CHERRY_PICK_HEAD',
+  revert: 'REVERT_HEAD',
+} as const;
 const MERGE_CONFLICT_PATTERN = /CONFLICT|Merge conflict|needs merge/i;
 
 export class GitWriteError extends Error {
@@ -297,9 +309,49 @@ export async function initRepo(
   return initialized;
 }
 
+/**
+ * Refuses to stage conflicted files that still have conflict markers. Staging is
+ * what tells Git a conflict is resolved, so after it nothing would keep the
+ * markers out of a commit.
+ */
+async function refuseConflictMarkers(repo: LockedRepo, pathspecs: string[]): Promise<void> {
+  const unmerged = await repo.git(['ls-files', '--unmerged', '-z', '--', ...pathspecs]);
+  // One `<mode> <object> <stage>\t<path>` entry for each side of a conflict.
+  const conflicted = new Set(
+    unmerged.stdout
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  );
+  if (conflicted.size === 0) return;
+  // As text also where an attribute calls the file binary, as lock files often do.
+  const marked = await repo.git(
+    [
+      'grep',
+      '--files-with-matches',
+      '--null',
+      '--no-color',
+      '--text',
+      '--extended-regexp',
+      CONFLICT_MARKER_LINE,
+      '--',
+      ...validateRepoPaths(repo.root, [...conflicted]),
+    ],
+    { acceptedExitCodes: [1] }
+  );
+  const paths = marked.stdout.split('\0').filter(Boolean);
+  if (paths.length === 0) return;
+  throw new GitWriteError(
+    `These files still have conflict markers: ${paths.join(', ')}`,
+    409,
+    ERROR_CODES.CONFLICT_MARKERS,
+    { paths: paths.join('\n') }
+  );
+}
+
 export function stagePaths(
   workdir: string,
-  selection: PathSelection,
+  selection: PathSelection & Pick<StagePathsBody, 'withConflictMarkers'>,
   invalidationTarget: GitInvalidationTarget,
   signal?: AbortSignal
 ): Promise<GitStatus> {
@@ -310,6 +362,7 @@ export function stagePaths(
     { label: 'Staging files', publishes: 'stage' },
     async (repo) => {
       const paths = selectedPaths(repo.root, selection);
+      if (!selection.withConflictMarkers) await refuseConflictMarkers(repo, paths);
       await repo.git(selection.all ? ['add', '-A'] : ['add', '--', ...paths]);
       return await repo.status();
     }
@@ -453,6 +506,25 @@ export function commitChanges(
   );
 }
 
+/**
+ * Refuses while a merge, cherry-pick or revert waits for its commit: a stash
+ * resets the tree, and with it Git forgets the operation without a word. The
+ * restored files would then go into an ordinary commit.
+ */
+async function refuseToDropOperation(repo: LockedRepo): Promise<void> {
+  const operations = Object.entries(UNFINISHED_OPERATIONS);
+  const heads = await Promise.all(operations.map(([, ref]) => readRefHash(repo, ref)));
+  const unfinished = operations.find((_, index) => heads[index]);
+  if (!unfinished) return;
+  const [operation] = unfinished;
+  throw new GitWriteError(
+    `Nothing was stashed: the ${operation} in progress would be lost. Commit it or abort it first.`,
+    409,
+    ERROR_CODES.GIT_OPERATION_UNFINISHED,
+    { operation }
+  );
+}
+
 export function stashSave(
   workdir: string,
   input: Pick<StashSaveBody, 'message' | 'includeUntracked'>,
@@ -465,6 +537,7 @@ export function stashSave(
     signal,
     { label: 'Saving stash', publishes: 'stashSave' },
     async (repo) => {
+      await refuseToDropOperation(repo);
       const message = input.message?.trim();
       const stashBefore = await readRefHash(repo, 'refs/stash');
       await repo.git([

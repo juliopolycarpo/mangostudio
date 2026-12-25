@@ -1311,7 +1311,8 @@ describe('Git write routes', () => {
     }
   );
 
-  it.skipIf(!hasGit)('reports a merge resolved to this branch until it is committed', async () => {
+  /** A repository where `git <command> topic` stopped at a conflict in `a.txt`. */
+  async function createConflictedRepo(command: 'merge' | 'cherry-pick' = 'merge') {
     const workdir = await realpath(makeFixtureDir());
     await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
     await runFixtureGit(workdir, ['switch', '-c', 'topic']);
@@ -1320,7 +1321,103 @@ describe('Git write routes', () => {
     await runFixtureGit(workdir, ['switch', 'main']);
     await writeFile(join(workdir, 'a.txt'), 'main\n');
     await runFixtureGit(workdir, ['commit', '-am', 'main']);
-    await expect(runFixtureGit(workdir, ['merge', 'topic'])).rejects.toThrow('expected exit 0');
+    await expect(runFixtureGit(workdir, [command, 'topic'])).rejects.toThrow('expected exit 0');
+    return workdir;
+  }
+
+  it.skipIf(!hasGit)('reports a pending merge also while other files have changes', async () => {
+    const workdir = await createConflictedRepo();
+    await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
+    await writeFile(join(workdir, 'notes.txt'), 'not part of the merge\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt'] });
+    expect(await staged.json()).toMatchObject({
+      staged: [],
+      untracked: [{ path: 'notes.txt' }],
+      clean: false,
+      mergePending: true,
+    });
+
+    const committed = await postJson(app, '/git/commit', { chatId, title: 'Merge topic' });
+    expect(committed.status).toBe(200);
+    expect(await runFixtureGit(workdir, ['log', '-1', '--format=%P'])).toMatch(/^\w{40} \w{40}$/);
+    expect(await runFixtureGit(workdir, ['status', '--porcelain'])).toBe('?? notes.txt');
+  });
+
+  it.skipIf(!hasGit).each([{ paths: ['a.txt'] }, { all: true }])(
+    'does not stage a conflicted file that still has markers (%j)',
+    async (selection) => {
+      const workdir = await createConflictedRepo();
+      // Lock files are often marked so; Git still writes markers into them.
+      await writeFile(join(workdir, '.git', 'info', 'attributes'), 'a.txt -diff\n');
+      const { app, chatId } = await createRouteFixture(workdir);
+      const stage = (extra: object = {}) =>
+        postJson(app, '/git/stage', { chatId, ...selection, ...extra });
+
+      const refused = await stage();
+      expect(await refused.json()).toMatchObject({
+        code: 'CONFLICT_MARKERS',
+        details: { paths: 'a.txt' },
+      });
+      expect(refused.status).toBe(409);
+      expect(await runFixtureGit(workdir, ['ls-files', '--unmerged'])).not.toBe('');
+
+      const onPurpose = await stage({ withConflictMarkers: true });
+      expect(onPurpose.status).toBe(200);
+      expect(await runFixtureGit(workdir, ['show', ':a.txt'])).toContain('<<<<<<< HEAD');
+    }
+  );
+
+  it.skipIf(!hasGit)('stages a conflict resolved by hand, and markers outside one', async () => {
+    const workdir = await createConflictedRepo();
+    await writeFile(join(workdir, 'a.txt'), 'main and topic\n');
+    await writeFile(join(workdir, 'guide.md'), '<<<<<<< HEAD\n=======\n>>>>>>> topic\n');
+    const { app, chatId } = await createRouteFixture(workdir);
+
+    const staged = await postJson(app, '/git/stage', { chatId, paths: ['a.txt', 'guide.md'] });
+
+    expect(staged.status).toBe(200);
+    expect(await staged.json()).toMatchObject({
+      staged: [{ path: 'a.txt' }, { path: 'guide.md' }],
+      conflicted: [],
+    });
+  });
+
+  it.skipIf(!hasGit).each(['merge', 'cherry-pick', 'revert'] as const)(
+    'does not stash away a %s that waits for its commit',
+    async (operation) => {
+      let workdir: string;
+      if (operation === 'revert') {
+        workdir = await realpath(makeFixtureDir());
+        await initFixtureRepository(workdir, { branch: 'main', files: { 'a.txt': 'one\n' } });
+        await writeFile(join(workdir, 'a.txt'), 'two\n');
+        await runFixtureGit(workdir, ['commit', '-am', 'two']);
+        await runFixtureGit(workdir, ['revert', '--no-commit', 'HEAD']);
+      } else {
+        workdir = await createConflictedRepo(operation);
+        await writeFile(join(workdir, 'a.txt'), 'main and topic\n');
+        await runFixtureGit(workdir, ['add', 'a.txt']);
+      }
+      const ref = `${operation.replace('-', '_').toUpperCase()}_HEAD`;
+      const pending = await runFixtureGit(workdir, ['rev-parse', ref]);
+      const { app, chatId } = await createRouteFixture(workdir);
+
+      for (const includeUntracked of [false, true]) {
+        const refused = await postJson(app, '/git/stash', { chatId, includeUntracked });
+        expect(await refused.json()).toMatchObject({
+          code: 'GIT_OPERATION_UNFINISHED',
+          details: { operation },
+        });
+        expect(refused.status).toBe(409);
+      }
+      expect(await runFixtureGit(workdir, ['rev-parse', ref])).toBe(pending);
+      expect(await runFixtureGit(workdir, ['status', '--porcelain'])).toBe('M  a.txt');
+    }
+  );
+
+  it.skipIf(!hasGit)('reports a merge resolved to this branch until it is committed', async () => {
+    const workdir = await createConflictedRepo();
     await runFixtureGit(workdir, ['checkout', '--ours', 'a.txt']);
     const { app, chatId } = await createRouteFixture(workdir);
 

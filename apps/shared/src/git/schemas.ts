@@ -38,7 +38,10 @@ export const GitStatusSchema = Type.Object({
   untracked: GitFileChangesSchema,
   conflicted: GitFileChangesSchema,
   clean: Type.Boolean(),
-  /** Only on a clean tree: a merge whose result equals HEAD still waits for its commit. */
+  /**
+   * A merge waits for its commit while nothing is staged or conflicted, so no
+   * other field says that there is something to commit.
+   */
   mergePending: Type.Optional(Type.Literal(true)),
 });
 
@@ -116,23 +119,28 @@ const GitPathsSchema = Type.Array(Type.String({ minLength: 1 }), {
   uniqueItems: true,
 });
 
-function writePathsBodySchema() {
+function writePathsBodySchema<Extra extends Type.TProperties>(extra: Extra) {
   return Type.Union([
     Type.Object({
       chatId: Type.String({ minLength: 1 }),
       paths: GitPathsSchema,
       all: Type.Optional(Type.Literal(false)),
+      ...extra,
     }),
     Type.Object({
       chatId: Type.String({ minLength: 1 }),
       all: Type.Literal(true),
       paths: Type.Optional(GitPathsSchema),
+      ...extra,
     }),
   ]);
 }
 
-export const StagePathsBodySchema = writePathsBodySchema();
-export const UnstagePathsBodySchema = writePathsBodySchema();
+export const StagePathsBodySchema = writePathsBodySchema({
+  /** Stages conflicted files that still have conflict markers, which is refused otherwise. */
+  withConflictMarkers: Type.Optional(Type.Literal(true)),
+});
+export const UnstagePathsBodySchema = writePathsBodySchema({});
 
 export const DiscardPathsBodySchema = Type.Object({
   chatId: Type.String({ minLength: 1 }),
