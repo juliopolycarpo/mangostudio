@@ -2142,6 +2142,11 @@ export const messages = {
     },
     /** Fica fora de `reviewDecision`: "nenhuma" é um null, não um membro da união. */
     reviewDecisionNone: 'Ainda sem revisão',
+    /** Revisões sem veredito, em um pull request para o qual o GitHub não toma decisão. */
+    reviewWithoutVerdict: {
+      COMMENTED: 'Tem comentários de revisão',
+      DISMISSED: 'Revisão descartada',
+    },
     checkBucket: {
       pass: 'Passou',
       fail: 'Falhou',

@@ -256,6 +256,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
       deletions: 2,
       changedFiles: 3,
       mergeStateStatus: 'CLEAN',
+      latestReviews: [],
       mergeable: 'MERGEABLE',
     },
   },

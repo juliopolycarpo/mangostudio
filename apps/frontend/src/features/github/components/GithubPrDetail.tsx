@@ -27,6 +27,7 @@ import { ICON_SM } from '@/lib/icon-sizes';
 
 import { markPullRequestReady } from '../api';
 import { useForceRefresh } from '../hooks/use-force-refresh';
+import { reviewStatusLabel } from '../lib/review-status';
 import { reviewThreadsToTask } from '../lib/review-thread-task';
 import { githubWriteErrorMessage } from '../lib/write-error-message';
 import {
@@ -160,11 +161,7 @@ function DetailBody({
         <p className="text-xs text-fg-muted">
           {t.github.mergeState[pr.mergeStateStatus]} · {t.github.mergeable[pr.mergeable]}
         </p>
-        <p className="text-xs text-fg-muted">
-          {pr.reviewDecision
-            ? t.github.reviewDecision[pr.reviewDecision]
-            : t.github.reviewDecisionNone}
-        </p>
+        <p className="text-xs text-fg-muted">{reviewStatusLabel(pr, t.github)}</p>
       </div>
 
       {/* Not offered where the machine refuses `gh` writes: the runtime would
