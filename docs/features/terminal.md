@@ -58,6 +58,12 @@ The socket closes with `4401` when the browser session that opened it is revoked
 and input still queued on it is dropped. The shell keeps running for its owner, who can attach
 again after signing in, until its idle timeout.
 
+## Clipboard
+
+A program can put text on the user's clipboard with OSC 52. A request to read the clipboard gets no
+answer: the output that asks can come from any printed file or remote machine. A payload that is
+empty or not valid base64 leaves the clipboard as it is.
+
 ## Flow control
 
 The socket options every hub WebSocket route shares close a connection at 64 KiB of

@@ -54,8 +54,7 @@ export function createReplayAnswers(term: Terminal): ReplayAnswers {
   for (const id of ANSWERED_CSI) term.parser.registerCsiHandler(id, beforeAnswer);
   for (const ident of ANSWERED_OSC) term.parser.registerOscHandler(ident, beforeAnswer);
   term.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, beforeAnswer);
-  // The clipboard is read asynchronously, so its answer cannot be recognised later. Skipping the
-  // sequence also keeps a replay from putting an old copy back on the user's clipboard.
+  // Not a question: a replay must not put an old copy back on the user's clipboard.
   term.parser.registerOscHandler(CLIPBOARD_OSC, () => parsingReplay);
 
   return {

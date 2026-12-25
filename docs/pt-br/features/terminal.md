@@ -62,6 +62,12 @@ O socket fecha com `4401` quando a sessão do navegador que o abriu é revogada 
 entrada ainda na fila é descartada. O shell continua rodando para o dono, que pode anexar de novo
 depois de entrar, até o tempo limite de inatividade.
 
+## Área de transferência
+
+Um programa pode colocar texto na área de transferência do usuário com OSC 52. Um pedido para lê-la
+não recebe resposta: a saída que pede pode vir de qualquer arquivo impresso ou máquina remota. Um
+conteúdo vazio ou que não é base64 válido deixa a área de transferência como está.
+
 ## Controle de fluxo
 
 As opções de socket que toda rota WebSocket do hub compartilha fecham a conexão com 64 KiB de
