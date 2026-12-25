@@ -31,6 +31,7 @@ import type {
   TextGenerationRequest,
   TextGenerationResult,
 } from '../types';
+import { getCompatibleAttachmentRoute, readImageInput } from './attachments';
 import { streamOAICompatAgentTurn } from './chat-completions-stream';
 import { createCompatibleClient } from './client';
 import { classifyEndpoint } from './endpoint-classifier';
@@ -118,6 +119,7 @@ async function listEndpointModels(baseUrl: string, apiKey: string): Promise<Mode
     }
 
     const isImage = isImageModelId(model.id);
+    const imageInput = isImage ? false : readImageInput(model, baseUrl);
     models.push({
       modelId: model.id,
       displayName: model.id,
@@ -133,6 +135,7 @@ async function listEndpointModels(baseUrl: string, apiKey: string): Promise<Mode
         parallelToolCalls: !isImage,
         reasoningWithTools: isReasoningModel(model.id) && !isImage,
         structuredOutput: supportsStructuredOutput && !isImage,
+        ...(imageInput === undefined ? {} : { imageInput }),
       },
     });
   }
@@ -150,20 +153,22 @@ const openAICompatibleProvider: AIProvider = {
   providerType: 'openai-compatible',
 
   async generateText(req: TextGenerationRequest): Promise<TextGenerationResult> {
-    const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
+    const { client, config } = await lifecycle.prepareRuntime(req.userId, req.modelName);
     return generateChatCompletionText(client, req, 'No text returned from OpenAI-compatible API.', {
       call: 'OpenAI-compatible generateText',
+      attachments: getCompatibleAttachmentRoute(config.baseUrl),
     });
   },
 
   async *generateAgentTurnStream(req: AgentTurnRequest): AsyncIterable<AgentEvent> {
-    const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
-    yield* streamOAICompatAgentTurn(client, req);
+    const { client, config } = await lifecycle.prepareRuntime(req.userId, req.modelName);
+    yield* streamOAICompatAgentTurn(client, req, getCompatibleAttachmentRoute(config.baseUrl));
   },
 
   async *generateTextStream(req: TextGenerationRequest): AsyncIterable<StreamingChunk> {
-    const { client } = await lifecycle.prepareRuntime(req.userId, req.modelName);
-    yield* streamChatCompletionText(client, req, 'max_tokens');
+    const { client, config } = await lifecycle.prepareRuntime(req.userId, req.modelName);
+    const attachments = getCompatibleAttachmentRoute(config.baseUrl);
+    yield* streamChatCompletionText(client, req, 'max_tokens', {}, attachments);
   },
 
   generateImage(req: ImageGenerationRequest): Promise<ImageGenerationResult> {

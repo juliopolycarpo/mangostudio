@@ -630,6 +630,7 @@ the user set one — see the Environments playbook. Tool namespacing is unaffect
 
 Open these first:
 
+- `apps/api/src/modules/attachments/application/attachment-facts.ts`
 - `apps/api/src/modules/attachments/application/attachment-storage.ts`
 - `apps/api/src/modules/attachments/application/attachment-validation.ts`
 - `apps/api/src/modules/attachments/application/runtime-attachment-resolver.ts`

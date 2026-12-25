@@ -9,9 +9,7 @@ import { logDiagnostic } from '../../../lib/logger';
 import {
   type AttachmentRoute,
   attachmentToBase64,
-  getAttachmentSupportKind,
-  isAttachmentSupportedByProvider,
-  unsupportedAttachmentNotes,
+  selectAttachments,
 } from '../core/attachment-content';
 import { getModelContextLimit } from '../core/context-policy';
 import {
@@ -289,25 +287,19 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
   const input: Record<string, unknown>[] = [];
   if (req.prompt?.trim()) input.push({ type: 'text', text: req.prompt });
 
-  for (const attachment of attachments) {
-    if (
-      !isAttachmentSupportedByProvider(
-        attachment,
-        req.modelCapabilities,
-        GEMINI_INTERACTIONS_ATTACHMENTS
-      )
-    ) {
-      continue;
-    }
-
-    const supportKind = getAttachmentSupportKind(attachment);
-    if (supportKind === 'image') {
+  const { sent, notes } = selectAttachments(
+    attachments,
+    req.modelCapabilities,
+    GEMINI_INTERACTIONS_ATTACHMENTS
+  );
+  for (const { attachment, kind } of sent) {
+    if (kind === 'image') {
       input.push({
         type: 'image',
         data: attachmentToBase64(attachment),
         mime_type: attachment.mimeType,
       });
-    } else if (supportKind === 'pdf' || supportKind === 'text') {
+    } else {
       input.push({
         type: 'document',
         data: attachmentToBase64(attachment),
@@ -317,11 +309,7 @@ function buildGeminiInteractionInput(req: AgentTurnRequest): GeminiInteractionIn
     }
   }
 
-  for (const note of unsupportedAttachmentNotes(
-    attachments,
-    req.modelCapabilities,
-    GEMINI_INTERACTIONS_ATTACHMENTS
-  )) {
+  for (const note of notes) {
     input.push({ type: 'text', text: note });
   }
 

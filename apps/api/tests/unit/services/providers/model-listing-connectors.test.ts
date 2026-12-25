@@ -138,6 +138,48 @@ describe('listModels with several connectors', () => {
     expect(vendor.requestedKeys).toEqual(['shared-key']);
   });
 
+  it.each([
+    {
+      name: 'an Anthropic model without PDF input',
+      entry: PROVIDERS[1],
+      listed: {
+        display_name: 'listed',
+        capabilities: { image_input: { supported: true }, pdf_input: { supported: false } },
+      },
+      expected: { imageInput: true, pdfInput: false, textFileInput: true },
+    },
+    {
+      name: 'an Anthropic model listed without capabilities',
+      entry: PROVIDERS[1],
+      listed: { display_name: 'listed', capabilities: null },
+      expected: { imageInput: true, pdfInput: true, textFileInput: true },
+    },
+    {
+      name: 'an openai-compatible model with image input',
+      entry: PROVIDERS[4],
+      listed: { architecture: { input_modalities: ['text', 'image'] } },
+      expected: { imageInput: true, pdfInput: undefined, textFileInput: undefined },
+    },
+    {
+      name: 'an openai-compatible model whose endpoint does not say',
+      entry: PROVIDERS[4],
+      listed: {},
+      expected: { imageInput: undefined, pdfInput: undefined, textFileInput: undefined },
+    },
+  ])('records the files of $name', async ({ name, entry, listed, expected }) => {
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        Response.json({ data: [{ id: 'listed', ...listed }], has_more: false })
+      )) as unknown as typeof fetch;
+    const userId = await insertConnectors(entry, { attachments: `files-${name}` });
+
+    const [model] = await entry.provider.listModels(userId);
+
+    expect(model?.modelId).toBe('listed');
+    const { imageInput, pdfInput, textFileInput } = model?.capabilities ?? {};
+    expect({ imageInput, pdfInput, textFileInput }).toEqual(expected);
+  });
+
   it('skips an openai-compatible connector without a base URL', async () => {
     const vendor = createFakeKeyedVendor({ 'no-endpoint-key': ['listed'] });
     globalThis.fetch = vendor.fetch;

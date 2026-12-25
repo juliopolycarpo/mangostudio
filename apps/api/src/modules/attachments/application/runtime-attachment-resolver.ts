@@ -15,6 +15,7 @@ import {
   assertChatAttachmentIdsAvailable,
   uniqueAttachmentIds,
 } from '../infrastructure/attachment-repository';
+import { readAttachmentFacts } from './attachment-facts';
 
 export class ChatAttachmentFileUnavailableError extends Error {
   constructor() {
@@ -52,7 +53,8 @@ export async function resolveProviderRuntimeAttachments(
     db
   );
 
-  return loadAttachmentBytes(attachmentIds, rows);
+  const attachments = await loadAttachmentBytes(attachmentIds, rows);
+  return attachments.map((attachment) => ({ ...attachment, ...readAttachmentFacts(attachment) }));
 }
 
 /**

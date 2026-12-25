@@ -101,7 +101,7 @@ describe('buildChatMessages', () => {
     });
   });
 
-  it('appends unsupported attachment notes as text parts', () => {
+  it('sends plain text with the note when no attachment goes out', () => {
     const pdf = makeAttachment('pdf', 'application/pdf', 'doc.pdf');
     const result = buildChatMessages(
       baseReq({
@@ -110,13 +110,13 @@ describe('buildChatMessages', () => {
         modelCapabilities: { text: true, image: true, streaming: true },
       })
     );
-    const content = (result[0] as unknown as Record<string, unknown>).content as Array<
-      Record<string, unknown>
-    >;
-    const notePart = content.find(
-      (c) => c.type === 'text' && (c.text as string).includes('was not sent')
-    );
-    expect(notePart).toBeTruthy();
+    expect(result).toEqual([
+      {
+        role: 'user',
+        content:
+          'Read this\n\n[Attachment "doc.pdf" (application/pdf, 4 bytes) was not sent because MangoStudio does not send PDF attachments to this provider.]',
+      },
+    ]);
   });
 });
 
