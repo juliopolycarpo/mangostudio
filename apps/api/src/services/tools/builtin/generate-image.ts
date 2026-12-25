@@ -22,7 +22,6 @@ import {
 } from '../arg-parsing';
 import {
   buildToolExecutionTimeoutDescriptor,
-  TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
   ToolExecutionTimedOutError,
 } from '../execution-timeout';
 import { registerTool } from '../registry';
@@ -33,6 +32,15 @@ export const GENERATE_IMAGE_TOOL_NAME = 'generate_image';
 export const GENERATE_IMAGE_DEFAULT_QUALITY = '1K';
 const GENERATE_IMAGE_DEFAULT_MAX_IMAGES = 4;
 const GENERATE_IMAGE_HARD_MAX_IMAGES = 8;
+/**
+ * Time allowed per image when sizing the limit of a call. The images of a call are made one after
+ * another under one limit, and OpenAI says a complex prompt may take up to 2 minutes.
+ */
+const GENERATE_IMAGE_SECONDS_PER_IMAGE = 150;
+export const GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT =
+  GENERATE_IMAGE_DEFAULT_MAX_IMAGES * GENERATE_IMAGE_SECONDS_PER_IMAGE;
+export const GENERATE_IMAGE_TIMEOUT_SECONDS_MAX =
+  GENERATE_IMAGE_HARD_MAX_IMAGES * GENERATE_IMAGE_SECONDS_PER_IMAGE;
 export const GENERATE_IMAGE_AUTO_MODEL = 'auto';
 
 const QUALITY_OPTIONS = ['512px', '1K', '2K', '4K'] as const;
@@ -91,6 +99,8 @@ export interface GenerateImageToolResult {
     generationTime?: string;
   }>;
   count: number;
+  /** Set when only some images were made, so the model neither calls it done nor pays for all again. */
+  message?: string;
 }
 
 interface GenerateImageToolSettings {
@@ -254,7 +264,20 @@ export function summarizeGenerateImageToolResult(
     images,
     ...(errors.length > 0 ? { errors } : {}),
     count: images.length,
+    ...(images.length > 0 && errors.length > 0
+      ? {
+          message:
+            `Made ${images.length} of ${outcomes.length} images; ${errors.length} failed. ` +
+            'The finished images are kept and shown to the user. Tell the user what is missing, ' +
+            `and to try again ask only for the missing images (count: ${errors.length}).`,
+        }
+      : {}),
   };
+}
+
+/** True when any requested image is missing: such a call is a failed call, not a success. */
+export function hasFailedImages(result: Pick<GenerateImageToolResult, 'errors'>): boolean {
+  return (result.errors?.length ?? 0) > 0;
 }
 
 async function execute(
@@ -299,10 +322,15 @@ export function register(): void {
         maxImagesPerCall: GENERATE_IMAGE_DEFAULT_MAX_IMAGES,
         defaultModel: GENERATE_IMAGE_AUTO_MODEL,
         letAiDecideQuality: false,
-        timeoutSeconds: TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
+        timeoutSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
       },
       parameterDescriptors: [
-        buildToolExecutionTimeoutDescriptor(),
+        buildToolExecutionTimeoutDescriptor({
+          defaultSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
+          maxSeconds: GENERATE_IMAGE_TIMEOUT_SECONDS_MAX,
+          description:
+            'Maximum time for one call. Its images are made one after another and share this time.',
+        }),
         {
           name: 'letAiDecideQuality',
           label: 'Let AI decide quality',

@@ -5,13 +5,13 @@ import {
   createGenerateImageToolPlan,
   GENERATE_IMAGE_AUTO_MODEL,
   GENERATE_IMAGE_DEFAULT_QUALITY,
+  GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
+  GENERATE_IMAGE_TIMEOUT_SECONDS_MAX,
   type GenerateImageToolOutcome,
   summarizeGenerateImageToolResult,
 } from '../../../src/services/tools/builtin/generate-image';
 import {
   TOOL_EXECUTION_TIMEOUT_PARAM,
-  TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
-  TOOL_EXECUTION_TIMEOUT_SECONDS_MAX,
   TOOL_EXECUTION_TIMEOUT_SECONDS_MIN,
 } from '../../../src/services/tools/execution-timeout';
 import { getTool } from '../../../src/services/tools/registry';
@@ -191,9 +191,9 @@ describe('generate_image provider definition', () => {
     );
     expect(descriptor).toMatchObject({
       type: 'number',
-      defaultValue: TOOL_EXECUTION_TIMEOUT_SECONDS_DEFAULT,
+      defaultValue: GENERATE_IMAGE_TIMEOUT_SECONDS_DEFAULT,
       min: TOOL_EXECUTION_TIMEOUT_SECONDS_MIN,
-      max: TOOL_EXECUTION_TIMEOUT_SECONDS_MAX,
+      max: GENERATE_IMAGE_TIMEOUT_SECONDS_MAX,
     });
   });
 
@@ -251,6 +251,7 @@ describe('generate_image tool result summary', () => {
         },
       ],
       count: 1,
+      message: expect.stringMatching(/^Made 1 of 2 images; 1 failed\./),
     });
   });
 });

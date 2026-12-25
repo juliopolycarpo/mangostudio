@@ -124,8 +124,8 @@ Creates one or more images via image generation models during a text chat turn.
 - **Tool name:** `generate_image`
 - **Category:** `image`
 - **Parameters:** `prompt` (required), `count` (1–4), `quality`, `model`
-- **Settings:** `timeoutSeconds` (5s–600s, default 30s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
-- **Execution:** Plans images via `createGenerateImageToolPlan()`, streams per-image outcomes, summarizes into a single result. Honors the configured `timeoutSeconds` execution budget.
+- **Settings:** `timeoutSeconds` (5s–1200s, default 600s), `maxImagesPerCall`, `defaultQuality`, `defaultModel`, `letAiDecideQuality`
+- **Execution:** Plans images via `createGenerateImageToolPlan()`, streams per-image outcomes, summarizes into a single result. The images are made one after another, and `timeoutSeconds` covers the whole call: the default allows 150 seconds for each of the four images a call may make by default. Raise it with `maxImagesPerCall`. A sub-agent's call also ends at the sub-agent timeout. When only some images were made, the call counts as failed and the result says how many are missing, so the model does not report it as done; the finished images are kept.
 
 ### `get_current_datetime`
 
@@ -243,7 +243,7 @@ The settings policy (`settings-policy.ts`) provides pure functions for:
 
 Parameter normalization throws `ToolParameterError` with a descriptive message on invalid values. The `executeTool()` function catches this via `getSafeEffectiveToolSettings()` and falls back to defaults to prevent corrupted saved settings from breaking tool execution.
 
-Long-running builtins (`bash`, `zsh`, `powershell`, `generate_image`) expose a `timeoutSeconds` setting (5–600, default 30). The chat execution layer reads this value and cancels the tool call when the budget is exceeded; shell tools also forward the abort signal so timed-out or cancelled child processes are killed instead of orphaned. Shell tools distinguish timeout from parent abort in `ShellCommandResult.termination` so only genuine timeouts surface the timeout error message. Tools without `timeoutSeconds` keep the 30-second default.
+Long-running builtins expose a `timeoutSeconds` setting: 5–600 with default 30 for `bash`, `zsh` and `powershell`, 5–1200 with default 600 for `generate_image`. The chat execution layer reads this value and cancels the tool call when the budget is exceeded; shell tools also forward the abort signal so timed-out or cancelled child processes are killed instead of orphaned. Shell tools distinguish timeout from parent abort in `ShellCommandResult.termination` so only genuine timeouts surface the timeout error message. Tools without `timeoutSeconds` keep the 30-second default.
 
 ## Tool Settings API
 

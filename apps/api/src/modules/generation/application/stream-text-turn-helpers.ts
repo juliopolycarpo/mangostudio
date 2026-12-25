@@ -36,6 +36,7 @@ import {
   createGenerateImageToolPlan,
   generateImagesForToolPlan,
   type GenerateImageToolOutcome,
+  hasFailedImages,
   summarizeGenerateImageToolResult,
 } from '../../../services/tools/builtin/generate-image';
 import {
@@ -287,9 +288,6 @@ export async function* executeImageGenerationCall(
   // eslint-disable-next-line no-useless-assignment -- The initial value is retained across asynchronous control flow and failure paths.
   let isError = false;
   let thrown: { error: unknown } | undefined;
-  /** Images the generator never reached — see `abandonUnreachedImages`. */
-  // eslint-disable-next-line no-useless-assignment -- The initial value is retained across asynchronous control flow and failure paths.
-  let abandonedCount = 0;
   let timeout: ToolTimeoutGuard | undefined;
 
   // This path yields stream events directly instead of routing through the
@@ -425,19 +423,18 @@ export async function* executeImageGenerationCall(
       }
     }
 
-    abandonedCount = yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
+    yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
     await ctx.checkpoint?.();
 
     const imageResult = summarizeGenerateImageToolResult(outcomes);
     result = imageResult;
-    // A call cut short is a failed call even when some pictures landed: the
+    // A call that missed an image is a failed call even when others landed: the
     // checkpoint files a `tool_result` without `isError` under succeeded calls,
-    // so a partial abort would tell the resume prompt this call worked and drop
-    // it off the retry list. The payload still carries `images` and `errors`,
-    // so the model sees exactly how far the batch got.
-    isError =
-      abandonedCount > 0 ||
-      (imageResult.images.length === 0 && (imageResult.errors?.length ?? 0) > 0);
+    // so a partial result would tell the resume prompt this call worked and drop
+    // it off the retry list. The payload still carries `images`, `errors` and a
+    // `message`, so the model sees exactly how far the batch got. Images the
+    // generator never reached are among the errors.
+    isError = hasFailedImages(imageResult);
   } catch (error) {
     result = { error: errorToToolMessage(error) };
     isError = true;
@@ -500,18 +497,14 @@ export async function* executeImageGenerationCall(
  * the events it yields are how the open tab learns the same thing without a
  * reload.
  *
- * Returns how many images were abandoned, which is what tells the caller the
- * call was cut short rather than finished.
- *
- * // Usage: const abandoned = yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
+ * // Usage: yield* abandonUnreachedImages(imagePartsById, outcomes, callId);
  */
 function* abandonUnreachedImages(
   imagePartsById: ReadonlyMap<string, GeneratedImagePart>,
   outcomes: GenerateImageToolOutcome[],
   toolCallId: string
-): Generator<StreamEvent, number> {
+): Generator<StreamEvent, void> {
   const reached = new Set(outcomes.map((outcome) => outcome.imageId));
-  let abandoned = 0;
 
   for (const [imageId, part] of imagePartsById) {
     if (reached.has(imageId)) continue;
@@ -534,10 +527,7 @@ function* abandonUnreachedImages(
       error: IMAGE_ABANDONED_ERROR,
       errorCode: IMAGE_ABANDONED_ERROR_CODE,
     };
-    abandoned += 1;
   }
-
-  return abandoned;
 }
 
 /**

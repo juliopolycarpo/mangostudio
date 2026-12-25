@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type OpenAI from 'openai';
+import OpenAI from 'openai';
 
 import { loadConfigForTest, resetConfig } from '../../../../src/lib/config';
 import { removeFixtureDirSync } from '../../../support/remove-fixture-dir';
@@ -54,6 +54,73 @@ describe('generated image provider URLs', () => {
       prompt: 'make an image',
       size: '1024x1024',
     });
+  });
+
+  // Bun ends a quiet connection after 5 minutes, and the SDK then repeats the paid request.
+  it('lets an image request stay quiet for longer than the fetch and SDK defaults', async () => {
+    configureImageDirs();
+    const { generateOpenAIImage } =
+      await import('../../../../src/services/providers/openai/image-generation');
+    const sentRequests: Array<BunFetchRequestInit | undefined> = [];
+    const client = new OpenAI({
+      apiKey: 'test-key',
+      fetch: (_url, init) => {
+        sentRequests.push(init as BunFetchRequestInit | undefined);
+        return Promise.resolve(Response.json({ created: 1, data: [{ b64_json: 'QUJD' }] }));
+      },
+    });
+
+    await generateOpenAIImage(client, {
+      userId: 'user-openai',
+      prompt: 'make an image',
+      modelName: 'gpt-image-1',
+    });
+
+    expect(sentRequests).toHaveLength(1);
+    expect(sentRequests[0]).toMatchObject({ timeout: false });
+    expect(new Headers(sentRequests[0]?.headers).get('x-stainless-timeout')).toBe('1200');
+  });
+
+  it('lets a Gemini image request stay quiet for longer than the fetch default', async () => {
+    configureImageDirs();
+    const { generateGeminiImage } =
+      await import('../../../../src/services/providers/gemini/image-generation');
+    const { createGeminiClient } = await import('../../../../src/services/providers/gemini/client');
+    const sentRequests: Array<{ url: string; init: BunFetchRequestInit | undefined }> = [];
+    const controller = new AbortController();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = ((input: string | URL | Request, init?: BunFetchRequestInit) => {
+      sentRequests.push({ url: input instanceof Request ? input.url : input.toString(), init });
+      return Promise.resolve(
+        Response.json({
+          candidates: [
+            { content: { parts: [{ inlineData: { data: 'QUJD', mimeType: 'image/png' } }] } },
+          ],
+        })
+      );
+    }) as typeof fetch;
+
+    try {
+      await generateGeminiImage(
+        'user-gemini',
+        'make an image',
+        undefined,
+        undefined,
+        '1K',
+        'gemini-2.5-flash-image',
+        createGeminiClient('test-key'),
+        controller.signal
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    expect(sentRequests).toHaveLength(1);
+    expect(sentRequests[0]?.url).toContain('/v1beta/models/gemini-2.5-flash-image');
+    expect(sentRequests[0]?.init).toMatchObject({ timeout: false, method: 'POST' });
+    // A Stop still reaches the request.
+    controller.abort();
+    expect(sentRequests[0]?.init?.signal?.aborted).toBe(true);
   });
 
   it('downloads DALL-E image URLs into the images directory', async () => {
