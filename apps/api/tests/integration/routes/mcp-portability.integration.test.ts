@@ -330,6 +330,41 @@ describe('mcp portability routes', () => {
     );
   });
 
+  it.each([
+    ['sh', ['-c', 'export API_KEY=PRIVATE; exec npx server'], 'argument 2 (API_KEY)'],
+    ['bash', ['-lc', 'npx server --api-key PRIVATE'], 'argument 2 (--api-key)'],
+    ['cmd', ['/c', '(set API_KEY=PRIVATE)&& npx x'], 'argument 2 (API_KEY)'],
+    ['npx server --token PRIVATE', [], 'its command (--token)'],
+  ])('refuses to export %j %j', async (command, args, place) => {
+    const app = authedApp();
+    const identity = { name: 'Script', slug: 'script', transport: 'stdio' };
+    await addServer(app, { ...identity, command, args });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { all: true })
+    );
+
+    const text = await response.text();
+    expect(text).not.toContain('PRIVATE');
+    expect(response.status).toBe(422);
+    expect((JSON.parse(text) as ApiErrorResponse).error).toContain(`a credential in ${place}.`);
+  });
+
+  it('exports ordinary TLS options and scripts that read a variable', async () => {
+    const app = authedApp();
+    const args = ['-c', 'API_KEY=$API_KEY npx server --key server.pem', '--key', '/tls/server'];
+    const identity = { name: 'Tls', slug: 'tls', transport: 'stdio' };
+    await addServer(app, { ...identity, command: 'sh', args });
+
+    const response = await app.handle(
+      jsonRequest('/mcp/servers/portability/export', 'POST', { all: true })
+    );
+
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { content } = (await response.json()) as ExportMcpServersResponse;
+    expect(JSON.parse(content)).toMatchObject({ mcpServers: { tls: { command: 'sh', args } } });
+  });
+
   it('imports in another account what it exported with a reference to a secret variable', async () => {
     // eslint-disable-next-line no-template-curly-in-string -- the bridge expands it itself
     const args = ['--header', 'Authorization: Bearer ${TOKEN}'];

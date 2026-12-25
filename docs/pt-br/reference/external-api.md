@@ -45,8 +45,9 @@ funcionam em `/api/auth/**`.
 
 Escrita ou exclusão com chave read-only retorna `API_KEY_SCOPE_FORBIDDEN` (403).
 
-`GET /api/mcp/servers` esconde as credenciais de uma chave `read-only`: os
-argumentos que contêm uma e todos os valores de `env` aparecem como `[hidden]`, e
+`GET /api/mcp/servers` esconde as credenciais de uma chave `read-only`: o
+comando ou argumento que contém uma, também dentro de um script como
+`bash -c "API_KEY=… run"`, e todos os valores de `env` aparecem como `[hidden]`, e
 a URL vem sem senha e sem o valor de um parâmetro de credencial como `api_key`.
 Uma chave `full` recebe os valores guardados, para poder ler um servidor,
 alterá-lo e gravá-lo de volta.

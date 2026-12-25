@@ -12,7 +12,7 @@ import type {
 import type { Kysely } from 'kysely';
 
 import type { Database, McpServerSelect } from '../../../db/types';
-import { containsCredential, findCredentialArguments } from '../../../lib/credential-arguments';
+import { findCredentialArguments } from '../../../lib/credential-arguments';
 import {
   disposeMcpServer,
   getMcpRuntimeStatus,
@@ -62,14 +62,14 @@ export async function listMcpServers(
 
 /** Any variable may be a credential, whatever its name, so `env` keeps names only. */
 function withoutCredentials(server: McpServer): McpServer {
-  const hidden = new Set(findCredentialArguments(server.args).map(({ position }) => position));
+  // The command goes first, so its position is 1 and the first argument has 2.
+  const hidden = new Set(
+    findCredentialArguments([server.command ?? '', ...server.args]).map(({ position }) => position)
+  );
   return {
     ...server,
-    command:
-      server.command !== null && containsCredential(server.command) ? HIDDEN_VALUE : server.command,
-    args: server.args.map((arg, index) =>
-      hidden.has(index + 1) || containsCredential(arg) ? HIDDEN_VALUE : arg
-    ),
+    command: hidden.has(1) ? HIDDEN_VALUE : server.command,
+    args: server.args.map((arg, index) => (hidden.has(index + 2) ? HIDDEN_VALUE : arg)),
     env: Object.fromEntries(Object.keys(server.env).map((name) => [name, HIDDEN_VALUE])),
     url:
       server.url !== null && URL.canParse(server.url)

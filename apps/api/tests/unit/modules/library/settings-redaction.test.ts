@@ -234,6 +234,11 @@ updated_at = 1979-05-27T07:32:00Z
     '["curl", "--token", "PRIVATE"]',
     'Bash(export GITHUB_PAT=PRIVATE)',
     '-----BEGIN OPENSSH PRIVATE KEY-----\nPRIVATE',
+    'Bash(API_KEY=PRIVATE curl https://x.test:*)',
+    'WebFetch(https://x.test/?token=PRIVATE)',
+    "bash -c 'export API_KEY=PRIVATE && node hook.js'",
+    'PGPASSWORD=PRIVATE psql',
+    'server --key PRIVATE',
   ])('redacts the setting %j', (value) => {
     expect(redactSettingsDocument({ command: value }, { homeDir: '/home/ada' })).toEqual([
       { path: 'command', presentation: 'redacted' },
@@ -246,6 +251,8 @@ updated_at = 1979-05-27T07:32:00Z
     'https://mcp.test/sse?mode=auth',
     'Start with the basic setup, then ask.',
     '["git", ["status", "log"]]',
+    'Bash(API_KEY=$API_KEY curl https://x.test:*)',
+    'server --key server.pem',
     'curl -H "Authorization: Bearer $' + '{TOKEN}" https://api.test',
   ])('keeps the setting %j visible', (value) => {
     expect(redactSettingsDocument({ command: value }, { homeDir: '/home/ada' })).toEqual([
