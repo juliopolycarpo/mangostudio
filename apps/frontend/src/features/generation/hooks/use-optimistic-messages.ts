@@ -31,6 +31,7 @@ export function useOptimisticMessages() {
       const isBeingRead =
         state?.fetchStatus === 'fetching' && state.fetchMeta?.fetchMore === undefined;
       // The first read is let through: without it the chat would show only this turn.
+      // It keeps these rows when it lands; see `boundedTranscriptRefetch`.
       if (isBeingRead && state.data !== undefined) {
         void queryClient.cancelQueries({ queryKey, exact: true });
       }

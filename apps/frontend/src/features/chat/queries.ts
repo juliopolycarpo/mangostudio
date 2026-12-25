@@ -39,7 +39,13 @@ import {
 import { invalidateChatCapabilities } from './hooks/capability-invalidation';
 import { withRefusedSend } from './lib/refused-sends';
 import { selectRunningReplyId } from './lib/running-reply';
-import { catchUpNewestPages, loadOlderPage, type MessagesCache } from './transcript-pages';
+import {
+  catchUpNewestPages,
+  flattenTranscript,
+  loadOlderPage,
+  type MessagesCache,
+  withMissingRows,
+} from './transcript-pages';
 import { takeBackgroundRun } from './transcript-read-ahead';
 
 // ---------------------------------------------------------------------------
@@ -404,7 +410,15 @@ async function readTranscript(
 /** Every read of the transcript: bounded, and keeping the rows only this tab holds. */
 const boundedTranscriptRefetch = (chatId: string) =>
   (async (fetchEveryPage: () => Promise<MessagesCache>, _context: unknown, query: Query) => {
-    const transcript = await readTranscript(chatId, fetchEveryPage, query);
+    const isFirstRead = query.state.data === undefined;
+    let transcript = await readTranscript(chatId, fetchEveryPage, query);
+    // A turn sent during the first read put its rows in the cache, and a read that began
+    // before the hub stored them lands without them: always in a chat that send created.
+    // With a running reply in it, the read has that turn under the hub's ids.
+    if (isFirstRead && selectRunningReplyId(transcript) === null) {
+      const sentMeanwhile = query.state.data as MessagesCache | undefined;
+      transcript = withMissingRows(transcript, flattenTranscript(sentMeanwhile));
+    }
     return withRefusedSend(chatId, transcript);
   }) as unknown as QueryPersister<MessagesPage, ReturnType<typeof messageKeys.list>, string | null>;
 

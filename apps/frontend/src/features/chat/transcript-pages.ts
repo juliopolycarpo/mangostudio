@@ -109,6 +109,31 @@ export function flattenTranscript(
 }
 
 /**
+ * Adds the `rows` the transcript does not hold to the end of its newest page: the
+ * ones only this tab has.
+ *
+ * @example
+ * withMissingRows(transcript, [question, refusalCard]);
+ */
+export function withMissingRows(
+  transcript: MessagesCache,
+  rows: readonly Message[]
+): MessagesCache {
+  const newestPage = transcript.pages[0];
+  if (!newestPage) return transcript;
+  const held = new Set(transcript.pages.flatMap((page) => page.messages.map((row) => row.id)));
+  const missing = rows.filter((row) => !held.has(row.id));
+  if (missing.length === 0) return transcript;
+  return {
+    ...transcript,
+    pages: [
+      { ...newestPage, messages: [...newestPage.messages, ...missing] },
+      ...transcript.pages.slice(1),
+    ],
+  };
+}
+
+/**
  * Refreshes the newest end of a transcript without re-reading the history the
  * reader has scrolled back through.
  *

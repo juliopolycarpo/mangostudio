@@ -1,6 +1,6 @@
 import type { Message } from '@mangostudio/shared/chat';
 
-import type { MessagesCache } from '../transcript-pages';
+import { type MessagesCache, withMissingRows } from '../transcript-pages';
 
 /**
  * The rows of a send the hub refused before it stored anything, by chat.
@@ -28,16 +28,5 @@ export function forgetRefusedSend(chatId: string): void {
  */
 export function withRefusedSend(chatId: string, transcript: MessagesCache): MessagesCache {
   const rows = refusedSends.get(chatId);
-  const newestPage = transcript.pages[0];
-  if (!rows || !newestPage) return transcript;
-  const held = new Set(transcript.pages.flatMap((page) => page.messages.map((row) => row.id)));
-  const missing = rows.filter((row) => !held.has(row.id));
-  if (missing.length === 0) return transcript;
-  return {
-    ...transcript,
-    pages: [
-      { ...newestPage, messages: [...newestPage.messages, ...missing] },
-      ...transcript.pages.slice(1),
-    ],
-  };
+  return rows ? withMissingRows(transcript, rows) : transcript;
 }
