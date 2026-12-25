@@ -267,7 +267,7 @@ lazy chunk count, and for each first use of a feature (terminal, first fenced co
 Git and GitHub panels) how many rounds of requests and how many chunk requests it needs.
 `--budget` makes the Brotli total of the eager files a gate; `.github/workflows/build.yml`
 runs it as the last step of the build job, so a miss still leaves the uploaded frontend to
-inspect. The limit lives in `scripts/ci/frontend-bundle-budget.json`, about 1% above the
+inspect. The limit lives in `scripts/ci/frontend-bundle-budget.json`, 1 to 2% above the
 build it was set from. Rebuilding one commit with five Bun revisions (canaries from 5 to 16
 November and stable 1.4.4) moved the eager Brotli total by 276 B (429,761 to 430,037), so
 the slack is room for growth, not for bundler drift. The gate is for a large accidental
