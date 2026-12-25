@@ -106,6 +106,18 @@ Both read pairing or serve credentials from `credentials.json` and non-secret
 settings from `runtime.json`. A user-level service can keep either mode running
 across logout and reboot without leaving a terminal open.
 
+### How to call the runtime
+
+Nothing puts a downloaded or pushed `mangostudio-runtime` on `PATH`, so call it
+by path. The examples below write the bare name for short:
+
+| Where it is                  | Linux and macOS                                       | Windows PowerShell                                        |
+| ---------------------------- | ----------------------------------------------------- | --------------------------------------------------------- |
+| The folder you downloaded to | `./mangostudio-runtime`                               | `.\mangostudio-runtime.exe`                               |
+| The slot, after an `install` | `~/.mango/runtime/remote/current/mangostudio-runtime` | `& "$HOME\.mango\runtime\remote\mangostudio-runtime.cmd"` |
+
+The environment card prints its commands with the path already in them.
+
 ## Service commands
 
 ```bash
@@ -159,13 +171,19 @@ the launcher does not exist yet.
 
 `service install` refuses in that state rather than writing a unit that would
 fail to start at every boot, and `doctor` reports the same gap as a `fail`. Both
-name the command that fixes it:
+name the command that fixes it, `install`, which copies the binary into
+`~/.mango/runtime/remote`. The whole order, from the folder with the download:
 
 ```bash
-mangostudio-runtime install          # copies this binary into ~/.mango/runtime/remote
-mangostudio-runtime setup --slot remote
-mangostudio-runtime connect --hub wss://hub.example.com/api/runtime
-mangostudio-runtime service install
+./mangostudio-runtime install
+./mangostudio-runtime setup --slot remote
+printf %s '<token from the environment card>' | ./mangostudio-runtime connect --hub wss://hub.example.com/api/runtime --token -
+```
+
+`connect` keeps running. Stop it with Ctrl+C once the card says Connected, then:
+
+```bash
+./mangostudio-runtime service install --mode connect
 ```
 
 `install` keeps the version it replaced, because a running service is still
@@ -205,7 +223,7 @@ back on the binary behind `current`.
 both, and service commands refuse with a distinct error. Prefix the command:
 
 ```bash
-XDG_RUNTIME_DIR=/run/user/$(id -u) mangostudio-runtime service status
+XDG_RUNTIME_DIR=/run/user/$(id -u) ~/.mango/runtime/remote/current/mangostudio-runtime service status
 ```
 
 Use a login shell or export `DBUS_SESSION_BUS_ADDRESS` when your distro requires
@@ -237,10 +255,15 @@ downloaded:
 
 ```powershell
 .\mangostudio-runtime.exe install
-mangostudio-runtime setup --slot remote
+.\mangostudio-runtime.exe setup --slot remote
 $env:MANGOSTUDIO_RUNTIME_TOKEN='<token from the environment card>'
-mangostudio-runtime connect --hub wss://hub.example.com/api/runtime
-mangostudio-runtime service install --mode connect
+.\mangostudio-runtime.exe connect --hub wss://hub.example.com/api/runtime
+```
+
+`connect` keeps running. Stop it with Ctrl+C once the card says Connected, then:
+
+```powershell
+.\mangostudio-runtime.exe service install --mode connect
 ```
 
 `install` copies the binary into `%USERPROFILE%\.mango\runtime\remote\<version>\`
@@ -261,7 +284,7 @@ as Linux and macOS: setup answered, the chosen mode configured, and a binary
 published through the shim.
 
 ```powershell
-mangostudio-runtime service status --json
+.\mangostudio-runtime.exe service status --json
 ```
 
 What the CLI registers:

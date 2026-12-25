@@ -190,7 +190,7 @@ describe('buildRuntimeLifecycleView', () => {
       nowMs: 1,
     });
     expect(ws.actions).toEqual([]);
-    expect(ws.manualCommands?.setup).toContain('setup --slot remote');
+    expect(ws.manualCommands?.[0]?.setup).toContain('setup --slot remote');
 
     const http = buildRuntimeLifecycleView({
       transportKind: 'http',
@@ -200,7 +200,7 @@ describe('buildRuntimeLifecycleView', () => {
       nowMs: 1,
       platformHint: 'linux-arm64',
     });
-    expect(http.manualCommands?.install).toBeTruthy();
+    expect(http.manualCommands?.map(({ platformId }) => platformId)).toEqual(['linux-arm64']);
 
     const wsl = buildRuntimeLifecycleView({
       transportKind: 'wsl',
@@ -315,21 +315,29 @@ describe('buildRuntimeLifecycleView', () => {
     });
 
     expect(view.actions).toEqual([]);
-    expect(view.manualCommands?.install).toBeDefined();
+    expect(view.manualCommands?.[0]?.download).toBeDefined();
   });
 
   // A machine that has never paired is exactly when this block is read, so the
-  // hub has to say it is guessing rather than hand a Windows user Linux bytes.
-  it('names the platform the manual commands are for and flags a guess', () => {
-    const guessed = buildRuntimeLifecycleView({
+  // hub offers every build rather than hand a Windows user Linux bytes.
+  it('offers commands for every published build until the machine reports its platform', () => {
+    const unknown = buildRuntimeLifecycleView({
       transportKind: 'websocket',
       health: null,
       readAtMs: null,
       connected: false,
       nowMs: 1,
     });
-    expect(guessed.manualCommands?.platformId).toBe('linux-x64');
-    expect(guessed.manualCommands?.platformAssumed).toBe(true);
+    expect(unknown.manualCommands?.map(({ platformId }) => platformId)).toEqual([
+      'linux-x64',
+      'linux-arm64',
+      'linux-x64-musl',
+      'linux-arm64-musl',
+      'darwin-arm64',
+      'darwin-x64',
+      'windows-x64',
+      'windows-arm64',
+    ]);
 
     const reported = buildRuntimeLifecycleView({
       transportKind: 'websocket',
@@ -339,8 +347,7 @@ describe('buildRuntimeLifecycleView', () => {
       nowMs: 1,
       platformHint: 'win32-x64',
     });
-    expect(reported.manualCommands?.platformId).toBe('windows-x64');
-    expect(reported.manualCommands?.platformAssumed).toBe(false);
+    expect(reported.manualCommands?.map(({ platformId }) => platformId)).toEqual(['windows-x64']);
   });
 
   // Regression: `install` used to survive this gate, which made a machine's
@@ -607,13 +614,13 @@ describe('manual install commands on a released hub', () => {
       connected: false,
       nowMs: 1,
       platformHint,
-    }).manualCommands;
+    }).manualCommands?.[0];
 
   // Downloading an executable and chmod'ing it without checking the release
   // checksum is the one shape this block must never hand a user.
   it('checksums the download before chmod on posix', () => {
     const manual = manualFor('linux-x64');
-    const install = manual?.install ?? '';
+    const install = manual?.download ?? '';
 
     expect(install).toContain('sha256sum -c -');
     expect(install).toContain('SHA256SUMS');
@@ -626,17 +633,42 @@ describe('manual install commands on a released hub', () => {
   it('gives Windows a separate verify line since PowerShell cannot chain it', () => {
     const manual = manualFor('win32-x64');
 
-    expect(manual?.install).toContain('mangostudio-runtime.exe');
+    expect(manual?.download).toContain('mangostudio-runtime.exe');
     expect(manual?.verify).toContain('Get-FileHash');
     expect(manual?.verify).toContain('SHA256SUMS');
     expect(manual?.verify).toContain('checksum mismatch');
-    expect(manual?.serviceInstall).toBeUndefined();
   });
 
-  it('uses the downloaded binary path for posix service install', () => {
-    const manual = manualFor('linux-x64');
-    expect(manual?.serviceInstall).toBe('./mangostudio-runtime service install --mode connect');
+  it('checks the download with a tool every macOS version has', () => {
+    const download = manualFor('darwin-arm64')?.download ?? '';
+    expect(download).toContain('| shasum -a 256 -c -');
+    expect(download).not.toContain('sha256sum');
   });
+
+  // The download lands in the current folder, which no shell searches, and
+  // `service install` refuses until `install` has filled the slot.
+  it.each([
+    ['linux-x64', '9.9.9-test', './mangostudio-runtime'],
+    ['darwin-arm64', '9.9.9-test', './mangostudio-runtime'],
+    ['win32-x64', '9.9.9-test', '.\\mangostudio-runtime.exe'],
+    ['linux-x64', 'dev', './mangostudio-runtime'],
+    ['win32-x64', 'dev', '.\\mangostudio-runtime.exe'],
+  ])(
+    'calls the downloaded runtime by path on %s (version %s)',
+    (platformHint, version, runtime) => {
+      process.env.VERSION = version;
+      const manual = manualFor(platformHint);
+      expect({
+        install: manual?.install,
+        setup: manual?.setup,
+        serviceInstall: manual?.serviceInstall,
+      }).toEqual({
+        install: `${runtime} install`,
+        setup: `${runtime} setup --slot remote --profile full --yes`,
+        serviceInstall: `${runtime} service install --mode connect`,
+      });
+    }
+  );
 
   // A dial-in machine cannot be pushed to, so this one-liner is the whole
   // install story for it. Both halves — the tag and the asset — have to name
@@ -649,8 +681,8 @@ describe('manual install commands on a released hub', () => {
     const tagUrl =
       'https://github.com/juliopolycarpo/mangostudio/releases/download/v9.9.9-canary.abcdef0';
 
-    expect(manual?.install).toContain(`${tagUrl}/${asset}`);
-    expect(manual?.install).toContain(`${tagUrl}/SHA256SUMS`);
+    expect(manual?.download).toContain(`${tagUrl}/${asset}`);
+    expect(manual?.download).toContain(`${tagUrl}/SHA256SUMS`);
   });
 });
 

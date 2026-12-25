@@ -3915,12 +3915,23 @@ export const messages = {
         },
         manual: {
           platform: 'Comandos para o build {platform}.',
-          platformAssumed:
-            'Esta máquina ainda não se conectou, então estes comandos assumem o build {platform}. Confira se corresponde antes de executá-los.',
-          install: 'Instalar naquela máquina',
+          platformUnknown:
+            'Escolha o que aquela máquina usa e rode estes comandos lá, em ordem, na mesma pasta.',
+          platformLabel: 'Plataforma daquela máquina',
+          platforms: {
+            'linux-x64': 'Linux, x64',
+            'linux-arm64': 'Linux, ARM64',
+            'linux-x64-musl': 'Linux com musl (Alpine), x64',
+            'linux-arm64-musl': 'Linux com musl (Alpine), ARM64',
+            'darwin-arm64': 'macOS, Apple silicon',
+            'darwin-x64': 'macOS, Intel',
+            'windows-x64': 'Windows, x64 (PowerShell)',
+            'windows-arm64': 'Windows, ARM64 (PowerShell)',
+          },
+          download: 'Baixar naquela máquina',
           verify: 'Verificar o download',
+          install: 'Instalar',
           setup: 'Registrar consentimento',
-          serviceInstall: 'Manter em execução',
         },
         consent: {
           title: 'Permissões do runtime',
@@ -3947,14 +3958,14 @@ export const messages = {
           'Revogar este token de pareamento? O runtime que o usa desconecta imediatamente e não consegue reconectar até você emitir um novo.',
         issueFailed: 'Não foi possível emitir o token de pareamento.',
         revokeFailed: 'Não foi possível revogar o token de pareamento.',
-        tokenIssued: 'Rode este comando naquela máquina.',
+        tokenIssued: 'Rode isto naquela máquina, na pasta em que você baixou o runtime.',
         tokenOnce:
           'O token é mostrado uma única vez. Emita um novo se perdê-lo — isso também aposenta este.',
         stepConnect: 'Conecte ao MangoStudio',
         stepConnectPowerShell: 'No Windows, no PowerShell',
         stepService: 'Manter rodando após sair da sessão',
         serviceHint:
-          'Atualize este runtime pelo card primeiro, depois instale o serviço para o connect sobreviver a reinícios sem um terminal aberto.',
+          'Esse comando continua rodando. Quando este card mostrar Conectado, pare-o com Ctrl+C e instale o serviço, que se conecta de novo agora e depois de cada reinício.',
       },
       directUrl: {
         title: 'URL direta',
@@ -3963,9 +3974,10 @@ export const messages = {
         baseUrlLabel: 'URL base',
         baseUrlHint: 'http://host:porta ou https://… — o runtime serve WebSocket em /.',
         stepServe: 'Escute o MangoStudio naquela máquina',
+        stepServePowerShell: 'No Windows, no PowerShell',
         stepService: 'Manter rodando após sair da sessão',
         serviceHint:
-          'Depois que o serve guardar endereço e token, atualize este runtime pelo card e então instale o serviço de usuário para sobreviver a reinícios.',
+          'Esse comando mostra o token para colar acima e continua rodando. Depois, pare-o com Ctrl+C e instale o serviço, que volta a escutar agora e depois de cada reinício.',
         tokenLabel: 'Token do serve',
         tokenHint:
           'Somente escrita. Cole o token impresso pelo serve. Salvar aqui não muda o token naquela máquina.',

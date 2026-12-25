@@ -520,12 +520,23 @@ export const messages: FeatureMessages<'environments'> = {
         },
         manual: {
           platform: 'Commands for the {platform} build.',
-          platformAssumed:
-            'This machine has not connected yet, so these commands assume the {platform} build. Check it matches before running them.',
-          install: 'Install on that machine',
+          platformUnknown:
+            'Choose what that machine runs, then run these there in order, from one folder.',
+          platformLabel: 'Platform of that machine',
+          platforms: {
+            'linux-x64': 'Linux, x64',
+            'linux-arm64': 'Linux, ARM64',
+            'linux-x64-musl': 'Linux with musl (Alpine), x64',
+            'linux-arm64-musl': 'Linux with musl (Alpine), ARM64',
+            'darwin-arm64': 'macOS, Apple silicon',
+            'darwin-x64': 'macOS, Intel',
+            'windows-x64': 'Windows, x64 (PowerShell)',
+            'windows-arm64': 'Windows, ARM64 (PowerShell)',
+          },
+          download: 'Download on that machine',
           verify: 'Verify the download',
+          install: 'Install it',
           setup: 'Record consent',
-          serviceInstall: 'Keep it running',
         },
         consent: {
           title: 'Runtime permissions',
@@ -553,14 +564,14 @@ export const messages: FeatureMessages<'environments'> = {
           'Revoke this pairing token? The runtime using it disconnects immediately and cannot reconnect until you issue a new one.',
         issueFailed: 'The pairing token could not be issued.',
         revokeFailed: 'The pairing token could not be revoked.',
-        tokenIssued: 'Run this on that machine.',
+        tokenIssued: 'Run this on that machine, in the folder you downloaded the runtime to.',
         tokenOnce:
           'The token is shown once. Issue a new one if you lose it — that also retires this one.',
         stepConnect: 'Connect it to MangoStudio',
         stepConnectPowerShell: 'On Windows, in PowerShell',
         stepService: 'Keep it running after you log out',
         serviceHint:
-          'Upgrade this runtime from its card first, then install the service so connect survives reboot without a terminal session.',
+          'That command keeps running. When this card says Connected, stop it with Ctrl+C and install the service, which connects again now and after a restart.',
       },
       directUrl: {
         title: 'Direct URL',
@@ -569,9 +580,10 @@ export const messages: FeatureMessages<'environments'> = {
         baseUrlLabel: 'Base URL',
         baseUrlHint: 'http://host:port or https://… — the runtime serves WebSocket on /.',
         stepServe: 'Listen for MangoStudio on that machine',
+        stepServePowerShell: 'On Windows, in PowerShell',
         stepService: 'Keep it running after you log out',
         serviceHint:
-          'Once serve has stored a listen address and token, upgrade this runtime from its card, then install the user service so it survives reboot.',
+          'That command prints the token to paste above and keeps running. Then stop it with Ctrl+C and install the service, which listens again now and after a restart.',
         tokenLabel: 'Serve token',
         tokenHint:
           'Write-only. Paste the token printed by serve. Saving it here does not change the token on that machine.',

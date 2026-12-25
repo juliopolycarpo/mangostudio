@@ -202,6 +202,8 @@ reportada contra um hub de desenvolvimento, que não tem release para comparar.
 
 O segundo binário, `mangostudio-runtime`, tem os próprios comandos —
 `connect`, `serve`, `setup`, `install`, `service`, `health`, `doctor` e `audit`.
+Um runtime baixado ou enviado pelo hub não entra no `PATH`: chame-o pelo caminho,
+como `./mangostudio-runtime` ou `.\mangostudio-runtime.exe`.
 `install` copia o binário que você baixou para dentro do slot
 (`~/.mango/runtime/<slot>/`) e publica o lançador usado por `service install`.
 No Unix, é o ponteiro `current`; no Windows, é o arquivo estável

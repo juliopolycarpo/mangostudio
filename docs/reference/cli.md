@@ -475,6 +475,11 @@ as the main binary — that is how MangoStudio finds it. On another machine you 
 
 `stdio` also works as a bare word (`mangostudio-runtime stdio`).
 
+A runtime you downloaded or the hub pushed is on no `PATH`: write its path where the
+examples below say `mangostudio-runtime`, for example `./mangostudio-runtime` or
+`.\mangostudio-runtime.exe`. See
+[How to call the runtime](../operations/remote-runtimes.md#how-to-call-the-runtime).
+
 In `--stdio` mode stdout carries protocol frames and nothing else; every diagnostic
 goes to stderr, which MangoStudio collects into its own logs. The hub launches Local
 as this binary. `mangostudio doctor` reports the one Local would run —
@@ -518,6 +523,8 @@ printf %s "$TOKEN" | mangostudio-runtime connect --hub wss://hub.example.com/api
 mangostudio-runtime connect   # afterwards: reuses the stored hub URL and token
 mangostudio-runtime service install --mode connect
 ```
+
+The last line needs the runtime in its slot ([`install`](#install)) and `connect` stopped.
 
 `printf` and single quotes are neither `cmd.exe` nor PowerShell. On Windows, use
 the environment variable, which keeps the secret out of argv the same way:

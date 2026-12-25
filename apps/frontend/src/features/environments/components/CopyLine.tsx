@@ -38,7 +38,9 @@ export function CopyLine({ label, value }: CopyLineProps) {
           button do; a long command grows it rather than being cut. */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <code className="flex min-h-8 min-w-0 flex-1 items-center break-words rounded-sm border border-stroke bg-canvas px-3 py-1 font-mono text-xs text-fg">
-          <span className="min-w-0">{value}</span>
+          {/* Spaces kept for whoever selects the text: `shasum -c` refuses a line
+              whose two spaces became one. */}
+          <span className="min-w-0 whitespace-pre-wrap">{value}</span>
         </code>
         <Button variant="secondary" className="w-full sm:w-auto" onClick={() => void copy(value)}>
           {copied ? <Check size={ICON_SM} /> : <Copy size={ICON_SM} />}

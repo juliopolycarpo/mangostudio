@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from 'bun:test';
 
-import type { Environment, RuntimeLifecycleView } from '@mangostudio/shared/environments';
+import type {
+  Environment,
+  RuntimeLifecycleView,
+  RuntimeManualCommands,
+} from '@mangostudio/shared/environments';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
@@ -37,6 +41,30 @@ const VIEW: RuntimeLifecycleView = {
   actions: ['install', 'reinstall', 'upgrade'],
 };
 
+const LINUX_COMMANDS = {
+  platformId: 'linux-x64',
+  download: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
+  install: './mangostudio-runtime install',
+  setup: './mangostudio-runtime setup --slot remote --profile full --yes',
+  serviceInstall: './mangostudio-runtime service install --mode connect',
+} as const satisfies RuntimeManualCommands;
+
+const WINDOWS_COMMANDS = {
+  platformId: 'windows-x64',
+  download: 'curl.exe -fsSL https://example.test/runtime.exe -o mangostudio-runtime.exe',
+  verify: 'Get-FileHash .\\mangostudio-runtime.exe',
+  install: '.\\mangostudio-runtime.exe install',
+  setup: '.\\mangostudio-runtime.exe setup --slot remote --profile full --yes',
+  serviceInstall: '.\\mangostudio-runtime.exe service install --mode connect',
+} as const satisfies RuntimeManualCommands;
+
+/** Every command the panel prints, top to bottom. */
+function printedCommands(): (string | null)[] {
+  return [...screen.getByTestId('runtime-lifecycle-panel').querySelectorAll('code')].map(
+    (command) => command.textContent
+  );
+}
+
 describe('RuntimeLifecyclePanel', () => {
   it('renders WSL install actions from the hub view', async () => {
     scenario.respondWithJson('GET', '/api/environments/ubuntu-box/runtime', { body: VIEW });
@@ -44,7 +72,9 @@ describe('RuntimeLifecyclePanel', () => {
 
     await screen.findByTestId('runtime-lifecycle-panel');
     expect(screen.getByText(labels.title)).toBeInTheDocument();
-    expect(screen.getByText(labels.stale)).toBeInTheDocument();
+    // No runtime ever answered here: there is no reading that could be out of date.
+    expect(screen.getByText(labels.noHealth)).toBeInTheDocument();
+    expect(screen.queryByText(labels.stale), 'badge of a machine with no runtime').toBeNull();
     expect(screen.getByRole('button', { name: labels.actions.install })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: labels.actions.reinstall })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: labels.actions.upgrade })).toBeInTheDocument();
@@ -64,12 +94,7 @@ describe('RuntimeLifecyclePanel', () => {
         stale: true,
         slotBytes: null,
         actions: [],
-        manualCommands: {
-          platformId: 'linux-x64',
-          platformAssumed: false,
-          install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
-          setup: './mangostudio-runtime setup --slot remote --profile full --yes',
-        },
+        manualCommands: [LINUX_COMMANDS],
       } satisfies RuntimeLifecycleView,
     });
     render(<RuntimeLifecyclePanel environment={websocket} />);
@@ -77,10 +102,16 @@ describe('RuntimeLifecyclePanel', () => {
     await waitFor(() => {
       expect(screen.getByText(labels.manual.install)).toBeInTheDocument();
     });
-    expect(
-      screen.getByText('curl -fsSL https://example.test/runtime -o mangostudio-runtime')
-    ).toBeInTheDocument();
-    expect(screen.getByTestId('manual-platform')).toHaveTextContent('linux-x64');
+    // In the order they work. The service is not among them: it refuses until
+    // the machine has paired, so the pairing panel prints it after that step.
+    expect(printedCommands()).toEqual([
+      LINUX_COMMANDS.download,
+      LINUX_COMMANDS.install,
+      LINUX_COMMANDS.setup,
+    ]);
+    expect(screen.getByTestId('manual-platform')).toHaveTextContent('Linux, x64');
+    // Collapsed spaces would break the checksum line when its text is selected.
+    expect(screen.getByText(LINUX_COMMANDS.install)).toHaveClass('whitespace-pre-wrap');
   });
 
   it('shows the live upgrade action for connected websocket and stdio runtimes', async () => {
@@ -108,9 +139,10 @@ describe('RuntimeLifecyclePanel', () => {
   });
 
   // The block is read before a machine has ever paired, which is exactly when
-  // the hub is guessing — so the copy has to say so rather than hand a Windows
+  // the hub cannot know its platform — so it asks rather than hand a Windows
   // user a Linux download.
-  it('says so when the platform behind the manual commands is a guess', async () => {
+  it('lets the reader pick the platform of a machine that never connected', async () => {
+    const user = userEvent.setup();
     const websocket: Environment = {
       ...WSL,
       id: 'never-paired',
@@ -124,22 +156,24 @@ describe('RuntimeLifecyclePanel', () => {
         stale: true,
         slotBytes: null,
         actions: [],
-        manualCommands: {
-          platformId: 'linux-x64',
-          platformAssumed: true,
-          install: 'curl -fsSL https://example.test/runtime -o mangostudio-runtime',
-          verify: 'sha256sum -c -',
-        },
+        manualCommands: [LINUX_COMMANDS, WINDOWS_COMMANDS],
       } satisfies RuntimeLifecycleView,
     });
     render(<RuntimeLifecyclePanel environment={websocket} />);
 
     const note = await screen.findByTestId('manual-platform');
-    expect(note).toHaveTextContent('linux-x64');
-    expect(note.textContent).toBe(
-      formatMessage(labels.manual.platformAssumed, { platform: 'linux-x64' })
+    expect(note).toHaveTextContent(labels.manual.platformUnknown);
+
+    await user.click(screen.getByRole('combobox', { name: labels.manual.platformLabel }));
+    await user.click(
+      await screen.findByRole('option', { name: labels.manual.platforms['windows-x64'] })
     );
-    expect(screen.getByText(labels.manual.verify)).toBeInTheDocument();
+    expect(printedCommands()).toEqual([
+      WINDOWS_COMMANDS.download,
+      WINDOWS_COMMANDS.verify,
+      WINDOWS_COMMANDS.install,
+      WINDOWS_COMMANDS.setup,
+    ]);
   });
 
   // A runtime too old to re-check tool paths on its own machine leaves a
