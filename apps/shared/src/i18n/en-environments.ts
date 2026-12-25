@@ -444,7 +444,7 @@ export const messages: FeatureMessages<'environments'> = {
         unconfirmed:
           "Environment removed. The hub could not check whether it had a saved token. If it did, delete these entries from the hub's keychain or secrets.json: {entries}",
       },
-      noManifest: 'Connect to inspect runtime capabilities.',
+      noManifest: 'Capabilities appear here while the runtime is connected.',
       git: 'Git {version}',
       gitUnavailable: 'Git unavailable',
       shells: 'Shells: {shells}',

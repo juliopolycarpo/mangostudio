@@ -3661,7 +3661,7 @@ export const messages = {
         unconfirmed:
           'Ambiente removido. O hub não conseguiu verificar se havia um token salvo. Se havia, apague estas entradas do chaveiro ou do secrets.json do hub: {entries}',
       },
-      noManifest: 'Conecte para inspecionar as capacidades do runtime.',
+      noManifest: 'As capacidades aparecem aqui quando o runtime está conectado.',
       git: 'Git {version}',
       gitUnavailable: 'Git indisponível',
       shells: 'Shells: {shells}',
