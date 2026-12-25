@@ -40,6 +40,7 @@ import {
   validateWorkdir,
   type WorkdirValidationResult,
 } from '../../workspaces/application/workdir-validation';
+import { markKeptDifferent } from '../application/conflict-resolution';
 import {
   type EnvironmentLibraryService,
   environmentLibraryService,
@@ -330,12 +331,14 @@ export function createLibraryRouteService(
   library: EnvironmentLibraryService = environmentLibraryService
 ): LibraryRouteService {
   return {
-    discover: (userId, force, workspaceRoot, environmentId, kinds) =>
-      library.discover(getDb(), scopeFor(userId, environmentId), {
+    discover: async (userId, force, workspaceRoot, environmentId, kinds) => {
+      const scan = await library.discover(getDb(), scopeFor(userId, environmentId), {
         force,
         workspaceRoot,
         kinds,
-      }),
+      });
+      return { ...scan, resources: await markKeptDifferent(userId, scan.resources) };
+    },
     listLocations: (userId, workspaceRoot, environmentId) =>
       library.listLocations(getDb(), scopeFor(userId, environmentId), workspaceRoot),
     listTargets: listLibraryTargetDescriptors,

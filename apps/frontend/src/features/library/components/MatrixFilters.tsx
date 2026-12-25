@@ -73,6 +73,7 @@ export function MatrixFilters({
     () => [
       { value: 'all', label: l.filters.showAll },
       { value: 'divergent', label: l.filters.showDivergent },
+      { value: 'kept-different', label: l.filters.showKeptDifferent },
       { value: 'single-location', label: l.filters.showSingleLocation },
       { value: 'shadowed', label: l.filters.showShadowed },
     ],

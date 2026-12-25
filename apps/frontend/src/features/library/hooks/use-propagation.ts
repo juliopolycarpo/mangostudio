@@ -171,12 +171,16 @@ export function usePropagation(request: PropagationPreviewRequest): PropagationC
     ) => {
       setDraft((current) => {
         if (!current) return current;
+        // The typed text outlives a look at another version. The winner does not: the
+        // review would show it as the content of an edit.
+        const typed = current.resolutions[resourceKey]?.editedContent;
         return {
           ...current,
           resolutions: {
             ...current.resolutions,
             [resourceKey]: {
               resolution,
+              ...(typed !== undefined && { editedContent: typed }),
               ...(detail?.winnerContentHash !== undefined && {
                 winnerContentHash: detail.winnerContentHash,
               }),

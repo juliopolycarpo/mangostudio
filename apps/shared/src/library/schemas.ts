@@ -173,6 +173,8 @@ export const LibraryResourceSchema = Type.Object({
   whitespaceOnlyDivergence: Type.Boolean(),
   /** Distinct content hashes, most-replicated first. */
   contentGroups: Type.Array(LibraryContentGroupSchema),
+  /** Set on a divergent resource whose differing versions the user decided to keep. */
+  keptDifferent: Type.Optional(Type.Literal(true)),
 });
 
 export const LibraryResourceListSchema = Type.Array(LibraryResourceSchema);
@@ -531,9 +533,9 @@ export const PropagationPreviewEntrySchema = Type.Object({
   sourceGroups: Type.Array(PropagationSourceGroupSchema),
   /** True when more than one group could win, so an apply must name one. */
   requiresWinnerSelection: Type.Boolean(),
-  /** True while the user has accepted this exact set of diverging hashes. */
+  /** True while the user has accepted every one of these diverging versions. */
   acknowledgedDivergence: Type.Boolean(),
-  /** A failed location or unreadable copy can hide versions of this resource. */
+  /** An offline machine, failed location or unreadable copy can hide versions of this resource. */
   sourceScanIncomplete: Type.Optional(Type.Literal(true)),
   destinations: Type.Array(PropagationDestinationSchema),
 });
@@ -918,8 +920,8 @@ export const PropagationBackupPurgeQuerySchema = Type.Object({
 
 /**
  * A recorded "this divergence is intentional" — Cursor's copy of a skill is
- * sometimes meant to differ. Keyed by the exact hashes it covers, so editing any
- * copy makes the resource diverge again instead of muting it permanently.
+ * sometimes meant to differ. It covers the versions listed, so a copy with any
+ * other content makes the resource diverge again instead of muting it permanently.
  */
 export const LibraryDivergenceAckSchema = Type.Object({
   resourceKey: Type.String({ minLength: 1 }),

@@ -2628,6 +2628,7 @@ export const messages = {
       absent: 'Ausente',
       shadowed: 'Duplicado, idêntico',
       divergent: 'Difere das outras cópias',
+      'kept-different': 'Mantido diferente de propósito',
       'only-here': 'Só aqui',
       incomparable: 'Não dá para comparar',
     },
@@ -2637,6 +2638,7 @@ export const messages = {
       absent: 'Ausente',
       shadowed: 'Duplicado',
       divergent: 'Difere',
+      'kept-different': 'Mantido diferente',
       'only-here': 'Só aqui',
       incomparable: 'Não comparável',
     },
@@ -2646,6 +2648,7 @@ export const messages = {
       absent: 'Este agente não lê nenhuma cópia — o que muitas vezes é o correto.',
       shadowed: 'Duas cópias em locais diferentes, com o mesmo conteúdo.',
       divergent: 'O conteúdo aqui não é o mesmo das demais cópias.',
+      'kept-different': 'Você decidiu que estas cópias devem ser diferentes.',
       'only-here': 'Este é o único agente que lê o recurso.',
       incomparable:
         'Os hashes destas cópias vieram de versões diferentes do runtime, então não dá para compará-los.',
@@ -2737,6 +2740,7 @@ export const messages = {
       show: 'Mostrar',
       showAll: 'Tudo',
       showDivergent: 'Só divergentes',
+      showKeptDifferent: 'Só mantidos diferentes',
       showSingleLocation: 'Só em um lugar',
       showShadowed: 'Só duplicados',
       sort: 'Ordenar',
@@ -2778,6 +2782,13 @@ export const messages = {
       },
       propagate: 'Propagar',
       remove: 'Remover',
+      keptDifferent: {
+        title: 'Mantido diferente de propósito',
+        description:
+          'Você aceitou estas versões, em todas as máquinas. Um conteúdo novo em uma das cópias traz o aviso de volta.',
+        undo: 'Voltar a sinalizar',
+        undoError: 'Não foi possível desfazer esta escolha. Tente de novo.',
+      },
       notFound: 'Este recurso não existe mais na biblioteca.',
       loadError: 'Não foi possível verificar este recurso da biblioteca.',
       invalidInstance: 'Cópia ilegível em {location}',
@@ -2829,10 +2840,10 @@ export const messages = {
       adopt: 'Usar esta versão',
       keepPerLocation: {
         scanIncomplete:
-          'Gere a prévia novamente quando for possível ler todas as cópias de origem.',
+          'Gere a prévia novamente quando todas as máquinas estiverem conectadas e for possível ler todas as suas cópias.',
         title: 'Manter diferentes',
         description:
-          'Às vezes as cópias devem mesmo divergir. A divergência para de ser sinalizada até que algum dos conteúdos mude.',
+          'Às vezes as cópias devem mesmo divergir. Elas deixam de ser sinalizadas até que algum dos conteúdos mude. Você pode desfazer isso na página do recurso.',
       },
       edit: {
         title: 'Editar antes de adotar',
@@ -2869,6 +2880,9 @@ export const messages = {
       applying: 'Aplicando…',
       applyError: 'A aplicação falhou.',
       nothingToDo: 'Nada a escrever com estas escolhas.',
+      keptOnly: 'Nenhum arquivo é escrito.',
+      mixedEditFormats:
+        'Seu texto editado não pode ser escrito em dois formatos ao mesmo tempo: {resources}. Volte e escolha destinos que usem o mesmo formato.',
       clashing:
         'Em um destino escolhido estes dividem arquivos, então não podem receber versões diferentes: {resources}. Escolha uma versão para os dois, ou copie só um deles.',
     },

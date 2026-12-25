@@ -8,10 +8,13 @@
 
 import { describe, expect, it } from 'bun:test';
 
+import type { PropagationDestination } from '@mangostudio/shared/library';
+
 import {
   applySummary,
   buildDecisions,
   destinationKey,
+  destinationsByEnvironment,
   effectiveStrategy,
   initialDraft,
   isNoopApply,
@@ -61,6 +64,24 @@ describe('initialDraft', () => {
     expect(draft.resolutions['skill:gh'].resolution).toBeNull();
     // 009 has no tiebreaker, so neither does the form — no default selection.
     expect(unresolvedEntries(divergent, draft)).toHaveLength(1);
+  });
+
+  it.each([
+    { scan: 'complete', incomplete: false, expected: 'keep-per-location' },
+    { scan: 'incomplete', incomplete: true, expected: null },
+  ])('starts copies kept different before on that answer: $scan scan', (row) => {
+    const kept = preview([
+      previewEntry({
+        sourceGroups: [
+          sourceGroup({ contentHash: 'a3f9c1' }),
+          sourceGroup({ contentHash: '7c21e8' }),
+        ],
+        acknowledgedDivergence: true,
+        ...(row.incomplete && { sourceScanIncomplete: true as const }),
+      }),
+    ]);
+
+    expect(initialDraft(kept).resolutions['skill:gh'].resolution).toBe(row.expected as never);
   });
 
   it('checks no destination, so the safe path is the default one', () => {
@@ -402,5 +423,41 @@ describe('destinations that share a file', () => {
       outcome.operation = 'noop';
     }
     expect(pathsAlsoChanged(shared, draft, 'local', 'agents-skills')).toEqual([]);
+  });
+});
+
+describe('destinationsByEnvironment', () => {
+  const blocked = destination({
+    blockedReason: 'invalid-destination',
+    currentContentHash: 'bad000',
+    outcomes: [],
+  });
+  const other = destination({ currentContentHash: '7c21e8' });
+  const offered = (...destinations: PropagationDestination[]) => {
+    const machines = destinationsByEnvironment(
+      preview(
+        destinations.map((candidate, index) =>
+          previewEntry({ resourceKey: `skill:s${index}`, destinations: [candidate] })
+        )
+      )
+    );
+    return machines[0]?.[1][0];
+  };
+
+  it.each([
+    { order: 'first', destinations: [blocked, other] },
+    { order: 'last', destinations: [other, blocked] },
+  ])('offers a place one resource cannot use when that one comes $order', ({ destinations }) => {
+    const place = offered(...destinations);
+    expect(place?.blockedReason).toBeUndefined();
+    expect(place?.currentContentHash).toBeUndefined();
+  });
+
+  it('blocks a place no resource can use', () => {
+    expect(offered(blocked, blocked)?.blockedReason).toBe('invalid-destination');
+  });
+
+  it('says what the place holds for a single resource', () => {
+    expect(offered(other)?.currentContentHash).toBe('7c21e8');
   });
 });

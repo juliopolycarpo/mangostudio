@@ -21,7 +21,7 @@ export type Messages = DeepStringRecord<typeof messages>;
 interface EagerFeatureKeys {
   settings: never;
   onboarding: never;
-  library: 'targets' | 'kinds' | 'cellStateShort';
+  library: 'targets' | 'kinds';
   environments: 'nav' | 'tabs' | 'names' | 'status';
   git: 'title' | 'refresh' | 'remote' | 'diff';
   github: 'title' | 'actions' | 'panel' | 'chip';
@@ -35,6 +35,10 @@ interface EagerFeatureKeys {
  * `EagerFeatureKeys`, which would keep all of it eager.
  */
 interface EagerNestedFeatureKeys {
+  library: {
+    /** The one cell state the Environments overview prints. */
+    cellStateShort: 'scan-incomplete';
+  };
   environments: {
     entities: 'status' | 'transport' | 'disabled';
     /** Read only by the install flow's lazily loaded components. */

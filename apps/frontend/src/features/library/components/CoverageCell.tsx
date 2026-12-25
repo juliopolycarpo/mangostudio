@@ -18,6 +18,7 @@ import {
   Layers,
   type LucideIcon,
   Minus,
+  Split,
   Star,
   TriangleAlert,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ const STATE_ICONS: Readonly<Record<Cell['state'], LucideIcon>> = {
   absent: Minus,
   shadowed: Layers,
   divergent: TriangleAlert,
+  'kept-different': Split,
   'only-here': Star,
   incomparable: CircleHelp,
   'scan-incomplete': CircleHelp,
@@ -56,6 +58,7 @@ const STATE_TONES: Readonly<Record<Cell['state'], string>> = {
   absent: 'text-fg-subtle',
   shadowed: 'text-info',
   divergent: 'text-warning',
+  'kept-different': 'text-info',
   'only-here': 'text-info',
   incomparable: 'text-warning',
   'scan-incomplete': 'text-warning',

@@ -22,6 +22,7 @@ import type { LibraryResource, LibraryTargetId, ResourceKind } from '@mangostudi
 import {
   coverageCells,
   hasSingleTargetCoverage,
+  isFlaggedDivergent,
   shadowedCopyComparison,
 } from '@/features/library/format';
 
@@ -105,9 +106,7 @@ function describeDivergentResource(resource: LibraryResource): DivergentResource
 export function summarizeLibraryDivergence(
   resources: readonly LibraryResource[]
 ): LibraryDivergenceSummary {
-  const divergent = resources
-    .filter((resource) => resource.divergence === 'divergent')
-    .sort(byKindAndSlug);
+  const divergent = resources.filter(isFlaggedDivergent).sort(byKindAndSlug);
   const described = divergent
     .map(describeDivergentResource)
     .filter((resource): resource is DivergentResource => resource !== null);

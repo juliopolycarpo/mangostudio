@@ -23,6 +23,7 @@ import { hashPrefix } from '../format';
 import {
   applySummary,
   effectiveStrategy,
+  keepsEverything,
   operationKey,
   type PlannedWrite,
   plannedWrites,
@@ -88,10 +89,12 @@ export function ReviewStep({
   return (
     <div className="space-y-4" data-testid="review-step">
       <p className="text-fg text-sm" data-testid="review-summary">
-        {formatMessage(l.review.summary, {
-          files: String(summary.writes),
-          backups: String(summary.backups),
-        })}
+        {keepsEverything(preview, draft)
+          ? l.review.keptOnly
+          : formatMessage(l.review.summary, {
+              files: String(summary.writes),
+              backups: String(summary.backups),
+            })}
       </p>
 
       {GROUP_ORDER.map((group) => {

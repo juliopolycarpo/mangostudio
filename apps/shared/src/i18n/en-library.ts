@@ -32,6 +32,20 @@ export const messages: FeatureMessages<'library'> = {
       absent: 'Absent',
       shadowed: 'Shadowed, identical',
       divergent: 'Differs from the other copies',
+      'kept-different': 'Kept different on purpose',
+      'only-here': 'Only here',
+      incomparable: 'Cannot compare',
+    },
+    // What a matrix cell prints beside its glyph, and what the legend prints for
+    // the glyphs where a cell is a glyph alone. The column is a fraction of the
+    // table, so the sentence-length `cellState` would not fit; that one stays on
+    // the accessible name, and `cellHint` is the sentence behind the tooltips.
+    cellStateShort: {
+      present: 'Present',
+      absent: 'Absent',
+      shadowed: 'Shadowed',
+      divergent: 'Differs',
+      'kept-different': 'Kept different',
       'only-here': 'Only here',
       incomparable: 'Cannot compare',
     },
@@ -41,6 +55,7 @@ export const messages: FeatureMessages<'library'> = {
       absent: 'This agent reads no copy — which is often correct.',
       shadowed: 'Two copies in different locations, holding the same content.',
       divergent: 'The content here is not the same as the other copies.',
+      'kept-different': 'You decided these copies should differ.',
       'only-here': 'This is the only agent that reads the resource.',
       incomparable:
         'These copies were hashed by different runtime versions, so the hashes cannot be compared.',
@@ -94,6 +109,7 @@ export const messages: FeatureMessages<'library'> = {
       show: 'Show',
       showAll: 'Everything',
       showDivergent: 'Only divergent',
+      showKeptDifferent: 'Only kept different',
       showSingleLocation: 'Only present in one place',
       showShadowed: 'Only shadowed',
       sort: 'Sort',
@@ -135,6 +151,13 @@ export const messages: FeatureMessages<'library'> = {
       },
       propagate: 'Propagate',
       remove: 'Remove',
+      keptDifferent: {
+        title: 'Kept different on purpose',
+        description:
+          'You accepted these versions, on every machine. New content in one of the copies brings the flag back.',
+        undo: 'Flag again',
+        undoError: 'This choice could not be taken back. Try again.',
+      },
       notFound: 'This resource is no longer in the library.',
       loadError: 'Could not check this library resource.',
       invalidInstance: 'Unreadable copy in {location}',
@@ -163,10 +186,11 @@ export const messages: FeatureMessages<'library'> = {
       unresolved: '{count} resources still need a decision.',
       adopt: 'Use this version',
       keepPerLocation: {
-        scanIncomplete: 'Preview again once all source copies can be read.',
+        scanIncomplete:
+          'Preview again once every machine is connected and all its copies can be read.',
         title: 'Keep them different',
         description:
-          'Sometimes copies should differ. The divergence stops being flagged until one of the contents changes again.',
+          "Sometimes copies should differ. They stop being flagged until one of the contents changes again. You can take this back on the resource's page.",
       },
       edit: {
         title: 'Edit before adopting',
@@ -203,6 +227,9 @@ export const messages: FeatureMessages<'library'> = {
       applying: 'Applying…',
       applyError: 'The apply failed.',
       nothingToDo: 'Nothing to write with these choices.',
+      keptOnly: 'No file is written.',
+      mixedEditFormats:
+        'Your edited text cannot be written in two formats at once: {resources}. Go back and choose destinations that use the same format.',
       clashing:
         'At a chosen destination these share files, so they cannot get different versions: {resources}. Choose one version for both, or copy only one of them.',
     },
