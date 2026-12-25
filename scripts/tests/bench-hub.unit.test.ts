@@ -80,6 +80,19 @@ describe('BenchHubClient', () => {
     await Promise.all(servers.splice(0).map((server) => server.stop(true)));
   });
 
+  test('rejects a refused request instead of exiting, so the caller can stop its hub', async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => new Response('slow down', { status: 429 }),
+    });
+    servers.push(server);
+    const client = new BenchHubClient(`http://127.0.0.1:${server.port}`);
+
+    await expect(client.call('GET', '/api/chats')).rejects.toThrow(
+      'GET /api/chats: expected 2xx | received 429: slow down'
+    );
+  });
+
   test('keeps cookies and the origin when it changes address', async () => {
     const server = Bun.serve({
       port: 0,

@@ -68,7 +68,7 @@ export async function startBenchHub(options: BenchHubOptions): Promise<BenchHub>
     );
   }
   // Measure and stop the hub, not the wrapper it runs under.
-  const pid = options.wrap ? onlyChildPid(child.pid) : child.pid;
+  const pid = options.wrap ? onlyChildPid(child) : child.pid;
   return {
     pid,
     port,
@@ -106,12 +106,15 @@ async function answersHealth(base: string, child: Bun.Subprocess): Promise<boole
   return false;
 }
 
-function onlyChildPid(parentPid: number): number {
-  const out = Bun.spawnSync(['pgrep', '-P', String(parentPid)])
+function onlyChildPid(wrapper: Bun.Subprocess): number {
+  const out = Bun.spawnSync(['pgrep', '-P', String(wrapper.pid)])
     .stdout.toString()
     .trim();
   const pid = Number(out.split('\n')[0]);
-  if (!pid) fatal(`wrapper (pid ${parentPid}) has no hub child | received pgrep output: ${out}`);
+  if (!pid) {
+    wrapper.kill('SIGKILL');
+    fatal(`wrapper (pid ${wrapper.pid}) has no hub child | received pgrep output: ${out}`);
+  }
   return pid;
 }
 
@@ -141,7 +144,7 @@ export class BenchHubClient {
     };
   }
 
-  /** One JSON request; exits naming the status unless it is 2xx. @example await client.call('POST', '/api/chats', { title }) */
+  /** One JSON request; throws naming the status unless it is 2xx. @example await client.call('POST', '/api/chats', { title }) */
   async call(method: string, path: string, body?: unknown): Promise<unknown> {
     const response = await fetch(`${this.base}${path}`, {
       method,
@@ -155,7 +158,10 @@ export class BenchHubClient {
     }
     const text = await response.text();
     if (!response.ok) {
-      fatal(`${method} ${path}: expected 2xx | received ${response.status}: ${text.slice(0, 400)}`);
+      // Not `fatal`: process.exit would skip the caller's `finally` that stops the hub.
+      throw new Error(
+        `${method} ${path}: expected 2xx | received ${response.status}: ${text.slice(0, 400)}`
+      );
     }
     return text ? JSON.parse(text) : null;
   }

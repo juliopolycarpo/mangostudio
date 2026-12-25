@@ -361,9 +361,8 @@ async function main() {
           : {}),
       };
     }
-  } catch (error) {
-    fatal(error instanceof Error ? error.message : String(error));
   } finally {
+    // A failure is left uncaught: `fatal` would exit before this removes the fixtures.
     await rm(scratch, { recursive: true, force: true });
   }
   console.log(

@@ -185,7 +185,7 @@ try {
                   (result) => result.content?.length ?? 0
                 );
         if (digest !== undefined && sample.digest !== digest) {
-          fatal(
+          throw new Error(
             `expected every candidate to answer ${scenario} identically | received: ${label} answered with digest ${sample.digest}, an earlier one with ${digest}`
           );
         }
@@ -216,9 +216,8 @@ try {
       binaries: perBinary,
     };
   }
-} catch (error) {
-  fatal(error instanceof Error ? error.message : String(error));
 } finally {
+  // A failure is left uncaught: `fatal` would exit before this removes the fixtures.
   await rm(scratch, { recursive: true, force: true });
 }
 
