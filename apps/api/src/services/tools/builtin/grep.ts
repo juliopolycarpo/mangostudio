@@ -59,6 +59,8 @@ export interface GrepToolResult {
   matches: GrepMatch[];
   filesScanned: number;
   truncated: boolean;
+  /** `node_modules` directories left out of the search; absent when there were none. */
+  skippedNodeModules?: number;
 }
 
 export interface GrepToolSettings extends PathValidationSettings {
@@ -74,7 +76,9 @@ const definition = {
     'Searches files for lines that match a regular expression and returns the file, line number, and line text. ' +
     'Use this when the user asks to find code, strings, or patterns across files. ' +
     'Each reported file is relative to the chat working directory rather than to the searched path — absolute ' +
-    'when it lies outside, or when no working directory is bound — so it can be passed straight to another tool.',
+    'when it lies outside, or when no working directory is bound — so it can be passed straight to another tool. ' +
+    'Directories named node_modules are not searched unless path or glob names node_modules; ' +
+    'skippedNodeModules in the result counts the ones left out.',
   parameters: {
     type: 'object',
     properties: {

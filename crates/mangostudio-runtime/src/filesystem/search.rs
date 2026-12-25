@@ -30,6 +30,9 @@ const MAX_PATTERN_UTF16_UNITS: usize = 1_000;
 const MAX_CANDIDATES: usize = 100_000;
 const MAX_BRACE_ALTERNATIVES: usize = 1_000;
 const GREP_FILE_BUDGET: Duration = Duration::from_secs(2);
+/// The folder JavaScript package managers install into. It usually holds far more
+/// files than the project itself, and they would use up the result limit.
+const DEPENDENCY_DIRECTORY: &str = "node_modules";
 const QUICKJS_RUNTIME_BYTES: usize = 4 * 1024 * 1024;
 const QUICKJS_INPUT_MULTIPLIER: usize = 8;
 
@@ -86,6 +89,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
     policy.check(&search.root)?;
     let matcher = compile_glob(&params.pattern, &params.cwd)?;
     let dot_rule = DotRule::new(&params.pattern);
+    let mut dependencies = DependencyRule::new(&params.pattern, &search.root);
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut truncated = false;
     let mut candidates = 0;
@@ -116,7 +120,10 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
             };
             let relative_text = slash_path(&match_path);
             let dots = || dot_rule.check(&relative_text);
-            let next = if is_directory && !params.include_dotfiles && !dots().below {
+            let skip = is_directory
+                && ((!params.include_dotfiles && !dots().below)
+                    || (allowed && dependencies.skips(relative)));
+            let next = if skip {
                 WalkControl::SkipDirectory
             } else {
                 WalkControl::Continue
@@ -155,7 +162,7 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
         ))
     })?;
 
-    Ok(object([
+    let mut result = object([
         ("pattern", Value::from(params.pattern)),
         ("cwd", json!(params.cwd)),
         (
@@ -163,7 +170,9 @@ pub(super) fn glob(params: GlobParams, cancel: &CancellationToken) -> Result<Val
             Value::Array(matches.into_iter().map(Value::String).collect()),
         ),
         ("truncated", Value::Bool(truncated || incomplete)),
-    ]))
+    ]);
+    report_skipped_dependencies(&mut result, dependencies.skipped);
+    Ok(result)
 }
 
 /// Searches regular, non-binary files with an interruptible ECMAScript RegExp.
@@ -199,6 +208,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
     };
     let mut matches = Vec::with_capacity(params.max_results.min(5_000));
     let mut files_scanned = 0usize;
+    let mut skipped_dependencies = 0usize;
     let mut truncated = false;
 
     if let Some(file) = restricted_file {
@@ -234,6 +244,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         policy.check(&search.root)?;
         let file_matcher = compile_glob(filter, &params.resolved_path)?;
         let dot_rule = DotRule::new(filter);
+        let mut dependencies = DependencyRule::new(filter, &search.root);
         let mut candidates = 0usize;
         let opened_root = (search.root == params.resolved_path)
             .then(|| restricted_directory.take())
@@ -265,7 +276,8 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
                 let relative_text = slash_path(&match_path);
                 let dots = || dot_rule.check(&relative_text);
                 if is_directory {
-                    let skip = !params.include_dotfiles && !dots().below;
+                    let skip = (!params.include_dotfiles && !dots().below)
+                        || (allowed && dependencies.skips(relative));
                     return Ok(if skip {
                         WalkControl::SkipDirectory
                     } else {
@@ -322,6 +334,7 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
             ))
         })?;
         truncated |= incomplete;
+        skipped_dependencies = dependencies.skipped;
     } else {
         return Err(path_error(format!(
             "Path \"{}\" is not a regular file or directory.",
@@ -329,13 +342,15 @@ pub(super) fn grep(params: GrepParams, cancel: &CancellationToken) -> Result<Val
         )));
     }
 
-    Ok(object([
+    let mut result = object([
         ("pattern", Value::from(params.pattern)),
         ("path", Value::from(params.input_path)),
         ("matches", Value::Array(matches)),
         ("filesScanned", json!(files_scanned)),
         ("truncated", Value::Bool(truncated)),
-    ]))
+    ]);
+    report_skipped_dependencies(&mut result, skipped_dependencies);
+    Ok(result)
 }
 
 enum PathGlob {
@@ -1246,6 +1261,47 @@ fn slash_path(path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
+/// Keeps a search out of every [`DEPENDENCY_DIRECTORY`] unless the caller named
+/// one, in the pattern or in the path to search.
+struct DependencyRule {
+    named: bool,
+    /// Directories left out that the pattern could have matched in.
+    skipped: usize,
+}
+
+impl DependencyRule {
+    fn new(pattern: &str, root: &Path) -> Self {
+        // A negated pattern names what it does not want.
+        let positive = pattern.trim_start_matches('!');
+        let negated = (pattern.len() - positive.len()) % 2 == 1;
+        Self {
+            named: (!negated && positive.contains(DEPENDENCY_DIRECTORY))
+                || root
+                    .components()
+                    .any(|component| component.as_os_str() == DEPENDENCY_DIRECTORY),
+            skipped: 0,
+        }
+    }
+
+    /// Whether the search stays out of `directory`. Counts it if so, so ask once
+    /// for each directory, and only for one the search would otherwise enter.
+    fn skips(&mut self, directory: &Path) -> bool {
+        let skips = !self.named
+            && directory
+                .file_name()
+                .is_some_and(|name| name == DEPENDENCY_DIRECTORY);
+        self.skipped += usize::from(skips);
+        skips
+    }
+}
+
+/// Adds the count only when there is one, so other answers cost the model nothing.
+fn report_skipped_dependencies(result: &mut Value, skipped: usize) {
+    if skipped > 0 {
+        result["skippedNodeModules"] = json!(skipped);
+    }
+}
+
 /// What a pattern allows when hidden names are left out: a name with a leading
 /// dot counts only where the pattern spells that dot.
 struct DotRule {
@@ -2083,6 +2139,114 @@ mod tests {
         })
         .unwrap();
         paths
+    }
+
+    #[test]
+    fn a_search_leaves_node_modules_out_unless_the_caller_names_it() {
+        let root = scratch_dir("filesystem-search-node-modules");
+        for file in [
+            "src/app.js",
+            "node_modules/a/index.js",
+            "web/node_modules/b/index.js",
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "needle\n").unwrap();
+        }
+        let policies = || {
+            let confined = PathPolicy {
+                allowed_roots: vec![root.to_path_buf()],
+                ..PathPolicy::default()
+            };
+            [("open", PathPolicy::default()), ("confined", confined)]
+        };
+        let sorted = |mut files: Vec<String>| {
+            files.sort();
+            files
+        };
+        // (pattern, directory to search, files found, `skippedNodeModules`)
+        let cases: [(&str, &str, &[&str], Value); 8] = [
+            ("**/*.js", "", &["src/app.js"], json!(2)),
+            ("{src,web}/**/*.js", "", &["src/app.js"], json!(2)),
+            ("!node_modules/**/*.js", "", &["src/app.js"], json!(2)),
+            ("src/**/*.js", "", &["src/app.js"], Value::Null),
+            // Nothing below a folder can match, so none was left out.
+            ("*.js", "", &[], Value::Null),
+            (
+                "**/node_modules/**/*.js",
+                "",
+                &["node_modules/a/index.js", "web/node_modules/b/index.js"],
+                Value::Null,
+            ),
+            (
+                "web/node_modules/**/*.js",
+                "",
+                &["web/node_modules/b/index.js"],
+                Value::Null,
+            ),
+            ("**/*.js", "node_modules/a", &["index.js"], Value::Null),
+        ];
+        for (pattern, directory, files, skipped) in cases {
+            for (policy, path_policy) in policies() {
+                let mut parameters = glob_params(&root.join(directory), pattern);
+                parameters.path_policy = path_policy.clone();
+                let result = glob(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                let found = found.map(|path| path.as_str().unwrap().replace('\\', "/"));
+                assert_eq!(
+                    (
+                        sorted(found.collect()),
+                        result.get("skippedNodeModules").cloned()
+                    ),
+                    (
+                        files.iter().map(|file| (*file).to_owned()).collect(),
+                        (!skipped.is_null()).then(|| skipped.clone())
+                    ),
+                    "expected {policy} glob \"{pattern}\" in \"{directory}\" to answer (matches, skippedNodeModules)"
+                );
+
+                let mut parameters = grep_params(&root.join(directory), "needle");
+                parameters.glob = Some(pattern.to_owned());
+                parameters.path_policy = path_policy;
+                let result = grep(parameters, &token()).unwrap();
+                let found = result["matches"].as_array().unwrap().iter();
+                let found = found.map(|hit| hit["file"].as_str().unwrap().replace('\\', "/"));
+                assert_eq!(
+                    (
+                        sorted(found.collect()),
+                        result.get("skippedNodeModules").cloned()
+                    ),
+                    (
+                        files.iter().map(|file| (*file).to_owned()).collect(),
+                        (!skipped.is_null()).then(|| skipped.clone())
+                    ),
+                    "expected {policy} grep in \"{pattern}\" in \"{directory}\" to answer (files, skippedNodeModules)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dependencies_do_not_use_up_the_limit_of_a_grep() {
+        let root = scratch_dir("filesystem-search-node-modules-limit");
+        for index in 0..20 {
+            let package = root.join(format!("node_modules/package-{index}"));
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("index.js"), "needle\n").unwrap();
+        }
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/app.js"), "needle\n").unwrap();
+        let mut parameters = grep_params(&root, "needle");
+        parameters.max_results = 5;
+        let result = grep(parameters, &token()).unwrap();
+        assert_eq!(
+            (&result["matches"], &result["truncated"]),
+            (
+                &json!([{ "file": Path::new("src").join("app.js"), "line": 1, "text": "needle" }]),
+                &json!(false)
+            ),
+            "expected the project's own match and no others"
+        );
     }
 
     /// Runs one glob and one grep, each with and without a policy, and checks

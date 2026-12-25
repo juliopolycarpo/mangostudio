@@ -34,6 +34,8 @@ export interface GlobToolResult {
   cwd: string;
   matches: string[];
   truncated: boolean;
+  /** `node_modules` directories left out of the search; absent when there were none. */
+  skippedNodeModules?: number;
 }
 
 export interface GlobToolSettings extends PathValidationSettings {
@@ -48,7 +50,9 @@ const definition = {
     'Finds files and directories whose paths match a glob pattern (e.g. "**/*.ts", "src/**/*.{ts,tsx}"). ' +
     'Use this when the user asks to locate files by name or extension, or to enumerate paths matching a shape. ' +
     'Each match is relative to the chat working directory rather than to cwd — absolute when it lies outside, ' +
-    'when no working directory is bound, or when absolute is true — so it can be passed straight to another tool.',
+    'when no working directory is bound, or when absolute is true — so it can be passed straight to another tool. ' +
+    'Directories named node_modules are not searched unless pattern or cwd names node_modules; ' +
+    'skippedNodeModules in the result counts the ones left out.',
   parameters: {
     type: 'object',
     properties: {

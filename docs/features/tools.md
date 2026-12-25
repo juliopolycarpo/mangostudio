@@ -200,6 +200,7 @@ Finds filesystem paths matching a glob pattern on the selected runtime.
 - **Parameters:** `pattern` (required, supports `*`, `**`, `?`, `[]`, `{a,b}`, `!`), `cwd` (optional base directory; absolute, `~`-prefixed, or relative to the chat working directory; defaults to the chat working directory; requires an absolute `cwd` when none is bound)
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5,000; default 200), `includeDotfiles` (default `false`), `absolute` (default `false`)
 - **Execution:** [`glob.ts`](../../apps/api/src/services/tools/builtin/glob.ts) resolves the target `cwd` and calls `runtime.fs.glob()` with the result cap and path policy. The runtime finds matching files and directories and reports `truncated` when capped, or when it had to leave out a directory it may not read.
+- **Skipped directories:** A search does not enter a directory named `node_modules` unless `pattern` or `cwd` names `node_modules`; the directory itself can still be a match. Dependencies usually outnumber the project's own files and would use up the result limit. `skippedNodeModules` in the result counts the directories left out. Hidden directories follow `includeDotfiles`. Other generated directories, such as `dist`, `target` or `vendor`, are searched, because projects also keep their own files under those names. A remote runtime older than this rule searches `node_modules` too.
 - **Result paths:** re-anchored from `cwd` to the chat working directory, so a match can be passed
   straight into `read_file`. `absolute: true` opts out and returns absolute paths.
 
@@ -213,6 +214,7 @@ Searches files for lines matching a regular expression.
 - **Settings:** `allowedPaths`, `deniedPaths`, `maxResults` (1–5,000; default 100), `maxMatchesPerFile` (default 20), `maxFileSizeBytes` (default 1 MB), `includeDotfiles`
 - **Safety:** Files containing a null byte in the first 8 KiB are treated as binary and skipped; files above `maxFileSizeBytes` are skipped. The probe window is shared with `read_file`, so a file grep will search is a file `read_file` will open. The runtime validates the JavaScript regular expression and reports invalid patterns as `GrepPatternError`.
 - **Execution:** [`grep.ts`](../../apps/api/src/services/tools/builtin/grep.ts) resolves the target path and calls `runtime.fs.grep()` with the pattern, optional glob filter, limits, and path policy. The runtime searches the file or directory and returns `{ file, line, text }` matches. `truncated` also covers a directory it may not read and a file it could not finish.
+- **Skipped directories:** `node_modules` is left out unless `path` or `glob` names it, under the same rule as [`glob`](#glob), and `skippedNodeModules` counts the directories left out.
 - **Result paths:** `matches[].file` is re-anchored from the search root to the chat working
   directory, for both directory and single-file searches, so a match can be passed straight into
   `read_file`.

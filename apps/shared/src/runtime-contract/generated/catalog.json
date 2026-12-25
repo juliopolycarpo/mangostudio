@@ -1346,6 +1346,9 @@
           },
           "truncated": {
             "type": "boolean"
+          },
+          "skippedNodeModules": {
+            "type": "number"
           }
         }
       },
@@ -1467,6 +1470,9 @@
           },
           "truncated": {
             "type": "boolean"
+          },
+          "skippedNodeModules": {
+            "type": "number"
           }
         }
       },
