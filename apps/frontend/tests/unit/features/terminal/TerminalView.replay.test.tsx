@@ -193,7 +193,7 @@ describe('TerminalView over replayed output', () => {
 });
 
 describe('TerminalView and the clipboard of the user', () => {
-  const copy = (payload: string) => `\x1b]52;c;${payload}\x07`;
+  const copy = (payload: string, selection = 'c') => `\x1b]52;${selection};${payload}\x07`;
 
   it.each(['c', 'p', '', 'printed text'])('never answers a request to read %p', async (kind) => {
     receive({ text: `before\x1b]52;${kind};?\x07after` });
@@ -203,11 +203,18 @@ describe('TerminalView and the clipboard of the user', () => {
     expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('beforeafter');
   });
 
-  it('copies the text a program sends', async () => {
-    receive({ text: copy('b2zDoQ==') });
+  // tmux names no selection; 'p' and 's' are the X11 selections a browser does not have.
+  it.each([
+    ['c', ['ol\u00e1']],
+    ['', ['ol\u00e1']],
+    ['cs', ['ol\u00e1']],
+    ['p', []],
+    ['s', []],
+  ])('copies the text a program sends for the selection %p', async (selection, written) => {
+    receive({ text: copy('b2zDoQ==', selection) });
     await parsed();
 
-    expect(clipboard.written).toEqual(['ol\u00e1']);
+    expect(clipboard.written).toEqual(written);
   });
 
   it.each(['', '!', 'not base64', 'b2zDoQ'])('keeps the clipboard for %p', async (payload) => {
