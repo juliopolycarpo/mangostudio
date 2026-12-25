@@ -523,6 +523,33 @@ describe('environment entity routes', () => {
     expect(await update.json()).toMatchObject({ code: 'VALIDATION' });
   });
 
+  it('stores the user a container runs as, and keeps an environment saved without one', async () => {
+    const { app, repository } = createTestApp();
+    await repository.create({
+      id: 'older',
+      userId: TEST_USER.id,
+      name: 'Older',
+      transportKind: 'container',
+      config: { image: 'node:22' },
+      enabled: true,
+    });
+    const put = async (config: Record<string, unknown>) =>
+      await app.handle(jsonRequest('/environments/older', 'PUT', { config }));
+
+    const listed = await app.handle(new Request('http://localhost/environments'));
+    expect(await listed.json()).toContainEqual(
+      expect.objectContaining({ id: 'older', config: { image: 'node:22' } })
+    );
+
+    const chosen = { image: 'node:22', runAs: '1000:1000' };
+    const saved = await put(chosen);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ config: chosen });
+
+    const refused = await put({ image: 'node:22', runAs: '1000 --privileged' });
+    expect(refused.status).toBe(400);
+  });
+
   it('keeps Local virtual and immutable', async () => {
     const { app } = createTestApp();
     const create = await app.handle(

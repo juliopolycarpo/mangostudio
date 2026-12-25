@@ -3717,9 +3717,15 @@ export const messages = {
         memoryInvalid: 'Use um número inteiro de pelo menos 64.',
         limitsHint:
           'Limites restringem o que um processo descontrolado consome. Eles não fazem parte da barreira de isolamento.',
+        runAsLabel: 'Executar como (usuário:grupo)',
+        runAsInvalid: 'Use dois números separados por dois-pontos, como 1000:1000.',
+        runAsHint:
+          'Deixe vazio para usar o usuário da própria imagem, normalmente root. No Linux, id -u e id -g mostram os seus números. Um contêiner que não roda como root não consegue instalar pacotes do sistema.',
         mountsLabel: 'Montagens',
         mountsHint:
           'Caminhos absolutos, compartilhados entre esta máquina e o contêiner. Caminhos que dariam ao contêiner o controle desta máquina são recusados.',
+        mountsRunAsHint:
+          'Com Docker no Linux, um contêiner que roda como root faz o Git recusar os seus projetos montados, e os arquivos que ele grava ficam pertencendo ao root. Preencha \u201cExecutar como\u201d para evitar os dois problemas. Deixe vazio com Docker ou Podman sem root, em que o root do contêiner já é o seu usuário.',
         mountAdd: 'Adicionar montagem',
         mountHostLabel: 'Caminho nesta máquina',
         mountContainerLabel: 'Caminho no contêiner',

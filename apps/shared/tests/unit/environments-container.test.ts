@@ -102,6 +102,20 @@ describe('container config schema', () => {
       Value.Check(ContainerEnvironmentConfigSchema, { image: 'node:22', privileged: true })
     ).toBe(false);
   });
+
+  it('takes a numeric uid:gid to run as, and still accepts a config saved without one', () => {
+    expect(Value.Check(ContainerEnvironmentConfigSchema, { image: 'node:22' })).toBe(true);
+    expect(Value.Check(ContainerEnvironmentConfigSchema, config({ runAs: '1000:1000' }))).toBe(
+      true
+    );
+  });
+
+  it.each(['', '1000', '1000:', ':1000', 'node', 'node:node', '1000:1000 --privileged', '-1:0'])(
+    'refuses to run as %p',
+    (runAs) => {
+      expect(Value.Check(ContainerEnvironmentConfigSchema, config({ runAs }))).toBe(false);
+    }
+  );
 });
 
 describe('containerConfigRefusal', () => {
@@ -351,6 +365,18 @@ describe('containerLaunchCommand', () => {
     const args = launchArgs();
     expect(args).not.toContain('--cpus');
     expect(args).not.toContain('--memory');
+  });
+
+  it('runs as the image user with its own HOME unless a user is chosen', () => {
+    expect(launchArgs()).not.toContain('--user');
+    expect(launchArgs()).not.toContain('-e');
+  });
+
+  it('runs as the chosen user with a HOME that user can write', () => {
+    const args = launchArgs({ runAs: '1000:1001' });
+    expect(valueAfter(args, '--user')).toBe('1000:1001');
+    expect(valueAfter(args, '-e')).toBe('HOME=/tmp');
+    expect(args.indexOf('--user')).toBeLessThan(args.indexOf('node:22'));
   });
 
   it('renders user mounts before the runtime mount, read-only when asked', () => {

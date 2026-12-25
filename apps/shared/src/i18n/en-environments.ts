@@ -568,9 +568,15 @@ export const messages: FeatureMessages<'environments'> = {
         memoryInvalid: 'Use a whole number of at least 64.',
         limitsHint:
           'Limits bound what a runaway process consumes. They are not part of the isolation boundary.',
+        runAsLabel: 'Run as (user:group)',
+        runAsInvalid: 'Use two numbers separated by a colon, such as 1000:1000.',
+        runAsHint:
+          'Leave empty to use the image\u2019s own user, usually root. On Linux, id -u and id -g print your numbers. A container that does not run as root cannot install system packages.',
         mountsLabel: 'Mounts',
         mountsHint:
           'Absolute paths, shared between this machine and the container. Paths that would give the container control of this machine are refused.',
+        mountsRunAsHint:
+          'With Docker on Linux, a container that runs as root makes Git refuse your mounted projects, and the files it writes belong to root. Fill in \u201cRun as\u201d to avoid both. Leave it empty with rootless Docker or Podman, where root in the container is already your user.',
         mountAdd: 'Add mount',
         mountHostLabel: 'Path on this machine',
         mountContainerLabel: 'Path in the container',
