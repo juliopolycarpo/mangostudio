@@ -8,7 +8,7 @@ import {
   releaseGeneratedImageFiles,
 } from '../../../../src/modules/generated-images/application/reclaim-generated-images';
 import { listReferencedGeneratedImageFilenames } from '../../../../src/modules/generated-images/infrastructure/generated-image-references';
-import { generatedImageFilenameFromUrl } from '../../../../src/services/generated-images/generated-image-storage';
+import { findGeneratedImageFilenames } from '../../../../src/services/generated-images/generated-image-storage';
 import { insertTestChat, insertTestUser } from '../../../support/factories';
 import {
   type GeneratedImageDirectory,
@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 function filenameOf(imageUrl: string): string {
-  const filename = generatedImageFilenameFromUrl(imageUrl);
+  const [filename] = findGeneratedImageFilenames(imageUrl);
   if (!filename) throw new Error(`expected a generated image URL, received: ${imageUrl}`);
   return filename;
 }

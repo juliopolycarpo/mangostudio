@@ -16,7 +16,6 @@
 
 import type {
   LibraryLocationId,
-  LibraryLocationStatus,
   LibraryTargetId,
   PropagationPreview,
 } from '@mangostudio/shared/library';
@@ -46,7 +45,6 @@ import { InlineNote } from './InlineNote';
 interface DestinationStepProps {
   readonly preview: PropagationPreview;
   readonly draft: WizardDraft;
-  readonly locations: readonly LibraryLocationStatus[];
   readonly environmentName: (environmentId: string) => string;
   readonly onToggle: (environmentId: string, locationId: LibraryLocationId) => void;
 }
@@ -68,7 +66,6 @@ function groupByTarget(
 export function DestinationStep({
   preview,
   draft,
-  locations,
   environmentName,
   onToggle,
 }: DestinationStepProps) {
@@ -113,14 +110,6 @@ export function DestinationStep({
                 <DestinationRow
                   key={destinationKey(destination.environmentId, destination.locationId)}
                   destination={destination}
-                  // Location health is per machine; the status list belongs to
-                  // the environment the wizard was opened in, so it only
-                  // describes that one.
-                  status={
-                    destination.environmentId === preview.entries[0]?.destinations[0]?.environmentId
-                      ? locations.find((candidate) => candidate.id === destination.locationId)
-                      : undefined
-                  }
                   checked={draft.destinations.has(
                     destinationKey(destination.environmentId, destination.locationId)
                   )}
@@ -148,13 +137,11 @@ export function DestinationStep({
 
 function DestinationRow({
   destination,
-  status,
   checked,
   alsoChanged,
   onToggle,
 }: {
   readonly destination: OfferedDestination;
-  readonly status: LibraryLocationStatus | undefined;
   readonly checked: boolean;
   readonly alsoChanged: readonly string[];
   readonly onToggle: (environmentId: string, locationId: LibraryLocationId) => void;
@@ -163,7 +150,7 @@ function DestinationRow({
   const l = t.library;
   const blocked = destination.blockedReason !== undefined;
   const otherTargets = destination.targetIds.slice(1);
-  // Three facts at most, set apart by the product's `·` so they do not run into
+  // Two facts at most, set apart by the product's `·` so they do not run into
   // one phrase ("Markdown with frontmatter Holds c3aab8…").
   const facts = [
     l.format[destination.toFormat],
@@ -176,7 +163,6 @@ function DestinationRow({
               })
             : l.destination.empty,
         ]),
-    ...(status?.access === 'read-only' ? [l.destination.readOnly] : []),
   ];
 
   return (

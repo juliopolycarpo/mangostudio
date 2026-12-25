@@ -6,7 +6,6 @@ import { loadConfigForTest, resetConfig } from '../../../src/lib/config';
 import {
   deleteStoredGeneratedImage,
   findGeneratedImageFilenames,
-  generatedImageFilenameFromUrl,
   isGeneratedImageFilename,
   normalizeGeneratedImageMimeType,
   saveGeneratedImage,
@@ -83,14 +82,6 @@ describe('generated image file names', () => {
     expect(isGeneratedImageFilename(candidate)).toBe(false);
   });
 
-  it('reads the name out of an /images URL and nothing else', () => {
-    expect({
-      images: generatedImageFilenameFromUrl(`/images/${NAME}`),
-      uploads: generatedImageFilenameFromUrl(`/uploads/${NAME}`),
-      foreign: generatedImageFilenameFromUrl('/images/holiday.png'),
-    }).toEqual({ images: NAME, uploads: null, foreign: null });
-  });
-
   it('finds every /images name inside JSON and prose, ignoring other paths', () => {
     const text = JSON.stringify({
       imageUrl: `/images/${NAME}`,
@@ -114,7 +105,7 @@ describe('generated image removal', () => {
 
   it('deletes a stored file, tolerates one that is already gone, and refuses foreign names', async () => {
     const imageUrl = await images.save();
-    const filename = generatedImageFilenameFromUrl(imageUrl) ?? '';
+    const filename = findGeneratedImageFilenames(imageUrl)[0] ?? '';
     writeFileSync(join(images.dir, 'holiday.png'), 'not ours');
 
     const results = {

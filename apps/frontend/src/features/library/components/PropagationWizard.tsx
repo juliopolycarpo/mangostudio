@@ -17,7 +17,6 @@
 
 import type { Messages } from '@mangostudio/shared/i18n';
 import type { LibraryLocationId, PropagationPreviewRequest } from '@mangostudio/shared/library';
-import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { Button } from '@/components/ui/Button';
@@ -38,7 +37,6 @@ import {
   unresolvedEntries,
   type WizardStep,
 } from '../propagation';
-import { libraryLocationsQueryOptions } from '../queries';
 import { ConflictStep } from './ConflictStep';
 import { DestinationStep } from './DestinationStep';
 import { InlineNote } from './InlineNote';
@@ -87,7 +85,6 @@ export function PropagationWizard({
     [resourceKeys, locationIds, environmentIds, machines.status]
   );
   const wizard = usePropagation(request);
-  const locationsQuery = useQuery(libraryLocationsQueryOptions(machines.scopeEnvironmentId));
   const preview = wizard.preview;
 
   const unresolved = useMemo(
@@ -276,7 +273,6 @@ export function PropagationWizard({
         <DestinationStep
           preview={preview}
           draft={wizard.draft}
-          locations={locationsQuery.data ?? []}
           environmentName={environmentName}
           onToggle={wizard.toggleDestination}
         />

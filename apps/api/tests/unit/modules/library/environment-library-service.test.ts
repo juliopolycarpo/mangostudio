@@ -356,7 +356,6 @@ describe('createEnvironmentLibraryService', () => {
     });
 
     const content = await service.readContent(
-      getDb(),
       { userId, environmentId: 'remote-b' },
       resource,
       'mango-skills'
@@ -424,7 +423,6 @@ describe('createEnvironmentLibraryService', () => {
     });
 
     await service.readContent(
-      getDb(),
       { userId: `library-env-path-style-${style}-user`, environmentId },
       resource,
       'mango-skills'
@@ -475,7 +473,7 @@ describe('createEnvironmentLibraryService', () => {
 
     const content = await createEnvironmentLibraryService({
       resolveClient: () => Promise.resolve(client),
-    }).readContent(getDb(), { userId, environmentId: 'remote-c' }, resource, 'mango-instructions');
+    }).readContent({ userId, environmentId: 'remote-c' }, resource, 'mango-instructions');
 
     expect(content?.content).toBe('# Agents');
   });
@@ -510,7 +508,7 @@ describe('createEnvironmentLibraryService', () => {
       },
     });
 
-    const locations = await service.listLocations(getDb(), {
+    const locations = await service.listLocations({
       userId: 'library-env-locations-user',
       environmentId: 'remote-d',
     });

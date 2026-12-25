@@ -16,7 +16,7 @@ import { getDb } from '../../../src/db/database';
 import { createAppSettingsRoutes } from '../../../src/modules/app-settings/http/app-settings-routes';
 import {
   getSavedAppSettings,
-  patchAppSettings,
+  patchAppSettingsSnapshot,
 } from '../../../src/modules/app-settings/infrastructure/app-settings-repository';
 import { grantWorkspaceTrust } from '../../../src/modules/external-agents/application/external-workspace-trust';
 import { settingsRoutes } from '../../../src/routes/settings';
@@ -591,7 +591,7 @@ describe('settings app settings conflict response', () => {
     );
     try {
       await barrier.read;
-      await patchAppSettings(db, testUser.id, { chatTitleSettings: LONGER_TITLES });
+      await patchAppSettingsSnapshot(db, testUser.id, { chatTitleSettings: LONGER_TITLES });
     } finally {
       barrier.release();
     }

@@ -12,7 +12,6 @@ import {
   assertLibraryRegistryConsistency,
   COMPARABLE_RESOURCE_KINDS,
   defineCustomInstructionLocation,
-  describeTargetLocations,
   DIRECTORY_HASHED_RESOURCE_KINDS,
   getLibraryLocation,
   getLibraryTarget,
@@ -433,9 +432,8 @@ describe('library target registry', () => {
     ).toBeNull();
   });
 
-  it('lists every target location once and describes its current health', () => {
+  it('lists every target location once', () => {
     const ids = listLibraryTargetLocationIds('claude');
-    const fs = new FakeLocationFs(new Set(), new Set(), new Set(['/home/ada']));
 
     expect(ids).toEqual([
       'claude-skills',
@@ -445,9 +443,6 @@ describe('library target registry', () => {
       'claude-settings',
       'claude-hooks',
     ]);
-    expect(describeTargetLocations('claude', LINUX_ENV, fs).map((status) => status.id)).toEqual(
-      ids
-    );
   });
 });
 

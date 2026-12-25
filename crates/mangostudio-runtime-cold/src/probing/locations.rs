@@ -5,9 +5,8 @@
 //! # Exact scope of this carve-out
 //!
 //! Ported:
-//! - `apps/shared/src/library/location-probe.ts`'s `describeLocation`/
-//!   `describeTargetLocations`, as [`describe_location`]/
-//!   [`describe_target_locations`].
+//! - `apps/shared/src/library/location-probe.ts`'s `describeLocation`, as
+//!   [`describe_location`], and [`describe_target_locations`] over it.
 //! - `apps/shared/src/library/fs-probe.ts`'s `nearestExistingWritable`, as
 //!   [`nearest_existing_writable`].
 //! - The [`LocationDefinition`] rows from
@@ -279,8 +278,7 @@ pub fn describe_location(
 }
 
 /// Every [`LocationStatus`] `target` reads, in
-/// [`location_ids_for_target`]'s order. Mirrors
-/// `describeTargetLocations`.
+/// [`location_ids_for_target`]'s order.
 #[must_use]
 pub fn describe_target_locations(
     target: AgentTargetId,

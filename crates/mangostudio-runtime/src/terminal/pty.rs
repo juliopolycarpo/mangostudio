@@ -577,37 +577,9 @@ async fn write_input(
 }
 
 fn exit_from_status(status: std::process::ExitStatus) -> PtyExit {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        let signal = status.signal().map(|number| ProcessSignal {
-            number,
-            name: signal_name(number),
-        });
-        PtyExit {
-            code: status.code(),
-            signal,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        PtyExit {
-            code: status.code(),
-            signal: None,
-        }
-    }
-}
-
-#[cfg(unix)]
-fn signal_name(number: i32) -> &'static str {
-    match number {
-        libc::SIGTERM => "SIGTERM",
-        libc::SIGKILL => "SIGKILL",
-        libc::SIGINT => "SIGINT",
-        libc::SIGHUP => "SIGHUP",
-        libc::SIGQUIT => "SIGQUIT",
-        libc::SIGPIPE => "SIGPIPE",
-        _ => "UNKNOWN",
+    PtyExit {
+        code: status.code(),
+        signal: ProcessSignal::from_status(&status),
     }
 }
 
@@ -818,6 +790,32 @@ mod tests {
             "expected the setsid daemon {daemon} to survive closing its terminal | received: \
              killed with the tab"
         );
+    }
+
+    #[tokio::test]
+    async fn a_crashed_shell_reports_the_name_of_its_signal() {
+        let _serial = REAL_PTY_TEST.lock().await;
+        let (exit_tx, exit_rx) = oneshot::channel();
+        let exit_tx = Mutex::new(Some(exit_tx));
+        let _handle = DefaultPtySpawner
+            .spawn(
+                PtyRequest::new("/bin/sh", ["-c", "ulimit -c 0; kill -s SEGV $$"], 80, 24),
+                Arc::new(AlwaysAllow),
+                Arc::new(|_| {}),
+                Arc::new(move |exit: PtyExit| {
+                    if let Some(sender) = exit_tx.lock().unwrap().take() {
+                        let _ = sender.send(exit);
+                    }
+                }),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .expect("PTY starts");
+        let exit = tokio::time::timeout(Duration::from_secs(5), exit_rx)
+            .await
+            .expect("shell exits")
+            .expect("exit callback runs");
+        assert_eq!(exit.signal.map(|signal| signal.name), Some("SIGSEGV"));
     }
 
     #[tokio::test]

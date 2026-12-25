@@ -1333,22 +1333,29 @@ fn process_exit(status: ExitStatus) -> ProcessExit {
     ProcessExit {
         success: status.success(),
         code: status.code(),
-        signal: process_signal(&status),
+        signal: ProcessSignal::from_status(&status),
     }
 }
 
-#[cfg(unix)]
-fn process_signal(status: &ExitStatus) -> Option<ProcessSignal> {
-    use std::os::unix::process::ExitStatusExt;
-    status.signal().map(|number| ProcessSignal {
-        number,
-        name: signal_name(number),
-    })
-}
-
-#[cfg(not(unix))]
-fn process_signal(_status: &ExitStatus) -> Option<ProcessSignal> {
-    None
+impl ProcessSignal {
+    /// The signal that ended the process, or `None` when it exited on its own.
+    /// Always `None` on Windows.
+    #[must_use]
+    pub fn from_status(status: &ExitStatus) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            status.signal().map(|number| Self {
+                number,
+                name: signal_name(number),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = status;
+            None
+        }
+    }
 }
 
 #[cfg(unix)]

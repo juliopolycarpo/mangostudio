@@ -99,19 +99,6 @@ export function isGeneratedImageFilename(filename: string): boolean {
   return GENERATED_IMAGE_FILENAME_PATTERN.test(filename);
 }
 
-/**
- * The file name behind an `/images/<name>` URL, or null for anything else
- * (another route, a nested path, a name this module never writes).
- *
- * @example
- * generatedImageFilenameFromUrl('/images/generated-1700000000000-<uuid>.png');
- */
-export function generatedImageFilenameFromUrl(imageUrl: string): string | null {
-  if (!imageUrl.startsWith(IMAGE_URL_PREFIX)) return null;
-  const filename = imageUrl.slice(IMAGE_URL_PREFIX.length);
-  return isGeneratedImageFilename(filename) ? filename : null;
-}
-
 /** Every generated image file name mentioned as `/images/<name>` anywhere in `text`. */
 export function findGeneratedImageFilenames(text: string): string[] {
   const filenames: string[] = [];

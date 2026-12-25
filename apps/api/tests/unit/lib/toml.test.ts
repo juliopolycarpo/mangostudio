@@ -13,7 +13,6 @@ import { join, resolve } from 'node:path';
 import {
   deleteTomlSectionValue,
   parseTomlDocument,
-  parseTomlStringSections,
   readTomlDocument,
   readTomlStringSections,
   setTomlSectionValue,
@@ -303,7 +302,6 @@ describe('TOML file readers', () => {
     const content = 'scalar = true\nlist = [1, 2]\n[auth]\nsecret = "s"\nport = 3001\n';
     writeFileSync(configPath, content);
 
-    expect(parseTomlStringSections(content)).toEqual({ auth: { secret: 's' } });
     expect(readTomlStringSections(configPath)).toEqual({ auth: { secret: 's' } });
   });
 });
@@ -320,7 +318,8 @@ describe('TOML section helpers and Temporal values', () => {
   ].join('\n');
 
   it('does not report a top-level date or time as an empty string section', () => {
-    expect(parseTomlStringSections(TEMPORAL_DOCUMENT)).toEqual({ auth: { secret: 's' } });
+    writeFileSync(configPath, TEMPORAL_DOCUMENT);
+    expect(readTomlStringSections(configPath)).toEqual({ auth: { secret: 's' } });
   });
 
   // Temporal values inherit accessors such as `year`, so `key in value` is true.

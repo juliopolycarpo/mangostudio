@@ -150,14 +150,6 @@ export async function inspectChatCapabilities(
   };
 }
 
-/**
- * The exact tool names a turn with this selection would hand the provider.
- * Exposed for the parity test that pins the inspector to the turn pipeline.
- */
-export function effectiveToolNames(response: ChatCapabilitiesResponse): string[] {
-  return response.tools.filter((tool) => tool.state === 'enabled').map((tool) => tool.name);
-}
-
 function toToolEntry(
   candidate: ToolCapabilityCandidate,
   delegateToolAvailable: boolean
