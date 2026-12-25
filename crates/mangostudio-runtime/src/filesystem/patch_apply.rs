@@ -279,22 +279,15 @@ fn commit_revalidated_with_hook(
     after_final_policy_check();
 
     let mut journal = Vec::new();
-    let committed = commit_steps(&policy, planned, &mut journal)
+    let writes = commit_steps(&policy, planned, &mut journal)
         .map_err(|cause| roll_back(&policy, journal, &cause))?;
     Ok(outcomes(
         service,
         params,
         planned,
         revalidated_mtimes,
-        &committed.writes,
-        &committed.move_hashes,
+        &writes,
     ))
-}
-
-/// What the commit learned about each operation, by its index.
-struct Committed {
-    writes: Vec<Option<f64>>,
-    move_hashes: Vec<Option<String>>,
 }
 
 /// The changes a commit made, oldest first, each with the call that undoes it.
@@ -302,13 +295,14 @@ struct Committed {
 type Journal<'a> = Vec<(&'a PlannedOperation, Undo<'a>)>;
 type Undo<'a> = Box<dyn FnOnce() -> Result<(), RemoteError> + 'a>;
 
+/// Runs the changes and returns the modification time of each written file, by
+/// the index of its operation.
 fn commit_steps<'a>(
     policy: &'a CompiledPolicy,
     planned: &'a [PlannedOperation],
     journal: &mut Journal<'a>,
-) -> Result<Committed, RemoteError> {
+) -> Result<Vec<Option<f64>>, RemoteError> {
     let mut writes = vec![None; planned.len()];
-    let mut move_hashes = vec![None; planned.len()];
     for (index, operation) in planned.iter().enumerate() {
         let (written, undo): (_, Undo<'a>) = match operation {
             PlannedOperation::Add {
@@ -351,21 +345,28 @@ fn commit_steps<'a>(
         writes[index] = Some(written.map_err(|error| note_uncertain(journal, operation, error))?);
         journal.push((operation, undo));
     }
-    for (index, operation) in planned.iter().enumerate() {
+    for operation in planned {
         let PlannedOperation::Update {
             resolved_path,
             resolved_move_to: Some(destination),
+            source,
+            content,
+            has_content_changes,
             ..
         } = operation
         else {
             continue;
         };
-        // The move returns the destination hash it verified, so the
-        // destination is not read a second time.
-        let hash = io::move_no_overwrite(policy, resolved_path, destination)
+        // An undo writes the content from before the patch, so a file saved since
+        // then must not be moved: the undo would replace the save.
+        let hash = io::sha256_hex(if *has_content_changes {
+            content.as_bytes()
+        } else {
+            source
+        });
+        io::move_current(policy, resolved_path, destination, &hash)
             .map_err(|error| note_uncertain(journal, operation, error))?;
-        move_hashes[index] = Some(hash.clone());
-        let undo = move || io::move_current(policy, destination, resolved_path, &hash).map(drop);
+        let undo = move || io::move_current(policy, destination, resolved_path, &hash);
         journal.push((operation, Box::new(undo)));
     }
     for operation in planned {
@@ -384,10 +385,7 @@ fn commit_steps<'a>(
         let undo = move || io::recreate(policy, resolved_path, source, permissions).map(drop);
         journal.push((operation, Box::new(undo)));
     }
-    Ok(Committed {
-        writes,
-        move_hashes,
-    })
+    Ok(writes)
 }
 
 /// Records a step that failed and may still have changed its files. Nobody
@@ -560,7 +558,6 @@ fn outcomes(
     planned: &[PlannedOperation],
     revalidated_mtimes: &[Option<f64>],
     writes: &[Option<f64>],
-    move_hashes: &[Option<String>],
 ) -> Value {
     let chat_id = &params.mutation.chat_id;
     let mut content_hashes = vec![None; planned.len()];
@@ -626,40 +623,32 @@ fn outcomes(
             }
         }
     }
-    patch_report(params, planned, |index| ReportedHashes {
-        content: content_hashes[index].as_deref(),
-        moved: move_hashes[index].as_deref(),
+    patch_report(params, planned, |index| {
+        content_hashes[index]
+            .as_deref()
+            .expect("written content has a hash")
     })
-}
-
-/// The hashes one operation reports. A move's snapshot carries the hash the
-/// move verified at its destination, which is not the planned content's hash
-/// when another writer changed the file.
-struct ReportedHashes<'a> {
-    content: Option<&'a str>,
-    moved: Option<&'a str>,
 }
 
 /// Builds the `fs.apply-patch` answer for `planned`. The size check before the
 /// commit and the answer after it both use this, so the check measures the
-/// response that is sent.
+/// response that is sent. `hash_of` gives the content hash of an operation that
+/// leaves a file.
 fn patch_report<'a>(
     params: &ApplyPatchParams,
     planned: &[PlannedOperation],
-    hashes_of: impl Fn(usize) -> ReportedHashes<'a>,
+    hash_of: impl Fn(usize) -> &'a str,
 ) -> Value {
     let mut files = Vec::with_capacity(planned.len());
     let mut mutations = Vec::with_capacity(planned.len());
     for (index, operation) in planned.iter().enumerate() {
-        let hashes = hashes_of(index);
-        let content_hash = || hashes.content.expect("written content has a hash");
         match operation {
             PlannedOperation::Add {
                 input_path,
                 resolved_path,
                 ..
             } => {
-                let sha256 = content_hash();
+                let sha256 = hash_of(index);
                 files.push(json!({"path":input_path,"op":"add","sha256":sha256}));
                 push_snapshot(
                     &mut mutations,
@@ -700,7 +689,7 @@ fn patch_report<'a>(
                 source_mode,
                 ..
             } => {
-                let sha256 = content_hash();
+                let sha256 = hash_of(index);
                 let before = Before {
                     bytes: source,
                     mode: *source_mode,
@@ -716,7 +705,7 @@ fn patch_report<'a>(
                         "move",
                         Some(before),
                         resolved_move_to.as_deref(),
-                        hashes.moved.expect("committed move has a destination hash"),
+                        sha256,
                     );
                 } else {
                     files.push(json!({"path":input_path,"op":"update","sha256":sha256}));
@@ -762,10 +751,7 @@ fn preflight_mutation_response(
     response: &ResponseBudget,
 ) -> Result<(), RemoteError> {
     const HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
-    let report = patch_report(params, planned, |_| ReportedHashes {
-        content: Some(HASH),
-        moved: Some(HASH),
-    });
+    let report = patch_report(params, planned, |_| HASH);
     response.preflight_patch(report).map(drop)
 }
 
@@ -1459,7 +1445,7 @@ mod tests {
     }
 
     #[test]
-    fn move_snapshot_uses_the_committed_destination_hash() {
+    fn a_file_saved_after_the_last_check_is_not_moved() {
         let (home, service) = fixture();
         let source = home.join("source.txt");
         let destination = home.join("destination.txt");
@@ -1472,20 +1458,18 @@ mod tests {
         let cancel = CancellationToken::new();
         let planned = plan_operations(&service, &parameters, &cancel).unwrap();
         let revalidated = revalidate_operations(&service, &parameters, &planned, &cancel).unwrap();
-        let policy = PathPolicy::default().compile().unwrap();
-        io::move_no_overwrite(&policy, &source, &destination).unwrap();
-        fs::write(&destination, "external\n").unwrap();
-        let committed_hash = io::hash_file(&policy, &destination).unwrap();
-        let result = outcomes(
+        let error = commit_revalidated_with_hook(
             &service,
             &parameters,
             &planned,
             &revalidated,
-            &[None],
-            &[Some(committed_hash.clone())],
-        );
-        assert_eq!(result["mutations"][0]["afterHash"], committed_hash);
-        assert_ne!(result["result"]["files"][0]["sha256"], committed_hash);
+            &cancel,
+            || fs::write(&source, "saved\n").unwrap(),
+        )
+        .expect_err("a changed file is not moved");
+        assert_no_paths_left_changed(&error);
+        assert_eq!(fs::read_to_string(&source).unwrap(), "saved\n");
+        assert!(!destination.exists());
     }
 
     #[test]

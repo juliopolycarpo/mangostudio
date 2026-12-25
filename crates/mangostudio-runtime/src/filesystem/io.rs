@@ -1799,36 +1799,24 @@ fn published_write_uncertain_error(path: &Path, cause: std::io::Error) -> Remote
     .with_detail("pathsMayHaveChanged", true)
 }
 
-/// Moves `from` to `to` without replacing an existing destination and returns
-/// the SHA-256 of the published destination.
+/// Moves `from` to `to` without replacing an existing destination, unless `from`
+/// has other content than `sha256`, which [`is_destination_conflict`] recognizes.
 ///
-/// The hash is the one the move itself verified: the destination is checked to
-/// be the moved object (same identity after a rename, or the verified copy
-/// across devices) holding exactly the bytes captured from the source before
-/// the move, so callers need not read the destination again.
+/// The destination is checked to be the moved object (same identity after a
+/// rename, or the verified copy across devices) with this content, so callers
+/// need not read it again.
 ///
 /// # Example
 ///
 /// ```ignore
-/// let committed_hash = move_no_overwrite(&policy, &from, &to)?;
+/// move_current(&policy, &from, &to, &captured.sha256())?;
 /// ```
-pub(super) fn move_no_overwrite(
-    policy: &CompiledPolicy,
-    from: &Path,
-    to: &Path,
-) -> Result<String, RemoteError> {
-    move_no_overwrite_bound_with_hooks(policy, from, to, None, &NATIVE_NO_REPLACE, || {}, || {})
-}
-
-/// [`move_no_overwrite`], refused when `from` does not have
-/// this content. The
-/// move hashes its source anyway, so the check reads nothing more.
 pub(super) fn move_current(
     policy: &CompiledPolicy,
     from: &Path,
     to: &Path,
     sha256: &str,
-) -> Result<String, RemoteError> {
+) -> Result<(), RemoteError> {
     move_no_overwrite_bound_with_hooks(
         policy,
         from,
@@ -1838,6 +1826,7 @@ pub(super) fn move_current(
         || {},
         || {},
     )
+    .map(drop)
 }
 
 fn move_no_overwrite_bound_with_hooks(
@@ -1853,7 +1842,11 @@ fn move_no_overwrite_bound_with_hooks(
     let to_parent = capability::verified_parent(policy, to, true)?;
     let source = inspect_move_source(policy, &from_parent, from)?;
     if expected.is_some_and(|sha256| sha256 != source.hash) {
-        return Err(destination_changed_error(from));
+        return Err(path_error(format!(
+            "Cannot move \"{}\": the file changed while the move was being prepared. Nothing was moved. Retry the move.",
+            from.display()
+        ))
+        .with_detail("kind", "file_changed"));
     }
     before_commit();
     match rename_no_replace(&from_parent, &to_parent, &source.file, publication) {
@@ -2459,6 +2452,15 @@ mod tests {
 
     #[cfg(unix)]
     use std::cell::Cell;
+
+    /// A move of whatever is at `from`; returns the hash the move verified.
+    fn move_no_overwrite(
+        policy: &CompiledPolicy,
+        from: &Path,
+        to: &Path,
+    ) -> Result<String, RemoteError> {
+        move_no_overwrite_bound_with_hooks(policy, from, to, None, &NATIVE_NO_REPLACE, || {}, || {})
+    }
 
     fn copy_fallback_policy(root: &Path) -> CompiledPolicy {
         PathPolicy {

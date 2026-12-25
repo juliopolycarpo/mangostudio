@@ -76,25 +76,27 @@ pub(super) fn stale_deletion(path: &Path, error: RemoteError) -> RemoteError {
 }
 
 pub(super) trait MoveIo: Send + Sync {
-    /// Moves without replacing and returns the destination's verified hash.
-    fn move_no_overwrite(
+    /// Moves without replacing, unless `from` has other content than `sha256`.
+    fn move_current(
         &self,
         policy: &CompiledPolicy,
         from: &Path,
         to: &Path,
-    ) -> Result<String, RemoteError>;
+        sha256: &str,
+    ) -> Result<(), RemoteError>;
 }
 
 pub(super) struct NativeMoveIo;
 
 impl MoveIo for NativeMoveIo {
-    fn move_no_overwrite(
+    fn move_current(
         &self,
         policy: &CompiledPolicy,
         from: &Path,
         to: &Path,
-    ) -> Result<String, RemoteError> {
-        io::move_no_overwrite(policy, from, to)
+        sha256: &str,
+    ) -> Result<(), RemoteError> {
+        io::move_current(policy, from, to, sha256)
     }
 }
 
@@ -747,45 +749,30 @@ impl Service {
                 &expected_hash,
                 Some(&params.resolved_to),
             );
-            response.preflight_mutation(result)?;
+            let result = response.preflight_mutation(result)?;
             let policy = self.compile_mutation_policy(
                 "fs.move-file",
                 &params.mutation,
                 &[&params.resolved_from, &params.resolved_to],
                 &cancel,
             )?;
-            let committed_hash = self.move_io.move_no_overwrite(
+            // An undo writes the captured content back, so a file saved since the
+            // capture must not be moved: the undo would replace the save.
+            self.move_io.move_current(
                 &policy,
                 &params.resolved_from,
                 &params.resolved_to,
+                &expected_hash,
             )?;
-            let mut ledger = lock(&self.state.ledger);
-            if committed_hash == expected_hash {
-                ledger.rekey(
-                    &params.mutation.chat_id,
-                    &params.resolved_from,
-                    &params.resolved_to,
-                );
-            } else {
-                ledger.forget(&params.mutation.chat_id, &params.resolved_from);
-                ledger.forget(&params.mutation.chat_id, &params.resolved_to);
-            }
-            drop(ledger);
-            let committed = mutation_result_with(
-                json!({"from":params.input_from,"to":params.input_to,"moved":true}),
-                &params.mutation,
+            lock(&self.state.ledger).rekey(
+                &params.mutation.chat_id,
                 &params.resolved_from,
-                "move",
-                before
-                    .as_ref()
-                    .map_or_else(|| before_json(None), CapturedFile::json),
-                &committed_hash,
-                Some(&params.resolved_to),
+                &params.resolved_to,
             );
             if let Some(captured) = before {
                 captured.keep_staged();
             }
-            Ok(committed)
+            Ok(result)
         })
         .await
     }
@@ -1341,14 +1328,15 @@ mod tests {
     }
 
     impl MoveIo for ReplacingMoveIo {
-        fn move_no_overwrite(
+        fn move_current(
             &self,
             policy: &CompiledPolicy,
             from: &Path,
             to: &Path,
-        ) -> Result<String, RemoteError> {
+            sha256: &str,
+        ) -> Result<(), RemoteError> {
             std::fs::write(from, &self.replacement).map_err(io::io_error)?;
-            io::move_no_overwrite(policy, from, to)
+            io::move_current(policy, from, to, sha256)
         }
     }
 
@@ -2126,32 +2114,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn move_snapshot_uses_the_committed_destination_hash() {
-        let replacement = b"external\n".to_vec();
-        let (home, service) = fixture_with_move_io(Arc::new(ReplacingMoveIo {
-            replacement: replacement.clone(),
-        }));
-        let source = home.join("source");
-        let destination = home.join("destination");
-        seed_and_read(&service, &source, b"original\n").await;
+    async fn a_file_saved_after_the_capture_is_not_moved() {
+        for capture in [true, false] {
+            let (home, service) = fixture_with_move_io(Arc::new(ReplacingMoveIo {
+                replacement: b"saved\n".to_vec(),
+            }));
+            let source = home.join("source");
+            let destination = home.join("destination");
+            seed_and_read(&service, &source, b"original\n").await;
 
-        let result = Arc::clone(&service)
-            .move_file(
-                decode(json!({
-                    "chatId":"chat", "captureSnapshot":true,
-                    "inputFrom":"source", "inputTo":"destination",
-                    "resolvedFrom":source, "resolvedTo":destination
-                })),
-                ResponseBudget::unbounded(),
-                CancellationToken::new(),
-            )
-            .await
-            .unwrap();
+            let error = Arc::clone(&service)
+                .move_file(
+                    decode(json!({
+                        "chatId":"chat", "captureSnapshot":capture,
+                        "inputFrom":"source", "inputTo":"destination",
+                        "resolvedFrom":source, "resolvedTo":destination
+                    })),
+                    ResponseBudget::unbounded(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect_err("a changed file is not moved");
 
-        let committed_hash = io::sha256_hex(&replacement);
-        assert_eq!(std::fs::read(&destination).unwrap(), replacement);
-        assert_eq!(result["mutations"][0]["afterHash"], committed_hash);
-        assert!(lock(&service.state.ledger).is_empty());
+            assert_eq!(error.details.unwrap()["kind"], "file_changed");
+            assert_eq!(std::fs::read(&source).unwrap(), b"saved\n");
+            assert!(!destination.exists(), "capture: {capture}");
+        }
     }
 
     #[tokio::test]
