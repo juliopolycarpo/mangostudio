@@ -404,7 +404,13 @@ controls into a pair no adapter offered. That is what stops an impossible state 
 offered for a vendor whose two axes are really one.
 
 Cursor is where "the adapter decides" stops being theoretical. Over ACP it has one control where
-Codex has three — a session mode, changeable on a live session — and no reviewer field at all. Its
+Codex has three — a session mode, changeable on a live session — and no reviewer field at all. The
+runtime maps the levels itself (`session_modes` in the adapter's `map.rs`), because the SDK's
+built-in Cursor profile names no modes, and sends `session/set_mode` when a session opens and before
+every prompt: the hub keeps a session when the person changes the permission. A read-only turn on a
+build that does not list the mode, or refuses it, gets no prompt, since it would otherwise run with
+more access than was chosen. The default level needs its mode only to leave plan mode, so a build
+that lists no modes still opens and runs at that level. Its
 print mode has `--force` and `--auto-review`, and its own `cli-config.json` carries an approval
 mode, but neither is reachable through the protocol. The only way to fake either would be to
 auto-answer every permission request, which would make MangoStudio the thing granting the

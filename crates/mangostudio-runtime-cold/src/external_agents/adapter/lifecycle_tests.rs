@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mango_agent_acp::testing::FakeAcpAgent;
 use mango_external_agents::testing::{Announcer, FakeLauncher};
 use mango_external_agents::{
     CancelReason, ExitStatus, InterruptOutcome, LaunchSpec, ManagedProcess, ProcessControl,
@@ -446,7 +445,7 @@ async fn missing_stdin_cleanup_is_settled_or_explicitly_unconfirmed_with_control
         (2, CleanupOutcome::Unconfirmed),
     ] {
         let fake = FakeLauncher::new();
-        fake.push(FakeAcpAgent::new().process());
+        fake.push(fixtures::cursor_agent().process());
         let (launcher, log) = observed(fake.clone(), true, failures);
         let rig = Rig::new(launcher.clone(), wire::TargetId::Cursor, fixtures::limits()).await;
         let backend = Backend::new(

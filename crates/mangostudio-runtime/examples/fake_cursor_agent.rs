@@ -32,7 +32,9 @@ const VERSION: &str = "2026.09.10-fd3934a";
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
-    let agent = FakeAcpAgent::new().asking_for_approval(Approval::Once);
+    let agent = FakeAcpAgent::new()
+        .with_modes(["agent", "plan", "ask"])
+        .asking_for_approval(Approval::Once);
     fake_acp_stdio::run(
         "fake_cursor_agent",
         VERSION,

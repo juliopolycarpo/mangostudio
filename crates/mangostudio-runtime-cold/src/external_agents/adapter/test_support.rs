@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use mango_agent_acp::testing::FakeAcpAgent;
 use mango_agent_codex::testing::VersionAnsweringLauncher;
 use mango_external_agents::testing::{Announcer, FakeLauncher, FakeProcess};
 use mango_external_agents::{Limits, ProcessLauncher};
@@ -48,6 +49,22 @@ pub(super) const CODEX_OPEN_WRITES: usize = 5;
 /// request; an empty result is malformed and blocks the session.
 pub(super) fn codex_gateway_ready() -> Value {
     json!({"required": false, "status": null})
+}
+
+/// The modes Cursor lists, its own current one first (<https://cursor.com/docs/cli/acp>).
+pub(super) const CURSOR_MODES: [&str; 3] = ["agent", "plan", "ask"];
+
+/// The SDK's fake ACP agent with Cursor's modes, which every Cursor session needs.
+pub(super) fn cursor_agent() -> FakeAcpAgent {
+    FakeAcpAgent::new().with_modes(CURSOR_MODES)
+}
+
+/// The `modes` of a `session/new` answer, for a peer a test writes by hand.
+pub(super) fn cursor_mode_state() -> Value {
+    json!({
+        "currentModeId": CURSOR_MODES[0],
+        "availableModes": CURSOR_MODES.map(|id| json!({"id": id, "name": id})),
+    })
 }
 
 /// A small app-server peer with real Codex request/notification shapes.
@@ -316,13 +333,24 @@ impl Rig {
         &self,
         message: &str,
     ) -> Result<wire::TurnResult, mango_protocol::error::RemoteError> {
+        self.turn_at(message, wire::PermissionLevel::Default).await
+    }
+    /// A turn under `level`, on whatever level the session was opened with.
+    pub async fn turn_at(
+        &self,
+        message: &str,
+        level: wire::PermissionLevel,
+    ) -> Result<wire::TurnResult, mango_protocol::error::RemoteError> {
         self.supervisor
             .turn(
                 wire::TurnParams {
                     session_id: self.params.session_id.clone(),
                     client_message_id: message.into(),
                     input: "synthetic input".into(),
-                    configuration: configuration(),
+                    configuration: wire::Configuration {
+                        level,
+                        ..configuration()
+                    },
                     attachments: None,
                 },
                 &CancellationToken::new(),

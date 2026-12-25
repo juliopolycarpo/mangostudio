@@ -1,7 +1,6 @@
 //! SDK sequences observed through the owned session and product event topic.
 use std::sync::Arc;
 
-use mango_agent_acp::testing::FakeAcpAgent;
 use mango_external_agents::testing::{Announcer, FakeLauncher};
 use serde_json::{Value, json};
 
@@ -174,7 +173,7 @@ async fn explicit_sdk_closes_precede_terminal_without_a_second_close_from_termin
 #[tokio::test]
 async fn actual_acp_refused_event_closes_existing_work_before_the_bounded_error() {
     let launcher = Arc::new(FakeLauncher::new());
-    launcher.push(FakeAcpAgent::new().with_updates(vec![
+    launcher.push(fixtures::cursor_agent().with_updates(vec![
         json!({"sessionUpdate":"tool_call","toolCallId":"valid-call","title":"Run tests","kind":"execute","status":"in_progress"}),
         json!({"sessionUpdate":"tool_call","toolCallId":format!("{REJECTED_SECRET}{}", "x".repeat(129)),"title":"Run more tests","kind":"execute","status":"in_progress"})
     ]).process());

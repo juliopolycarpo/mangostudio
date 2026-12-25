@@ -3,29 +3,87 @@ use super::super::interactions::Answer;
 use super::super::port::{self, AgentResult, AgentSession, CancelReason, CloseCause, TurnEvent};
 use super::super::wire;
 use super::{failure, map, map_events};
+use mango_agent_acp::SessionModeIds;
 use mango_external_agents as sdk;
 use std::time::{Duration, SystemTime};
 
 pub(super) struct SessionAdapter {
     inner: Box<dyn sdk::Session>,
     target: wire::TargetId,
+    /// The modes this session can be put in: none when its agent lists none.
+    modes: SessionModeIds,
     cleanup_timeout: Duration,
 }
 impl SessionAdapter {
     pub(super) fn new(
         inner: Box<dyn sdk::Session>,
         target: wire::TargetId,
+        modes: SessionModeIds,
         cleanup_timeout: Duration,
     ) -> Self {
         Self {
             inner,
             target,
+            modes,
             cleanup_timeout,
         }
+    }
+    /// Puts an ACP agent in the mode of this turn's permission level, before its prompt.
+    ///
+    /// The harness sets a mode only when the session opens and refuses a turn that needs another
+    /// one, while the hub keeps the session when the person changes the permission. It is sent
+    /// for every turn, not only after a change: a request whose answer got lost, or an agent that
+    /// left plan mode by itself, would otherwise leave a careful turn in the wrong mode.
+    ///
+    /// ```ignore
+    /// self.enter_mode(&map::configuration_patch(configuration)).await?;
+    /// ```
+    async fn enter_mode(&self, configuration: &sdk::ConfigurationPatch) -> sdk::Result<()> {
+        if self.modes == SessionModeIds::UNKNOWN {
+            // Without the mode, read-only would only be a refusal to answer: what the agent does
+            // without asking would still run.
+            let wanted = configuration
+                .level
+                .set_value()
+                .and_then(|level| map::session_modes(self.target).for_level(*level));
+            return match (configuration.level.set_value(), wanted) {
+                (Some(sdk::PermissionLevel::ReadOnly), Some(_)) => Err(refused_mode()),
+                _ => Ok(()),
+            };
+        }
+        let mut patch = sdk::ConfigurationPatch::new();
+        patch.level = configuration.level;
+        patch.routing = configuration.routing;
+        // Whatever goes wrong here, the prompt was not sent.
+        let not_submitted = |error: sdk::Error| error.with_dispatch(sdk::Dispatch::NotSubmitted);
+        let outcome = self.inner.configure(patch).await.map_err(|error| {
+            // The SDK words "a turn is running" as a protocol error here and as busy when a turn
+            // starts. The hub waits for busy and reports a protocol error.
+            let turn_running = matches!(error.cause(), sdk::Error::Protocol { received, .. }
+                if received == "an active session/prompt request");
+            not_submitted(if turn_running {
+                sdk::Error::Busy
+            } else {
+                error
+            })
+        })?;
+        if outcome.rejected.is_empty() {
+            return Ok(());
+        }
+        Err(refused_mode())
     }
     async fn result<T>(&self, result: sdk::Result<T>) -> AgentResult<T> {
         failure::settled(result, self.cleanup_timeout).await
     }
+}
+
+/// The answer to a turn whose permission level the agent has no mode for. Its prompt was not sent.
+fn refused_mode() -> sdk::Error {
+    sdk::Error::Protocol {
+        expected: String::from("an agent that enters the mode of the requested permission level"),
+        received: String::from("an agent without that mode, or one that refused it"),
+    }
+    .with_dispatch(sdk::Dispatch::NotSubmitted)
 }
 
 /// The SDK call one hub answer routes to: a permission decision or question information.
@@ -99,9 +157,13 @@ impl AgentSession for SessionAdapter {
                 bytes: attachment.bytes,
             })
             .collect();
+        let configuration = map::configuration_patch(request.configuration);
+        if let Err(error) = self.enter_mode(&configuration).await {
+            return self.result(Err(error)).await;
+        }
         let request = sdk::TurnRequest::new(request.turn_id, request.input)
             .with_attachments(attachments)
-            .with_configuration(map::configuration_patch(request.configuration));
+            .with_configuration(configuration);
         self.result(self.inner.start_turn(request).await)
             .await
             .map(|stream| stream_adapter(stream, self.target))
