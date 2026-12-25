@@ -110,6 +110,27 @@ describe('errorHandler status and body mapping', () => {
     });
   });
 
+  // Elysia names the limit only inside its own sentence, as the route wrote it.
+  it.each([
+    ['2k', 2 * 1024, '2 KB'],
+    ['1m', 1024 * 1024, '1 MB'],
+    [512 * 1024, 512 * 1024, '512 KB'],
+  ] as const)('names the limit a file broke when maxSize is %p', async (maxSize, bytes, limit) => {
+    const app = new Elysia()
+      .use(errorHandler)
+      .post('/avatar', { body: t.Object({ image: t.File({ maxSize }) }) }, () => ({ ok: true }));
+
+    const atLimit = await app.handle(uploadRequest(new Uint8Array(bytes)));
+    expect(atLimit.status).toBe(200);
+    const response = await app.handle(uploadRequest(new Uint8Array(bytes + 1)));
+
+    expect(response.status).toBe(422);
+    expect(await errorBody(response)).toEqual({
+      error: `The file is larger than the ${limit} limit.`,
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+
   it('answers a rejected request body with 422', async () => {
     const app = new Elysia()
       .use(errorHandler)

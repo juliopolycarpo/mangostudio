@@ -199,6 +199,10 @@ describe('tool identity image upload', () => {
     );
 
     expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: 'The file is larger than the 512 KB limit.',
+      code: ERROR_CODES.VALIDATION,
+    });
     expect(storedFiles()).toEqual([]);
   });
 

@@ -36,6 +36,9 @@ Repository (attachment-repository.ts)
     └─ insertChatAttachment() → row in chat_attachments table
 ```
 
+Before the request, the composer refuses an empty file and one over 20 MB, names it, and uploads the
+others. The hub checks again: the route schema answers 422 with a sentence that names the limit.
+
 ## Validation Details
 
 `validateChatAttachmentFile()` in `attachment-validation.ts`:

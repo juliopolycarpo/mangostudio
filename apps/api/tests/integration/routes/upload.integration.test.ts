@@ -2,7 +2,11 @@ import { afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
-import { UploadChatAttachmentResponseSchema } from '@mangostudio/shared/chat';
+import {
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  CHAT_ATTACHMENT_MAX_SIZE_MB,
+  UploadChatAttachmentResponseSchema,
+} from '@mangostudio/shared/chat';
 import { ApiErrorResponseSchema, ERROR_CODES } from '@mangostudio/shared/errors';
 import { sql } from 'kysely';
 import Value from 'typebox/value';
@@ -220,6 +224,46 @@ describe('POST /upload', () => {
     expect(response.status).toBe(422);
     expect(await response.json()).toEqual({
       error: 'Unsupported file type',
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+});
+
+describe('upload size', () => {
+  function upload(path: string, field: string, bytes: Uint8Array): Request {
+    const formData = new FormData();
+    if (path === '/upload/chat') formData.append('chatId', OWNED_CHAT_ID);
+    formData.append(field, new File([bytes], 'reference.png', { type: 'image/png' }));
+    return new Request(`http://localhost${path}`, { method: 'POST', body: formData });
+  }
+
+  it.each([
+    ['/upload', 'image'],
+    ['/upload/chat', 'file'],
+  ])('names the limit when a file sent to %s is over it', async (path, field) => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+    const oversized = new Uint8Array(CHAT_ATTACHMENT_MAX_SIZE_BYTES + 1);
+    oversized.set(TINY_PNG);
+
+    const response = await app.handle(upload(path, field, oversized));
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: `The file is larger than the ${CHAT_ATTACHMENT_MAX_SIZE_MB} MB limit.`,
+      code: ERROR_CODES.VALIDATION,
+    });
+  });
+
+  it('says an empty chat attachment is empty', async () => {
+    const { app, restore } = createAuthenticatedApiTestApp(TEST_USER, errorHandler, uploadRoutes);
+    restoreAuth = restore;
+
+    const response = await app.handle(upload('/upload/chat', 'file', new Uint8Array(0)));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: 'Attachment file cannot be empty.',
       code: ERROR_CODES.VALIDATION,
     });
   });

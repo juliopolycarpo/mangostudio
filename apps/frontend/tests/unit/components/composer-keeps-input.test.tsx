@@ -5,7 +5,11 @@
 
 import { describe, expect, it, jest } from 'bun:test';
 
-import { CHAT_ATTACHMENT_ACCEPT, type ChatAttachment } from '@mangostudio/shared/chat';
+import {
+  CHAT_ATTACHMENT_ACCEPT,
+  CHAT_ATTACHMENT_MAX_SIZE_BYTES,
+  type ChatAttachment,
+} from '@mangostudio/shared/chat';
 import { en } from '@mangostudio/shared/i18n';
 import { act, createEvent, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -155,6 +159,52 @@ describe('composer: a file that is still on its way', () => {
     await read.answer(0, { attachments: [{ ...SCREENSHOT, id: 'att-readme' }] });
     await user.type(box, '{Enter}');
     expect(onSubmit).toHaveBeenCalledWith('read this', ['att-readme']);
+  });
+});
+
+describe('composer: files the hub would refuse', () => {
+  function fileOfSize(name: string, size: number): File {
+    const file = new File(['x'], name, { type: 'application/pdf' });
+    // Read for its size only, so 20 MB need not exist.
+    Object.defineProperty(file, 'size', { value: size });
+    return file;
+  }
+
+  it('uploads the files that fit and says why the others stay out', async () => {
+    const upload = holdRequestsTo('/api/upload/chat');
+    const { user, onSubmit } = renderComposer();
+    await user.upload(screen.getByTestId('composer-file-input'), [
+      fileOfSize('scan.pdf', CHAT_ATTACHMENT_MAX_SIZE_BYTES + 1),
+      fileOfSize('at-limit.pdf', CHAT_ATTACHMENT_MAX_SIZE_BYTES),
+      fileOfSize('blank.pdf', 0),
+    ]);
+
+    const refusal =
+      'Could not attach scan.pdf: the limit is 20 MB per file. Could not attach blank.pdf: empty files are not accepted.';
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    expect(
+      upload.held.length,
+      `expected uploads: 1 (at-limit.pdf) | received: ${upload.held.length}`
+    ).toBe(1);
+
+    await upload.answer(0, { attachment: SCREENSHOT });
+    expect(screen.getByText(refusal)).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox'), 'read it{Enter}');
+    expect(onSubmit).toHaveBeenCalledWith('read it', ['att-1']);
+  });
+
+  it('keeps the refusal when an upload chosen with it fails', async () => {
+    const upload = holdRequestsTo('/api/upload/chat');
+    const { user } = renderComposer();
+    await user.upload(screen.getByTestId('composer-file-input'), [
+      fileOfSize('scan.pdf', CHAT_ATTACHMENT_MAX_SIZE_BYTES + 1),
+      fileOfSize('notes.pdf', 10),
+    ]);
+    await upload.answer(0, { error: 'disk full' }, 500);
+
+    expect(await screen.findByText(/Could not attach notes\.pdf/)).toHaveTextContent(
+      'Could not attach scan.pdf: the limit is 20 MB per file. Could not attach notes.pdf.'
+    );
   });
 });
 
