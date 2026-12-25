@@ -256,6 +256,30 @@ export const messages: Pick<Messages, 'settings'> = {
         endFailed: 'Could not end the session',
         loadError: 'Failed to load the sessions',
       },
+      deletion: {
+        label: 'Delete account',
+        hint: 'Removes your chats, files, keys and machines from this hub.',
+        open: 'Delete',
+        title: 'Delete this account?',
+        description:
+          'This stops everything you have running and removes your chats, images, attachments, checkpoints, settings, API keys, provider keys and paired machines. It cannot be undone. Your repositories, worktrees and library files stay.',
+        machines:
+          'The MangoStudio runtime stays installed on {machines}. To remove it too, delete those environments first with the option to remove the runtime.',
+        signUpOpen:
+          'This is the only account. Afterwards, whoever opens this hub can create the first one.',
+        signUpClosed:
+          'This is the only account, and other machines can reach this hub. Sign-up stays closed until you start the hub with ALLOW_SIGN_UP=true.',
+        passwordLabel: 'Your password',
+        passwordRequired: 'Enter your password',
+        wrongPassword: 'This is not your password',
+        submit: 'Delete account',
+        submitting: 'Deleting…',
+        deleted: 'Account deleted',
+        keyNotRemoved:
+          'A stored key could not be removed, so the account still exists. Check that the keychain is unlocked and that config.toml and .env can be written, then delete it again. Your API keys and other sessions have already ended, and some of your connectors and their keys may be gone.',
+        busy: 'Something of this account is still finishing, so it was not deleted. Try again in a moment. Your API keys and other sessions have already ended.',
+        failed: 'Could not delete the account. Try again.',
+      },
     },
     general: {
       languageLabel: 'Language',

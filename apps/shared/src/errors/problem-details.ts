@@ -91,6 +91,8 @@ const PROBLEM_TITLES: Record<ErrorCode, string> = {
   GIT_COMMAND_FAILED: 'Git command failed',
   LAST_COPY_UNACKNOWLEDGED: 'Last copy not acknowledged',
   SIGN_UP_CLOSED: 'Sign-up closed',
+  WRONG_PASSWORD: 'Wrong password',
+  ACCOUNT_KEY_NOT_REMOVED: 'Stored key not removed',
   EXTERNAL_API_DISABLED: 'External API disabled',
   API_KEY_SCOPE_FORBIDDEN: 'API key scope forbidden',
   API_KEY_LIMIT_REACHED: 'API key limit reached',

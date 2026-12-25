@@ -8,6 +8,7 @@ import { ERROR_CODES } from '@mangostudio/shared/errors';
 import Value from 'typebox/value';
 
 import { getDb } from '../../../src/db/database';
+import { closeAccount } from '../../../src/lib/account-gate';
 import { getConfig } from '../../../src/lib/config';
 import {
   getChatGptOAuthStatus,
@@ -457,5 +458,26 @@ describe('chatgpt oauth routes', () => {
       now: () => currentTime,
     });
     expect(status.status).toBe('expired');
+  });
+
+  it('stores nothing when the sign-in comes back while the account is being deleted', async () => {
+    const started = await startChatGptOAuth(TEST_USER.id, { name: 'too-late' });
+    const state = new URL(started.authorizeUrl).searchParams.get('state');
+    const reopen = closeAccount(TEST_USER.id);
+
+    try {
+      await fetch(callbackUrl(started, `code=fake-auth-code&state=${state}`));
+
+      const status = getChatGptOAuthStatus(TEST_USER.id, started.sessionId);
+      expect(status).toMatchObject({ status: 'failed', error: 'This account is being deleted.' });
+      const rows = await getDb()
+        .selectFrom('secret_metadata')
+        .select('id')
+        .where('name', '=', 'too-late')
+        .execute();
+      expect(rows).toEqual([]);
+    } finally {
+      reopen?.();
+    }
   });
 });

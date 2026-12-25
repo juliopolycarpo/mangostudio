@@ -11,10 +11,11 @@ import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import type { Kysely } from 'kysely';
 
-import { hasAnyAccount } from './db/accounts';
+import { hadAccounts, hasAnyAccount } from './db/accounts';
 import { getDb } from './db/database';
 import type { Database } from './db/types';
 import { assertValidAuthSecret, getConfig } from './lib/config';
+import { isOnlyReachableLocally } from './lib/unclaimed-hub';
 import { SessionConnections } from './plugins/session-connections';
 
 /** More rows than one account can have in any of Better Auth's tables. */
@@ -85,7 +86,7 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
       // matched, whatever spelling of the URL reached it. The route runs sign-ups
       // one at a time, so two first ones cannot both pass (`routes/auth.ts`).
       before: createAuthMiddleware(async (ctx) => {
-        if (!ctx.path.startsWith('/sign-up/') || (await isSignUpOpen(db))) return;
+        if (!ctx.path.startsWith('/sign-up/') || (await isSignUpOpen(db, ctx.headers))) return;
         const message = 'This hub is not accepting new accounts.';
         // `message` is what Better Auth's client reads, `error` the hub's own contract.
         throw new APIError('FORBIDDEN', {
@@ -120,11 +121,28 @@ export function createAuthInstance(db: Kysely<Database> = getDb()) {
 }
 
 /**
- * Whether a sign-up would be admitted now: always for the first account, after
- * that only when the hub's configuration opens it.
+ * Whether a sign-up would be admitted now: always for the first account of a new
+ * hub, after that only when the hub's configuration opens it, or when the last
+ * account was deleted and {@link isSignUpOpenWithoutAccounts} says so.
  */
-export async function isSignUpOpen(db: Kysely<Database> = getDb()): Promise<boolean> {
-  return getConfig().security.allowSignUp || !(await hasAnyAccount(db));
+export async function isSignUpOpen(
+  db: Kysely<Database> = getDb(),
+  headers: Headers = new Headers()
+): Promise<boolean> {
+  if (getConfig().security.allowSignUp) return true;
+  if (await hasAnyAccount(db)) return false;
+  return isSignUpOpenWithoutAccounts(headers) || !(await hadAccounts(db));
+}
+
+/**
+ * Whether the sender of a request with these headers may sign up after the last
+ * account of this hub was deleted. A new account can run commands on the hub's
+ * machine, and nobody may be watching a hub that was left empty, so sign-up stays
+ * closed until the configuration opens it unless only this machine reaches the hub.
+ */
+export function isSignUpOpenWithoutAccounts(headers: Headers): boolean {
+  const config = getConfig();
+  return config.security.allowSignUp || isOnlyReachableLocally(config, headers);
 }
 
 type AuthInstance = ReturnType<typeof createAuthInstance>;

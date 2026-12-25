@@ -17,6 +17,7 @@ import {
   type RuntimeHealthReport,
 } from '@mangostudio/shared/runtime-home';
 
+import { closeAccount } from '../../../src/lib/account-gate';
 import { getVersion } from '../../../src/lib/config';
 import { RuntimeBinaryNotFoundError } from '../../../src/lib/runtime-paths';
 import type { EnvironmentStateTransition } from '../../../src/modules/environments/application/record-environment-activity';
@@ -1740,6 +1741,76 @@ describe('RuntimeConnectionManager', () => {
       await first.close();
       await systemProbe.close();
     }
+  });
+
+  it('lets nothing connect for a closed account, and ends what is open or opening', async () => {
+    const closed: string[] = [];
+    const asked = Promise.withResolvers<void>();
+    const opening = Promise.withResolvers<ManagedRuntimeConnection>();
+    const manager = new RuntimeConnectionManager({
+      resolveEnvironment: (userId, id) => Promise.resolve({ ...definition(), id, userId }),
+      connectors: {
+        stdio: ({ id }) => {
+          if (id !== 'slow') return Promise.resolve(fakeConnection(() => void closed.push(id)));
+          asked.resolve();
+          return opening.promise;
+        },
+      },
+    });
+    await manager.connect('closing-user', 'open');
+    await manager.connect('other-user', 'other');
+    const slow = manager.connect('closing-user', 'slow');
+    await asked.promise;
+    const reopen = closeAccount('closing-user');
+
+    try {
+      const released = manager.disconnectUser('closing-user');
+      opening.resolve(fakeConnection(() => void closed.push('slow')));
+      await expect(slow).rejects.toThrow('Runtime connection was closed.');
+      await released;
+      expect(closed.sort()).toEqual(['open', 'slow']);
+
+      const refusal = 'the account is being deleted';
+      await expect(manager.getClient('closing-user', 'local')).rejects.toThrow(refusal);
+      await expect(manager.connect('closing-user', 'open', { force: true })).rejects.toThrow(
+        refusal
+      );
+      await expect(
+        manager.adopt('closing-user', 'open', () =>
+          Promise.resolve(fakeConnection(() => undefined))
+        )
+      ).rejects.toThrow(refusal);
+      expect(manager.getStatus('other-user', 'other').state).toBe('connected');
+    } finally {
+      reopen?.();
+      await manager.closeAll();
+    }
+  });
+
+  it('attests the next user once every account before it was deleted', async () => {
+    const opens = recordingLocalOpen();
+    const deleted = new Set<string>();
+    const connector = createLocalRuntimeConnector({
+      open: opens.open,
+      accountExists: (userId) => Promise.resolve(!deleted.has(userId)),
+    });
+    const connect = (userId: string) =>
+      connector(localDefinition(userId), () => undefined, connectContext());
+
+    const first = await connect('user-1');
+    const second = await connect('user-2');
+    deleted.add('user-1');
+    const alone = await connect('user-2');
+    deleted.add('user-2');
+    const next = await connect('user-3');
+
+    expect([first, second, alone, next].map(({ identityAttested }) => identityAttested)).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    for (const connection of [first, second, alone, next]) await connection.close();
   });
 
   it('binds every Local open to its user on the Local environment', async () => {

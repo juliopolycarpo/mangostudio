@@ -55,11 +55,12 @@ export class ActiveTurnConflictError extends Error {
  * over (and later drop) the winner's stop handle. The returned release removes
  * only this registration: once the entry is someone else's it does nothing.
  *
- * Throws `HubStoppingError` once the hub is stopping.
+ * Throws `HubStoppingError` once the hub is stopping, and `AccountClosedError` for an
+ * account that is being deleted.
  */
 export function registerActiveTurn(messageId: string, turn: ActiveTurn): () => void {
   if (activeTurns.has(messageId)) throw new ActiveTurnConflictError(messageId);
-  const releaseReply = trackRunningReply(turn.abort);
+  const releaseReply = trackRunningReply(turn.userId, turn.abort);
   activeTurns.set(messageId, turn);
   return () => {
     releaseReply();

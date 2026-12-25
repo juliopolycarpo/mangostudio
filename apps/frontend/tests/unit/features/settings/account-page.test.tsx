@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, jest } from 'bun:test';
 
-import type { AccountSession } from '@mangostudio/shared/auth';
+import type { AccountDeletionPreview, AccountSession } from '@mangostudio/shared/auth';
+import { ERROR_CODES } from '@mangostudio/shared/errors';
 import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { AccountSettingsPage } from '../../../../src/features/settings/account';
 import { describeDevice } from '../../../../src/features/settings/account/device';
+import { setAuthNavigate } from '../../../../src/lib/auth-navigate';
 import { render, screen, waitFor, within } from '../../../support/harness/render';
 import { installFetchScenario } from '../../../support/mocks/create-fetch-scenario';
 import { setTestChangePassword, setTestSession } from '../../../support/setup/auth-client-stub';
@@ -182,6 +184,66 @@ describe('changing the password', () => {
     await submit(user);
 
     expect(await screen.findByText(en.auth.hubUnreachable)).toBeInTheDocument();
+  });
+});
+
+describe('deleting the account', () => {
+  const d = s.deletion;
+  const answerPreview = (preview: AccountDeletionPreview) =>
+    hub.respondWithJson('GET', '/api/account/deletion', { body: preview });
+
+  async function openDialog(password: string) {
+    const user = userEvent.setup();
+    render(<AccountSettingsPage />);
+    await user.click(screen.getByRole('button', { name: d.open }));
+    if (password) await user.type(screen.getByLabelText(d.passwordLabel), password);
+    return () => user.click(screen.getByRole('button', { name: d.submit }));
+  }
+
+  beforeEach(() => answerPreview({ machines: [], signUpAfter: 'unchanged' }));
+
+  it('says which machines keep the runtime and what happens to sign-up', async () => {
+    answerPreview({ machines: ['Build box', 'NAS'], signUpAfter: 'closed' });
+    await openDialog('');
+
+    expect(await screen.findByText(/stays installed on Build box and NAS\./)).toBeInTheDocument();
+    expect(screen.getByText(d.signUpClosed)).toBeInTheDocument();
+    expect(screen.queryByText(d.signUpOpen)).not.toBeInTheDocument();
+  });
+
+  it('deletes with the password and leaves for the sign-in page', async () => {
+    const navigate = jest.fn();
+    setAuthNavigate(navigate, () => Promise.resolve(false));
+    hub.respondWithJson('DELETE', '/api/account', { status: 204 });
+    const submit = await openDialog('my-password');
+    await submit();
+
+    expect(await screen.findByText(d.deleted)).toBeInTheDocument();
+    const call = hub.fetchMock.mock.calls.find(([, init]) => init?.method === 'DELETE');
+    expect(call?.[1]?.body).toBe(JSON.stringify({ password: 'my-password' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks for the password before it asks the hub', async () => {
+    const submit = await openDialog('');
+    await submit();
+
+    expect(screen.getByText(d.passwordRequired)).toBeInTheDocument();
+    expect(requests()).not.toContain('DELETE /api/account');
+  });
+
+  it.each([
+    ['a wrong password', 400, ERROR_CODES.WRONG_PASSWORD, d.wrongPassword],
+    ['a key that stays', 500, ERROR_CODES.ACCOUNT_KEY_NOT_REMOVED, d.keyNotRemoved],
+    ['work that does not end', 409, ERROR_CODES.CONFLICT, d.busy],
+    ['anything else', 500, ERROR_CODES.INTERNAL, d.failed],
+  ])('explains %s and keeps the dialog', async (_name, status, code, message) => {
+    hub.respondWithJson('DELETE', '/api/account', { status, body: { error: 'refused', code } });
+    const submit = await openDialog('my-password');
+    await submit();
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: d.submit })).toBeEnabled();
   });
 });
 

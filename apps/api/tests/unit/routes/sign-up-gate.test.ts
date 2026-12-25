@@ -56,18 +56,23 @@ function configureSignUp(allowSignUp: boolean): void {
   });
 }
 
-function post(endpoint: string, email: string): Promise<Response> {
+function post(
+  endpoint: string,
+  email: string,
+  headers: Record<string, string> = {}
+): Promise<Response> {
   return handleAuthRequest(
     new Request(`${BASE_TEST_AUTH.url}${AUTH_BASE_PATH}${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: BASE_TEST_AUTH.url },
+      headers: { 'Content-Type': 'application/json', Origin: BASE_TEST_AUTH.url, ...headers },
       body: JSON.stringify({ email, password: PASSWORD, name: email }),
     }),
     { db: file.db, handler: (request) => auth.handler(request) }
   );
 }
 
-const signUp = (email: string) => post('/sign-up/email', email);
+const signUp = (email: string, headers?: Record<string, string>) =>
+  post('/sign-up/email', email, headers);
 
 async function accountEmails(): Promise<string[]> {
   const rows = await file.db
@@ -78,6 +83,81 @@ async function accountEmails(): Promise<string[]> {
     .execute();
   return rows.map(({ email }) => email);
 }
+
+describe('sign-up after the last account was deleted', () => {
+  const emptyHub = (config: Parameters<typeof loadConfigForTest>[0]) => {
+    loadConfigForTest({ auth: { ...BASE_TEST_AUTH }, ...config });
+    return file.db
+      .insertInto('account_deletions')
+      .values({ id: 'deletion', deletedAt: 1, leftoversJson: null })
+      .execute();
+  };
+  const server = { host: 'localhost', port: 3001, publicUrl: '', allowedOrigins: [] };
+  const security = { trustProxy: false, allowDirectLoopback: true, allowSignUp: false };
+
+  it('opens again on a hub only its own machine reaches', async () => {
+    await emptyHub({ server, security });
+
+    expect(await isSignUpOpen(file.db)).toBe(true);
+    expect((await signUp('owner@example.test')).status).toBe(200);
+  });
+
+  it.each([
+    ['listens on the network', { server: { ...server, host: '0.0.0.0' }, security }],
+    [
+      'signs browsers in at a public address',
+      { server, security, auth: { ...BASE_TEST_AUTH, url: 'https://hub.example.test' } },
+    ],
+    ['trusts a proxy', { server, security: { ...security, trustProxy: true } }],
+    [
+      'has a public URL',
+      { server: { ...server, publicUrl: 'https://hub.example.test' }, security },
+    ],
+    [
+      'serves another origin',
+      { server: { ...server, allowedOrigins: ['https://hub.example.test'] }, security },
+    ],
+  ])('stays closed on a hub that %s', async (_name, config) => {
+    await emptyHub(config);
+
+    expect(await isSignUpOpen(file.db)).toBe(false);
+    expect((await signUp('stranger@example.test')).status).toBe(403);
+  });
+
+  it.each([
+    ['x-forwarded-for', '203.0.113.9'],
+    ['forwarded', 'for=203.0.113.9'],
+    ['host', 'hub.example.test'],
+  ])('stays closed for a request that brings %s: %s from outside', async (name, value) => {
+    await emptyHub({ server, security });
+
+    expect(await isSignUpOpen(file.db, new Headers({ [name]: value }))).toBe(false);
+    const refused = await signUp('stranger@example.test', { [name]: value });
+    expect(refused.status).toBe(403);
+    expect(await accountEmails()).toEqual([]);
+  });
+
+  it('opens there once the configuration says so', async () => {
+    await emptyHub({
+      server: { ...server, host: '0.0.0.0' },
+      security: { ...security, allowSignUp: true },
+    });
+
+    expect((await signUp('owner@example.test')).status).toBe(200);
+  });
+
+  it('tells whoever starts the hub why nobody can sign up', async () => {
+    await emptyHub({ server: { ...server, host: '0.0.0.0' }, security });
+
+    expect(await unclaimedHubWarning('0.0.0.0', file.db)).toContain('ALLOW_SIGN_UP=true');
+  });
+
+  it('tells it on loopback too, when a proxy is in front', async () => {
+    await emptyHub({ server, security, auth: { ...BASE_TEST_AUTH, url: 'https://hub.test' } });
+
+    expect(await unclaimedHubWarning('localhost', file.db)).toContain('ALLOW_SIGN_UP=true');
+  });
+});
 
 describe('sign-up on a hub whose configuration does not open it', () => {
   it('admits the first account and refuses the second with SIGN_UP_CLOSED', async () => {

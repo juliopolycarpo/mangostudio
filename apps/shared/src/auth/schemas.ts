@@ -66,3 +66,23 @@ export type AccountSessionList = Static<typeof AccountSessionListSchema>;
 /** Answer of `DELETE /api/account/sessions`, which ends every session but the asking one. */
 export const EndOtherSessionsResponseSchema = Type.Object({ ended: Type.Integer({ minimum: 0 }) });
 export type EndOtherSessionsResponse = Static<typeof EndOtherSessionsResponseSchema>;
+
+/** Answer of `GET /api/account/deletion`: what a deletion would leave and change. */
+export const AccountDeletionPreviewSchema = Type.Object({
+  /** Machines that keep the MangoStudio runtime installed there, by name. */
+  machines: Type.Array(Type.String()),
+  /** Whether people can sign up afterwards; `unchanged` while other accounts exist. */
+  signUpAfter: Type.Union([
+    Type.Literal('unchanged'),
+    Type.Literal('open'),
+    Type.Literal('closed'),
+  ]),
+});
+export type AccountDeletionPreview = Static<typeof AccountDeletionPreviewSchema>;
+
+/** Body of `DELETE /api/account`. */
+export const AccountDeletionBodySchema = Type.Object(
+  { password: Type.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH }) },
+  { additionalProperties: false }
+);
+export type AccountDeletionBody = Static<typeof AccountDeletionBodySchema>;

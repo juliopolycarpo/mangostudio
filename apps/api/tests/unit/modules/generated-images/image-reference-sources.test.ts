@@ -15,6 +15,7 @@ const TABLES_WITHOUT_IMAGE_URLS: Readonly<Record<string, string>> = {
   activity_events: 'activity log entries (kind, ids, workdir)',
   apikey: 'API key records',
   chat_attachments: 'user uploads, served from /uploads/, not /images/',
+  account_deletions: 'file names of deleted accounts, removed right after',
   chat_todos: 'agent todo items',
   connector_usage_samples: 'usage counters',
   environment_install_runs: 'toolchain install records',

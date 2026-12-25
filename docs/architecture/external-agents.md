@@ -56,9 +56,10 @@ Two concrete ways this could be violated, both closed by construction:
 
 Adapter support, runtime consent and OS identity isolation are separate proofs. A Local runtime
 may attest `single-user-host` only after one authenticated MangoStudio user connects successfully.
-If a second user appears, the hub closes every attested Local connection before continuing without
-an attestation. Ordinary Local runtime features remain available, but external agents stay hidden
-because the credential home is no longer proven to belong to one MangoStudio user.
+A deleted account stops counting. If a second user appears, the hub closes every attested Local
+connection before continuing without an attestation. Ordinary Local runtime features remain
+available, but external agents stay hidden because the credential home is no longer proven to belong
+to one MangoStudio user.
 
 Workspace access is independently fail-closed. Before an adapter can launch, the runtime requires
 canonical directory paths and asks its host to authorize each one. It asks at open, for every extra

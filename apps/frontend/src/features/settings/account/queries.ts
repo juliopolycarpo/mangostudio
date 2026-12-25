@@ -6,12 +6,19 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 
 import { isAuthFailure } from '@/features/bootstrap/shell-bootstrap';
 import { authClient } from '@/lib/auth-client';
-import { replaceSession } from '@/lib/auth-navigate';
+import { replaceSession, scheduleLoginRedirect } from '@/lib/auth-navigate';
 
-import { endAccountSession, endOtherAccountSessions, listAccountSessions } from './api';
+import {
+  deleteAccount,
+  endAccountSession,
+  endOtherAccountSessions,
+  listAccountSessions,
+  previewAccountDeletion,
+} from './api';
 
 const accountKeys = {
   sessions: () => ['account', 'sessions'] as const,
+  deletion: () => ['account', 'deletion'] as const,
 };
 
 export function accountSessionsQueryOptions() {
@@ -71,6 +78,25 @@ export function useChangePassword() {
       });
     },
     // The variables are two passwords, and React Query keeps a finished mutation around.
+    gcTime: 0,
+  });
+}
+
+/** What a deletion leaves behind; read each time the question is asked. */
+export function useAccountDeletionPreview() {
+  return useQuery({
+    queryKey: accountKeys.deletion(),
+    queryFn: previewAccountDeletion,
+    staleTime: 0,
+  });
+}
+
+export function useDeleteAccount() {
+  return useMutation({
+    mutationFn: deleteAccount,
+    // The session went with the account.
+    onSuccess: scheduleLoginRedirect,
+    // The variable is the password.
     gcTime: 0,
   });
 }

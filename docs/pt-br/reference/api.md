@@ -50,11 +50,13 @@ hub esteja configurado com `ALLOW_SIGN_UP=true` ([Contas](../operations/deployme
 Aceitam apenas uma sessão de navegador; uma chave de API é recusada com 403
 `API_KEY_SCOPE_FORBIDDEN`.
 
-| Método   | Path                        | Finalidade                                             |
-| -------- | --------------------------- | ------------------------------------------------------ |
-| `GET`    | `/api/account/sessions`     | Sessões da conta com navegador e idade, nunca um token |
-| `DELETE` | `/api/account/sessions/:id` | Encerrar uma outra sessão; 409 para a que está em uso  |
-| `DELETE` | `/api/account/sessions`     | Encerrar todas as outras: `{ "ended": number }`        |
+| Método   | Path                        | Finalidade                                                                                                                                                                                                    |
+| -------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/account/sessions`     | Sessões da conta com navegador e idade, nunca um token                                                                                                                                                        |
+| `DELETE` | `/api/account/sessions/:id` | Encerrar uma outra sessão; 409 para a que está em uso                                                                                                                                                         |
+| `DELETE` | `/api/account/sessions`     | Encerrar todas as outras: `{ "ended": number }`                                                                                                                                                               |
+| `GET`    | `/api/account/deletion`     | O que uma exclusão deixa: `{ "machines": string[], "signUpAfter": "unchanged", "open" ou "closed" }`                                                                                                          |
+| `DELETE` | `/api/account`              | Excluir a conta, `{ "password": string }`; 400 `WRONG_PASSWORD`, 409 enquanto uma requisição da conta não termina, 500 `ACCOUNT_KEY_NOT_REMOVED` ([o que sai](../operations/deployment.md#excluir-uma-conta)) |
 
 ## Endpoints De Chat
 

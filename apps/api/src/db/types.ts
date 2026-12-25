@@ -536,6 +536,14 @@ interface ExternalAccountLimitsCacheTable {
   updatedAt: number;
 }
 
+/** One deleted account, without naming it; see migration 074. */
+interface AccountDeletionsTable {
+  id: string;
+  deletedAt: number;
+  /** JSON: what is still to remove, or null once it is gone. */
+  leftoversJson: string | null;
+}
+
 interface ActivityEventsTable {
   id: string;
   userId: string;
@@ -645,6 +653,7 @@ export interface Database {
   external_agent_disclosures: ExternalAgentDisclosuresTable;
   external_account_limits_cache: ExternalAccountLimitsCacheTable;
   activity_events: ActivityEventsTable;
+  account_deletions: AccountDeletionsTable;
   environment_toolchains: EnvironmentToolchainsTable;
 }
 

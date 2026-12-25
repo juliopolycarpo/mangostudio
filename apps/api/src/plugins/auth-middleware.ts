@@ -3,6 +3,7 @@ import { type ApiErrorResponse, ERROR_CODES } from '@mangostudio/shared/errors';
 import { type Context, Elysia, status } from 'elysia';
 
 import { getAuth, sessionConnections } from '../auth';
+import { beginAccountWork, isAccountClosed } from '../lib/account-gate';
 import { apiKeyVerifier } from './api-key-verification';
 import { endStreamWithSession, isEventStream } from './session-connections';
 
@@ -78,6 +79,9 @@ async function resolveCookieSession(request: Request, set: Context['set']) {
   return response;
 }
 
+/** What to call when a request that was counted as work of its account is answered. */
+const endOfRequestWork = new WeakMap<Request, () => void>();
+
 /**
  * Plugin Elysia que resolve a sessão do usuário a partir dos cookies, ou, num
  * request com `x-api-key`, a partir da chave (ver resolveApiKeySession).
@@ -87,21 +91,33 @@ async function resolveCookieSession(request: Request, set: Context['set']) {
  * and without plugin identity the async derive would re-register and re-run
  * once per module instead of once per request.
  */
-const authMiddleware = new Elysia({ name: 'auth-middleware' }).derive(
-  'plugin',
-  async ({ request, set }) => {
+const authMiddleware = new Elysia({ name: 'auth-middleware' })
+  // Around the whole request, because no lifecycle hook runs after the handler of a
+  // request whose client went away.
+  .wrap((handle) => async (request, ...rest) => {
+    try {
+      return await handle(request, ...rest);
+    } finally {
+      endOfRequestWork.get(request)?.();
+    }
+  })
+  .derive('plugin', async ({ request, set }) => {
     const apiKey = request.headers.get(API_KEY_HEADER);
     const session = apiKey
       ? await resolveApiKeySession(request, apiKey)
       : await resolveCookieSession(request, set);
+    // Counted from here, so a deletion that begins while the request is handled waits
+    // for what it writes. `requireAuth` turns away the ones that come later.
+    if (session && !isAccountClosed(session.user.id)) {
+      endOfRequestWork.set(request, beginAccountWork(session.user.id, request));
+    }
 
     return {
       user: session?.user ?? null,
       session: session?.session ?? null,
       authenticationMethod: session ? (apiKey ? ('api-key' as const) : ('session' as const)) : null,
     };
-  }
-);
+  });
 
 /**
  * Guard que rejeita requests não autenticados com 401.
@@ -118,6 +134,14 @@ export const requireAuth = new Elysia({ name: 'require-auth' })
         error: 'Unauthorized',
         code: ERROR_CODES.UNAUTHORIZED,
       } satisfies ApiErrorResponse);
+    }
+    if (isAccountClosed(user.id)) {
+      const refusal = status(409, {
+        error: 'This account is being deleted.',
+        code: ERROR_CODES.CONFLICT,
+      } satisfies ApiErrorResponse);
+      // Typed as no return value, for the reason given at the stream below.
+      return refusal as unknown as undefined;
     }
   })
   .onAfterHandle('plugin', ({ responseValue, session, authenticationMethod }) => {

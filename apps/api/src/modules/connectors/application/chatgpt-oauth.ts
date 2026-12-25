@@ -15,6 +15,7 @@ import type {
   StartChatGptOAuthResponse,
 } from '@mangostudio/shared/connectors';
 
+import { beginAccountWork } from '../../../lib/account-gate';
 import { getConfig } from '../../../lib/config';
 import { createDiagnosticLogger } from '../../../lib/logger';
 import { invalidateUnifiedCatalog } from '../../../services/providers/catalog';
@@ -153,7 +154,10 @@ export async function startChatGptOAuth(
       ttlMs: SESSION_TTL_MS,
       onFailure: (message) => markFailed(session, message),
       onAuthorizationCode: async (code) => {
+        let endWork: () => void = () => undefined;
         try {
+          // Not a request of the hub, so nothing else counts it for the account.
+          endWork = beginAccountWork(userId);
           const bundle = await exchangeAuthorizationCode({
             code,
             codeVerifier: verifier,
@@ -169,6 +173,8 @@ export async function startChatGptOAuth(
             error instanceof Error && 'code' in error ? String(error.code) : undefined;
           markFailed(session, message, errorCode);
           throw error;
+        } finally {
+          endWork();
         }
       },
     }),
@@ -218,6 +224,11 @@ export function cancelChatGptOAuth(userId: string, sessionId: string): void {
   const session = requireSession(userId, sessionId);
   sessions.cancel(session);
   oauthLogger.info('oauth_cancelled', { sessionId, userId });
+}
+
+/** Stops the account's sign-in that has not finished, if there is one. */
+export function cancelPendingChatGptOAuth(userId: string): void {
+  sessions.cancelPendingForUser(userId);
 }
 
 /** Clears all sessions and their loopback servers (for tests). */

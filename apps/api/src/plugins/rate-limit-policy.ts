@@ -122,6 +122,11 @@ export function isAuthPath(path: string): boolean {
   return matchesSegment(path, '/auth') || matchesSegment(path, '/api/auth');
 }
 
+/** Matches `/account/*` and its `/api` form, where a deletion checks the password. */
+function isAccountPath(path: string): boolean {
+  return matchesSegment(path, '/account') || matchesSegment(path, '/api/account');
+}
+
 /** Matches the runtime dial-in endpoint and its `/api`-prefixed form. */
 export function isRuntimeSocketPath(path: string): boolean {
   return path === '/runtime' || path === '/api/runtime';
@@ -171,7 +176,7 @@ export function classifyRateLimit(
   method?: string
 ): RateLimitBucket | null {
   if (isHealthPath(path)) return RATE_LIMIT_BUCKETS.health;
-  if (isAuthPath(path)) return RATE_LIMIT_BUCKETS.auth;
+  if (isAuthPath(path) || isAccountPath(path)) return RATE_LIMIT_BUCKETS.auth;
   // Exempt here and enforced in the route, on the same bucket. A dialing
   // runtime has no response body to read: an HTTP 429 before the upgrade is a
   // refusal it can only see as a socket that failed to open, so it would back

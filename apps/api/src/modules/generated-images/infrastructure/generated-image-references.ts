@@ -12,6 +12,8 @@ const IMAGE_URL_MARKER = '%/images/%';
 export interface ReferenceScanOptions {
   /** Only rows that belong to this chat; without it the scan covers every chat. */
   chatId?: string;
+  /** Only rows in the chats of this account. */
+  userId?: string;
   /**
    * Report only these names. A sweep or a chat delete asks about specific files,
    * so what the scan keeps in memory is bounded by that list, not by the
@@ -23,10 +25,16 @@ export interface ReferenceScanOptions {
   pageSize?: number;
 }
 
-function chatScope(source: ImageReferenceSource, chatId: string | undefined): RawBuilder<unknown> {
-  if (chatId === undefined) return sql``;
-  if ('column' in source.chat) return sql`AND ${sql.ref(source.chat.column)} = ${chatId}`;
-  return sql`AND ${sql.ref(source.chat.messageColumn)} IN (SELECT id FROM messages WHERE chatId = ${chatId})`;
+type ChatScope = Pick<ReferenceScanOptions, 'chatId' | 'userId'>;
+
+function chatScope(source: ImageReferenceSource, scope: ChatScope): RawBuilder<unknown> {
+  if (scope.chatId === undefined && scope.userId === undefined) return sql``;
+  const chats =
+    scope.chatId === undefined
+      ? sql`(SELECT id FROM chats WHERE userId = ${scope.userId})`
+      : sql`(${scope.chatId})`;
+  if ('column' in source.chat) return sql`AND ${sql.ref(source.chat.column)} IN ${chats}`;
+  return sql`AND ${sql.ref(source.chat.messageColumn)} IN (SELECT id FROM messages WHERE chatId IN ${chats})`;
 }
 
 type PageRow = Record<string, unknown> & { value: string };
@@ -39,14 +47,14 @@ type PageRow = Record<string, unknown> & { value: string };
 async function scanSource(
   db: Kysely<Database>,
   source: ImageReferenceSource,
-  options: { chatId: string | undefined; pageSize: number },
+  options: ChatScope & { pageSize: number },
   visit: (value: string) => void
 ): Promise<void> {
   const keyList = sql.join(source.pageKey.map((key) => sql.ref(key)));
   const keySelect = sql.join(
     source.pageKey.map((key, index) => sql`${sql.ref(key)} AS ${sql.id(`key${index}`)}`)
   );
-  const scope = chatScope(source, options.chatId);
+  const scope = chatScope(source, options);
   // Key of the last row of the previous page; the next page starts after it.
   let after: readonly unknown[] | null = null;
 
@@ -94,7 +102,7 @@ export async function listReferencedGeneratedImageFilenames(
     await scanSource(
       db,
       source,
-      { chatId: options.chatId, pageSize: options.pageSize ?? IMAGE_REFERENCE_PAGE_SIZE },
+      { ...options, pageSize: options.pageSize ?? IMAGE_REFERENCE_PAGE_SIZE },
       visit
     );
   }

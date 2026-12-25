@@ -44,11 +44,13 @@ is configured with `ALLOW_SIGN_UP=true` ([Accounts](../operations/deployment.md#
 
 They take a browser session only; an API key is refused with 403 `API_KEY_SCOPE_FORBIDDEN`.
 
-| Method   | Path                        | Purpose                                                           |
-| -------- | --------------------------- | ----------------------------------------------------------------- |
-| `GET`    | `/api/account/sessions`     | Sessions of the account with their browser and age, never a token |
-| `DELETE` | `/api/account/sessions/:id` | End one other session; 409 for the one in use                     |
-| `DELETE` | `/api/account/sessions`     | End every other session: `{ "ended": number }`                    |
+| Method   | Path                        | Purpose                                                                                                                                                                                                              |
+| -------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/account/sessions`     | Sessions of the account with their browser and age, never a token                                                                                                                                                    |
+| `DELETE` | `/api/account/sessions/:id` | End one other session; 409 for the one in use                                                                                                                                                                        |
+| `DELETE` | `/api/account/sessions`     | End every other session: `{ "ended": number }`                                                                                                                                                                       |
+| `GET`    | `/api/account/deletion`     | What a deletion leaves: `{ "machines": string[], "signUpAfter": "unchanged" or "open" or "closed" }`                                                                                                                 |
+| `DELETE` | `/api/account`              | Delete the account, `{ "password": string }`; 400 `WRONG_PASSWORD`, 409 while a request of the account does not finish, 500 `ACCOUNT_KEY_NOT_REMOVED` ([what goes](../operations/deployment.md#deleting-an-account)) |
 
 ## Chat Endpoints
 

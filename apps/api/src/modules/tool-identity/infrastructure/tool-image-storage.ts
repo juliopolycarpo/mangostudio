@@ -7,7 +7,7 @@
  * line rather than the only one.
  */
 
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { getConfig } from '../../../lib/config';
@@ -59,6 +59,28 @@ export async function deleteToolImage(relativePath: string | null): Promise<void
   const absolutePath = resolveToolImagePath(relativePath);
   if (!absolutePath) return;
   await rm(absolutePath, { force: true }).catch(() => undefined);
+}
+
+/**
+ * Removes the images of a deleted account, and its directory once that is empty.
+ *
+ * @returns the paths whose file could not be removed
+ */
+export async function releaseToolImages(relativePaths: Iterable<string>): Promise<string[]> {
+  const left: string[] = [];
+  for (const relativePath of relativePaths) {
+    const absolutePath = resolveToolImagePath(relativePath);
+    if (!absolutePath) continue;
+    try {
+      await rm(absolutePath, { force: true });
+    } catch {
+      left.push(relativePath);
+      continue;
+    }
+    // Refuses while other images are in it, and is missing when another one took it.
+    await rmdir(dirname(absolutePath)).catch(() => undefined);
+  }
+  return left;
 }
 
 /** The stored file, or null when the row points at something that is gone. */

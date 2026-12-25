@@ -845,6 +845,29 @@ export const messages = {
         endFailed: 'Não foi possível encerrar a sessão',
         loadError: 'Não foi possível carregar as sessões',
       },
+      deletion: {
+        label: 'Excluir conta',
+        hint: 'Remove seus chats, arquivos, chaves e máquinas deste hub.',
+        open: 'Excluir',
+        title: 'Excluir esta conta?',
+        description:
+          'Isto para tudo o que você tem em execução e remove seus chats, imagens, anexos, checkpoints, configurações, chaves de API, chaves de provedores e máquinas pareadas. Não pode ser desfeito. Seus repositórios, worktrees e arquivos da biblioteca ficam.',
+        machines:
+          'O runtime do MangoStudio continua instalado em {machines}. Para removê-lo também, exclua antes esses ambientes com a opção de remover o runtime.',
+        signUpOpen: 'Esta é a única conta. Depois, quem abrir este hub pode criar a primeira.',
+        signUpClosed:
+          'Esta é a única conta, e outras máquinas alcançam este hub. O cadastro fica fechado até você iniciar o hub com ALLOW_SIGN_UP=true.',
+        passwordLabel: 'Sua senha',
+        passwordRequired: 'Digite sua senha',
+        wrongPassword: 'Esta não é a sua senha',
+        submit: 'Excluir conta',
+        submitting: 'Excluindo…',
+        deleted: 'Conta excluída',
+        keyNotRemoved:
+          'Uma chave guardada não pôde ser removida, então a conta ainda existe. Verifique se o chaveiro está desbloqueado e se config.toml e .env podem ser gravados, e exclua de novo. Suas chaves de API e outras sessões já foram encerradas, e alguns dos seus conectores e as chaves deles podem já ter sido removidos.',
+        busy: 'Algo desta conta ainda está terminando, então ela não foi excluída. Tente de novo em instantes. Suas chaves de API e outras sessões já foram encerradas.',
+        failed: 'Não foi possível excluir a conta. Tente de novo.',
+      },
     },
     general: {
       languageLabel: 'Idioma',
