@@ -130,6 +130,11 @@ impl WindowsJobChild {
         })
     }
 
+    /// ConPTY takes input into its own buffer, so there is no terminal queue to discard.
+    pub(super) fn input_discarder(&self) -> Option<super::InputDiscarder> {
+        None
+    }
+
     pub(super) fn id(&self) -> Option<u32> {
         Some(self.pid)
     }

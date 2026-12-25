@@ -46,7 +46,7 @@ export const TERMINAL_HUB_QUEUE_MAX_BYTES = 1024 * 1024;
 export const TERMINAL_SOCKET_SEND_HIGH_WATER_BYTES =
   (HUB_WEBSOCKET_BACKPRESSURE_LIMIT_BYTES / 4) * 3;
 /**
- * Client frames the hub will hold un-dispatched per socket. Each one is a
+ * Input frames (`data`, `resize`) the hub will hold per socket. Each one is a
  * `terminal.*` round trip to the runtime and they are serialized, so without a
  * ceiling a client that sends faster than the runtime answers grows the hub's
  * promise chain — and up to `TERMINAL_CLIENT_MESSAGE_MAX_BYTES` per entry —

@@ -83,6 +83,14 @@ backpressure rather than throttling it. So flow control is explicit and lives in
 A `yes` loop therefore costs bounded memory on every hop, and the socket is never closed by
 the server for being fast.
 
+Input flows the other way with no such window. The hub sends `data` and `resize` to the runtime one
+at a time and holds at most 256 of them per socket; past that it closes the socket. Acknowledgements
+and the heartbeat do not wait in that queue, so a paste into a program that does not read its input
+leaves the output running. Ctrl+C overtakes a write that has gone unanswered for a second and drops
+the rest of the paste. The runtime then discards what the program had not read, as the kernel does
+on Ctrl+C, so none of the paste reaches the shell. A program in raw mode reads Ctrl+C as a byte, so
+there it waits behind the paste; closing the tab always works.
+
 ## Sessions
 
 Sessions belong to the runtime and outlive the browser socket. Closing the panel or

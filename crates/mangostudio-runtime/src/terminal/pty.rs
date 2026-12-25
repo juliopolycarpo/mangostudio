@@ -10,13 +10,13 @@ use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::blocking::run_blocking;
 use crate::subprocess::{
-    LaunchCheck, LaunchCheckError, ProcessRequest, ProcessSignal, ProcessStdin, PtyChild,
-    join_drain,
+    InputDiscarder, LaunchCheck, LaunchCheckError, ProcessRequest, ProcessSignal, ProcessStdin,
+    PtyChild, join_drain,
 };
 
 /// A future returned by the object-safe PTY port.
@@ -144,6 +144,10 @@ pub trait PtyHandle: Send + Sync {
     fn pid(&self) -> u32;
     /// Writes raw input bytes to the terminal master.
     fn write(&self, data: Vec<u8>) -> PtyFuture<'_, io::Result<()>>;
+    /// Gives up a write the program is not reading, with everything unread before it, so that the
+    /// Ctrl+C written next can arrive. Does nothing without a blocked write or in a program that
+    /// reads Ctrl+C as a plain byte.
+    fn abandon_blocked_write(&self);
     /// Resizes the terminal and sends the platform's resize notification.
     fn resize(&self, cols: u16, rows: u16) -> PtyFuture<'_, io::Result<()>>;
     /// Kills the child tree and waits for its cleanup. A failed kill can be retried.
@@ -249,6 +253,7 @@ struct RealPtyHandle {
     pid: u32,
     commands: mpsc::Sender<Command>,
     input: mpsc::Sender<WriteCommand>,
+    abandon_write: Arc<Notify>,
     terminal: watch::Receiver<Option<Result<(), Arc<io::Error>>>>,
 }
 
@@ -283,6 +288,11 @@ impl PtyHandle for RealPtyHandle {
                 .map_err(|_| closed_error())?;
             result.await.map_err(|_| closed_error())?
         })
+    }
+
+    fn abandon_blocked_write(&self) {
+        // Wakes only a write that waits now: a stored permit would hit the Ctrl+C after it.
+        self.abandon_write.notify_waiters();
     }
 
     fn resize(&self, cols: u16, rows: u16) -> PtyFuture<'_, io::Result<()>> {
@@ -447,11 +457,13 @@ async fn supervise_pty(
     let input = child.take_input().expect("PTY input exists");
     let (commands_tx, mut commands_rx) = mpsc::channel(MAX_PTY_COMMANDS);
     let (input_tx, input_rx) = mpsc::channel(MAX_PTY_WRITES);
+    let abandon_write = Arc::new(Notify::new());
     let (terminal_tx, terminal_rx) = watch::channel(None);
     let handle: Arc<dyn PtyHandle> = Arc::new(RealPtyHandle {
         pid,
         commands: commands_tx,
         input: input_tx,
+        abandon_write: Arc::clone(&abandon_write),
         terminal: terminal_rx,
     });
     if ready.send(Ok(handle)).is_err() {
@@ -459,7 +471,12 @@ async fn supervise_pty(
         return;
     }
     let reader = tokio::spawn(read_output(output, on_data));
-    let writer = tokio::spawn(write_input(input, input_rx));
+    let writer = tokio::spawn(write_input(
+        input,
+        input_rx,
+        abandon_write,
+        child.input_discarder(),
+    ));
     let status = loop {
         tokio::select! {
             () = cancel.abandoned.cancelled() => {
@@ -531,9 +548,30 @@ async fn read_output(mut output: Box<dyn tokio::io::AsyncRead + Send + Unpin>, o
 async fn write_input(
     mut input: Box<dyn tokio::io::AsyncWrite + Send + Unpin>,
     mut receiver: mpsc::Receiver<WriteCommand>,
+    abandon: Arc<Notify>,
+    discard: Option<InputDiscarder>,
 ) {
     while let Some(command) = receiver.recv().await {
-        let result = input.write_all(&command.data).await;
+        let write = input.write_all(&command.data);
+        tokio::pin!(write);
+        let result = loop {
+            tokio::select! {
+                biased;
+                result = &mut write => break result,
+                () = abandon.notified() => {
+                    let Some(discard) = discard.clone() else { continue };
+                    // The write is not polled meanwhile, so none of its bytes follow the flush.
+                    match run_blocking(move || discard()).await {
+                        // The user gave these bytes up, so losing them is not a failed write.
+                        Ok(true) => break Ok(()),
+                        Ok(false) => {}
+                        Err(error) => {
+                            eprintln!("[runtime] unread terminal input was not discarded: {error}");
+                        }
+                    }
+                }
+            }
+        };
         let _ = command.reply.send(result);
     }
 }
@@ -871,6 +909,94 @@ mod tests {
         assert!(handle.write(b"late".to_vec()).await.is_err());
     }
 
+    /// Starts `script` in a real terminal, waits until it printed READY, and fills its input
+    /// until a write blocks.
+    async fn terminal_with_blocked_write(
+        script: &str,
+    ) -> (
+        Arc<dyn super::PtyHandle>,
+        tokio::task::JoinHandle<io::Result<()>>,
+        oneshot::Receiver<PtyExit>,
+    ) {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let collected = Arc::clone(&output);
+        let (exit_tx, exit_rx) = oneshot::channel();
+        let exit_tx = Mutex::new(Some(exit_tx));
+        let handle = DefaultPtySpawner
+            .spawn(
+                PtyRequest::new("/bin/sh", ["-c", script], 80, 24),
+                Arc::new(AlwaysAllow),
+                Arc::new(move |chunk| collected.lock().unwrap().extend(chunk)),
+                Arc::new(move |exit: PtyExit| {
+                    if let Some(sender) = exit_tx.lock().unwrap().take() {
+                        let _ = sender.send(exit);
+                    }
+                }),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .expect("PTY starts");
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !String::from_utf8_lossy(&output.lock().unwrap()).contains("READY") {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("expected the script to print READY | received nothing in 15s");
+        let writer = Arc::clone(&handle);
+        let blocked =
+            tokio::spawn(async move { writer.write(b"pasted line\n".repeat(20_000)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !blocked.is_finished(),
+            "expected 240 kB of input to a program that does not read to block | received: written"
+        );
+        (handle, blocked, exit_rx)
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_gets_past_input_the_program_never_reads() {
+        let _serial = REAL_PTY_TEST.lock().await;
+        let (handle, blocked, exit) =
+            terminal_with_blocked_write("echo READY; exec sleep 60").await;
+
+        handle.abandon_blocked_write();
+        let bound = Duration::from_secs(5);
+        let abandoned = tokio::time::timeout(bound, blocked)
+            .await
+            .map(|joined| joined.expect("the blocked write does not panic"));
+        let written = tokio::time::timeout(bound, handle.write(vec![0x03])).await;
+        let exit = tokio::time::timeout(Duration::from_secs(5), exit).await;
+        handle.close().await.expect("terminal closes");
+        assert!(
+            matches!((&abandoned, &written), (Ok(Ok(())), Ok(Ok(())))),
+            "expected the abandoned write and the Ctrl+C to settle | received: {abandoned:?} and \
+             {written:?}"
+        );
+        let signal = exit
+            .expect("expected Ctrl+C to end the program | received: still running after 5s")
+            .expect("exit callback runs")
+            .signal
+            .map(|signal| signal.name);
+        assert_eq!(signal, Some("SIGINT"));
+    }
+
+    #[tokio::test]
+    async fn a_program_that_reads_ctrl_c_as_a_byte_keeps_its_input() {
+        let _serial = REAL_PTY_TEST.lock().await;
+        let (handle, blocked, _exit) =
+            terminal_with_blocked_write("stty raw; echo READY; exec sleep 60").await;
+
+        handle.abandon_blocked_write();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let still_waiting = !blocked.is_finished();
+        handle.close().await.expect("terminal closes");
+        assert!(
+            still_waiting,
+            "expected the paste to stay queued for a raw-mode program | received: discarded"
+        );
+    }
+
     #[tokio::test]
     async fn cleanup_failure_reports_one_unknown_exit_and_preserves_close_error() {
         let _serial = REAL_PTY_TEST.lock().await;
@@ -1163,6 +1289,7 @@ mod close_state_tests {
                 pid: 1,
                 commands,
                 input,
+                abandon_write: Arc::default(),
                 terminal,
             };
             assert!(!handle.close_is_settled());
@@ -1183,6 +1310,7 @@ mod close_state_tests {
             pid: 1,
             commands,
             input,
+            abandon_write: Arc::default(),
             terminal,
         };
         drop(terminal_tx);
