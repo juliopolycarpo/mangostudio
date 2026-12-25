@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 
+import { en } from '@mangostudio/shared/i18n';
 import userEvent from '@testing-library/user-event';
 
 import { WorkdirPickerDialog } from '../../../src/features/workspace/WorkdirPickerDialog';
@@ -204,6 +205,85 @@ describe('WorkdirPickerDialog', () => {
     );
 
     await settlePendingBrowse();
+  });
+
+  describe('a path typed in the field and not opened', () => {
+    const HOME_LISTING = {
+      path: '/home/mango',
+      parent: '/home',
+      entries: [],
+      home: '/home/mango',
+      roots: ['/'],
+      separator: '/',
+    };
+
+    async function openAndType(path: string) {
+      const user = userEvent.setup();
+      const onSelect = jest.fn();
+      render(<WorkdirPickerDialog open onSelect={onSelect} onClose={jest.fn()} />);
+      const field = screen.getByLabelText('Server path');
+      await waitFor(() => expect(field).toHaveValue('/home/mango'));
+      await user.clear(field);
+      await user.type(field, path);
+      await user.click(screen.getByRole('button', { name: 'Select this folder' }));
+      await settlePendingBrowse();
+      return onSelect;
+    }
+
+    it('is the folder the main button selects, as the server resolves it', async () => {
+      fetchScenario
+        .respondWithJson('GET', '/api/workspace/fs', { body: HOME_LISTING })
+        .respondWithJson('POST', '/api/workspace/fs/validate', {
+          body: { ok: true, resolvedPath: '/srv/projects/app' },
+        });
+      const onSelect = await openAndType('/srv/app-link');
+      expect(onSelect.mock.calls).toEqual([['/srv/projects/app']]);
+    });
+
+    it('selects nothing and says why when the server has no such folder', async () => {
+      fetchScenario
+        .respondWithJson('GET', '/api/workspace/fs', { body: HOME_LISTING })
+        .respondWithJson('POST', '/api/workspace/fs/validate', {
+          body: { ok: false, reason: 'not-found' },
+        });
+      const onSelect = await openAndType('/srv/typo');
+      expect(onSelect.mock.calls, 'expected no folder selected for /srv/typo').toEqual([]);
+      expect(screen.getByRole('alert')).toHaveTextContent(en.workspace.validationReasons.notFound);
+    });
+
+    it('is not replaced by a listing that arrives after it', async () => {
+      const listing = Promise.withResolvers<Response>();
+      fetchScenario.fetchMock.mockImplementation(() => listing.promise);
+      const user = userEvent.setup();
+      render(<WorkdirPickerDialog open onSelect={jest.fn()} onClose={jest.fn()} />);
+      const field = screen.getByLabelText('Server path');
+      await user.type(field, '/srv/app');
+      await act(async () => {
+        listing.resolve(Response.json(HOME_LISTING));
+        await listing.promise;
+      });
+      await screen.findByRole('button', { name: 'Home' });
+      expect(field).toHaveValue('/srv/app');
+    });
+
+    it('gives way to a folder clicked after it', async () => {
+      fetchScenario.respondWithJson('GET', '/api/workspace/fs', { body: HOME_LISTING });
+      fetchScenario.respondWithJson('GET', '/api/workspace/fs?path=%2Fhome%2Fmango', {
+        body: HOME_LISTING,
+      });
+      const user = userEvent.setup();
+      const onSelect = jest.fn();
+      render(<WorkdirPickerDialog open onSelect={onSelect} onClose={jest.fn()} />);
+      const field = screen.getByLabelText('Server path');
+      await waitFor(() => expect(field).toHaveValue('/home/mango'));
+      await user.clear(field);
+      await user.type(field, '/srv/app');
+      await user.click(screen.getByRole('button', { name: 'Home' }));
+      await settlePendingBrowse();
+      expect(field).toHaveValue('/home/mango');
+      await user.click(screen.getByRole('button', { name: 'Select this folder' }));
+      expect(onSelect.mock.calls).toEqual([['/home/mango']]);
+    });
   });
 
   /**

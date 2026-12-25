@@ -141,41 +141,46 @@ export function WorkdirPickerDialog({
   }, [initialPath, open]);
 
   useEffect(() => {
-    if (!listing.data?.path) return;
-    setManualPath(listing.data.path);
-  }, [listing.data?.path]);
+    const listedPath = listing.data?.path;
+    if (!listedPath) return;
+    // Only over the path that was asked for: one typed while the folder loaded stays.
+    setManualPath((current) => (current === (requestedPath ?? '') ? listedPath : current));
+  }, [listing.data?.path, open, requestedPath]);
 
   if (!open) return null;
 
   const browse = (path: string) => {
     setActionError(null);
+    setManualPath(path);
     setRequestedPath(path);
   };
 
-  const handleManualBrowse = async (event: FormEvent) => {
-    event.preventDefault();
+  /** The folder the path field names, as its machine resolves it. Null once the reason is shown. */
+  const resolveTypedPath = async (): Promise<string | null> => {
     const candidate = manualPath.trim();
     if (!candidate) {
       setActionError(s.validationError);
-      return;
+      return null;
     }
 
     setIsValidating(true);
     setActionError(null);
     try {
       const validation = await validateWorkspacePath(candidate, scope);
-      if (!validation.ok || !validation.resolvedPath) {
-        setActionError(
-          validationMessage(validation.reason, s.validationReasons, s.validationError)
-        );
-        return;
-      }
-      browse(validation.resolvedPath);
+      if (validation.ok && validation.resolvedPath) return validation.resolvedPath;
+      setActionError(validationMessage(validation.reason, s.validationReasons, s.validationError));
     } catch (error) {
       setActionError(resolveApiErrorMessage(error, s.validationError));
     } finally {
       setIsValidating(false);
     }
+    return null;
+  };
+
+  const handleManualBrowse = async (event: FormEvent) => {
+    event.preventDefault();
+    const path = await resolveTypedPath();
+    if (path) browse(path);
   };
 
   const handleSelect = async (path: string) => {
@@ -188,6 +193,14 @@ export function WorkdirPickerDialog({
     } finally {
       setIsSelecting(false);
     }
+  };
+
+  // The field is where the current folder is written, so it is what "this folder" means: a path
+  // typed there and not opened is checked and used, never the folder listed under it.
+  const handleSelectCurrent = async () => {
+    const listedPath = listing.data?.path;
+    const path = manualPath.trim() === listedPath ? listedPath : await resolveTypedPath();
+    if (path) await handleSelect(path);
   };
 
   return (
@@ -237,9 +250,9 @@ export function WorkdirPickerDialog({
             ) : null}
             <Button
               type="button"
-              disabled={!listing.data?.path}
+              disabled={!manualPath.trim() || isValidating}
               loading={isSelecting}
-              onClick={() => listing.data?.path && void handleSelect(listing.data.path)}
+              onClick={() => void handleSelectCurrent()}
             >
               <FolderOpen size={ICON_MD} />
               {s.selectFolder}
