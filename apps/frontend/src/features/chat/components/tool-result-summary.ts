@@ -169,11 +169,12 @@ interface ShellStreams {
 }
 
 /**
- * The streams of a finished shell run, or null when the payload is not one.
+ * The streams of a shell run, or null when the payload has none. A run that
+ * timed out or was stopped leaves what it had printed beside its `error`.
  *
- * Null covers every shape this build does not recognise, including the
- * `{ error }` a run that timed out or was aborted leaves behind: a caller
- * falls back to showing the payload as it is rather than inventing streams.
+ * Null covers every shape this build does not recognise, including the bare
+ * `{ error }` of a run that had printed nothing: a caller falls back to showing
+ * the payload as it is rather than inventing streams.
  *
  * Usage: getShellStreams('bash', { stdout: 'ok\n', stderr: '', exitCode: 0 })
  */

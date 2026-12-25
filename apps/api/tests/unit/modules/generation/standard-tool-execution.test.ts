@@ -202,6 +202,75 @@ describe('executeStandardToolCallsWithProgress timeouts', () => {
     TEST_LIMIT_MS
   );
 
+  function runBash(command: string, timeoutSeconds: number, signal?: AbortSignal) {
+    return endedCall(
+      collectProgress(
+        executeStandardToolCallsWithProgress(
+          [['call-output', { name: 'bash', argsStr: JSON.stringify({ command, cwd: tempDir }) }]],
+          {
+            userId: 'user-1',
+            chatId: 'chat-1',
+            environmentId: 'local',
+            settingsByToolName: bashSettings(timeoutSeconds),
+            allowedToolNames: new Set(['bash']),
+            signal,
+          }
+        )
+      )
+    ).then((items) => {
+      const item = items.find((candidate) => candidate.kind === 'execution');
+      return item?.kind === 'execution' ? (JSON.parse(item.execution.resultStr) as unknown) : null;
+    });
+  }
+
+  it.skipIf(!hasBash)(
+    'keeps what a command printed before its time limit',
+    async () => {
+      expect(await runBash('echo built step 1; echo warn >&2; sleep 60', 5)).toEqual({
+        error: 'Command timed out after 5 seconds.',
+        stdout: 'built step 1\n',
+        stderr: 'warn\n',
+      });
+    },
+    TEST_LIMIT_MS
+  );
+
+  it.skipIf(!hasBash)(
+    'keeps the output within its size limit and says when it is cut',
+    async () => {
+      const result = await runBash('head -c 20000 /dev/zero | tr "\\0" x; sleep 60', 5);
+      expect(result).toEqual({
+        error: 'Command timed out after 5 seconds.',
+        stdout: 'x'.repeat(10_000),
+        stderr: '',
+        truncated: true,
+      });
+    },
+    TEST_LIMIT_MS
+  );
+
+  it.skipIf(!hasBash)(
+    'keeps what a command printed before the user stopped it',
+    async () => {
+      const controller = new AbortController();
+      const started = join(tempDir, 'started.txt');
+      const run = runBash('echo built step 1; echo > started.txt; sleep 60', 60, controller.signal);
+      try {
+        await waitUntil(() => existsSync(started), `the marker at "${started}"`, CALL_LIMIT_MS);
+        controller.abort();
+        expect(await run).toEqual({
+          error: 'Command stopped before it finished.',
+          stdout: 'built step 1\n',
+          stderr: '',
+        });
+      } finally {
+        controller.abort();
+        await run;
+      }
+    },
+    2 * TEST_LIMIT_MS
+  );
+
   it.skipIf(!hasBash)(
     'returns an abort error without a timeout message when cancelled early',
     async () => {

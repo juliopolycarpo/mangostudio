@@ -363,6 +363,26 @@ describe('ToolCallBlock', () => {
       expect(screen.getByText('Command timed out after 30 seconds.')).toBeInTheDocument();
     });
 
+    it('shows what a timed-out run had printed, under a row that names the limit', () => {
+      render(
+        <ToolCallBlock
+          name="bash"
+          args={{}}
+          status="timed_out"
+          result={JSON.stringify({
+            error: 'Command timed out after 30 seconds.',
+            stdout: 'built step 1\n',
+            stderr: '',
+          })}
+          execution={snapshot({ status: 'timed_out', reasonCode: 'timeout', timeoutMs: 30_000 })}
+          isLiveTurn
+        />
+      );
+      expect(screen.getByRole('button', { name: /Timed out.*30s/ })).toBeInTheDocument();
+      expect(screen.getByText('built step 1')).toBeInTheDocument();
+      expect(screen.queryByText('stderr')).toBeNull();
+    });
+
     it('leaves another tool with a stdout field to the generic body', () => {
       render(
         <ToolCallBlock
