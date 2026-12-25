@@ -49,8 +49,8 @@ interface EagerFeatureKeys {
  * A namespace key that is split one level down: only the sub-keys listed here
  * stay eager, the rest of that key ships with the feature's lazy chunk. Use it
  * for a key the first paint reads a little of and a lazy page reads most of
- * (`environments.entities`, `environments.machine`). A key listed here must not
- * also be in `EagerFeatureKeys`, which would keep all of it eager.
+ * (`environments.entities`). A key listed here must not also be in
+ * `EagerFeatureKeys`, which would keep all of it eager.
  */
 interface EagerNestedFeatureKeys {
   environments: {
@@ -61,7 +61,6 @@ interface EagerNestedFeatureKeys {
       | 'toolchainSummaryNode'
       | 'toolchainSummaryBun'
       | 'toolchainSummaryMissing';
-    machine: 'service' | 'actions' | 'update';
     /** Read only by the install flow's lazily loaded components. */
     install: never;
   };

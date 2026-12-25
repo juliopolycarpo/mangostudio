@@ -111,18 +111,16 @@ describe('English dictionary pieces', () => {
     });
   });
 
-  it('splits environments.entities and environments.machine one level down', () => {
-    // Pins the nested split itself: each key is in both files with different sub-keys.
-    for (const key of ['entities', 'machine'] as const) {
-      const eagerSubKeys = Object.keys(core.environments[key]);
-      const lazySubKeys = Object.keys(environments.environments[key]);
+  it('splits environments.entities one level down', () => {
+    // Pins the nested split itself: the key is in both files with different sub-keys.
+    const eagerSubKeys = Object.keys(core.environments.entities);
+    const lazySubKeys = Object.keys(environments.environments.entities);
 
-      expect(
-        eagerSubKeys.length > 0 && lazySubKeys.length > 0,
-        `expected environments.${key} in both en.ts and en-environments.ts | received: eager ${eagerSubKeys.length} sub-keys, lazy ${lazySubKeys.length}`
-      ).toBe(true);
-      expect(eagerSubKeys.filter((subKey) => lazySubKeys.includes(subKey))).toEqual([]);
-    }
+    expect(
+      eagerSubKeys.length > 0 && lazySubKeys.length > 0,
+      `expected environments.entities in both en.ts and en-environments.ts | received: eager ${eagerSubKeys.length} sub-keys, lazy ${lazySubKeys.length}`
+    ).toBe(true);
+    expect(eagerSubKeys.filter((subKey) => lazySubKeys.includes(subKey))).toEqual([]);
   });
 
   it('keeps the strings the first paint reads in the eager dictionary', () => {

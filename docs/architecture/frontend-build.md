@@ -401,6 +401,12 @@ owns focus and the keys from the first commit, so characters typed while the res
 in flight stay in the input and become the results' initial query rather than reaching the
 composer. Until the results mount, Enter and the navigation keys are swallowed; Escape closes.
 
+**The update notice is lazy.** The shell asks the hub for a newer release on every page, and most
+answers are no. `UpdateBanner` keeps the question and the dismissal; `UpdateNotice` (the callout,
+the upgrade action, the refusal text and all of `environments.machine`) is fetched once there is a
+release to announce, which took 3.1 KB Brotli out of the entry. The notice always arrived after the
+page, because its answer is a request; it now takes one more round, and only then.
+
 **English strings of lazy features ride with their chunk.** The Environments, Library, Git,
 GitHub, Settings and Onboarding namespaces are split by key: what the first paint reads stays in
 `en.ts` (nothing, for the last two), the rest is

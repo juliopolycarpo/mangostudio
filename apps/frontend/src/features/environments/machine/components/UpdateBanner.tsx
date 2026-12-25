@@ -6,25 +6,29 @@
  * Dismissal is per version, not per session: `readDismissedUpdateVersion`
  * only suppresses the exact `latestVersion` a reader already dismissed, so a
  * release after that reopens the banner on its own.
+ *
+ * Most page loads have no update to announce, so what the banner shows is a
+ * chunk of its own, fetched once there is one. It appears a moment after the
+ * page either way, because the answer is a request of its own. A chunk that
+ * cannot be fetched leaves the banner out until the next page load: nobody
+ * asked for it, the machine page says the same, and a hub that was upgraded
+ * under the tab gets its own notice (`StaleBuildNotice`).
  */
 
-import { Link } from '@tanstack/react-router';
-import { X } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 
-import { Button } from '@/components/ui/Button';
-import { Callout } from '@/components/ui/Callout';
-import { useI18n } from '@/hooks/use-i18n';
-import { formatMessage } from '@/lib/i18n-format';
-import { ICON_SM } from '@/lib/icon-sizes';
+import { LazyChunkBoundary } from '@/components/layout/LazyChunkBoundary';
+import { retryableLazy } from '@/lib/retryable-lazy';
 
 import { useMachineUpdate } from '../queries';
 import { dismissUpdateVersion, readDismissedUpdateVersion } from '../update-dismissal';
-import { UpdateAction } from './UpdateAction';
+import type { UpdateNoticeProps } from './UpdateNotice';
+
+const updateNotice = retryableLazy<UpdateNoticeProps>(() =>
+  import('./UpdateNotice').then((module) => ({ default: module.UpdateNotice }))
+);
 
 export function UpdateBanner() {
-  const { t } = useI18n();
-  const m = t.environments.machine.update;
   const { data } = useMachineUpdate();
   // Local only: dismissing does not need the query to refetch, it only needs
   // this render to stop showing the banner for the version already stored.
@@ -43,37 +47,15 @@ export function UpdateBanner() {
   };
 
   return (
-    <div className="shrink-0 px-4 py-3">
-      <Callout
-        tone="info"
-        title={formatMessage(m.available, {
-          latest: latestVersion,
-          current: data.check.currentVersion,
-        })}
-        action={
-          <Button
-            variant="subtle"
-            size="sm"
-            onClick={handleDismiss}
-            aria-label={m.dismissAria}
-            data-testid="machine-update-banner-dismiss"
-          >
-            <X size={ICON_SM} />
-            {m.dismiss}
-          </Button>
-        }
-        data-testid="machine-update-banner"
-      >
-        <div className="flex flex-wrap items-center gap-3">
-          <UpdateAction status={data} testId="machine-update-banner-action" />
-          <Link
-            to="/environments/machine"
-            className="text-sm font-medium text-accent-fg hover:underline"
-          >
-            {m.details}
-          </Link>
-        </div>
-      </Callout>
-    </div>
+    <LazyChunkBoundary onRetry={updateNotice.reset} renderFailure={() => null}>
+      <Suspense fallback={null}>
+        <updateNotice.Component
+          status={data}
+          currentVersion={data.check.currentVersion}
+          latestVersion={latestVersion}
+          onDismiss={handleDismiss}
+        />
+      </Suspense>
+    </LazyChunkBoundary>
   );
 }

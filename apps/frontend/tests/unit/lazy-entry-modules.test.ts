@@ -1,10 +1,10 @@
 /**
- * Code that is only needed after a click stays out of the entry chunk.
+ * Code that most page loads never show stays out of the entry chunk.
  *
- * The terminal rail panel (its tab strip and close dialog) and the folder picker are
- * each fetched the first time they are shown. One static import of either from a module
- * the entry reaches puts it back in every page's first load, and nothing fails: the
- * eager bundle just grows, by about 3.3 KB and 3.9 KB of Brotli. This walks the entry's
+ * The terminal rail panel (its tab strip and close dialog), the folder picker and the
+ * update notice are each fetched the first time they are shown. One static import of any
+ * of them from a module the entry reaches puts it back in every page's first load, and
+ * nothing fails: the eager bundle just grows, by about 3.3, 3.9 and 3.1 KB of Brotli. This walks the entry's
  * static imports and names the importer when one of them is reached.
  */
 
@@ -21,6 +21,8 @@ const LAZY_ENTRY_MODULES = [
   'apps/frontend/src/features/terminal/CloseTerminalDialog.tsx',
   'apps/frontend/src/features/workspace/WorkdirPickerDialog.tsx',
   'apps/frontend/src/features/workspace/use-directory-listing.ts',
+  'apps/frontend/src/features/environments/machine/components/UpdateNotice.tsx',
+  'apps/frontend/src/features/environments/machine/components/UpdateAction.tsx',
 ];
 
 describe('lazy modules and the entry chunk', () => {

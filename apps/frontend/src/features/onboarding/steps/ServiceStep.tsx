@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Spinner } from '@/components/ui/Spinner';
 import { CopyLine } from '@/features/environments/components/CopyLine';
+import { environmentsMessages } from '@/features/environments/environments-i18n';
 import {
   useChangeMachineServiceMutation,
   useMachineStatus,
@@ -35,7 +36,7 @@ import { StepFrame } from '../StepFrame';
  * thing this page knows.
  */
 function ServiceState({ service }: { readonly service: MachineStatus['service'] }) {
-  const { t } = useI18n(onboardingMessages);
+  const { t } = useI18n(onboardingMessages, environmentsMessages);
   const s = t.onboarding.service;
 
   if (service.error) {
@@ -72,7 +73,7 @@ function ServiceState({ service }: { readonly service: MachineStatus['service'] 
 }
 
 export function ServiceStep() {
-  const { t } = useI18n(onboardingMessages);
+  const { t } = useI18n(onboardingMessages, environmentsMessages);
   const s = t.onboarding.service;
   const machine = useMachineStatus();
   const change = useChangeMachineServiceMutation();

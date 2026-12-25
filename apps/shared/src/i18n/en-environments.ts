@@ -1013,6 +1013,178 @@ export const messages: FeatureMessages<'environments'> = {
         empty: 'The log file is empty.',
         truncated: 'Last {count} lines of {file}',
       },
+      service: {
+        title: 'Service',
+        description:
+          'A per-user service starts MangoStudio at login and brings it back after a reboot, so it is there before you open the browser.',
+        installed: 'Installed',
+        notInstalled: 'Not installed',
+        // The supervisor could not be asked, so neither of the two above is known.
+        unknown: 'Could not check',
+        supervisor: {
+          linux: 'systemd user unit',
+          darwin: 'launchd agent',
+          win32: 'Scheduled task',
+          unsupported: 'No supervisor on this platform',
+        },
+        enabledLabel: 'At login',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        runningLabel: 'State',
+        running: 'Running',
+        stopped: 'Stopped',
+        // The card's state in one word opposite its title, so it never lacks a badge.
+        stateOn: 'On',
+        stateOff: 'Off',
+        stateUnknown: 'Unknown',
+        lingerLabel: 'After logout',
+        lingerOn: 'Keeps running',
+        lingerOff: 'Stops at logout',
+        runs: 'Runs',
+        errors: {
+          'no-systemd': 'This machine has no systemd, so there is no per-user service to manage.',
+          'no-session-bus':
+            'The user session bus is not reachable from here, so systemd could not be asked. Open a desktop session on this machine, or enable linger for this user.',
+        },
+      },
+      actions: {
+        restart: 'Restart',
+        installService: 'Install service',
+        uninstallService: 'Remove service',
+        confirm: 'Continue',
+        cancel: 'Cancel',
+        confirmRestartTitle: 'Restart MangoStudio?',
+        confirmRestartDescription:
+          'Every chat and connection drops for a few seconds while the server comes back. This is the same as running:',
+        confirmInstallTitle: 'Install the service?',
+        confirmInstallDescription:
+          'MangoStudio will start at login from now on. The running server hands over to the service, which drops connections for a few seconds. This is the same as running:',
+        confirmUninstallTitle: 'Remove the service?',
+        confirmUninstallDescription:
+          'MangoStudio will no longer start at login. If the service is what is running now, it stops with it. This is the same as running:',
+        runInstead: 'Run this in a terminal instead',
+        refused: 'The server refused this action.',
+        failed: 'The action could not be sent.',
+        accepted: {
+          'restarting-service':
+            'Restart requested through {unit}. The page reconnects when the server is back.',
+          'restarting-detached':
+            'Restarting in the background. The page reconnects when the server is back.',
+          'service-installed-handover':
+            'Installed {unit}. Handing over to it now; the page reconnects when it is up.',
+          'service-installed': 'Installed {unit}.',
+          'service-removing':
+            'Removing {unit}. This server stops with it; start it again with "mangostudio serve -d".',
+          'service-removed': 'The service was removed. This server keeps running.',
+          /** Stands in for `{unit}` when the response names no unit. */
+          unnamedUnit: 'the service',
+        },
+        guard: {
+          container:
+            'This hub runs inside a container; restart it and manage its service from the container host.',
+          'server-not-loopback':
+            'MangoStudio is reachable from other machines, so it will not restart itself or change its service from a browser.',
+          'client-not-loopback': 'This page was not opened from the machine the hub runs on.',
+        },
+        reasons: {
+          guard: 'This action is only available from a browser on the machine the hub runs on.',
+          foreground:
+            'The server was started in a terminal, which owns it. Press Ctrl-C there and start it again.',
+          'windows-service':
+            'A scheduled task cannot stop or restart itself from inside its own process. Use the command below.',
+          'already-installed': 'The service is already installed.',
+          'not-installed': 'There is no service to remove.',
+          'unsupported-platform': 'No per-user service manager is supported on this platform.',
+          'service-unreadable': 'The service manager could not be asked; see the error above.',
+          'secret-not-persisted':
+            'The auth secret lives only in this process\u2019s environment, so a service could not start with it. Run the command below once in a terminal; it stores the secret first.',
+          'install-failed':
+            'The service manager could not install the unit here. Run the command below in a terminal instead.',
+          'uninstall-failed':
+            'The service manager could not remove the unit here. Run the command below in a terminal instead.',
+        },
+      },
+      update: {
+        title: 'Update',
+        available: 'MangoStudio {latest} is available (you run {current})',
+        upgrade: 'Upgrade',
+        dismiss: 'Dismiss',
+        dismissAria: 'Dismiss the update notice',
+        details: 'Details',
+        installedVia: 'Installed via',
+        channel: 'Channel',
+        channelName: {
+          stable: 'Stable',
+          canary: 'Canary',
+        },
+        latest: 'Latest',
+        upToDate: 'Up to date ({version})',
+        checksDisabled: 'Checks disabled',
+        notCheckedYet: 'Not checked yet',
+        checkFailed: 'Check failed',
+        updateAvailable: '{version} available',
+        manager: {
+          'self-managed': 'Install script',
+          npm: 'npm',
+          bun: 'npm (bun global)',
+          pnpm: 'npm (pnpm global)',
+          homebrew: 'Homebrew',
+          scoop: 'Scoop',
+          cargo: 'Cargo',
+          docker: 'Docker image',
+          source: 'Source checkout',
+          unknown: 'Unknown',
+        },
+        refusalReasons: {
+          'source-checkout':
+            'This build runs from a source checkout. Rebuild it instead of upgrading it here.',
+          container: 'This hub runs inside a container. Pull the new image tag instead.',
+          'package-manager':
+            'A package manager owns this install. Run the command below to update it.',
+          'channel-unsupported':
+            'The package manager that owns this install has no build on this channel.',
+          'unknown-origin':
+            'MangoStudio could not tell how this build was installed, so it will not try to replace it.',
+          'unsupported-target':
+            'There is no published build for this platform on this channel yet.',
+          'windows-service':
+            'A scheduled task cannot replace its own binary from inside its own process. Use the command below.',
+          'in-progress': 'Another upgrade is already running from this hub.',
+        },
+        dialog: {
+          title: 'Upgrade to {latest}?',
+          description:
+            'The server restarts when the new version is in place; open terminals end with it.',
+          latestUnknown: 'the latest version',
+        },
+        stage: {
+          resolve: 'Resolving the release…',
+          download: 'Downloading…',
+          verify: 'Verifying…',
+          install: 'Installing…',
+          restart: 'Restarting…',
+        },
+        outcome: {
+          upgraded: 'Upgraded to {version}.',
+          alreadyCurrent: 'Already running the latest version.',
+          failedGeneric: 'The upgrade failed for an unknown reason.',
+          /**
+           * What the report's `restart` says happened after the pointer moved.
+           * Installing is not activating: without this line an upgrade that
+           * needs a hand-run restart reads as finished while the old process
+           * keeps serving.
+           */
+          restart: {
+            scheduled: 'The server is restarting with the new version.',
+            'not-running': 'It starts the next time you run the server.',
+            skipped: 'The server is still running the old version; restart it to use the new one.',
+            manual:
+              'The server is still running the old version and cannot restart itself — restart it to finish.',
+          },
+        },
+        streamEnded: 'The connection ended before the upgrade finished.',
+        streamFrameTooLong: 'The upgrade output has a line too long to show, so it was stopped.',
+      },
     },
   },
 };
